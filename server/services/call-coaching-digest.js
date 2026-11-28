@@ -41,10 +41,15 @@ function recordCompetitorStats(competitors, v2) {
   const name = String(v2?.customer_history?.competitor_name || '').trim();
   if (!name) return;
   const key = name.toLowerCase();
-  const entry = competitors.get(key) || { name, mentions: 0, prices: [] };
+  const entry = competitors.get(key) || { name, mentions: 0, pricesByUnit: new Map() };
   entry.mentions += 1;
   const compPrice = extractAttributedCompetitorPrice(v2);
-  if (compPrice) entry.prices.push(compPrice.amount_usd);
+  if (compPrice) {
+    const unit = String(compPrice.unit || 'unspecified').trim().toLowerCase().replace(/^per_/, '') || 'unspecified';
+    const list = entry.pricesByUnit.get(unit) || [];
+    list.push(compPrice.amount_usd);
+    entry.pricesByUnit.set(unit, list);
+  }
   competitors.set(key, entry);
 }
 
@@ -84,13 +89,16 @@ function formatCompetitorSummary(competitors) {
   return [...competitors.values()]
     .sort((a, b) => b.mentions - a.mentions || a.name.localeCompare(b.name))
     .slice(0, 10)
-    .map((c) => ({
-      name: c.name,
-      mentions: c.mentions,
-      avg_competitor_price_usd: c.prices.length
-        ? Math.round((c.prices.reduce((s, p) => s + p, 0) / c.prices.length) * 100) / 100
-        : null,
-    }));
+    .map((c) => {
+      const pricesByUnit = {};
+      for (const [unit, vals] of [...c.pricesByUnit.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        pricesByUnit[unit] = {
+          count: vals.length,
+          avg_usd: Math.round((vals.reduce((s, p) => s + p, 0) / vals.length) * 100) / 100,
+        };
+      }
+      return { name: c.name, mentions: c.mentions, prices_by_unit: pricesByUnit };
+    });
 }
 
 function summarizeCallsForCoachingDigest(rows, { windowStart, windowEnd } = {}) {

@@ -159,7 +159,6 @@ async function callerPhoneOnFile(customerId, callerPhone) {
 const COMMUNITY_LABEL = 'Community/HOA: ';
 const LOT_SIZE_LABEL = 'Lot size: ';
 const LIVING_SQFT_LABEL = 'Home size: ';
-const COMPETITOR_PRICE_CUE_RE = /\b(?:pay(?:ing)?|charg(?:e|ing|ed)|quot(?:e|ed)|bill(?:ed|ing)?|current(?:ly)?|with|from|them|their|competitor|company|other)\b/i;
 
 // Lasting non-destructive property facts sourced strictly from persisted V2
 // extraction schema fields (subdivision_or_community, approximate_lot_size_acres,
@@ -201,7 +200,8 @@ function extractAttributedCompetitorPrice(extraction) {
     const amount = Number(p && p.amount_usd);
     const quote = String((p && p.evidence_quote) || '').trim();
     if (!p || p.stated_by !== 'caller' || p.accepted === true || !(amount > 0) || !quote) continue;
-    if (quote.toLowerCase().includes(compLower) || COMPETITOR_PRICE_CUE_RE.test(quote)) {
+    // Require the evidence quote itself to name the competitor so Waves' own quote is never misattributed.
+    if (quote.toLowerCase().includes(compLower)) {
       return { amount_usd: amount, unit: p.unit || null };
     }
   }

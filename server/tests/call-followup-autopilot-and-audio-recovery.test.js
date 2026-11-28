@@ -147,6 +147,15 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
     expect(schemaResult.valid).toBe(true);
     expect(cancelProposalEvidence(v2, `Caller: ${quote}\nAgent: Got it.`)).toBe(quote);
     expect(cancelProposalEvidence(v2, `Agent: ${quote}\nCaller: Okay.`)).toBeNull();
+    // Negated cancellation ("don't cancel") or bare date ("Thursday morning") must NOT stage a cancel card
+    expect(cancelProposalEvidence({
+      ...v2,
+      evidence: [{ field_path: '/scheduling/status', speaker: 'caller', quote: "Please don't cancel my Thursday appointment." }],
+    }, "Caller: Please don't cancel my Thursday appointment.\nAgent: Kept it.")).toBeNull();
+    expect(cancelProposalEvidence({
+      ...v2,
+      evidence: [{ field_path: '/scheduling/moved_appointment_words', speaker: 'caller', quote: 'Thursday morning works' }],
+    }, 'Caller: Thursday morning works\nAgent: Noted.')).toBeNull();
   });
 
   test('stages cancel_proposal under lock & generation fence without mutating scheduled_services, and retires unclaimed card on reprocess', async () => {
@@ -323,7 +332,7 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
         customer_history: { competitor_name: 'Acme Pest' },
         service_request: {
           quote_promised: true,
-          prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, evidence_quote: 'I currently pay Acme Pest 149 a quarter' }],
+          prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, unit: 'per_quarter', evidence_quote: 'I currently pay Acme Pest 149 a quarter' }],
         },
         scheduling: { status: 'none' },
         sentiment_and_lead: { objections_raised: ['Price too high', 'Need spouse approval'] },
@@ -364,7 +373,11 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
       { label: 'Need spouse approval', count: 1 },
       { label: 'Price too high', count: 1 },
     ]);
-    expect(summary.competitors).toEqual([{ name: 'Acme Pest', mentions: 1, avg_competitor_price_usd: 149 }]);
+    expect(summary.competitors).toEqual([{
+      name: 'Acme Pest',
+      mentions: 1,
+      prices_by_unit: { quarter: { count: 1, avg_usd: 149 } },
+    }]);
     expect(summarizeCallsForCoachingDigest([]).totals.calls_reviewed).toBe(0);
   });
 });
@@ -379,6 +392,11 @@ describe('PR C2: Lost-Deal Flywheel & Persisted-Schema Property Notes (strict at
     expect(extractAttributedCompetitorPrice({
       customer_history: { competitor_name: 'Acme Pest' },
       service_request: { prices: [{ stated_by: 'caller', accepted: true, amount_usd: 195, evidence_quote: 'Okay 195 sounds good' }] },
+    })).toBeNull();
+    // Quote mentioning "quote" without naming the competitor must NOT misattribute Waves' own quote
+    expect(extractAttributedCompetitorPrice({
+      customer_history: { competitor_name: 'Acme Pest' },
+      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 150, evidence_quote: 'Your quote was 150 right?' }] },
     })).toBeNull();
 
     const bit = extractLostDealFlywheelBit({

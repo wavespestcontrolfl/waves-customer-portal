@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const { dateOnlyString } = require('../utils/date-only');
-const { parseETDateTime } = require('../utils/datetime-et');
+const { parseETDateTime, etDateString } = require('../utils/datetime-et');
 const { arrivalWindowRange } = require('../utils/sms-time-format');
 const { lockTriageCall } = require('../utils/triage-locks');
 const { recordAuditEvent } = require('./audit-log');
@@ -374,7 +374,9 @@ async function dismissProposal(conn, id, { actorId, expectedAt } = {}) {
     expectedUpdatedAt: expectedAt, requireVersion: true,
     beforeTransition: async (trx) => {
       const live = await trx('triage_items').where({ id }).first('payload');
-      if (!live?.payload?.reschedule_proposal) throw fail('The proposal changed. Refresh before dismissing.');
+      if (!live?.payload?.reschedule_proposal && !live?.payload?.cancel_proposal) {
+        throw fail('The proposal changed. Refresh before dismissing.');
+      }
     },
     afterTransition: (trx) => recordAuditEvent({
       actor_type: 'technician', actor_id: actorId, action: 'reschedule_proposal_dismissed',
@@ -392,17 +394,23 @@ const CANCEL_EVIDENCE_PATHS = new Set([
   '/scheduling/moved_appointment_words',
 ]);
 const CANCEL_QUOTE_RE = /\b(?:cancel(?:l?ing|lation)?|skip(?:ping)?|stop(?:ping)?|pause|hold off|don['’]?t come|not coming|won['’]?t need)\b/i;
+const NEGATED_CANCEL_RE = /\b(?:don['’]?t|do\s+not|not|never|no|didn['’]?t|won['’]?t|wouldn['’]?t)\s+(?:want\s+to\s+|need\s+to\s+)?(?:cancel(?:l?ing)?|skip(?:ping)?|stop(?:ping)?|pause)\b/i;
+
+function isAffirmativeCancelQuote(quote) {
+  const text = String(quote || '');
+  return CANCEL_QUOTE_RE.test(text) && !NEGATED_CANCEL_RE.test(text);
+}
 
 function cancelProposalEvidence(v2, transcript) {
   const turns = String(transcript || '').split('\n')
     .map((line) => line.match(/^\s*(caller|customer)\s*:\s*(.*)$/i))
     .filter(Boolean)
     .map((m) => norm(m[2]));
-  const grounded = (q) => norm(q).length >= 8 && turns.some((t) => t.includes(norm(q)));
+  const grounded = (q) => norm(q).length >= 8 && isAffirmativeCancelQuote(q) && turns.some((t) => t.includes(norm(q)));
   const quotes = (v2?.evidence || []).filter((e) => e.speaker === 'caller' && CANCEL_EVIDENCE_PATHS.has(e.field_path));
   const explicit = quotes.find((e) => grounded(e.quote));
   if (explicit) return explicit.quote;
-  const fallback = (v2?.evidence || []).find((e) => e.speaker === 'caller' && CANCEL_QUOTE_RE.test(String(e.quote || '')) && grounded(e.quote));
+  const fallback = (v2?.evidence || []).find((e) => e.speaker === 'caller' && grounded(e.quote));
   return fallback?.quote || null;
 }
 
@@ -496,12 +504,18 @@ async function listCancelProposals(conn, { limit = 100, offset = 0, now = new Da
       visitsByCustomer.get(visit.customer_id).push(visit);
     }
   }
+  const todayET = etDateString(now);
   for (const row of rows) {
     row.card_kind = 'cancel_proposal';
     row.one_tap_action = 'confirm_cancel';
     row.proposal = row.payload.cancel_proposal;
     delete row.payload;
-    const candidates = visitsByCustomer.get(row.customer_id) || [];
+    // Only upcoming visits qualify as cancellation candidates (never auto-select overdue/past visits).
+    const candidates = (visitsByCustomer.get(row.customer_id) || [])
+      .filter((visit) => {
+        const d = dateOnlyString(visit.scheduled_date);
+        return Boolean(d && d >= todayET);
+      });
     const requestedDate = dateOnlyString(row.proposal.requested_date);
     const soleDateMatches = candidates.length === 1
       && (!requestedDate || dateOnlyString(candidates[0].scheduled_date) === requestedDate);

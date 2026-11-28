@@ -71,7 +71,7 @@ async function fetchEligibleInboundCallLeads(conn, { now = new Date(), limit = 2
   const oldest = new Date(now.getTime() - RESCUE_MAX_AGE_HOURS * 3600 * 1000);
   let q = conn('leads as l')
     .join('call_log as cl', 'cl.twilio_call_sid', 'l.twilio_call_sid')
-    .modify((b) => whereNotSandboxCall(b, 'cl'))
+    .modify((b) => whereNotSandboxCall(b, 'cl.source'))
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
     .whereNull('l.estimate_id')
@@ -86,6 +86,9 @@ async function fetchEligibleInboundCallLeads(conn, { now = new Date(), limit = 2
     .where('cl.v2_extraction_status', 'valid')
     .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{meta,is_spam}', 'false') <> 'true'")
     .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{meta,is_voicemail}', 'false') <> 'true'")
+    .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{caller,ani_cannot_text}', 'false') <> 'true'")
+    .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{consent,sms_declined}', 'false') <> 'true'")
+    .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{consent,do_not_contact_request}', 'false') <> 'true'")
     .whereNotExists(function noPriorAutopilotClaim() {
       this.select(conn.raw('1'))
         .from('new_lead_phone_drip_sends as s')
@@ -144,32 +147,70 @@ async function settleAutopilotClaim(conn, { claimId, leadId, outcome, providerMe
   await conn('new_lead_phone_drip_sends').where({ id: claimId }).update({ status });
 }
 
+async function originatingCallStillEligible(conn, twilioCallSid) {
+  if (!twilioCallSid) return false;
+  const row = await whereNotSandboxCall(conn('call_log').where({
+    twilio_call_sid: twilioCallSid,
+    direction: 'inbound',
+    processing_status: 'processed',
+    v2_extraction_status: 'valid',
+  }), 'source')
+    .whereRaw("COALESCE(ai_extraction_enriched #>> '{meta,is_spam}', 'false') <> 'true'")
+    .whereRaw("COALESCE(ai_extraction_enriched #>> '{meta,is_voicemail}', 'false') <> 'true'")
+    .whereRaw("COALESCE(ai_extraction_enriched #>> '{caller,ani_cannot_text}', 'false') <> 'true'")
+    .whereRaw("COALESCE(ai_extraction_enriched #>> '{consent,sms_declined}', 'false') <> 'true'")
+    .whereRaw("COALESCE(ai_extraction_enriched #>> '{consent,do_not_contact_request}', 'false') <> 'true'")
+    .first('id');
+  return Boolean(row);
+}
+
+async function verifyLockedAutopilotState(active, { leadId, expectedPhone, claimId, lockedSet, clock, checkCallVetoes }) {
+  // Lock order matching new-lead-phone-sms-drip.js: customers FOR NO KEY UPDATE -> leads FOR NO KEY UPDATE.
+  const lockedIds = [...lockedSet].sort();
+  if (lockedIds.length) {
+    const cq = active('customers').whereIn('id', lockedIds).orderBy('id', 'asc');
+    await (typeof cq.forNoKeyUpdate === 'function' ? cq.forNoKeyUpdate() : cq).select('id');
+  }
+  const leadQ = active('leads').where({ id: leadId });
+  const fresh = await (typeof leadQ.forNoKeyUpdate === 'function' ? leadQ.forNoKeyUpdate() : leadQ).first();
+  const isResOpen = fresh && !fresh.deleted_at && !fresh.converted_at && !fresh.estimate_id
+    && fresh.is_commercial !== true && fresh.is_residential !== false
+    && UNQUOTED_OPEN_STATUSES.includes(fresh.status);
+  if (!isResOpen) {
+    return { ok: false, code: 'AUTOPILOT_LEAD_INELIGIBLE', reason: 'Lead is no longer an open unquoted residential lead' };
+  }
+  if (!phonesShareIdentity(fresh.phone, expectedPhone)) {
+    return { ok: false, code: 'AUTOPILOT_PHONE_CHANGED', reason: 'Lead phone changed before handoff' };
+  }
+  if (!(await originatingCallStillEligible(active, fresh.twilio_call_sid))) {
+    return { ok: false, code: 'AUTOPILOT_CALL_INELIGIBLE', reason: 'Originating call is no longer eligible for SMS follow-up' };
+  }
+  const recheck = await leadShouldStop(active, fresh, { now: clock(), ...(checkCallVetoes ? { checkCallVetoes } : {}) });
+  if (recheck.stop) {
+    return { ok: false, code: `AUTOPILOT_STOP_${recheck.stop.toUpperCase()}`, reason: `Stopped at handoff (${recheck.stop})` };
+  }
+  if ((recheck.matchedCustomerIds || []).some((cid) => !lockedSet.has(String(cid)))) {
+    return { ok: false, code: 'AUTOPILOT_LOCK_SET_CHANGED', reason: 'Matched customers changed', retryable: true };
+  }
+  const claim = await active('new_lead_phone_drip_sends').where({ id: claimId }).first('status');
+  if (!claim || claim.status !== 'claimed') {
+    return { ok: false, code: 'AUTOPILOT_CLAIM_NOT_OWNED', reason: 'Claim missing or already settled' };
+  }
+  if (!isInsideAutopilotSendWindow(clock())) {
+    return { ok: false, code: 'OUTSIDE_AUTOPILOT_HOURS', reason: 'Outside Mon–Sat 8 AM–8 PM ET window after handoff checks', retryable: true };
+  }
+  return { ok: true };
+}
+
 function buildAutopilotPreSendCheck({ conn, leadId, expectedPhone, claimId, clock, checkCallVetoes, lockedCustomerIds }) {
   const lockedSet = new Set((lockedCustomerIds || []).filter(Boolean).map(String));
   return async ({ dbi, database } = {}) => {
-    const active = dbi || database || conn;
     if (!isInsideAutopilotSendWindow(clock())) {
       return { ok: false, code: 'OUTSIDE_AUTOPILOT_HOURS', reason: 'Outside Mon–Sat 8 AM–8 PM ET window', retryable: true };
     }
-    const fresh = await active('leads').where({ id: leadId }).first();
-    if (!fresh || fresh.deleted_at || fresh.converted_at || fresh.estimate_id || !UNQUOTED_OPEN_STATUSES.includes(fresh.status)) {
-      return { ok: false, code: 'AUTOPILOT_LEAD_INELIGIBLE', reason: 'Lead is no longer an open unquoted lead' };
-    }
-    if (!phonesShareIdentity(fresh.phone, expectedPhone)) {
-      return { ok: false, code: 'AUTOPILOT_PHONE_CHANGED', reason: 'Lead phone changed before handoff' };
-    }
-    const recheck = await leadShouldStop(active, fresh, { now: clock(), ...(checkCallVetoes ? { checkCallVetoes } : {}) });
-    if (recheck.stop) {
-      return { ok: false, code: `AUTOPILOT_STOP_${recheck.stop.toUpperCase()}`, reason: `Stopped at handoff (${recheck.stop})` };
-    }
-    if ((recheck.matchedCustomerIds || []).some((cid) => !lockedSet.has(String(cid)))) {
-      return { ok: false, code: 'AUTOPILOT_LOCK_SET_CHANGED', reason: 'Matched customers changed', retryable: true };
-    }
-    const claim = await active('new_lead_phone_drip_sends').where({ id: claimId }).first('status');
-    if (!claim || claim.status !== 'claimed') {
-      return { ok: false, code: 'AUTOPILOT_CLAIM_NOT_OWNED', reason: 'Claim missing or already settled' };
-    }
-    return { ok: true };
+    return verifyLockedAutopilotState(dbi || database || conn, {
+      leadId, expectedPhone, claimId, lockedSet, clock, checkCallVetoes,
+    });
   };
 }
 
@@ -245,7 +286,7 @@ async function processAutopilotBatch(conn, leads, { counts, planned, limit, read
 
 async function runCallFollowupAutopilot({
   conn = db,
-  now = new Date(),
+  now = null,
   clock = null,
   dryRun = false,
   limit = 20,
@@ -255,7 +296,8 @@ async function runCallFollowupAutopilot({
   if (!callFollowupAutopilotLive()) {
     return { skipped: true, reason: 'gate_off', checked: 0, sent: 0, stopped: 0, deferred: 0 };
   }
-  const readClock = clock || (() => now);
+  // Use a live clock by default so long ticks stop cleanly at 8:00 PM ET.
+  const readClock = clock || (now ? () => now : () => new Date());
   if (!isInsideAutopilotSendWindow(readClock())) {
     return { skipped: true, reason: 'outside_send_window', checked: 0, sent: 0, stopped: 0, deferred: 0 };
   }

@@ -401,13 +401,22 @@ router.get('/proposals', async (req, res, next) => {
     const offset = Number(req.query.offset || 0);
     if (!Number.isInteger(offset) || offset < 0 || offset > 100000) return res.status(400).json({ error: 'Invalid offset' });
     const proposals = require('../services/call-reschedule-proposals');
-    const rows = await proposals.listProposals(db, {
+    const queryOpts = {
       limit: 101,
       offset,
       customerScope: ownCustomerScope(req),
       ...(techPrivacyOn(req) ? { technicianId: req.technicianId } : {}),
-    });
-    res.json(forStaffRole(req, { proposals: rows.slice(0, 100), has_more: rows.length > 100, next_offset: offset + 100 }));
+    };
+    const [rows, cancelRows] = await Promise.all([
+      proposals.listProposals(db, queryOpts),
+      proposals.listCancelProposals(db, queryOpts),
+    ]);
+    res.json(forStaffRole(req, {
+      proposals: rows.slice(0, 100),
+      cancel_proposals: cancelRows.slice(0, 100),
+      has_more: rows.length > 100 || cancelRows.length > 100,
+      next_offset: offset + 100,
+    }));
   } catch (err) { next(err); }
 });
 
