@@ -588,7 +588,7 @@ function extractReceiptUrl(metadata) {
   try {
     const meta = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
     return meta?.stripe_receipt_url || null;
-  } catch (_) {
+  } catch {
     return null;
   }
 }

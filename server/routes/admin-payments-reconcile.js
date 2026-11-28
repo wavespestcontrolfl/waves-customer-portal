@@ -465,47 +465,45 @@ async function checkStripeChargeDuplicateInLock(trx, invoiceId, stripeChargeId) 
   return null;
 }
 
-async function runReconcileTransaction(req, { invoiceId, invoice, stripeChargeId, collectedVia, settlement }) {
+async function runReconcileTransactionBody(trx, req, { invoiceId, invoice, stripeChargeId, collectedVia, settlement }) {
   const { updates, chargeDetails, triagedPiId, chargePiId, collectedAmount } = settlement;
-  return db.transaction(async (trx) => {
-    const initialOwnerId = await lockInvoiceOwnerCustomerFirst(trx, invoice);
-    if (initialOwnerId) invoice.customer_id = initialOwnerId;
-    const reservation = await require('../services/pay-combined').releaseCombinedSessionBeforeCollection(trx, invoice, { context: 'reconciling this payment' });
-    if (reservation.invoice?.customer_id) invoice.customer_id = reservation.invoice.customer_id;
+  const initialOwnerId = await lockInvoiceOwnerCustomerFirst(trx, invoice);
+  if (initialOwnerId) invoice.customer_id = initialOwnerId;
+  const reservation = await require('../services/pay-combined').releaseCombinedSessionBeforeCollection(trx, invoice, { context: 'reconciling this payment' });
+  if (reservation.invoice?.customer_id) invoice.customer_id = reservation.invoice.customer_id;
 
-    const dup = await checkStripeChargeDuplicateInLock(trx, invoiceId, stripeChargeId);
-    if (dup) return dup;
+  const dup = await checkStripeChargeDuplicateInLock(trx, invoiceId, stripeChargeId);
+  if (dup) return dup;
 
-    const fence = await checkReconcileFencesInLock(trx, { invoiceId, invoice, triagedPiId, chargePiId });
-    if (fence.conflict || fence.updated === 0) return fence;
+  const fence = await checkReconcileFencesInLock(trx, { invoiceId, invoice, triagedPiId, chargePiId });
+  if (fence.conflict || fence.updated === 0) return fence;
 
-    const rows = await trx('invoices')
-      .where({ id: invoiceId })
-      .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
-      .update(updates);
-    if (!rows) return { updated: 0 };
+  const rows = await trx('invoices')
+    .where({ id: invoiceId })
+    .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
+    .update(updates);
+  if (!rows) return { updated: 0 };
 
-    await require('../services/payment-plans').completeActivePlansForInvoice(invoiceId, trx);
-    await trx('payments').insert(buildReconcilePaymentRecord(invoice, {
-      invoiceId,
-      collectedVia,
-      collectedAmount,
-      stripeChargeId,
-      chargeDetails,
-    }));
-    await auditPaymentReconcile({
-      tech_user_id: req.technicianId || null,
-      invoice_id: invoiceId,
-      invoice_number: invoice.invoice_number,
-      collected_via: collectedVia,
-      stripe_charge_id: stripeChargeId || null,
-      amount: collectedAmount,
-      ip_address: ipFromReq(req),
-      user_agent: uaFromReq(req),
-      trx,
-    });
-    return { updated: rows };
+  await require('../services/payment-plans').completeActivePlansForInvoice(invoiceId, trx);
+  await trx('payments').insert(buildReconcilePaymentRecord(invoice, {
+    invoiceId,
+    collectedVia,
+    collectedAmount,
+    stripeChargeId,
+    chargeDetails,
+  }));
+  await auditPaymentReconcile({
+    tech_user_id: req.technicianId || null,
+    invoice_id: invoiceId,
+    invoice_number: invoice.invoice_number,
+    collected_via: collectedVia,
+    stripe_charge_id: stripeChargeId || null,
+    amount: collectedAmount,
+    ip_address: ipFromReq(req),
+    user_agent: uaFromReq(req),
+    trx,
   });
+  return { updated: rows };
 }
 
 router.post('/reconcile', requireAdmin, async (req, res, next) => {
@@ -529,7 +527,9 @@ router.post('/reconcile', requireAdmin, async (req, res, next) => {
 
     let txResult;
     try {
-      txResult = await runReconcileTransaction(req, { invoiceId, invoice, stripeChargeId, collectedVia, settlement });
+      txResult = await db.transaction(async (trx) => {
+        return runReconcileTransactionBody(trx, req, { invoiceId, invoice, stripeChargeId, collectedVia, settlement });
+      });
     } catch (releaseErr) {
       if (releaseErr.statusCode === 409) return res.status(409).json({ error: releaseErr.message });
       throw releaseErr;
