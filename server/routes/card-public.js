@@ -57,6 +57,10 @@ router.get('/:token', async (req, res, next) => {
 // when a tap can succeed. Kill switch = unset the PASS_* env vars.
 router.get('/:token/wallet.pkpass', async (req, res, next) => {
   try {
+    // no-store on EVERY outcome, including the early 404s — a cached 404
+    // from a pre-rollout tap must not outlive the PASS_* config flip
+    // (Codex P2 #2592).
+    res.set('Cache-Control', 'no-store');
     const WalletPass = require('../services/wallet-pass');
     if (!WalletPass.walletConfigured()) return res.status(404).send('Not found');
     const buf = await WalletPass.generateForToken(req.params.token);
@@ -104,6 +108,7 @@ router.get('/:token/contact.vcf', async (req, res, next) => {
       .replace(/^-+|-+$/g, '') || 'waves';
     res.set('Content-Type', 'text/vcard; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="waves-${slug}.vcf"`);
+    res.set('Cache-Control', 'private, no-store');
     res.send(vcf);
   } catch (err) {
     next(err);
