@@ -154,7 +154,7 @@ function ContactRow() {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
       <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}`, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: COLORS.white, color: COLORS.glassNavy, border: '1px solid #E7E2D7', flex: 1 }}>Call Waves</a>
     </div>
   );
 }

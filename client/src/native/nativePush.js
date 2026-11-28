@@ -258,8 +258,10 @@ async function cleanupListenerHandles(handles) {
 }
 
 async function bindPushListeners(PushNotifications) {
-  await ensureAndroidChannels(PushNotifications);
-  if (listenersBound) return;
+  if (listenersBound) {
+    await ensureAndroidChannels(PushNotifications);
+    return;
+  }
   if (listenersBindPromise) {
     await listenersBindPromise;
     return;
@@ -285,6 +287,8 @@ async function bindPushListeners(PushNotifications) {
     }, BIND_LISTENERS_TIMEOUT_MS);
     (async () => {
       try {
+        await ensureAndroidChannels(PushNotifications);
+        if (aborted) throw createBindTimeoutError();
         await register(PushNotifications.addListener('registration', async (t) => {
           const registered = t?.value && await postToken(t.value);
           finishRegistration(registered ? 'granted' : 'registration_unavailable');
@@ -351,7 +355,12 @@ export async function nativePushPermissionState() {
   if (!isNativeApp()) return 'unavailable';
   try {
     const { PushNotifications } = await pushPlugin();
-    await bindPushListeners(PushNotifications);
+    try {
+      await bindPushListeners(PushNotifications);
+    } catch {
+      // Listener setup failures must not mask live OS permission or trigger
+      // revocation of a still-granted device token.
+    }
     return permissionValue(await PushNotifications.checkPermissions());
   } catch {
     return 'unavailable';

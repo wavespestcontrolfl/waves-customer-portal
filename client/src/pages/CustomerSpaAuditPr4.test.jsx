@@ -58,32 +58,39 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     nativeState.native = true;
     nativeState.platform = 'ios';
     const perm = await nativePushPermissionState();
-    expect(perm).toBe('unavailable');
+    // Preserves live OS permission even when listener setup fails partway.
+    expect(perm).toBe('granted');
     expect(removeFirst).toHaveBeenCalledTimes(1);
     expect(removeSecond).toHaveBeenCalledTimes(1);
   });
 
-  it('nativePush releases a stalled bind on timeout so a retry succeeds and removes late handles', async () => {
+  it('nativePush releases a stalled bind or Android channel setup on timeout so retries succeed and late handles clean up', async () => {
     vi.useFakeTimers();
     try {
       let resolveStalled;
       const removeLate = vi.fn(async () => {});
+      pushMock.createChannel.mockImplementationOnce(() => new Promise(() => {}));
       pushMock.addListener
         .mockImplementationOnce(() => new Promise((resolve) => {
           resolveStalled = () => resolve({ remove: removeLate });
         }))
         .mockResolvedValue({ remove: vi.fn(async () => {}) });
 
+      // Stalled Android createChannel times out without wedging subsequent retries.
       nativeState.native = true;
+      nativeState.platform = 'android';
+      const channelStalled = nativePushPermissionState();
+      await vi.advanceTimersByTimeAsync(10001);
+      await expect(channelStalled).resolves.toBe('granted');
+
+      // Stalled addListener times out, retry succeeds, and late handle is removed.
       nativeState.platform = 'ios';
       const firstPromise = nativePushPermissionState();
       await vi.advanceTimersByTimeAsync(10001);
-      await expect(firstPromise).resolves.toBe('unavailable');
+      await expect(firstPromise).resolves.toBe('granted');
 
-      // Retry succeeds immediately while first stalled addListener is still pending.
       await expect(nativePushPermissionState()).resolves.toBe('granted');
 
-      // Late resolution of the timed-out addListener cleans up its own handle.
       resolveStalled();
       await vi.advanceTimersByTimeAsync(0);
       expect(removeLate).toHaveBeenCalledTimes(1);
