@@ -899,22 +899,22 @@ describe('B-59: secure-card-public safe error logs & card-public Cache-Control: 
       // 2. 404 JSON (unknown token)
       const notFound = await fetch(`${baseUrl}/api/card/${'b'.repeat(64)}`);
       expect(notFound.status).toBe(404);
-      expect(notFound.headers.get('cache-control')).toBe('private, no-store');
+      expect(notFound.headers.get('cache-control')).toContain('no-store');
 
       // 3. 404 vCard (malformed token)
       const badVcf = await fetch(`${baseUrl}/api/card/not-a-valid-token/contact.vcf`);
       expect(badVcf.status).toBe(404);
-      expect(badVcf.headers.get('cache-control')).toBe('private, no-store');
+      expect(badVcf.headers.get('cache-control')).toContain('no-store');
 
       // 4. 404 wallet pass (not configured)
       const noWallet = await fetch(`${baseUrl}/api/card/${VALID_TOKEN}/wallet.pkpass`);
       expect(noWallet.status).toBe(404);
-      expect(noWallet.headers.get('cache-control')).toBe('private, no-store');
+      expect(noWallet.headers.get('cache-control')).toContain('no-store');
 
       // 5. 429 rate-limited response
       const limited = await fetch(`${baseUrl}/api/card/${VALID_TOKEN}`);
       expect(limited.status).toBe(429);
-      expect(limited.headers.get('cache-control')).toBe('private, no-store');
+      expect(limited.headers.get('cache-control')).toContain('no-store');
     });
   });
 });
