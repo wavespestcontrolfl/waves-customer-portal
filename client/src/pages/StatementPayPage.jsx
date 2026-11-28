@@ -20,6 +20,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useGlassSurface } from '../glass/glass-engine';
 import { useParams } from "react-router-dom";
+import { useNoIndexMeta, usePageTitle } from "../hooks/useNoIndexMeta";
 // COLORS is used ONLY inside the Stripe Elements appearance config — the
 // Stripe iframe can't resolve our CSS vars, so it needs literals (same
 // pattern as PayPageV2). All inline page styles use theme-doc roles.
@@ -66,6 +67,11 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
   const mountRef = useRef(null);
   const elementsRef = useRef(null);
   const stripeRef = useRef(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // Bank first (owner 2026-11-01): the Payment Element lists US bank account
   // first, so its open row at mount is bank. Seed the ref + state to match —
   // Stripe is not guaranteed to fire a 'change' event at mount.
@@ -95,6 +101,11 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
   useEffect(() => {
     if (!publishableKey || !clientSecret) return undefined;
     let cancelled = false;
+    let paymentElement = null;
+    setReady(false);
+    setAwaitingConfirm(false);
+    setQuote(null);
+    setElementError(null);
     setLoadFailed(false);
     (async () => {
       try {
@@ -152,7 +163,7 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
         const billingDetails = {};
         if (billingName) billingDetails.name = billingName;
         if (billingEmail) billingDetails.email = billingEmail;
-        const paymentElement = elements.create("payment", {
+        paymentElement = elements.create("payment", {
           layout: { type: "accordion", defaultCollapsed: false, radios: true, spacedAccordionItems: true },
           paymentMethodOrder: ["us_bank_account", "card"],
           wallets: { applePay: "never", googlePay: "never" },
@@ -171,12 +182,20 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
             setSelectedMethod(next);
           }
         });
+        if (cancelled || !mountRef.current) {
+          try { paymentElement.destroy?.(); } catch { /* ignore */ }
+          paymentElement = null;
+          return;
+        }
         paymentElement.mount(mountRef.current);
       } catch (err) {
         if (!cancelled) setLoadFailed(true);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      try { paymentElement?.destroy?.(); } catch { /* ignore */ }
+    };
   }, [publishableKey, clientSecret]);
 
   // Card: submit → createPaymentMethod → /quote → show surcharge. ACH: confirm now.
@@ -198,6 +217,7 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
           confirmParams: { return_url: returnUrl },
           redirect: "if_required",
         });
+        if (!mountedRef.current) return;
         if (error) { setElementError(error.message); setProcessingSync(false); return; }
         if (pi && (pi.status === "succeeded" || pi.status === "processing")) onSuccess?.(pi);
         else if (pi?.status === "requires_action") {
@@ -211,8 +231,10 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
           }
           setElementError("Additional verification required.");
           setProcessingSync(false);
+        } else {
+          setElementError("Payment was not completed. Please try again.");
+          setProcessingSync(false);
         }
-        else onSuccess?.(pi);
       } catch (err) {
         setElementError(err.message || "Payment failed.");
         setProcessingSync(false);
@@ -228,7 +250,7 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
       const { error: pmError, paymentMethod } = await stripeRef.current.createPaymentMethod({ elements: elementsRef.current });
       if (pmError) { setElementError(pmError.message); setProcessingSync(false); return; }
 
-      const res = await fetch(`${API_BASE}/pay/statement/${token}/quote`, {
+      const res = await fetch(`${API_BASE}/pay/statement/${encodeURIComponent(token)}/quote`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ paymentMethodId: paymentMethod.id }),
@@ -242,7 +264,7 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
       setElementError(err.message || "Payment failed.");
       setProcessingSync(false);
     }
-  }, [processing, token, onSuccess]);
+  }, [processing, token, onSuccess, onBankVerificationPending]);
 
   // Card: Step 2 — apply surcharge + confirm. Settles via webhook, not here.
   //
@@ -259,16 +281,18 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
     setElementError(null);
     const fail = (message) => onFinalizeFailed?.(message || "Payment was not completed. Please try again.");
     try {
-      const res = await fetch(`${API_BASE}/pay/statement/${token}/finalize`, {
+      const res = await fetch(`${API_BASE}/pay/statement/${encodeURIComponent(token)}/finalize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ quoteToken: quote.quoteToken }),
       });
       const result = await res.json().catch(() => ({}));
+      if (!mountedRef.current) return;
       if (!res.ok) { fail(result.error || "Payment failed."); return; }
 
       if (result.requiresAction && result.clientSecret) {
         const { error: actionError, paymentIntent: actionPI } = await stripeRef.current.handleNextAction({ clientSecret: result.clientSecret });
+        if (!mountedRef.current) return;
         if (actionError) { fail(actionError.message); return; }
         if (actionPI && (actionPI.status === "succeeded" || actionPI.status === "processing")) {
           onSuccess?.({ id: actionPI.id, status: actionPI.status });
@@ -347,7 +371,15 @@ export default function StatementPayPage() {
   // retired; the pay lane renders the same scene as every glass surface).
   // Native data-glass markup — no classify() walker on this page.
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Statement Payment | Waves Pest Control');
   const { token } = useParams();
+  // Key by token so navigating to another statement unmounts the prior tree
+  // and isolates every in-flight payment confirmation and setup response.
+  return <StatementPayPageInner key={token} token={token} />;
+}
+
+function StatementPayPageInner({ token }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null); // null | notfound | temporary
@@ -389,7 +421,7 @@ export default function StatementPayPage() {
     let alive = true;
     setLoading(true);
     setError(null);
-    fetch(`${API_BASE}/pay/statement/${token}`)
+    fetch(`${API_BASE}/pay/statement/${encodeURIComponent(token)}`)
       .then((r) => {
         if (r.status === 404 || r.status === 410) {
           const err = new Error('not found'); err.notFound = true; throw err;
@@ -450,7 +482,7 @@ export default function StatementPayPage() {
     // statement (the failed-redirect window).
     if (!data.statement?.payable && !retryAfterRedirect) return;
     let alive = true;
-    fetch(`${API_BASE}/pay/statement/${token}/setup`, {
+    fetch(`${API_BASE}/pay/statement/${encodeURIComponent(token)}/setup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),

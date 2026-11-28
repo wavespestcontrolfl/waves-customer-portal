@@ -5,6 +5,7 @@ import { useAuth, tokenCustomerId, tokenContactKey } from '../hooks/useAuth';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
 import usePortalActivity from '../hooks/usePortalActivity';
+import { usePageTitle } from '../hooks/useNoIndexMeta';
 import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
@@ -4685,7 +4686,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
             )}
             <button type="button" aria-label="Close photo" data-glass-pill="" onClick={() => setLightbox(null)}
               style={{
-                position: 'absolute', top: -10, right: -10, width: 36, height: 36, borderRadius: '50%',
+                position: 'absolute', top: -10, right: -10, width: 44, height: 44, borderRadius: '50%',
                 border: 'none', background: B.white, color: B.navy, fontSize: 18, fontWeight: 700, cursor: 'pointer',
               }}>×</button>
           </div>
@@ -8546,7 +8547,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               <div style={{ fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Authorize Auto Pay</div>
               <button type="button" aria-label="Close" onClick={() => setDefaultConsentPrompt(null)} style={{
                 background: 'transparent', border: 'none', cursor: 'pointer', color: muted, lineHeight: 1,
-                width: 36, height: 36, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 44, height: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               }}><Icon name="close" size={20} strokeWidth={2} /></button>
             </div>
             <div style={{ fontSize: 14, color: muted, lineHeight: 1.5, marginBottom: 14 }}>
@@ -8560,8 +8561,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               headline="Use this payment method for Auto Pay"
             />
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
-              <button data-glass-accent="" type="button" onClick={() => setDefaultConsentPrompt(null)} style={secondaryButton}>Cancel</button>
+              <button type="button" onClick={() => setDefaultConsentPrompt(null)} style={secondaryButton}>Cancel</button>
               <button
+                data-glass-accent=""
                 type="button"
                 disabled={!defaultConsentChecked || defaultConsentSaving}
                 onClick={confirmDefaultConsent}
@@ -8593,7 +8595,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               <div style={{ fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Add Payment Method</div>
               <button type="button" aria-label="Close" onClick={closeAddCard} disabled={stripeLoading} style={{
                 background: 'transparent', border: 'none', cursor: stripeLoading ? 'not-allowed' : 'pointer', color: muted, lineHeight: 1,
-                width: 36, height: 36, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 44, height: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                 opacity: stripeLoading ? 0.5 : 1,
               }}><Icon name="close" size={20} strokeWidth={2} /></button>
             </div>
@@ -18943,6 +18945,7 @@ function usePendingProfileState(customer) {
 }
 
 export default function PortalPage() {
+  usePageTitle('Customer Portal | Waves Pest Control');
   const { customer, customerSaved = false, sessionEpoch, logout, properties, propertiesError, refreshProperties, switchProperty, refreshCustomer, selectedProperty = null, propertyScope = 'profile' } = useAuth();
   const isMobileShell = useIsMobile(900);
   // C4: /auth/me reports `cancelled` for a churned account admitted under
