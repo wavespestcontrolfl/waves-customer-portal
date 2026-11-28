@@ -595,6 +595,7 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
         position: 'fixed', inset: 0, zIndex: 400,
         background: 'rgba(15,23,42,0.42)',
         backdropFilter: 'blur(5px)',
+        WebkitBackdropFilter: 'blur(5px)',
         display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
       }}
     >

@@ -1085,6 +1085,16 @@ function isFirstDeliveryRow(row) {
 
 // POST / — create invoice manually
 // Named so the Intelligence Bar's create_invoice card (createInvoiceFromBar, below) runs this very handler.
+function shouldReconcileSetupFeeAfterCreate(stampedEstimateId, ibApproved) {
+  return Boolean(stampedEstimateId) && ibApproved?.deferSetupFeeReconcile !== true;
+}
+
+async function runIbPostCreateHook(trx, ibApproved, created) {
+  if (typeof ibApproved?.callerPostCreate === 'function') {
+    await ibApproved.callerPostCreate(trx, created);
+  }
+}
+
 const invoiceCreateHandler = async (req, res, next) => {
   try {
     // req.ibApprovedCreate is set only by createInvoiceFromBar (never an HTTP field): the scope the card was approved under
@@ -1147,10 +1157,11 @@ const invoiceCreateHandler = async (req, res, next) => {
           throw Object.assign(new Error('The invoice total differs from the one the card showed, so nothing was created.'),
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
+        await runIbPostCreateHook(trx, ibApproved, created);
         return created;
       })
       : await InvoiceService.create(createArgs);
-    if (stampedEstimateId) {
+    if (shouldReconcileSetupFeeAfterCreate(stampedEstimateId, ibApproved)) {
       // Post-commit retirement: the new coverage rewrites/resolves the
       // parked alert now, not on the next completion. Best-effort — the
       // invoice exists either way, and completion reconciles again.
@@ -3228,7 +3239,7 @@ router.get('/:id/credit-context', async (req, res, next) => {
 // money in flight the request is refused for manual review.
 
 async function runApplyCreditPostCommitEffects({
-  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId,
+  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole,
 }) {
   try {
     const FollowUps = require('../services/invoice-followups');
@@ -3259,7 +3270,12 @@ async function runApplyCreditPostCommitEffects({
 
   try {
     const { closeOutVisitForIssuedInvoice } = require('../services/invoice-issued-closeout');
-    await closeOutVisitForIssuedInvoice({ invoiceId: id, trigger: 'paid', actorTechnicianId: technicianId || null });
+    await closeOutVisitForIssuedInvoice({
+      invoiceId: id,
+      trigger: 'paid',
+      actorTechnicianId: technicianId || null,
+      actorRole: actorRole || null,
+    });
   } catch (err) {
     logger.warn(`[admin-invoices:apply-credit] visit closeout failed: ${err.message}`);
   }
@@ -3473,6 +3489,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
       recordedBy,
       trimmedNote,
       technicianId: req.technicianId || null,
+      actorRole: req.techRole || null,
     });
     res.json({
       ok: true,
@@ -3612,6 +3629,15 @@ router.post('/:id/reverse-prepaid', requireAdmin, async (req, res, next) => {
             const err = new Error(lockedRefusal); err.statusCode = 409; err.isOperational = true; throw err;
           }
         }
+
+        // B-33: lock linked WDO projects (canonical invoices → projects order)
+        // and refuse reversing a prepaid invoice once its held FDACS report
+        // has started releasing or been delivered.
+        await require('../services/project-report-hold').assertNoReleasedWdoReportHoldForInvoice(
+          trx,
+          id,
+          { lock: true, action: 'reverse_prepaid', when: isPrepaid },
+        );
 
         const { balanceAfter } = await CustomerCredit.postCreditMovement({
           customerId: locked.customer_id,

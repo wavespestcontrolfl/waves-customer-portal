@@ -3,12 +3,13 @@
 // current → new price, the effective date, what stays the same, and the
 // no-action-needed / cancel-anytime terms — never "renewal" language (the
 // recurring service has no fixed term).
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import DocumentActionBar from '../components/DocumentActionBar';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import {
   DOC,
@@ -190,7 +191,10 @@ function LoadingSkeleton() {
 
 export default function PriceChangeNoticePage() {
   const { token } = useParams();
+  const prevTokenRef = useRef(token);
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Service Pricing Update | Waves Pest Control');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null); // null | notfound | temporary
   const [loading, setLoading] = useState(true);
@@ -198,11 +202,15 @@ export default function PriceChangeNoticePage() {
 
   useEffect(() => {
     let cancelled = false;
+    if (prevTokenRef.current !== token) {
+      prevTokenRef.current = token;
+      setData(null);
+    }
     async function load() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`${API_BASE}/public/price-change/${token}`);
+        const res = await fetch(`${API_BASE}/public/price-change/${encodeURIComponent(token || '')}`);
         if (res.status === 404 || res.status === 410) { if (!cancelled) setError('notfound'); return; }
         if (!res.ok) { if (!cancelled) setError('temporary'); return; }
         const json = await res.json();
@@ -329,7 +337,6 @@ export default function PriceChangeNoticePage() {
   return (
     <>
       <style>{PRINT_STYLE}</style>
-      <meta name="robots" content="noindex, nofollow" />
       <WavesShell variant="customer" topBar="solid">
         <div data-glass-clear="" style={{ flex: 1, background: SURFACE.page }}>
           {content}

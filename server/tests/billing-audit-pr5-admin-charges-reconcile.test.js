@@ -635,6 +635,7 @@ describe('B-56b: admin-invoices apply-credit & send hardening', () => {
         invoiceId: 'inv-1',
         trigger: 'paid',
         actorTechnicianId: 'admin-1',
+        actorRole: 'admin',
       });
     });
   });

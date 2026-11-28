@@ -337,6 +337,8 @@ async function proposeCallFixes({ dbi = db, now = new Date() } = {}) {
 
 module.exports = {
   AREA,
+  EVIDENCE_TYPE,
+  EVIDENCE_KEY_SQL,
   providerForModel,
   leadWithoutReading,
   FIELDS,

@@ -40,6 +40,7 @@ const LAST_TOKEN_KEY = 'waves_native_push_token';
 // retries it instead of leaving a heartbeated token silently active.
 const PENDING_REVOKE_KEY = 'waves_native_push_revoke_pending';
 let listenersBound = false;
+let listenersBindPromise = null;
 let pushPluginPromise = null;
 // Logout's unsubscribe request while it's on the wire. postToken() awaits it
 // so a quick logout→login re-subscribe can't reach the server first and then
@@ -241,50 +242,104 @@ async function ensureAndroidChannels(PushNotifications) {
   );
 }
 
-async function bindPushListeners(PushNotifications) {
-  await ensureAndroidChannels(PushNotifications);
-  if (listenersBound) return;
-  listenersBound = true;
-  try {
-    await PushNotifications.addListener('registration', async (t) => {
-      const registered = t?.value && await postToken(t.value);
-      finishRegistration(registered ? 'granted' : 'registration_unavailable');
-    });
-    await PushNotifications.addListener('registrationError', (err) => {
-      // Native errors carry no attempt ID and may arrive after a timeout.
-      // Keep them diagnostic: each active attempt has its own deadline,
-      // so a stale error cannot cancel a retry that is still registering.
-      console.error('[nativePush] push registration error:', err?.error || err);
-    });
-    await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-      // Best-effort "opened from a push" beacon (server-gated by
-      // GATE_PORTAL_ACTIVITY). It goes out BEFORE the navigation below (which
-      // replaces the page) and can never block or break the tap handling. It is
-      // one fire-and-forget request; the server records it only for a bell
-      // notification it can prove belongs to the signed-in customer (routed-SMS
-      // pushes and other-profile taps are not counted). A lost beacon is an
-      // uncounted open (no parking or replay).
-      try { reportPushOpen(action?.notification?.data); } catch { /* best-effort */ }
-      const url = action?.notification?.data?.url;
-      if (url && typeof window !== 'undefined') navigateToCustomerUrl(url);
-    });
-    await PushNotifications.addListener('pushNotificationReceived', () => {
-      window.dispatchEvent(new Event('waves:native-notification'));
-    });
-    const { App } = await import('@capacitor/app');
-    await App.addListener('appStateChange', ({ isActive }) => {
-      // Permission may change in OS Settings without restarting this app.
-      // Reconcile the token on every return, including outside Settings.
-      if (isActive) {
-        void initNativePush();
-        window.dispatchEvent(new Event('waves:native-notification'));
-      }
-    });
-  } catch (error) {
-    // A partial bind must be retryable after an app/plugin recovery.
-    listenersBound = false;
-    throw error;
+const BIND_LISTENERS_TIMEOUT_MS = 10000;
+
+function createBindTimeoutError() {
+  const err = new Error('push listener bind timed out');
+  err.name = 'TimeoutError';
+  return err;
+}
+
+async function cleanupListenerHandles(handles) {
+  while (handles.length) {
+    const handle = handles.pop();
+    try { await handle?.remove?.(); } catch { /* best-effort */ }
   }
+}
+
+async function bindPushListeners(PushNotifications) {
+  if (listenersBound) {
+    await ensureAndroidChannels(PushNotifications);
+    return;
+  }
+  if (listenersBindPromise) {
+    await listenersBindPromise;
+    return;
+  }
+  let aborted = false;
+  const handles = [];
+  const register = async (promise) => {
+    const handle = await promise;
+    if (aborted) {
+      try { await handle?.remove?.(); } catch { /* best-effort */ }
+      throw createBindTimeoutError();
+    }
+    handles.push(handle);
+    return handle;
+  };
+  let timer = null;
+  const bind = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      aborted = true;
+      if (listenersBindPromise === bind) listenersBindPromise = null;
+      void cleanupListenerHandles(handles);
+      reject(createBindTimeoutError());
+    }, BIND_LISTENERS_TIMEOUT_MS);
+    (async () => {
+      try {
+        await ensureAndroidChannels(PushNotifications);
+        if (aborted) throw createBindTimeoutError();
+        await register(PushNotifications.addListener('registration', async (t) => {
+          const registered = t?.value && await postToken(t.value);
+          finishRegistration(registered ? 'granted' : 'registration_unavailable');
+        }));
+        await register(PushNotifications.addListener('registrationError', (err) => {
+          // Native errors carry no attempt ID and may arrive after a timeout.
+          // Keep them diagnostic: each active attempt has its own deadline,
+          // so a stale error cannot cancel a retry that is still registering.
+          console.error('[nativePush] push registration error:', err?.error || err);
+        }));
+        await register(PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+          // Best-effort "opened from a push" beacon (server-gated by
+          // GATE_PORTAL_ACTIVITY). It goes out BEFORE the navigation below (which
+          // replaces the page) and can never block or break the tap handling. It is
+          // one fire-and-forget request; the server records it only for a bell
+          // notification it can prove belongs to the signed-in customer (routed-SMS
+          // pushes and other-profile taps are not counted). A lost beacon is an
+          // uncounted open (no parking or replay).
+          try { reportPushOpen(action?.notification?.data); } catch { /* best-effort */ }
+          const url = action?.notification?.data?.url;
+          if (url && typeof window !== 'undefined') navigateToCustomerUrl(url);
+        }));
+        await register(PushNotifications.addListener('pushNotificationReceived', () => {
+          window.dispatchEvent(new Event('waves:native-notification'));
+        }));
+        const { App } = await import('@capacitor/app');
+        if (aborted) throw createBindTimeoutError();
+        await register(App.addListener('appStateChange', ({ isActive }) => {
+          // Permission may change in OS Settings without restarting this app.
+          // Reconcile the token on every return, including outside Settings.
+          if (isActive) {
+            void initNativePush();
+            window.dispatchEvent(new Event('waves:native-notification'));
+          }
+        }));
+        if (aborted) throw createBindTimeoutError();
+        clearTimeout(timer);
+        listenersBound = true;
+        if (listenersBindPromise === bind) listenersBindPromise = null;
+        resolve();
+      } catch (error) {
+        clearTimeout(timer);
+        aborted = true;
+        await cleanupListenerHandles(handles);
+        if (listenersBindPromise === bind) listenersBindPromise = null;
+        reject(error);
+      }
+    })();
+  });
+  listenersBindPromise = bind;
+  await bind;
 }
 
 function permissionValue(permission) {
@@ -300,7 +355,12 @@ export async function nativePushPermissionState() {
   if (!isNativeApp()) return 'unavailable';
   try {
     const { PushNotifications } = await pushPlugin();
-    await bindPushListeners(PushNotifications);
+    try {
+      await bindPushListeners(PushNotifications);
+    } catch {
+      // Listener setup failures must not mask live OS permission or trigger
+      // revocation of a still-granted device token.
+    }
     return permissionValue(await PushNotifications.checkPermissions());
   } catch {
     return 'unavailable';

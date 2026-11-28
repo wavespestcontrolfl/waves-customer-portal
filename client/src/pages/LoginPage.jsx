@@ -5,6 +5,7 @@ import { COLORS as B, FONTS } from '../theme-brand';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import Icon from '../components/Icon';
 import { useGlassSurface } from '../glass/glass-engine';
+import { usePageTitle } from '../hooks/useNoIndexMeta';
 import { WavesShell } from '../components/brand';
 import { isNativeApp } from '../native/platform';
 
@@ -152,6 +153,7 @@ export default function LoginPage() {
   const verifyingRef = useRef(false);
   const lastSubmittedCodeRef = useRef('');
   useGlassSurface(true);
+  usePageTitle('Sign In | Waves Pest Control');
 
   useEffect(() => {
     if (isAuthenticated) navigate(nextPath, { replace: true });
@@ -169,13 +171,16 @@ export default function LoginPage() {
     if (digits.length !== 10 || sending) return;
     setSending(true);
     setResendNotice(false);
-    const success = await sendCode(`+1${digits}`);
-    setSending(false);
-    if (success) {
-      setCode('');
-      lastSubmittedCodeRef.current = '';
-      setStep('code');
-      if (resend) setResendNotice(true);
+    try {
+      const success = await sendCode(`+1${digits}`);
+      if (success) {
+        setCode('');
+        lastSubmittedCodeRef.current = '';
+        setStep('code');
+        if (resend) setResendNotice(true);
+      }
+    } finally {
+      setSending(false);
     }
   };
 
@@ -185,15 +190,16 @@ export default function LoginPage() {
     lastSubmittedCodeRef.current = codeValue;
     setSending(true);
     setResendNotice(false);
+    let navigated = false;
     try {
       const success = await verifyCode(`+1${phoneDigits(phone)}`, codeValue);
       if (success) {
+        navigated = true;
         navigate(nextPath, { replace: true });
-      } else {
-        setSending(false);
       }
     } finally {
       verifyingRef.current = false;
+      if (!navigated) setSending(false);
     }
   }, [code, phone, verifyCode, navigate, nextPath]);
 
@@ -464,10 +470,12 @@ export default function LoginPage() {
         .portal-login-submit:not(:disabled):hover {
           background: var(--brand-hover);
         }
+        html[data-glass-theme] .portal-login-submit[data-glass-accent]:disabled,
         .portal-login-submit:disabled {
           cursor: not-allowed;
-          background: #D8D0C0;
-          color: #fff;
+          background: #E2DCD0 !important;
+          color: #3F4A65 !important;
+          opacity: 1 !important;
         }
         .portal-login-secondary {
           margin-top: 8px;
@@ -733,7 +741,7 @@ export default function LoginPage() {
 
           <div className="portal-login-help" aria-label="Support links" data-glass="soft" style={{ position: 'relative' }}>
             {SUPPORT_LINKS.map(link => (
-              <a key={link.label} href={link.href} data-glass-accent="" style={{ position: 'relative' }}>
+              <a key={link.label} href={link.href} data-glass="chip" style={{ position: 'relative' }}>
                 <Icon name={link.icon} size={15} strokeWidth={2} />
                 {link.label}
               </a>

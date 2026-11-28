@@ -2551,7 +2551,7 @@ creates a placeholder first name. The explicitly linked profile
 name through `propagateCustomerNameChange`; phone-matched or sibling profiles
 never do.
 
-Annual prepay on a multi-service plan (2026-11-19). GET `/api/estimates/:token/data` stamps `annualPrepayEligible: false` on EVERY entry of `pricing.serviceCadenceCombos` (it used to stamp only the combos with a mosquito axis) and, unless the data accept persists holds exactly one recurring unit, sends `pricing.annualPrepayEligible: false` and `annualPrepayEligible: false` on every `pricing.frequencies` and `pricing.hiddenLawnFrequencies` entry (accept resolves a submitted key from both). The count is accept's: `annualPrepayRecurringUnitCount` over the supplemented rows, and on an estimate with a priced one-time pest choice over the pest rows only, because a recurring choice there keeps only the pest rows (`withPestOnlyRecurringChoice`, what accept persists). Accept persists that filter only when a priced frequency resolves, so a bundle with no priced frequency (and accept with no selected tier) counts the rows unfiltered. More than one unit is a multi-service plan the converter refuses. Zero units is no plan to prepay: a one-time pest choice beside only non-pest recurring rows (a single lawn row, for example) leaves none. A count that throws is unknown, never one unit, so it closes prepay too. A termite annual plan counts the same way: accept parks it for the annual agreement's signature, but activation runs the same conversion and refuses a multi-service prepay, so a termite annual plan bundled with another recurring service gets no prepay offer and accept refuses it (`400`) before any park. A solo termite annual plan is one unit and keeps its offer. An estimate that names a termite annual plan (the mapped `result.results.tmBait` included, `selectedTermiteAnnualPlanRows`) counts its recurring rows before the pest-only filter, because that filter drops the termite row while the plan stays named: termite plus pest is two units even beside a priced one-time pest choice. Its one unit must also be the termite row (`recurringServiceKey` `termite_bait`, after the rental fold): a named plan whose only recurring row is pest gets no prepay and no park. That pass runs after the mosquito tier stamp, so a legacy estimate with its mosquito ladder in `result.recurring` and a second service in the root recurring block cannot get a monthly-tier `true` back. The server-rendered page (`GET /estimate/:token`) applies the same count to its own "pay the year" block. `PUT /api/estimates/:token/accept` already refused annual prepay for a bundle choice and the converter already fails a multi-service prepay closed, so the refusal itself is unchanged. One HTTP response is earlier: a prepay request with no cadence map on such a plan now gets `400 annual prepay is not available for this estimate` at accept's prepay check (`acceptPrepayAvailable`), which applies the same unit count whether or not a priced frequency resolves (a bundle whose engine replay failed has none, and the service mix alone would admit the plan). A multi-service plan used to pass that check and fail at conversion (`422`, `ANNUAL_PREPAY_MULTI_SERVICE_UNSUPPORTED`); a zero-unit plan used to reach conversion with no recurring service to cover. With prepay closed, no fee says `waivedWithPrepay: true`. The fee lines themselves are unchanged: on a legacy plan split across the two recurring blocks, the page's fee readers see one block and can still show a WaveGuard setup fee that accept, reading both, would not bill. Which reader is right is a separate owner ruling; no estimate sent in the 120 days before 2026-11-19 had that shape. What changes is that the page no longer offers "pay the year" (or the setup-fee waiver line that rides it) where accept cannot honor it. A plan with exactly one recurring unit is unchanged. No new key, no new route, no new exposure, and no amount, price or message changes.
+Annual prepay on a multi-service plan (2026-11-19). GET `/api/estimates/:token/data` stamps `annualPrepayEligible: false` on EVERY entry of `pricing.serviceCadenceCombos` (it used to stamp only the combos with a mosquito axis) and, unless the data accept persists holds exactly one recurring unit, sends `pricing.annualPrepayEligible: false` and `annualPrepayEligible: false` on every `pricing.frequencies` and `pricing.hiddenLawnFrequencies` entry (accept resolves a submitted key from both). The count is accept's: `annualPrepayRecurringUnitCount` over the supplemented rows, and on an estimate with a priced one-time pest choice over the pest rows only, because a recurring choice there keeps only the pest rows (`withPestOnlyRecurringChoice`, what accept persists). Accept persists that filter only when a priced frequency resolves, so a bundle with no priced frequency (and accept with no selected tier) counts the rows unfiltered. More than one unit is a multi-service plan the converter refuses. Zero units is no plan to prepay: a one-time pest choice beside only non-pest recurring rows (a single lawn row, for example) leaves none. A count that throws is unknown, never one unit, so it closes prepay too. A termite annual plan counts the same way: accept parks it for the annual agreement's signature, but activation runs the same conversion and refuses a multi-service prepay, so a termite annual plan bundled with another recurring service gets no prepay offer and accept refuses it (`400`) before any park. A solo termite annual plan is one unit and keeps its offer. An estimate that names a termite annual plan (the mapped `result.results.tmBait` included, `selectedTermiteAnnualPlanRows`) counts its recurring rows before the pest-only filter, because that filter drops the termite row while the plan stays named: termite plus pest is two units even beside a priced one-time pest choice. Its one unit must also be the termite row (`recurringServiceKey` `termite_bait`, after the rental fold): a named plan whose only recurring row is pest gets no prepay and no park. That pass runs after the mosquito tier stamp, so a legacy estimate with its mosquito ladder in `result.recurring` and a second service in the root recurring block cannot get a monthly-tier `true` back. The server-rendered page (`GET /estimate/:token`) applies the same count to its own "pay the year" block. `PUT /api/estimates/:token/accept` already refused annual prepay for a bundle choice and the converter already fails a multi-service prepay closed, so the refusal itself is unchanged. One HTTP response is earlier: a prepay request with no cadence map on such a plan now gets `400 annual prepay is not available for this estimate` at accept's prepay check (`acceptPrepayAvailable`), which applies the same unit count whether or not a priced frequency resolves (a bundle whose engine replay failed has none, and the service mix alone would admit the plan). A multi-service plan used to pass that check and fail at conversion (`422`, `ANNUAL_PREPAY_MULTI_SERVICE_UNSUPPORTED`); a zero-unit plan used to reach conversion with no recurring service to cover. With prepay closed, no fee says `waivedWithPrepay: true`. The fee lines themselves are unchanged: on a legacy plan split across the two recurring blocks, the page's fee readers see one block and can still show a WaveGuard setup fee that accept, reading both, would not bill. Which reader is right is a separate owner ruling; no estimate sent in the 120 days before 2026-11-19 had that shape. What changes is that the page no longer offers "pay the year" (or the setup-fee waiver line that rides it) where accept cannot honor it. A plan with exactly one recurring unit is unchanged, except for moving-flow new-home estimates (`estimate_data.move.moveId` set, 2026-11-27): moving estimates stay pay-per-application on `GET /api/estimates/:token/data`, `GET /estimate/:token` (SSR), and `PUT /api/estimates/:token/accept` (`400 annual prepay is not available for this estimate`), with `waivedWithPrepay: false`, so accepting a single-service moving estimate never flips `billing_mode` to `annual_prepay` and deadlocks Apply move. No new key, no new route, no new exposure, and no amount, price or message changes.
 
 Year-1 annual prepay percentage discount gate (`GATE_NO_YEAR1_PREPAY_DISCOUNT`, owner 2026-11-27, ships dark / default off). When `GATE_NO_YEAR1_PREPAY_DISCOUNT=true`, newly created estimates stamp server-owned `pricingMetadata.year1PrepayNoPercent: true` (stripped from client-posted inputs by `CLIENT_IDENTITY_FIELDS` and preserved verbatim across revisions/replays so pre-gate quotes keep 5% and stamped quotes keep 0% across gate transitions). For stamped estimates, `estimate-converter.js` returns a `0%` Year-1 prepay discount (`discountRate: 0, protectedFloor: 0`) except for mandatory-prepay Subterranean Termite annual plans (`selectedTermiteAnnualPlanRows`), which have no monthly billing option and retain their 5% rate and Year-2 renewal fee. On `GET /api/estimates/:token/data` and `GET /estimate/:token`, the existing sellable-incentive gate (`annualPrepayHasSellableIncentive` / `showAnnualPrepayOption`) requires either an unwaived WaveGuard setup fee waiver or an effective prepay discount ≥ 0.1%; therefore, stamped estimates that carry neither (e.g., Lawn Care, setup-waived One-Time→Plan offers, or bundles) omit/close the annual prepay option (`pricing.annualPrepayEligible: false` on `/data`, no "pay the year" block on SSR), while unwaived solo Pest Control / monthly Mosquito plans retain annual prepay for the $99 setup fee waiver (0% discount) and solo Termite annual plans retain annual prepay at 5%. Direct `PUT /api/estimates/:token/accept` calls that still submit `paymentMethodPreference: 'prepay_annual'` on a stamped quote resolve through `resolveAnnualPrepayInvoiceTotal` at 0% discount with neutral invoice copy (`formatAnnualPrepayInvoiceCopy`, no false discount or setup-waiver wording). Year-2+ renewals (unstamped) are untouched. No new route, header, limiter, or auth change.
 
@@ -3605,7 +3605,10 @@ the same rule. The Documents API
 PDF (`routes/documents.js` `generateServiceReportPDF`, at the signed-in
 `/api/documents/service-report/:serviceRecordId` and the shared
 `/api/documents/shared/:token`) prints every record's observation and
-recommendation lists from the completion form's values (`buildProtocolPayload`
+recommendation lists (except while a linked WDO project payment hold is active,
+when both `/api/documents`, `/api/documents/shared/:token`, and `/api/reports/:token*`
+withhold the completed visit report — including previously issued tokens — returning
+`404` for non-staff requests and omitting held entries/preview photos/tokens from `/api/documents`) from the completion form's values (`buildProtocolPayload`
 `structuredObservations` / `structuredRecommendations`, screened as above on
 such a record), never the merged `structured_notes` lists (which fold in raw
 `[Found]` / `[Next]` lines) or `ai_report`, on a record with no note too. On
@@ -6208,10 +6211,16 @@ shape does not change; `quote_required` was already a possible answer.
 Returning customer setup fee (`GATE_RETURNING_SETUP_FEE_GAP`, owner
 2026-11-24, "make this a rule"; dark by default;
 `server/services/returning-setup-fee-waiver.js`): gate on, a contact the
-server matches to a customer whose plan lapsed, quoting a solo pest or a
-solo mosquito plan inside one plan cycle plus 30 days of that customer's
-last completed visit of the same plan (quarterly 121 days, bi-monthly 91,
-monthly 60), is quoted no WaveGuard setup fee. The response answers
+server matches to a customer whose plan lapsed at the quoted property,
+quoting a solo pest or a solo mosquito plan inside one plan cycle plus 30
+days of that customer's last completed visit of the same plan at that same
+property (quarterly 121 days, bi-monthly 91, monthly 60), is quoted no
+WaveGuard setup fee. Both active-plan deferral and completed visit history
+are scoped to the quoted property (by property id / normalized street,
+requiring a positive property match on completed visits), so a lapsed visit
+on Property A never waives the setup fee for a quote at Property B, and an
+active plan on Property A does not block a lapsed Property B from the
+returning waiver. The response answers
 `has_setup_fee: false` and omits `setup_fee_amount`, the answer an active
 member already gets, and the draft freezes `setupFeeQuote: { amount: 0,
 waived: 'returning_customer', kind: 'waveguard_membership' }`, which the
@@ -7726,9 +7735,11 @@ server-rendered page reads the same pack, so the two paths cannot drift.
 `/api/documents/shared/:token` (read-only shared-document fetch incl.
 on-the-fly service-report PDFs — customer PII by design; 64-hex format
 gate, 24h expiry with 410, access-count audit, 30/15min limiter,
-`no-store`; a visit that carries the technician's own note prints the
-web report's screened form lists, never the merged note lists or
-`ai_report`).
+`no-store`; returns `404` when the linked service record is a suppressed
+typed report or belongs to a WDO project with an active report payment
+hold (`report_hold_status IN ('held', 'releasing')`); a visit that carries
+the technician's own note prints the web report's screened form lists,
+never the merged note lists or `ai_report`).
 `POST /api/stripe/terminal/validate-handoff` (machine-to-machine burn of
 the 60s single-use handoff JWT — the token IS the auth; see the atomic
 terminal-handoff burn rule in AGENTS.md. THIRD-PARTY BILL-TO WITHDRAWAL &
@@ -8663,7 +8674,7 @@ a clash or a raced edit) books the re-service exactly as before. GET and
 `POST /:token/submit`; the moving page the office sends a customer who is
 moving, by email from the Customer 360 Moving card or by text from the
 Communications composer, always on a staff click). 48-hex token format gate on
-`customer_moves.token`; a malformed, unknown or closed move is the same
+`customer_moves.token`; a malformed, unknown, closed, or archived-customer move is the same
 generic 404. Privacy headers (`Cache-Control: private, no-store`,
 `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`) on every
 answer, and the `/moving/<token>` SPA shell gets the sensitive-page headers.
@@ -8679,11 +8690,17 @@ same text is answered from `customer_moves.last_check` for 24 hours, and a
 link gets at most 10 paid checks per Eastern day (claimed atomically in SQL;
 the 11th is a 429). It answers `{ typed, normalized, verdict, checkId }` for
 the NEW address only; `checkId` is an opaque 16-hex id of that check.
-`/submit` takes `{ checkId, moveOutDate, moveInDate }`: the browser never
+`/submit` takes `{ checkId, clearAddress, expectedAddressVersion, moveOutDate, moveInDate }`: the browser never
 sends an address or a verdict. A `checkId` uses the address of that check,
 and only while it is still the check the server holds (read under the move's
 row lock); a check replaced since (another tab or device) is a 409, never
-swapped in. No `checkId` keeps the address already saved. It needs a checked
+swapped in. When no `checkId` is sent, `clearAddress: true` clears any previously
+saved new address (`typed_address`, `normalized_address`, `address_verdict` set
+to null) only when `expectedAddressVersion` matches the saved submission's
+`addressVersion` returned by `GET /api/public/moving/:token` (a stale or missing
+version when an address is already saved returns `409`); if a `checkId` is also
+supplied, `checkId` takes precedence. Omitting both `checkId` and `clearAddress: true`
+keeps the address already saved. It needs a checked
 address or a move-out date; dates must be real and inside 60 days back to 400 days
 ahead. A submit writes one `service_requests` row (`category` `moving`,
 reused and reopened on a resubmit), an `activity_log` row and one admin

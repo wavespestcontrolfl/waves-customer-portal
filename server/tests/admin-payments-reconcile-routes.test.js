@@ -503,8 +503,9 @@ describe('concurrent reconcile race — advisory-lock serialized dedupe', () => 
     expect(status).toBe(200);
     expect(db.__state.rawCalls.filter((c) => c.bindings?.[0] === 'reconcile.stripe_charge')).toHaveLength(0);
     // The combined-session reservation serializes EVERY collection rail
-    // with /setup (codex #3427 r30/r31).
-    expect(db.__state.rawCalls.filter((c) => c.bindings?.[0] === 'pay.combined.customer')).toHaveLength(1);
+    // with /setup (codex #3427 r30/r31): acquired before customers FOR UPDATE
+    // and re-acquired re-entrantly by releaseCombinedSessionBeforeCollection.
+    expect(db.__state.rawCalls.filter((c) => c.bindings?.[0] === 'pay.combined.customer')).toHaveLength(2);
   });
 
   test('loser sees the winner\'s ledger row after the lock and gets 409 with zero writes', async () => {

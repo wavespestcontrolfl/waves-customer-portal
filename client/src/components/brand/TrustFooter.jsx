@@ -12,7 +12,7 @@ const TERMS_URL = 'https://wavespestcontrol.com/terms-of-service/';
 
 export default function TrustFooter({ tone = 'dark', align = 'center', variant = 'customer', noGuarantee = false, plain = false }) {
   const color =
-    tone === 'light' ? 'rgba(255, 255, 255, 0.6)' : 'var(--text-subtle)';
+    tone === 'light' ? 'rgba(255, 255, 255, 0.78)' : 'var(--text-subtle)';
   const linkColor =
     tone === 'light' ? 'rgba(255, 255, 255, 0.85)' : 'var(--text-body, inherit)';
 
