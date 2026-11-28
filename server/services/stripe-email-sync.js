@@ -293,6 +293,19 @@ function createAdvisoryLockClient() {
 async function acquireNonPooledAdvisoryLock(customerId) {
   const client = createAdvisoryLockClient();
   if (!client) return null;
+  let lockLostError = null;
+  let releasing = false;
+  if (typeof client.on === 'function') {
+    client.on('error', (err) => {
+      if (!lockLostError) lockLostError = err || new Error('stripe.email.sync advisory lock connection error');
+      logger.warn(`[stripe-email-sync] advisory lock client error: ${lockLostError.message}`);
+    });
+    client.on('end', () => {
+      if (!releasing && !lockLostError) {
+        lockLostError = new Error('stripe.email.sync advisory lock connection closed unexpectedly');
+      }
+    });
+  }
   await client.connect();
   try {
     const lockRes = await client.query(
@@ -300,38 +313,48 @@ async function acquireNonPooledAdvisoryLock(customerId) {
       [STRIPE_EMAIL_SYNC_LOCK_NS, String(customerId)],
     );
     if (lockRes?.rows?.[0]?.locked === false) {
+      releasing = true;
       await client.end().catch(() => {});
       return { locked: false };
     }
     return {
       locked: true,
+      assertLockHeld: () => {
+        if (lockLostError) throw lockLostError;
+      },
       release: async () => {
-        await client.query(
-          'SELECT pg_advisory_unlock(hashtext($1), hashtext($2::text))',
-          [STRIPE_EMAIL_SYNC_LOCK_NS, String(customerId)],
-        ).catch(() => {});
+        releasing = true;
+        if (!lockLostError) {
+          await client.query(
+            'SELECT pg_advisory_unlock(hashtext($1), hashtext($2::text))',
+            [STRIPE_EMAIL_SYNC_LOCK_NS, String(customerId)],
+          ).catch(() => {});
+        }
         await client.end().catch(() => {});
       },
     };
   } catch (err) {
+    releasing = true;
     await client.end().catch(() => {});
     throw err;
   }
 }
 
-async function runStripeEmailSyncPhases(jobId) {
+async function runStripeEmailSyncPhases(jobId, { assertLockHeld } = {}) {
   const step1 = await claimForStripePhase(jobId);
   if (step1.done) return step1.result;
 
   let outcome = null;
   let stripeError = null;
   try {
+    if (assertLockHeld) assertLockHeld();
     outcome = await pushToStripe(step1.job, step1.customer, step1.email);
   } catch (err) {
     stripeError = err;
   }
 
   try {
+    if (assertLockHeld) assertLockHeld();
     return await finalizeStripePhase({
       job: step1.job,
       customer: step1.customer,
@@ -360,7 +383,7 @@ async function processJob(jobId) {
     if (advisory) {
       if (!advisory.locked) return 'busy';
       try {
-        return await runStripeEmailSyncPhases(jobId);
+        return await runStripeEmailSyncPhases(jobId, { assertLockHeld: advisory.assertLockHeld });
       } finally {
         await advisory.release();
       }
