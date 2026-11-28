@@ -592,17 +592,25 @@ async function validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt
 }
 
 // Single-flight atomic claim on the cancel proposal card under lockTriageCall
-// so two admins cannot concurrently cancel two different visits from one card
+// + call_log FOR UPDATE so two admins cannot concurrently cancel two different
+// visits, a customer relink or reprocessing run cannot slip past pre-validation,
 // and a crash after cancel_appointment cannot leave the card reusable.
-async function claimCancelProposalForApply(conn, { cardId, callId, visitId, actorId, expectedAt, now }) {
+async function claimCancelProposalForApply(conn, { cardId, callId, expectedCustomerId, visitId, actorId, expectedAt, now }) {
   return conn.transaction(async (trx) => {
     await lockTriageCall(trx, callId);
+    const liveCall = await trx('call_log').where({ id: callId }).forUpdate().first();
     const liveCard = await trx('triage_items').where({ id: cardId }).whereIn('status', openStates).forUpdate().first();
     if (!liveCard?.payload?.cancel_proposal || liveCard.payload.cancel_apply) {
       throw fail('The proposal is already being applied or changed. Refresh before confirming.', 409);
     }
     if (new Date(liveCard.updated_at).getTime() !== new Date(expectedAt).getTime()) {
       throw fail('The proposal changed. Refresh before confirming.', 409);
+    }
+    if (!liveCall || String(liveCall.customer_id) !== String(expectedCustomerId)
+      || liveCall.processing_token || liveCall.v2_extraction_status !== 'valid'
+      || Number(liveCall.processing_generation) !== Number(liveCard.payload.cancel_proposal.call_generation)
+      || !qualifiableCancelProposal(liveCall, now)) {
+      throw fail('The call changed. Refresh the cancel proposal.', 409);
     }
     const payload = {
       ...liveCard.payload,
@@ -613,16 +621,30 @@ async function claimCancelProposalForApply(conn, { cardId, callId, visitId, acto
   });
 }
 
-async function releaseCancelProposalClaim(conn, { cardId, callId, visitId, actorId }) {
-  await conn.transaction(async (trx) => {
-    await lockTriageCall(trx, callId);
-    const liveCard = await trx('triage_items').where({ id: cardId }).whereIn('status', openStates).forUpdate().first('id', 'payload');
-    const claim = liveCard?.payload?.cancel_apply;
-    if (!claim || String(claim.visit_id) !== String(visitId) || String(claim.actor_id) !== String(actorId)) return;
-    const payload = { ...liveCard.payload };
-    delete payload.cancel_apply;
-    await trx('triage_items').where({ id: cardId }).update({ payload, updated_at: new Date() });
-  }).catch(() => {});
+// Reconciles the single-flight claim after cancel_appointment returns an error
+// or throws: ONLY releases the claim if the visit row is proven NOT cancelled.
+// If the visit actually committed as cancelled (e.g. a post-commit read threw),
+// resolves the card instead so staff can never reuse the card on another visit.
+async function reconcileFailedCancelClaim(conn, { card, call, visitId, actorId, now }) {
+  try {
+    const stillUncommitted = await conn.transaction(async (trx) => {
+      await lockTriageCall(trx, call.id);
+      const visit = await trx('scheduled_services').where({ id: visitId }).forUpdate().first('id', 'status');
+      if (!visit || visit.status === 'cancelled') return false;
+      const liveCard = await trx('triage_items').where({ id: card.id }).whereIn('status', openStates).forUpdate().first('id', 'payload');
+      const claim = liveCard?.payload?.cancel_apply;
+      if (!claim || String(claim.visit_id) !== String(visitId) || String(claim.actor_id) !== String(actorId)) return true;
+      const payload = { ...liveCard.payload };
+      delete payload.cancel_apply;
+      await trx('triage_items').where({ id: card.id }).update({ payload, updated_at: new Date() });
+      return true;
+    });
+    if (!stillUncommitted) {
+      await resolveAppliedCancelCard(conn, { card, call, visitId, actorId, now }).catch(() => {});
+    }
+  } catch (_) {
+    // Uncertain DB state: keep cancel_apply stamped so the card cannot double-cancel.
+  }
 }
 
 async function resolveAppliedCancelCard(conn, { card, call, visitId, actorId, now }) {
@@ -644,12 +666,13 @@ async function resolveAppliedCancelCard(conn, { card, call, visitId, actorId, no
   });
 }
 
-function cancelPreviewDigest({ card, call, visitId, impact }) {
+function cancelPreviewDigest({ card, call, visitId, displayAddress, impact }) {
   return digest({
     card_id: card.id,
     updated_at: new Date(card.updated_at).toISOString(),
     generation: call.processing_generation,
     visit_id: visitId,
+    display_address: displayAddress || null,
     identity_fingerprint: impact.identity_fingerprint || null,
     legacy_address_fingerprint: impact.legacy_address_fingerprint || null,
     card_rail_fingerprint: impact.card_rail_fingerprint || null,
@@ -660,8 +683,8 @@ function cancelPreviewDigest({ card, call, visitId, impact }) {
 
 // Snapshots the selected upcoming appointment and verifies bare-visit
 // eligibility BEFORE exposing the Confirm cancel button. Returns a 64-hex
-// preview_hash that binds the confirmation to this exact visit snapshot and
-// its customer/technician notification verdicts.
+// preview_hash that binds the confirmation to this exact visit snapshot,
+// displayed address, and customer/technician notification verdicts.
 async function previewCancelProposal(conn, id, {
   visitId, actorId = null, expectedAt, now = new Date(), impactLoader = null,
 } = {}) {
@@ -673,7 +696,7 @@ async function previewCancelProposal(conn, id, {
   const refusal = impactMod.cancelWithEffectsRefusal(impact);
   if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
   return {
-    preview_hash: cancelPreviewDigest({ card, call, visitId: selected.id, impact }),
+    preview_hash: cancelPreviewDigest({ card, call, visitId: selected.id, displayAddress, impact }),
     visit_id: selected.id,
     customer_notice: impact.customer_notice || 'none',
     technician_notice: impact.technician_notice || 'none',
@@ -691,24 +714,26 @@ async function previewCancelProposal(conn, id, {
 }
 
 // Staff-confirmed bare-visit cancellation from a call proposal card.
-// Requires the preview_hash from previewCancelProposal, re-verifies live visit
-// & notice fingerprints, atomically claims the card under lockTriageCall so a
-// card can never cancel two visits, then delegates to `cancel_appointment`.
+// Requires the preview_hash from previewCancelProposal, re-verifies live visit,
+// address & notice fingerprints, atomically claims the card under lockTriageCall
+// + call_log FOR UPDATE, then delegates to `cancel_appointment`.
 async function applyCancelProposal(conn, id, {
   actorId, visitId, expectedAt, previewHash, now = new Date(), executeCancel = null, impactLoader = null,
 } = {}) {
   if (!previewHash) throw fail('Preview the cancellation before confirming.', 400);
-  const { card, call, selected } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
+  const { card, call, selected, displayAddress } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
   const impactMod = require('./appointment-cancel-impact');
   const loadImpact = impactLoader || impactMod.computeCancelAppointmentImpact;
   const impact = await loadImpact(selected.id, { now, actorId, withEffects: false, notifyCustomer: false, conn });
   if (!impact) throw fail('Appointment not found', 404);
   const refusal = impactMod.cancelWithEffectsRefusal(impact);
   if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
-  if (cancelPreviewDigest({ card, call, visitId: selected.id, impact }) !== previewHash) {
+  if (cancelPreviewDigest({ card, call, visitId: selected.id, displayAddress, impact }) !== previewHash) {
     throw fail('The appointment changed since you reviewed it. Refresh and preview again.', 409);
   }
-  await claimCancelProposalForApply(conn, { cardId: card.id, callId: call.id, visitId: selected.id, actorId, expectedAt, now });
+  await claimCancelProposalForApply(conn, {
+    cardId: card.id, callId: call.id, expectedCustomerId: call.customer_id, visitId: selected.id, actorId, expectedAt, now,
+  });
   const cancelFn = executeCancel
     || ((input, ctx) => require('./intelligence-bar/tools').executeTool('cancel_appointment', input, ctx));
   let outcome;
@@ -722,11 +747,11 @@ async function applyCancelProposal(conn, id, {
       { actorId, technicianId: actorId, techRole: 'admin' },
     );
   } catch (err) {
-    await releaseCancelProposalClaim(conn, { cardId: card.id, callId: call.id, visitId: selected.id, actorId });
+    await reconcileFailedCancelClaim(conn, { card, call, visitId: selected.id, actorId, now });
     throw err;
   }
   if (outcome?.error) {
-    await releaseCancelProposalClaim(conn, { cardId: card.id, callId: call.id, visitId: selected.id, actorId });
+    await reconcileFailedCancelClaim(conn, { card, call, visitId: selected.id, actorId, now });
     throw fail(outcome.error, 409);
   }
   await resolveAppliedCancelCard(conn, { card, call, visitId: selected.id, actorId, now });

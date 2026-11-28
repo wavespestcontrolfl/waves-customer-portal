@@ -402,11 +402,14 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
   });
 });
 
-describe('PR C2: Targeted Audio Spelling Recovery (atomic shared DAILY_CAP_USD = 0.83 & in-tx card recheck)', () => {
+describe('PR C2: Targeted Audio Spelling Recovery (dark GATE_CALL_SPELLING_RECOVERY, atomic DAILY_CAP_USD = 0.83, in-tx card recheck)', () => {
   const prevGate = process.env.GATE_CALL_SOUND_CHECK;
+  const prevRecoveryGate = process.env.GATE_CALL_SPELLING_RECOVERY;
   afterEach(() => {
     if (prevGate === undefined) delete process.env.GATE_CALL_SOUND_CHECK;
     else process.env.GATE_CALL_SOUND_CHECK = prevGate;
+    if (prevRecoveryGate === undefined) delete process.env.GATE_CALL_SPELLING_RECOVERY;
+    else process.env.GATE_CALL_SPELLING_RECOVERY = prevRecoveryGate;
   });
 
   test('normalizes spelling notes, strips phone numbers and PANs, and stays advisory_only', () => {
@@ -427,14 +430,22 @@ describe('PR C2: Targeted Audio Spelling Recovery (atomic shared DAILY_CAP_USD =
     expect(normalizeSpellingVerificationNote({ no_spelling_heard: false, spelled_email_note: null, spelled_street_note: null, confidence: 'low' })).toBeNull();
   });
 
-  test('enforces GATE_CALL_SOUND_CHECK, atomic $0.83 cap, and in-transaction card-flag recheck', async () => {
+  test('enforces both GATE_CALL_SOUND_CHECK and GATE_CALL_SPELLING_RECOVERY, atomic $0.83 cap, and in-transaction card-flag recheck', async () => {
     delete process.env.GATE_CALL_SOUND_CHECK;
+    delete process.env.GATE_CALL_SPELLING_RECOVERY;
     const gated = await verifyCallSpellingFromAudio(jest.fn(), {
       id: 'c1', recording_url: 'https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3',
     });
     expect(gated).toEqual({ status: 'skipped', reason: 'gated_off' });
 
+    // Even with GATE_CALL_SOUND_CHECK=true, spelling recovery stays dark until GATE_CALL_SPELLING_RECOVERY=true
     process.env.GATE_CALL_SOUND_CHECK = 'true';
+    const darkRecovery = await verifyCallSpellingFromAudio(jest.fn(), {
+      id: 'c1', recording_url: 'https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3',
+    });
+    expect(darkRecovery).toEqual({ status: 'skipped', reason: 'gated_off' });
+
+    process.env.GATE_CALL_SPELLING_RECOVERY = 'true';
     const hearFn = jest.fn();
     const makeConn = (dayTotal, claimUpdated = 1) => {
       const conn = (table) => {
@@ -578,6 +589,11 @@ describe('PR C2: Lost-Deal Flywheel & Persisted-Schema Property Notes (strict at
     expect(extractAttributedCompetitorPrice({
       customer_history: { competitor_name: 'Acme Pest' },
       service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 150, evidence_quote: 'I left Acme Pest and I can pay $150.' }] },
+    })).toBeNull();
+    // Unrelated clause naming a different company must NOT bind $149 to Acme Pest
+    expect(extractAttributedCompetitorPrice({
+      customer_history: { competitor_name: 'Acme Pest' },
+      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, evidence_quote: 'I left Acme Pest. Another company charges $149.' }] },
     })).toBeNull();
 
     const bit = extractLostDealFlywheelBit({
