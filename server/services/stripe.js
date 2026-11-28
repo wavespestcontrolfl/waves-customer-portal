@@ -970,6 +970,33 @@ const SETUP_RECOVERABLE_PI_STATUSES = new Set(
   [...REPLACEABLE_PI_STATUSES].filter(status => status !== 'requires_capture')
 );
 
+async function prelockPromoBeforeSetup(trx, invoice, opts) {
+  if (opts.skipAutoCredit || !invoice?.customer_id || invoice.payer_id) return;
+  const fg = require('../config/feature-gates');
+  if (!fg.isEnabled('autoApplyAccountCredit') && !fg.isEnabled('payPromoCode')) return;
+  // Step 1 of canonical order: discount -> pay.combined.customer -> customers -> invoices.
+  await require('./invoice-promo-code').prelockPendingPromoDiscount(trx, invoice);
+}
+
+async function lockCustomerBeforeAutoCreditSetup(trx, invoice, opts, resolvedOwnerId = null) {
+  if (opts.skipAutoCredit || !invoice?.customer_id || invoice.payer_id) return;
+  const fg = require('../config/feature-gates');
+  if (!fg.isEnabled('autoApplyAccountCredit') && !fg.isEnabled('payPromoCode')) return;
+  // Step 3 of canonical order (after pay.combined.customer, before invoices FOR UPDATE).
+  let ownerId = String(resolvedOwnerId || invoice.customer_id);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await trx('customers').where({ id: ownerId }).forUpdate().first('id');
+    const freshOwner = await trx('invoices').where({ id: invoice.id }).first('customer_id');
+    const freshId = freshOwner?.customer_id ? String(freshOwner.customer_id) : null;
+    if (!freshId || freshId === ownerId) return;
+    ownerId = freshId;
+  }
+  const ownerErr = new Error('The account changed while preparing this payment — refreshing.');
+  ownerErr.statusCode = 409;
+  ownerErr.staleBalance = true;
+  throw ownerErr;
+}
+
 async function lockPlanChoicePairIfPresent(trx, invoice) {
   const mod = require('./pay-plan-choice');
   if (typeof mod.lockPlanChoicePair === 'function') await mod.lockPlanChoicePair(trx, invoice);
@@ -4279,6 +4306,9 @@ const StripeService = {
         // gate-off single-invoice payment would still queue behind payer
         // edits and other combined-lock holders instead of being
         // byte-identical to the pre-gate behavior.
+        // Preserve canonical lock order across all billing writers:
+        // discount -> pay.combined.customer -> customers -> invoices.
+        await prelockPromoBeforeSetup(trx, invoice, opts);
         let ownerId = invoice.customer_id ? String(invoice.customer_id) : null;
         if (opts.includeOpenBalance && require('../config/feature-gates').isEnabled('payIncludeBalance')
           && invoice.customer_id && !invoice.payer_id) {
@@ -4314,6 +4344,7 @@ const StripeService = {
             stripeCustomerId = await this.ensureStripeCustomer(ownerId);
           }
         }
+        await lockCustomerBeforeAutoCreditSetup(trx, invoice, opts, ownerId);
         await lockPlanChoicePairsForPaymentIntent(trx, invoice, {
           includeOpenBalance: opts.includeOpenBalance,
           holdCoverageForCapture: opts.holdCoverageForCapture,
