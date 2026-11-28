@@ -170,10 +170,48 @@ async function visitsForCard(conn, customerId, now, { technicianId = null } = {}
     property: properties.find((p) => p.id === r.property_id && p.customer_id === r.customer_id) || null, current_window: customerWindow(r.scheduled_date, r.window_start) }));
 }
 
+function formatProposalRow(row, visitsByCustomer, todayET) {
+  if (row.payload?.cancel_proposal && !row.payload?.reschedule_proposal) {
+    row.card_kind = 'cancel_proposal';
+    row.one_tap_action = 'confirm_cancel';
+    row.proposal = row.payload.cancel_proposal;
+    delete row.payload;
+    const candidates = (visitsByCustomer.get(row.customer_id) || [])
+      .filter((visit) => {
+        const d = dateOnlyString(visit.scheduled_date);
+        return Boolean(d && d >= todayET);
+      });
+    const requestedDate = dateOnlyString(row.proposal.requested_date);
+    const soleDateMatches = candidates.length === 1
+      && (!requestedDate || dateOnlyString(candidates[0].scheduled_date) === requestedDate);
+    row.matched_visit_id = soleDateMatches ? candidates[0].id : null;
+    row.candidates = candidates.map((visit) => {
+      const { id, status, scheduled_date, current_window, service_name, property } = visit;
+      return { id, status, scheduled_date, current_window, service_name, property, display_address: proposalAddress(visit, row) };
+    });
+    for (const field of ADDRESS_COLUMNS) delete row[field];
+    return row;
+  }
+  row.card_kind = 'reschedule_proposal';
+  row.proposal = row.payload.reschedule_proposal;
+  row.skip_reason = row.payload.reschedule_apply?.skipped || 'agent_did_not_commit';
+  delete row.payload;
+  row.candidates = visitsByCustomer.get(row.customer_id) || [];
+  const requested = etWallClockOfConfirmedStart(row.proposal.proposed_start_at);
+  row.matched_visit_id = row.candidates.length === 1 ? row.candidates[0].id : null;
+  row.requested_window = requested ? customerWindow(requested.slice(0, 10), requested.slice(11, 16)) : null;
+  row.candidates = row.candidates.map((visit) => {
+    const { id, status, scheduled_date, current_window, service_name, property } = visit;
+    return { id, status, scheduled_date, current_window, service_name, property, display_address: proposalAddress(visit, row) };
+  });
+  for (const field of ADDRESS_COLUMNS) delete row[field];
+  return row;
+}
+
 async function listProposals(conn, { limit = 100, offset = 0, now = new Date(), customerScope = null, technicianId = null } = {}) {
   let query = conn('triage_items as t').join('call_log as cl', 'cl.id', 't.call_log_id')
     .join('customers as c', 'c.id', 'cl.customer_id').whereNull('c.deleted_at').whereIn('t.status', openStates)
-    .whereRaw("t.payload->'reschedule_proposal' IS NOT NULL");
+    .whereRaw("(t.payload->'reschedule_proposal' IS NOT NULL OR t.payload->'cancel_proposal' IS NOT NULL)");
   // customerScope: a subquery of customer ids (a technician login's own customers, GATE_TECH_LOGIN_PRIVACY).
   if (customerScope) query = query.whereIn('cl.customer_id', customerScope);
   const rows = await query.orderBy('t.created_at', 'asc').orderBy('t.id').limit(limit).offset(offset)
@@ -187,23 +225,8 @@ async function listProposals(conn, { limit = 100, offset = 0, now = new Date(), 
       visitsByCustomer.get(visit.customer_id).push(visit);
     }
   }
-  for (const row of rows) {
-    row.card_kind = 'reschedule_proposal';
-    row.proposal = row.payload.reschedule_proposal;
-    row.skip_reason = row.payload.reschedule_apply?.skipped || 'agent_did_not_commit';
-    delete row.payload;
-    row.candidates = visitsByCustomer.get(row.customer_id) || [];
-    const requested = etWallClockOfConfirmedStart(row.proposal.proposed_start_at);
-    row.matched_visit_id = row.candidates.length === 1 ? row.candidates[0].id : null;
-    row.requested_window = requested ? customerWindow(requested.slice(0, 10), requested.slice(11, 16)) : null;
-    // Preserve appointment internals on the server; the card needs only the
-    // identity and customer-facing window for choosing the discussed visit.
-    row.candidates = row.candidates.map((visit) => {
-      const { id, status, scheduled_date, current_window, service_name, property } = visit;
-      return { id, status, scheduled_date, current_window, service_name, property, display_address: proposalAddress(visit, row) };
-    });
-    for (const field of ADDRESS_COLUMNS) delete row[field];
-  }
+  const todayET = etDateString(now);
+  for (const row of rows) formatProposalRow(row, visitsByCustomer, todayET);
   return rows;
 }
 
@@ -414,8 +437,21 @@ function cancelProposalEvidence(v2, transcript) {
   return fallback?.quote || null;
 }
 
+const CANCEL_REASON_CODE = 'cancellation_request';
+const CANCEL_HANDLED_REASON_CODES = ['cancellation_request', 'reschedule_or_cancel', 'existing_appointment_coordination'];
+
+async function humanHandledCancelCard(trx, callId) {
+  const row = await trx('triage_items')
+    .where({ call_log_id: callId })
+    .whereIn('reason_code', CANCEL_HANDLED_REASON_CODES)
+    .where((q) => q.where('status', 'in_progress').orWhere((closed) => closed
+      .where('resolution_source', 'human').whereIn('status', ['resolved', 'dismissed'])))
+    .first('id');
+  return Boolean(row);
+}
+
 async function retireUnclaimedCancelProposal(trx, callId) {
-  const card = await trx('triage_items').where({ call_log_id: callId, reason_code: 'reschedule_or_cancel', status: 'open' })
+  const card = await trx('triage_items').where({ call_log_id: callId, reason_code: CANCEL_REASON_CODE, status: 'open' })
     .whereNull('assigned_to').whereRaw("payload->'cancel_proposal' IS NOT NULL").forUpdate().first('id', 'payload');
   if (card) {
     const payload = typeof card.payload === 'string' ? JSON.parse(card.payload) : { ...(card.payload || {}) };
@@ -425,8 +461,10 @@ async function retireUnclaimedCancelProposal(trx, callId) {
   return { staged: false };
 }
 
+// Attaches the cancel proposal to the call's canonical `cancellation_request`
+// triage card so dropUnneededCallCards never causes a duplicate scheduling card.
 async function upsertCancelProposalCard(trx, call, proposal, now) {
-  let card = await trx('triage_items').where({ call_log_id: call.id, reason_code: 'reschedule_or_cancel' })
+  let card = await trx('triage_items').where({ call_log_id: call.id, reason_code: CANCEL_REASON_CODE })
     .whereIn('status', openStates).forUpdate().first();
   if (card) {
     const prev = card.payload?.cancel_proposal;
@@ -439,7 +477,7 @@ async function upsertCancelProposalCard(trx, call, proposal, now) {
   } else {
     [card] = await trx('triage_items').insert({
       call_log_id: call.id, related_customer_id: call.customer_id,
-      category: 'cancellation_requested', severity: 'advisory', reason_code: 'reschedule_or_cancel', status: 'open',
+      category: 'time_ambiguous', severity: 'advisory', reason_code: CANCEL_REASON_CODE, status: 'open',
       summary: 'The caller requested to cancel an upcoming appointment.',
       payload: { cancel_proposal: proposal },
     }).returning('id');
@@ -470,9 +508,9 @@ function qualifiableCancelProposal(call, now) {
   };
 }
 
-// 1-Tap Cancel Proposal Cards (PR C2, $0 spend): stages an advisory cancel
-// proposal card for staff review when the caller requested a cancellation.
-// NEVER auto-cancels — staff explicitly confirms the cancel action in triage.
+// 1-Tap Cancel Proposal Cards (PR C2, $0 spend): attaches an advisory cancel
+// proposal to the canonical `cancellation_request` card for staff review.
+// NEVER auto-cancels — staff explicitly confirm the cancel action in triage.
 async function stageCancelProposal(conn, { callId, procGeneration = null, now = new Date(), retireOnly = false } = {}) {
   if (!callId) return { staged: false };
   return conn.transaction(async (trx) => {
@@ -481,7 +519,7 @@ async function stageCancelProposal(conn, { callId, procGeneration = null, now = 
     if (!call || call.processing_token
       || (procGeneration != null && Number(call.processing_generation) !== Number(procGeneration))) return { staged: false };
     const proposal = retireOnly ? null : qualifiableCancelProposal(call, now);
-    if (!proposal || await humanHandledRescheduleCard(trx, callId)) {
+    if (!proposal || await humanHandledCancelCard(trx, callId)) {
       return retireUnclaimedCancelProposal(trx, callId);
     }
     return upsertCancelProposalCard(trx, call, proposal, now);
@@ -505,31 +543,81 @@ async function listCancelProposals(conn, { limit = 100, offset = 0, now = new Da
     }
   }
   const todayET = etDateString(now);
-  for (const row of rows) {
-    row.card_kind = 'cancel_proposal';
-    row.one_tap_action = 'confirm_cancel';
-    row.proposal = row.payload.cancel_proposal;
-    delete row.payload;
-    // Only upcoming visits qualify as cancellation candidates (never auto-select overdue/past visits).
-    const candidates = (visitsByCustomer.get(row.customer_id) || [])
-      .filter((visit) => {
-        const d = dateOnlyString(visit.scheduled_date);
-        return Boolean(d && d >= todayET);
-      });
-    const requestedDate = dateOnlyString(row.proposal.requested_date);
-    const soleDateMatches = candidates.length === 1
-      && (!requestedDate || dateOnlyString(candidates[0].scheduled_date) === requestedDate);
-    row.matched_visit_id = soleDateMatches ? candidates[0].id : null;
-    row.candidates = candidates.map((visit) => {
-      const { id, status, scheduled_date, current_window, service_name, property } = visit;
-      return { id, status, scheduled_date, current_window, service_name, property, display_address: proposalAddress(visit, row) };
-    });
-    for (const field of ADDRESS_COLUMNS) delete row[field];
-  }
+  for (const row of rows) formatProposalRow(row, visitsByCustomer, todayET);
   return rows;
+}
+
+async function validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now }) {
+  if (!expectedAt) throw fail('The proposal changed. Refresh before confirming.', 409);
+  const card = await conn('triage_items').where({ id }).whereIn('status', openStates).first();
+  if (!card?.payload?.cancel_proposal) throw fail('Cancel proposal is no longer open', 404);
+  if (new Date(card.updated_at).getTime() !== new Date(expectedAt).getTime()) {
+    throw fail('The proposal changed. Refresh before confirming.', 409);
+  }
+  const call = await conn('call_log').where({ id: card.call_log_id }).first();
+  if (!call?.customer_id || call.processing_token || call.v2_extraction_status !== 'valid'
+    || Number(call.processing_generation) !== Number(card.payload.cancel_proposal.call_generation)
+    || !qualifiableCancelProposal(call, now)) {
+    throw fail('The call changed. Refresh the cancel proposal.', 409);
+  }
+  const todayET = etDateString(now);
+  const upcoming = (await visitsForCard(conn, call.customer_id, now))
+    .filter((v) => { const d = dateOnlyString(v.scheduled_date); return Boolean(d && d >= todayET); });
+  const selected = upcoming.find((v) => String(v.id) === String(visitId));
+  if (!selected) throw fail('Selected visit is no longer an upcoming visit for this customer.', 404);
+  return { card, call, selected };
+}
+
+async function resolveAppliedCancelCard(conn, { card, call, visitId, actorId, now }) {
+  await conn.transaction(async (trx) => {
+    await lockTriageCall(trx, call.id);
+    await trx('triage_items').where({ id: card.id }).whereIn('status', openStates).update({
+      status: 'resolved', resolution_source: 'human', assigned_to: actorId,
+      resolution_note: 'Cancellation confirmed by staff from call proposal.',
+      resolved_at: now, updated_at: now, related_scheduled_service_id: visitId,
+    });
+    const remaining = await trx('triage_items').where({ call_log_id: call.id }).whereIn('status', openStates).first('id');
+    await trx('call_log').where({ id: call.id }).update({ review_status: remaining ? 'open' : 'resolved', updated_at: now });
+    await recordAuditEvent({
+      actor_type: 'technician', actor_id: actorId, action: 'cancel_proposal_applied',
+      resource_type: 'triage_item', resource_id: card.id,
+      metadata: { call_log_id: call.id, scheduled_service_id: visitId },
+      critical: true, trx,
+    });
+  });
+}
+
+// Staff-confirmed bare-visit cancellation from a call proposal card.
+// Delegates the visit cancellation directly to the canonical `cancel_appointment`
+// engine after computing `computeCancelAppointmentImpact`; any visit with invoice,
+// card-fee, credit, prepaid, or linked follow-up effects refuses with 409 so staff
+// review it in the Schedule editor (owner ruling 2026-09-28 "bare visits only").
+async function applyCancelProposal(conn, id, {
+  actorId, visitId, expectedAt, now = new Date(), executeCancel = null, impactLoader = null,
+} = {}) {
+  const { card, call, selected } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
+  const impactMod = require('./appointment-cancel-impact');
+  const loadImpact = impactLoader || impactMod.computeCancelAppointmentImpact;
+  const impact = await loadImpact(selected.id, { now, actorId, withEffects: false, notifyCustomer: false, conn });
+  if (!impact) throw fail('Appointment not found', 404);
+  const refusal = impactMod.cancelWithEffectsRefusal(impact);
+  if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
+  const cancelFn = executeCancel
+    || ((input, ctx) => require('./intelligence-bar/tools').executeTool('cancel_appointment', input, ctx));
+  const outcome = await cancelFn(
+    {
+      appointment_id: selected.id,
+      reason: 'Cancelled per customer phone call (staff confirmed from call proposal)',
+      _frozen_cancellation_impact: impact,
+    },
+    { actorId, technicianId: actorId, techRole: 'admin' },
+  );
+  if (outcome?.error) throw fail(outcome.error, 409);
+  await resolveAppliedCancelCard(conn, { card, call, visitId: selected.id, actorId, now });
+  return { outcome: 'cancelled', scheduled_service_id: selected.id, proposal_id: card.id };
 }
 
 module.exports = {
   proposalAddress, proposalEvidence, customerWindow, stageProposal, listProposals, previewProposal, applyProposal, dismissProposal,
-  cancelProposalEvidence, stageCancelProposal, listCancelProposals,
+  cancelProposalEvidence, stageCancelProposal, listCancelProposals, applyCancelProposal,
 };

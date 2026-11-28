@@ -21,6 +21,7 @@ const {
   cancelProposalEvidence,
   stageCancelProposal,
   listCancelProposals,
+  applyCancelProposal,
 } = require('../services/call-reschedule-proposals');
 const {
   DAILY_CAP_USD,
@@ -210,6 +211,8 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
     });
     expect(staged).toEqual({ staged: true, id: 'card-1' });
     expect(inserted.some((i) => i.table === 'scheduled_services')).toBe(false);
+    // Attaches to canonical `cancellation_request` card (never creates a parallel `reschedule_or_cancel` card)
+    expect(inserted.find((i) => i.table === 'triage_items')?.row.reason_code).toBe('cancellation_request');
     expect(existingCard.payload.cancel_proposal).toMatchObject({
       action: 'confirm_cancel',
       quote,
@@ -222,6 +225,7 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
     expect(retired).toEqual({ staged: false });
     expect(existingCard.payload.cancel_proposal).toBeUndefined();
     expect(typeof listCancelProposals).toBe('function');
+    expect(typeof applyCancelProposal).toBe('function');
   });
 });
 
@@ -393,10 +397,10 @@ describe('PR C2: Lost-Deal Flywheel & Persisted-Schema Property Notes (strict at
       customer_history: { competitor_name: 'Acme Pest' },
       service_request: { prices: [{ stated_by: 'caller', accepted: true, amount_usd: 195, evidence_quote: 'Okay 195 sounds good' }] },
     })).toBeNull();
-    // Quote mentioning "quote" without naming the competitor must NOT misattribute Waves' own quote
+    // Ambiguous Waves comparison naming a competitor must NOT misattribute Waves' own quote to the competitor
     expect(extractAttributedCompetitorPrice({
       customer_history: { competitor_name: 'Acme Pest' },
-      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 150, evidence_quote: 'Your quote was 150 right?' }] },
+      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 150, evidence_quote: 'Your quote is $150 per application, which is more than Acme Pest.' }] },
     })).toBeNull();
 
     const bit = extractLostDealFlywheelBit({

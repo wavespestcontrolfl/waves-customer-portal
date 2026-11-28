@@ -7,6 +7,7 @@ import VanScene from '../components/VanScene';
 import { WavesShell } from '../components/brand';
 import { COLORS, FONTS } from '../theme-brand';
 import { fireGlassConfetti, useGlassSurface } from '../glass/glass-engine';
+import { usePageTitle } from '../hooks/useNoIndexMeta';
 import WavesAIScheduleSearch from '../components/booking/WavesAIScheduleSearch';
 import SchedulePicker from '../components/booking/SchedulePicker';
 import CantFindTimeBlock from '../components/booking/CantFindTimeBlock';
@@ -145,6 +146,7 @@ export default function PublicBookingPage() {
   // the 2026-07-21 marketing-chrome exception; the page is no longer
   // matched to a non-glass marketing context).
   useGlassSurface(true);
+  usePageTitle('Book an Appointment | Waves Pest Control');
   const [searchParams] = useSearchParams();
   const source = searchParams.get('source') || 'direct';
   // No ?service= at all (bare /book) keeps the Pest Control default. A param
@@ -1643,7 +1645,7 @@ export default function PublicBookingPage() {
                 background: COLORS.white, border: `1px solid ${COLORS.slate200}`,
                 borderRadius: 12, padding: 18, marginBottom: 20, textAlign: 'left',
               }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.slate400, textTransform: 'uppercase', letterSpacing: '0.8px', marginBottom: 10 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.slate600, textTransform: 'uppercase', letterSpacing: '0.8px', marginBottom: 10 }}>
                   One last step
                 </div>
                 <div style={{ fontSize: 16, color: COLORS.slate600, lineHeight: 1.6, marginBottom: 14 }}>

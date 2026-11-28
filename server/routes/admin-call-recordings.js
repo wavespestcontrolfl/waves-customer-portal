@@ -401,22 +401,13 @@ router.get('/proposals', async (req, res, next) => {
     const offset = Number(req.query.offset || 0);
     if (!Number.isInteger(offset) || offset < 0 || offset > 100000) return res.status(400).json({ error: 'Invalid offset' });
     const proposals = require('../services/call-reschedule-proposals');
-    const queryOpts = {
+    const rows = await proposals.listProposals(db, {
       limit: 101,
       offset,
       customerScope: ownCustomerScope(req),
       ...(techPrivacyOn(req) ? { technicianId: req.technicianId } : {}),
-    };
-    const [rows, cancelRows] = await Promise.all([
-      proposals.listProposals(db, queryOpts),
-      proposals.listCancelProposals(db, queryOpts),
-    ]);
-    res.json(forStaffRole(req, {
-      proposals: rows.slice(0, 100),
-      cancel_proposals: cancelRows.slice(0, 100),
-      has_more: rows.length > 100 || cancelRows.length > 100,
-      next_offset: offset + 100,
-    }));
+    });
+    res.json(forStaffRole(req, { proposals: rows.slice(0, 100), has_more: rows.length > 100, next_offset: offset + 100 }));
   } catch (err) { next(err); }
 });
 
@@ -460,6 +451,25 @@ router.post('/proposals/:id/apply', async (req, res, next) => {
       visitId: req.body.visit_id,
       previewHash: req.body.preview_hash,
       ...(techPrivacyOn(req) ? { technicianId: req.technicianId } : {}),
+    });
+    res.json(result);
+  } catch (err) {
+    if (err.status || err.statusCode) return res.status(err.status || err.statusCode).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
+router.post('/proposals/:id/confirm-cancel', async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id) || !UUID_RE.test(String(req.body?.visit_id || ''))) {
+      return res.status(400).json({ error: 'Select the visit to cancel before confirming' });
+    }
+    if (req.techRole !== 'admin') return res.status(403).json({ error: 'Only an admin can confirm a cancellation proposal' });
+    if (!(await ownsProposal(req, req.params.id))) return res.status(404).json({ error: 'Proposal not found' });
+    const result = await require('../services/call-reschedule-proposals').applyCancelProposal(db, req.params.id, {
+      actorId: req.technicianId,
+      visitId: req.body.visit_id,
+      expectedAt: req.body?.expected_at,
     });
     res.json(result);
   } catch (err) {

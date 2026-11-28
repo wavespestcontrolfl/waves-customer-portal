@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import DocumentActionBar from '../components/DocumentActionBar';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import {
   DOC,
   DOC_FONT,
@@ -232,8 +233,8 @@ function UpcomingVisitsBand({ visits, typeLabel }) {
           <div
             key={`${visit.dateLabel}-${i}`}
             style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
-              gap: SP.md,
+              display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap',
+              gap: `${SP.xs}px ${SP.md}px`,
               paddingBottom: i < visits.length - 1 ? SP.sm : 0,
               borderBottom: i < visits.length - 1 ? `1px solid ${SURFACE.border}` : 'none',
             }}
@@ -249,13 +250,13 @@ function UpcomingVisitsBand({ visits, typeLabel }) {
               )}
             </div>
             {visit.windowLabel && (
-              <div style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body, whiteSpace: 'nowrap' }}>
+              <div style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body }}>
                 Arrival {visit.windowLabel}
               </div>
             )}
             {/* GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour. */}
             {!visit.windowLabel && visit.day_only && visit.arrival_note && (
-              <div data-testid="prep-day-only-note" style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body, textAlign: 'right', maxWidth: '45%' }}>
+              <div data-testid="prep-day-only-note" style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body }}>
                 {visit.arrival_note}
               </div>
             )}
@@ -280,19 +281,26 @@ function LoadingSkeleton() {
 
 export default function PrepGuidePage() {
   const { token } = useParams();
+  const prevTokenRef = useRef(token);
   useGlassSurface(true);
+  useNoIndexMeta();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null); // null | notfound | temporary
   const [loading, setLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  usePageTitle(data?.projectTypeLabel ? `${data.projectTypeLabel} Prep Guide | Waves Pest Control` : 'Service Prep Guide | Waves Pest Control');
 
   useEffect(() => {
     let cancelled = false;
+    if (prevTokenRef.current !== token) {
+      prevTokenRef.current = token;
+      setData(null);
+    }
     async function load() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`${API_BASE}/public/prep/${token}`);
+        const res = await fetch(`${API_BASE}/public/prep/${encodeURIComponent(token || '')}`);
         if (res.status === 404 || res.status === 410) { if (!cancelled) setError('notfound'); return; }
         if (!res.ok) { if (!cancelled) setError('temporary'); return; }
         const json = await res.json();
@@ -329,7 +337,7 @@ export default function PrepGuidePage() {
         <CustomerColumn style={{ fontFamily: DOC_FONT, color: SURFACE.text }}>
           <DocumentActionBar
             shareTitle={`Waves ${data.projectTypeLabel || ''} prep guide`.replace(/\s+/g, ' ')}
-            pdfUrl={`${API_BASE}/public/prep/${token}/pdf`}
+            pdfUrl={`${API_BASE}/public/prep/${encodeURIComponent(token || '')}/pdf`}
             pdfFileName={`Waves_${String(data.projectTypeLabel || 'Prep_Guide').replace(/[^A-Za-z0-9]+/g, '_')}_Prep_Guide.pdf`}
           />
           <div
@@ -397,7 +405,6 @@ export default function PrepGuidePage() {
   return (
     <>
       <style>{PRINT_STYLE}</style>
-      <meta name="robots" content="noindex, nofollow" />
       <WavesShell variant="customer" topBar="solid">
         <div data-glass-clear="" style={{ flex: 1, background: SURFACE.page }}>
           {content}

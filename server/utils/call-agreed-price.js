@@ -205,10 +205,47 @@ function formatAgreedPriceLabel(agreedPrice) {
   return [agreedPrice, ...extra].map(formatAgreedTerm).join(' + ');
 }
 
+// Did this call confirm/book an appointment? Under owner ruling 2026-09-24
+// (the $300 flea booking), an agreed price on a confirmed booked call ALWAYS
+// suppresses estimator drafting so no conflicting estimate draft competes with
+// the booking. When V2 carries an explicit scheduling status, it is
+// authoritative (a legacy `appointment_confirmed: true` must not override a
+// valid V2 `proposed` / unbooked status and strand a promised quote).
+function hasConfirmedBookingOnCall(extracted = null, v2Extraction = null) {
+  const sched = v2Extraction?.scheduling;
+  if (sched && typeof sched === 'object' && typeof sched.status === 'string' && sched.status.trim()) {
+    return sched.status.trim() === 'confirmed';
+  }
+  return extracted?.appointment_confirmed === true;
+}
+
+/**
+ * Should an agreed verbal price suppress estimator-engine drafting for this call?
+ * - Owner ruling 2026-09-24 ("the spoken word beats the estimator"): ALWAYS
+ *   suppresses when a visit IS booked/confirmed on the call OR when no written
+ *   quote was promised (`quotePromised !== true`).
+ * - Owner 2026-11-28 quote-closure fix: when NO visit was booked on the call
+ *   AND staff explicitly promised to send a written quote (`quotePromised === true`),
+ *   allow the draft to compose for staff review (yellow lane with verbal-price
+ *   notice) instead of stranding the lead with zero booking and zero draft.
+ */
+function shouldSuppressDraftForAgreedPrice({
+  agreedPrice = null,
+  quotePromised = false,
+  extracted = null,
+  v2Extraction = null,
+} = {}) {
+  if (!agreedPrice) return false;
+  if (hasConfirmedBookingOnCall(extracted, v2Extraction)) return true;
+  return quotePromised !== true;
+}
+
 module.exports = {
   resolveCallAgreedPrice,
   resolveStatedOneTimeCallPrice,
   resolveAgreedOneTimeJobPrice,
   agreedOneTimeJobPriceStatedBy,
   formatAgreedPriceLabel,
+  hasConfirmedBookingOnCall,
+  shouldSuppressDraftForAgreedPrice,
 };

@@ -159,6 +159,8 @@ async function callerPhoneOnFile(customerId, callerPhone) {
 const COMMUNITY_LABEL = 'Community/HOA: ';
 const LOT_SIZE_LABEL = 'Lot size: ';
 const LIVING_SQFT_LABEL = 'Home size: ';
+const WAVES_OR_COMPARISON_QUOTE_RE = /\b(?:your\s+(?:quote|price|rate|estimate|cost)|you\s+(?:quoted|charge|said)|waves['’]?s?\s+(?:quote|price|rate)|more\s+than|less\s+than|higher\s+than|lower\s+than|cheaper\s+than|compared\s+to)\b/i;
+const DIRECT_COMPETITOR_PAY_RE = /\b(?:pay(?:ing|s)?|charg(?:e|es|ing|ed)|bill(?:s|ed|ing)?|quoted\s+me|paying\s+them)\b/i;
 
 // Lasting non-destructive property facts sourced strictly from persisted V2
 // extraction schema fields (subdivision_or_community, approximate_lot_size_acres,
@@ -200,8 +202,11 @@ function extractAttributedCompetitorPrice(extraction) {
     const amount = Number(p && p.amount_usd);
     const quote = String((p && p.evidence_quote) || '').trim();
     if (!p || p.stated_by !== 'caller' || p.accepted === true || !(amount > 0) || !quote) continue;
-    // Require the evidence quote itself to name the competitor so Waves' own quote is never misattributed.
-    if (quote.toLowerCase().includes(compLower)) {
+    // Require the quote to name the competitor AND attribute the payment/charge directly to
+    // that competitor, rejecting ambiguous Waves comparison quotes ("Your quote is $150, more than Acme").
+    if (quote.toLowerCase().includes(compLower)
+      && DIRECT_COMPETITOR_PAY_RE.test(quote)
+      && !WAVES_OR_COMPARISON_QUOTE_RE.test(quote)) {
       return { amount_usd: amount, unit: p.unit || null };
     }
   }

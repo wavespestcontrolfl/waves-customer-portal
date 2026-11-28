@@ -29,7 +29,7 @@ const { retireIfClean } = require('./ops-digest-fall-off');
 const db = require('../models/db');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
 const { etDateString } = require('../utils/datetime-et');
-const { askedServiceLines, estimateMatchesAsk } = require('./call-estimate-service-match');
+const { askedServiceLinesRequired, estimatesCoverAskedLines } = require('./call-estimate-service-match');
 const { deliveryInstantSql } = require('./self-serve-estimates');
 
 const watcherDisabled = () => ['1', 'true', 'on']
@@ -185,14 +185,14 @@ async function loadUnkeptPromises(conn) {
     `
     SELECT c.id, c.created_at, c.customer_id, c.disposition,
            c.ai_extraction_enriched AS asked_source,
-           -- The estimates that clear this call ONLY through a same-person
-           -- duplicate record (the query below already excluded every call an
-           -- exact, phone or same-customer estimate keeps). JS vets their
-           -- service line before the promise counts as kept.
+           -- All qualifying estimates sent after this call (direct, same-customer,
+           -- phone, or same-person duplicate record). JS checks full required
+           -- service-line coverage so a partial single-line estimate never clears
+           -- a multi-service quote promise.
            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', e.id, 'service_interest', e.service_interest,
                                                          'estimate_data', e.estimate_data, 'pricing_authority', e.pricing_authority)), '[]'::jsonb)
             ${KEPT_HEAD}
-              AND (${DUPLICATE_OWNER_LEG})) AS duplicate_owner_estimates,
+              AND ((${KEPT_LEGS}) OR (${DUPLICATE_OWNER_LEG}))) AS candidate_estimates,
            CASE WHEN c.direction = 'outbound' THEN c.to_phone ELSE c.from_phone END AS from_phone,
            c.duration_seconds,
            COALESCE(NULLIF(TRIM(cu.first_name || ' ' || COALESCE(cu.last_name, '')), ''), NULL) AS customer_name,
@@ -219,32 +219,28 @@ async function loadUnkeptPromises(conn) {
       -- Calls processed before the flip keep this coverage until they
       -- resolve; gate off, every call keeps it (commitmentsHandoffClause).
       ${commitmentsHandoffClause('send_estimate')}
-      AND NOT EXISTS (
-        SELECT 1
-        ${KEPT_HEAD}
-          AND (${KEPT_LEGS}          )
-      )
     -- Newest-first (codex r11): oldest-first pinned the same backlog ten
     -- forever while newer broken promises hid in the overflow count.
     ORDER BY c.created_at DESC
     `,
     { graceHours: GRACE_HOURS, placeholderRe: PLACEHOLDER_NAME_SQL_RE },
   );
-  // A promise a same-person duplicate record's estimate would clear is kept
-  // only if that estimate is for the service line the caller asked about (the
-  // fulfillment proof's own rule, estimateMatchesAsk: only a CLEAR conflict
-  // rejects, so a lawn quote is not cleared by a pest estimate). The page,
-  // its total, the oldest age and the full-set identity are computed AFTER
+  // A promise is kept only when the candidate estimate(s) sent after this call
+  // cover EVERY required service line the caller asked about (fail-safe: only
+  // a clear conflict rejects, so custom/unclassifiable estimates still clear).
+  // The page, its total, oldest age and full-set identity are computed AFTER
   // this, so a still-owed promise is never lost to the page limit.
   const owed = rows.filter((r) => {
-    const candidates = Array.isArray(r.duplicate_owner_estimates) ? r.duplicate_owner_estimates : [];
+    const candidates = Array.isArray(r.candidate_estimates)
+      ? r.candidate_estimates
+      : (Array.isArray(r.duplicate_owner_estimates) ? r.duplicate_owner_estimates : []);
     if (!candidates.length) return true;
-    const asked = askedServiceLines(r.asked_source);
-    return !candidates.some((e) => estimateMatchesAsk(asked, e));
+    const asked = askedServiceLinesRequired(r.asked_source);
+    return !estimatesCoverAskedLines(asked, candidates);
   });
   const oldest = owed.reduce((min, r) => (min == null || new Date(r.created_at) < new Date(min) ? r.created_at : min), null);
   const allIds = owed.map((r) => String(r.id));
-  return owed.slice(0, MAX_ROWS).map(({ asked_source: _asked, duplicate_owner_estimates: _dup, ...r }) => ({
+  return owed.slice(0, MAX_ROWS).map(({ asked_source: _asked, candidate_estimates: _cand, duplicate_owner_estimates: _dup, ...r }) => ({
     ...r, total_count: owed.length, oldest_created_at: oldest, all_ids: allIds,
   }));
 }

@@ -1956,6 +1956,95 @@ async function strictExistingDraftForCall(callLogId, { excludeTerminal = false, 
 // same way as a later pass's genuine correction and deleted the durable
 // block + retry marker on nothing more than a blip. Only 'none' (a
 // SUCCESSFUL read proving no agreed price) may clear anything.
+function verbalPriceNoticeForContext(context) {
+  const call = context?.call;
+  if (!call || call.v2_extraction_status !== 'valid') return null;
+  let v2 = call.ai_extraction_enriched;
+  if (typeof v2 === 'string') {
+    try { v2 = JSON.parse(v2); } catch { v2 = null; }
+  }
+  const verbalAgreed = resolveCallAgreedPrice(v2);
+  if (!verbalAgreed) return null;
+  return `verbal price discussed on call (${formatAgreedPriceLabel(verbalAgreed)}) — verify written quote matches`;
+}
+
+function applyVerbalPriceReviewNotice(classification, context) {
+  if (!classification || classification.lane === LANES.RED) return classification;
+  const notice = verbalPriceNoticeForContext(context);
+  if (!notice) return classification;
+  const nextReasons = Array.isArray(classification.reasons) ? [...classification.reasons] : [];
+  if (!nextReasons.includes(notice)) nextReasons.push(notice);
+  return {
+    ...classification,
+    lane: LANES.YELLOW,
+    reasons: nextReasons,
+  };
+}
+
+function mergeVerbalPriceReviewIntoEstimateData(rawEstimateData, fallbackLane, context) {
+  let parsed = rawEstimateData;
+  if (typeof parsed === 'string') {
+    try { parsed = JSON.parse(parsed); } catch { parsed = {}; }
+  }
+  const cloned = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+  const engine = cloned.estimatorEngine && typeof cloned.estimatorEngine === 'object'
+    ? { ...cloned.estimatorEngine } : {};
+  const baseLane = engine.lane || fallbackLane || LANES.YELLOW;
+  const reviewed = applyVerbalPriceReviewNotice({ lane: baseLane, reasons: engine.reasons }, context);
+  const changed = engine.lane !== reviewed.lane || (engine.reasons || []).length !== reviewed.reasons.length;
+  return {
+    baseLane,
+    lane: reviewed.lane,
+    changed,
+    nextData: { ...cloned, estimatorEngine: { ...engine, lane: reviewed.lane, reasons: reviewed.reasons } },
+  };
+}
+
+// Re-processing an unbooked quote-promised call that now carries an agreed
+// verbal price must also elevate an existing editable green draft to yellow
+// with the verbal-price notice, rather than returning the stale green draft
+// with a "ready" bell (Codex #8819 P2). Locks and re-reads the live row inside
+// a transaction so concurrent staff pricing edits or delivery claims are never
+// overwritten, and only reports elevation when the write actually landed.
+async function applyVerbalPriceReviewToReusedDraft(existing, existingMeta, context, conn = db) {
+  const notice = verbalPriceNoticeForContext(context);
+  let lane = existingMeta.lane;
+  let elevated = false;
+  let effectiveNotice = null;
+  if (notice && existing?.status === 'draft') {
+    const runLocked = async (trx) => {
+      const live = await trx('estimates').where({ id: existing.id }).forUpdate().first('id', 'status', 'estimate_data');
+      if (!live || live.status !== 'draft') return { ok: false, lane: existingMeta.lane };
+      const merged = mergeVerbalPriceReviewIntoEstimateData(live.estimate_data, existingMeta.lane, context);
+      if (!merged.changed) return { ok: true, lane: merged.lane, elevated: false };
+      const affected = await trx('estimates')
+        .where({ id: existing.id, status: 'draft' })
+        .update({ estimate_data: JSON.stringify(merged.nextData), updated_at: new Date() });
+      return affected > 0 ? { ok: true, lane: merged.lane, elevated: true } : { ok: false, lane: merged.baseLane };
+    };
+    try {
+      const outcome = typeof conn.transaction === 'function'
+        ? await conn.transaction(runLocked)
+        : await runLocked(conn);
+      lane = outcome.lane;
+      if (outcome.ok) {
+        elevated = outcome.elevated;
+        effectiveNotice = notice;
+      }
+    } catch (err) {
+      logger.warn(`[estimator-engine] reused-draft verbal-price update failed for ${existing.id}: ${err.message}`);
+    }
+  }
+  const suffix = effectiveNotice ? ` — ${effectiveNotice}` : '';
+  return {
+    lane,
+    elevated,
+    notice: effectiveNotice,
+    title: `AI estimate draft ${lane === 'green' ? 'ready' : 'needs review'} — ${draftAmountLabel({ monthly: existing?.monthly_total, oneTime: existing?.onetime_total })}`,
+    body: `${callerLabel(null, context)}: an estimate draft from this call is waiting (${String(lane).toUpperCase()}${suffix}). Review in admin/estimates and send.`,
+  };
+}
+
 async function resolveAgreedPriceForCall(callLogId) {
   if (!callLogId) return { status: 'none' };
   // A test double for context-builder (jest.mock) commonly stubs only the
@@ -2301,14 +2390,16 @@ async function maybeDraftEstimateForCall({
           });
           return result;
         }
+        const reusedReview = await applyVerbalPriceReviewToReusedDraft(existing, existingMeta, context);
         await notify({
           call: context.call,
           context,
-          lane: existingMeta.lane,
+          lane: reusedReview.lane,
           quotePromised,
           estimateId: existing.id,
-          title: `AI estimate draft ${existingMeta.lane === 'green' ? 'ready' : 'needs review'} — ${draftAmountLabel({ monthly: existing.monthly_total, oneTime: existing.onetime_total })}`,
-          body: `${callerLabel(null, context)}: an estimate draft from this call is waiting (${String(existingMeta.lane).toUpperCase()}). Review in admin/estimates and send.`,
+          forceUpdate: reusedReview.elevated,
+          title: reusedReview.title,
+          body: reusedReview.body,
         });
         return result;
         }
@@ -3042,9 +3133,10 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
     const draftable = intent.decision === 'draft'
       && Object.keys(intent.services || {}).length > 0
       && !!intent.address;
-    const { lane, reasons, causes = [] } = (engineResult || !draftable)
+    const baseClassification = (engineResult || !draftable)
       ? classifyLane({ intent, propertyFacts, engineResult, engineInput, totals, comps, calibration, context })
       : { lane: LANES.RED, reasons: ['pricing engine failed for the selected services'] };
+    const { lane, reasons, causes = [] } = applyVerbalPriceReviewNotice(baseClassification, context);
     result.lane = lane;
     result.reasons = reasons;
 
@@ -3063,7 +3155,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
     if (lane !== LANES.RED) {
       try {
         const Returning = require('../returning-setup-fee-waiver');
-        const history = await Returning.loadReturningVisitHistory(db, { customerId: trustedCustomer?.id });
+        const history = await Returning.loadReturningVisitHistory(db, { customerId: trustedCustomer?.id, address: quotedAddress });
         if (history) {
           const decided = structuredClone(engineResult);
           ({ waiver: returningSetupFeeWaiver } = Returning.mapWithReturningWaiver(
@@ -3605,7 +3697,7 @@ module.exports = {
   _private: {
     classifyListingSuiteByLicense,
     addressFromContext, ownStreetForUnitAdoption, commercialHint, gatherPropertySignals, sameStreetAddress, addressAddsLocality,
-    parcelSignalsDescribeGatheredAddress, resolveAgreedPriceForCall, supersedeRowScopedDraftBlock,
+    parcelSignalsDescribeGatheredAddress, resolveAgreedPriceForCall, applyVerbalPriceReviewNotice, applyVerbalPriceReviewToReusedDraft, supersedeRowScopedDraftBlock,
     clearDraftBlockOnCall, redBellCopy, CALL_ORIGIN,
   },
 };

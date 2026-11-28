@@ -208,9 +208,19 @@ function buildAutopilotPreSendCheck({ conn, leadId, expectedPhone, claimId, cloc
     if (!isInsideAutopilotSendWindow(clock())) {
       return { ok: false, code: 'OUTSIDE_AUTOPILOT_HOURS', reason: 'Outside Mon–Sat 8 AM–8 PM ET window', retryable: true };
     }
-    return verifyLockedAutopilotState(dbi || database || conn, {
-      leadId, expectedPhone, claimId, lockedSet, clock, checkCallVetoes,
-    });
+    try {
+      return await verifyLockedAutopilotState(dbi || database || conn, {
+        leadId, expectedPhone, claimId, lockedSet, clock, checkCallVetoes,
+      });
+    } catch (err) {
+      logger.warn(`[call-followup-autopilot] handoff pre-send check read failed for lead ${leadId}: ${err?.code || err?.name || 'error'}`);
+      return {
+        ok: false,
+        code: 'AUTOPILOT_HANDOFF_READ_FAILED',
+        reason: 'Transient DB error during autopilot handoff check',
+        retryable: true,
+      };
+    }
   };
 }
 

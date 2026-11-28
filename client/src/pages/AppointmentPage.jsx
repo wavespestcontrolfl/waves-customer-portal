@@ -31,6 +31,7 @@ import VanScene from '../components/VanScene';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import { LAWN_PREP_COPY, LAWN_PREP_PETS_HREF } from '../components/visit-prep/lawnPrepCopy';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import {
   WAVES_SUPPORT_PHONE_DISPLAY,
   WAVES_SUPPORT_PHONE_TEL,
@@ -38,6 +39,7 @@ import {
 } from '../constants/business';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const apptUrl = (tok, suffix = '') => `${API_BASE}/public/appointment/${encodeURIComponent(tok || '')}${suffix}`;
 
 const FONT_BODY = "'Inter', system-ui, sans-serif";
 const S = {
@@ -122,7 +124,7 @@ function ContactRow() {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
       <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}`, flex: 1 }}>Call Waves</a>
     </div>
   );
 }
@@ -295,6 +297,12 @@ function PlanNote({ plan, grouped }) {
 export default function AppointmentPage() {
   const { token } = useParams();
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Your Appointment | Waves Pest Control');
+  return <AppointmentPageInner key={token} token={token} />;
+}
+
+function AppointmentPageInner({ token }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -314,7 +322,7 @@ export default function AppointmentPage() {
     setNotFound(false);
     setLoadError(false);
     try {
-      const res = await fetch(`${API_BASE}/public/appointment/${token}`, { signal: controller.signal });
+      const res = await fetch(`${apptUrl(token)}`, { signal: controller.signal });
       if (res.status === 404) {
         setNotFound(true);
         return;
@@ -343,7 +351,7 @@ export default function AppointmentPage() {
   // carrying `.status`/`.code` (from the server's `{ error, code }` shape;
   // a plain 404 carries no code) so the form can map it to a customer line.
   const submitVisitPrepPhotos = useCallback(async (formData) => {
-    const res = await fetch(`${API_BASE}/public/appointment/${token}/photos`, {
+    const res = await fetch(`${apptUrl(token)}/photos`, {
       method: 'POST',
       body: formData,
     });
@@ -364,7 +372,7 @@ export default function AppointmentPage() {
       // ONLY that slot: an office bulk reschedule can move the visit while
       // leaving it pending, and without this the tap would silently bless a
       // replacement slot the customer was never shown.
-      const res = await fetch(`${API_BASE}/public/appointment/${token}/confirm`, {
+      const res = await fetch(`${apptUrl(token)}/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -562,7 +570,7 @@ export default function AppointmentPage() {
         {data.calendarEligible ? (
           <a
             data-glass="soft"
-            href={`${API_BASE}/public/appointment/${token}/calendar.ics`}
+            href={`${apptUrl(token)}/calendar.ics`}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
               marginTop: 12, padding: '12px 16px', borderRadius: 8,
