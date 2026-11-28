@@ -470,7 +470,8 @@ describe('PR C2: Targeted Audio Spelling Recovery (dark GATE_CALL_SPELLING_RECOV
       return q;
     });
     spellingCandidates(mockConn, new Date('2026-11-28T14:00:00Z'));
-    expect(rawClauses.some((s) => s.includes("IS DISTINCT FROM encode(sha256(convert_to('spelling:' || cl.recording_url, 'UTF8')), 'hex')"))).toBe(true);
+    expect(rawClauses.some((s) => s.includes("IS DISTINCT FROM encode(sha256(convert_to('spelling:' || recording_url, 'UTF8')), 'hex')"))).toBe(true);
+    expect(rawClauses.some((s) => s.includes("pan_detected"))).toBe(true);
   });
 
   test('enforces both GATE_CALL_SOUND_CHECK and GATE_CALL_SPELLING_RECOVERY, atomic $0.83 cap, and in-transaction card-flag recheck', async () => {

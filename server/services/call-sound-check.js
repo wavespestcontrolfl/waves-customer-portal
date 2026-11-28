@@ -363,49 +363,52 @@ async function checkOne(conn, call, ctx) {
 const SPELLING_TRIAGE_REASON_CODES = [
   'email_unverified',
   'email_invalid',
-  'name_spelling_differs',
   'address_recovered',
 ];
 
-const SPELLING_RECORDING_KEY_SQL = "encode(sha256(convert_to('spelling:' || cl.recording_url, 'UTF8')), 'hex')";
+const SPELLING_RECORDING_KEY_SQL = "encode(sha256(convert_to('spelling:' || recording_url, 'UTF8')), 'hex')";
 
 function spellingCandidates(conn, now) {
   const since = new Date(now.getTime() - LOOKBACK_HOURS * 60 * 60 * 1000);
-  return whereNotSandboxCall(conn('call_log as cl'), 'cl.source')
-    .where('cl.processing_status', 'processed')
-    .where('cl.v2_extraction_status', 'valid')
-    .where('cl.created_at', '>=', since)
-    .whereNull('cl.processing_token')
-    .whereRaw("NULLIF(btrim(cl.recording_url), '') IS NOT NULL AND cl.recording_url ~* '\\.mp3$'")
-    .whereRaw('COALESCE(cl.recording_duration_seconds, cl.duration_seconds, 0) >= ?', [MIN_SECONDS])
-    .whereRaw('COALESCE(cl.recording_duration_seconds, cl.duration_seconds, 0) <= ?', [MAX_SECONDS])
-    .whereRaw(`COALESCE((cl.metadata->'card_data_detected'->>'flagged')::boolean, false) = false`)
+  return whereNotSandboxCall(conn('call_log'))
+    .where('processing_status', 'processed')
+    .where('v2_extraction_status', 'valid')
+    .where('created_at', '>=', since)
+    .whereNull('processing_token')
+    .whereRaw("NULLIF(btrim(recording_url), '') IS NOT NULL AND recording_url ~* '\\.mp3$'")
+    .whereRaw('COALESCE(recording_duration_seconds, duration_seconds, 0) >= ?', [MIN_SECONDS])
+    .whereRaw('COALESCE(recording_duration_seconds, duration_seconds, 0) <= ?', [MAX_SECONDS])
+    .whereRaw(NOT_CARD_FLAGGED_SQL)
     .whereRaw(
-      "jsonb_typeof(COALESCE(cl.metadata, '{}'::jsonb)) = 'object'"
-      + ` AND (cl.metadata->:key IS NULL OR (cl.metadata->:key->>'recording_key') IS DISTINCT FROM ${SPELLING_RECORDING_KEY_SQL})`,
+      "jsonb_typeof(COALESCE(metadata, '{}'::jsonb)) = 'object'"
+      + ` AND (metadata->:key IS NULL OR (metadata->:key->>'recording_key') IS DISTINCT FROM ${SPELLING_RECORDING_KEY_SQL})`,
       { key: SPELLING_METADATA_KEY },
     )
     .whereExists(function hasOpenSpellingTriage() {
       this.select(conn.raw('1'))
         .from('triage_items as t')
-        .whereRaw('t.call_log_id = cl.id')
+        .whereRaw('t.call_log_id = call_log.id')
         .whereIn('t.status', ['open', 'in_progress'])
         .whereIn('t.reason_code', SPELLING_TRIAGE_REASON_CODES);
     })
-    .orderBy('cl.created_at', 'asc')
+    .orderBy('created_at', 'asc')
     .limit(BATCH)
-    .select('cl.id', 'cl.recording_url', 'cl.recording_duration_seconds', 'cl.duration_seconds');
+    .select('id', 'recording_url', 'recording_duration_seconds', 'duration_seconds');
 }
 
 async function runFlaggedSpellingRecovery(conn, ctx) {
   if (!callSpellingRecoveryLive()) return;
   let verified = 0;
   for (const call of await spellingCandidates(conn, ctx.clock())) {
-    const res = await verifyCallSpellingFromAudio(conn, call, {
-      clock: ctx.clock, price: ctx.price, download: ctx.download, audioSeconds: ctx.audioSeconds,
-    });
-    if (res.status === 'done') verified += 1;
-    if (res.status === 'capped') break;
+    try {
+      const res = await verifyCallSpellingFromAudio(conn, call, {
+        clock: ctx.clock, price: ctx.price, download: ctx.download, audioSeconds: ctx.audioSeconds,
+      });
+      if (res.status === 'done') verified += 1;
+      if (res.status === 'capped') break;
+    } catch (err) {
+      logger.warn(`[call-sound-check] spelling recovery failed for call ${call.id}: ${String(err?.message || 'error').slice(0, 120)}`);
+    }
   }
   if (verified) logger.info(`[call-sound-check] spelling recovery verified=${verified}`);
 }
