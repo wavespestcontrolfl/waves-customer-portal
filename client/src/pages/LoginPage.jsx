@@ -470,10 +470,12 @@ export default function LoginPage() {
         .portal-login-submit:not(:disabled):hover {
           background: var(--brand-hover);
         }
+        html[data-glass-theme] .portal-login-submit[data-glass-accent]:disabled,
         .portal-login-submit:disabled {
           cursor: not-allowed;
-          background: #E2DCD0;
-          color: #3F4A65;
+          background: #E2DCD0 !important;
+          color: #3F4A65 !important;
+          opacity: 1 !important;
         }
         .portal-login-secondary {
           margin-top: 8px;

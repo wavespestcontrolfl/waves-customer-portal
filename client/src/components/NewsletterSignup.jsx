@@ -204,20 +204,25 @@ export default function NewsletterSignup({
         </button>
       </form>
 
-      {(message || error) && (
-        <div
-          role={state === 'error' ? 'alert' : 'status'}
-          aria-live="polite"
-          style={{
-            marginTop: 10,
-            fontSize: 14,
-            fontFamily: FONTS.body,
-            color: state === 'error' ? errorFg : successFg,
-          }}
-        >
-          {state === 'error' ? error : message}
-        </div>
-      )}
+      {(message || error) && (() => {
+        const notice = state === 'error'
+          ? { role: 'alert', color: errorFg, text: error }
+          : { role: 'status', color: successFg, text: message };
+        return (
+          <div
+            role={notice.role}
+            aria-live="polite"
+            style={{
+              marginTop: 10,
+              fontSize: 14,
+              fontFamily: FONTS.body,
+              color: notice.color,
+            }}
+          >
+            {notice.text}
+          </div>
+        );
+      })()}
     </div>
   );
 }
