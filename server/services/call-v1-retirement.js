@@ -17,10 +17,19 @@
  */
 
 const { referrerNameFromExtracted } = require('../utils/call-lead-source');
+const { mapSentimentToLegacy } = require('../utils/extraction-compat');
+const { heardAboutFromCallReferral } = require('./heard-about');
 
-function referralNameFromV2(v2Extraction) {
+// Only populate legacy `referred_by` from explicit personal-referral evidence
+// (e.g. "Neighbor Dave", "friend Sarah", "word of mouth", "son is a customer").
+// General discovery channels ("Google", "ChatGPT", "Facebook", "Yelp",
+// "website", "online reviews") stay in the existing `heard_about` path so they
+// never steal marketing attribution from the dialed tracking line (Codex #8820 P2).
+function personalReferralNameFromV2(v2Extraction) {
   const raw = v2Extraction?.customer_history?.referral_source;
-  return referrerNameFromExtracted({ referred_by: raw }) || null;
+  const cleaned = referrerNameFromExtracted({ referred_by: raw });
+  if (!cleaned) return null;
+  return heardAboutFromCallReferral(cleaned) === 'friend_neighbor' ? cleaned : null;
 }
 
 function synthesizeExtractedFromV2(v2Extraction, {
@@ -37,8 +46,14 @@ function synthesizeExtractedFromV2(v2Extraction, {
     ? normalizeCallExtraction(legacyFlat)
     : { ...legacyFlat };
   delete normalized._v2;
+  // Map V2 superset sentiments (`angry`, `urgent_distress`, `confused`) into the
+  // 4-value legacy enum expected by call_log.sentiment and CallRecordingsPanel.jsx.
+  const mappedSentiment = mapSentimentToLegacy(v2Extraction.sentiment_and_lead?.sentiment ?? normalized.sentiment);
+  if (mappedSentiment !== null || normalized.sentiment) {
+    normalized.sentiment = mappedSentiment;
+  }
   if (!referrerNameFromExtracted(normalized)) {
-    const v2Referral = referralNameFromV2(v2Extraction);
+    const v2Referral = personalReferralNameFromV2(v2Extraction);
     if (v2Referral) normalized.referred_by = v2Referral;
   }
   if (typeof etWallClock === 'function') {

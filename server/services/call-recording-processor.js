@@ -285,10 +285,11 @@ async function runV2FirstIfV1Retired({
   call, callSid, transcription, contactPhone, knownCaller, knownCallerLookupFailed,
   bookableServiceNames, priorCall, assessmentLaneActive, systemPromptLayout, stageTimings,
 }) {
+  const startedAt = callStartedAt(call) || call.created_at;
   return maybePreRunV2ToRetireV1({
     enabled: isV1ExtractionRetirementActive(),
     runV2: () => extractCallDataV2Raw(transcription, contactPhone, {
-      callStartedAt: callStartedAt(call) || call.created_at,
+      callStartedAt: startedAt,
       callId: call.id,
       bookableServiceNames,
       knownCaller,

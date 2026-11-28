@@ -249,6 +249,7 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       property: { service_address: { street_line_1: '100 Sample Ln', city: 'Bradenton', state: 'FL', postal_code: '34211' } },
       service_request: { primary_service_category: 'pest_general', quote_promised: true },
       customer_history: { status: 'new_prospect', prior_complaint_mentioned: false, referral_source: 'Neighbor Dave' },
+      sentiment_and_lead: { sentiment: 'angry', lead_quality: 'hot', objections_raised: [] },
       scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-02T10:00:00-05:00' },
       evidence: [{ field_path: '/caller/email', quote: 'verbatim quote', speaker: 'caller' }],
     };
@@ -286,12 +287,22 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
     expect(resolved).toMatchObject({
       first_name: 'Alex',
       referred_by: 'Neighbor Dave',
+      sentiment: 'frustrated',
       preferred_date_time: '2026-12-02T10:00',
       v2_primary_adopted: true,
       v1_retired: true,
       known_caller: { matched: false },
     });
     expect(resolved._v2).toBeUndefined();
+
+    // Discovery channels (Google, ChatGPT, Facebook) stay out of referred_by, and confused maps to neutral
+    const googleV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      customer_history: { status: 'new_prospect', prior_complaint_mentioned: false, referral_source: 'Google' },
+      sentiment_and_lead: { sentiment: 'confused', lead_quality: 'warm', objections_raised: [] },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(googleV2.referred_by).toBeUndefined();
+    expect(googleV2.sentiment).toBe('neutral');
 
     // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
     const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');
