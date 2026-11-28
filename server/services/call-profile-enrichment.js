@@ -156,11 +156,116 @@ async function callerPhoneOnFile(customerId, callerPhone) {
 // a customer's number must not file a false "do not spray" or sensitivity note
 // on that account (Codex security #7529). Otherwise both come back null (pets
 // and internal color are unchanged); the office still hears the call.
-async function callerVerifiedFacts(customerId, callerPhone, { accessNotes, safety }) {
-  if (!(accessNotes || safety) || !callEnrichCodesRequireAniLive()) return { accessNotes, safety };
-  if (await callerPhoneOnFile(customerId, callerPhone)) return { accessNotes, safety };
-  logger.warn(`[profile-enrichment] customer ${customerId}: caller ID is not the primary phone — access codes, access notes and safety facts not written`);
-  return { accessNotes: null, safety: null };
+const COMMUNITY_LABEL = 'Community/HOA: ';
+const LOT_SIZE_LABEL = 'Lot size: ';
+const LIVING_SQFT_LABEL = 'Home size: ';
+const WAVES_OR_COMPARISON_QUOTE_RE = /\b(?:your\s+(?:quote|price|rate|estimate|cost)|you\s+(?:quoted|charge|said)|waves['’]?s?\s+(?:quote|price|rate)|more\s+than|less\s+than|higher\s+than|lower\s+than|cheaper\s+than|compared\s+to)\b/i;
+const CALLER_BUDGET_RE = /\b(?:i\s+(?:can|could|would|might|am\s+willing\s+to|want\s+to|hoping\s+to|looking\s+to)\s+(?:pay|spend|afford|do)|my\s+budget|budget\s+is|willing\s+to\s+(?:pay|spend))\b/i;
+const DIRECT_COMPETITOR_PAY_RE = /\b(?:pay(?:ing|s)?\s+(?:them|him|her|\w+)|charg(?:e|es|ing|ed)|bill(?:s|ed|ing)?|quoted\s+me|paid\s+(?:them|\w+))\b/i;
+
+// Lasting non-destructive property facts sourced strictly from persisted V2
+// extraction schema fields (subdivision_or_community, approximate_lot_size_acres,
+// approximate_living_sqft). Appended to property_preferences.special_instructions
+// with provenance, gated by callerVerifiedFacts (GATE_CALL_ENRICH_CODES_REQUIRE_ANI).
+// Stays strictly inside property_preferences (never touches staff-only home notes).
+function extractLastingPropertyNotes(prop) {
+  if (!prop || typeof prop !== 'object') return null;
+  const community = shortNote(prop.service_address?.subdivision_or_community);
+  const acres = typeof prop.approximate_lot_size_acres === 'number' && Number.isFinite(prop.approximate_lot_size_acres) && prop.approximate_lot_size_acres > 0
+    ? `${prop.approximate_lot_size_acres} acres` : null;
+  const sqft = Number.isInteger(prop.approximate_living_sqft) && prop.approximate_living_sqft > 0
+    ? `${prop.approximate_living_sqft} sqft` : null;
+  const notes = { community, acres, sqft };
+  return Object.values(notes).some(Boolean) ? notes : null;
+}
+
+function lastingPropertyUpdates(existing, lastingNotes, callDate) {
+  if (!lastingNotes) return {};
+  let instructions = existing.special_instructions;
+  if (lastingNotes.community) instructions = appendWithProvenance(instructions, `${COMMUNITY_LABEL}${lastingNotes.community}`, callDate);
+  if (lastingNotes.acres) instructions = appendWithProvenance(instructions, `${LOT_SIZE_LABEL}${lastingNotes.acres}`, callDate);
+  if (lastingNotes.sqft) instructions = appendWithProvenance(instructions, `${LIVING_SQFT_LABEL}${lastingNotes.sqft}`, callDate);
+  return instructions !== existing.special_instructions ? { special_instructions: instructions } : {};
+}
+
+function clauseBindsCompetitorAmount(clause, compLower, amount) {
+  const lower = clause.toLowerCase();
+  if (!lower.includes(compLower)) return false;
+  if (!DIRECT_COMPETITOR_PAY_RE.test(clause)) return false;
+  if (WAVES_OR_COMPARISON_QUOTE_RE.test(clause) || CALLER_BUDGET_RE.test(clause)) return false;
+  const amountTokens = Number.isInteger(amount)
+    ? [String(amount), amount.toFixed(2), amount.toLocaleString('en-US')]
+    : [String(amount), amount.toFixed(2)];
+  return amountTokens.some((tok) => new RegExp(`(?<!\\d)\\$?${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`).test(clause));
+}
+
+// Strict competitor-price attribution: requires an explicitly named competitor
+// in customer_history AND a caller-stated, non-accepted price entry whose
+// evidence quote binds the named competitor, payment/charge verb, and extracted
+// dollar amount within the same sentence/clause (preserving decimal amounts like
+// $149.99 and never treating Waves quotes, personal budgets, or other companies
+// as the named competitor's price).
+function extractAttributedCompetitorPrice(extraction) {
+  const { customer_history: history = null, service_request: sr = {} } = extraction || {};
+  const compName = shortNote(history?.competitor_name);
+  if (!compName) return null;
+  const compLower = compName.toLowerCase();
+  const entries = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])].filter(Boolean);
+  for (const p of entries) {
+    const amount = Number(p.amount_usd);
+    const quote = String(p.evidence_quote || '').trim();
+    if (p.stated_by !== 'caller' || p.accepted === true || !(amount > 0) || !quote) continue;
+    // Split sentence boundaries without breaking decimal currency figures like $149.99.
+    const clauses = quote.split(/(?<!\d)\.(?!\d)|[!?;]+/).filter(Boolean);
+    if (clauses.some((clause) => clauseBindsCompetitorAmount(clause, compLower, amount))) {
+      return { amount_usd: amount, unit: p.unit || null };
+    }
+  }
+  return null;
+}
+
+// Lost-deal & competitor pricing flywheel: captures explicitly attributed
+// competitor pricing and objections for customers.internal_notes (append-only).
+function extractLostDealFlywheelBit(extraction) {
+  if (!extraction || typeof extraction !== 'object') return null;
+  const bits = [];
+  const compPrice = extractAttributedCompetitorPrice(extraction);
+  if (compPrice) {
+    const unit = compPrice.unit ? `/${String(compPrice.unit).replace(/^per_/, '')}` : '';
+    bits.push(`Competitor price stated: $${compPrice.amount_usd}${unit}`);
+  }
+  const sentiment = extraction.sentiment_and_lead || {};
+  const objections = Array.isArray(sentiment.objections_raised)
+    ? sentiment.objections_raised.map(shortNote).filter(Boolean).slice(0, 3)
+    : [];
+  if (objections.length) bits.push(`Objections: ${objections.join('; ')}`);
+  return bits.length ? bits.join(' | ').slice(0, 240) : null;
+}
+
+function buildInternalNoteSignals(extraction, legacy) {
+  const colorBits = [];
+  if (legacy?.referred_by) colorBits.push(`Referred by: ${legacy.referred_by}`);
+  if (Array.isArray(legacy?.pain_points) && legacy.pain_points.length) colorBits.push(`Context: ${legacy.pain_points.slice(0, 3).join('; ')}`);
+  const lostDealBit = extractLostDealFlywheelBit(extraction, legacy);
+  if (lostDealBit) colorBits.push(lostDealBit);
+  const history = extraction.customer_history && typeof extraction.customer_history === 'object'
+    ? extraction.customer_history : null;
+  const compName = history ? history.competitor_name : legacy?.competitor_name;
+  const providerBit = compName
+    ? `${history?.status === 'switching_from_competitor' ? 'Switching from' : 'Other provider named'}: ${compName}`
+    : null;
+  return { colorBits, compName, providerBit };
+}
+
+async function callerVerifiedFacts(customerId, callerPhone, { accessNotes, safety, lastingNotes = null }) {
+  if (!(accessNotes || safety || lastingNotes) || !callEnrichCodesRequireAniLive()) {
+    return { accessNotes, safety, lastingNotes };
+  }
+  if (await callerPhoneOnFile(customerId, callerPhone)) {
+    return { accessNotes, safety, lastingNotes };
+  }
+  logger.warn(`[profile-enrichment] customer ${customerId}: caller ID is not the primary phone — access codes, access notes, lasting notes and safety facts not written`);
+  return { accessNotes: null, safety: null, lastingNotes: null };
 }
 
 /**
@@ -177,10 +282,12 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
   const pets = prop.pets_on_property || null;
 
   try {
-    const { accessNotes, safety } = await callerVerifiedFacts(customerId, callerPhone, {
-      accessNotes: prop.access_notes || null, safety: safetyFactsFrom(prop),
+    const { accessNotes, safety, lastingNotes } = await callerVerifiedFacts(customerId, callerPhone, {
+      accessNotes: prop.access_notes || null,
+      safety: safetyFactsFrom(prop),
+      lastingNotes: extractLastingPropertyNotes(prop),
     });
-    if (accessNotes || pets || safety) {
+    if (accessNotes || pets || safety || lastingNotes) {
       // Same customer preference lock every preference writer holds (portal
       // saves, merges, SMS capture): the row read below is then current, not
       // a snapshot a concurrent writer can invalidate before this update.
@@ -189,12 +296,15 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
         const existing = await trx('property_preferences').where({ customer_id: customerId }).forUpdate().first();
         const codes = extractCodes(accessNotes);
         if (!existing) {
+          const initialSafety = safetyUpdates({}, safety, callCreatedAt);
+          const initialLasting = lastingPropertyUpdates(initialSafety, lastingNotes, callCreatedAt);
           await trx('property_preferences').insert({
             customer_id: customerId,
             ...Object.fromEntries(Object.entries(codes).filter(([, v]) => v)),
             ...(petDetailsFrom(pets) ? { pet_details: petDetailsFrom(pets) } : {}),
             ...(accessNotes ? { access_notes: appendWithProvenance(null, String(accessNotes).slice(0, 800), callCreatedAt) } : {}),
-            ...safetyUpdates({}, safety, callCreatedAt),
+            ...initialSafety,
+            ...initialLasting,
           });
           applied.push('property_preferences_created');
           return;
@@ -219,6 +329,8 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
           if (appended !== existing.access_notes) updates.access_notes = appended;
         }
         Object.assign(updates, safetyUpdates(existing, safety, callCreatedAt));
+        const afterSafety = { ...existing, ...updates };
+        Object.assign(updates, lastingPropertyUpdates(afterSafety, lastingNotes, callCreatedAt));
         if (Object.keys(updates).length) {
           await trx('property_preferences').where({ customer_id: customerId }).update({ ...updates, updated_at: new Date() });
           applied.push(...Object.keys(updates));
@@ -227,21 +339,7 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
     }
 
     // Internal color → customers.internal_notes (append-only, provenance-tagged).
-    const colorBits = [];
-    if (legacy?.referred_by) colorBits.push(`Referred by: ${legacy.referred_by}`);
-    if (Array.isArray(legacy?.pain_points) && legacy.pain_points.length) colorBits.push(`Context: ${legacy.pain_points.slice(0, 3).join('; ')}`);
-    // A V2 customer_history block governs the provider: its null (a home
-    // inspector, a realtor — no pest or lawn provider named) must not be
-    // refilled from the legacy extraction, whose JSON has no such contract.
-    // "Switching from" only when the caller is leaving that provider; one they
-    // used years ago or only got a quote from is named without that claim.
-    const history = extraction.customer_history && typeof extraction.customer_history === 'object'
-      ? extraction.customer_history
-      : null;
-    const compName = history ? history.competitor_name : legacy?.competitor_name;
-    const providerBit = compName
-      ? `${history?.status === 'switching_from_competitor' ? 'Switching from' : 'Other provider named'}: ${compName}`
-      : null;
+    const { colorBits, compName, providerBit } = buildInternalNoteSignals(extraction, legacy);
     if (colorBits.length || providerBit) {
       const cust = await db('customers').where({ id: customerId }).first('internal_notes');
       if (cust) {
@@ -261,4 +359,14 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
   return { applied };
 }
 
-module.exports = { enrichFromCall, appendWithProvenance, _test: { extractCodes, safetyFactsFrom, safetyUpdates, appendWithProvenance, providerAlreadyNoted, callDayTag } };
+module.exports = {
+  enrichFromCall,
+  appendWithProvenance,
+  extractAttributedCompetitorPrice,
+  extractLostDealFlywheelBit,
+  extractLastingPropertyNotes,
+  _test: {
+    extractCodes, safetyFactsFrom, safetyUpdates, appendWithProvenance, providerAlreadyNoted, callDayTag,
+    extractAttributedCompetitorPrice, extractLostDealFlywheelBit, extractLastingPropertyNotes, lastingPropertyUpdates,
+  },
+};

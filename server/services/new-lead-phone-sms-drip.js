@@ -50,6 +50,7 @@ const ENGAGEMENT_OUTBOUND_TYPES = [
   ...HUMAN_REPLY_TYPES,
   'lead_outreach',
   'lead_response',
+  'call_warm_lead_rescue',
   'voicemail_quote_link',
   'missed_call_text_back',
   'call_booking_link_text',
@@ -122,6 +123,10 @@ function pickDueStep(lead, sentClaims, now = new Date()) {
   const ageHours = (now.getTime() - createdMs) / HOUR_MS;
 
   const claims = Array.isArray(sentClaims) ? sentClaims : [];
+  // Coordinate with call-followup-autopilot (step 10): an active, sent, or uncertain
+  // warm-lead rescue claim on this lead suppresses phone-drip steps 1 and 2.
+  const autopilotClaim = claims.find((c) => Number(c.step) === 10 && (!c.status || ['claimed', 'sent', 'uncertain'].includes(c.status)));
+  if (autopilotClaim) return null;
   const step1 = claims.find((c) => Number(c.step) === 1 || c.activity_type === STEP_1_ACTIVITY);
   const step2 = claims.find((c) => Number(c.step) === 2 || c.activity_type === STEP_2_ACTIVITY);
   if (step2) return null;
@@ -402,6 +407,13 @@ async function verifyLockedDripState(conn, {
   if (!ownedClaim || ownedClaim.status !== 'claimed') {
     return { ok: false, code: 'LEAD_DRIP_CLAIM_NOT_OWNED', reason: 'Drip claim missing or already settled' };
   }
+  const settledAutopilot = await conn('new_lead_phone_drip_sends')
+    .where({ lead_id: leadId, step: 10 })
+    .whereIn('status', ['sent', 'uncertain'])
+    .first('id');
+  if (settledAutopilot) {
+    return { ok: false, code: 'LEAD_DRIP_AUTOPILOT_CONFLICT', reason: 'Lead already received or attempted warm-lead rescue SMS' };
+  }
   // Re-check 8 AM–8 PM ET right before synchronous provider dispatch after lock wait + DB reads.
   if (!isWithinSendHoursET(nowFn())) {
     return { ok: false, code: 'OUTSIDE_DRIP_SEND_HOURS', reason: 'Outside 8 AM–8 PM ET drip send hours after handoff checks', retryable: true };
@@ -513,11 +525,11 @@ async function fetchPhoneDripLeadPage(dbh, { cutoffOldest, cutoffNewest, cursor,
     .whereRaw("NULLIF(TRIM(COALESCE(email, '')), '') IS NULL")
     .where('created_at', '>=', cutoffOldest)
     .where('created_at', '<=', cutoffNewest)
-    .whereNotExists(function step2Done() {
+    .whereNotExists(function step2OrRescueDone() {
       this.select(dbh.raw('1'))
         .from('new_lead_phone_drip_sends as s2')
         .whereRaw('s2.lead_id = leads.id')
-        .where('s2.step', 2);
+        .where((w) => w.where('s2.step', 2).orWhere((r) => r.where('s2.step', 10).whereIn('s2.status', ['claimed', 'sent', 'uncertain'])));
     })
     .orderBy('created_at', 'asc')
     .orderBy('id', 'asc')

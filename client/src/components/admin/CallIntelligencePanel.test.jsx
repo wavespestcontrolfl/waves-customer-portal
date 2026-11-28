@@ -158,6 +158,29 @@ describe("CallIntelligencePanel", () => {
     expect(screen.getByText("Said the spray is safe for any pet.")).toBeInTheDocument();
   });
 
+  it("shows advisory audio spelling recovery notes inside the panel when present", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/intelligence")) {
+        const view = intelligence({
+          sound_check_recovery: {
+            status: "done",
+            no_spelling_heard: false,
+            spelled_email_note: "j-o-h-n at example.com",
+            spelled_street_note: "Oakridge Blvd",
+            confidence: "high",
+            advisory_only: true,
+          },
+        });
+        return { ok: true, status: 200, json: async () => ({ intelligence: view, features: { commitments: true, admin: true } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }));
+    render(<CallIntelligencePanel callId={CALL_ID} onJumpToQuote={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
+    await waitFor(() => expect(screen.getByText("Complete")).toBeInTheDocument());
+    expect(screen.getByText(/email: j-o-h-n at example\.com · street: Oakridge Blvd · confidence: high \(advisory\)/)).toBeInTheDocument();
+  });
+
   it("shows no sound check rows when the call has none, and one state line for an unfinished check", () => {
     const { container, rerender } = render(<SoundCheckRows check={null} />);
     expect(container).toBeEmptyDOMElement();

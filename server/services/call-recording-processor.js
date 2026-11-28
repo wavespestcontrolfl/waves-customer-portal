@@ -13914,6 +13914,7 @@ const CallRecordingProcessor = {
       // (the pass no longer owns processing_token) and never blocks.
       try {
         await require('./call-reschedule-proposals').stageProposal(db, { callId: call.id, procGeneration, retireOnly: true });
+        await require('./call-reschedule-proposals').stageCancelProposal(db, { callId: call.id, procGeneration, retireOnly: true });
       } catch (err) {
         logger.warn(`[call-proc] proposal retirement failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }
@@ -15539,6 +15540,7 @@ const CallRecordingProcessor = {
       await updateUnifiedVoiceMessage({ ...call, transcription }, { body: transcription });
       try {
         await require('./call-reschedule-proposals').stageProposal(db, { callId: call.id, procGeneration, retireOnly: true });
+        await require('./call-reschedule-proposals').stageCancelProposal(db, { callId: call.id, procGeneration, retireOnly: true });
       } catch (err) {
         logger.warn(`[call-proc] proposal retirement failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }
@@ -26090,6 +26092,7 @@ const CallRecordingProcessor = {
       }
       try {
         await require('./call-reschedule-proposals').stageProposal(db, { callId: call.id, procGeneration });
+        await require('./call-reschedule-proposals').stageCancelProposal(db, { callId: call.id, procGeneration });
       } catch (err) {
         logger.warn(`[call-proc] proposal staging failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }

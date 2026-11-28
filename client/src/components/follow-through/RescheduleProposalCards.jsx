@@ -171,6 +171,47 @@ function RequestLines({ requested, quote, Text }) {
   </>;
 }
 
+const CANCEL_CUSTOMER_NOTICE = {
+  may_send: 'Customer notice: the shared cancellation hook may text the customer.',
+  none: 'Customer notice: none.',
+};
+const CANCEL_TECH_NOTICE = {
+  may_notify: 'Technician notice: the assigned technician may be notified.',
+  none: 'Technician notice: none.',
+};
+
+function CancelProposalCard({ row, ui, busy, selection, onSelection, preview, onStartConfirm, onConfirmCancel, onDismiss, openCall }) {
+  const { Card, Button, Text, Link } = ui;
+  const ready = Boolean(preview && preview.confirm_cancel && preview.visit_id === selection);
+  const previewed = ready ? preview.selected : null;
+  const who = nameFor(ready ? preview.customer : row);
+  const candidates = (row.candidates || []).map((c) => (previewed && c.id === previewed.id ? previewed : c));
+  const selected = candidates.find((candidate) => candidate.id === selection);
+  const quote = (ready && preview.quote) || row.proposal?.quote;
+  const canPreview = !busy && Boolean(selected?.display_address?.address_line1);
+
+  return <Card>
+    <Text tone="title">Cancel request · {who}</Text>
+    <Text>{quote ? `Transcript excerpt attributed to the caller (speaker attribution may be inferred): “${quote}”` : 'Caller requested to cancel an upcoming appointment.'}</Text>
+    <Text tone="muted">Verify the speaker attribution and call context before cancelling this visit. Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${row.phone}` : ''}</Text>
+
+    <CandidateReview {...{ candidates, selected, selection, busy, who, ui, onSelection, row }} />
+
+    {ready && <div className="space-y-1">
+      <Text tone="alert">Confirm cancellation of: {candidateLabel(previewed)}</Text>
+      <Text tone="muted">{CANCEL_CUSTOMER_NOTICE[preview.customer_notice] || CANCEL_CUSTOMER_NOTICE.none} {CANCEL_TECH_NOTICE[preview.technician_notice] || CANCEL_TECH_NOTICE.none}</Text>
+      <Text tone="muted">Visits with invoices, card fees, credits, or linked follow-ups stay protected and must be cancelled from the Schedule editor.</Text>
+    </div>}
+
+    <div className="flex flex-wrap gap-2">
+      <Button secondary={ready} disabled={!canPreview} onClick={() => onStartConfirm(row, selected)}>{ready ? 'Refresh preview' : 'Review cancel'}</Button>
+      {ready && <Button disabled={!!busy} onClick={() => onConfirmCancel(row, preview)}>Confirm cancel</Button>}
+      <Button secondary disabled={!!busy} onClick={() => onDismiss(row)}>Dismiss proposal</Button>
+    </div>
+    {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
+  </Card>;
+}
+
 function ProposalCard({ row, ui, busy, selection, onSelection, preview, onPreview, onApply, onDismiss, openCall }) {
   const { Card, Button, Text, Link } = ui;
   const who = nameFor(preview?.customer || row);
@@ -371,6 +412,38 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
       await refreshAfterError(err.message || 'The proposal was not applied.');
     } finally { finish(); }
   };
+  const startCancelConfirm = async (row, candidate) => {
+    if (!candidate || !begin(row.id)) return;
+    const selectedId = candidate.id;
+    replacePreviews((old) => ({ ...old, [row.id]: null }));
+    try {
+      const result = await adminFetch(`${API}/${row.id}/preview-cancel`, {
+        method: 'POST', body: JSON.stringify({ visit_id: selectedId, expected_at: row.updated_at }),
+      });
+      if (!mounted.current || selectionsRef.current[row.id] !== selectedId) return;
+      if (!result || result.visit_id !== selectedId || !result.selected || !result.customer || !/^[a-f0-9]{64}$/.test(String(result.preview_hash || ''))) {
+        throw new Error('The cancellation preview was incomplete. Refresh and try again.');
+      }
+      replacePreviews((old) => ({ ...old, [row.id]: { ...result, confirm_cancel: true } }));
+    } catch (err) {
+      if (mounted.current) setError(err.message || 'Could not review this cancellation.');
+    } finally { finish(); }
+  };
+  const confirmCancel = async (row, reviewed) => {
+    if (!reviewed?.visit_id || !reviewed?.preview_hash || !begin(row.id)) return;
+    try {
+      const result = await adminFetch(`${API}/${row.id}/confirm-cancel`, {
+        method: 'POST', body: JSON.stringify({ visit_id: reviewed.visit_id, expected_at: row.updated_at, preview_hash: reviewed.preview_hash }),
+      });
+      if (!mounted.current) return;
+      replacePreviews((old) => ({ ...old, [row.id]: null }));
+      if (result?.outcome !== 'cancelled') throw new Error('The server did not confirm the cancellation.');
+      setNotice(`Cancelled ${nameFor(reviewed.customer || row)}'s appointment (${candidateLabel(reviewed.selected)}).`);
+      await refreshRef.current();
+    } catch (err) {
+      await refreshAfterError(err.message || 'The cancellation was not applied.');
+    } finally { finish(); }
+  };
   const dismiss = async (row) => {
     if (!begin(row.id)) return;
     try {
@@ -397,19 +470,33 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
     </div>
     {error && <div role="alert"><Text tone="alert">{error}</Text></div>}
     {notice && <div role="status"><Text>{notice}</Text></div>}
-    {proposals.map((row) => <ProposalCard
-      openCall={openCall}
-      key={row.id}
-      row={row}
-      ui={ui}
-      busy={busy}
-      selection={selections[row.id] || ''}
-      onSelection={select}
-      preview={previews[row.id] || null}
-      onPreview={preview}
-      onApply={apply}
-      onDismiss={dismiss}
-    />)}
+    {proposals.map((row) => (row.card_kind === 'cancel_proposal'
+      ? <CancelProposalCard
+        openCall={openCall}
+        key={row.id}
+        row={row}
+        ui={ui}
+        busy={busy}
+        selection={selections[row.id] || ''}
+        onSelection={select}
+        preview={previews[row.id] || null}
+        onStartConfirm={startCancelConfirm}
+        onConfirmCancel={confirmCancel}
+        onDismiss={dismiss}
+      />
+      : <ProposalCard
+        openCall={openCall}
+        key={row.id}
+        row={row}
+        ui={ui}
+        busy={busy}
+        selection={selections[row.id] || ''}
+        onSelection={select}
+        preview={previews[row.id] || null}
+        onPreview={preview}
+        onApply={apply}
+        onDismiss={dismiss}
+      />))}
     {enabled && !proposals.length && <Text tone="muted">No reschedule proposals need review.</Text>}
     {data?.has_more && <Button secondary disabled={!!busy || loading} onClick={() => load({ page: pages.current, invalidate: false })}>Load more proposals</Button>}
   </section>;
