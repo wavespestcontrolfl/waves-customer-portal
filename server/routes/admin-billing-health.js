@@ -528,69 +528,130 @@ async function runExplicitChargeInLock(req, { customerId, chargeAmount, desc, se
   }
 }
 
+function parseChargeNowRequest(body) {
+  const { amount, description, billedMonth, expectedAmount } = body || {};
+  const today = etParts(new Date());
+  const thisMonth = `${today.year}-${String(today.month).padStart(2, '0')}`;
+  let obligationMonth = null;
+  if (billedMonth != null) {
+    const allowed = Array.from({ length: PAST_DUES_MONTHS + 1 }, (_, back) => (
+      new Date(Date.UTC(today.year, today.month - 1 - back, 1)).toISOString().slice(0, 7)
+    ));
+    if (amount != null) {
+      return { error: 'A month applies only to the monthly dues charge: leave the amount empty to charge a month.' };
+    }
+    if (!allowed.includes(billedMonth)) {
+      return { error: `Pick this month or one of the previous ${PAST_DUES_MONTHS}: ${allowed.join(', ')}.` };
+    }
+    obligationMonth = billedMonth === thisMonth ? null : billedMonth;
+  }
+  const confirmed = readConfirmedCents(expectedAmount, amount);
+  if (confirmed.error) return { error: confirmed.error };
+  return { amount, description, thisMonth, obligationMonth, confirmedCents: confirmed.cents };
+}
+
+async function resolveChargeNowTarget(customerId, amount) {
+  const customer = await db('customers').where({ id: customerId }).first();
+  const preRefusal = await chargeableCustomerRefusal(customer);
+  if (preRefusal) return { refusal: preRefusal };
+  if (amount == null) {
+    const lane = resolveBillingLane(customer);
+    if (lane.mode !== 'monthly_membership') {
+      return {
+        refusal: {
+          status: 400,
+          body: {
+            error: `This customer is not on the monthly lane (billing_mode: ${lane.mode}, ${lane.source}) — the monthly rate is not their dues. To charge them, enter an explicit amount.`,
+            billing_mode: lane.mode,
+            billing_mode_source: lane.source,
+          },
+        },
+      };
+    }
+  }
+  const chargeAmount = amount != null ? parseFloat(amount) : parseFloat(customer.monthly_rate || 0);
+  if (!Number.isFinite(chargeAmount) || chargeAmount <= 0) {
+    return { refusal: { status: 400, body: { error: 'No amount to charge (monthly_rate is 0 or unset)' } } };
+  }
+  return { customer, chargeAmount };
+}
+
+function buildManualChargeDescription(description, customer, obligationMonth) {
+  if (description) return description;
+  const monthLabel = obligationMonth
+    ? ` — ${new Date(`${obligationMonth}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })} dues`
+    : '';
+  return `Manual charge — WaveGuard ${customer.waveguard_tier || ''}`.trim() + monthLabel;
+}
+
+function extractReceiptUrl(metadata) {
+  try {
+    const meta = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
+    return meta?.stripe_receipt_url || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function sendManualChargeReceiptSms(customer, customerId, payment) {
+  if (!customer.phone) return;
+  const receiptUrl = extractReceiptUrl(payment.metadata);
+  try {
+    const receiptLine = receiptUrl ? ` View receipt: ${receiptUrl}` : '';
+    const smsBody = await renderRequiredSmsTemplate('manual_payment_receipt', {
+      first_name: customer.first_name || 'there',
+      receipt_line: receiptLine,
+    }, {
+      workflow: 'manual_payment_receipt',
+      entity_type: 'payment',
+      entity_id: payment.id,
+    });
+    const result = await sendCustomerMessage({
+      audience: 'customer',
+      channel: 'sms',
+      to: customer.phone,
+      customerId,
+      purpose: 'payment_receipt',
+      identityTrustLevel: 'admin_operator',
+      operatorInitiated: true,
+      body: smsBody,
+      metadata: {
+        source: 'admin_manual_charge',
+        paymentId: payment.id || null,
+        ...(payment.id ? {
+          notificationEventKey: `admin_manual_charge_receipt:${payment.id}`,
+          dedupePaymentReceipt: true,
+        } : {}),
+      },
+    });
+    if (!result?.sent) logger.warn(`[admin-billing] receipt SMS blocked: ${result?.code || 'unknown'}`);
+  } catch (smsErr) {
+    logger.error(`[admin-billing] receipt SMS failed: ${smsErr.message}`);
+  }
+}
+
 router.post('/customers/:id/charge-now', async (req, res, next) => {
   try {
     const customerId = req.params.id;
-    const { amount, description, billedMonth, expectedAmount } = req.body || {};
+    const parsed = parseChargeNowRequest(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-    const today = etParts(new Date());
-    const thisMonth = `${today.year}-${String(today.month).padStart(2, '0')}`;
-    let obligationMonth = null;
-    if (billedMonth != null) {
-      const allowed = Array.from({ length: PAST_DUES_MONTHS + 1 }, (_, back) => (
-        new Date(Date.UTC(today.year, today.month - 1 - back, 1)).toISOString().slice(0, 7)
-      ));
-      if (amount != null) {
-        return res.status(400).json({ error: 'A month applies only to the monthly dues charge: leave the amount empty to charge a month.' });
-      }
-      if (!allowed.includes(billedMonth)) {
-        return res.status(400).json({ error: `Pick this month or one of the previous ${PAST_DUES_MONTHS}: ${allowed.join(', ')}.` });
-      }
-      obligationMonth = billedMonth === thisMonth ? null : billedMonth;
-    }
-    const confirmed = readConfirmedCents(expectedAmount, amount);
-    if (confirmed.error) return res.status(400).json({ error: confirmed.error });
-
-    const customer = await db('customers').where({ id: customerId }).first();
-    const preRefusal = await chargeableCustomerRefusal(customer);
-    if (preRefusal) return res.status(preRefusal.status).json(preRefusal.body);
-
-    if (amount == null) {
-      const lane = resolveBillingLane(customer);
-      if (lane.mode !== 'monthly_membership') {
-        return res.status(400).json({
-          error: `This customer is not on the monthly lane (billing_mode: ${lane.mode}, ${lane.source}) — the monthly rate is not their dues. To charge them, enter an explicit amount.`,
-          billing_mode: lane.mode,
-          billing_mode_source: lane.source,
-        });
-      }
-    }
-
-    const chargeAmount = amount != null
-      ? parseFloat(amount)
-      : parseFloat(customer.monthly_rate || 0);
-
-    if (!Number.isFinite(chargeAmount) || chargeAmount <= 0) {
-      return res.status(400).json({ error: 'No amount to charge (monthly_rate is 0 or unset)' });
-    }
+    const target = await resolveChargeNowTarget(customerId, parsed.amount);
+    if (target.refusal) return res.status(target.refusal.status).json(target.refusal.body);
+    const { customer, chargeAmount } = target;
 
     const service = await require('../services/stripe');
-    const monthLabel = obligationMonth
-      ? ` — ${new Date(`${obligationMonth}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })} dues`
-      : '';
-    const desc = description || `Manual charge — WaveGuard ${customer.waveguard_tier || ''}`.trim() + monthLabel;
-
-    const isMonthlyCollection = amount == null;
+    const desc = buildManualChargeDescription(parsed.description, customer, parsed.obligationMonth);
     const lockOutcome = await withCustomerBillingLock(customerId, () => (
-      isMonthlyCollection
+      parsed.amount == null
         ? runMonthlyChargeInLock(req, {
             customerId,
             customer,
             chargeAmount,
             desc,
-            monthKey: obligationMonth || thisMonth,
-            obligationMonth,
-            confirmedCents: confirmed.cents,
+            monthKey: parsed.obligationMonth || parsed.thisMonth,
+            obligationMonth: parsed.obligationMonth,
+            confirmedCents: parsed.confirmedCents,
             service,
           })
         : runExplicitChargeInLock(req, { customerId, chargeAmount, desc, service })
@@ -600,9 +661,6 @@ router.post('/customers/:id/charge-now', async (req, res, next) => {
     const payment = lockOutcome.payment;
     const eventType = payment?.status === 'paid' ? 'manual_charge' : 'manual_charge_processing';
 
-    // Deduplicate manual-charge logging and receipt SMS separately: logging checks
-    // autopay_log, while receipt SMS passes metadata.notificationEventKey so
-    // billing-text-leg-dedupe prevents duplicate texts across concurrent replays.
     if (!(await isManualChargeAlreadyLogged(lockOutcome, customerId, eventType))) {
       await logAutopay(customerId, eventType, {
         amountCents: Math.round(Number(payment?.amount) * 100),
@@ -612,58 +670,9 @@ router.post('/customers/:id/charge-now', async (req, res, next) => {
     }
 
     if (!payment) return res.json({ success: true, payment });
-    const body = { success: true, payment };
-    if (lockOutcome.replayed) body.idempotent_replay = true;
-    // An accepted bank payment is not evidence of a completed charge.
-    if (payment.status !== 'paid') return res.json(body);
-
-    // Send receipt SMS — pass a stable payment-scoped notificationEventKey so
-    // the downstream atomic billing-text-leg-dedupe claim prevents duplicate
-    // receipts across overlapping or replayed Idempotency-Key requests.
-    if (customer.phone) {
-      let receiptUrl = null;
-      try {
-        const meta = typeof payment.metadata === 'string' ? JSON.parse(payment.metadata) : payment.metadata;
-        if (meta && meta.stripe_receipt_url) receiptUrl = meta.stripe_receipt_url;
-      } catch (_) {}
-      try {
-        const receiptLine = receiptUrl ? ` View receipt: ${receiptUrl}` : '';
-        const smsBody = await renderRequiredSmsTemplate('manual_payment_receipt', {
-          first_name: customer.first_name || 'there',
-          receipt_line: receiptLine,
-        }, {
-          workflow: 'manual_payment_receipt',
-          entity_type: 'payment',
-          entity_id: payment.id,
-        });
-        const result = await sendCustomerMessage({
-          audience: 'customer',
-          channel: 'sms',
-          to: customer.phone,
-          customerId,
-          purpose: 'payment_receipt',
-          identityTrustLevel: 'admin_operator',
-          // Staff explicitly charged and receipted this customer — operator
-          // provenance keeps the receipt on SMS (push routing stays out of
-          // operator-triggered sends).
-          operatorInitiated: true,
-          body: smsBody,
-          metadata: {
-            source: 'admin_manual_charge',
-            paymentId: payment.id || null,
-            ...(payment.id ? {
-              notificationEventKey: `admin_manual_charge_receipt:${payment.id}`,
-              dedupePaymentReceipt: true,
-            } : {}),
-          },
-        });
-        if (!result?.sent) logger.warn(`[admin-billing] receipt SMS blocked: ${result?.code || 'unknown'}`);
-      } catch (smsErr) {
-        logger.error(`[admin-billing] receipt SMS failed: ${smsErr.message}`);
-      }
-    }
-
-    res.json(body);
+    const body = lockOutcome.replayed ? { success: true, payment, idempotent_replay: true } : { success: true, payment };
+    if (payment.status === 'paid') await sendManualChargeReceiptSms(customer, customerId, payment);
+    return res.json(body);
   } catch (err) { next(err); }
 });
 

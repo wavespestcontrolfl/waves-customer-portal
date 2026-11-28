@@ -360,145 +360,181 @@ async function runPostReconcileSideEffects(invoice, { invoiceId, chargeDetails, 
  * and pulls receipt/card details automatically. Otherwise it records a
  * manual reconciliation (cash/check/off-platform).
  */
-router.post('/reconcile', requireAdmin, async (req, res, next) => {
+function validateReconcileBody({ invoiceId, collectedVia, amount }) {
+  if (!invoiceId) return 'invoiceId required';
+  if (!collectedVia) return 'collectedVia required';
+  if (amount != null && (!Number.isFinite(Number(amount)) || Number(amount) <= 0)) {
+    return 'amount must be a positive number';
+  }
+  return null;
+}
+
+async function loadCollectibleReconcileInvoice(invoiceId) {
+  const invoice = await db('invoices').where({ id: invoiceId }).first();
+  if (!invoice) return { refusal: { status: 404, error: 'Invoice not found' } };
+  const prePayerRefusal = payerRefusalForInvoice(invoice);
+  if (prePayerRefusal) return { refusal: { status: 400, error: prePayerRefusal } };
   try {
-    const { invoiceId, stripeChargeId, collectedVia, amount, note } = req.body || {};
-    if (!invoiceId) return res.status(400).json({ error: 'invoiceId required' });
-    if (!collectedVia) return res.status(400).json({ error: 'collectedVia required' });
-    if (amount != null && (!Number.isFinite(Number(amount)) || Number(amount) <= 0)) {
-      return res.status(400).json({ error: 'amount must be a positive number' });
-    }
+    assertInvoiceCollectible(invoice);
+  } catch (e) {
+    return { refusal: { status: 409, error: e.message } };
+  }
+  return { invoice };
+}
 
-    const invoice = await db('invoices').where({ id: invoiceId }).first();
-    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
-    const prePayerRefusal = payerRefusalForInvoice(invoice);
-    if (prePayerRefusal) return res.status(400).json({ error: prePayerRefusal });
-    try {
-      assertInvoiceCollectible(invoice);
-    } catch (e) {
-      return res.status(409).json({ error: e.message });
-    }
+function applyVerifiedStripeChargeFields(updates, stripeChargeId, chargeDetails) {
+  const pmd = chargeDetails.payment_method_details;
+  const card = pmd?.card_present || pmd?.card;
+  updates.stripe_charge_id = stripeChargeId;
+  updates.payment_method = pmd?.type || null;
+  updates.card_brand = card?.brand || null;
+  updates.card_last_four = card?.last4 || null;
+  updates.receipt_url = chargeDetails.receipt_url || null;
+}
 
-    const updates = {
-      status: 'paid',
-      amount_paid: 0,
-      paid_at: new Date(),
-      collected_via: collectedVia,
-      reconciled_by: req.technicianId || null,
-      reconciled_at: new Date(),
-      notes: note ? `${invoice.notes || ''}\n[reconciliation] ${note}`.trim() : invoice.notes,
-      updated_at: new Date(),
-    };
+function extractChargePaymentIntentId(chargeDetails) {
+  const pi = chargeDetails?.payment_intent;
+  if (!pi) return null;
+  return typeof pi === 'string' ? pi : (pi.id || null);
+}
 
-    let chargeDetails = null;
-    if (stripeChargeId) {
-      const verified = await verifyStripeChargeForReconcile(invoice, stripeChargeId);
-      if (verified.refusal) return res.status(verified.refusal.status).json({ error: verified.refusal.error });
-      chargeDetails = verified.chargeDetails;
-      updates.stripe_charge_id = stripeChargeId;
-      updates.payment_method = chargeDetails.payment_method_details?.type || null;
-      updates.card_brand = chargeDetails.payment_method_details?.card_present?.brand
-        || chargeDetails.payment_method_details?.card?.brand || null;
-      updates.card_last_four = chargeDetails.payment_method_details?.card_present?.last4
-        || chargeDetails.payment_method_details?.card?.last4 || null;
-      updates.receipt_url = chargeDetails.receipt_url || null;
-    } else if (amount != null) {
+async function prepareReconcileSettlement(invoice, { stripeChargeId, collectedVia, amount, note, technicianId }) {
+  const updates = {
+    status: 'paid',
+    amount_paid: 0,
+    paid_at: new Date(),
+    collected_via: collectedVia,
+    reconciled_by: technicianId || null,
+    reconciled_at: new Date(),
+    notes: note ? `${invoice.notes || ''}\n[reconciliation] ${note}`.trim() : invoice.notes,
+    updated_at: new Date(),
+  };
+
+  let chargeDetails = null;
+  if (stripeChargeId) {
+    const verified = await verifyStripeChargeForReconcile(invoice, stripeChargeId);
+    if (verified.refusal) return { refusal: verified.refusal };
+    chargeDetails = verified.chargeDetails;
+    applyVerifiedStripeChargeFields(updates, stripeChargeId, chargeDetails);
+  } else {
+    if (amount != null) {
       const invoiceTotal = invoiceAmountDue(invoice);
       if (Math.abs(Number(amount) - invoiceTotal) > 1) {
-        return res.status(400).json({
-          error: `Amount mismatch — collected $${Number(amount).toFixed(2)} but invoice is $${invoiceTotal.toFixed(2)}. Edit the invoice total first if it changed.`,
-        });
+        return {
+          refusal: {
+            status: 400,
+            error: `Amount mismatch — collected $${Number(amount).toFixed(2)} but invoice is $${invoiceTotal.toFixed(2)}. Edit the invoice total first if it changed.`,
+          },
+        };
       }
       updates.payment_method = collectedVia;
     }
+    updates.stripe_payment_intent_id = null;
+    updates.processor = null;
+  }
 
-    if (!stripeChargeId) {
-      updates.stripe_payment_intent_id = null;
-      updates.processor = null;
-    }
+  const triagedPiId = invoice.stripe_payment_intent_id || null;
+  const chargePiId = extractChargePaymentIntentId(chargeDetails);
+  if (triagedPiId && triagedPiId !== chargePiId) {
+    const { retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
+    const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'reconciling this payment' });
+    if (openPi) return { refusal: openPi };
+    updates.stripe_payment_intent_id = chargePiId;
+  }
 
-    // Retire any standalone open pay-page PI before committing settlement
-    // (mirrors recordManualPayment / apply-credit) so an open browser tab
-    // cannot confirm it after cash/check/off-platform reconciliation.
-    const triagedPiId = invoice.stripe_payment_intent_id || null;
-    const chargePiId = chargeDetails?.payment_intent
-      ? (typeof chargeDetails.payment_intent === 'string' ? chargeDetails.payment_intent : chargeDetails.payment_intent.id || null)
-      : null;
-    if (triagedPiId && triagedPiId !== chargePiId) {
-      const { retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
-      const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'reconciling this payment' });
-      if (openPi) return res.status(openPi.status).json({ error: openPi.error });
-      updates.stripe_payment_intent_id = chargePiId;
-    }
+  const collectedAmount = chargeDetails
+    ? Number(chargeDetails.amount_captured ?? chargeDetails.amount) / 100
+    : (amount != null ? Number(amount) : invoiceAmountDue(invoice));
+  return { updates, chargeDetails, triagedPiId, chargePiId, collectedAmount };
+}
 
-    const collectedAmount = chargeDetails
-      ? Number(chargeDetails.amount_captured ?? chargeDetails.amount) / 100
-      : (amount != null ? Number(amount) : invoiceAmountDue(invoice));
+async function checkStripeChargeDuplicateInLock(trx, invoiceId, stripeChargeId) {
+  if (!stripeChargeId) return null;
+  await trx.raw(
+    'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
+    ['reconcile.stripe_charge', stripeChargeId],
+  );
+  const linkedNow = await trx('invoices').where({ stripe_charge_id: stripeChargeId }).first();
+  if (linkedNow && linkedNow.id !== invoiceId) {
+    return { conflict: `Charge already linked to invoice ${linkedNow.invoice_number}` };
+  }
+  const alreadyBooked = await trx('payments').where({ stripe_charge_id: stripeChargeId }).first();
+  if (alreadyBooked) {
+    return { conflict: 'Charge is already recorded in the payments ledger — it cannot be reconciled again' };
+  }
+  return null;
+}
+
+async function runReconcileTransaction(req, { invoiceId, invoice, stripeChargeId, collectedVia, settlement }) {
+  const { updates, chargeDetails, triagedPiId, chargePiId, collectedAmount } = settlement;
+  return db.transaction(async (trx) => {
+    const initialOwnerId = await lockInvoiceOwnerCustomerFirst(trx, invoice);
+    if (initialOwnerId) invoice.customer_id = initialOwnerId;
+    const reservation = await require('../services/pay-combined').releaseCombinedSessionBeforeCollection(trx, invoice, { context: 'reconciling this payment' });
+    if (reservation.invoice?.customer_id) invoice.customer_id = reservation.invoice.customer_id;
+
+    const dup = await checkStripeChargeDuplicateInLock(trx, invoiceId, stripeChargeId);
+    if (dup) return dup;
+
+    const fence = await checkReconcileFencesInLock(trx, { invoiceId, invoice, triagedPiId, chargePiId });
+    if (fence.conflict || fence.updated === 0) return fence;
+
+    const rows = await trx('invoices')
+      .where({ id: invoiceId })
+      .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
+      .update(updates);
+    if (!rows) return { updated: 0 };
+
+    await require('../services/payment-plans').completeActivePlansForInvoice(invoiceId, trx);
+    await trx('payments').insert(buildReconcilePaymentRecord(invoice, {
+      invoiceId,
+      collectedVia,
+      collectedAmount,
+      stripeChargeId,
+      chargeDetails,
+    }));
+    await auditPaymentReconcile({
+      tech_user_id: req.technicianId || null,
+      invoice_id: invoiceId,
+      invoice_number: invoice.invoice_number,
+      collected_via: collectedVia,
+      stripe_charge_id: stripeChargeId || null,
+      amount: collectedAmount,
+      ip_address: ipFromReq(req),
+      user_agent: uaFromReq(req),
+      trx,
+    });
+    return { updated: rows };
+  });
+}
+
+router.post('/reconcile', requireAdmin, async (req, res, next) => {
+  try {
+    const { invoiceId, stripeChargeId, collectedVia, amount, note } = req.body || {};
+    const validationError = validateReconcileBody({ invoiceId, collectedVia, amount });
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const loaded = await loadCollectibleReconcileInvoice(invoiceId);
+    if (loaded.refusal) return res.status(loaded.refusal.status).json({ error: loaded.refusal.error });
+    const { invoice } = loaded;
+
+    const settlement = await prepareReconcileSettlement(invoice, {
+      stripeChargeId,
+      collectedVia,
+      amount,
+      note,
+      technicianId: req.technicianId,
+    });
+    if (settlement.refusal) return res.status(settlement.refusal.status).json({ error: settlement.refusal.error });
 
     let txResult;
     try {
-      txResult = await db.transaction(async (trx) => {
-        const initialOwnerId = await lockInvoiceOwnerCustomerFirst(trx, invoice);
-        if (initialOwnerId) invoice.customer_id = initialOwnerId;
-        const reservation = await require('../services/pay-combined').releaseCombinedSessionBeforeCollection(trx, invoice, { context: 'reconciling this payment' });
-        if (reservation.invoice?.customer_id) invoice.customer_id = reservation.invoice.customer_id;
-        if (stripeChargeId) {
-          await trx.raw(
-            'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
-            ['reconcile.stripe_charge', stripeChargeId],
-          );
-          const linkedNow = await trx('invoices').where({ stripe_charge_id: stripeChargeId }).first();
-          if (linkedNow && linkedNow.id !== invoiceId) {
-            return { conflict: `Charge already linked to invoice ${linkedNow.invoice_number}` };
-          }
-          const alreadyBooked = await trx('payments').where({ stripe_charge_id: stripeChargeId }).first();
-          if (alreadyBooked) {
-            return { conflict: 'Charge is already recorded in the payments ledger — it cannot be reconciled again' };
-          }
-        }
-
-        const fence = await checkReconcileFencesInLock(trx, { invoiceId, invoice, triagedPiId, chargePiId });
-        if (fence.conflict || fence.updated === 0) return fence;
-
-        const rows = await trx('invoices')
-          .where({ id: invoiceId })
-          .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
-          .update(updates);
-        if (!rows) return { updated: 0 };
-
-        await require('../services/payment-plans').completeActivePlansForInvoice(invoiceId, trx);
-
-        await trx('payments').insert(buildReconcilePaymentRecord(invoice, {
-          invoiceId,
-          collectedVia,
-          collectedAmount,
-          stripeChargeId,
-          chargeDetails,
-        }));
-
-        await auditPaymentReconcile({
-          tech_user_id: req.technicianId || null,
-          invoice_id: invoiceId,
-          invoice_number: invoice.invoice_number,
-          collected_via: collectedVia,
-          stripe_charge_id: stripeChargeId || null,
-          amount: collectedAmount,
-          ip_address: ipFromReq(req),
-          user_agent: uaFromReq(req),
-          trx,
-        });
-
-        return { updated: rows };
-      });
+      txResult = await runReconcileTransaction(req, { invoiceId, invoice, stripeChargeId, collectedVia, settlement });
     } catch (releaseErr) {
-      if (releaseErr.statusCode === 409) {
-        return res.status(409).json({ error: releaseErr.message });
-      }
+      if (releaseErr.statusCode === 409) return res.status(409).json({ error: releaseErr.message });
       throw releaseErr;
     }
-    if (txResult.conflict) {
-      return res.status(409).json({ error: txResult.conflict });
-    }
+    if (txResult.conflict) return res.status(409).json({ error: txResult.conflict });
     if (!txResult.updated) {
       const current = await db('invoices').where({ id: invoiceId }).first('status');
       return res.status(409).json({
@@ -506,6 +542,7 @@ router.post('/reconcile', requireAdmin, async (req, res, next) => {
       });
     }
 
+    const { chargeDetails } = settlement;
     logger.info(`[reconcile] invoice ${invoice.invoice_number} marked paid via ${collectedVia}${stripeChargeId ? ` (${stripeChargeId})` : ''}`);
 
     const reviewUnrecordedWarning = await runPostReconcileSideEffects(invoice, {
