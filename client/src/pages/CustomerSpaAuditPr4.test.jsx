@@ -63,6 +63,35 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     expect(removeSecond).toHaveBeenCalledTimes(1);
   });
 
+  it('nativePush releases a stalled bind on timeout so a retry succeeds and removes late handles', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveStalled;
+      const removeLate = vi.fn(async () => {});
+      pushMock.addListener
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          resolveStalled = () => resolve({ remove: removeLate });
+        }))
+        .mockResolvedValue({ remove: vi.fn(async () => {}) });
+
+      nativeState.native = true;
+      nativeState.platform = 'ios';
+      const firstPromise = nativePushPermissionState();
+      await vi.advanceTimersByTimeAsync(10001);
+      await expect(firstPromise).resolves.toBe('unavailable');
+
+      // Retry succeeds immediately while first stalled addListener is still pending.
+      await expect(nativePushPermissionState()).resolves.toBe('granted');
+
+      // Late resolution of the timed-out addListener cleans up its own handle.
+      resolveStalled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(removeLate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('nativeBackButton minimizes cleanly on /?tab=dashboard and keeps history-back for /?notificationProperty=...', async () => {
     const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {});
     try {
