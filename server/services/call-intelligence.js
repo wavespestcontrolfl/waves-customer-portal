@@ -208,6 +208,29 @@ function soundCheckView(meta, call) {
   return { ...view, no_conversation: false, ...soundNoteFields(note), model: typeof rec.model === 'string' ? rec.model : null };
 }
 
+// Recording-bound advisory view of targeted audio spelling recovery
+// (services/call-sound-check.js, metadata.sound_check_recovery). Drops spend,
+// token counts, and recording digests; hides stale records if the recording changed.
+function soundCheckRecoveryView(meta, call) {
+  const rec = meta?.sound_check_recovery;
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
+  const { recordingKey } = require('./call-sound-check');
+  if (!call.recording_url || rec.recording_key !== recordingKey(`spelling:${call.recording_url}`)) return null;
+  if (rec.status !== 'done') return null;
+  const note = rec.note && typeof rec.note === 'object' ? rec.note : null;
+  if (!note) return null;
+  const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return {
+    status: 'done',
+    at: rec.at || null,
+    no_spelling_heard: note.no_spelling_heard === true,
+    spelled_email_note: text(note.spelled_email_note),
+    spelled_street_note: text(note.spelled_street_note),
+    confidence: ['high', 'medium', 'low'].includes(note.confidence) ? note.confidence : null,
+    advisory_only: true,
+  };
+}
+
 // A done note's findings. A value of the wrong type reads as unknown (null), never as a finding.
 function soundNoteFields(note) {
   const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -358,6 +381,7 @@ function buildCallIntelligence({ call, commitments = [], outcomes = null }) {
     processing: describeProcessing(call),
     // The only route (GET /calls/:id/intelligence) is admin-only, as this judges how staff sounded.
     sound_check: soundCheckView(meta, call),
+    sound_check_recovery: soundCheckRecoveryView(meta, call),
     transcript_segments: segments,
     schema: {
       extraction_schema_version: v2?.meta?.schema_version || null,
@@ -389,4 +413,4 @@ async function loadCallIntelligence(conn, callId) {
   return buildCallIntelligence({ call, commitments, outcomes });
 }
 
-module.exports = { buildCallIntelligence, describeProcessing, loadCallIntelligence, nextAction, soundCheckView };
+module.exports = { buildCallIntelligence, describeProcessing, loadCallIntelligence, nextAction, soundCheckView, soundCheckRecoveryView };

@@ -76,9 +76,14 @@ function accumulateCallRow(totals, objections, competitors, row) {
   const v2Meta = v2.meta || {};
   if (v2Meta.is_spam === true || v2Meta.is_voicemail === true) return;
   totals.calls_reviewed += 1;
-  const booked = Boolean(v2.scheduling && v2.scheduling.status === 'confirmed');
+  // Count persisted booking outcomes (route_decisions.created_scheduled_service_id
+  // or non-cancelled scheduled_services.source_call_log_id), NOT extracted
+  // transcript confirmations that routing held or skipped.
+  const booked = row.has_persisted_booking === true;
+  const extractedConfirmed = Boolean(v2.scheduling && v2.scheduling.status === 'confirmed');
   const isNewLead = v2.call_nature === 'new_lead';
   if (booked) totals.booked_calls += 1;
+  else if (extractedConfirmed) totals.extracted_confirmations_unbooked += 1;
   if (v2.service_request && v2.service_request.quote_promised === true) totals.quote_promised_calls += 1;
   if (isNewLead && !booked) recordUnbookedLeadMetrics(totals, objections, v2);
   recordComplianceGaps(totals, v2, meta, isNewLead);
@@ -105,6 +110,7 @@ function summarizeCallsForCoachingDigest(rows, { windowStart, windowEnd } = {}) 
   const totals = {
     calls_reviewed: 0,
     booked_calls: 0,
+    extracted_confirmations_unbooked: 0,
     quote_promised_calls: 0,
     unbooked_lead_calls: 0,
     missing_email_calls: 0,
@@ -149,7 +155,18 @@ async function buildWeeklyCallCoachingDigest(conn, { days = 7, now = new Date(),
     if (cursor) {
       q = q.whereRaw('(created_at, id) > (?::timestamptz, ?)', [cursor.created_at, cursor.id]);
     }
-    const batch = await q.select('id', 'created_at', 'ai_extraction_enriched', 'metadata', conn.raw('created_at::text as cursor_created_at'));
+    const batch = await q.select(
+      'id',
+      'created_at',
+      'ai_extraction_enriched',
+      'metadata',
+      conn.raw('created_at::text as cursor_created_at'),
+      conn.raw(
+        "EXISTS (SELECT 1 FROM route_decisions rd WHERE rd.call_log_id = call_log.id AND rd.created_scheduled_service_id IS NOT NULL)"
+        + " OR EXISTS (SELECT 1 FROM scheduled_services ss WHERE ss.source_call_log_id = call_log.id AND COALESCE(ss.status, '') <> 'cancelled')"
+        + ' AS has_persisted_booking',
+      ),
+    );
     if (!Array.isArray(batch) || !batch.length) break;
     allRows.push(...batch);
     if (batch.length < batchLimit) break;

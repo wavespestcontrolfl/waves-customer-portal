@@ -30,9 +30,11 @@ const {
 } = require('../services/new-lead-phone-sms-drip');
 const {
   DAILY_CAP_USD,
+  recordingKey,
   normalizeSpellingVerificationNote,
   verifyCallSpellingFromAudio,
 } = require('../services/call-sound-check');
+const { soundCheckRecoveryView } = require('../services/call-intelligence');
 const {
   extractAttributedCompetitorPrice,
   extractLostDealFlywheelBit,
@@ -428,6 +430,29 @@ describe('PR C2: Targeted Audio Spelling Recovery (dark GATE_CALL_SPELLING_RECOV
     });
     expect(cleaned.spelled_email_note).not.toContain('941-555-0199');
     expect(normalizeSpellingVerificationNote({ no_spelling_heard: false, spelled_email_note: null, spelled_street_note: null, confidence: 'low' })).toBeNull();
+
+    // Call-intelligence projection binds recovered spelling notes to the current recording URL and strips cost/keys
+    const url = 'https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3';
+    const meta = {
+      sound_check_recovery: {
+        status: 'done',
+        at: '2026-11-28T14:00:00Z',
+        recording_key: recordingKey(`spelling:${url}`),
+        spent_usd: 0.01,
+        note: { no_spelling_heard: false, spelled_email_note: 'j-o-h-n at example.com', spelled_street_note: 'Oakridge Blvd', confidence: 'high', advisory_only: true },
+      },
+    };
+    const projected = soundCheckRecoveryView(meta, { recording_url: url });
+    expect(projected).toEqual({
+      status: 'done',
+      at: '2026-11-28T14:00:00Z',
+      no_spelling_heard: false,
+      spelled_email_note: 'j-o-h-n at example.com',
+      spelled_street_note: 'Oakridge Blvd',
+      confidence: 'high',
+      advisory_only: true,
+    });
+    expect(soundCheckRecoveryView(meta, { recording_url: 'https://api.twilio.com/other.mp3' })).toBeNull();
   });
 
   test('enforces both GATE_CALL_SOUND_CHECK and GATE_CALL_SPELLING_RECOVERY, atomic $0.83 cap, and in-transaction card-flag recheck', async () => {
@@ -497,6 +522,7 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
       id: 'c1',
       created_at: '2026-11-26T15:00:00Z',
       cursor_created_at: '2026-11-26T15:00:00Z',
+      has_persisted_booking: true,
       ai_extraction_enriched: {
         call_nature: 'new_lead',
         caller: { email: 'alex@example.com' },
@@ -513,6 +539,7 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
       id: 'c2',
       created_at: '2026-11-27T15:00:00Z',
       cursor_created_at: '2026-11-27T15:00:00Z',
+      has_persisted_booking: false,
       ai_extraction_enriched: {
         call_nature: 'new_lead',
         caller: { email: null },
@@ -520,9 +547,10 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
         customer_history: { competitor_name: 'Acme Pest' },
         service_request: {
           quote_promised: true,
-          prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, unit: 'per_quarter', evidence_quote: 'I currently pay Acme Pest 149 a quarter' }],
+          prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149.99, unit: 'per_quarter', evidence_quote: 'I currently pay Acme Pest $149.99 a quarter.' }],
         },
-        scheduling: { status: 'none' },
+        // Extracted confirmation without a persisted booking must NOT inflate booked_calls
+        scheduling: { status: 'confirmed' },
         sentiment_and_lead: { objections_raised: ['Price too high', 'Need spouse approval'] },
       },
       metadata: {
@@ -550,6 +578,7 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
     expect(summary.totals).toEqual({
       calls_reviewed: 2,
       booked_calls: 1,
+      extracted_confirmations_unbooked: 1,
       quote_promised_calls: 2,
       unbooked_lead_calls: 1,
       missing_email_calls: 1,
@@ -564,7 +593,7 @@ describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, stric
     expect(summary.competitors).toEqual([{
       name: 'Acme Pest',
       mentions: 1,
-      prices_by_unit: { quarter: { count: 1, avg_usd: 149 } },
+      prices_by_unit: { quarter: { count: 1, avg_usd: 149.99 } },
     }]);
     expect(summarizeCallsForCoachingDigest([]).totals.calls_reviewed).toBe(0);
   });
@@ -595,6 +624,12 @@ describe('PR C2: Lost-Deal Flywheel & Persisted-Schema Property Notes (strict at
       customer_history: { competitor_name: 'Acme Pest' },
       service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, evidence_quote: 'I left Acme Pest. Another company charges $149.' }] },
     })).toBeNull();
+
+    // Preserves decimal currency figures ($149.99) when splitting sentence boundaries
+    expect(extractAttributedCompetitorPrice({
+      customer_history: { competitor_name: 'Acme Pest' },
+      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149.99, unit: 'per_application', evidence_quote: 'Acme Pest charges $149.99 per application.' }] },
+    })).toEqual({ amount_usd: 149.99, unit: 'per_application' });
 
     const bit = extractLostDealFlywheelBit({
       customer_history: { competitor_name: 'Acme Pest' },

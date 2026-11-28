@@ -123,6 +123,17 @@ export function SoundCheckRows({ check }) {
   );
 }
 
+export function SoundCheckRecoveryRows({ recovery }) {
+  if (!recovery || recovery.status !== "done" || recovery.no_spelling_heard) return null;
+  const parts = [
+    recovery.spelled_email_note ? `email: ${recovery.spelled_email_note}` : null,
+    recovery.spelled_street_note ? `street: ${recovery.spelled_street_note}` : null,
+    recovery.confidence ? `confidence: ${recovery.confidence}` : null,
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  return <Row label="Audio spelling">{`${parts.join(" · ")} (advisory)`}</Row>;
+}
+
 export function commitmentStatusTone(c) {
   if (c.status === "fulfilled") return "strong";
   if (c.status === "dismissed") return "neutral";
@@ -292,6 +303,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
             <Row label="Buying signals">{view.buying_signals.join("; ")}</Row>
             <Row label="Lead quality">{[humanize(view.outcome.lead_quality), humanize(view.outcome.sentiment), view.confidence?.overall != null && `confidence ${Math.round(view.confidence.overall * 100)}%`].filter(Boolean).join(" · ")}</Row>
             <SoundCheckRows check={view.sound_check} />
+            <SoundCheckRecoveryRows recovery={view.sound_check_recovery} />
           </div>
 
           {/* Next action */}

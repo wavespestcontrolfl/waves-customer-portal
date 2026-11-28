@@ -193,17 +193,18 @@ function clauseBindsCompetitorAmount(clause, compLower, amount) {
   if (!lower.includes(compLower)) return false;
   if (!DIRECT_COMPETITOR_PAY_RE.test(clause)) return false;
   if (WAVES_OR_COMPARISON_QUOTE_RE.test(clause) || CALLER_BUDGET_RE.test(clause)) return false;
-  const whole = Math.round(amount);
-  const amountTokens = [String(amount), String(whole), whole.toLocaleString('en-US')];
+  const amountTokens = Number.isInteger(amount)
+    ? [String(amount), amount.toFixed(2), amount.toLocaleString('en-US')]
+    : [String(amount), amount.toFixed(2)];
   return amountTokens.some((tok) => new RegExp(`(?<!\\d)\\$?${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`).test(clause));
 }
 
 // Strict competitor-price attribution: requires an explicitly named competitor
 // in customer_history AND a caller-stated, non-accepted price entry whose
 // evidence quote binds the named competitor, payment/charge verb, and extracted
-// dollar amount within the same clause (never treats a caller repeating Waves'
-// quote, stating a personal budget, or naming a second company as the named
-// competitor's price).
+// dollar amount within the same sentence/clause (preserving decimal amounts like
+// $149.99 and never treating Waves quotes, personal budgets, or other companies
+// as the named competitor's price).
 function extractAttributedCompetitorPrice(extraction) {
   const { customer_history: history = null, service_request: sr = {} } = extraction || {};
   const compName = shortNote(history?.competitor_name);
@@ -214,7 +215,8 @@ function extractAttributedCompetitorPrice(extraction) {
     const amount = Number(p.amount_usd);
     const quote = String(p.evidence_quote || '').trim();
     if (p.stated_by !== 'caller' || p.accepted === true || !(amount > 0) || !quote) continue;
-    const clauses = quote.split(/[.!?;]+/).filter(Boolean);
+    // Split sentence boundaries without breaking decimal currency figures like $149.99.
+    const clauses = quote.split(/(?<!\d)\.(?!\d)|[!?;]+/).filter(Boolean);
     if (clauses.some((clause) => clauseBindsCompetitorAmount(clause, compLower, amount))) {
       return { amount_usd: amount, unit: p.unit || null };
     }
