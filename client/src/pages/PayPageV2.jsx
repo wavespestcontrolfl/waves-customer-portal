@@ -1998,8 +1998,14 @@ export default function PayPageV2() {
 
 function PayPageV2Inner({ token }) {
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
-  const navigate = useNavigate();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const rawNavigate = useNavigate();
+  const navigate = useCallback((...args) => {
+    if (mountedRef.current) rawNavigate(...args);
+  }, [rawNavigate]);
   const location = useLocation();
   const urlSaveRequiredHint = shouldRequireSaveCard(location.search);
   const saveCardDefault = shouldDefaultSaveCard(location.search) || urlSaveRequiredHint;

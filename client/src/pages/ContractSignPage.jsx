@@ -35,7 +35,7 @@ async function fetchContractByToken(token) {
     if (res.status === 404 || res.status === 410) {
       return { ok: false, kind: 'not-found', message: body.error || 'The link may be expired or mistyped.' };
     }
-    if (!res.ok) return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+    if (!res.ok || !body?.contract) return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
     return { ok: true, contract: body.contract };
   } catch {
     return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };

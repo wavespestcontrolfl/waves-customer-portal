@@ -68,7 +68,10 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
   const elementsRef = useRef(null);
   const stripeRef = useRef(null);
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // Bank first (owner 2026-11-01): the Payment Element lists US bank account
   // first, so its open row at mount is bank. Seed the ref + state to match —
   // Stripe is not guaranteed to fire a 'change' event at mount.

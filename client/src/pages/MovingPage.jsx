@@ -234,7 +234,10 @@ function formFlags(f, busy, view) {
 
 function MoveForm({ token, view, onDone }) {
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const f = useMoveForm(view);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');

@@ -422,4 +422,59 @@ describe('PR 3 customer SPA core audit regressions', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(mountedSecrets).not.toContain('pi_a_secret_1');
   });
+
+  it('StatementPayPage completes ACH confirmation cleanly under React StrictMode', async () => {
+    const { getStripe } = await import('../lib/stripeLoader');
+    getStripe.mockResolvedValue({
+      elements: vi.fn(() => ({
+        create: vi.fn(() => ({
+          on: vi.fn((evt, cb) => { if (evt === 'ready') setTimeout(cb, 0); }),
+          mount: vi.fn(),
+          destroy: vi.fn(),
+        })),
+      })),
+      confirmPayment: vi.fn(async () => ({ paymentIntent: { id: 'pi_ok', status: 'processing' } })),
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      if (!init || !init.method || init.method === 'GET') {
+        return jsonResp({
+          statement: { number: 'ST-STRICT', payable: true, status: 'open', subtotal: 100, total: 100, tax_amount: 0 },
+          billTo: { company: 'Strict HOA', ap_email: 'ap@strict.example' },
+          lines: [],
+          publishableKey: 'pk_test',
+          surchargeRateBps: 290,
+        });
+      }
+      if (String(url).endsWith('/setup')) {
+        return jsonResp({ clientSecret: 'cs_strict', paymentIntentId: 'pi_ok', baseAmount: 100, publishableKey: 'pk_test' });
+      }
+      return jsonResp({});
+    }));
+
+    render(
+      <React.StrictMode>
+        <MemoryRouter initialEntries={['/pay/statement/strict-tok']}>
+          <Routes><Route path="/pay/statement/:token" element={<StatementPayPage />} /></Routes>
+        </MemoryRouter>
+      </React.StrictMode>,
+    );
+    const btn = await screen.findByRole('button', { name: 'Continue to payment' });
+    await waitFor(() => expect(btn).not.toBeDisabled());
+    fireEvent.click(btn);
+    expect(await screen.findByText(/payment/i, { selector: 'h1' })).toBeInTheDocument();
+  });
+
+  it('ContractSignPage routes malformed 200 JSON responses without contract payload to Retry state', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => { throw new SyntaxError('Unexpected token'); },
+    })));
+    render(
+      <MemoryRouter initialEntries={['/contract/bad-json']}>
+        <Routes><Route path="/contract/:token" element={<ContractSignPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('button', { name: /try again/i })).toBeInTheDocument();
+  });
 });
