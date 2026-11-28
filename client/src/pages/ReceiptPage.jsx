@@ -35,6 +35,7 @@
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { DOC, DOC_FONT, DOC_EYEBROW, FS, FW, LH, SP, RADIUS, docButton } from '../theme-doc';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import { formatInvoiceDate } from '../lib/invoiceDates';
 import { formatETDate } from '../lib/timezone';
 import DocumentActionBar from '../components/DocumentActionBar';
@@ -54,6 +55,7 @@ import {
 } from '../components/brand';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const receiptUrl = (tok, suffix = '') => `${API_BASE}/receipt/${encodeURIComponent(tok || '')}${suffix}`;
 
 function fmtCurrency(n) {
   const v = Number(n || 0);
@@ -169,11 +171,14 @@ const receiptCardStyles = {
 };
 
 export default function ReceiptPage() {
-  // Full liquid-glass scene (owner 2026-07-09 — the quiet 'pro' wash is
-  // retired; the pay lane renders the same scene as every glass surface).
-  // Native data-glass markup — no classify() walker on this page.
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Payment Receipt | Waves Pest Control');
   const { token } = useParams();
+  return <ReceiptPageInner key={token} token={token} />;
+}
+
+function ReceiptPageInner({ token }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -210,7 +215,7 @@ export default function ReceiptPage() {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fetch(`${API_BASE}/receipt/${token}`, { signal: controller.signal })
+    fetch(receiptUrl(token), { signal: controller.signal })
       .then((r) => {
         if (!r.ok) {
           const loadError = new Error(r.status === 404 ? 'Receipt not found' : 'Failed to load');
@@ -339,6 +344,9 @@ export default function ReceiptPage() {
           100% { opacity: 1; transform: scale(1); }
         }
         .waves-fresh-badge { animation: waves-badge-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+        @media (prefers-reduced-motion: reduce) {
+          .waves-fresh-badge { animation: none !important; }
+        }
         @media print {
           @page { margin: 0.5in; }
           body { background: #FFFFFF !important; }
@@ -462,7 +470,7 @@ export default function ReceiptPage() {
         )}
 
         <DocumentActionBar
-          pdfUrl={hasReceiptPdf ? `${API_BASE}/receipt/${token}/pdf` : null}
+          pdfUrl={hasReceiptPdf ? receiptUrl(token, '/pdf') : null}
           pdfFileName="Waves_Receipt.pdf"
           shareTitle="Waves receipt"
         />

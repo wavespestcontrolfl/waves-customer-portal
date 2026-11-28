@@ -1,5 +1,6 @@
 import React from 'react';
 import { Phone, Globe, CircleUserRound } from 'lucide-react';
+import { AccountHomeLink } from './BackToAccount';
 
 const HELP_NUMBER = '(941) 297-5749';
 const HELP_TEL = 'tel:+19412975749';
@@ -80,9 +81,9 @@ export default function HelpPhoneLink({ tone = 'dark', compact, inline = false }
       <a className="waves-shell-icon-link" href="https://www.wavespestcontrol.com" target="_blank" rel="noopener noreferrer" aria-label="Visit wavespestcontrol.com" title="wavespestcontrol.com" style={iconLink}>
         <Globe size={16} strokeWidth={2.25} aria-hidden="true" />
       </a>
-      <a className="waves-shell-icon-link" href="/" aria-label="Customer portal" title="Customer portal" style={iconLink}>
+      <AccountHomeLink className="waves-shell-icon-link" aria-label="Customer portal" title="Customer portal" style={iconLink}>
         <CircleUserRound size={17} strokeWidth={2.25} aria-hidden="true" />
-      </a>
+      </AccountHomeLink>
     </span>
   );
 }

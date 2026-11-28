@@ -470,10 +470,12 @@ export default function LoginPage() {
         .portal-login-submit:not(:disabled):hover {
           background: var(--brand-hover);
         }
+        html[data-glass-theme] .portal-login-submit[data-glass-accent]:disabled,
         .portal-login-submit:disabled {
           cursor: not-allowed;
-          background: #D8D0C0;
-          color: #fff;
+          background: #E2DCD0 !important;
+          color: #3F4A65 !important;
+          opacity: 1 !important;
         }
         .portal-login-secondary {
           margin-top: 8px;
@@ -739,7 +741,7 @@ export default function LoginPage() {
 
           <div className="portal-login-help" aria-label="Support links" data-glass="soft" style={{ position: 'relative' }}>
             {SUPPORT_LINKS.map(link => (
-              <a key={link.label} href={link.href} data-glass-accent="" style={{ position: 'relative' }}>
+              <a key={link.label} href={link.href} data-glass="chip" style={{ position: 'relative' }}>
                 <Icon name={link.icon} size={15} strokeWidth={2} />
                 {link.label}
               </a>

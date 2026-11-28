@@ -1,8 +1,23 @@
 import React from 'react';
 import { ChevronLeft, Home } from 'lucide-react';
-import { useInRouterContext, useNavigate } from 'react-router-dom';
+import * as Router from 'react-router-dom';
 import { isNativeApp, hasSessionToken } from '../../native/platform';
 import { useWavesShell } from './WavesShellContext';
+
+function useCanUseRouterNavigate() {
+  let inRouterFn;
+  let navigateFn;
+  try {
+    inRouterFn = Router.useInRouterContext;
+    navigateFn = Router.useNavigate;
+  } catch {
+    return false;
+  }
+  if (typeof inRouterFn !== 'function' || typeof navigateFn !== 'function') {
+    return false;
+  }
+  return inRouterFn();
+}
 
 // A way back to the signed-in account from the standalone customer pages
 // (pay, receipt, reschedule, secure, track, appointment, moving, rate).
@@ -28,7 +43,7 @@ function goHome(navigate, event) {
 }
 
 function RouterBackLink(props) {
-  const navigate = useNavigate();
+  const navigate = Router.useNavigate();
   return <BackLink {...props} navigate={navigate} />;
 }
 
@@ -76,7 +91,7 @@ function BackLink({ navigate, variant, tone }) {
 }
 
 function Link(props) {
-  return useInRouterContext() ? <RouterBackLink {...props} /> : <BackLink {...props} navigate={null} />;
+  return useCanUseRouterNavigate() ? <RouterBackLink {...props} /> : <BackLink {...props} navigate={null} />;
 }
 
 /** Compact control for the WavesShell top bar. Renders null unless it should show. */
@@ -92,7 +107,7 @@ export default function BackToAccountButton() {
 }
 
 function RouterHomeAnchor(props) {
-  const navigate = useNavigate();
+  const navigate = Router.useNavigate();
   return <HomeAnchor {...props} navigate={navigate} />;
 }
 
@@ -105,7 +120,7 @@ function HomeAnchor({ navigate, children, ...rest }) {
  * no reload and no second Face ID unlock); a full load only outside a router.
  */
 export function AccountHomeLink(props) {
-  return useInRouterContext() ? <RouterHomeAnchor {...props} /> : <HomeAnchor {...props} navigate={null} />;
+  return useCanUseRouterNavigate() ? <RouterHomeAnchor {...props} /> : <HomeAnchor {...props} navigate={null} />;
 }
 
 /** Signed-in check that never throws (blocked browser storage = signed out). */

@@ -102,7 +102,6 @@ const EXCLUDED_DIR_HINTS = [
 const LEGACY_BASELINE = {
   'client/src/App.jsx': { 'banned-font-size': 1 },
   'client/src/components/BrandFooter.jsx': { 'banned-font-size': 2 },
-  'client/src/components/NewsletterSignup.jsx': { 'banned-font-size': 2 },
   'client/src/components/NotificationBell.jsx': { 'banned-font-size': 6 },
   'client/src/components/ServiceRecapModal.jsx': { 'emoji': 8 },
   'client/src/components/StationMapCard.jsx': { 'banned-font-size': 3 },
