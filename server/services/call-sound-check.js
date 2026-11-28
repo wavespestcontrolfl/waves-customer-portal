@@ -367,6 +367,8 @@ const SPELLING_TRIAGE_REASON_CODES = [
   'address_recovered',
 ];
 
+const SPELLING_RECORDING_KEY_SQL = "encode(sha256(convert_to('spelling:' || cl.recording_url, 'UTF8')), 'hex')";
+
 function spellingCandidates(conn, now) {
   const since = new Date(now.getTime() - LOOKBACK_HOURS * 60 * 60 * 1000);
   return whereNotSandboxCall(conn('call_log as cl'), 'cl.source')
@@ -378,7 +380,11 @@ function spellingCandidates(conn, now) {
     .whereRaw('COALESCE(cl.recording_duration_seconds, cl.duration_seconds, 0) >= ?', [MIN_SECONDS])
     .whereRaw('COALESCE(cl.recording_duration_seconds, cl.duration_seconds, 0) <= ?', [MAX_SECONDS])
     .whereRaw(`COALESCE((cl.metadata->'card_data_detected'->>'flagged')::boolean, false) = false`)
-    .whereRaw("jsonb_typeof(COALESCE(cl.metadata, '{}'::jsonb)) = 'object' AND cl.metadata->? IS NULL", [SPELLING_METADATA_KEY])
+    .whereRaw(
+      "jsonb_typeof(COALESCE(cl.metadata, '{}'::jsonb)) = 'object'"
+      + ` AND (cl.metadata->:key IS NULL OR (cl.metadata->:key->>'recording_key') IS DISTINCT FROM ${SPELLING_RECORDING_KEY_SQL})`,
+      { key: SPELLING_METADATA_KEY },
+    )
     .whereExists(function hasOpenSpellingTriage() {
       this.select(conn.raw('1'))
         .from('triage_items as t')
@@ -643,6 +649,7 @@ module.exports = {
   METADATA_KEY,
   DAILY_CAP_USD,
   SPELLING_METADATA_KEY,
+  spellingCandidates,
   normalizeSpellingVerificationNote,
   hearSpellingVerification,
   verifyCallSpellingFromAudio,

@@ -31,6 +31,7 @@ const {
 const {
   DAILY_CAP_USD,
   recordingKey,
+  spellingCandidates,
   normalizeSpellingVerificationNote,
   verifyCallSpellingFromAudio,
 } = require('../services/call-sound-check');
@@ -453,6 +454,23 @@ describe('PR C2: Targeted Audio Spelling Recovery (dark GATE_CALL_SPELLING_RECOV
       advisory_only: true,
     });
     expect(soundCheckRecoveryView(meta, { recording_url: 'https://api.twilio.com/other.mp3' })).toBeNull();
+
+    // spellingCandidates selects adopted replacement recordings by comparing recording_key to current spelling hash
+    const rawClauses = [];
+    const mockConn = jest.fn(() => {
+      const q = {
+        where: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn((sql) => { rawClauses.push(sql); return q; }),
+        whereExists: jest.fn(() => q),
+        orderBy: jest.fn(() => q),
+        limit: jest.fn(() => q),
+        select: jest.fn(() => q),
+      };
+      return q;
+    });
+    spellingCandidates(mockConn, new Date('2026-11-28T14:00:00Z'));
+    expect(rawClauses.some((s) => s.includes("IS DISTINCT FROM encode(sha256(convert_to('spelling:' || cl.recording_url, 'UTF8')), 'hex')"))).toBe(true);
   });
 
   test('enforces both GATE_CALL_SOUND_CHECK and GATE_CALL_SPELLING_RECOVERY, atomic $0.83 cap, and in-transaction card-flag recheck', async () => {
