@@ -208,10 +208,14 @@ function formatProposalRow(row, visitsByCustomer, todayET) {
   return row;
 }
 
-async function listProposals(conn, { limit = 100, offset = 0, now = new Date(), customerScope = null, technicianId = null } = {}) {
+async function listProposals(conn, {
+  limit = 100, offset = 0, now = new Date(), customerScope = null, technicianId = null, includeCancelProposals = true,
+} = {}) {
   let query = conn('triage_items as t').join('call_log as cl', 'cl.id', 't.call_log_id')
     .join('customers as c', 'c.id', 'cl.customer_id').whereNull('c.deleted_at').whereIn('t.status', openStates)
-    .whereRaw("(t.payload->'reschedule_proposal' IS NOT NULL OR t.payload->'cancel_proposal' IS NOT NULL)");
+    .whereRaw(includeCancelProposals
+      ? "(t.payload->'reschedule_proposal' IS NOT NULL OR t.payload->'cancel_proposal' IS NOT NULL)"
+      : "t.payload->'reschedule_proposal' IS NOT NULL");
   // customerScope: a subquery of customer ids (a technician login's own customers, GATE_TECH_LOGIN_PRIVACY).
   if (customerScope) query = query.whereIn('cl.customer_id', customerScope);
   const rows = await query.orderBy('t.created_at', 'asc').orderBy('t.id').limit(limit).offset(offset)
@@ -587,13 +591,23 @@ async function resolveAppliedCancelCard(conn, { card, call, visitId, actorId, no
   });
 }
 
-// Staff-confirmed bare-visit cancellation from a call proposal card.
-// Delegates the visit cancellation directly to the canonical `cancel_appointment`
-// engine after computing `computeCancelAppointmentImpact`; any visit with invoice,
-// card-fee, credit, prepaid, or linked follow-up effects refuses with 409 so staff
-// review it in the Schedule editor (owner ruling 2026-09-28 "bare visits only").
-async function applyCancelProposal(conn, id, {
-  actorId, visitId, expectedAt, now = new Date(), executeCancel = null, impactLoader = null,
+function cancelPreviewDigest({ card, call, visitId, impact }) {
+  return digest({
+    card_id: card.id,
+    updated_at: new Date(card.updated_at).toISOString(),
+    generation: call.processing_generation,
+    visit_id: visitId,
+    identity_fingerprint: impact.identity_fingerprint || null,
+    legacy_address_fingerprint: impact.legacy_address_fingerprint || null,
+    card_rail_fingerprint: impact.card_rail_fingerprint || null,
+  });
+}
+
+// Snapshots the selected upcoming appointment and verifies bare-visit
+// eligibility BEFORE exposing the Confirm cancel button. Returns a 64-hex
+// preview_hash that binds the confirmation to this exact visit snapshot.
+async function previewCancelProposal(conn, id, {
+  visitId, actorId = null, expectedAt, now = new Date(), impactLoader = null,
 } = {}) {
   const { card, call, selected } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
   const impactMod = require('./appointment-cancel-impact');
@@ -602,6 +616,42 @@ async function applyCancelProposal(conn, id, {
   if (!impact) throw fail('Appointment not found', 404);
   const refusal = impactMod.cancelWithEffectsRefusal(impact);
   if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
+  const customer = await conn('customers').where({ id: call.customer_id }).first('id', 'first_name', 'last_name', ...ADDRESS_COLUMNS);
+  return {
+    preview_hash: cancelPreviewDigest({ card, call, visitId: selected.id, impact }),
+    visit_id: selected.id,
+    selected: {
+      id: selected.id, status: selected.status, scheduled_date: selected.scheduled_date,
+      current_window: selected.current_window, service_name: selected.service_name,
+      property: selected.property, display_address: proposalAddress(selected, customer || {}),
+    },
+    customer: customer
+      ? { id: customer.id, first_name: customer.first_name, last_name: customer.last_name }
+      : { id: call.customer_id },
+    quote: card.payload.cancel_proposal.quote,
+    updated_at: card.updated_at,
+  };
+}
+
+// Staff-confirmed bare-visit cancellation from a call proposal card.
+// Requires the preview_hash from previewCancelProposal and re-verifies the live
+// visit fingerprint against it before delegating to the canonical
+// `cancel_appointment` engine (which re-checks fingerprints under FOR UPDATE).
+async function applyCancelProposal(conn, id, {
+  actorId, visitId, expectedAt, previewHash, now = new Date(), executeCancel = null, impactLoader = null,
+} = {}) {
+  if (!previewHash) throw fail('Preview the cancellation before confirming.', 400);
+  const { card, call, selected } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
+  const impactMod = require('./appointment-cancel-impact');
+  const loadImpact = impactLoader || impactMod.computeCancelAppointmentImpact;
+  const impact = await loadImpact(selected.id, { now, actorId, withEffects: false, notifyCustomer: false, conn });
+  if (!impact) throw fail('Appointment not found', 404);
+  const refusal = impactMod.cancelWithEffectsRefusal(impact);
+  if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
+  const liveHash = cancelPreviewDigest({ card, call, visitId: selected.id, impact });
+  if (liveHash !== previewHash) {
+    throw fail('The appointment changed since you reviewed it. Refresh and preview again.', 409);
+  }
   const cancelFn = executeCancel
     || ((input, ctx) => require('./intelligence-bar/tools').executeTool('cancel_appointment', input, ctx));
   const outcome = await cancelFn(
@@ -619,5 +669,5 @@ async function applyCancelProposal(conn, id, {
 
 module.exports = {
   proposalAddress, proposalEvidence, customerWindow, stageProposal, listProposals, previewProposal, applyProposal, dismissProposal,
-  cancelProposalEvidence, stageCancelProposal, listCancelProposals, applyCancelProposal,
+  cancelProposalEvidence, stageCancelProposal, listCancelProposals, previewCancelProposal, applyCancelProposal,
 };

@@ -21,8 +21,13 @@ const {
   cancelProposalEvidence,
   stageCancelProposal,
   listCancelProposals,
+  previewCancelProposal,
   applyCancelProposal,
 } = require('../services/call-reschedule-proposals');
+const {
+  ENGAGEMENT_OUTBOUND_TYPES,
+  pickDueStep,
+} = require('../services/new-lead-phone-sms-drip');
 const {
   DAILY_CAP_USD,
   normalizeSpellingVerificationNote,
@@ -83,6 +88,63 @@ describe('PR C2: GATE_CALL_FOLLOWUP_AUTOPILOT (dark by default, scheduler-wired,
     expect(rescue).toContain('Reply STOP to opt out.');
     expect(rescue).not.toMatch(/Lawn Care|Kevin|Adam/i);
     expect(typeof fetchEligibleInboundCallLeads).toBe('function');
+  });
+
+  test('coordinates bidirectionally with new-lead-phone-sms-drip (step 10 suppresses steps 1/2, existing drip claim stops autopilot)', async () => {
+    expect(ENGAGEMENT_OUTBOUND_TYPES).toContain('call_warm_lead_rescue');
+    const lead = {
+      id: 'lead-coord-1',
+      status: 'new',
+      phone: '+19415550101',
+      email: null,
+      is_commercial: false,
+      is_residential: true,
+      created_at: new Date('2026-11-30T10:00:00Z').toISOString(),
+    };
+    const now = new Date('2026-12-02T15:00:00Z');
+    // Without rescue claim, phone-drip step 1 is due (age 53h in [48h, 96h])
+    expect(pickDueStep(lead, [], now)).toBe(1);
+    // Active/sent/uncertain step 10 rescue claim suppresses phone-drip steps 1 & 2
+    expect(pickDueStep(lead, [{ step: 10, status: 'claimed' }], now)).toBeNull();
+    expect(pickDueStep(lead, [{ step: 10, status: 'sent' }], now)).toBeNull();
+    expect(pickDueStep(lead, [{ step: 10, status: 'uncertain' }], now)).toBeNull();
+    // A stopped step 10 claim does not block normal phone-drip
+    expect(pickDueStep(lead, [{ step: 10, status: 'stopped' }], now)).toBe(1);
+
+    // Autopilot stops a lead if an existing phone-drip claim (step 1 or 2) is active/sent/uncertain
+    process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = 'true';
+    const sendMessage = jest.fn();
+    let fetchCalls = 0;
+    const conn = jest.fn((table) => {
+      const q = {
+        join: jest.fn(() => q),
+        modify: jest.fn(() => q),
+        where: jest.fn(() => q),
+        whereIn: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        whereNotExists: jest.fn(() => q),
+        orderBy: jest.fn(() => q),
+        limit: jest.fn(() => q),
+        select: jest.fn(async () => {
+          if (table === 'leads as l' && fetchCalls++ === 0) {
+            return [{ id: 'lead-coord-1', first_name: 'Alex', phone: '+19415550101', created_at: '2026-12-01T15:00:00Z' }];
+          }
+          return [];
+        }),
+        first: jest.fn(async () => (table === 'new_lead_phone_drip_sends' ? { id: 'drip-claim-1' } : null)),
+      };
+      return q;
+    });
+    conn.raw = jest.fn((sql) => sql);
+    const out = await runCallFollowupAutopilot({
+      conn,
+      now: new Date('2026-12-02T15:30:00Z'),
+      sendMessage,
+      dryRun: false,
+    });
+    expect(out).toEqual({ skipped: false, dryRun: false, checked: 1, sent: 0, stopped: 1, deferred: 0 });
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -226,6 +288,87 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
     expect(existingCard.payload.cancel_proposal).toBeUndefined();
     expect(typeof listCancelProposals).toBe('function');
     expect(typeof applyCancelProposal).toBe('function');
+  });
+
+  test('pins cancel confirmation to preview_hash and refuses with 409 without cancelling when visit snapshot drifts', async () => {
+    const quote = 'Please cancel my Thursday appointment this week.';
+    const updatedAt = '2026-11-28T14:05:00.000Z';
+    const card = {
+      id: 'card-snap-1',
+      call_log_id: 'call-snap-1',
+      updated_at: updatedAt,
+      status: 'open',
+      payload: { cancel_proposal: { quote, call_generation: 2, requested_date: '2026-12-03' } },
+    };
+    const call = {
+      id: 'call-snap-1',
+      customer_id: 'cust-1',
+      processing_token: null,
+      processing_generation: 2,
+      v2_extraction_status: 'valid',
+      transcription: `Caller: ${quote}`,
+      ai_extraction_enriched: {
+        meta: { is_spam: false, is_voicemail: false },
+        scheduling: { status: 'canceled', moved_appointment_date: '2026-12-03' },
+        evidence: [{ field_path: '/scheduling/status', speaker: 'caller', quote }],
+      },
+    };
+    const visit = {
+      id: 'visit-1', customer_id: 'cust-1', status: 'confirmed', scheduled_date: '2026-12-03',
+      window_start: '10:00', service_id: 'svc-1', property_id: null,
+    };
+    const conn = jest.fn((table) => {
+      const q = {
+        where: jest.fn(() => q),
+        whereIn: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        leftJoin: jest.fn(() => q),
+        orderBy: jest.fn(() => q),
+        first: jest.fn(async () => {
+          if (table === 'triage_items') return card;
+          if (table === 'call_log') return call;
+          if (table === 'customers') return { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Sample Ln', city: 'Bradenton', state: 'FL', zip: '34211' };
+          return null;
+        }),
+        select: jest.fn(async () => {
+          if (table === 'scheduled_services') return [visit];
+          if (table === 'services') return [{ id: 'svc-1', name: 'Pest Control' }];
+          return [];
+        }),
+      };
+      return q;
+    });
+
+    const baseImpact = {
+      identity_fingerprint: 'fp-v1',
+      legacy_address_fingerprint: 'addr-v1',
+      card_rail_fingerprint: 'rail-v1',
+      card_cancel_refusals: [],
+      effects: {},
+    };
+    const preview = await previewCancelProposal(conn, card.id, {
+      visitId: visit.id,
+      actorId: 'admin-1',
+      expectedAt: updatedAt,
+      now: new Date('2026-11-28T14:10:00Z'),
+      impactLoader: jest.fn(async () => baseImpact),
+    });
+    expect(preview.preview_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(preview.selected.display_address.address_line1).toBe('100 Sample Ln');
+
+    // Simulate visit date/time/price drift between Review cancel and Confirm cancel
+    const executeCancel = jest.fn();
+    await expect(applyCancelProposal(conn, card.id, {
+      actorId: 'admin-1',
+      visitId: visit.id,
+      expectedAt: updatedAt,
+      previewHash: preview.preview_hash,
+      now: new Date('2026-11-28T14:11:00Z'),
+      impactLoader: jest.fn(async () => ({ ...baseImpact, identity_fingerprint: 'fp-v2-changed' })),
+      executeCancel,
+    })).rejects.toMatchObject({ status: 409 });
+    expect(executeCancel).not.toHaveBeenCalled();
   });
 });
 

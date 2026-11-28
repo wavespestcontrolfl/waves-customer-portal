@@ -89,11 +89,11 @@ async function fetchEligibleInboundCallLeads(conn, { now = new Date(), limit = 2
     .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{caller,ani_cannot_text}', 'false') <> 'true'")
     .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{consent,sms_declined}', 'false') <> 'true'")
     .whereRaw("COALESCE(cl.ai_extraction_enriched #>> '{consent,do_not_contact_request}', 'false') <> 'true'")
-    .whereNotExists(function noPriorAutopilotClaim() {
+    .whereNotExists(function noPriorDripOrAutopilotClaim() {
       this.select(conn.raw('1'))
         .from('new_lead_phone_drip_sends as s')
         .whereRaw('s.lead_id = l.id')
-        .where('s.step', AUTOPILOT_CLAIM_STEP);
+        .where((w) => w.where('s.step', AUTOPILOT_CLAIM_STEP).orWhereIn('s.status', ['claimed', 'sent', 'uncertain']));
     })
     .orderBy('l.created_at', 'asc')
     .orderBy('l.id', 'asc')
@@ -164,6 +164,18 @@ async function originatingCallStillEligible(conn, twilioCallSid) {
   return Boolean(row);
 }
 
+function isResidentialOpenLead(fresh) {
+  return Boolean(
+    fresh
+    && !fresh.deleted_at
+    && !fresh.converted_at
+    && !fresh.estimate_id
+    && fresh.is_commercial !== true
+    && fresh.is_residential !== false
+    && UNQUOTED_OPEN_STATUSES.includes(fresh.status),
+  );
+}
+
 async function verifyLockedAutopilotState(active, { leadId, expectedPhone, claimId, lockedSet, clock, checkCallVetoes }) {
   // Lock order matching new-lead-phone-sms-drip.js: customers FOR NO KEY UPDATE -> leads FOR NO KEY UPDATE.
   const lockedIds = [...lockedSet].sort();
@@ -173,10 +185,7 @@ async function verifyLockedAutopilotState(active, { leadId, expectedPhone, claim
   }
   const leadQ = active('leads').where({ id: leadId });
   const fresh = await (typeof leadQ.forNoKeyUpdate === 'function' ? leadQ.forNoKeyUpdate() : leadQ).first();
-  const isResOpen = fresh && !fresh.deleted_at && !fresh.converted_at && !fresh.estimate_id
-    && fresh.is_commercial !== true && fresh.is_residential !== false
-    && UNQUOTED_OPEN_STATUSES.includes(fresh.status);
-  if (!isResOpen) {
+  if (!isResidentialOpenLead(fresh)) {
     return { ok: false, code: 'AUTOPILOT_LEAD_INELIGIBLE', reason: 'Lead is no longer an open unquoted residential lead' };
   }
   if (!phonesShareIdentity(fresh.phone, expectedPhone)) {
@@ -191,6 +200,14 @@ async function verifyLockedAutopilotState(active, { leadId, expectedPhone, claim
   }
   if ((recheck.matchedCustomerIds || []).some((cid) => !lockedSet.has(String(cid)))) {
     return { ok: false, code: 'AUTOPILOT_LOCK_SET_CHANGED', reason: 'Matched customers changed', retryable: true };
+  }
+  const competingClaim = await active('new_lead_phone_drip_sends')
+    .where({ lead_id: leadId })
+    .whereNot({ id: claimId })
+    .whereIn('status', ['claimed', 'sent', 'uncertain'])
+    .first('id');
+  if (competingClaim) {
+    return { ok: false, code: 'AUTOPILOT_DRIP_CONFLICT', reason: 'Lead already has an active or sent phone-drip claim' };
   }
   const claim = await active('new_lead_phone_drip_sends').where({ id: claimId }).first('status');
   if (!claim || claim.status !== 'claimed') {
@@ -239,6 +256,12 @@ async function settleAutopilotDispatchResult(conn, { claimId, leadId, result }) 
 }
 
 async function processOneAutopilotLead(conn, lead, { now, clock, sender, dryRun, checkCallVetoes }) {
+  const existingDrip = await conn('new_lead_phone_drip_sends')
+    .where({ lead_id: lead.id })
+    .whereIn('status', ['claimed', 'sent', 'uncertain'])
+    .first('id');
+  if (existingDrip) return { status: 'stopped', reason: 'drip_claim_exists' };
+
   const stopCheck = await leadShouldStop(conn, lead, { now, ...(checkCallVetoes ? { checkCallVetoes } : {}) });
   if (stopCheck.stop || !stopCheck.consentingCustomerId) return { status: 'stopped', reason: stopCheck.stop || 'no_consent' };
 

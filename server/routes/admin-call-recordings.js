@@ -406,6 +406,7 @@ router.get('/proposals', async (req, res, next) => {
       offset,
       customerScope: ownCustomerScope(req),
       ...(techPrivacyOn(req) ? { technicianId: req.technicianId } : {}),
+      ...(req.techRole !== 'admin' ? { includeCancelProposals: false } : {}),
     });
     res.json(forStaffRole(req, { proposals: rows.slice(0, 100), has_more: rows.length > 100, next_offset: offset + 100 }));
   } catch (err) { next(err); }
@@ -459,17 +460,36 @@ router.post('/proposals/:id/apply', async (req, res, next) => {
   }
 });
 
-router.post('/proposals/:id/confirm-cancel', async (req, res, next) => {
+router.post('/proposals/:id/preview-cancel', requireAdmin, async (req, res, next) => {
   try {
     if (!UUID_RE.test(req.params.id) || !UUID_RE.test(String(req.body?.visit_id || ''))) {
-      return res.status(400).json({ error: 'Select the visit to cancel before confirming' });
+      return res.status(400).json({ error: 'Select the visit to cancel before reviewing' });
     }
-    if (req.techRole !== 'admin') return res.status(403).json({ error: 'Only an admin can confirm a cancellation proposal' });
+    if (!(await ownsProposal(req, req.params.id))) return res.status(404).json({ error: 'Proposal not found' });
+    const preview = await require('../services/call-reschedule-proposals').previewCancelProposal(db, req.params.id, {
+      actorId: req.technicianId,
+      visitId: req.body.visit_id,
+      expectedAt: req.body?.expected_at,
+    });
+    res.json(forStaffRole(req, preview));
+  } catch (err) {
+    if (err.status || err.statusCode) return res.status(err.status || err.statusCode).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
+router.post('/proposals/:id/confirm-cancel', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id) || !UUID_RE.test(String(req.body?.visit_id || ''))
+      || !/^[a-f0-9]{64}$/.test(String(req.body?.preview_hash || ''))) {
+      return res.status(400).json({ error: 'Preview the selected visit before confirming cancellation' });
+    }
     if (!(await ownsProposal(req, req.params.id))) return res.status(404).json({ error: 'Proposal not found' });
     const result = await require('../services/call-reschedule-proposals').applyCancelProposal(db, req.params.id, {
       actorId: req.technicianId,
       visitId: req.body.visit_id,
       expectedAt: req.body?.expected_at,
+      previewHash: req.body.preview_hash,
     });
     res.json(result);
   } catch (err) {
