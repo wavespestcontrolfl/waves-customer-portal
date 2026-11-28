@@ -3,12 +3,13 @@
 // address, checks it, gives move-out and move-in dates, and sees a fixed
 // receipt. Nothing here shows a price. Every sentence comes from this file or
 // from the server; no model writes any of it.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { WavesShell, CustomerColumn, PublicStateCard, BrandButton } from '../components/brand';
 import AddressAutocomplete from '../components/AddressAutocomplete';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { DOC, DOC_FONT, FS, FW, LH, SP, RADIUS, SHADOW } from '../theme-doc';
 
@@ -235,7 +236,7 @@ function MoveForm({ token, view, onDone }) {
   const f = useMoveForm(view);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const base = `${API_BASE}/public/moving/${token}`;
+  const base = `${API_BASE}/public/moving/${encodeURIComponent(token || '')}`;
   const services = serviceList(view.services);
   const { addressPending, canSubmit, canCheck } = formFlags(f, busy, view);
 
@@ -297,7 +298,10 @@ function MoveForm({ token, view, onDone }) {
 
 export default function MovingPage() {
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Moving With Waves | Waves Pest Control');
   const { token } = useParams();
+  const prevTokenRef = useRef(token);
   const [view, setView] = useState(null);
   const [state, setState] = useState('loading');
   const [attempt, setAttempt] = useState(0);
@@ -306,10 +310,16 @@ export default function MovingPage() {
 
   useEffect(() => {
     let cancelled = false;
+    if (prevTokenRef.current !== token) {
+      prevTokenRef.current = token;
+      setView(null);
+      setReceipt(null);
+      setEditing(false);
+    }
     (async () => {
       setState('loading');
       try {
-        const res = await fetch(`${API_BASE}/public/moving/${token}`);
+        const res = await fetch(`${API_BASE}/public/moving/${encodeURIComponent(token || '')}`);
         if (cancelled) return;
         if (res.status === 404) { setState('notfound'); return; }
         if (!res.ok) { setState('error'); return; }
@@ -352,15 +362,12 @@ export default function MovingPage() {
   } else if (view.status === 'submitted' && !editing) {
     content = <Card><SavedSummary view={view} onEdit={() => setEditing(true)} /></Card>;
   } else {
-    content = <Card><MoveForm token={token} view={view} onDone={onDone} /></Card>;
+    content = <Card><MoveForm key={token} token={token} view={view} onDone={onDone} /></Card>;
   }
 
   return (
-    <>
-      <meta name="robots" content="noindex, nofollow" />
-      <WavesShell variant="customer" topBar="solid">
-        <div data-glass-clear="" style={{ flex: 1, background: SURFACE.page }}>{content}</div>
-      </WavesShell>
-    </>
+    <WavesShell variant="customer" topBar="solid">
+      <div data-glass-clear="" style={{ flex: 1, background: SURFACE.page }}>{content}</div>
+    </WavesShell>
   );
 }

@@ -57,19 +57,30 @@ export default function HelpPhoneLink({ tone = 'dark', compact, inline = false }
   // + titles carry the accessible names.
   // 12px padding + compensating margin = ~40px hit areas without changing
   // the visual rhythm (touch-target audit 2026-07-06).
-  const iconLink = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color, lineHeight: 1, textDecoration: 'none', padding: 12, margin: -12 };
+  const iconLink = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    color,
+    lineHeight: 1,
+    textDecoration: 'none',
+    minHeight: 44,
+    padding: '10px 8px',
+    margin: 0,
+    boxSizing: 'border-box',
+  };
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
-      <a href={HELP_TEL} aria-label={`Call Waves ${HELP_NUMBER}`} title={HELP_NUMBER} style={iconLink}>
+    <span className="waves-shell-icon-row" style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+      <a className="waves-shell-icon-link" href={HELP_TEL} aria-label={`Call Waves ${HELP_NUMBER}`} title={HELP_NUMBER} style={iconLink}>
         <Phone size={16} fill="currentColor" strokeWidth={0} aria-hidden="true" />
       </a>
-      <a href={HELP_MAILTO} aria-label="Email Waves" title="Email us" style={iconLink}>
+      <a className="waves-shell-icon-link" href={HELP_MAILTO} aria-label="Email Waves" title="Email us" style={iconLink}>
         <MailFilledIcon />
       </a>
-      <a href="https://www.wavespestcontrol.com" target="_blank" rel="noopener noreferrer" aria-label="Visit wavespestcontrol.com" title="wavespestcontrol.com" style={iconLink}>
+      <a className="waves-shell-icon-link" href="https://www.wavespestcontrol.com" target="_blank" rel="noopener noreferrer" aria-label="Visit wavespestcontrol.com" title="wavespestcontrol.com" style={iconLink}>
         <Globe size={16} strokeWidth={2.25} aria-hidden="true" />
       </a>
-      <a href="/" aria-label="Customer portal" title="Customer portal" style={iconLink}>
+      <a className="waves-shell-icon-link" href="/" aria-label="Customer portal" title="Customer portal" style={iconLink}>
         <CircleUserRound size={17} strokeWidth={2.25} aria-hidden="true" />
       </a>
     </span>

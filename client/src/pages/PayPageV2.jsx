@@ -82,6 +82,7 @@ import { COLORS } from '../theme-brand';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { DOC, DOC_FONT, DOC_EYEBROW, FS, FW, LH, SP, RADIUS, SHADOW, docButton } from '../theme-doc';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import Icon from '../components/Icon';
@@ -190,7 +191,7 @@ function handleStaleOrThrowPayPhaseError(payload, fallbackMessage) {
 function reportPaymentError(token, payload = {}) {
   if (!token || !payload.message) return;
   try {
-    fetch(`${API_BASE}/pay/${token}/error`, {
+    fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/error`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
@@ -527,7 +528,7 @@ function OtherWaysToPay({ options, invoiceNumber, amountDue, token, version, onI
     ? { tabIndex: -1, onClick: (e) => e.preventDefault() }
     : {};
   const readFresh = async () => {
-    const res = await fetch(`${API_BASE}/pay/${token}`);
+    const res = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}`);
     const fresh = await res.json().catch(() => null);
     const freshOpts = fresh?.manualPayOptions;
     const freshVersion = freshOpts?.version ?? fresh?.invoice?.version ?? null;
@@ -914,7 +915,7 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
     setSyncingAmount(true);
     setAmountSyncError(false);
     try {
-      const res = await fetchWithNetworkRetry(`${API_BASE}/pay/${token}/update-amount`, {
+      const res = await fetchWithNetworkRetry(`${API_BASE}/pay/${encodeURIComponent(token || '')}/update-amount`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1422,7 +1423,7 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
         return;
       }
 
-      const quoteRes = await fetchWithNetworkRetry(`${API_BASE}/pay/${token}/quote`, {
+      const quoteRes = await fetchWithNetworkRetry(`${API_BASE}/pay/${encodeURIComponent(token || '')}/quote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paymentMethodId: paymentMethod.id }),
@@ -1459,7 +1460,7 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
     setElementError(null);
 
     try {
-      const finalRes = await fetch(`${API_BASE}/pay/${token}/finalize`, {
+      const finalRes = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/finalize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ quoteToken: quoteData.quoteToken, saveCard: !!saveCard, ...consentAttestation() }),
@@ -1915,7 +1916,7 @@ function SetupMethodForm({ publishableKey, clientSecret, setupIntentId, token, o
         onBankPending?.(setupIntent.next_action?.verify_with_microdeposits || null);
         return;
       }
-      const res = await fetch(`${API_BASE}/pay/${token}/setup-complete`, {
+      const res = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/setup-complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ setupIntentId, ...consentAttestation() }),
@@ -1986,7 +1987,10 @@ export default function PayPageV2() {
   // retired; the pay lane renders the same scene as every glass surface).
   // Native data-glass markup — no classify() walker on this page.
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Pay Invoice | Waves Pest Control');
   const { token } = useParams();
+  const prevTokenRef = useRef(token);
   const navigate = useNavigate();
   const location = useLocation();
   const urlSaveRequiredHint = shouldRequireSaveCard(location.search);
@@ -2057,9 +2061,18 @@ export default function PayPageV2() {
     // Abort on unmount/token change so a slow response can't setState against
     // an unmounted page (or land stale data under a different token).
     const controller = new AbortController();
+    if (prevTokenRef.current !== token) {
+      prevTokenRef.current = token;
+      setData(null);
+      setStripeSetup(null);
+      setBankFormReady(false);
+      setPromoVerdict(undefined);
+      setPaymentError(null);
+      setPaymentState('idle');
+    }
     setLoading(true);
     setError(null);
-    fetchWithNetworkRetry(`${API_BASE}/pay/${token}`, { signal: controller.signal })
+    fetchWithNetworkRetry(`${API_BASE}/pay/${encodeURIComponent(token || '')}`, { signal: controller.signal })
       .then(async (r) => {
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));
@@ -2110,7 +2123,7 @@ export default function PayPageV2() {
     if (returnedSetupIntentId) {
       window.history.replaceState({}, '', window.location.pathname);
       if (redirectStatus === 'succeeded') {
-        fetch(`${API_BASE}/pay/${token}/setup-complete`, {
+        fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/setup-complete`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ setupIntentId: returnedSetupIntentId, ...consentAttestation() }),
@@ -2159,7 +2172,7 @@ export default function PayPageV2() {
       // consent-gated, so a dropped consent here would defer Auto Pay
       // forever with no signal — a persistent failure flags
       // consent_failed on the receipt instead.
-      const postConsent = () => fetch(`${API_BASE}/pay/${token}/consent`, {
+      const postConsent = () => fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/consent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(consentAttestation()),
@@ -2168,7 +2181,7 @@ export default function PayPageV2() {
         let saveFlow = saveCardDefault;
         if (!saveFlow) {
           try {
-            const r = await fetch(`${API_BASE}/pay/${token}`);
+            const r = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}`);
             const d = r.ok ? await r.json() : null;
             saveFlow = d ? !!d.invoice?.saveRequired : true;
           } catch { saveFlow = true; }
@@ -2203,7 +2216,7 @@ export default function PayPageV2() {
   useEffect(() => {
     if (setupCapture?.status !== 'minting') return undefined;
     let cancelled = false;
-    fetch(`${API_BASE}/pay/${token}/capture-setup`, {
+    fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/capture-setup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // The capture form renders the locked consent: attest the version
@@ -2297,7 +2310,7 @@ export default function PayPageV2() {
     // 2026-07-28 → 2026-08-25). /setup is safe to retry — the server
     // serializes on a row lock, reuses a requires_payment_method PI, and
     // mints under a Stripe idempotency key; no money moves here.
-    fetchWithNetworkRetry(`${API_BASE}/pay/${token}/setup`, {
+    fetchWithNetworkRetry(`${API_BASE}/pay/${encodeURIComponent(token || '')}/setup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // Echo the version this render came from — the server refuses to mint
@@ -2498,7 +2511,7 @@ export default function PayPageV2() {
 
   const handlePaymentSuccess = async (paymentIntent, methodCategory = null) => {
     try {
-      const confirmRes = await fetch(`${API_BASE}/pay/${token}/confirm`, {
+      const confirmRes = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paymentIntentId: paymentIntent.id, methodCategory }),
@@ -2540,7 +2553,7 @@ export default function PayPageV2() {
     // ?saveCard=1 parent state — the server would reject it and surface a
     // spurious consent_failed banner for an option the AP user never saw.
     if (saveCard && !data?.payer && paymentIntent.payment_method) {
-      const postConsent = () => fetch(`${API_BASE}/pay/${token}/consent`, {
+      const postConsent = () => fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/consent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stripePaymentMethodId: paymentIntent.payment_method, methodCategory, ...consentAttestation() }),
@@ -2853,7 +2866,7 @@ export default function PayPageV2() {
         {/* Invoice PDF is the pre-existing server render; document icon tile
             removed with the other decorative icons (owner 2026-07-09). */}
         <DocumentActionBar
-          pdfUrl={`${API_BASE}/pay/${token}/invoice.pdf`}
+          pdfUrl={`${API_BASE}/pay/${encodeURIComponent(token || '')}/invoice.pdf`}
           pdfFileName="Waves_Invoice.pdf"
           shareTitle={`Waves invoice ${invoice.invoiceNumber || ''}`.trim()}
         />
@@ -3061,7 +3074,7 @@ export default function PayPageV2() {
                   {invoiceAttachments.map((attachment) => (
                     <a
                       key={attachment.id}
-                      href={`${API_BASE}/pay/${token}/attachments/${attachment.id}`}
+                      href={`${API_BASE}/pay/${encodeURIComponent(token || '')}/attachments/${attachment.id}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-glass="chip" data-glass-pill=""
@@ -3215,7 +3228,7 @@ export default function PayPageV2() {
               panelStyle={subtlePanel}
               onChosen={(payUrl) => window.location.assign(payUrl)}
               choosePrepay={async () => {
-                const response = await fetch(`${API_BASE}/pay/${token}/plan-choice`, {
+                const response = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/plan-choice`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ plan: 'prepay_annual' }),
@@ -3235,7 +3248,7 @@ export default function PayPageV2() {
               panelStyle={subtlePanel}
               onSaved={() => window.location.reload()}
               submitCode={async (code) => {
-                const response = await fetch(`${API_BASE}/pay/${token}/promo-code`, {
+                const response = await fetch(`${API_BASE}/pay/${encodeURIComponent(token || '')}/promo-code`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ code }),

@@ -5,6 +5,7 @@ import { COLORS as B, FONTS } from '../theme-brand';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import Icon from '../components/Icon';
 import { useGlassSurface } from '../glass/glass-engine';
+import { usePageTitle } from '../hooks/useNoIndexMeta';
 import { WavesShell } from '../components/brand';
 import { isNativeApp } from '../native/platform';
 
@@ -152,6 +153,7 @@ export default function LoginPage() {
   const verifyingRef = useRef(false);
   const lastSubmittedCodeRef = useRef('');
   useGlassSurface(true);
+  usePageTitle('Sign In | Waves Pest Control');
 
   useEffect(() => {
     if (isAuthenticated) navigate(nextPath, { replace: true });
@@ -169,13 +171,16 @@ export default function LoginPage() {
     if (digits.length !== 10 || sending) return;
     setSending(true);
     setResendNotice(false);
-    const success = await sendCode(`+1${digits}`);
-    setSending(false);
-    if (success) {
-      setCode('');
-      lastSubmittedCodeRef.current = '';
-      setStep('code');
-      if (resend) setResendNotice(true);
+    try {
+      const success = await sendCode(`+1${digits}`);
+      if (success) {
+        setCode('');
+        lastSubmittedCodeRef.current = '';
+        setStep('code');
+        if (resend) setResendNotice(true);
+      }
+    } finally {
+      setSending(false);
     }
   };
 
@@ -185,15 +190,16 @@ export default function LoginPage() {
     lastSubmittedCodeRef.current = codeValue;
     setSending(true);
     setResendNotice(false);
+    let navigated = false;
     try {
       const success = await verifyCode(`+1${phoneDigits(phone)}`, codeValue);
       if (success) {
+        navigated = true;
         navigate(nextPath, { replace: true });
-      } else {
-        setSending(false);
       }
     } finally {
       verifyingRef.current = false;
+      if (!navigated) setSending(false);
     }
   }, [code, phone, verifyCode, navigate, nextPath]);
 

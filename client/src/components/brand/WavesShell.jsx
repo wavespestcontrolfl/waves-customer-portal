@@ -32,7 +32,10 @@ export default function WavesShell({
   footerTone,
   locked = false,
 }) {
+  const parentShell = React.useContext(WavesShellContext);
   const [footerNoGuarantee, setFooterNoGuarantee] = React.useState(false);
+  if (parentShell?.inShell) return <>{children}</>;
+
   const isTransparent = topBar === 'transparent';
   const phoneTone = isTransparent ? 'light' : 'dark';
   const resolvedFooterTone = footerTone || (isTransparent ? 'light' : 'dark');
@@ -69,26 +72,75 @@ export default function WavesShell({
             NOT pill-compact the standard shell bar (it hides the icon row
             behind the centered logo). */}
         <header data-waves-shell-header="" style={topBarStyle}>
-          <nav aria-label="Waves" style={{
-            width: 'min(100%, 1120px)',
-            margin: '0 auto',
-            padding: '14px calc(20px + env(safe-area-inset-right, 0px)) 14px calc(20px + env(safe-area-inset-left, 0px))',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 16,
-            boxSizing: 'border-box',
-            position: 'relative',
-          }}>
+          <style>{`
+            .waves-shell-nav {
+              width: min(100%, 1120px);
+              margin: 0 auto;
+              padding: 8px calc(16px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px));
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 12px;
+              box-sizing: border-box;
+              position: relative;
+              min-height: 60px;
+            }
+            .waves-shell-logo {
+              height: 36px;
+              width: auto;
+              display: block;
+              position: absolute;
+              left: 50%;
+              transform: translateX(-50%);
+              pointer-events: none;
+            }
+            .waves-shell-icon-row {
+              display: inline-flex;
+              align-items: center;
+              gap: 2px;
+              position: relative;
+              z-index: 1;
+            }
+            .waves-shell-icon-link {
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              min-width: 40px;
+              min-height: 44px;
+              padding: 10px 8px;
+              margin: 0;
+              box-sizing: border-box;
+              line-height: 1;
+              text-decoration: none;
+            }
+            @media (max-width: 420px) {
+              .waves-shell-nav {
+                padding-left: calc(8px + env(safe-area-inset-left, 0px));
+                padding-right: calc(8px + env(safe-area-inset-right, 0px));
+                gap: 6px;
+              }
+              .waves-shell-logo {
+                height: 30px;
+              }
+              .waves-shell-icon-row {
+                gap: 2px;
+              }
+              .waves-shell-icon-link {
+                min-width: 30px;
+                min-height: 44px;
+                padding: 10px 6px;
+              }
+            }
+          `}</style>
+          <nav aria-label="Waves" className="waves-shell-nav">
             {/* Logo first in DOM so reading order matches the visual
                 hierarchy; absolute positioning keeps the flex layout of the
                 in-flow store links + phone CTA unchanged. */}
             <img
               src="/waves-logo.png"
               alt="Waves"
+              className="waves-shell-logo"
               style={{
-                height: 36, display: 'block',
-                position: 'absolute', left: '50%', transform: 'translateX(-50%)',
                 filter: isTransparent ? 'brightness(0) invert(1)' : 'none',
               }}
             />
