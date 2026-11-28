@@ -381,7 +381,7 @@ export default function ContractSignPage() {
             </div>
           </BrandCard>
 
-          <BrandCard padding={24} style={{ position: 'sticky', top: 20 }}>
+          <BrandCard padding={24} style={{ position: 'sticky', top: 84 }}>
             {signed ? (
               <div>
                 <div style={{ fontSize: FS.sub, fontWeight: FW.bold, color: DOC.ink }}>{isAutopay ? 'Authorization' : 'Document'} signed</div>

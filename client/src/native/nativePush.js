@@ -245,18 +245,19 @@ async function bindPushListeners(PushNotifications) {
   await ensureAndroidChannels(PushNotifications);
   if (listenersBound) return;
   listenersBound = true;
+  const handles = [];
   try {
-    await PushNotifications.addListener('registration', async (t) => {
+    handles.push(await PushNotifications.addListener('registration', async (t) => {
       const registered = t?.value && await postToken(t.value);
       finishRegistration(registered ? 'granted' : 'registration_unavailable');
-    });
-    await PushNotifications.addListener('registrationError', (err) => {
+    }));
+    handles.push(await PushNotifications.addListener('registrationError', (err) => {
       // Native errors carry no attempt ID and may arrive after a timeout.
       // Keep them diagnostic: each active attempt has its own deadline,
       // so a stale error cannot cancel a retry that is still registering.
       console.error('[nativePush] push registration error:', err?.error || err);
-    });
-    await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+    }));
+    handles.push(await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
       // Best-effort "opened from a push" beacon (server-gated by
       // GATE_PORTAL_ACTIVITY). It goes out BEFORE the navigation below (which
       // replaces the page) and can never block or break the tap handling. It is
@@ -267,21 +268,25 @@ async function bindPushListeners(PushNotifications) {
       try { reportPushOpen(action?.notification?.data); } catch { /* best-effort */ }
       const url = action?.notification?.data?.url;
       if (url && typeof window !== 'undefined') navigateToCustomerUrl(url);
-    });
-    await PushNotifications.addListener('pushNotificationReceived', () => {
+    }));
+    handles.push(await PushNotifications.addListener('pushNotificationReceived', () => {
       window.dispatchEvent(new Event('waves:native-notification'));
-    });
+    }));
     const { App } = await import('@capacitor/app');
-    await App.addListener('appStateChange', ({ isActive }) => {
+    handles.push(await App.addListener('appStateChange', ({ isActive }) => {
       // Permission may change in OS Settings without restarting this app.
       // Reconcile the token on every return, including outside Settings.
       if (isActive) {
         void initNativePush();
         window.dispatchEvent(new Event('waves:native-notification'));
       }
-    });
+    }));
   } catch (error) {
-    // A partial bind must be retryable after an app/plugin recovery.
+    // Clean up any listeners registered before the failure so a retry does not
+    // stack duplicate handlers on the native bridge.
+    for (const handle of handles) {
+      try { await handle?.remove?.(); } catch { /* best-effort */ }
+    }
     listenersBound = false;
     throw error;
   }

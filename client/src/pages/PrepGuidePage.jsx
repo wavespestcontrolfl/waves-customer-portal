@@ -233,8 +233,8 @@ function UpcomingVisitsBand({ visits, typeLabel }) {
           <div
             key={`${visit.dateLabel}-${i}`}
             style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
-              gap: SP.md,
+              display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap',
+              gap: `${SP.xs}px ${SP.md}px`,
               paddingBottom: i < visits.length - 1 ? SP.sm : 0,
               borderBottom: i < visits.length - 1 ? `1px solid ${SURFACE.border}` : 'none',
             }}
@@ -250,13 +250,13 @@ function UpcomingVisitsBand({ visits, typeLabel }) {
               )}
             </div>
             {visit.windowLabel && (
-              <div style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body, whiteSpace: 'nowrap' }}>
+              <div style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body }}>
                 Arrival {visit.windowLabel}
               </div>
             )}
             {/* GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour. */}
             {!visit.windowLabel && visit.day_only && visit.arrival_note && (
-              <div data-testid="prep-day-only-note" style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body, textAlign: 'right', maxWidth: '45%' }}>
+              <div data-testid="prep-day-only-note" style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.body }}>
                 {visit.arrival_note}
               </div>
             )}

@@ -522,7 +522,7 @@ function StopsAheadHero({ stopsAhead, routeProgress, techFirst, vehicleApprox, p
 
       {stripConsistent && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', maxWidth: '100%', paddingBottom: 2 }}>
             {started && (
               <>
                 {dot(COLORS.wavesBlue, COLORS.white, 'check', 22, 'Completed stops')}
@@ -547,7 +547,7 @@ function StopsAheadHero({ stopsAhead, routeProgress, techFirst, vehicleApprox, p
             {dot(COLORS.yellow, COLORS.glassNavy, 'home', 28, `Your stop: ${yourStop}`)}
           </div>
           <div style={{
-            display: 'flex', justifyContent: 'space-between', marginTop: 8,
+            display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 8,
             fontSize: 14, color: TRACK_SURFACE.muted,
           }}>
             {/* Three truthful labels: "Now at" only while physically AT a

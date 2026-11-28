@@ -93,7 +93,7 @@ export default function AddressAutocomplete({
         .pac-item:first-child { border-top: none !important; }
         .pac-item:hover, .pac-item-selected { background: #E8F8F9 !important; }
         .pac-item-query { color: #0B2545 !important; font-weight: 600 !important; }
-        .pac-matched { color: #0FA3B1 !important; font-weight: 700 !important; }
+        .pac-matched { color: #0B6E78 !important; font-weight: 700 !important; }
         .pac-icon { display: none !important; }
         body[data-address-autocomplete-appearance="admin"] .pac-container { border-color: #D4D4D8 !important; border-radius: 4px !important; }
         body[data-address-autocomplete-appearance="admin"] .pac-item { color: #52525B !important; font-weight: 400 !important; }

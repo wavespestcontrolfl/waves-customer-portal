@@ -38,6 +38,7 @@ import { estimateCard } from '../components/estimate/cardStyles';
 import { WavesShell, CustomerColumn, PublicStateCard, BackToAccountButton } from '../components/brand';
 import Icon from '../components/Icon';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
@@ -153,7 +154,7 @@ function ContactRow() {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
       <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}`, flex: 1 }}>Call Waves</a>
     </div>
   );
 }
@@ -1971,6 +1972,8 @@ FLOWS.assessment = {
 // search, a result or an out-of-area stop (pre-push P1 on 5ea559c939).
 export default function ScheduleFlowRoute(props) {
   const { token } = useParams();
+  useNoIndexMeta();
+  usePageTitle('Schedule Your Service | Waves Pest Control');
   return <ScheduleFlowPage key={token} {...props} />;
 }
 

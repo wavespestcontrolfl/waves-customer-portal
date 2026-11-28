@@ -122,7 +122,7 @@ export default function NewsletterSignup({
       {blurb && !compact && (
         <div style={{
           fontFamily: FONTS.body,
-          fontSize: 13,
+          fontSize: 14,
           color: blurbColor,
           lineHeight: 1.5,
           marginBottom: 12,
@@ -171,7 +171,7 @@ export default function NewsletterSignup({
             height: 44,
             padding: '0 14px',
             fontFamily: FONTS.body,
-            fontSize: 15,
+            fontSize: 16,
             color: fieldText,
             background: fieldBg,
             border: `1px solid ${fieldBorder}`,
@@ -206,11 +206,11 @@ export default function NewsletterSignup({
 
       {(message || error) && (
         <div
-          role="status"
+          role={state === 'error' ? 'alert' : 'status'}
           aria-live="polite"
           style={{
             marginTop: 10,
-            fontSize: 12,
+            fontSize: 14,
             fontFamily: FONTS.body,
             color: state === 'error' ? errorFg : successFg,
           }}
