@@ -85,9 +85,9 @@ function stageLifecycleStamps(oldStage, newStage, customer, { today, churnReason
     // churned_at forever on a past_customer → dormant/lost relabel and
     // shift churn reporting to the later stage-change date.
     if (CUSTOMER_STAGES.includes(newStage)) {
-      // Keyed on the STAMP's presence, not just oldStage, since churned_at
-      // can exist on a non-churned row (e.g. a deactivation backfill).
-      if (oldStage === 'churned' || customer.churned_at) {
+      // Keyed on the STAMP's presence, not just oldStage, since churned_at or
+      // a backfilled churn_reason_code can exist on a dormant/non-churned row.
+      if (oldStage === 'churned' || customer.churned_at || customer.churn_reason_code) {
         stamps.churned_at = null;
         stamps.churn_reason = null;
         stamps.churn_reason_code = null;

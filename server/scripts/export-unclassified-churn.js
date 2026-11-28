@@ -148,7 +148,7 @@ function validateAssignments(csvRows) {
     seen.add(id);
     const code = normalizeChurnReasonCode(rawCode, { allowUnclassified: false });
     if (!code) {
-      errors.push(`line ${r.__line}: invalid churn reason "${rawCode}" for customer ${id}`);
+      errors.push(`line ${r.__line}: invalid new_churn_reason_code for customer ${id}`);
       continue;
     }
     const episodeId = r.churn_episode_id || null;
@@ -157,7 +157,7 @@ function validateAssignments(csvRows) {
     const hasStageChangedCol = Object.prototype.hasOwnProperty.call(r, 'stage_changed_at');
     const stageChangedAt = hasStageChangedCol ? String(r.stage_changed_at || '').trim() : null;
     if (!['churned', 'dormant'].includes(pipelineStage)) {
-      errors.push(`line ${r.__line}: missing or invalid pipeline_stage "${pipelineStage}" for customer ${id}`);
+      errors.push(`line ${r.__line}: missing or invalid pipeline_stage for customer ${id}`);
       continue;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(churnedAt)) {
@@ -303,7 +303,9 @@ async function applyAssignments(db, assignments, { confirm = false } = {}) {
         item,
       );
       const n = await q.update({ churn_reason_code: item.code, updated_at: trx.fn.now() });
-      applied += Number(n || 0);
+      const count = Number(n || 0);
+      if (count > 0) applied += count;
+      else skipped.push({ customerId: item.customerId, reason: 'concurrent_change' });
     }
   });
 

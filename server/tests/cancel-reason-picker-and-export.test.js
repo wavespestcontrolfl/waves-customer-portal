@@ -48,11 +48,16 @@ describe('stageLifecycleStamps churn_reason_code handling', () => {
     expect(classify).toEqual({ churn_reason_code: 'moving' });
   });
 
-  test('clears churn_reason_code on reactivation and booking promotion', async () => {
+  test('clears churn_reason_code on reactivation (including dormant without churned_at) and booking promotion', async () => {
     const reactivated = stageLifecycleStamps('churned', 'active_customer', {
       member_since: '2025-05-01', churned_at: '2026-08-01', churn_reason_code: 'price',
     }, { today: TODAY });
     expect(reactivated.churn_reason_code).toBeNull();
+
+    const dormantReactivated = stageLifecycleStamps('dormant', 'active_customer', {
+      member_since: '2025-05-01', churned_at: null, churn_reason_code: 'seasonal_pause',
+    }, { today: TODAY });
+    expect(dormantReactivated.churn_reason_code).toBeNull();
 
     let updated = null;
     const fakeDb = () => ({
@@ -132,6 +137,8 @@ describe('export-unclassified-churn CLI helpers ($0 CSV workflow)', () => {
       { customerId: 'c3', code: 'results', churnEpisodeId: null, churnedAt: '2026-09-03', stageChangedAt: '2026-09-03T12:00:00.000000Z', pipelineStage: 'dormant', line: 4 },
     ]);
     expect(errors).toHaveLength(6);
+    // Validation errors never echo raw invalid cell values (PII-safe stderr).
+    expect(errors.join('\n')).not.toContain('not_a_code');
   });
 
   test('applyAssignments defaults to dry-run, catches changed date on same episode ID and same-day rechurns on episode-less rows, and updates only exact matches on --confirm', async () => {
