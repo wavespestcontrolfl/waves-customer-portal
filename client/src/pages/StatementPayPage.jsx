@@ -67,6 +67,8 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
   const mountRef = useRef(null);
   const elementsRef = useRef(null);
   const stripeRef = useRef(null);
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
   // Bank first (owner 2026-11-01): the Payment Element lists US bank account
   // first, so its open row at mount is bank. Seed the ref + state to match —
   // Stripe is not guaranteed to fire a 'change' event at mount.
@@ -212,6 +214,7 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
           confirmParams: { return_url: returnUrl },
           redirect: "if_required",
         });
+        if (!mountedRef.current) return;
         if (error) { setElementError(error.message); setProcessingSync(false); return; }
         if (pi && (pi.status === "succeeded" || pi.status === "processing")) onSuccess?.(pi);
         else if (pi?.status === "requires_action") {
@@ -281,10 +284,12 @@ function StatementPaymentForm({ token, publishableKey, clientSecret, paymentInte
         body: JSON.stringify({ quoteToken: quote.quoteToken }),
       });
       const result = await res.json().catch(() => ({}));
+      if (!mountedRef.current) return;
       if (!res.ok) { fail(result.error || "Payment failed."); return; }
 
       if (result.requiresAction && result.clientSecret) {
         const { error: actionError, paymentIntent: actionPI } = await stripeRef.current.handleNextAction({ clientSecret: result.clientSecret });
+        if (!mountedRef.current) return;
         if (actionError) { fail(actionError.message); return; }
         if (actionPI && (actionPI.status === "succeeded" || actionPI.status === "processing")) {
           onSuccess?.({ id: actionPI.id, status: actionPI.status });
@@ -366,7 +371,12 @@ export default function StatementPayPage() {
   useNoIndexMeta();
   usePageTitle('Statement Payment | Waves Pest Control');
   const { token } = useParams();
-  const prevTokenRef = useRef(token);
+  // Key by token so navigating to another statement unmounts the prior tree
+  // and isolates every in-flight payment confirmation and setup response.
+  return <StatementPayPageInner key={token} token={token} />;
+}
+
+function StatementPayPageInner({ token }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null); // null | notfound | temporary
@@ -406,17 +416,6 @@ export default function StatementPayPage() {
 
   useEffect(() => {
     let alive = true;
-    if (prevTokenRef.current !== token) {
-      prevTokenRef.current = token;
-      setData(null);
-      setSetup(null);
-      setSetupError(null);
-      setSetupNotice(null);
-      setMicrodepositDetail(null);
-      setPaid(false);
-      setPayNotice(null);
-      setRedirectCheck(null);
-    }
     setLoading(true);
     setError(null);
     fetch(`${API_BASE}/pay/statement/${encodeURIComponent(token)}`)

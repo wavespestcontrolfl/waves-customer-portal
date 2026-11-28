@@ -233,6 +233,8 @@ function formFlags(f, busy, view) {
 }
 
 function MoveForm({ token, view, onDone }) {
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
   const f = useMoveForm(view);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -243,25 +245,30 @@ function MoveForm({ token, view, onDone }) {
   const runCheck = async () => {
     setBusy('check'); setError('');
     try {
-      f.setCheck(await postJson(`${base}/check`, { address: f.address }));
+      const result = await postJson(`${base}/check`, { address: f.address });
+      if (!mountedRef.current) return;
+      f.setCheck(result);
       f.setConfirmed(false);
-    } catch (e) { setError(e.message); } finally { setBusy(''); }
+    } catch (e) { if (mountedRef.current) setError(e.message); } finally { if (mountedRef.current) setBusy(''); }
   };
 
   const submit = async () => {
     setBusy('submit'); setError('');
     try {
-      onDone(await postJson(`${base}/submit`, {
+      const result = await postJson(`${base}/submit`, {
         // The check the customer confirmed; none keeps the saved address.
         checkId: f.confirmed ? f.check.checkId : undefined,
         moveOutDate: f.outUnsure ? '' : f.moveOut,
         moveInDate: f.inUnsure ? '' : f.moveIn,
-      }));
+      });
+      if (!mountedRef.current) return;
+      onDone(result);
     } catch (e) {
+      if (!mountedRef.current) return;
       setError(e.message);
       // 409: another window checked a different address since; check again.
       if (e.status === 409) { f.setCheck(null); f.setConfirmed(false); }
-    } finally { setBusy(''); }
+    } finally { if (mountedRef.current) setBusy(''); }
   };
 
   return (
@@ -301,7 +308,12 @@ export default function MovingPage() {
   useNoIndexMeta();
   usePageTitle('Moving With Waves | Waves Pest Control');
   const { token } = useParams();
-  const prevTokenRef = useRef(token);
+  // Key by token so navigating across move links unmounts the prior tree and
+  // prevents late reads or submits from mutating the next customer's state.
+  return <MovingPageInner key={token} token={token} />;
+}
+
+function MovingPageInner({ token }) {
   const [view, setView] = useState(null);
   const [state, setState] = useState('loading');
   const [attempt, setAttempt] = useState(0);
@@ -310,12 +322,6 @@ export default function MovingPage() {
 
   useEffect(() => {
     let cancelled = false;
-    if (prevTokenRef.current !== token) {
-      prevTokenRef.current = token;
-      setView(null);
-      setReceipt(null);
-      setEditing(false);
-    }
     (async () => {
       setState('loading');
       try {
@@ -323,7 +329,9 @@ export default function MovingPage() {
         if (cancelled) return;
         if (res.status === 404) { setState('notfound'); return; }
         if (!res.ok) { setState('error'); return; }
-        setView(await res.json());
+        const body = await res.json();
+        if (cancelled) return;
+        setView(body);
         setState('ready');
       } catch {
         if (!cancelled) setState('error');

@@ -24,6 +24,7 @@ import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import { useGlassMotion } from '../glass/glass-motion';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const cardUrl = (tok, suffix = '') => `${API_BASE}/card/${encodeURIComponent(tok || '')}${suffix}`;
 
 const AQUA = '#9BD4EA';
 
@@ -207,27 +208,24 @@ function CardTerminalScene({ status, scene, onRetry }) {
 }
 
 export default function CardPage() {
+  useGlassMotion();
+  useNoIndexMeta();
+  usePageTitle('Your Waves Card | Waves Pest Control');
   const { token } = useParams();
-  const prevTokenRef = useRef(token);
+  return <CardPageInner key={token} token={token} />;
+}
+
+function CardPageInner({ token }) {
   const [data, setData] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ready | missing | error
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
-  useGlassMotion();
-  useNoIndexMeta();
-  usePageTitle('Your Waves Card | Waves Pest Control');
 
   useEffect(() => {
     let alive = true;
-    if (prevTokenRef.current !== token) {
-      prevTokenRef.current = token;
-      setData(null);
-      setPhotoFailed(false);
-      setCopied(false);
-    }
     setStatus('loading');
-    fetch(`${API_BASE}/card/${encodeURIComponent(token || '')}`)
+    fetch(cardUrl(token))
       .then((r) => {
         if (r.status === 404 || r.status === 410) return null;
         if (!r.ok) throw new Error('temporary');
@@ -408,7 +406,7 @@ export default function CardPage() {
             </button>
             <a
               className="wcard-tap"
-              href={`${API_BASE}/card/${encodeURIComponent(token || '')}/contact.vcf`}
+              href={cardUrl(token, '/contact.vcf')}
               aria-label="Save contact"
               title="Save contact"
               data-glass-motion="control"
@@ -433,7 +431,7 @@ export default function CardPage() {
         {showWallet && (
           <a
             className="wcard-tap"
-            href={`${API_BASE}/card/${encodeURIComponent(token || '')}/wallet.pkpass`}
+            href={cardUrl(token, '/wallet.pkpass')}
             aria-label="Add to Apple Wallet"
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,

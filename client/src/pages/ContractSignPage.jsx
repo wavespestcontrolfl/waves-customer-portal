@@ -26,6 +26,22 @@ function fmtDate(value) {
 
 
 
+const TEMPORARY_LOAD_ERROR = 'This looks temporary. Your link is still good — check your connection and try again.';
+
+async function fetchContractByToken(token) {
+  try {
+    const res = await fetch(`${API_BASE}/contracts/${encodeURIComponent(token)}`);
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 404 || res.status === 410) {
+      return { ok: false, kind: 'not-found', message: body.error || 'The link may be expired or mistyped.' };
+    }
+    if (!res.ok) return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+    return { ok: true, contract: body.contract };
+  } catch {
+    return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+  }
+}
+
 function ContractError({ title, message, state = 'not-found', onRetry = null }) {
   return (
     <WavesShell variant="customer" topBar="solid">
@@ -138,7 +154,7 @@ export default function ContractSignPage() {
   const [contract, setContract] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [errorKind, setErrorKind] = useState(null); // null | 'notfound' | 'temporary'
+  const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [signed, setSigned] = useState(false);
@@ -154,7 +170,7 @@ export default function ContractSignPage() {
   });
 
   useNoIndexMeta('noindex,nofollow,noarchive');
-  usePageTitle(contract?.title ? `${contract.title} | Waves Pest Control` : 'Service Agreement | Waves Pest Control');
+  usePageTitle('Service Agreement | Waves Pest Control');
 
   useEffect(() => {
     let cancelled = false;
@@ -166,7 +182,7 @@ export default function ContractSignPage() {
     // immediately submittable with A's identity.
     setContract(null);
     setError('');
-    setErrorKind(null);
+    setLoadError(null);
     setSubmitting(false);
     setSigned(false);
     setAutopaySetup(null);
@@ -178,23 +194,14 @@ export default function ContractSignPage() {
       agreeAuthorization: false,
       agreeDocumentTerms: false,
     });
-    fetch(`${API_BASE}/contracts/${encodeURIComponent(token)}`)
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (res.status === 404 || res.status === 410) {
-          const err = new Error(body.error || 'The link may be expired or mistyped.');
-          err.kind = 'notfound';
-          throw err;
-        }
-        if (!res.ok) {
-          const err = new Error('This looks temporary. Your link is still good — check your connection and try again.');
-          err.kind = 'temporary';
-          throw err;
-        }
-        return body.contract;
-      })
-      .then((next) => {
+    fetchContractByToken(token)
+      .then((result) => {
         if (cancelled) return;
+        if (!result.ok) {
+          setLoadError({ kind: result.kind, message: result.message });
+          return;
+        }
+        const next = result.contract;
         setContract(next);
         // Seed the signature field from THIS contract's own recipient —
         // never from whatever a previous token's signer typed.
@@ -203,16 +210,6 @@ export default function ContractSignPage() {
           signedName: prev.signedName || next.recipientName || '',
         }));
         setSigned(next.status === 'signed');
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (err?.kind === 'notfound') {
-          setErrorKind('notfound');
-          setError(err.message || 'The link may be expired or mistyped.');
-        } else {
-          setErrorKind('temporary');
-          setError('This looks temporary. Your link is still good — check your connection and try again.');
-        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -289,13 +286,14 @@ export default function ContractSignPage() {
     );
   }
 
-  if (error && !contract) {
+  if (loadError) {
+    const retry = loadError.kind === 'error' ? () => setLoadAttempt((n) => n + 1) : null;
     return (
       <ContractError
-        state={errorKind === 'temporary' ? 'error' : 'not-found'}
+        state={loadError.kind}
         title="We could not open that contract"
-        message={error}
-        onRetry={errorKind === 'temporary' ? () => setLoadAttempt((n) => n + 1) : null}
+        message={loadError.message}
+        onRetry={retry}
       />
     );
   }

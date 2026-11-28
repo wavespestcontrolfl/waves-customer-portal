@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, Link } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('socket.io-client', () => ({
@@ -25,6 +25,8 @@ import ContractSignPage from './ContractSignPage';
 import InstallPrompt from '../components/InstallPrompt';
 import PriceChangeNoticePage from './PriceChangeNoticePage';
 import ServiceOutlinePage from './ServiceOutlinePage';
+import MovingPage from './MovingPage';
+import PayPageV2 from './PayPageV2';
 
 afterEach(() => {
   cleanup();
@@ -266,5 +268,158 @@ describe('PR 3 customer SPA core audit regressions', () => {
     await waitFor(() => expect(document.head.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe('noindex,nofollow,noarchive'));
     unmountOutline();
     expect(document.head.querySelector('meta[name="robots"]')).toBeNull();
+  });
+
+  it('StatementPayPage isolates token A late confirmation from marking token B submitted', async () => {
+    let resolveConfirmA;
+    const { getStripe } = await import('../lib/stripeLoader');
+    getStripe.mockResolvedValue({
+      elements: vi.fn(() => ({
+        create: vi.fn(() => ({
+          on: vi.fn((evt, cb) => { if (evt === 'ready') setTimeout(cb, 0); }),
+          mount: vi.fn(),
+          destroy: vi.fn(),
+        })),
+      })),
+      confirmPayment: vi.fn(() => new Promise((resolve) => {
+        resolveConfirmA = () => resolve({ paymentIntent: { id: 'pi_a', status: 'processing' } });
+      })),
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      const u = String(url);
+      if (!init || !init.method || init.method === 'GET') {
+        const num = u.includes('stmt-b') ? 'ST-B' : 'ST-A';
+        return jsonResp({
+          statement: { number: num, payable: true, status: 'open', subtotal: 100, total: 100, tax_amount: 0 },
+          billTo: { company: `HOA ${num}`, ap_email: 'ap@example.com' },
+          lines: [],
+          publishableKey: 'pk_test',
+          surchargeRateBps: 290,
+        });
+      }
+      if (u.endsWith('/setup')) {
+        const secret = u.includes('stmt-b') ? 'cs_b' : 'cs_a';
+        return jsonResp({ clientSecret: secret, paymentIntentId: `pi_${secret}`, baseAmount: 100, publishableKey: 'pk_test' });
+      }
+      return jsonResp({});
+    }));
+
+    render(
+      <MemoryRouter initialEntries={['/pay/statement/stmt-a']}>
+        <Link to="/pay/statement/stmt-b">switch-to-b</Link>
+        <Routes><Route path="/pay/statement/:token" element={<StatementPayPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    const btnA = await screen.findByRole('button', { name: 'Continue to payment' });
+    await waitFor(() => expect(btnA).not.toBeDisabled());
+    fireEvent.click(btnA);
+
+    fireEvent.click(screen.getByText('switch-to-b'));
+    await screen.findByText(/HOA ST-B/i);
+    if (resolveConfirmA) resolveConfirmA();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(screen.queryByText(/your payment is in/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue to payment' })).toBeInTheDocument();
+  });
+
+  it('MovingPage ignores late GET/submit responses from token A after navigating to token B', async () => {
+    let resolveGetA;
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('move-a')) {
+        return {
+          ok: true,
+          status: 200,
+          json: () => new Promise((resolve) => {
+            resolveGetA = () => resolve({ firstName: 'Alice', status: 'open', services: ['Pest'] });
+          }),
+        };
+      }
+      return jsonResp({ firstName: 'Bob', status: 'open', services: ['Lawn'] });
+    }));
+
+    render(
+      <MemoryRouter initialEntries={['/moving/move-a']}>
+        <Link to="/moving/move-b">go-move-b</Link>
+        <Routes><Route path="/moving/:token" element={<MovingPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('go-move-b'));
+    expect(await screen.findByRole('heading', { name: /Moving, Bob\?/i })).toBeInTheDocument();
+    if (resolveGetA) resolveGetA();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('heading', { name: /Moving, Bob\?/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Alice/i)).not.toBeInTheDocument();
+  });
+
+  it('PayPageV2 discards invoice A late /setup responses after navigating to invoice B', async () => {
+    let resolveSetupA;
+    const mountedSecrets = [];
+    const { getStripe } = await import('../lib/stripeLoader');
+    getStripe.mockResolvedValue({
+      elements: vi.fn(({ clientSecret }) => {
+        mountedSecrets.push(clientSecret);
+        return {
+          create: vi.fn(() => ({
+            on: vi.fn(),
+            mount: vi.fn(),
+            unmount: vi.fn(),
+            destroy: vi.fn(),
+          })),
+        };
+      }),
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      const u = String(url);
+      if (u.includes('/setup') && init?.method === 'POST') {
+        if (u.includes('inv-a')) {
+          return new Promise((resolve) => {
+            resolveSetupA = () => resolve(jsonResp({
+              clientSecret: 'pi_a_secret_1',
+              paymentIntentId: 'pi_a',
+              baseAmount: 100,
+              amountDue: 100,
+            }));
+          });
+        }
+        return jsonResp({
+          clientSecret: 'pi_b_secret_2',
+          paymentIntentId: 'pi_b',
+          baseAmount: 200,
+          amountDue: 200,
+        });
+      }
+      const isB = u.includes('inv-b');
+      return jsonResp({
+        invoice: {
+          id: isB ? 'b' : 'a',
+          invoiceNumber: isB ? 'INV-B' : 'INV-A',
+          status: 'sent',
+          total: isB ? 200 : 100,
+          amountDue: isB ? 200 : 100,
+          subtotal: isB ? 200 : 100,
+          taxAmount: 0,
+          lineItems: [],
+        },
+        customer: { firstName: isB ? 'Bob' : 'Alice' },
+        service: { type: 'Pest Control', date: '2026-11-20' },
+        stripe: { available: true, publishableKey: 'pk_test' },
+      });
+    }));
+
+    render(
+      <MemoryRouter initialEntries={['/pay/inv-a']}>
+        <Link to="/pay/inv-b">go-inv-b</Link>
+        <Routes><Route path="/pay/:token" element={<PayPageV2 />} /></Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText(/INV-A/);
+    fireEvent.click(screen.getByText('go-inv-b'));
+    await screen.findByText(/INV-B/);
+    await waitFor(() => expect(mountedSecrets).toContain('pi_b_secret_2'));
+    if (resolveSetupA) resolveSetupA();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mountedSecrets).not.toContain('pi_a_secret_1');
   });
 });
