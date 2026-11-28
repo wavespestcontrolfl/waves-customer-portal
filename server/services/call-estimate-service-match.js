@@ -132,12 +132,30 @@ function askedLinesForPromise(commitment, callRow) {
   return callRow?.v2_extraction_status === 'valid' && sameFiling ? askedServiceLines(callRow.ai_extraction_enriched) : [];
 }
 
+const MULTI_SERVICE_SEPARATOR_RE = /\s*(?:\+|&|,|\/|\band\b)\s*/i;
+
+// Extract lines ONLY from explicit multi-service names containing a separator
+// ("Pest Control + Lawn Care", "Pest & Mosquito"). Single-service catalog
+// labels like "Lawn Pest Control" have no separator and return [] here so
+// single-line asks never falsely expand into two required lines (Codex #8819).
+function explicitMultiServiceLines(name) {
+  if (typeof name !== 'string' || !MULTI_SERVICE_SEPARATOR_RE.test(name)) return [];
+  const parts = name.split(MULTI_SERVICE_SEPARATOR_RE).map((s) => s.trim()).filter(Boolean);
+  if (parts.length < 2) return [];
+  const lines = [];
+  for (const part of parts) {
+    const partLines = linesOfServiceName(part);
+    if (partLines.length === 1) lines.push(partLines[0]);
+  }
+  const uniqueLines = [...new Set(lines)];
+  return uniqueLines.length >= 2 ? uniqueLines : [];
+}
+
 // Required coarse service lines the call explicitly asked to have quoted:
 // - Single-line primary categories keep `[primary]` unless `specific_service_name`
-//   explicitly names 2+ service lines (e.g. "Pest Control + Lawn Care"), so
-//   incidental `secondary_categories` chatter (like call 5f7d3fc9: primary
-//   `lawn_care`, secondary `pest_general`, catalog "Lawn Insect Control") never
-//   keeps a satisfied lawn quote promise open.
+//   carries an explicit multi-service separator ("Pest Control + Lawn Care"), so
+//   incidental `secondary_categories` chatter (call 5f7d3fc9) or single catalog
+//   names ("Lawn Pest Control") never keep a satisfied single-line promise open.
 // - Explicit bundles (`bundled_waveguard`) collect all lines from
 //   `specific_service_name` and mapped `secondary_categories`.
 function askedServiceLinesRequired(stored) {
@@ -147,19 +165,19 @@ function askedServiceLinesRequired(stored) {
   if (!sr || typeof sr !== 'object') return [];
   const rawPrimary = String(sr.primary_service_category || '').toLowerCase();
   const primary = lineOfV2Category(rawPrimary);
-  const named = typeof sr.specific_service_name === 'string' && sr.specific_service_name.trim()
-    ? linesOfServiceName(sr.specific_service_name)
-    : [];
+  const explicitMulti = explicitMultiServiceLines(sr.specific_service_name);
   const out = new Set();
   if (primary) {
     out.add(primary);
-    if (named.length > 1) {
-      for (const line of named) out.add(line);
-    }
+    for (const line of explicitMulti) out.add(line);
     return [...out];
   }
   if (rawPrimary === 'bundled_waveguard') {
-    for (const line of named) out.add(line);
+    for (const line of explicitMulti) out.add(line);
+    if (!explicitMulti.length) {
+      const singleBundleName = lineOfServiceName(sr.specific_service_name);
+      if (singleBundleName) out.add(singleBundleName);
+    }
     if (Array.isArray(sr.secondary_categories)) {
       for (const sec of sr.secondary_categories) {
         const mapped = lineOfV2Category(sec);
@@ -168,10 +186,9 @@ function askedServiceLinesRequired(stored) {
     }
     return [...out];
   }
-  if (named.length >= 1) {
-    for (const line of named) out.add(line);
-  }
-  return [...out];
+  if (explicitMulti.length) return explicitMulti;
+  const single = lineOfServiceName(sr.specific_service_name);
+  return single ? [single] : [];
 }
 
 // Same filing-generation + human-edit fence as `askedLinesForPromise`, returning

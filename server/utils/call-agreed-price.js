@@ -208,12 +208,15 @@ function formatAgreedPriceLabel(agreedPrice) {
 // Did this call confirm/book an appointment? Under owner ruling 2026-09-24
 // (the $300 flea booking), an agreed price on a confirmed booked call ALWAYS
 // suppresses estimator drafting so no conflicting estimate draft competes with
-// the booking. Uses the confirmed booking status only (not a proposed slot).
+// the booking. When V2 carries an explicit scheduling status, it is
+// authoritative (a legacy `appointment_confirmed: true` must not override a
+// valid V2 `proposed` / unbooked status and strand a promised quote).
 function hasConfirmedBookingOnCall(extracted = null, v2Extraction = null) {
-  if (extracted?.appointment_confirmed === true) return true;
   const sched = v2Extraction?.scheduling;
-  if (!sched || typeof sched !== 'object') return false;
-  return sched.status === 'confirmed';
+  if (sched && typeof sched === 'object' && typeof sched.status === 'string' && sched.status.trim()) {
+    return sched.status.trim() === 'confirmed';
+  }
+  return extracted?.appointment_confirmed === true;
 }
 
 /**
