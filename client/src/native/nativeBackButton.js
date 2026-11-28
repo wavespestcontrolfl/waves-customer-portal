@@ -75,9 +75,8 @@ function isPortalHomeLocation() {
   const { pathname, search } = window.location;
   if (pathname !== '/' && pathname !== '') return false;
   if (!search) return true;
-  const params = new URLSearchParams(search);
-  const tab = params.get('tab');
-  return !tab || tab === 'dashboard';
+  const entries = Array.from(new URLSearchParams(search).entries());
+  return entries.length === 1 && entries[0][0] === 'tab' && entries[0][1] === 'dashboard';
 }
 
 /**

@@ -63,13 +63,17 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     expect(removeSecond).toHaveBeenCalledTimes(1);
   });
 
-  it('nativeBackButton minimizes cleanly on /?tab=dashboard instead of calling history.back()', async () => {
+  it('nativeBackButton minimizes cleanly on /?tab=dashboard and keeps history-back for /?notificationProperty=...', async () => {
     const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {});
     try {
       window.history.replaceState({}, '', '/?tab=dashboard');
       expect(await handleAndroidBackButton({ canGoBack: true }, capAppMock)).toBe('minimized');
       expect(capAppMock.minimizeApp).toHaveBeenCalledTimes(1);
       expect(backSpy).not.toHaveBeenCalled();
+
+      window.history.replaceState({}, '', '/?notificationProperty=cust-1');
+      expect(await handleAndroidBackButton({ canGoBack: true }, capAppMock)).toBe('history-back');
+      expect(backSpy).toHaveBeenCalledTimes(1);
     } finally {
       backSpy.mockRestore();
     }
