@@ -96,21 +96,44 @@ describe('PR B3: Deterministic Pre-Commit Sanity Court', () => {
     expect(serialized).not.toContain('5550199');
   });
 
-  test('flags Visit 2 timestamp not after primary visit', () => {
-    const report = evaluateCallSanityCourt({
+  test('uses catalog follow-up rules (excludes rodent trapping, allows Cockroach Treatment, flags bad Visit 2 timestamp)', () => {
+    const badOrder = evaluateCallSanityCourt({
       extracted: {
-        matched_service: 'Rodent Trapping',
+        matched_service: 'Cockroach Treatment',
         preferred_date_time: '2026-12-05T10:00',
         follow_up_visit_mentioned: true,
         follow_up_date_time: '2026-12-04T10:00',
       },
+      catalogService: { name: 'Cockroach Treatment', service_key: 'cockroach_control', requires_follow_up: true, billing_type: 'one_time' },
     });
-    expect(report.findings.map((f) => f.code)).toContain('visit2_followup_mismatch');
+    expect(badOrder.findings.map((f) => f.code)).toContain('visit2_followup_mismatch');
+
+    const cockroachOk = evaluateCallSanityCourt({
+      extracted: {
+        matched_service: 'Cockroach Treatment',
+        preferred_date_time: '2026-12-05T10:00',
+        follow_up_visit_mentioned: true,
+        follow_up_date_time: '2026-12-19T10:00',
+      },
+      catalogService: { name: 'Cockroach Treatment', service_key: 'cockroach_control', requires_follow_up: true, billing_type: 'one_time' },
+    });
+    expect(cockroachOk.findings).toEqual([]);
+
+    const rodentFlagged = evaluateCallSanityCourt({
+      extracted: {
+        matched_service: 'Rodent Trapping',
+        preferred_date_time: '2026-12-05T10:00',
+        follow_up_visit_mentioned: true,
+        follow_up_date_time: '2026-12-12T10:00',
+      },
+      catalogService: { name: 'Rodent Trapping', service_key: 'rodent_trapping', requires_follow_up: false, billing_type: 'one_time' },
+    });
+    expect(rodentFlagged.findings.map((f) => f.code)).toContain('visit2_followup_mismatch');
   });
 });
 
 describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict allowlist, zero caller speech)', () => {
-  test('exports ONLY confirmed_mistake findings with allowlisted boolean/enum values and zero transcript speech or raw IDs', async () => {
+  test('joins ai_incidents for confirmed_mistake, maps appointment_agreed -> appointment_confirmed, and strips PII/speech', async () => {
     const rows = [
       {
         id: 'finding-1',
@@ -121,12 +144,24 @@ describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict a
         field: 'is_spam',
         old_value: 'true',
         new_value: 'false',
+        adjudication_verdict: 'confirmed_mistake',
         transcript_excerpt: 'Hi my name is John Doe at 123 Palm Ave',
         detail: JSON.stringify({
-          adjudication_verdict: 'confirmed_mistake',
           disposition: 'spam_discarded',
           auditor_provider: 'anthropic',
         }),
+      },
+      {
+        id: 'finding-appt',
+        call_log_id: 'call-uuid-2222',
+        audit_source: 'self_audit',
+        category: 'field_drift',
+        severity: 'customer_harm',
+        field: 'appointment_agreed',
+        old_value: 'false',
+        new_value: 'true',
+        adjudication_verdict: 'confirmed_mistake',
+        detail: JSON.stringify({ disposition: 'appointment_booked', auditor_provider: 'openai' }),
       },
       {
         // Unconfirmed / rejected finding must NOT be exported as a golden expectation
@@ -138,7 +173,8 @@ describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict a
         field: 'is_lead',
         old_value: 'false',
         new_value: 'true',
-        detail: JSON.stringify({ adjudication_verdict: 'false_alarm', disposition: 'no_action_needed' }),
+        adjudication_verdict: 'lead',
+        detail: JSON.stringify({ disposition: 'no_action_needed' }),
       },
       {
         // Non-allowlisted free-text field (e.g. email or caller_name) is ALWAYS dropped
@@ -150,18 +186,30 @@ describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict a
         field: 'email',
         old_value: 'a@example.com',
         new_value: 'b@example.com',
-        detail: JSON.stringify({ adjudication_verdict: 'confirmed_mistake' }),
+        adjudication_verdict: 'confirmed_mistake',
+        detail: JSON.stringify({}),
       },
     ];
+    const joinCalls = [];
+    const whereCalls = [];
     const chain = {
-      where: jest.fn().mockReturnThis(),
+      join: jest.fn((tbl, fn) => {
+        joinCalls.push(tbl);
+        const builder = { on: jest.fn().mockReturnThis(), andOnVal: jest.fn().mockReturnThis() };
+        if (typeof fn === 'function') fn.call(builder);
+        return chain;
+      }),
+      where: jest.fn((...args) => { whereCalls.push(args); return chain; }),
       orderBy: jest.fn().mockReturnThis(),
       limit: jest.fn().mockReturnThis(),
       select: jest.fn().mockResolvedValue(rows),
     };
     const conn = jest.fn(() => chain);
+    conn.raw = jest.fn((sql) => sql);
     const fixtures = await exportAuditFindingsToFixtures(conn, { now: new Date('2026-11-28T12:00:00Z') });
-    expect(fixtures).toHaveLength(1);
+    expect(joinCalls).toEqual([{ i: 'ai_incidents' }]);
+    expect(whereCalls).toContainEqual(['i.disposition', 'confirmed_mistake']);
+    expect(fixtures).toHaveLength(2);
     expect(fixtures[0]).toEqual({
       fixture_id: anonymizeFixtureId('call-uuid-1234', 'is_spam'),
       schema_version: FIXTURE_SCHEMA_VERSION,
@@ -174,6 +222,14 @@ describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict a
       disposition: 'spam_discarded',
       auditor_provider: 'anthropic',
       exported_at: '2026-11-28T12:00:00.000Z',
+    });
+    expect(fixtures[1]).toMatchObject({
+      fixture_id: anonymizeFixtureId('call-uuid-2222', 'appointment_confirmed'),
+      field: 'appointment_confirmed',
+      production_value: 'false',
+      auditor_value: 'true',
+      disposition: 'appointment_booked',
+      auditor_provider: 'openai',
     });
     const serialized = JSON.stringify(fixtures);
     expect(serialized).not.toContain('John Doe');
@@ -192,6 +248,7 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       caller: { first_name: 'Alex', last_name: 'Rivera', email: 'alex@example.com' },
       property: { service_address: { street_line_1: '100 Sample Ln', city: 'Bradenton', state: 'FL', postal_code: '34211' } },
       service_request: { primary_service_category: 'pest_general', quote_promised: true },
+      customer_history: { status: 'new_prospect', prior_complaint_mentioned: false, referral_source: 'Neighbor Dave' },
       scheduling: { status: 'confirmed', confirmed_start_at: '2026-12-02T10:00:00-05:00' },
       evidence: [{ field_path: '/caller/email', quote: 'verbatim quote', speaker: 'caller' }],
     };
@@ -228,12 +285,24 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
     expect(runV1).not.toHaveBeenCalled();
     expect(resolved).toMatchObject({
       first_name: 'Alex',
+      referred_by: 'Neighbor Dave',
       preferred_date_time: '2026-12-02T10:00',
       v2_primary_adopted: true,
       v1_retired: true,
       known_caller: { matched: false },
     });
     expect(resolved._v2).toBeUndefined();
+
+    // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
+    const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');
+    const rodentCatalog = [{ id: 's-rodent', name: 'Rodent Trapping', service_key: 'rodent_trapping', base_price: 250, billing_type: 'one_time' }];
+    const checkRetired = commercialQuoteBookableFor({
+      extracted: { specific_service_name: 'Rodent Trapping', v1_retired: true },
+      preAdoptionExtracted: { specific_service_name: 'Rodent Trapping', v1_retired: true },
+      transcription: 'Caller: We need rodent trapping for rats in the warehouse. Agent: $250 one-time.',
+      services: rodentCatalog,
+    });
+    expect(checkRetired(250, { meta: { schema_version: '1.30.0' }, service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Trapping' } })).toBe(false);
 
     // Gate ON + V2 schema_failed -> falls back to V1 AND preserves failed v2Result so V2 is never called twice
     const failedV2 = { status: 'schema_failed', extraction: null, errors: [{ message: 'bad schema' }] };

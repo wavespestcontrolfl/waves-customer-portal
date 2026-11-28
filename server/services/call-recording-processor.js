@@ -269,11 +269,6 @@ const {
 } = require('./call-v1-retirement');
 
 const preRunV2ResultFrom = (preRun) => (preRun && preRun.v2Result ? preRun.v2Result : null);
-// When V1 was retired on this pass, preAdoptionExtracted carries no independent
-// V1 service judgment (empty object), so commercial-booking and whole-structure
-// unit checks that require independent V1+V2 agreement fail CLOSED to review
-// rather than comparing V2 against itself.
-const independentPreAdoptionView = (extracted) => (extracted?.v1_retired === true ? {} : { ...extracted });
 
 function isV1ExtractionRetirementActive() {
   return callRetireV1ExtractionLive()
@@ -322,13 +317,18 @@ function startParallelLeadSynopsis({
   return startGuardedParallelTask(async () => {
     const synopsisCaller = leadSynopsisCallerState({ knownCaller, customerId, lookupFailed: knownCallerLookupFailed });
     const synopsisRecord = synopsisCaller.currentCustomer ? {} : await readLeadSynopsisRecordState(customerId);
-    return resolveLeadSynopsis(transcription, {
+    let synopsis = null;
+    synopsis = await resolveLeadSynopsis(transcription, {
       currentCustomer: synopsisCaller.currentCustomer,
       facts: buildLeadSynopsisFacts({
         callerOnFile: synopsisCaller.callerOnFile, appointmentResult, quotePromised: callQuotePromised,
         ...synopsisRecord, emailHeld: emailReviewHeldThisRun,
       }),
     });
+    if (synopsis) {
+      return synopsis;
+    }
+    return null;
   }, (err) => logger.error(`[call-proc] Synopsis failed (non-blocking): ${err.message}`));
 }
 
@@ -8375,9 +8375,15 @@ function auditCommercialQuoteBookableFor({ extracted = {}, transcription = '', s
 // books — the views commercialQuoteBookableFor judges) resolves to the Waves
 // Assessment catalog row. FAILS CLOSED: no catalog, a view that resolves elsewhere or
 // to nothing, a re-service revisit, any error.
+// Independent V1+V2 agreement required for commercial bookings and whole-structure
+// unit waivers: when V1 was retired on this pass, fail CLOSED to office review.
+const isV1RetiredExtraction = (extracted, preAdoptionExtracted) =>
+  extracted?.v1_retired === true || preAdoptionExtracted?.v1_retired === true;
+
 function commercialAssessmentBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
   return (v2Extraction = null) => {
     try {
+      if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return false;
       if (!Array.isArray(services) || !services.length) return false;
       const views = [];
       if (preAdoptionExtracted) views.push(preAdoptionExtracted);
@@ -8418,6 +8424,7 @@ function auditCommercialAssessmentBookableFor({ extracted = {}, transcription = 
 function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
   return (quoted, v2Extraction = null) => {
     try {
+      if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return false;
       if (!Array.isArray(services) || !services.length) return false;
       const views = [];
       if (preAdoptionExtracted) views.push(preAdoptionExtracted);
@@ -8455,6 +8462,7 @@ function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = nul
 // gate, and the V2-overridden view the approved booking will book. Returns the
 // SAME verdict object unless the waiver applies.
 function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, preAdoptionExtracted = null, transcription = '', services = [], property = null, v2Extraction = null, unclearServiceAssessment = false } = {}) {
+  if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return addressValidation;
   // The call carries the unclear-service signal (with the Assessment gate on): routing may
   // force the Waves Assessment row, which is not a whole-structure service.
   if (unclearServiceAssessment && serviceMayForceAssessment(v2Extraction)) return addressValidation;
@@ -13329,7 +13337,7 @@ const CallRecordingProcessor = {
     // The V1 extraction as it stood BEFORE V2-primary adoption: the whole-
     // structure unit waiver must agree with it too (a V1 pick V2 overwrites
     // is a service disagreement, not a WDO).
-    const preAdoptionExtracted = independentPreAdoptionView(extracted);
+    const preAdoptionExtracted = { ...extracted };
     // An agreed one-time job never carries a program label (owner 2026-11-22):
     // before adoption, and before the lead and ai_extraction are written. Only
     // the canonical view changes. The pre-adoption view above stays V1's own,
@@ -13735,6 +13743,9 @@ const CallRecordingProcessor = {
         noTextHoldArming = true;
         if (!(await armCallbackNumberHoldAtDecision({ cardExtraction: v2Result.extraction }))) return abandonToPeer('the disclaimed-number hold write');
       }
+      await recordPreCommitSanityCourt(db, {
+        call, procToken, extracted, v2Result, appointmentResult: null, customerId: null, knownCaller, bookableCallServices, v2ThirdPartyCallNature,
+      });
       const terminalSettled = await db.transaction(async (trx) => {
         const settled = await clearStampAndRestoreLead(call, procToken, callSid, trx, { mode: 'retire' });
         if (!settled) return false;

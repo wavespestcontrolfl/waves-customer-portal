@@ -14,13 +14,19 @@
  */
 
 const crypto = require('crypto');
+const { AREA, EVIDENCE_TYPE, EVIDENCE_KEY_SQL } = require('./call-incidents');
 
 const FIXTURE_SCHEMA_VERSION = 1;
+
+const FIELD_NORMALIZATION = Object.freeze({
+  appointment_agreed: 'appointment_confirmed',
+});
 
 const ALLOWLISTED_FIELDS = Object.freeze(new Set([
   'is_spam',
   'is_lead',
   'is_voicemail',
+  'appointment_agreed',
   'appointment_confirmed',
   'quote_promised',
   'quote_requested',
@@ -103,8 +109,9 @@ function normalizeAuditMetadata(finding, detail, exportedAt) {
 
 function buildEvalFixtureFromFinding(finding, opts = {}) {
   if (!finding || typeof finding !== 'object') return null;
-  const field = String(finding.field || '').trim();
-  if (!ALLOWLISTED_FIELDS.has(field)) return null;
+  const rawField = String(finding.field || '').trim();
+  if (!ALLOWLISTED_FIELDS.has(rawField)) return null;
+  const field = FIELD_NORMALIZATION[rawField] || rawField;
 
   const detail = parseDetail(finding.detail);
   const requireConfirmed = opts.requireConfirmed !== false;
@@ -135,12 +142,23 @@ async function exportAuditFindingsToFixtures(conn, {
   if (typeof conn !== 'function') return [];
   const anchor = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const since = new Date(anchor.getTime() - Math.max(1, Number(sinceDays) || 7) * 24 * 3600 * 1000);
-  const rows = await conn('call_audit_findings')
-    .where({ audit_source: auditSource })
-    .where('call_created_at', '>=', since)
-    .orderBy('call_created_at', 'desc')
+  const evidenceKey = conn.raw(EVIDENCE_KEY_SQL);
+  const rows = await conn({ f: 'call_audit_findings' })
+    .join({ i: 'ai_incidents' }, function confirmedIncidentJoin() {
+      this.on('i.evidence_id', evidenceKey)
+        .andOnVal('i.evidence_type', EVIDENCE_TYPE)
+        .andOnVal('i.area', AREA);
+    })
+    .where('f.audit_source', auditSource)
+    .where('f.call_created_at', '>=', since)
+    .where('i.disposition', 'confirmed_mistake')
+    .orderBy('f.call_created_at', 'desc')
     .limit(Math.min(500, Math.max(1, Number(limit) || 100)))
-    .select('id', 'call_log_id', 'audit_source', 'category', 'severity', 'field', 'old_value', 'new_value', 'detail');
+    .select(
+      'f.id', 'f.call_log_id', 'f.audit_source', 'f.category', 'f.severity',
+      'f.field', 'f.old_value', 'f.new_value', 'f.detail',
+      'i.disposition as adjudication_verdict',
+    );
 
   return (Array.isArray(rows) ? rows : [])
     .map((row) => buildEvalFixtureFromFinding(row, { salt, exportedAt: anchor, requireConfirmed: true }))

@@ -10,12 +10,15 @@
  * (no raw names, phones, emails, or street addresses).
  */
 
+const { isPackageFollowUpServiceKey } = require('./package-followup-booking');
+
 const SANITY_COURT_VERSION = 1;
 const MIN_SANE_PAID_PRICE_USD = 25;
 const MAX_SANE_PRICE_USD = 10000;
 const CATALOG_PRICE_RATIO_LIMIT = 3;
 
-const FOLLOWUP_ELIGIBLE_RE = /\b(?:rodent|trap|exclusion|flea|bed\s*bug|german\s*roach|roach|termite|re[- ]?service)\b/i;
+const FOLLOWUP_ELIGIBLE_LABEL_RE = /\b(?:cockroach|german\s*roach|roach|flea|bed\s*bug|termite|re[- ]?service)\b/i;
+const FOLLOWUP_DISALLOWED_LABEL_RE = /\b(?:rodents?|rats?|mice|mouse|trap(?:ping)?|exclusion)\b/i;
 const FREE_INSPECTION_RE = /\b(?:inspection|assessment|estimate|consultation|walk[- ]?through|free)\b/i;
 
 const normToken = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '').trim();
@@ -78,9 +81,26 @@ function checkPriceCatalogAnomaly({ extracted, catalogService }) {
   return catalogRatioDeviationFinding(amount, catalogService);
 }
 
-function checkVisit2Eligibility({ extracted }) {
+function isCatalogFollowUpEligible(catalogService, serviceLabel) {
+  if (catalogService && typeof catalogService === 'object') {
+    const key = String(catalogService.service_key || '').trim().toLowerCase();
+    if (catalogService.billing_type === 'recurring' || /^rodent_/.test(key) || key === 'waves_assessment') {
+      return false;
+    }
+    if (catalogService.requires_follow_up === true || isPackageFollowUpServiceKey(key)) {
+      return true;
+    }
+    return false;
+  }
+  const label = String(serviceLabel || '').trim();
+  if (!label) return true;
+  if (FOLLOWUP_DISALLOWED_LABEL_RE.test(label)) return false;
+  return FOLLOWUP_ELIGIBLE_LABEL_RE.test(label);
+}
+
+function checkVisit2Eligibility({ extracted, catalogService }) {
   if (extracted?.follow_up_visit_mentioned !== true && !extracted?.follow_up_date_time) return null;
-  const serviceLabel = `${extracted?.specific_service_name || ''} ${extracted?.matched_service || ''} ${extracted?.requested_service || ''}`;
+  const serviceLabel = `${catalogService?.name || ''} ${extracted?.specific_service_name || ''} ${extracted?.matched_service || ''} ${extracted?.requested_service || ''}`;
   const primaryAt = parseValidDate(extracted?.preferred_date_time);
   const followUpAt = parseValidDate(extracted?.follow_up_date_time);
   if (primaryAt && followUpAt && followUpAt.getTime() <= primaryAt.getTime()) {
@@ -90,7 +110,7 @@ function checkVisit2Eligibility({ extracted }) {
       reason: 'Follow-up visit timestamp is not after the primary appointment timestamp',
     };
   }
-  if (serviceLabel.trim() && !FOLLOWUP_ELIGIBLE_RE.test(serviceLabel)) {
+  if (!isCatalogFollowUpEligible(catalogService, serviceLabel)) {
     return {
       code: 'visit2_followup_mismatch',
       severity: 'advisory',
@@ -153,7 +173,7 @@ function evaluateCallSanityCourt({
   const findings = [
     checkServiceRefusalContradiction({ extracted, v2Extraction, appointmentResult }),
     checkPriceCatalogAnomaly({ extracted, catalogService }),
-    checkVisit2Eligibility({ extracted }),
+    checkVisit2Eligibility({ extracted, catalogService }),
     checkCustomerIdentityMatch({ extracted, linkedCustomer, isOutbound, thirdPartyCallNature }),
     checkBookingSlotConsistency({ extracted, appointmentResult }),
   ].filter(Boolean);

@@ -16,6 +16,13 @@
  * preserves real V2 provider latency in `stageTimings.extraction_v2_ms`.
  */
 
+const { referrerNameFromExtracted } = require('../utils/call-lead-source');
+
+function referralNameFromV2(v2Extraction) {
+  const raw = v2Extraction?.customer_history?.referral_source;
+  return referrerNameFromExtracted({ referred_by: raw }) || null;
+}
+
 function synthesizeExtractedFromV2(v2Extraction, {
   flatView,
   normalizeCallExtraction,
@@ -30,6 +37,10 @@ function synthesizeExtractedFromV2(v2Extraction, {
     ? normalizeCallExtraction(legacyFlat)
     : { ...legacyFlat };
   delete normalized._v2;
+  if (!referrerNameFromExtracted(normalized)) {
+    const v2Referral = referralNameFromV2(v2Extraction);
+    if (v2Referral) normalized.referred_by = v2Referral;
+  }
   if (typeof etWallClock === 'function') {
     const wallStart = etWallClock(legacyFlat.preferred_date_time);
     if (wallStart) normalized.preferred_date_time = wallStart;
