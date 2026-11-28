@@ -160,7 +160,8 @@ const COMMUNITY_LABEL = 'Community/HOA: ';
 const LOT_SIZE_LABEL = 'Lot size: ';
 const LIVING_SQFT_LABEL = 'Home size: ';
 const WAVES_OR_COMPARISON_QUOTE_RE = /\b(?:your\s+(?:quote|price|rate|estimate|cost)|you\s+(?:quoted|charge|said)|waves['’]?s?\s+(?:quote|price|rate)|more\s+than|less\s+than|higher\s+than|lower\s+than|cheaper\s+than|compared\s+to)\b/i;
-const DIRECT_COMPETITOR_PAY_RE = /\b(?:pay(?:ing|s)?|charg(?:e|es|ing|ed)|bill(?:s|ed|ing)?|quoted\s+me|paying\s+them)\b/i;
+const CALLER_BUDGET_RE = /\b(?:i\s+(?:can|could|would|might|am\s+willing\s+to|want\s+to|hoping\s+to|looking\s+to)\s+(?:pay|spend|afford|do)|my\s+budget|budget\s+is|willing\s+to\s+(?:pay|spend))\b/i;
+const DIRECT_COMPETITOR_PAY_RE = /\b(?:pay(?:ing|s)?\s+(?:them|him|her|\w+)|charg(?:e|es|ing|ed)|bill(?:s|ed|ing)?|quoted\s+me|paid\s+(?:them|\w+))\b/i;
 
 // Lasting non-destructive property facts sourced strictly from persisted V2
 // extraction schema fields (subdivision_or_community, approximate_lot_size_acres,
@@ -192,21 +193,21 @@ function lastingPropertyUpdates(existing, lastingNotes, callDate) {
 // evidence quote ties the amount to that competitor (never treats a caller
 // repeating Waves' own quote or stating a personal budget as a competitor price).
 function extractAttributedCompetitorPrice(extraction) {
-  const history = extraction && extraction.customer_history;
-  const compName = shortNote(history && history.competitor_name);
+  const { customer_history: history = null, service_request: sr = {} } = extraction || {};
+  const compName = shortNote(history?.competitor_name);
   if (!compName) return null;
   const compLower = compName.toLowerCase();
-  const sr = (extraction && extraction.service_request) || {};
-  const entries = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])];
+  const entries = [sr.price, ...(Array.isArray(sr.prices) ? sr.prices : [])].filter(Boolean);
   for (const p of entries) {
-    const amount = Number(p && p.amount_usd);
-    const quote = String((p && p.evidence_quote) || '').trim();
-    if (!p || p.stated_by !== 'caller' || p.accepted === true || !(amount > 0) || !quote) continue;
+    const amount = Number(p.amount_usd);
+    const quote = String(p.evidence_quote || '').trim();
+    if (p.stated_by !== 'caller' || p.accepted === true || !(amount > 0) || !quote) continue;
     // Require the quote to name the competitor AND attribute the payment/charge directly to
-    // that competitor, rejecting ambiguous Waves comparison quotes ("Your quote is $150, more than Acme").
+    // that competitor, rejecting ambiguous Waves comparison quotes and personal caller budgets.
     if (quote.toLowerCase().includes(compLower)
       && DIRECT_COMPETITOR_PAY_RE.test(quote)
-      && !WAVES_OR_COMPARISON_QUOTE_RE.test(quote)) {
+      && !WAVES_OR_COMPARISON_QUOTE_RE.test(quote)
+      && !CALLER_BUDGET_RE.test(quote)) {
       return { amount_usd: amount, unit: p.unit || null };
     }
   }

@@ -450,6 +450,8 @@ it('previews a cancel proposal via /preview-cancel and pins /confirm-cancel to i
   const cancelPreview = {
     preview_hash: 'b'.repeat(64),
     visit_id: SECOND.id,
+    customer_notice: 'may_send',
+    technician_notice: 'none',
     selected: SECOND,
     customer: { id: 'customer-1', first_name: 'Synthetic', last_name: 'Caller' },
     quote: cancelRow.proposal.quote,
@@ -470,6 +472,8 @@ it('previews a cancel proposal via /preview-cancel and pins /confirm-cancel to i
   selectSecond();
   fireEvent.click(screen.getByRole('button', { name: 'Review cancel' }));
   await screen.findByRole('button', { name: 'Confirm cancel' });
+  expect(screen.getByText(/shared cancellation hook may text the customer/i)).toBeInTheDocument();
+  expect(screen.getByText(/Technician notice: none/i)).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/call-recordings/proposals/cancel-proposal-1/preview-cancel', {
     method: 'POST',
     body: JSON.stringify({ visit_id: SECOND.id, expected_at: cancelRow.updated_at }),

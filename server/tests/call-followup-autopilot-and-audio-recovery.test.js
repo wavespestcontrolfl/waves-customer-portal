@@ -210,10 +210,14 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
     expect(schemaResult.valid).toBe(true);
     expect(cancelProposalEvidence(v2, `Caller: ${quote}\nAgent: Got it.`)).toBe(quote);
     expect(cancelProposalEvidence(v2, `Agent: ${quote}\nCaller: Okay.`)).toBeNull();
-    // Negated cancellation ("don't cancel") or bare date ("Thursday morning") must NOT stage a cancel card
+    // Negated cancellation ("don't cancel") — even when extracted quote omits "don't" — or bare date must NOT stage a cancel card
     expect(cancelProposalEvidence({
       ...v2,
       evidence: [{ field_path: '/scheduling/status', speaker: 'caller', quote: "Please don't cancel my Thursday appointment." }],
+    }, "Caller: Please don't cancel my Thursday appointment.\nAgent: Kept it.")).toBeNull();
+    expect(cancelProposalEvidence({
+      ...v2,
+      evidence: [{ field_path: '/scheduling/status', speaker: 'caller', quote: 'cancel my Thursday appointment' }],
     }, "Caller: Please don't cancel my Thursday appointment.\nAgent: Kept it.")).toBeNull();
     expect(cancelProposalEvidence({
       ...v2,
@@ -344,6 +348,8 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
       identity_fingerprint: 'fp-v1',
       legacy_address_fingerprint: 'addr-v1',
       card_rail_fingerprint: 'rail-v1',
+      customer_notice: 'none',
+      technician_notice: 'may_notify',
       card_cancel_refusals: [],
       effects: {},
     };
@@ -355,9 +361,11 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
       impactLoader: jest.fn(async () => baseImpact),
     });
     expect(preview.preview_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(preview.customer_notice).toBe('none');
+    expect(preview.technician_notice).toBe('may_notify');
     expect(preview.selected.display_address.address_line1).toBe('100 Sample Ln');
 
-    // Simulate visit date/time/price drift between Review cancel and Confirm cancel
+    // Simulate visit date/time/price drift OR customer_notice drift between Review cancel and Confirm cancel
     const executeCancel = jest.fn();
     await expect(applyCancelProposal(conn, card.id, {
       actorId: 'admin-1',
@@ -366,6 +374,28 @@ describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, 
       previewHash: preview.preview_hash,
       now: new Date('2026-11-28T14:11:00Z'),
       impactLoader: jest.fn(async () => ({ ...baseImpact, identity_fingerprint: 'fp-v2-changed' })),
+      executeCancel,
+    })).rejects.toMatchObject({ status: 409 });
+    await expect(applyCancelProposal(conn, card.id, {
+      actorId: 'admin-1',
+      visitId: visit.id,
+      expectedAt: updatedAt,
+      previewHash: preview.preview_hash,
+      now: new Date('2026-11-28T14:11:00Z'),
+      impactLoader: jest.fn(async () => ({ ...baseImpact, customer_notice: 'may_send' })),
+      executeCancel,
+    })).rejects.toMatchObject({ status: 409 });
+    expect(executeCancel).not.toHaveBeenCalled();
+
+    // Already-claimed cancel proposal cannot be applied a second time
+    card.payload.cancel_apply = { visit_id: visit.id, actor_id: 'admin-2', started_at: updatedAt };
+    await expect(applyCancelProposal(conn, card.id, {
+      actorId: 'admin-1',
+      visitId: visit.id,
+      expectedAt: updatedAt,
+      previewHash: preview.preview_hash,
+      now: new Date('2026-11-28T14:11:00Z'),
+      impactLoader: jest.fn(async () => baseImpact),
       executeCancel,
     })).rejects.toMatchObject({ status: 409 });
     expect(executeCancel).not.toHaveBeenCalled();
@@ -540,10 +570,14 @@ describe('PR C2: Lost-Deal Flywheel & Persisted-Schema Property Notes (strict at
       customer_history: { competitor_name: 'Acme Pest' },
       service_request: { prices: [{ stated_by: 'caller', accepted: true, amount_usd: 195, evidence_quote: 'Okay 195 sounds good' }] },
     })).toBeNull();
-    // Ambiguous Waves comparison naming a competitor must NOT misattribute Waves' own quote to the competitor
+    // Ambiguous Waves comparison OR personal budget naming a competitor must NOT misattribute amount to the competitor
     expect(extractAttributedCompetitorPrice({
       customer_history: { competitor_name: 'Acme Pest' },
       service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 150, evidence_quote: 'Your quote is $150 per application, which is more than Acme Pest.' }] },
+    })).toBeNull();
+    expect(extractAttributedCompetitorPrice({
+      customer_history: { competitor_name: 'Acme Pest' },
+      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 150, evidence_quote: 'I left Acme Pest and I can pay $150.' }] },
     })).toBeNull();
 
     const bit = extractLostDealFlywheelBit({

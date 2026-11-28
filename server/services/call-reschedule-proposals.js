@@ -392,7 +392,7 @@ async function applyProposal(conn, id, { actorId, actor = null, visitId, preview
   });
 }
 
-async function dismissProposal(conn, id, { actorId, expectedAt } = {}) {
+async function dismissProposal(conn, id, { actorId, expectedAt, actorRole } = {}) {
   // Gate rollback stops staging/listing, but must not strand an existing card.
   if (!expectedAt) throw fail('The proposal changed. Refresh before dismissing.');
   const { transitionCore } = require('../routes/admin-triage');
@@ -403,6 +403,9 @@ async function dismissProposal(conn, id, { actorId, expectedAt } = {}) {
       const live = await trx('triage_items').where({ id }).first('payload');
       if (!live?.payload?.reschedule_proposal && !live?.payload?.cancel_proposal) {
         throw fail('The proposal changed. Refresh before dismissing.');
+      }
+      if (live?.payload?.cancel_proposal && !live?.payload?.reschedule_proposal && actorRole && actorRole !== 'admin') {
+        throw fail('Only an admin can dismiss a cancellation proposal.', 403);
       }
     },
     afterTransition: (trx) => recordAuditEvent({
@@ -432,8 +435,15 @@ function cancelProposalEvidence(v2, transcript) {
   const turns = String(transcript || '').split('\n')
     .map((line) => line.match(/^\s*(caller|customer)\s*:\s*(.*)$/i))
     .filter(Boolean)
-    .map((m) => norm(m[2]));
-  const grounded = (q) => norm(q).length >= 8 && isAffirmativeCancelQuote(q) && turns.some((t) => t.includes(norm(q)));
+    .map((m) => ({ raw: m[2].trim(), normalized: norm(m[2]) }));
+  const grounded = (q) => {
+    const nq = norm(q);
+    if (nq.length < 8 || !isAffirmativeCancelQuote(q)) return false;
+    // Check negation against the full matched caller turn, not just the extracted substring
+    // ("Please don't cancel my Thursday appointment" with substring "cancel my Thursday appointment").
+    const matched = turns.find((t) => t.normalized.includes(nq));
+    return Boolean(matched && !NEGATED_CANCEL_RE.test(matched.raw));
+  };
   const quotes = (v2?.evidence || []).filter((e) => e.speaker === 'caller' && CANCEL_EVIDENCE_PATHS.has(e.field_path));
   const explicit = quotes.find((e) => grounded(e.quote));
   if (explicit) return explicit.quote;
@@ -555,6 +565,7 @@ async function validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt
   if (!expectedAt) throw fail('The proposal changed. Refresh before confirming.', 409);
   const card = await conn('triage_items').where({ id }).whereIn('status', openStates).first();
   if (!card?.payload?.cancel_proposal) throw fail('Cancel proposal is no longer open', 404);
+  if (card.payload.cancel_apply) throw fail('This cancellation proposal is already being applied or completed. Refresh to check.', 409);
   if (new Date(card.updated_at).getTime() !== new Date(expectedAt).getTime()) {
     throw fail('The proposal changed. Refresh before confirming.', 409);
   }
@@ -569,7 +580,49 @@ async function validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt
     .filter((v) => { const d = dateOnlyString(v.scheduled_date); return Boolean(d && d >= todayET); });
   const selected = upcoming.find((v) => String(v.id) === String(visitId));
   if (!selected) throw fail('Selected visit is no longer an upcoming visit for this customer.', 404);
-  return { card, call, selected };
+  const customer = await conn('customers').where({ id: call.customer_id }).first('id', 'first_name', 'last_name', ...ADDRESS_COLUMNS);
+  if (selected.property_id && !selected.property) {
+    throw fail('The appointment property needs review. Use the schedule editor.', 409);
+  }
+  const displayAddress = proposalAddress(selected, customer || {});
+  if (!displayAddress) {
+    throw fail('The appointment address needs review. Use the schedule editor.', 409);
+  }
+  return { card, call, selected, customer, displayAddress };
+}
+
+// Single-flight atomic claim on the cancel proposal card under lockTriageCall
+// so two admins cannot concurrently cancel two different visits from one card
+// and a crash after cancel_appointment cannot leave the card reusable.
+async function claimCancelProposalForApply(conn, { cardId, callId, visitId, actorId, expectedAt, now }) {
+  return conn.transaction(async (trx) => {
+    await lockTriageCall(trx, callId);
+    const liveCard = await trx('triage_items').where({ id: cardId }).whereIn('status', openStates).forUpdate().first();
+    if (!liveCard?.payload?.cancel_proposal || liveCard.payload.cancel_apply) {
+      throw fail('The proposal is already being applied or changed. Refresh before confirming.', 409);
+    }
+    if (new Date(liveCard.updated_at).getTime() !== new Date(expectedAt).getTime()) {
+      throw fail('The proposal changed. Refresh before confirming.', 409);
+    }
+    const payload = {
+      ...liveCard.payload,
+      cancel_apply: { visit_id: visitId, actor_id: actorId, started_at: now.toISOString() },
+    };
+    await trx('triage_items').where({ id: cardId }).update({ payload, assigned_to: actorId, updated_at: now });
+    return liveCard;
+  });
+}
+
+async function releaseCancelProposalClaim(conn, { cardId, callId, visitId, actorId }) {
+  await conn.transaction(async (trx) => {
+    await lockTriageCall(trx, callId);
+    const liveCard = await trx('triage_items').where({ id: cardId }).whereIn('status', openStates).forUpdate().first('id', 'payload');
+    const claim = liveCard?.payload?.cancel_apply;
+    if (!claim || String(claim.visit_id) !== String(visitId) || String(claim.actor_id) !== String(actorId)) return;
+    const payload = { ...liveCard.payload };
+    delete payload.cancel_apply;
+    await trx('triage_items').where({ id: cardId }).update({ payload, updated_at: new Date() });
+  }).catch(() => {});
 }
 
 async function resolveAppliedCancelCard(conn, { card, call, visitId, actorId, now }) {
@@ -600,30 +653,34 @@ function cancelPreviewDigest({ card, call, visitId, impact }) {
     identity_fingerprint: impact.identity_fingerprint || null,
     legacy_address_fingerprint: impact.legacy_address_fingerprint || null,
     card_rail_fingerprint: impact.card_rail_fingerprint || null,
+    customer_notice: impact.customer_notice || 'none',
+    technician_notice: impact.technician_notice || 'none',
   });
 }
 
 // Snapshots the selected upcoming appointment and verifies bare-visit
 // eligibility BEFORE exposing the Confirm cancel button. Returns a 64-hex
-// preview_hash that binds the confirmation to this exact visit snapshot.
+// preview_hash that binds the confirmation to this exact visit snapshot and
+// its customer/technician notification verdicts.
 async function previewCancelProposal(conn, id, {
   visitId, actorId = null, expectedAt, now = new Date(), impactLoader = null,
 } = {}) {
-  const { card, call, selected } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
+  const { card, call, selected, customer, displayAddress } = await validateCancelProposalBeforeApply(conn, id, { visitId, expectedAt, now });
   const impactMod = require('./appointment-cancel-impact');
   const loadImpact = impactLoader || impactMod.computeCancelAppointmentImpact;
   const impact = await loadImpact(selected.id, { now, actorId, withEffects: false, notifyCustomer: false, conn });
   if (!impact) throw fail('Appointment not found', 404);
   const refusal = impactMod.cancelWithEffectsRefusal(impact);
   if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
-  const customer = await conn('customers').where({ id: call.customer_id }).first('id', 'first_name', 'last_name', ...ADDRESS_COLUMNS);
   return {
     preview_hash: cancelPreviewDigest({ card, call, visitId: selected.id, impact }),
     visit_id: selected.id,
+    customer_notice: impact.customer_notice || 'none',
+    technician_notice: impact.technician_notice || 'none',
     selected: {
       id: selected.id, status: selected.status, scheduled_date: selected.scheduled_date,
       current_window: selected.current_window, service_name: selected.service_name,
-      property: selected.property, display_address: proposalAddress(selected, customer || {}),
+      property: selected.property, display_address: displayAddress,
     },
     customer: customer
       ? { id: customer.id, first_name: customer.first_name, last_name: customer.last_name }
@@ -634,9 +691,9 @@ async function previewCancelProposal(conn, id, {
 }
 
 // Staff-confirmed bare-visit cancellation from a call proposal card.
-// Requires the preview_hash from previewCancelProposal and re-verifies the live
-// visit fingerprint against it before delegating to the canonical
-// `cancel_appointment` engine (which re-checks fingerprints under FOR UPDATE).
+// Requires the preview_hash from previewCancelProposal, re-verifies live visit
+// & notice fingerprints, atomically claims the card under lockTriageCall so a
+// card can never cancel two visits, then delegates to `cancel_appointment`.
 async function applyCancelProposal(conn, id, {
   actorId, visitId, expectedAt, previewHash, now = new Date(), executeCancel = null, impactLoader = null,
 } = {}) {
@@ -648,21 +705,30 @@ async function applyCancelProposal(conn, id, {
   if (!impact) throw fail('Appointment not found', 404);
   const refusal = impactMod.cancelWithEffectsRefusal(impact);
   if (refusal) throw Object.assign(fail(refusal.error, 409), { code: refusal.code });
-  const liveHash = cancelPreviewDigest({ card, call, visitId: selected.id, impact });
-  if (liveHash !== previewHash) {
+  if (cancelPreviewDigest({ card, call, visitId: selected.id, impact }) !== previewHash) {
     throw fail('The appointment changed since you reviewed it. Refresh and preview again.', 409);
   }
+  await claimCancelProposalForApply(conn, { cardId: card.id, callId: call.id, visitId: selected.id, actorId, expectedAt, now });
   const cancelFn = executeCancel
     || ((input, ctx) => require('./intelligence-bar/tools').executeTool('cancel_appointment', input, ctx));
-  const outcome = await cancelFn(
-    {
-      appointment_id: selected.id,
-      reason: 'Cancelled per customer phone call (staff confirmed from call proposal)',
-      _frozen_cancellation_impact: impact,
-    },
-    { actorId, technicianId: actorId, techRole: 'admin' },
-  );
-  if (outcome?.error) throw fail(outcome.error, 409);
+  let outcome;
+  try {
+    outcome = await cancelFn(
+      {
+        appointment_id: selected.id,
+        reason: 'Cancelled per customer phone call (staff confirmed from call proposal)',
+        _frozen_cancellation_impact: impact,
+      },
+      { actorId, technicianId: actorId, techRole: 'admin' },
+    );
+  } catch (err) {
+    await releaseCancelProposalClaim(conn, { cardId: card.id, callId: call.id, visitId: selected.id, actorId });
+    throw err;
+  }
+  if (outcome?.error) {
+    await releaseCancelProposalClaim(conn, { cardId: card.id, callId: call.id, visitId: selected.id, actorId });
+    throw fail(outcome.error, 409);
+  }
   await resolveAppliedCancelCard(conn, { card, call, visitId: selected.id, actorId, now });
   return { outcome: 'cancelled', scheduled_service_id: selected.id, proposal_id: card.id };
 }

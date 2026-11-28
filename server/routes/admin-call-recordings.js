@@ -503,12 +503,26 @@ router.post('/proposals/:id/dismiss', async (req, res, next) => {
     if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid proposal id' });
     if (!(await ownsProposal(req, req.params.id))) return res.status(404).json({ error: 'Proposal not found' });
     res.json(await require('../services/call-reschedule-proposals').dismissProposal(db, req.params.id, {
-      actorId: req.technicianId, expectedAt: req.body?.expected_at,
+      actorId: req.technicianId,
+      expectedAt: req.body?.expected_at,
+      ...(req.techRole !== 'admin' ? { actorRole: req.techRole } : {}),
     }));
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
+});
+
+// Admin-only read-only weekly sales & compliance coaching digest (zero staff emails).
+router.get('/coaching-digest', requireAdmin, async (req, res, next) => {
+  try {
+    const days = req.query.days !== undefined ? Number(req.query.days) : 7;
+    if (!Number.isInteger(days) || days < 1 || days > 31) {
+      return res.status(400).json({ error: 'days must be an integer between 1 and 31' });
+    }
+    const { buildWeeklyCallCoachingDigest } = require('../services/call-coaching-digest');
+    res.json(await buildWeeklyCallCoachingDigest(db, { days }));
+  } catch (err) { next(err); }
 });
 
 // The one commitments feed for every staff view, callback cards included:

@@ -171,34 +171,41 @@ function RequestLines({ requested, quote, Text }) {
   </>;
 }
 
+const CANCEL_CUSTOMER_NOTICE = {
+  may_send: 'Customer notice: the shared cancellation hook may text the customer.',
+  none: 'Customer notice: none.',
+};
+const CANCEL_TECH_NOTICE = {
+  may_notify: 'Technician notice: the assigned technician may be notified.',
+  none: 'Technician notice: none.',
+};
+
 function CancelProposalCard({ row, ui, busy, selection, onSelection, preview, onStartConfirm, onConfirmCancel, onDismiss, openCall }) {
   const { Card, Button, Text, Link } = ui;
-  const who = nameFor(preview?.customer || row);
-  const candidates = (row.candidates || []).map((c) => (c.id === preview?.selected?.id ? preview.selected : c));
-  const selected = candidates.find((candidate) => candidate.id === selection) || null;
-  const quote = preview?.quote || row.proposal?.quote;
-  const readyToConfirm = Boolean(preview?.confirm_cancel && preview?.visit_id === selection && /^[a-f0-9]{64}$/.test(String(preview?.preview_hash || '')));
+  const ready = Boolean(preview && preview.confirm_cancel && preview.visit_id === selection);
+  const previewed = ready ? preview.selected : null;
+  const who = nameFor(ready ? preview.customer : row);
+  const candidates = (row.candidates || []).map((c) => (previewed && c.id === previewed.id ? previewed : c));
+  const selected = candidates.find((candidate) => candidate.id === selection);
+  const quote = (ready && preview.quote) || row.proposal?.quote;
+  const canPreview = !busy && Boolean(selected?.display_address?.address_line1);
 
   return <Card>
     <Text tone="title">Cancel request · {who}</Text>
-    {quote
-      ? <>
-        <Text>Transcript excerpt attributed to the caller (speaker attribution may be inferred): “{quote}”</Text>
-        <Text tone="muted">Verify the speaker attribution and call context before cancelling this visit.</Text>
-      </>
-      : <Text>Caller requested to cancel an upcoming appointment.</Text>}
-    <Text tone="muted">Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${row.phone}` : ''}</Text>
+    <Text>{quote ? `Transcript excerpt attributed to the caller (speaker attribution may be inferred): “${quote}”` : 'Caller requested to cancel an upcoming appointment.'}</Text>
+    <Text tone="muted">Verify the speaker attribution and call context before cancelling this visit. Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${row.phone}` : ''}</Text>
 
     <CandidateReview {...{ candidates, selected, selection, busy, who, ui, onSelection, row }} />
 
-    {readyToConfirm && preview?.selected && <div className="space-y-1">
-      <Text tone="alert">Confirm cancellation of: {candidateLabel(preview.selected)}</Text>
+    {ready && <div className="space-y-1">
+      <Text tone="alert">Confirm cancellation of: {candidateLabel(previewed)}</Text>
+      <Text tone="muted">{CANCEL_CUSTOMER_NOTICE[preview.customer_notice] || CANCEL_CUSTOMER_NOTICE.none} {CANCEL_TECH_NOTICE[preview.technician_notice] || CANCEL_TECH_NOTICE.none}</Text>
       <Text tone="muted">Visits with invoices, card fees, credits, or linked follow-ups stay protected and must be cancelled from the Schedule editor.</Text>
     </div>}
 
     <div className="flex flex-wrap gap-2">
-      <Button secondary={readyToConfirm} disabled={!!busy || !selected} onClick={() => onStartConfirm(row, selected)}>{readyToConfirm ? 'Refresh preview' : 'Review cancel'}</Button>
-      {readyToConfirm && <Button disabled={!!busy} onClick={() => onConfirmCancel(row, preview)}>Confirm cancel</Button>}
+      <Button secondary={ready} disabled={!canPreview} onClick={() => onStartConfirm(row, selected)}>{ready ? 'Refresh preview' : 'Review cancel'}</Button>
+      {ready && <Button disabled={!!busy} onClick={() => onConfirmCancel(row, preview)}>Confirm cancel</Button>}
       <Button secondary disabled={!!busy} onClick={() => onDismiss(row)}>Dismiss proposal</Button>
     </div>
     {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
@@ -414,7 +421,7 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
         method: 'POST', body: JSON.stringify({ visit_id: selectedId, expected_at: row.updated_at }),
       });
       if (!mounted.current || selectionsRef.current[row.id] !== selectedId) return;
-      if (!result || result.visit_id !== selectedId || !/^[a-f0-9]{64}$/.test(String(result.preview_hash || ''))) {
+      if (!result || result.visit_id !== selectedId || !result.selected || !result.customer || !/^[a-f0-9]{64}$/.test(String(result.preview_hash || ''))) {
         throw new Error('The cancellation preview was incomplete. Refresh and try again.');
       }
       replacePreviews((old) => ({ ...old, [row.id]: { ...result, confirm_cancel: true } }));

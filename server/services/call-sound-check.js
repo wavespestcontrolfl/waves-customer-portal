@@ -360,6 +360,42 @@ async function checkOne(conn, call, ctx) {
   return listen(conn, call, audio, { ...claim, spendId }, ctx.price);
 }
 
+const SPELLING_TRIAGE_FLAGS = [
+  'email_spelled',
+  'email_unverified',
+  'address_unverified',
+  'spelling_uncertain',
+  'address_needs_verification',
+];
+
+function spellingCandidates(conn, now) {
+  const since = new Date(now.getTime() - LOOKBACK_HOURS * 60 * 60 * 1000);
+  return whereNotSandboxCall(conn('call_log'))
+    .where({ processing_status: 'processed', v2_extraction_status: 'valid' })
+    .where('created_at', '>=', since)
+    .whereNull('processing_token')
+    .whereRaw("NULLIF(btrim(recording_url), '') IS NOT NULL AND recording_url ~* '\\.mp3$'")
+    .whereRaw('COALESCE(recording_duration_seconds, duration_seconds, 0) >= ?', [MIN_SECONDS])
+    .whereRaw(NOT_CARD_FLAGGED_SQL)
+    .whereRaw("jsonb_typeof(COALESCE(metadata, '{}'::jsonb)) = 'object' AND metadata->? IS NULL", [SPELLING_METADATA_KEY])
+    .whereRaw("jsonb_typeof(COALESCE(ai_extraction_enriched->'triage_flags', '[]'::jsonb)) = 'array' AND ai_extraction_enriched->'triage_flags' ?| ?", [SPELLING_TRIAGE_FLAGS])
+    .orderBy('created_at', 'asc')
+    .limit(BATCH)
+    .select('id', 'recording_url', 'recording_duration_seconds', 'duration_seconds');
+}
+
+async function runFlaggedSpellingRecovery(conn, ctx) {
+  let verified = 0;
+  for (const call of await spellingCandidates(conn, ctx.clock())) {
+    const res = await verifyCallSpellingFromAudio(conn, call, {
+      clock: ctx.clock, price: ctx.price, download: ctx.download, audioSeconds: ctx.audioSeconds,
+    });
+    if (res.status === 'done') verified += 1;
+    if (res.status === 'capped') break;
+  }
+  if (verified) logger.info(`[call-sound-check] spelling recovery verified=${verified}`);
+}
+
 /**
  * One pass (scheduler: every 5 minutes, inside runExclusive). `download` and `audioSeconds` are the pipeline's
  * recording download and its MP3 length estimate; tests pass their own.
@@ -387,6 +423,7 @@ async function runCallSoundCheck({ conn = db, now, clock, download, audioSeconds
     // No room for this call today: it and the calls after it wait for the next ET day, oldest first, or age out.
     if (kind === 'capped') break;
   }
+  if (!tally.capped) await runFlaggedSpellingRecovery(conn, ctx);
   if (tally.done || tally.failed || tally.skipped || tally.capped) logger.info(`[call-sound-check] tick: ${JSON.stringify(tally)}`);
   return tally;
 }
