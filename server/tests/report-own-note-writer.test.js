@@ -72,6 +72,7 @@ describe('an answer the screens pass is the report text', () => {
       laneId: 'report_own_note', promptVersion: REPORT_OWN_NOTE_VERSION, system: REPORT_OWN_NOTE_PROMPT, jsonMode: false,
       text: 'TECHNICIAN NOTE:\ntreated kitchen and both baths',
     });
+    expect(payload.timeoutMs).toBeGreaterThanOrEqual(16 * 1000);
     expect(payload.timeoutMs).toBeLessThanOrEqual(OWN_NOTE_BUDGET_MS);
     expect(options).toEqual({ reserveFallbackBudget: true, hardDeadline: true, validate: expect.any(Function) });
     expect(rejectCall).not.toHaveBeenCalled();
