@@ -3232,7 +3232,7 @@ function PayPageV2Inner({ token }) {
             <PayPlanChoice
               planChoice={data.planChoice}
               panelStyle={subtlePanel}
-              onChosen={(payUrl) => window.location.assign(payUrl)}
+              onChosen={(nextPayUrl) => { if (mountedRef.current) window.location.assign(nextPayUrl); }}
               choosePrepay={async () => {
                 const response = await fetch(`${payUrl(token)}/plan-choice`, {
                   method: 'POST',
@@ -3252,7 +3252,7 @@ function PayPageV2Inner({ token }) {
             <PayPromoCode
               promoCode={promoVerdict === undefined ? data.promoCode : promoVerdict}
               panelStyle={subtlePanel}
-              onSaved={() => window.location.reload()}
+              onSaved={() => { if (mountedRef.current) window.location.reload(); }}
               submitCode={async (code) => {
                 const response = await fetch(`${payUrl(token)}/promo-code`, {
                   method: 'POST',

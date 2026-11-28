@@ -111,10 +111,13 @@ function formatWindow(startIso) {
 function formatCompleteDate(iso) {
   if (!iso) return '';
   try {
+    const raw = String(iso).trim();
+    const wall = /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/.exec(raw);
+    if (wall) return formatVisitDate(wall[1]);
     // completed_at is a real UTC instant; render its ET calendar day so the
     // date matches the visit regardless of the viewer's device timezone.
-    return new Date(iso).toLocaleDateString(undefined, {
-      weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/New_York',
+    return new Date(raw).toLocaleDateString(undefined, {
+      weekday: 'long', month: 'long', day: 'numeric', timeZone: ET_TIMEZONE,
     });
   } catch {
     return '';
@@ -893,7 +896,7 @@ function TrackOfferCards({ data }) {
 }
 
 function CancelledCard({ data }) {
-  const when = data.window?.start ? formatCompleteDate(data.window.start) : null;
+  const when = formatVisitDate(data.window?.date) || (data.window?.start ? formatCompleteDate(data.window.start) : null);
   const reason = data.cancellation?.reason || null;
   return (
     <Card accent={COLORS.red}>
@@ -917,7 +920,7 @@ function CancelledCard({ data }) {
 }
 
 function NoShowCard({ data }) {
-  const when = data.window?.start ? formatCompleteDate(data.window.start) : null;
+  const when = formatVisitDate(data.window?.date) || (data.window?.start ? formatCompleteDate(data.window.start) : null);
   return (
     <Card accent={COLORS.orange}>
       <div style={{ fontSize: 14, color: COLORS.orange, marginBottom: 12, textTransform: 'uppercase', letterSpacing: 0, fontWeight: 600 }}>

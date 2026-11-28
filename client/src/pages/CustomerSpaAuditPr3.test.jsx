@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, Link } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -415,11 +415,14 @@ describe('PR 3 customer SPA core audit regressions', () => {
       </MemoryRouter>,
     );
     await screen.findByText(/INV-A/);
+    await waitFor(() => expect(resolveSetupA).toBeTypeOf('function'));
     fireEvent.click(screen.getByText('go-inv-b'));
     await screen.findByText(/INV-B/);
     await waitFor(() => expect(mountedSecrets).toContain('pi_b_secret_2'));
-    if (resolveSetupA) resolveSetupA();
-    await new Promise((r) => setTimeout(r, 20));
+    await act(async () => {
+      resolveSetupA();
+      await new Promise((r) => setTimeout(r, 20));
+    });
     expect(mountedSecrets).not.toContain('pi_a_secret_1');
   });
 
