@@ -9,6 +9,7 @@ import { WavesShell, CustomerColumn, PublicStateCard, BrandButton } from '../com
 import AddressAutocomplete from '../components/AddressAutocomplete';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { DOC, DOC_FONT, FS, FW, LH, SP, RADIUS, SHADOW } from '../theme-doc';
 
@@ -232,19 +233,26 @@ function formFlags(f, busy, view) {
 }
 
 function MoveForm({ token, view, onDone }) {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const f = useMoveForm(view);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const base = `${API_BASE}/public/moving/${token}`;
+  const base = `${API_BASE}/public/moving/${encodeURIComponent(token || '')}`;
   const services = serviceList(view.services);
   const { addressPending, canSubmit, canCheck } = formFlags(f, busy, view);
 
   const runCheck = async () => {
     setBusy('check'); setError('');
     try {
-      f.setCheck(await postJson(`${base}/check`, { address: f.address }));
+      const result = await postJson(`${base}/check`, { address: f.address });
+      if (!mountedRef.current) return;
+      f.setCheck(result);
       f.setConfirmed(false);
-    } catch (e) { setError(e.message); } finally { setBusy(''); }
+    } catch (e) { if (mountedRef.current) setError(e.message); } finally { if (mountedRef.current) setBusy(''); }
   };
 
   const submit = async () => {
@@ -261,12 +269,14 @@ function MoveForm({ token, view, onDone }) {
         moveOutDate: f.outUnsure ? '' : f.moveOut,
         moveInDate: f.inUnsure ? '' : f.moveIn,
       });
+      if (!mountedRef.current) return;
       onDone(done, submitToken);
     } catch (e) {
+      if (!mountedRef.current) return;
       setError(e.message);
       // 409: another window checked a different address since; check again.
       if (e.status === 409) { f.setCheck(null); f.setConfirmed(false); }
-    } finally { setBusy(''); }
+    } finally { if (mountedRef.current) setBusy(''); }
   };
 
   return (
@@ -301,6 +311,15 @@ function MoveForm({ token, view, onDone }) {
   );
 }
 
+export default function MovingPage() {
+  useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Moving With Waves | Waves Pest Control');
+  const { token } = useParams();
+  // Key by token so navigating across move links unmounts the prior tree and
+  // prevents late reads or submits from mutating the next customer's state.
+  return <MovingPageInner key={token} token={token} />;
+}
 function MovingPageInner({ token }) {
   const [view, setView] = useState(null);
   const [state, setState] = useState('loading');
@@ -315,11 +334,13 @@ function MovingPageInner({ token }) {
     (async () => {
       setState('loading');
       try {
-        const res = await fetch(`${API_BASE}/public/moving/${token}`);
+        const res = await fetch(`${API_BASE}/public/moving/${encodeURIComponent(token || '')}`);
         if (cancelled) return;
         if (res.status === 404) { setState('notfound'); return; }
         if (!res.ok) { setState('error'); return; }
-        setView(await res.json());
+        const body = await res.json();
+        if (cancelled) return;
+        setView(body);
         setState('ready');
       } catch {
         if (!cancelled) setState('error');
@@ -359,21 +380,12 @@ function MovingPageInner({ token }) {
   } else if (view.status === 'submitted' && !editing) {
     content = <Card><SavedSummary view={view} onEdit={() => setEditing(true)} /></Card>;
   } else {
-    content = <Card><MoveForm token={token} view={view} onDone={onDone} /></Card>;
+    content = <Card><MoveForm key={token} token={token} view={view} onDone={onDone} /></Card>;
   }
 
   return (
-    <>
-      <meta name="robots" content="noindex, nofollow" />
-      <WavesShell variant="customer" topBar="solid">
-        <div data-glass-clear="" style={{ flex: 1, background: SURFACE.page }}>{content}</div>
-      </WavesShell>
-    </>
+    <WavesShell variant="customer" topBar="solid">
+      <div data-glass-clear="" style={{ flex: 1, background: SURFACE.page }}>{content}</div>
+    </WavesShell>
   );
-}
-
-export default function MovingPage() {
-  useGlassSurface(true);
-  const { token } = useParams();
-  return <MovingPageInner key={token} token={token} />;
 }

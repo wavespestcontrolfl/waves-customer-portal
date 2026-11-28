@@ -12,6 +12,7 @@ import {
   PublicStateCard,
 } from '../components/brand';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import { DOC, DOC_EYEBROW, FS, FW, LH, SP, RADIUS, docInput } from '../theme-doc';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -25,15 +26,31 @@ function fmtDate(value) {
 
 
 
-function ContractError({ title, message }) {
+const TEMPORARY_LOAD_ERROR = 'This looks temporary. Your link is still good — check your connection and try again.';
+
+async function fetchContractByToken(token) {
+  try {
+    const res = await fetch(`${API_BASE}/contracts/${encodeURIComponent(token)}`);
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 404 || res.status === 410) {
+      return { ok: false, kind: 'not-found', message: body.error || 'The link may be expired or mistyped.' };
+    }
+    if (!res.ok || !body?.contract) return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+    return { ok: true, contract: body.contract };
+  } catch {
+    return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+  }
+}
+
+function ContractError({ title, message, state = 'not-found', onRetry = null }) {
   return (
     <WavesShell variant="customer" topBar="solid">
       <CustomerColumn className="waves-contract-single">
         {/* role="alert" moves off the column and onto the card, where the
-            message actually is. contact="none": the affordance has always been
-            the phone number inside the sentence, not a button pair. */}
-        <PublicStateCard state="not-found" title={title} contact="none">
-          {message} Give us a call and we can help - <HelpPhoneLink tone="dark" inline />.
+            message actually is. contact="none" for not-found keeps the inline
+            phone link; transient failures show a Retry button instead. */}
+        <PublicStateCard state={state} title={title} contact={onRetry ? undefined : 'none'} onRetry={onRetry || undefined}>
+          {message}{onRetry ? null : <> Give us a call and we can help - <HelpPhoneLink tone="dark" inline />.</>}
         </PublicStateCard>
       </CustomerColumn>
     </WavesShell>
@@ -137,6 +154,8 @@ export default function ContractSignPage() {
   const [contract, setContract] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [signed, setSigned] = useState(false);
   const [autopaySetup, setAutopaySetup] = useState(null);
@@ -150,26 +169,8 @@ export default function ContractSignPage() {
     agreeDocumentTerms: false,
   });
 
-  // Bearer-token page: never indexed/archived. The server X-Robots-Tag in
-  // sensitive-spa-headers.js is the authoritative protection; this client
-  // meta is belt-and-suspenders for the mounted view. Mount-only, and it
-  // RESTORES the prior tag on unmount — the SPA never reloads, so leaving a
-  // noindex tag behind would silently de-index whatever public page the
-  // visitor navigates to next.
-  useEffect(() => {
-    const existing = document.querySelector('meta[name="robots"]');
-    const priorContent = existing ? existing.getAttribute('content') : null;
-    const createdTag = !existing;
-    const meta = existing || document.createElement('meta');
-    meta.setAttribute('name', 'robots');
-    meta.setAttribute('content', 'noindex,nofollow,noarchive');
-    if (createdTag) document.head.appendChild(meta);
-    return () => {
-      if (createdTag) meta.remove();
-      else if (priorContent !== null) meta.setAttribute('content', priorContent);
-      else meta.removeAttribute('content');
-    };
-  }, []);
+  useNoIndexMeta('noindex,nofollow,noarchive');
+  usePageTitle('Service Agreement | Waves Pest Control');
 
   useEffect(() => {
     let cancelled = false;
@@ -181,6 +182,7 @@ export default function ContractSignPage() {
     // immediately submittable with A's identity.
     setContract(null);
     setError('');
+    setLoadError(null);
     setSubmitting(false);
     setSigned(false);
     setAutopaySetup(null);
@@ -192,14 +194,14 @@ export default function ContractSignPage() {
       agreeAuthorization: false,
       agreeDocumentTerms: false,
     });
-    fetch(`${API_BASE}/contracts/${encodeURIComponent(token)}`)
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || 'Could not load contract');
-        return body.contract;
-      })
-      .then((next) => {
+    fetchContractByToken(token)
+      .then((result) => {
         if (cancelled) return;
+        if (!result.ok) {
+          setLoadError({ kind: result.kind, message: result.message });
+          return;
+        }
+        const next = result.contract;
         setContract(next);
         // Seed the signature field from THIS contract's own recipient —
         // never from whatever a previous token's signer typed.
@@ -209,14 +211,11 @@ export default function ContractSignPage() {
         }));
         setSigned(next.status === 'signed');
       })
-      .catch((err) => {
-        if (!cancelled) setError(err.message || 'Could not load contract');
-      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [token]);
+  }, [token, loadAttempt]);
 
   const canSubmit = useMemo(() => {
     if (contract?.requiresSignature === false) return false;
@@ -259,13 +258,17 @@ export default function ContractSignPage() {
       });
       const body = await res.json().catch(() => ({}));
       if (submittedToken !== tokenRef.current) return;
-      if (!res.ok) throw new Error(body.error || 'Could not sign contract');
+      if (!res.ok) {
+        const err = new Error(body.error || 'Could not sign contract');
+        err.fromServer = true;
+        throw err;
+      }
       setContract(body.contract);
       setAutopaySetup(body.autopaySetup || null);
       setSigned(true);
     } catch (err) {
       if (submittedToken !== tokenRef.current) return;
-      setError(err.message || 'Could not sign contract');
+      setError(err?.fromServer ? err.message : 'Could not reach Waves to submit your signature. Please check your connection and try again.');
     } finally {
       if (submittedToken === tokenRef.current) setSubmitting(false);
     }
@@ -283,8 +286,16 @@ export default function ContractSignPage() {
     );
   }
 
-  if (error && !contract) {
-    return <ContractError title="We could not open that contract" message={error} />;
+  if (loadError) {
+    const retry = loadError.kind === 'error' ? () => setLoadAttempt((n) => n + 1) : null;
+    return (
+      <ContractError
+        state={loadError.kind}
+        title="We could not open that contract"
+        message={loadError.message}
+        onRetry={retry}
+      />
+    );
   }
 
   if (!contract) {

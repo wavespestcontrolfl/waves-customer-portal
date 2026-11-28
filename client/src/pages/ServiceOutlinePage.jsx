@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useNoIndexMeta, usePageTitle } from "../hooks/useNoIndexMeta";
 import {
   BadgeCheck,
   Bell,
@@ -758,6 +759,8 @@ function SnapshotAside({ content, today }) {
 export default function ServiceOutlinePage() {
   const { token } = useParams();
   useGlassSurface(true);
+  useNoIndexMeta("noindex,nofollow,noarchive");
+  const prevTokenRef = useRef(token);
   const [packet, setPacket] = useState(null);
   const [loading, setLoading] = useState(true);
   // { kind: 'gone' | 'transient', message } — never a raw HTTP status.
@@ -766,10 +769,10 @@ export default function ServiceOutlinePage() {
 
   useEffect(() => {
     let cancelled = false;
-    const meta = document.querySelector('meta[name="robots"]') || document.createElement("meta");
-    meta.setAttribute("name", "robots");
-    meta.setAttribute("content", "noindex,nofollow,noarchive");
-    if (!meta.parentNode) document.head.appendChild(meta);
+    if (prevTokenRef.current !== token) {
+      prevTokenRef.current = token;
+      setPacket(null);
+    }
 
     setLoading(true);
     setError(null);
@@ -808,9 +811,7 @@ export default function ServiceOutlinePage() {
   }, [token, retryNonce]);
 
   const program = programFor(packet?.content);
-  useEffect(() => {
-    document.title = program.pageTitle;
-  }, [program.pageTitle]);
+  usePageTitle(program.pageTitle);
 
   if (loading) return <LoadingState />;
   if (error) {

@@ -17,15 +17,22 @@ export default function InstallPrompt() {
   }, []);
 
   useEffect(() => {
-    const dismissed = sessionStorage.getItem('pwaPromptDismissed');
-    if (dismissed) return;
+    let dismissed = null;
+    try {
+      dismissed = sessionStorage.getItem('pwaPromptDismissed');
+    } catch {
+      // Private browsing / restricted storage — fall through cleanly.
+    }
+    if (dismissed) return undefined;
 
+    let timerId = null;
     function handlePrompt(e) {
       e.preventDefault();
       setDeferredPrompt(e);
+      if (timerId) clearTimeout(timerId);
       // Show after 30 seconds on login only; the authenticated portal has
       // fixed navigation and support actions at the bottom of the screen.
-      setTimeout(() => {
+      timerId = setTimeout(() => {
         if (window.location.pathname !== '/login') return;
         if (!window.matchMedia('(max-width: 900px)').matches) return;
         setShow(true);
@@ -33,7 +40,10 @@ export default function InstallPrompt() {
     }
 
     window.addEventListener('beforeinstallprompt', handlePrompt);
-    return () => window.removeEventListener('beforeinstallprompt', handlePrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handlePrompt);
+      if (timerId) clearTimeout(timerId);
+    };
   }, []);
 
   useEffect(() => {
@@ -53,7 +63,11 @@ export default function InstallPrompt() {
 
   function dismiss() {
     setShow(false);
-    sessionStorage.setItem('pwaPromptDismissed', '1');
+    try {
+      sessionStorage.setItem('pwaPromptDismissed', '1');
+    } catch {
+      // Private browsing / restricted storage.
+    }
   }
 
   if (!show || !mobileEligible || pathname !== '/login') return null;
