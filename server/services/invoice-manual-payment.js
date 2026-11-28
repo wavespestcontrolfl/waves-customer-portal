@@ -215,13 +215,22 @@ async function checkoutTenderIsSoleMoney(trx, locked, paymentId) {
 }
 
 async function lockInvoiceOwnerCustomerFirst(trx, invoice) {
-  // Acquire customers FOR UPDATE BEFORE releaseCombinedSessionBeforeCollection
-  // (which takes pay.combined.customer + may write invoices in clearPaymentIntentStamps)
-  // so manual-payment, reconcile, and apply-credit all share the exact
-  // customer -> pay.combined.customer -> invoice lock hierarchy.
+  // Preserve the repo-wide lock hierarchy:
+  // pay.combined.customer (advisory) -> customers FOR UPDATE -> invoices FOR UPDATE.
+  // Acquiring pay.combined.customer BEFORE customers aligns with Bill-To edits
+  // (admin-customers.js), customer merges (customer-dedupe.js), and /setup (stripe.js),
+  // while locking customers before releaseCombinedSessionBeforeCollection (which
+  // re-acquires pay.combined.customer re-entrantly and writes invoices) aligns with
+  // apply-credit (admin-invoices.js).
   let ownerId = invoice.customer_id ? String(invoice.customer_id) : null;
   let custRow = null;
   for (let attempt = 0; attempt < 4; attempt++) {
+    if (ownerId && typeof trx.raw === 'function') {
+      const payCombined = require('./pay-combined');
+      if (typeof payCombined.lockCombinedCustomers === 'function') {
+        await payCombined.lockCombinedCustomers(trx, [ownerId]);
+      }
+    }
     custRow = ownerId
       ? await trx('customers').where({ id: ownerId }).forUpdate().first('id', 'payer_id')
       : null;

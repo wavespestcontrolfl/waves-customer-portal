@@ -212,6 +212,12 @@ async function lockInvoiceOwnerCustomerFirst(trx, invoice) {
   // apply-credit's customers -> invoices lock hierarchy.
   let ownerId = invoice.customer_id ? String(invoice.customer_id) : null;
   for (let attempt = 0; attempt < 4; attempt++) {
+    if (ownerId && typeof trx.raw === 'function') {
+      const payCombined = require('../services/pay-combined');
+      if (typeof payCombined.lockCombinedCustomers === 'function') {
+        await payCombined.lockCombinedCustomers(trx, [ownerId]);
+      }
+    }
     if (ownerId) {
       await trx('customers').where({ id: ownerId }).forUpdate().first('id', 'payer_id');
     }
