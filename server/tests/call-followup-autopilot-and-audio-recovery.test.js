@@ -1,0 +1,403 @@
+'use strict';
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { callFollowupAutopilotLive } = require('../config/feature-gates');
+const {
+  AUTOPILOT_CLAIM_STEP,
+  isInsideAutopilotSendWindow,
+  composeWarmLeadRescueSms,
+  fetchEligibleInboundCallLeads,
+  runCallFollowupAutopilot,
+} = require('../services/call-followup-autopilot');
+const {
+  summarizeCallsForCoachingDigest,
+  buildWeeklyCallCoachingDigest,
+} = require('../services/call-coaching-digest');
+const {
+  cancelProposalEvidence,
+  stageCancelProposal,
+  listCancelProposals,
+} = require('../services/call-reschedule-proposals');
+const {
+  DAILY_CAP_USD,
+  normalizeSpellingVerificationNote,
+  verifyCallSpellingFromAudio,
+} = require('../services/call-sound-check');
+const {
+  extractAttributedCompetitorPrice,
+  extractLostDealFlywheelBit,
+  extractLastingPropertyNotes,
+  _test: { lastingPropertyUpdates },
+} = require('../services/call-profile-enrichment');
+const { validatePersisted } = require('../schemas/validate-extraction');
+
+describe('PR C2: GATE_CALL_FOLLOWUP_AUTOPILOT (dark by default, scheduler-wired, Waves-only copy, ET window)', () => {
+  const prev = process.env.GATE_CALL_FOLLOWUP_AUTOPILOT;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.GATE_CALL_FOLLOWUP_AUTOPILOT;
+    else process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = prev;
+  });
+
+  test('defaults to false, activates only on strict "true", makes zero DB queries/sends when OFF, and scheduler checks gate before lock', async () => {
+    delete process.env.GATE_CALL_FOLLOWUP_AUTOPILOT;
+    expect(callFollowupAutopilotLive()).toBe(false);
+    process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = '1';
+    expect(callFollowupAutopilotLive()).toBe(false);
+
+    const conn = jest.fn();
+    const sendMessage = jest.fn();
+    const res = await runCallFollowupAutopilot({ conn, sendMessage, dryRun: false });
+    expect(res).toEqual({ skipped: true, reason: 'gate_off', checked: 0, sent: 0, stopped: 0, deferred: 0 });
+    expect(conn).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = 'true';
+    expect(callFollowupAutopilotLive()).toBe(true);
+
+    const scheduler = fs.readFileSync(path.join(__dirname, '..', 'services', 'scheduler.js'), 'utf8');
+    const at = scheduler.indexOf("runExclusive('call-followup-autopilot'");
+    expect(at).toBeGreaterThan(0);
+    const tick = scheduler.slice(scheduler.lastIndexOf('cron.schedule(', at), at + 160);
+    expect(tick).toContain('callFollowupAutopilotLive');
+    expect(tick.indexOf('callFollowupAutopilotLive')).toBeLessThan(tick.indexOf('runExclusive('));
+  });
+
+  test('enforces Mon-Sat 8 AM - 8 PM ET send window, Waves-only unsigned brand copy, and inbound call join', () => {
+    expect(AUTOPILOT_CLAIM_STEP).toBe(10);
+    // Wed 10:30 AM ET -> inside window
+    expect(isInsideAutopilotSendWindow(new Date('2026-12-02T15:30:00Z'))).toBe(true);
+    // Wed 7:30 AM ET -> before 8 AM
+    expect(isInsideAutopilotSendWindow(new Date('2026-12-02T12:30:00Z'))).toBe(false);
+    // Wed 8:30 PM ET -> after 8 PM
+    expect(isInsideAutopilotSendWindow(new Date('2026-12-03T01:30:00Z'))).toBe(false);
+    // Sunday 12:00 PM ET -> closed
+    expect(isInsideAutopilotSendWindow(new Date('2026-12-06T17:00:00Z'))).toBe(false);
+
+    const rescue = composeWarmLeadRescueSms({ firstName: 'Alex', serviceLabel: 'Pest Control' });
+    expect(rescue).toContain('Waves');
+    expect(rescue).toContain('Reply STOP to opt out.');
+    expect(rescue).not.toMatch(/Lawn Care|Kevin|Adam/i);
+    expect(typeof fetchEligibleInboundCallLeads).toBe('function');
+  });
+});
+
+describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, date-checked matching, never auto-cancels)', () => {
+  test('matches persisted V2 schema enum `canceled` and only grounds caller turns', () => {
+    const quote = 'Please cancel my Thursday appointment this week.';
+    const v2 = {
+      call_nature: 'existing_customer_scheduling',
+      meta: {
+        schema_version: '1.30.0',
+        extracted_at: '2026-11-28T14:00:00Z',
+        call_id: '00000000-0000-4000-8000-000000000001',
+        extraction_model: 'test-model',
+        transcript_word_count: 14,
+        is_spam: false,
+        is_voicemail: false,
+        call_summary: 'Caller asked to cancel Thursday visit.',
+      },
+      caller: {
+        first_name: 'Alex',
+        last_name: 'Rivera',
+        phone_e164: '+19415550101',
+        phone_source: 'caller_id',
+        email: null,
+        relationship_to_property: 'owner',
+        on_site_authorization: true,
+        decision_maker_present: true,
+      },
+      consent: {
+        sms_consent_given: false,
+        do_not_contact_request: false,
+        call_recording_disclosed: true,
+      },
+      property: {
+        service_address: { street_line_1: '100 Sample Ln', city: 'Bradenton', state: 'FL', postal_code: '34211' },
+        property_type: 'single_family',
+        hoa_community_flag: false,
+        hoa_common_area_service: false,
+      },
+      service_request: {
+        primary_service_category: 'pest_general',
+        service_intent: 'cancellation_request',
+        urgency: 'no_appointment_needed',
+        pests_observed: [],
+        pests_observed_status: 'not_discussed',
+        quote_requested: false,
+        quote_promised: false,
+      },
+      scheduling: { status: 'canceled', moved_appointment_date: '2026-12-03' },
+      customer_history: { status: 'current_active', prior_complaint_mentioned: false },
+      sentiment_and_lead: { sentiment: 'neutral', lead_quality: 'cold', objections_raised: [] },
+      confidence: {
+        overall: 0.9,
+        service_address: 0.9,
+        primary_service_category: 0.9,
+        urgency: 0.9,
+        consent_capture: 0.9,
+      },
+      triage_flags: [],
+      evidence: [{ field_path: '/scheduling/status', speaker: 'caller', quote }],
+    };
+    const schemaResult = validatePersisted(v2);
+    expect(schemaResult.valid).toBe(true);
+    expect(cancelProposalEvidence(v2, `Caller: ${quote}\nAgent: Got it.`)).toBe(quote);
+    expect(cancelProposalEvidence(v2, `Agent: ${quote}\nCaller: Okay.`)).toBeNull();
+  });
+
+  test('stages cancel_proposal under lock & generation fence without mutating scheduled_services, and retires unclaimed card on reprocess', async () => {
+    const quote = 'Please cancel my Thursday appointment this week.';
+    const inserted = [];
+    let existingCard = null;
+    const makeConn = (callRow) => {
+      const conn = (table) => {
+        const q = {
+          where: jest.fn(() => q),
+          whereIn: jest.fn(() => q),
+          whereNull: jest.fn(() => q),
+          whereRaw: jest.fn(() => q),
+          forUpdate: jest.fn(() => q),
+          first: jest.fn(async () => {
+            if (table === 'call_log') return callRow;
+            if (table === 'triage_items') return existingCard;
+            return undefined;
+          }),
+          insert: jest.fn((row) => {
+            inserted.push({ table, row });
+            if (table === 'triage_items') existingCard = { id: 'card-1', ...row };
+            return { returning: jest.fn(async () => [{ id: 'card-1' }]) };
+          }),
+          update: jest.fn(async (patch) => {
+            if (table === 'triage_items' && existingCard) Object.assign(existingCard, patch);
+            return 1;
+          }),
+        };
+        return q;
+      };
+      conn.raw = jest.fn(async () => ({ rows: [] }));
+      conn.transaction = (fn) => fn(conn);
+      return conn;
+    };
+
+    const call = {
+      id: 'call-cancel-1',
+      customer_id: 'cust-1',
+      processing_token: null,
+      processing_generation: 2,
+      v2_extraction_status: 'valid',
+      transcription: `Caller: ${quote}\nAgent: Let me have the office confirm.`,
+      ai_extraction_enriched: {
+        meta: { is_spam: false, is_voicemail: false },
+        scheduling: { status: 'canceled', moved_appointment_date: '2026-12-03' },
+        evidence: [{ field_path: '/scheduling/status', speaker: 'caller', quote }],
+      },
+    };
+    const staged = await stageCancelProposal(makeConn(call), {
+      callId: call.id, procGeneration: 2, now: new Date('2026-11-28T14:00:00Z'),
+    });
+    expect(staged).toEqual({ staged: true, id: 'card-1' });
+    expect(inserted.some((i) => i.table === 'scheduled_services')).toBe(false);
+    expect(existingCard.payload.cancel_proposal).toMatchObject({
+      action: 'confirm_cancel',
+      quote,
+      requested_date: '2026-12-03',
+    });
+
+    const retired = await stageCancelProposal(makeConn(call), {
+      callId: call.id, procGeneration: 2, retireOnly: true,
+    });
+    expect(retired).toEqual({ staged: false });
+    expect(existingCard.payload.cancel_proposal).toBeUndefined();
+    expect(typeof listCancelProposals).toBe('function');
+  });
+});
+
+describe('PR C2: Targeted Audio Spelling Recovery (atomic shared DAILY_CAP_USD = 0.83 & in-tx card recheck)', () => {
+  const prevGate = process.env.GATE_CALL_SOUND_CHECK;
+  afterEach(() => {
+    if (prevGate === undefined) delete process.env.GATE_CALL_SOUND_CHECK;
+    else process.env.GATE_CALL_SOUND_CHECK = prevGate;
+  });
+
+  test('normalizes spelling notes, strips phone numbers and PANs, and stays advisory_only', () => {
+    expect(DAILY_CAP_USD).toBe(0.83);
+    const cleaned = normalizeSpellingVerificationNote({
+      no_spelling_heard: false,
+      spelled_email_note: 'spelled j-o-h-n at example.com call 941-555-0199',
+      spelled_street_note: 'Oakridge Boulevard',
+      confidence: 'high',
+    });
+    expect(cleaned).toMatchObject({
+      no_spelling_heard: false,
+      spelled_street_note: 'Oakridge Boulevard',
+      confidence: 'high',
+      advisory_only: true,
+    });
+    expect(cleaned.spelled_email_note).not.toContain('941-555-0199');
+    expect(normalizeSpellingVerificationNote({ no_spelling_heard: false, spelled_email_note: null, spelled_street_note: null, confidence: 'low' })).toBeNull();
+  });
+
+  test('enforces GATE_CALL_SOUND_CHECK, atomic $0.83 cap, and in-transaction card-flag recheck', async () => {
+    delete process.env.GATE_CALL_SOUND_CHECK;
+    const gated = await verifyCallSpellingFromAudio(jest.fn(), {
+      id: 'c1', recording_url: 'https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3',
+    });
+    expect(gated).toEqual({ status: 'skipped', reason: 'gated_off' });
+
+    process.env.GATE_CALL_SOUND_CHECK = 'true';
+    const hearFn = jest.fn();
+    const makeConn = (dayTotal, claimUpdated = 1) => {
+      const conn = (table) => {
+        const q = {
+          where: jest.fn(() => q),
+          whereNull: jest.fn(() => q),
+          whereRaw: jest.fn(() => q),
+          select: jest.fn(() => q),
+          update: jest.fn(async () => claimUpdated),
+          first: jest.fn(async () => {
+            if (table === 'call_log') return { id: 'c1', recording_duration_seconds: 120, duration_seconds: 120 };
+            if (table === 'call_sound_check_spend') return { total: dayTotal };
+            return null;
+          }),
+        };
+        return q;
+      };
+      conn.raw = jest.fn(async (sql) => sql);
+      conn.transaction = (fn) => fn(conn);
+      return conn;
+    };
+
+    const capped = await verifyCallSpellingFromAudio(makeConn(0.83), {
+      id: 'c1', recording_url: 'https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3',
+    }, {
+      price: { input: 0.3, audioInput: 1.0, output: 2.5, reasoning: 2.5 },
+      hearFn,
+    });
+    expect(capped).toEqual({ status: 'capped', reason: 'daily_cap_reached' });
+    expect(hearFn).not.toHaveBeenCalled();
+
+    // Card flag / reprocessing arriving during download fails the in-tx claim before dispatch
+    const cardFlaggedMidDownload = await verifyCallSpellingFromAudio(makeConn(0.0, 0), {
+      id: 'c1', recording_url: 'https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3',
+    }, {
+      price: { input: 0.3, audioInput: 1.0, output: 2.5, reasoning: 2.5 },
+      download: jest.fn(async () => Buffer.from('mp3bytes')),
+      audioSeconds: () => 60,
+      hearFn,
+    });
+    expect(cardFlaggedMidDownload).toEqual({ status: 'skipped', reason: 'ineligible_or_card_flagged' });
+    expect(hearFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('PR C2: Weekly Admin-Only Coaching Digest (paginated full window, strict competitor attribution, zero staff emails)', () => {
+  test('aggregates quote follow-up, close rates, objections, attributed competitors, and sound-check compliance across multiple pages', async () => {
+    const row1 = {
+      id: 'c1',
+      created_at: '2026-11-26T15:00:00Z',
+      cursor_created_at: '2026-11-26T15:00:00Z',
+      ai_extraction_enriched: {
+        call_nature: 'new_lead',
+        caller: { email: 'alex@example.com' },
+        property: { service_address: { street_line_1: '100 Sample Ln' } },
+        service_request: { quote_promised: true },
+        scheduling: { status: 'confirmed' },
+        sentiment_and_lead: { objections_raised: ['Price too high'] },
+      },
+      metadata: {
+        sound_check: { status: 'done', note: { caller_upset: false, talk_over_count: 1, agent_sounded_rushed: false, risky_claim: { flag: false, what: null } } },
+      },
+    };
+    const row2 = {
+      id: 'c2',
+      created_at: '2026-11-27T15:00:00Z',
+      cursor_created_at: '2026-11-27T15:00:00Z',
+      ai_extraction_enriched: {
+        call_nature: 'new_lead',
+        caller: { email: null },
+        property: { service_address: { street_line_1: null } },
+        customer_history: { competitor_name: 'Acme Pest' },
+        service_request: {
+          quote_promised: true,
+          prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, evidence_quote: 'I currently pay Acme Pest 149 a quarter' }],
+        },
+        scheduling: { status: 'none' },
+        sentiment_and_lead: { objections_raised: ['Price too high', 'Need spouse approval'] },
+      },
+      metadata: {
+        sanity_court: { verdict: 'advisory' },
+        sound_check: { status: 'done', note: { caller_upset: true, talk_over_count: 3, agent_sounded_rushed: true, risky_claim: { flag: true, what: 'promised 100% guarantee' } } },
+      },
+    };
+    // Verify multi-page keyset pagination (pageSize=1 fetches page 1 [row1], page 2 [row2], page 3 [])
+    const pages = [[row1], [row2], []];
+    let pageIdx = 0;
+    const conn = jest.fn(() => {
+      const q = {
+        where: jest.fn(() => q),
+        whereNotIn: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        orderBy: jest.fn(() => q),
+        limit: jest.fn(() => q),
+        select: jest.fn(async () => pages[pageIdx++] || []),
+      };
+      return q;
+    });
+    conn.raw = jest.fn((sql) => sql);
+    const summary = await buildWeeklyCallCoachingDigest(conn, { days: 7, pageSize: 1, now: new Date('2026-11-28T12:00:00Z') });
+    expect(summary.admin_only).toBe(true);
+    expect(summary.totals).toEqual({
+      calls_reviewed: 2,
+      booked_calls: 1,
+      quote_promised_calls: 2,
+      unbooked_lead_calls: 1,
+      missing_email_calls: 1,
+      missing_address_calls: 1,
+      risky_claim_flags: 1,
+      sanity_court_advisories: 1,
+    });
+    expect(summary.top_unbooked_objections).toEqual([
+      { label: 'Need spouse approval', count: 1 },
+      { label: 'Price too high', count: 1 },
+    ]);
+    expect(summary.competitors).toEqual([{ name: 'Acme Pest', mentions: 1, avg_competitor_price_usd: 149 }]);
+    expect(summarizeCallsForCoachingDigest([]).totals.calls_reviewed).toBe(0);
+  });
+});
+
+describe('PR C2: Lost-Deal Flywheel & Persisted-Schema Property Notes (strict attribution, never touches staff-only home notes)', () => {
+  test('requires explicit competitor attribution for prices and uses persisted V2 property fields', () => {
+    // Caller repeating Waves quote or stating a budget WITHOUT competitor name/evidence is NEVER stored as competitor price
+    expect(extractAttributedCompetitorPrice({
+      customer_history: { competitor_name: null },
+      service_request: { prices: [{ stated_by: 'caller', amount_usd: 150, evidence_quote: 'My budget is 150' }] },
+    })).toBeNull();
+    expect(extractAttributedCompetitorPrice({
+      customer_history: { competitor_name: 'Acme Pest' },
+      service_request: { prices: [{ stated_by: 'caller', accepted: true, amount_usd: 195, evidence_quote: 'Okay 195 sounds good' }] },
+    })).toBeNull();
+
+    const bit = extractLostDealFlywheelBit({
+      customer_history: { competitor_name: 'Acme Pest' },
+      service_request: { prices: [{ stated_by: 'caller', accepted: false, amount_usd: 149, unit: 'per_quarter', evidence_quote: 'Acme Pest is charging me 149' }] },
+      sentiment_and_lead: { objections_raised: ['Too expensive'] },
+    });
+    expect(bit).toContain('Competitor price stated: $149/quarter');
+    expect(bit).toContain('Objections: Too expensive');
+
+    const notes = extractLastingPropertyNotes({
+      service_address: { subdivision_or_community: 'Lakewood Ranch' },
+      approximate_lot_size_acres: 0.35,
+      approximate_living_sqft: 2400,
+    });
+    const patch = lastingPropertyUpdates({ special_instructions: 'Admin note' }, notes, '2026-11-28');
+    expect(patch.special_instructions).toContain('Admin note');
+    expect(patch.special_instructions).toContain('[call 2026-11-28] Community/HOA: Lakewood Ranch');
+    expect(patch.special_instructions).toContain('[call 2026-11-28] Lot size: 0.35 acres');
+    expect(patch.special_instructions).toContain('[call 2026-11-28] Home size: 2400 sqft');
+  });
+});

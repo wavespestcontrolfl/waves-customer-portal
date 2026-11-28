@@ -5247,6 +5247,20 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // EVERY 15 MIN — Call follow-up autopilot warm-lead rescue SMS (PR C2).
+  // Ships 100% DARK behind GATE_CALL_FOLLOWUP_AUTOPILOT; exits BEFORE acquiring DB lock while off.
+  cron.schedule('*/15 * * * *', async () => {
+    if (require('../config/feature-gates').callFollowupAutopilotLive?.() !== true) return;
+    try {
+      await runExclusive('call-followup-autopilot', async () => {
+        const { runCallFollowupAutopilot } = require('./call-followup-autopilot');
+        await runCallFollowupAutopilot();
+      });
+    } catch (err) {
+      logger.error(`[call-followup-autopilot] tick failed: ${err.code || err.name || 'error'}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // EVERY MIN — booked lead calls: the
   // 15-minute reminder, the press-1 ring at the booked time, and the 8 AM
   // bell for a time question never answered (lead-callback-scheduler.js).
