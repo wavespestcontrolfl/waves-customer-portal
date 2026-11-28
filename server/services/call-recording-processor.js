@@ -262,6 +262,124 @@ const {
   reconcilePriorEpisodeOnCallCompletion,
   resolveFirstTouchCallLeadSource,
 } = require('./call-episode-reconciliation');
+const { callRetireV1ExtractionLive } = require('../config/feature-gates');
+const { evaluateCallSanityCourt } = require('./call-sanity-court');
+const {
+  synthesizeExtractedFromV2,
+  maybePreRunV2ToRetireV1,
+  resolveV1OrPreRun,
+  preRunV2ElapsedMs,
+  startGuardedParallelTask,
+} = require('./call-v1-retirement');
+
+const preRunV2ResultFrom = (preRun) => (preRun && preRun.v2Result ? preRun.v2Result : null);
+
+function isV1ExtractionRetirementActive() {
+  return callRetireV1ExtractionLive()
+    && CALL_EXTRACTION_V2_ENABLED
+    && CALL_EXTRACTION_V2_DRIVES_ROUTING
+    && callExtractionV2PrimaryEnabled();
+}
+
+async function runV2FirstIfV1Retired({
+  call, callSid, transcription, contactPhone, knownCaller, knownCallerLookupFailed,
+  bookableServiceNames, priorCall, assessmentLaneActive, systemPromptLayout, stageTimings,
+}) {
+  const startedAt = callStartedAt(call) || call.created_at;
+  return maybePreRunV2ToRetireV1({
+    enabled: isV1ExtractionRetirementActive(),
+    runV2: () => extractCallDataV2Raw(transcription, contactPhone, {
+      callStartedAt: startedAt,
+      callId: call.id,
+      bookableServiceNames,
+      knownCaller,
+      callerIdName: callerIdNameForPrompt(call),
+      priorCall,
+      callDirection: isOutboundCall(call) ? 'outbound' : 'inbound',
+      ...(assessmentLaneActive ? { agentProposedSlotCommitment: true } : {}),
+      systemPromptLayout,
+    }),
+    isV2Extraction,
+    synthesize: (v2Ext) => synthesizeExtractedFromV2(v2Ext, {
+      flatView,
+      normalizeCallExtraction,
+      etWallClock: v2IsoToEtWallClock,
+      knownCallerAudit: knownCallerAuditStamp(knownCaller, { lookupFailed: knownCallerLookupFailed }),
+    }),
+    stageTimings,
+    logger,
+    maskedCallSid: maskSid(callSid),
+  });
+}
+
+function startParallelLeadSynopsis({
+  transcription, extracted, knownCaller, customerId, knownCallerLookupFailed,
+  appointmentResult, callQuotePromised, emailReviewHeldThisRun,
+}) {
+  if (!transcription || extracted.is_spam || extracted.is_voicemail) {
+    return Promise.resolve(null);
+  }
+  return startGuardedParallelTask(async () => {
+    const synopsisCaller = leadSynopsisCallerState({ knownCaller, customerId, lookupFailed: knownCallerLookupFailed });
+    const synopsisRecord = synopsisCaller.currentCustomer ? {} : await readLeadSynopsisRecordState(customerId);
+    let synopsis = null;
+    synopsis = await resolveLeadSynopsis(transcription, {
+      currentCustomer: synopsisCaller.currentCustomer,
+      facts: buildLeadSynopsisFacts({
+        callerOnFile: synopsisCaller.callerOnFile, appointmentResult, quotePromised: callQuotePromised,
+        ...synopsisRecord, emailHeld: emailReviewHeldThisRun,
+      }),
+    });
+    if (synopsis) {
+      return synopsis;
+    }
+    return null;
+  }, (err) => logger.error(`[call-proc] Synopsis failed (non-blocking): ${err.message}`));
+}
+
+function matchCatalogServiceForSanityCourt(bookableCallServices, extracted) {
+  const list = Array.isArray(bookableCallServices) ? bookableCallServices : [];
+  const target = String(extracted?.specific_service_name || extracted?.matched_service || '').trim().toLowerCase();
+  if (!target || !list.length) return null;
+  return list.find((s) => String(s?.name || '').trim().toLowerCase() === target) || null;
+}
+
+async function resolveLinkedCustomerForSanityCourt(conn, customerId, knownCaller) {
+  if (customerId) {
+    const row = await conn('customers').where({ id: customerId }).first('last_name').catch(() => null);
+    if (row) return row;
+  }
+  if (knownCaller && knownCaller.last_name) return { last_name: knownCaller.last_name };
+  return null;
+}
+
+async function recordPreCommitSanityCourt(conn, {
+  call, procToken, extracted, v2Result, appointmentResult, customerId, knownCaller, bookableCallServices, v2ThirdPartyCallNature,
+}) {
+  try {
+    const linkedCustomer = await resolveLinkedCustomerForSanityCourt(conn, customerId, knownCaller);
+    const catalogService = matchCatalogServiceForSanityCourt(bookableCallServices, extracted);
+    const report = evaluateCallSanityCourt({
+      extracted,
+      v2Extraction: v2Result?.status === 'valid' ? v2Result.extraction : null,
+      appointmentResult,
+      catalogService,
+      linkedCustomer,
+      isOutbound: isOutboundCall(call),
+      thirdPartyCallNature: Boolean(v2ThirdPartyCallNature),
+    });
+    await conn('call_log')
+      .where({ id: call.id, processing_token: procToken })
+      .update({
+        metadata: conn.raw(
+          "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{sanity_court}', ?::jsonb, true)",
+          [JSON.stringify(report)],
+        ),
+      });
+  } catch (err) {
+    logger.warn(`[call-proc] sanity court record skipped: ${err.code || err.name || 'db_error'}`);
+  }
+}
 
 // Prod technician row is named "Adam" (verified 2026-07-08) — the old
 // 'Adam B.' default never name-matched and assignment survived only on the
@@ -8262,9 +8380,15 @@ function auditCommercialQuoteBookableFor({ extracted = {}, transcription = '', s
 // books — the views commercialQuoteBookableFor judges) resolves to the Waves
 // Assessment catalog row. FAILS CLOSED: no catalog, a view that resolves elsewhere or
 // to nothing, a re-service revisit, any error.
+// Independent V1+V2 agreement required for commercial bookings and whole-structure
+// unit waivers: when V1 was retired on this pass, fail CLOSED to office review.
+const isV1RetiredExtraction = (extracted, preAdoptionExtracted) =>
+  extracted?.v1_retired === true || preAdoptionExtracted?.v1_retired === true;
+
 function commercialAssessmentBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
   return (v2Extraction = null) => {
     try {
+      if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return false;
       if (!Array.isArray(services) || !services.length) return false;
       const views = [];
       if (preAdoptionExtracted) views.push(preAdoptionExtracted);
@@ -8305,6 +8429,7 @@ function auditCommercialAssessmentBookableFor({ extracted = {}, transcription = 
 function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
   return (quoted, v2Extraction = null) => {
     try {
+      if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return false;
       if (!Array.isArray(services) || !services.length) return false;
       const views = [];
       if (preAdoptionExtracted) views.push(preAdoptionExtracted);
@@ -8342,6 +8467,7 @@ function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = nul
 // gate, and the V2-overridden view the approved booking will book. Returns the
 // SAME verdict object unless the waiver applies.
 function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, preAdoptionExtracted = null, transcription = '', services = [], property = null, v2Extraction = null, unclearServiceAssessment = false } = {}) {
+  if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return addressValidation;
   // The call carries the unclear-service signal (with the Assessment gate on): routing may
   // force the Waves Assessment row, which is not a whole-structure service.
   if (unclearServiceAssessment && serviceMayForceAssessment(v2Extraction)) return addressValidation;
@@ -10665,6 +10791,11 @@ function finalizeV2Extraction(rawText, { callId = null, extractionModel, promptV
 }
 
 async function extractCallDataV2(transcription, callerPhone, opts = {}) {
+  if (opts && opts.preRunV2Result) return opts.preRunV2Result;
+  return extractCallDataV2Raw(transcription, callerPhone, opts);
+}
+
+async function extractCallDataV2Raw(transcription, callerPhone, opts = {}) {
   const keyFor = (provider) => {
     if (provider === 'openai') return !!process.env.OPENAI_API_KEY;
     if (provider === 'anthropic') return !!process.env.ANTHROPIC_API_KEY;
@@ -12982,11 +13113,15 @@ const CallRecordingProcessor = {
       }
     }
 
+    const retiredV1PreRun = await runV2FirstIfV1Retired({
+      call, callSid, transcription, contactPhone, knownCaller, knownCallerLookupFailed,
+      bookableServiceNames, priorCall, assessmentLaneActive, systemPromptLayout, stageTimings,
+    });
     let extracted;
     try {
       const extractStartedAt = Date.now();
       const v1ProviderMeta = {};
-      extracted = await extractCallData(transcription, contactPhone, { callStartedAt: callStartedAt(call) || call.created_at, knownCaller, bookableServiceNames, priorCall, callDirection: isOutboundCall(call) ? 'outbound' : 'inbound', providerMeta: v1ProviderMeta });
+      extracted = await resolveV1OrPreRun(retiredV1PreRun, () => extractCallData(transcription, contactPhone, { callStartedAt: callStartedAt(call) || call.created_at, knownCaller, bookableServiceNames, priorCall, callDirection: isOutboundCall(call) ? 'outbound' : 'inbound', providerMeta: v1ProviderMeta }));
       stageTimings.extraction_v1_ms = Date.now() - extractStartedAt;
       if (extracted && typeof extracted === 'object') {
         extracted = { ...extracted, known_caller: knownCallerAuditStamp(knownCaller, { lookupFailed: knownCallerLookupFailed }) };
@@ -13070,6 +13205,7 @@ const CallRecordingProcessor = {
           // agent-proposed slot shape for the booking this lane can now clear.
           ...(assessmentLaneActive ? { agentProposedSlotCommitment: true } : {}),
           systemPromptLayout,
+          preRunV2Result: preRunV2ResultFrom(retiredV1PreRun),
         });
         // An impossible spoken caller number (no NANP line has an area
         // code starting 0 or 1) is dropped from the V2 extraction
@@ -13104,7 +13240,7 @@ const CallRecordingProcessor = {
             v2AddressValidation = { status: 'api_unavailable', error: avErr.message };
           }
         }
-        stageTimings.extraction_v2_ms = Date.now() - v2StartedAt;
+        stageTimings.extraction_v2_ms = preRunV2ElapsedMs(retiredV1PreRun, Date.now() - v2StartedAt);
         const v2Update = {
           ai_extraction_enriched: v2Result.extraction ? JSON.stringify(v2Result.extraction) : null,
           ai_extraction_validation_errors: v2Result.errors ? JSON.stringify(v2Result.errors) : null,
@@ -13612,6 +13748,9 @@ const CallRecordingProcessor = {
         noTextHoldArming = true;
         if (!(await armCallbackNumberHoldAtDecision({ cardExtraction: v2Result.extraction }))) return abandonToPeer('the disclaimed-number hold write');
       }
+      await recordPreCommitSanityCourt(db, {
+        call, procToken, extracted, v2Result, appointmentResult: null, customerId: null, knownCaller, bookableCallServices, v2ThirdPartyCallNature,
+      });
       const terminalSettled = await db.transaction(async (trx) => {
         const settled = await clearStampAndRestoreLead(call, procToken, callSid, trx, { mode: 'retire' });
         if (!settled) return false;
@@ -25009,71 +25148,19 @@ const CallRecordingProcessor = {
     // (codex #3677 P1). This is the last gate before the terminal write,
     // which is itself token-fenced.
     if (!(await stillOwnsClaim())) return abandonToPeer('the synopsis and scoring writes');
-    // Step 7b: Generate lead synopsis (Sales Strategist analysis)
-    let synopsis = null;
-    if (transcription && !extracted.is_spam && !extracted.is_voicemail) {
-      try {
-        // A CURRENT customer (this pass's pre-lookup, and the SAME customer the
-        // pass resolved) skips the model and gets the gate sentence; everyone else gets the model plus the record
-        // facts this pass already holds (customer name / email: one small
-        // read of the final row, since the pass writes it in many branches).
-        const synopsisCaller = leadSynopsisCallerState({ knownCaller, customerId, lookupFailed: knownCallerLookupFailed });
-        const synopsisRecord = synopsisCaller.currentCustomer ? {} : await readLeadSynopsisRecordState(customerId);
-        synopsis = await resolveLeadSynopsis(transcription, {
-          currentCustomer: synopsisCaller.currentCustomer,
-          facts: buildLeadSynopsisFacts({
-            callerOnFile: synopsisCaller.callerOnFile, appointmentResult, quotePromised: callQuotePromised,
-            ...synopsisRecord, emailHeld: emailReviewHeldThisRun,
-          }),
-        });
-        if (synopsis) {
-          // generateLeadSynopsis's Step 0 gate answers with the literal
-          // "Not a new lead — no analysis needed." for, among others, "a
-          // callback or follow-up on an already-quoted job". That sentinel is
-          // a truthful per-CALL classification, so it still belongs on
-          // call_log — but it is NOT a lead-level fact, and writing it to the
-          // lead destroyed the strategist analysis the substantive call
-          // produced (2026-08-31). The column sits outside
-          // STAMPED_LEAD_RESTORE_FIELDS, so that loss is not even rollback-able.
-          const synopsisIsGateRefusal = LEAD_SYNOPSIS_GATE_REFUSAL_RE.test(synopsis);
-          // The gate above ran BEFORE this provider await, so ownership can
-          // have moved while the synopsis was generating. The write itself is
-          // TOKEN-FENCED rather than preceded by a check: a check-then-write
-          // still lets a peer reclaim between the two and a superseded pass
-          // overwrite the new owner's synopsis (codex #3677 P1). Zero rows
-          // means the claim moved; a thrown DB error still reaches the
-          // non-blocking catch below, as before.
-          const synopsisRows = await db('call_log')
-            .where({ id: call.id })
-            .where('processing_token', procToken)
-            .update({ lead_synopsis: synopsis });
-          if (!synopsisRows) return abandonToPeer('the synopsis write');
-          await updateUnifiedVoiceMessage(call, { ai_summary: synopsis });
-          // Also write to lead if one was created — never the gate refusal.
-          if (leadId && !synopsisIsGateRefusal) {
-            await db('leads').where({ id: leadId }).update({ lead_synopsis: synopsis }).catch(e => logger.warn(`[call-proc] Non-critical op failed: ${e.message}`));
-          }
-          logger.info(`[call-proc] Lead synopsis generated: ${synopsis.length} chars`);
-        }
-      } catch (err) {
-        logger.error(`[call-proc] Synopsis failed (non-blocking): ${err.message}`);
-      }
-    }
+    // Step 7b: Generate lead synopsis (Sales Strategist analysis) — launched concurrently
+    // with Step 8 CSR Coach scoring; each write keeps its own token-fenced guard.
+    const synopsisPromise = startParallelLeadSynopsis({
+      transcription, extracted, knownCaller, customerId, knownCallerLookupFailed,
+      appointmentResult, callQuotePromised, emailReviewHeldThisRun,
+    });
 
+    if (!(await stillOwnsClaim())) return abandonToPeer('CSR scoring and finalization');
     // Step 8: CSR Coach scoring — auto-score every transcribed call.
     // The inbound <Dial> simul-rings distinct per-person numbers; the staff leg
     // that pressed 1 is recorded in metadata.forward_acceptance by the
     // /inbound-forward-accept webhook. Resolve that to a CSR name when mapped,
     // and fall back to 'Unknown' so analytics aren't silently booked to one name.
-    // Re-checked here: the synopsis above is a provider await, so ownership
-    // can have moved since the last gate. Losing it ABANDONS rather than
-    // skipping scoring and carrying on into the finalization work — a
-    // superseded pass has no business doing either (codex #3677 P1).
-    if (!(await stillOwnsClaim())) return abandonToPeer('CSR scoring and finalization');
-    // A transferred call is scored on its HUMAN leg only — and not at all
-    // when that leg was rejected as implausible (the sentinel sits under the
-    // staff segment; scoring it would persist a meaningless CSR score and
-    // could file a bogus follow-up, codex r5 P1).
     const csrTranscript = recordedPartOfComposite(transcription) || transcription;
     if (csrTranscript && csrTranscript.length > 50 && csrTranscript !== TRANSCRIPTION_REJECTED_SENTINEL) {
       const CSRCoach = require('./csr/csr-coach');
@@ -25081,31 +25168,17 @@ const CallRecordingProcessor = {
         ? (() => { try { return JSON.parse(call.metadata); } catch { return {}; } })()
         : (call.metadata || {});
       const answeredByCsr = callMeta?.forward_acceptance?.csr_name || 'Unknown';
-      // Applicability (the 15-point rubric only describes an inbound
-      // new_lead call, 2026-09-23 audit) plus scoring itself are OWNED by
-      // csr-coach.js (moved 2026-09-24, codex r1 P2b) — this call is the
-      // processor's only decision point, and it just consumes the result.
       const csrOutcome = await CSRCoach.scoreCallIfApplicable({
         direction: isOutboundCall(call) ? 'outbound' : 'inbound',
         v2Extraction: v2Result?.extraction || null,
         v2Status: v2Result?.status || null,
-        // "V2 drives routing" (call-recording-processor.js ~64-71 contract):
-        // shadow mode (this false) restores the full legacy V1 drive, so v2's
-        // call_nature must never suppress scoring until routing is promoted
-        // (codex r1 P2a). Same enforce-mode test used elsewhere in this file.
         v2Promoted: CALL_EXTRACTION_V2_DRIVES_ROUTING && CALL_EXTRACTION_V2_ENABLED,
         maskedCallSid: maskSid(callSid),
-        contactPhone, // → callbackNumberCoachingNote's ANI-comparison (call-triage-flags.js P1)
-        // Checked inside, immediately before the score row is written: the
-        // provider await between here and there is minutes long.
+        contactPhone,
         stillOwnsClaim,
         csrName: answeredByCsr,
         customerId: customerId || null,
         callSource: call.to_phone || 'unknown',
-        // A transferred call's composite carries Sandy's leg ahead of the
-        // staff leg: the CSR is scored on the HUMAN leg only (Sandy's
-        // greeting / empathy / closing must not be awarded to the employee,
-        // codex r4 P1). The composite stays the call record.
         transcript: csrTranscript,
         metadata: {
           callSid,
@@ -25115,6 +25188,28 @@ const CallRecordingProcessor = {
         },
       });
       if (csrOutcome?.abandon) return abandonToPeer('finalization after CSR scoring');
+    }
+
+    let synopsis = null;
+    if (transcription && !extracted.is_spam && !extracted.is_voicemail) {
+      try {
+        synopsis = await synopsisPromise;
+        if (synopsis) {
+          const synopsisIsGateRefusal = LEAD_SYNOPSIS_GATE_REFUSAL_RE.test(synopsis);
+          const synopsisRows = await db('call_log')
+            .where({ id: call.id })
+            .where('processing_token', procToken)
+            .update({ lead_synopsis: synopsis });
+          if (!synopsisRows) return abandonToPeer('the synopsis write');
+          await updateUnifiedVoiceMessage(call, { ai_summary: synopsis });
+          if (leadId && !synopsisIsGateRefusal) {
+            await db('leads').where({ id: leadId }).update({ lead_synopsis: synopsis }).catch(e => logger.warn(`[call-proc] Non-critical op failed: ${e.message}`));
+          }
+          logger.info(`[call-proc] Lead synopsis generated: ${synopsis.length} chars`);
+        }
+      } catch (err) {
+        logger.error(`[call-proc] Synopsis failed (non-blocking): ${err.message}`);
+      }
     }
 
     if (newsletterCandidate && v2EmailBlocked) {
@@ -25549,6 +25644,9 @@ const CallRecordingProcessor = {
       for (const { entry } of pendingOnSiteAsks) await markOptinAsk(entry, 'not_sent:no_booking');
     }
 
+    await recordPreCommitSanityCourt(db, {
+      call, procToken, extracted, v2Result, appointmentResult, customerId, knownCaller, bookableCallServices, v2ThirdPartyCallNature,
+    });
     const liveLeadConversation = isLiveLeadConversation({
       call, extracted, leadId, finalStatus, nonLeadCall, voicemailLeadPath, transcription,
     });
