@@ -631,3 +631,54 @@ it("prompts before closing a bid when submission confirmation has unsaved edits"
   await waitFor(() => expect(screen.queryByLabelText("Confirmation number or receipt")).toBeNull());
   confirmSpy.mockRestore();
 });
+
+it("renders packet readiness and linked proposal margin from the bid detail response", async () => {
+  route({
+    "GET /admin/bid-desk/": () => reply({ bids: LIST }),
+    "GET /admin/bid-desk/b1": () => reply({
+      bid: bid(),
+      emails: [],
+      readiness: {
+        status: "blocked",
+        kit_coverage: { ready: 1, total: 4, percent: 25, unavailable: false, items: [] },
+        pricing: { linked: true, estimate_id: "e1", valid_through: "2026-12-01", revenue_total: 8000, cost_total: 5800, gross_margin_pct: 27.5, costing_complete: true },
+        blockers: [{ code: "kit_item_not_ready", message: "FDACS business license copy is Missing in Bid Kit" }],
+        warnings: [{ code: "thin_margin", message: "Estimated gross margin is 27.5% (below 35% target floor) — review pricing before submitting." }],
+        per_bid_actions: [],
+      },
+    }),
+  });
+  renderPage("/?bid=b1");
+  expect(await screen.findByText("Packet readiness")).toBeInTheDocument();
+  expect(screen.getByText("Blocked")).toBeInTheDocument();
+  expect(screen.getByText(/1 of 4 required papers ready \(25%\)/)).toBeInTheDocument();
+  expect(screen.getByText("27.5% gross margin (thin)")).toBeInTheDocument();
+});
+
+it("updates packet readiness after a bid save returns refreshed readiness", async () => {
+  const initialReadiness = {
+    status: "action_needed",
+    kit_coverage: { ready: 4, total: 4, percent: 100, unavailable: false, items: [] },
+    pricing: { linked: false },
+    blockers: [],
+    warnings: [{ code: "due_date_unconfirmed", message: "Confirm the bid due date so 14/7/2-day reminders and expiry checks lock in." }],
+    per_bid_actions: [],
+  };
+  const updatedReadiness = {
+    status: "ready",
+    kit_coverage: { ready: 4, total: 4, percent: 100, unavailable: false, items: [] },
+    pricing: { linked: false },
+    blockers: [],
+    warnings: [],
+    per_bid_actions: [],
+  };
+  route({
+    "GET /admin/bid-desk/": () => reply({ bids: LIST }),
+    "GET /admin/bid-desk/b1": () => reply({ bid: bid(), emails: [], readiness: initialReadiness }),
+    "PATCH /admin/bid-desk/b1": () => reply({ ok: true, bid: bid({ due_confirmed: true }), readiness: updatedReadiness }),
+  });
+  renderPage("/?bid=b1");
+  expect(await screen.findByText("Action needed")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm date as read" }));
+  expect(await screen.findByText("Ready to submit")).toBeInTheDocument();
+});
