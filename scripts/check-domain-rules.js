@@ -1384,11 +1384,22 @@ function isObjectAssignRaw(expr, scopes, hasAnthropicSignal, callReturnOrigins) 
   return hasRaw;
 }
 
+function appendSpreadOrElems(out, items) {
+  if (!items.length) return;
+  if (!out.some((s) => Boolean(s?.isTailSummary || s?.canInsertBefore))) {
+    out.push(...items);
+    return;
+  }
+  const merged = appendSegmentSnaps(out, items);
+  out.length = 0;
+  out.push(...merged);
+}
+
 function pushArgElement(arg, walkFn, makeSnap, lookupList, out, callIndexedSource = null) {
-  if (!arg) { out.push({ expr: null, fns: [] }); return; }
+  if (!arg) { appendSpreadOrElems(out, [{ expr: null, fns: [] }]); return; }
   if (arg.type !== 'SpreadElement') {
     walkFn(arg);
-    out.push(makeSnap(arg));
+    appendSpreadOrElems(out, [makeSnap(arg)]);
     return;
   }
   if (arg.argument?.type === 'ArrayExpression') {
@@ -1400,8 +1411,8 @@ function pushArgElement(arg, walkFn, makeSnap, lookupList, out, callIndexedSourc
   const list = spreadExpr?.type === 'Identifier'
     ? lookupList(spreadExpr.name)
     : lookupCallIndexed(callIndexedSource, spreadExpr);
-  if (list?.length) out.push(...list.map((item) => ({ ...item, expr: arg })));
-  else out.push({ expr: arg, fns: [] });
+  if (list?.length) appendSpreadOrElems(out, list.map((item) => ({ ...item, expr: arg })));
+  else appendSpreadOrElems(out, [{ expr: arg, fns: [] }]);
 }
 
 function walkAndCollectArgSnaps(args, walkFn, makeSnap, lookupList, callIndexedSource = null) {
@@ -1550,13 +1561,80 @@ function isNonElementEmptyArraySnap(argSnap) {
   );
 }
 
-function computeConcatSnaps(elemSnaps, rawArgSnaps) {
-  const out = elemSnaps.map((s) => toCleanIndexedSnap(s));
+function preserveIndexedSnap(s) {
+  return { ...toCleanIndexedSnap(s), canInsertBefore: Boolean(s?.canInsertBefore) };
+}
+
+function appendSegmentSnaps(prev, segment) {
+  if (!segment.length) return prev;
+  if (!prev.length) return boundIndexedOrigins(segment);
+  const tailIdx = prev.findIndex((s) => s?.isTailSummary);
+  if (tailIdx < 0 && !prev.some((s) => Boolean(s?.canInsertBefore))) {
+    return boundIndexedOrigins([...prev, ...segment]);
+  }
+  const candidates = buildPushCandidates(prev, segment, tailIdx);
+  let merged = boundIndexedOrigins(candidates[0]);
+  for (let i = 1; i < candidates.length; i += 1) {
+    merged = mergeSnapListsByIndex(merged, boundIndexedOrigins(candidates[i]));
+  }
+  return merged;
+}
+
+function isKnownEmptyArrayValue(expr, scopes) {
+  const cur = unwrapPromiseStep(expr);
+  if (!cur) return false;
+  if (isKnownEmptyArrayExpr(cur)) return true;
+  if (cur.type === 'Identifier' && lookupArrayRefs(scopes, cur.name)?.size) {
+    return !(lookupIndexedList(scopes, cur.name)?.length);
+  }
+  return false;
+}
+
+function isKnownEmptyArrayLikeExpr(expr) {
+  const cur = unwrapPromiseStep(expr);
+  if (!cur) return true;
+  if (isKnownEmptyArrayExpr(cur)) return true;
+  if (cur.type === 'StringLiteral') return cur.value.length === 0;
+  if (cur.type === 'ObjectExpression') {
+    const lenProp = (cur.properties || []).find((p) => p.type === 'ObjectProperty' && propKeyName(p) === 'length');
+    const lenVal = lenProp ? staticSignedInt(lenProp.value) : null;
+    if (lenVal !== null) return lenVal <= 0;
+  }
+  return false;
+}
+
+function extractArrayLikeObjectElems(expr, makeSnap) {
+  const cur = unwrapPromiseStep(expr);
+  if (!cur || cur.type !== 'ObjectExpression') return [];
+  let maxLen = 0;
+  let maxKeyPlus1 = 0;
+  const byIdx = new Map();
+  for (const prop of cur.properties || []) {
+    if (prop.type !== 'ObjectProperty') continue;
+    const key = propKeyName(prop);
+    if (key === 'length') {
+      const lenVal = staticSignedInt(prop.value);
+      if (lenVal !== null && lenVal >= 0) maxLen = lenVal;
+    } else if (/^\d+$/.test(key || '')) {
+      const idx = Number(key);
+      if (idx < MAX_INDEXED_ORIGINS) { byIdx.set(idx, makeSnap(prop.value)); maxKeyPlus1 = Math.max(maxKeyPlus1, idx + 1); }
+    }
+  }
+  if (!byIdx.size) return [];
+  const count = Math.min(MAX_INDEXED_ORIGINS, Math.max(maxLen, maxKeyPlus1));
+  return Array.from({ length: count }, (_, i) => byIdx.get(i) || { fns: [] });
+}
+
+function computeConcatSnaps(elemSnaps, rawArgSnaps, recvExpr = null, scopes = null) {
+  let out = elemSnaps.map(preserveIndexedSnap);
+  if (!out.length && recvExpr && scopes && !isKnownEmptyArrayValue(recvExpr, scopes)) {
+    out = [{ fns: [], isTailSummary: true, canInsertBefore: true }];
+  }
   for (const argSnap of rawArgSnaps) {
     if (argSnap?.indexed?.length) {
-      for (const s of argSnap.indexed) out.push(toCleanIndexedSnap(s));
+      out = appendSegmentSnaps(out, argSnap.indexed.map(preserveIndexedSnap));
     } else if (!isNonElementEmptyArraySnap(argSnap)) {
-      out.push(toCleanIndexedSnap(argSnap));
+      out = appendSegmentSnaps(out, [toCleanIndexedSnap(argSnap)]);
     }
   }
   return out.length ? boundIndexedOrigins(out) : [];
@@ -1565,6 +1643,21 @@ function computeConcatSnaps(elemSnaps, rawArgSnaps) {
 function snapshotArrayCopyElems(callee, makeSnap, lookupList, callIndexedSource) {
   if (!isNamedProp(callee, 'slice') && !isNamedProp(callee, 'concat')) return null;
   return collectArrayElementSnaps(callee.object, makeSnap, lookupList, callIndexedSource);
+}
+
+function collectArrayExprElements(elements, makeSnap, lookupList, callIndexedSource) {
+  let out = [];
+  for (const el of elements || []) {
+    if (!el) {
+      out = appendSegmentSnaps(out, [{ expr: null, fns: [] }]);
+    } else if (el.type === 'SpreadElement') {
+      const seg = collectArrayElementSnaps(el.argument, makeSnap, lookupList, callIndexedSource).map(preserveIndexedSnap);
+      out = appendSegmentSnaps(out, seg);
+    } else {
+      out = appendSegmentSnaps(out, [makeSnap(el)]);
+    }
+  }
+  return out;
 }
 
 function collectArrayElementSnaps(expr, makeSnap, lookupList, callIndexedSource = null) {
@@ -1576,13 +1669,7 @@ function collectArrayElementSnaps(expr, makeSnap, lookupList, callIndexedSource 
   if (cur.type === 'ArrayExpression') {
     const cached = callIndexedSource?.arraySnaps?.get(cur);
     if (cached) return cached.slice();
-    const out = [];
-    for (const el of cur.elements || []) {
-      if (!el) out.push({ expr: null, fns: [] });
-      else if (el.type === 'SpreadElement') out.push(...collectArrayElementSnaps(el.argument, makeSnap, lookupList, callIndexedSource));
-      else out.push(makeSnap(el));
-    }
-    return out;
+    return collectArrayExprElements(cur.elements, makeSnap, lookupList, callIndexedSource);
   }
   if (cur.type === 'Identifier') return (lookupList(cur.name) || []).slice();
   const callList = lookupCallIndexed(callIndexedSource, cur);
@@ -3298,7 +3385,9 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const recordAnthropicIterReturn = (method, callNode, elemSnap, cbKey) => {
     if (method === 'filter') {
-      recordCallReturnOrigin(callReturnOrigins, callNode, { returnIndexed: [{ ...elemSnap, isTailSummary: true }] });
+      if (hasInterestingSnap([elemSnap])) {
+        recordCallReturnOrigin(callReturnOrigins, callNode, { returnIndexed: [{ ...elemSnap, isTailSummary: true }] });
+      }
       return;
     }
     if (method === 'find' || method === 'findLast') {
@@ -3370,22 +3459,29 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       callReturnOrigins,
     );
     if (isReduce) { walkReduceCall(method, callNode, rawArgSnaps, elemSnaps); return; }
-    if (!elemSnaps.length) return;
-    const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(elemSnaps));
-    const arrSnap = { fns: [], indexed: boundIndexedOrigins(elemSnaps) };
+    const cbEntries = rawArgSnaps[0]?.fns || [];
+    if (!elemSnaps.length && (isKnownEmptyArrayExpr(callNode.callee.object) || !cbEntries.length)) return;
+    const elemSnap = elemSnaps.length ? toCleanIndexedSnap(mergeIterableElementSnaps(elemSnaps)) : { fns: [] };
+    const arrSnap = { fns: [], indexed: elemSnaps.length ? boundIndexedOrigins(elemSnaps) : null };
     const cbKey = {};
-    for (const entry of (rawArgSnaps[0]?.fns || [])) invokeLocalHelper(entry, [elemSnap, { fns: [] }, arrSnap], 'deferred', cbKey);
+    for (const entry of cbEntries) invokeLocalHelper(entry, [elemSnap, { fns: [] }, arrSnap], 'deferred', cbKey);
     recordAnthropicIterReturn(method, callNode, elemSnap, cbKey);
   };
 
+  const resolveAnthropicArrayFromElems = (argSnap) => {
+    if (argSnap?.indexed?.length) return argSnap.indexed;
+    const elems = collectArrayElementSnaps(argSnap?.expr, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins);
+    return elems.length ? elems : extractArrayLikeObjectElems(argSnap?.expr, makeAnthropicSnap);
+  };
+
   const walkAnthropicArrayFrom = (callNode, rawArgSnaps) => {
-    const srcElems = rawArgSnaps[0]?.indexed?.length
-      ? rawArgSnaps[0].indexed
-      : collectArrayElementSnaps(rawArgSnaps[0]?.expr, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins);
+    const srcElems = resolveAnthropicArrayFromElems(rawArgSnaps[0]);
     const mapArg = rawArgSnaps[1];
     if (mapArg && !isUndefinedExpr(mapArg.expr)) {
-      if (srcElems.length) {
-        const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(srcElems));
+      if (srcElems.length || !isKnownEmptyArrayLikeExpr(rawArgSnaps[0]?.expr)) {
+        const elemSnap = srcElems.length
+          ? toCleanIndexedSnap(mergeIterableElementSnaps(srcElems))
+          : { fns: [], maybeUndefined: true };
         const cbKey = {};
         for (const entry of (mapArg.fns || [])) invokeLocalHelper(entry, [elemSnap, { fns: [] }], 'deferred', cbKey);
         recordAnthropicIterReturn('map', callNode, elemSnap, cbKey);
@@ -3404,7 +3500,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (isNamedProp(callNode.callee, 'slice')) {
       out = computeSliceSnaps(copyRecvElems || [], rawArgSnaps, callNode.arguments);
     } else if (isNamedProp(callNode.callee, 'concat')) {
-      out = computeConcatSnaps(copyRecvElems || [], rawArgSnaps);
+      out = computeConcatSnaps(copyRecvElems || [], rawArgSnaps, callNode.callee.object, scopes);
     } else if (isArrayStaticCall(callNode.callee, 'of')) {
       out = boundIndexedOrigins(rawArgSnaps.map((s) => toCleanIndexedSnap(s)));
     } else if (isArrayStaticCall(callNode.callee, 'from')) {
@@ -4887,7 +4983,9 @@ function checkCronTimezone(file, src, ast) {
 
   const recordCronIterReturn = (method, callNode, elemSnap, cbKey) => {
     if (method === 'filter') {
-      recordCallReturnIndexed(callReturnIndexed, callNode, [{ ...elemSnap, isTailSummary: true }]);
+      if (hasInterestingSnap([elemSnap])) {
+        recordCallReturnIndexed(callReturnIndexed, callNode, [{ ...elemSnap, isTailSummary: true }]);
+      }
       return;
     }
     if (method === 'find' || method === 'findLast') {
@@ -4949,22 +5047,29 @@ function checkCronTimezone(file, src, ast) {
       callReturnIndexed,
     );
     if (isReduce) { walkCronReduceCall(method, callNode, rawArgSnaps, elemSnaps); return; }
-    if (!elemSnaps.length) return;
-    const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(elemSnaps));
-    const arrSnap = { fns: [], indexed: boundIndexedOrigins(elemSnaps) };
+    const cbEntries = rawArgSnaps[0]?.fns || [];
+    if (!elemSnaps.length && (isKnownEmptyArrayExpr(callNode.callee.object) || !cbEntries.length)) return;
+    const elemSnap = elemSnaps.length ? toCleanIndexedSnap(mergeIterableElementSnaps(elemSnaps)) : { fns: [] };
+    const arrSnap = { fns: [], indexed: elemSnaps.length ? boundIndexedOrigins(elemSnaps) : null };
     const cbKey = {};
-    for (const entry of (rawArgSnaps[0]?.fns || [])) invokeCronHelper(entry, [elemSnap, { fns: [] }, arrSnap], cbKey, 'deferred');
+    for (const entry of cbEntries) invokeCronHelper(entry, [elemSnap, { fns: [] }, arrSnap], cbKey, 'deferred');
     recordCronIterReturn(method, callNode, elemSnap, cbKey);
   };
 
+  const resolveCronArrayFromElems = (argSnap) => {
+    if (argSnap?.indexed?.length) return argSnap.indexed;
+    const elems = collectArrayElementSnaps(argSnap?.expr, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed);
+    return elems.length ? elems : extractArrayLikeObjectElems(argSnap?.expr, makeCronSnap);
+  };
+
   const walkCronArrayFrom = (callNode, rawArgSnaps) => {
-    const srcElems = rawArgSnaps[0]?.indexed?.length
-      ? rawArgSnaps[0].indexed
-      : collectArrayElementSnaps(rawArgSnaps[0]?.expr, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed);
+    const srcElems = resolveCronArrayFromElems(rawArgSnaps[0]);
     const mapArg = rawArgSnaps[1];
     if (mapArg && !isUndefinedExpr(mapArg.expr)) {
-      if (srcElems.length) {
-        const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(srcElems));
+      if (srcElems.length || !isKnownEmptyArrayLikeExpr(rawArgSnaps[0]?.expr)) {
+        const elemSnap = srcElems.length
+          ? toCleanIndexedSnap(mergeIterableElementSnaps(srcElems))
+          : { fns: [], maybeUndefined: true };
         const cbKey = {};
         for (const entry of (mapArg.fns || [])) invokeCronHelper(entry, [elemSnap, { fns: [] }], cbKey, 'deferred');
         recordCronIterReturn('map', callNode, elemSnap, cbKey);
@@ -4981,7 +5086,7 @@ function checkCronTimezone(file, src, ast) {
     if (isNamedProp(callNode.callee, 'slice')) {
       out = computeSliceSnaps(copyRecvElems || [], rawArgSnaps, callNode.arguments);
     } else if (isNamedProp(callNode.callee, 'concat')) {
-      out = computeConcatSnaps(copyRecvElems || [], rawArgSnaps);
+      out = computeConcatSnaps(copyRecvElems || [], rawArgSnaps, callNode.callee.object, scopes);
     } else if (isArrayStaticCall(callNode.callee, 'of')) {
       out = boundIndexedOrigins(rawArgSnaps.map((s) => toCleanIndexedSnap(s)));
     } else if (isArrayStaticCall(callNode.callee, 'from')) {

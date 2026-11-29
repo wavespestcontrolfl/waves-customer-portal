@@ -3086,6 +3086,60 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-from-arraylike-mapper-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return Array.from({ length: 1 }, () => raw)[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-from-arraylike-zero-len-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const arr = Array.from({ length: 0 }, () => raw);
+          return arr[0]?.content?.[0]?.text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-concat-branch-len-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, flag) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = flag ? [] : [safe];
+          const copied = responses.concat([raw]);
+          return copied[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-spread-branch-len-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, flag) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = flag ? [] : [safe];
+          const copied = [...responses, raw];
+          return copied[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-map-unknown-array-returns-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client, items) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return items.map(() => raw)[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -3981,6 +4035,32 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const cron = require('node-cron');
         const schedules = [cron.schedule];
         Array.from(schedules)[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-from-arraylike-mapper.js', `
+        const cron = require('node-cron');
+        const schedules = Array.from({ length: 1 }, () => cron.schedule);
+        schedules[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-concat-branch-len.js', `
+        const cron = require('node-cron');
+        function run(flag) {
+          const schedules = flag ? [] : [() => {}];
+          const copied = schedules.concat([cron.schedule]);
+          copied[0]('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-spread-branch-len.js', `
+        const cron = require('node-cron');
+        function run(flag) {
+          const schedules = flag ? [] : [() => {}];
+          const copied = [...schedules, cron.schedule];
+          copied[0]('0 8 * * *', () => {});
+        }
+        module.exports = run;
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
