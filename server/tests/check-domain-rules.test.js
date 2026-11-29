@@ -1398,6 +1398,59 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/catch-recovery-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const response = await createDeepMessage({}).catch(() => client.messages.create({ model: 'x', messages: [] }));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/catch-recovery-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage, stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const response = await createDeepMessage({}).catch(async () => stripThinkingBlocks(await client.messages.create({ model: 'x', messages: [] })));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/then-second-arg-recovery-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const response = await createDeepMessage({}).then(r => r, () => client.messages.create({ model: 'x', messages: [] }));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-alias-var.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          const read = r => r.content[0].text;
+          const alias = read;
+          return alias(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-alias-assign.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          const read = r => r.content[0].text;
+          let fn;
+          fn = read;
+          return fn(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -1738,6 +1791,13 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           run(schedule);
         }
         module.exports = dispatch;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-helper-alias.js', `
+        const { schedule } = require('node-cron');
+        const run = fn => fn('0 8 * * *', () => {});
+        const alias = run;
+        alias(schedule);
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });

@@ -410,25 +410,30 @@ function isDirectRawAnthropicCall(node, hasAnthropicSignal) {
   return isMessagesCreateCall(expr, hasAnthropicSignal);
 }
 
+function unwrapPromiseStep(cur) {
+  if (!cur) return cur;
+  if (cur.type === 'AwaitExpression') return cur.argument;
+  if (cur.type === 'CallExpression' && (isNamedProp(cur.callee, 'catch') || isNamedProp(cur.callee, 'finally'))) {
+    return cur.callee.object;
+  }
+  if (
+    cur.type === 'CallExpression'
+    && isNamedProp(cur.callee, 'resolve')
+    && cur.callee.object?.type === 'Identifier'
+    && cur.callee.object.name === 'Promise'
+    && cur.arguments?.[0]
+  ) {
+    return cur.arguments[0];
+  }
+  return cur;
+}
+
 function unwrapPromisePassthrough(expr) {
   let cur = expr;
   while (cur) {
-    if (cur.type === 'AwaitExpression') { cur = cur.argument; continue; }
-    if (cur.type === 'CallExpression' && (isNamedProp(cur.callee, 'catch') || isNamedProp(cur.callee, 'finally'))) {
-      cur = cur.callee.object;
-      continue;
-    }
-    if (
-      cur.type === 'CallExpression'
-      && isNamedProp(cur.callee, 'resolve')
-      && cur.callee.object?.type === 'Identifier'
-      && cur.callee.object.name === 'Promise'
-      && cur.arguments?.[0]
-    ) {
-      cur = cur.arguments[0];
-      continue;
-    }
-    break;
+    const next = unwrapPromiseStep(cur);
+    if (next === cur) break;
+    cur = next;
   }
   return cur;
 }
@@ -514,10 +519,48 @@ function setLocalFn(scope, name, fnNode) {
   scope.localFns.set(name, fnNode ? [fnNode] : []);
 }
 
-function addLocalFn(scope, name, fnNode) {
-  if (!fnNode) return;
+function setLocalFns(scope, name, fnNodes) {
+  const uniq = [];
+  for (const fn of fnNodes || []) {
+    if (fn && !uniq.includes(fn)) uniq.push(fn);
+  }
+  scope.localFns.set(name, uniq);
+}
+
+function addLocalFns(scope, name, fnNodes) {
+  if (!fnNodes?.length) return;
   const prev = scope.localFns.get(name) || [];
-  if (!prev.includes(fnNode)) scope.localFns.set(name, [...prev, fnNode]);
+  const merged = [...prev];
+  for (const fn of fnNodes) {
+    if (fn && !merged.includes(fn)) merged.push(fn);
+  }
+  scope.localFns.set(name, merged);
+}
+
+function mergeUniqueFnLists(a, b) {
+  if (!b.length) return a;
+  const out = [...a];
+  for (const fn of b) if (!out.includes(fn)) out.push(fn);
+  return out;
+}
+
+function resolveFnNodes(expr, scopes) {
+  if (!expr) return [];
+  if (FUNC_NODE_TYPES.has(expr.type)) return [expr];
+  if (expr.type === 'Identifier') return lookupLocalFnEntries(scopes, expr.name).map((e) => e.node);
+  if (expr.type === 'ConditionalExpression') {
+    return mergeUniqueFnLists(resolveFnNodes(expr.consequent, scopes), resolveFnNodes(expr.alternate, scopes));
+  }
+  if (expr.type === 'LogicalExpression') {
+    if (expr.operator === '&&') return resolveFnNodes(expr.right, scopes);
+    if (expr.operator === '||' || expr.operator === '??') {
+      return mergeUniqueFnLists(resolveFnNodes(expr.left, scopes), resolveFnNodes(expr.right, scopes));
+    }
+  }
+  if (expr.type === 'SequenceExpression') {
+    return resolveFnNodes(expr.expressions?.[expr.expressions.length - 1], scopes);
+  }
+  return [];
 }
 
 function isUndefinedExpr(expr) {
@@ -601,10 +644,10 @@ function matchesBranchExpr(expr, predicate) {
 
 function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
   if (!expr || isSafeAnthropicCall(expr)) return false;
-  const unwrapped = unwrapPromisePassthrough(expr);
-  if (unwrapped !== expr) return isRawResponseExpr(unwrapped, scopes, hasAnthropicSignal, callReturnOrigins);
   if (isRawAnthropicCall(expr, hasAnthropicSignal)) return true;
   if (expr.type === 'CallExpression' && callReturnOrigins?.get(expr)?.isRawResp) return true;
+  const step = unwrapPromiseStep(expr);
+  if (step !== expr) return isRawResponseExpr(step, scopes, hasAnthropicSignal, callReturnOrigins);
   if (expr.type === 'CallExpression' && isNamedProp(expr.callee, 'finalMessage') && isRawResponseExpr(expr.callee.object, scopes, hasAnthropicSignal, callReturnOrigins)) {
     return true;
   }
@@ -616,9 +659,9 @@ function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins =
 
 function isRawContentExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
   if (!expr) return false;
-  const unwrapped = unwrapPromisePassthrough(expr);
-  if (unwrapped !== expr) return isRawContentExpr(unwrapped, scopes, hasAnthropicSignal, callReturnOrigins);
   if (expr.type === 'CallExpression' && callReturnOrigins?.get(expr)?.isRawContent) return true;
+  const step = unwrapPromiseStep(expr);
+  if (step !== expr) return isRawContentExpr(step, scopes, hasAnthropicSignal, callReturnOrigins);
   const branchHit = matchesBranchExpr(expr, (sub) => isRawContentExpr(sub, scopes, hasAnthropicSignal, callReturnOrigins));
   if (branchHit !== null) return branchHit;
   if (isNamedProp(expr, 'content')) return isRawResponseExpr(expr.object, scopes, hasAnthropicSignal, callReturnOrigins);
@@ -961,9 +1004,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
           isRawContent: isRawContentExpr(decl.init, scopes, hasAnthropicSignal, callReturnOrigins),
           isObjFromRaw: decl.id?.type === 'ObjectPattern' && isRawResponseExpr(decl.init, scopes, hasAnthropicSignal, callReturnOrigins),
         };
+        const initFns = resolveFnNodes(decl.init, scopes);
         bindPatternClean(decl.id, targetScope);
-        if (decl.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(decl.init?.type)) {
-          setLocalFn(targetScope, decl.id.name, decl.init);
+        if (decl.id?.type === 'Identifier' && initFns.length) {
+          setLocalFns(targetScope, decl.id.name, initFns);
         }
         recordRawContentBinding(decl, targetScope, flags, recordHit);
       }
@@ -1054,33 +1098,49 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     );
   };
 
-  const walkPromiseThen = (callNode) => {
-    if (!isNamedProp(callNode.callee, 'then')) return;
-    const onFulfilled = callNode.arguments?.[0];
-    const receiver = callNode.callee.object;
-    if (!onFulfilled || onFulfilled.type === 'NullLiteral' || isUndefinedExpr(onFulfilled)) {
-      recordCallReturnOrigin(callReturnOrigins, callNode, {
-        returnsRawResp: isRawResponseExpr(receiver, scopes, hasAnthropicSignal, callReturnOrigins),
-        returnsRawContent: isRawContentExpr(receiver, scopes, hasAnthropicSignal, callReturnOrigins),
-      });
-      return;
-    }
-    if (onFulfilled.type === 'ArrowFunctionExpression' || onFulfilled.type === 'FunctionExpression') {
-      const taint = collectHelperParamTaint(onFulfilled.params?.[0], receiver, 0, scopes, hasAnthropicSignal, callReturnOrigins);
+  const analyzePromiseCallback = (cb, argExprs, callNode) => {
+    if (!cb) return;
+    if (cb.type === 'ArrowFunctionExpression' || cb.type === 'FunctionExpression') {
+      const taint = argExprs.length
+        ? collectHelperParamTaint(cb.params?.[0], argExprs[0], 0, scopes, hasAnthropicSignal, callReturnOrigins)
+        : null;
       const isolated = cloneScopes(scopes);
       const fnScope = newAnthropicScope(true);
       isolated.push(fnScope);
-      for (const p of (onFulfilled.params || [])) bindPatternClean(p, fnScope);
+      for (const p of (cb.params || [])) bindPatternClean(p, fnScope);
       if (taint) applyHelperParamTaint(taint, fnScope, recordHit);
-      const res = runIsolatedFnBody(isolated, null, onFulfilled.body, scopes.length);
+      const res = runIsolatedFnBody(isolated, null, cb.body, scopes.length);
       recordCallReturnOrigin(callReturnOrigins, callNode, res);
       return;
     }
-    if (onFulfilled.type === 'Identifier') {
-      for (const entry of lookupLocalFnEntries(scopes, onFulfilled.name)) {
-        invokeLocalHelper(entry, [receiver], false, callNode);
+    if (cb.type === 'Identifier') {
+      for (const entry of lookupLocalFnEntries(scopes, cb.name)) {
+        invokeLocalHelper(entry, argExprs, false, callNode);
       }
     }
+  };
+
+  const walkPromiseThen = (callNode) => {
+    const isThen = isNamedProp(callNode.callee, 'then');
+    const isCatch = isNamedProp(callNode.callee, 'catch');
+    if (!isThen && !isCatch) return;
+    const receiver = callNode.callee.object;
+    const recordReceiverPassthrough = () => recordCallReturnOrigin(callReturnOrigins, callNode, {
+      returnsRawResp: isRawResponseExpr(receiver, scopes, hasAnthropicSignal, callReturnOrigins),
+      returnsRawContent: isRawContentExpr(receiver, scopes, hasAnthropicSignal, callReturnOrigins),
+    });
+    if (isCatch) {
+      recordReceiverPassthrough();
+      analyzePromiseCallback(callNode.arguments?.[0], [], callNode);
+      return;
+    }
+    const onFulfilled = callNode.arguments?.[0];
+    if (!onFulfilled || onFulfilled.type === 'NullLiteral' || isUndefinedExpr(onFulfilled)) {
+      recordReceiverPassthrough();
+    } else {
+      analyzePromiseCallback(onFulfilled, [receiver], callNode);
+    }
+    if (callNode.arguments?.[1]) analyzePromiseCallback(callNode.arguments[1], [], callNode);
   };
 
   const walkFunction = (node) => {
@@ -1149,9 +1209,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       const targetScope = findBindingScope(scopes, node.left.name);
       const isRawResp = isRawResponseExpr(node.right, rightScopes, hasAnthropicSignal, callReturnOrigins);
       const isRawContent = isRawContentExpr(node.right, rightScopes, hasAnthropicSignal, callReturnOrigins);
+      const rightFns = resolveFnNodes(node.right, rightScopes);
       if (isRawResp) targetScope.rawResponses.set(node.left.name, true);
       if (isRawContent) targetScope.rawContentArrays.set(node.left.name, true);
-      if (FUNC_NODE_TYPES.has(node.right?.type)) addLocalFn(targetScope, node.left.name, node.right);
+      if (rightFns.length) addLocalFns(targetScope, node.left.name, rightFns);
     } else if (node.left) {
       walk(node.left);
     }
@@ -1184,9 +1245,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const targetScope = findBindingScope(scopes, node.left.name);
     const isRawResp = isRawResponseExpr(node.right, scopes, hasAnthropicSignal, callReturnOrigins);
     const isRawContent = isRawContentExpr(node.right, scopes, hasAnthropicSignal, callReturnOrigins);
+    const rightFns = resolveFnNodes(node.right, scopes);
     targetScope.rawResponses.set(node.left.name, isRawResp);
     targetScope.rawContentArrays.set(node.left.name, isRawContent);
-    if (FUNC_NODE_TYPES.has(node.right?.type)) setLocalFn(targetScope, node.left.name, node.right);
+    if (rightFns.length) setLocalFns(targetScope, node.left.name, rightFns);
     else if (node.operator === '=') setLocalFn(targetScope, node.left.name, null);
     recordPossibleThrow();
   };
@@ -1617,8 +1679,10 @@ function recordCronImport(node, scope) {
 
 function evalCronKind(expr, scopes, callReturnKinds = null) {
   if (!expr) return CRON_NONE;
-  const unwrapped = unwrapPromisePassthrough(expr);
-  if (unwrapped !== expr) return evalCronKind(unwrapped, scopes, callReturnKinds);
+  if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(expr) || '')) return CRON_OBJ;
+  if (expr.type === 'CallExpression' && callReturnKinds) return callReturnKinds.get(expr) || CRON_NONE;
+  const step = unwrapPromiseStep(expr);
+  if (step !== expr) return evalCronKind(step, scopes, callReturnKinds);
   if (expr.type === 'SequenceExpression') {
     return evalCronKind(expr.expressions?.[expr.expressions.length - 1], scopes, callReturnKinds);
   }
@@ -1631,8 +1695,6 @@ function evalCronKind(expr, scopes, callReturnKinds = null) {
       return evalCronKind(expr.left, scopes, callReturnKinds) | evalCronKind(expr.right, scopes, callReturnKinds);
     }
   }
-  if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(expr) || '')) return CRON_OBJ;
-  if (expr.type === 'CallExpression' && callReturnKinds) return callReturnKinds.get(expr) || CRON_NONE;
   if (expr.type === 'Identifier') return lookupCronBinding(scopes, expr.name);
   if (isNamedProp(expr, 'schedule') && (evalCronKind(expr.object, scopes, callReturnKinds) & CRON_OBJ)) return CRON_FN;
   return CRON_NONE;
@@ -1849,9 +1911,10 @@ function checkCronTimezone(file, src, ast) {
       const targetScope = isVar ? findCronFnScope(scopes) : scopes[scopes.length - 1];
       if (isVar && !decl.init) bindCronPatternIfMissing(decl.id, targetScope);
       else {
+        const initFns = resolveFnNodes(decl.init, scopes);
         recordCronBinding(decl.id, evalCronKind(decl.init, scopes, callReturnKinds), targetScope, false);
-        if (decl.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(decl.init?.type)) {
-          setLocalFn(targetScope, decl.id.name, decl.init);
+        if (decl.id?.type === 'Identifier' && initFns.length) {
+          setLocalFns(targetScope, decl.id.name, initFns);
         }
       }
       walk(decl.id);
@@ -2087,11 +2150,12 @@ function checkCronTimezone(file, src, ast) {
       scopes = joinCronScopes(before, right);
       if (node.left?.type === 'Identifier') {
         const rightKind = evalCronKind(node.right, right, callReturnKinds);
+        const rightFns = resolveFnNodes(node.right, right);
         const owner = findCronOwnerScope(scopes, node.left.name);
         if (rightKind) {
           owner.bindings.set(node.left.name, (owner.bindings.get(node.left.name) || CRON_NONE) | rightKind);
         }
-        if (FUNC_NODE_TYPES.has(node.right?.type)) addLocalFn(owner, node.left.name, node.right);
+        if (rightFns.length) addLocalFns(owner, node.left.name, rightFns);
       } else if (node.left) {
         walk(node.left);
       }
@@ -2100,9 +2164,10 @@ function checkCronTimezone(file, src, ast) {
     }
     walk(node.right);
     if (node.operator === '=') {
+      const rightFns = resolveFnNodes(node.right, scopes);
       recordCronBinding(node.left, evalCronKind(node.right, scopes, callReturnKinds), scopes, true);
-      if (node.left?.type === 'Identifier' && FUNC_NODE_TYPES.has(node.right?.type)) {
-        setLocalFn(findCronOwnerScope(scopes, node.left.name), node.left.name, node.right);
+      if (node.left?.type === 'Identifier' && rightFns.length) {
+        setLocalFns(findCronOwnerScope(scopes, node.left.name), node.left.name, rightFns);
       }
     }
     walk(node.left);
