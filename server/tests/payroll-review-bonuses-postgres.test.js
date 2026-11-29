@@ -38,6 +38,8 @@ const {
   markPaid, savePolicy, getDashboard, overCapPayoutIds, getPolicyStrict, lockPayoutRows,
 } = require('../services/review-incentives');
 const { markPayoutsPaid } = require('../services/payroll-review-bonuses');
+const { LINE_DAY_SQL, lineEarnedOnBindings } = require('../services/tech-rewards-scoreboard');
+const { etDateString } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
 
@@ -893,6 +895,16 @@ postgres('payroll review bonus import', () => {
 
       expect((await finalize(r3.body.run.id)).status).toBe(200);
       expect((await payoutRow(p8)).status).toBe('paid');
+
+      // Each catch-up line is dated by its own review's day (season / stay bases), not spread over its week.
+      const dated = await trx('payroll_pay_lines as l')
+        .where('l.source_type', 'review_incentive_step_catchup')
+        .select('l.source_id', trx.raw(`to_char(${LINE_DAY_SQL}, 'YYYY-MM-DD') AS earned_on`, lineEarnedOnBindings()));
+      expect(dated).toHaveLength(7);
+      for (const row of dated) {
+        const review = await payoutRow(row.source_id.split(':')[0]);
+        expect(row.earned_on).toBe(etDateString(review.earned_at));
+      }
 
       // Week 4 (review #9 manually marked paid at $15 in W3 -> ONLY #9 gets a $5 catch-up allocated to W3; #1..#8 never duplicated)
       const p9 = await payout(id, '2026-09-29T15:00:00Z', { amount_cents: 1500, status: 'paid', paid_at: new Date() });

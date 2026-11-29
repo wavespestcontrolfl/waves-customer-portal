@@ -459,7 +459,15 @@ async function guardFinalizeReviewLines(trx, { runId, payoutLines, catchupLines,
     ? await readStepMonthPayouts(trx, { weekEnd, technicianIds: techIds })
     : [];
 
-  await lockPayoutRows(trx, [...payoutIds, ...catchupIds, ...stepMonthPayouts.map((p) => p.id)]);
+  // The finalize sync already holds the technician locks, so a payout another transaction holds (a manual
+  // mark-paid locks the payout, then waits for the technician lock) is never waited for: that would deadlock.
+  // SKIP LOCKED returns the rows this transaction holds or can take now; a missing one refuses the finalize.
+  const wantIds = [...new Set([...payoutIds, ...catchupIds, ...stepMonthPayouts.map((p) => p.id)])];
+  if (wantIds.length) {
+    const got = await trx('review_incentive_payouts')
+      .whereIn('id', wantIds).orderBy('id').forUpdate().skipLocked().select('id');
+    if (got.length !== wantIds.length) throw changedError;
+  }
   if (policy.monthlyCapCount || stepOn) await lockTechnicianCap(trx, techIds);
 
   if (policy.monthlyCapCount && payoutIds.length) {
