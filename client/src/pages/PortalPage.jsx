@@ -59,6 +59,7 @@ import { canSaveNative, canShareNative, saveBlobNative, saveUrlNative, shareUrlN
 import { captureCameraPhoto } from '../native/camera';
 import { maybeAskForAppRating } from '../native/appRating';
 import ProfileEditCard from '../components/portal/ProfileEditCard';
+import EmailBounceBanner from '../components/portal/EmailBounceBanner';
 import { useBiometricLock } from '../components/BiometricGate';
 import { useGlassSurface } from '../glass/glass-engine';
 import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
@@ -5780,7 +5781,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     setPrefs(prefsResult.data);
     setPropertyPrefsError(propertyPrefsData.failed);
     if (propertyPrefsData.data) setPropertyPrefs(propertyPrefsData.data.properties || []);
-  }), [readOnlyVisits]);
+  }), [readOnlyVisits, customer]);
   useEffect(() => { void loadSchedulePreferences(); }, [loadSchedulePreferences]);
 
   const handleToggle = async (key) => {
@@ -6515,6 +6516,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                 ? 'Delivery methods apply across your account. Turn appointment alerts on or off under Property notifications below.'
                 : 'Choose how you receive each update.'}
             </p>
+            <EmailBounceBanner emailBounce={prefs.emailBounce} canEditEmail={customer} />
             <EmailResubscribeNotice resubscribe={prefs.emailResubscribe} />
             <AppNotificationSettings prefs={prefs} app={app} saving={Object.values(prefsLocked).some(Boolean)} onSave={saveAppPreferences} />
           </div>
@@ -19239,6 +19241,12 @@ export default function PortalPage() {
   useGlassSurface(true, { motion: false });
 
   // Close menu on outside click
+  useEffect(() => {
+    const onOpenMenu = () => setShowMenu(true);
+    window.addEventListener('waves:open-account-menu', onOpenMenu);
+    return () => window.removeEventListener('waves:open-account-menu', onOpenMenu);
+  }, []);
+
   useEffect(() => {
     if (!showMenu) return;
     const onPointer = (e) => {
