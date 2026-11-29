@@ -332,7 +332,7 @@ describe('SlotPicker', () => {
   });
 });
 
-describe('SlotPicker best times and the rain tier (GATE_CUSTOMER_RAIN_RANK)', () => {
+describe('SlotPicker best times and the rain tier', () => {
   it('a wet nearby slot the server moved back stays behind the dry ones in the strip', async () => {
     // Server order: the soonest card, a dry non-nearby slot, then a wet
     // NEARBY slot carrying display_tier. Without the tier the strip's

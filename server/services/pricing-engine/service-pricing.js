@@ -2214,18 +2214,17 @@ function calcLawnAnnualCostFloor(lawnSqFt, track, visits, property = {}, options
   return calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property, options).minimumCollectedAnnualPrice;
 }
 
-// What one lawn calculation prices from. Cost-plus mode (owner ruling
-// 2026-10-09, GATE_LAWN_COST_PLUS_LIST) is on when options.costPlusList is
-// true, or follows the live gate when the option is absent, so direct callers
-// track the same state as generateEstimate; callers that need the raw market
-// baseline (the one-time anchor) pass false. In the mode everything comes from
-// the cost basis: options.costPlusListBasis is the server-only snapshot a
-// saved estimate was priced with, and without it the live server config is
-// resolved. An unusable basis fails the calculation instead of silently
-// pricing off the market table (same posture as the Bermuda knob error);
-// persistence rethrows failClosed errors rather than CLIENT_FALLBACK.
+// What one lawn calculation prices from. Cost-plus mode (saved-quote replay
+// only; live env gate retired after owner 2026-11-06 ruled cost-plus list OFF
+// for new quotes) runs only when options.costPlusList === true; new quotes and
+// the one-time anchor always use the market table. In replay mode everything
+// comes from the cost basis: options.costPlusListBasis is the server-only
+// snapshot a saved estimate was priced with, and without it the live server
+// config is resolved. An unusable basis fails the calculation instead of
+// silently pricing off the market table (same posture as the Bermuda knob
+// error); persistence rethrows failClosed errors rather than CLIENT_FALLBACK.
 function lawnPriceBasis(options) {
-  const on = (options.costPlusList ?? require('../../config/feature-gates').gateEnvValue('GATE_LAWN_COST_PLUS_LIST')) === true;
+  const on = options.costPlusList === true;
   if (!on) return { costPlusBasis: null, costPlusKnobs: null, marketSchedule: liveLawnMarketSchedule() };
   const { basis, error } = resolveLawnCostPlusBasis(options.costPlusListBasis);
   if (error) {
@@ -6953,8 +6952,7 @@ function priceOneTimeLawn(property, options = {}) {
     // (9x, discounted) per-app here, inflating every one-time lawn quote.
     includeHiddenTiers: true,
     useLawnCostFloor: false,
-    // The anchor is the raw market rate, never the recurring cost-plus list
-    // (GATE_LAWN_COST_PLUS_LIST).
+    // The anchor is the raw market rate, never the recurring cost-plus list.
     costPlusList: false,
     // One-time derives from the raw recurring per-app market rate; the
     // recurring program minimum (a floor on sold PLANS) must not inflate it.

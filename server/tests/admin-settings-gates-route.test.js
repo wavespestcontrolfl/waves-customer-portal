@@ -117,7 +117,7 @@ describe('flipStatus', () => {
   test('flippable = a described on/off gate; everything else says why it is Railway-only', () => {
     const { flipStatus } = require('../services/gate-list');
     const catalog = featureGates.knownGateCatalog();
-    expect(flipStatus('GATE_LAWN_COST_PLUS_LIST', catalog.get('GATE_LAWN_COST_PLUS_LIST')).flippable).toBe(true);
+    expect(flipStatus('GATE_ADMIN_OPS_QUEUE', catalog.get('GATE_ADMIN_OPS_QUEUE')).flippable).toBe(true);
     expect(flipStatus('GATE_SETTINGS_GATE_FLIP', catalog.get('GATE_SETTINGS_GATE_FLIP'))).toMatchObject({ flippable: false });
     expect(flipStatus('GATE_REVIEW_AUTO_REPLY', catalog.get('GATE_REVIEW_AUTO_REPLY')).notFlippableReason).toMatch(/mode/);
     expect(flipStatus('GATE_NOT_IN_CATALOGUE', undefined).notFlippableReason).toMatch(/catalogue/);

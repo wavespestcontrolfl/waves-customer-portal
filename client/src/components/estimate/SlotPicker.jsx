@@ -545,7 +545,7 @@ export default function SlotPicker({
   const availability = toAvailability(gridSlots, rangeBounds);
   // The API lists are engine-ordered (soonest / route-optimal first) — the
   // top three feed the picker's "Our best times" strip.
-  // display_tier (GATE_CUSTOMER_RAIN_RANK): the server's rain tier for a slot
+  // display_tier: the server's rain tier for a slot
   // it moved behind drier ones; the strip sorts by it first, so its
   // nearby-first re-sort cannot lift a wet slot back up.
   // Look-ahead slots keep date order: the tier (the strip's first sort key) is their position.

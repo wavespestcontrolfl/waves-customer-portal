@@ -10,7 +10,6 @@ const { techWorkDaysLive } = featureGates;
 const serviceLineMode = () => (typeof featureGates.serviceLineMapMode === 'function' ? featureGates.serviceLineMapMode() : 'off');
 // The Team tab card and its endpoints work in 'shadow' and 'live' alike.
 const serviceLineMapOn = () => ['shadow', 'live'].includes(serviceLineMode());
-const territoryReadoutOn = () => (typeof featureGates.territoryReadoutLive === 'function' ? featureGates.territoryReadoutLive() : false);
 // GATE_TECH_SHIFT_HOURS: the Team tab "Shift hours" row; looked up at call time like the readers above.
 const techShiftHoursOn = () => (typeof featureGates.techShiftHoursLive === 'function' ? featureGates.techShiftHoursLive() : false);
 const PushService = require('../services/push-notifications');
@@ -961,7 +960,6 @@ async function listTechnicians(req, res, next) {
       ...(techWorkDaysLive() ? { workDaysEnabled: true } : {}),
       ...(techShiftHoursOn() ? { shiftHoursEnabled: true } : {}),
       ...(serviceLineMapOn() ? { serviceLinesEnabled: true } : {}),
-      ...(territoryReadoutOn() ? { territoryReadoutEnabled: true } : {}),
       ...(callerIsAdmin && googleSignin.staffGoogleSigninLive() ? { googleSigninEnabled: true } : {}),
     });
   } catch (err) { next(err); }
@@ -2040,14 +2038,13 @@ router.get('/service-lines/shadow-summary', requireAdmin, async (req, res, next)
   }
 });
 
-// GET /territory-readout?weeks=4 — territories by ZIP, build 3 (GATE_TERRITORY_READOUT, owner
-// 2026-10-30): stops per technician and area, booked over the next `weeks` and done over the
+// GET /territory-readout?weeks=4 — territories by ZIP, build 3 (owner 2026-10-30):
+// stops per technician and area, booked over the next `weeks` and done over the
 // last `weeks` (1-13, default 4), so the re-cut rule is a number on the Team tab. Read only.
 const TERRITORY_READOUT_DEFAULT_WEEKS = 4;
 const TERRITORY_READOUT_MAX_WEEKS = 13;
 router.get('/territory-readout', requireAdmin, async (req, res, next) => {
   try {
-    if (!territoryReadoutOn()) return res.status(404).json({ error: 'Not found' });
     const asked = Number.parseInt(req.query.weeks, 10);
     const weeks = Number.isInteger(asked) && asked > 0 ? Math.min(asked, TERRITORY_READOUT_MAX_WEEKS) : TERRITORY_READOUT_DEFAULT_WEEKS;
     const now = new Date();

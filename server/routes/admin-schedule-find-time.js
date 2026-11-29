@@ -502,8 +502,8 @@ router.post('/', trackRoadLimit, async (req, res) => {
       // Existing-visit staff hints share their route check with the edit
       // and rebooker save probes. Other consumers retain their slot contract.
       // unit: the staff screens this hint feeds move a shared stop as a
-      // whole, unless the operator chose to separate this service (alone).
-      // GATE_COMBO_ROUTE_CHECK decides; for a visit alone, neither matters.
+      // whole, unless the operator chose to separate this service (alone);
+      // for a visit alone, neither matters.
       ...(hint && serviceId && routeCheck ? { arrivalWindow: { serviceId, changes: hintChanges, unit: !moveAlone, alone: moveAlone } } : {}),
       ...(newVisitRoute ? { arrivalWindow: { prospective: { lat: target.lat, lng: target.lng, estimated_duration_minutes: spanMin } } } : {}),
       ...(pickerRoadCheck && (useArrivalWindows || newVisitRoute)

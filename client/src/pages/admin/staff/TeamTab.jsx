@@ -223,9 +223,6 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
   // GATE_SERVICE_LINE_MAP=shadow: the server marks the roster response; off, the
   // Service lines card never renders and nothing is fetched.
   const [serviceLinesEnabled, setServiceLinesEnabled] = useState(false);
-  // GATE_TERRITORY_READOUT: the server marks the roster response; off, the Territories
-  // card never renders and nothing is fetched.
-  const [territoryReadoutEnabled, setTerritoryReadoutEnabled] = useState(false);
   const [googleSigninEnabled, setGoogleSigninEnabled] = useState(false);
   const [showPayrollSection, setShowPayrollSection] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -314,7 +311,6 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       setWorkDaysEnabled(res.workDaysEnabled === true);
       setShiftHoursEnabled(res.shiftHoursEnabled === true);
       setServiceLinesEnabled(res.serviceLinesEnabled === true);
-      setTerritoryReadoutEnabled(res.territoryReadoutEnabled === true);
       setGoogleSigninEnabled(res.googleSigninEnabled === true);
       setLoadFailed(false);
     } catch {
@@ -1388,7 +1384,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       {isAdmin && serviceLinesEnabled && (
         <ServiceLinesCard techs={techs} showToast={showToast} />
       )}
-      {isAdmin && territoryReadoutEnabled && <TerritoryReadoutCard />}
+      {isAdmin && !loading && !loadFailed && <TerritoryReadoutCard />}
       {earningsTech && (
         <EarningsModal
           tech={earningsTech}

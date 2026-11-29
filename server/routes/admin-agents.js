@@ -9,7 +9,6 @@ const agentActivity = require('../services/agent-activity');
 const modelSwitchboard = require('../services/model-switchboard');
 const hubRead = require('../services/agent-control/hub-read');
 const runIndex = require('../services/agent-control/run-index');
-const agentRuns = require('../services/agent-control/runs');
 const modelDiscovery = require('../services/model-discovery');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
@@ -1106,7 +1105,7 @@ function opsQueueGateOn() {
 router.get('/control/hub', (_req, res) => {
   res.json({
     features: {
-      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: agentRuns.runGateOn(), cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
+      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: true, cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
       // GATE_TYPED_DECISIONS: the Typed review tab exists only while the lane is live.
       typed: require('../config/feature-gates').typedDecisionsLive(),
       // GATE_DATA_HYGIENE_UI: the Hygiene review tab exists only while the gate is on.
@@ -1147,8 +1146,8 @@ router.get('/control/lanes', async (req, res, next) => {
 // Runs (S3): every run ledger — the canonical agent_runs family plus the
 // legacy ledgers projected through services/agent-control/sources — behind
 // the same read gate as the other control reads (404 while off). The hub
-// probe's features.runs says whether canonical rows are being WRITTEN
-// (GATE_AGENT_RUNS); the reads work on legacy rows alone.
+// probe's features.runs reports canonical run writes enabled; the reads work
+// on legacy rows as well.
 router.get('/control/runs', async (req, res, next) => {
   try {
     if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });

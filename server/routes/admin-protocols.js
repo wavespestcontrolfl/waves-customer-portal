@@ -48,7 +48,6 @@ const mixRules = require('../services/product-mix-rules');
 const logger = require('../services/logger');
 const featureGates = require('../config/feature-gates');
 
-const { gateEnvValue } = featureGates;
 const { treeShrubFieldGuide } = require('../services/tree-shrub-field-guide');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 const { scopeFromText } = require('../services/service-report/action-scope');
@@ -2222,7 +2221,7 @@ router.get('/job-card/products', async (req, res, next) => {
 router.get('/job-card/readiness', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    if (!jobCard.jobCardEnabled() || !gateEnvValue('GATE_DISPATCH_READINESS')) return res.json({ enabled: false });
+    if (!jobCard.jobCardEnabled()) return res.json({ enabled: false });
     const raw = req.query.serviceIds;
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if (!ids.length || ids.length > 6 || ids.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Provide 1 to 6 serviceIds' });
@@ -2236,7 +2235,7 @@ router.get('/job-card/readiness', async (req, res, next) => {
         return unavailable;
       }
     }));
-    if (!jobCard.jobCardEnabled() || !gateEnvValue('GATE_DISPATCH_READINESS')) return res.json({ enabled: false });
+    if (!jobCard.jobCardEnabled()) return res.json({ enabled: false });
     res.json({ enabled: true, visits });
   } catch (err) { next(err); }
 });

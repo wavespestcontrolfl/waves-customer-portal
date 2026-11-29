@@ -77,12 +77,13 @@ function estimateLawnFloorArmed(estData = {}) {
   return null;
 }
 
-// Lawn cost-plus list mode (GATE_LAWN_COST_PLUS_LIST). Server-written evidence
-// only: the engine's own pricingMetadata stamp (the mode plus the knob snapshot
-// it priced with). A browser-posted option or stored input is never evidence.
-// An estimate that priced a lawn line (or had one opted out) and carries no
-// stamp was priced before the mode existed: it pins OFF. An estimate that
-// never priced a lawn pins nothing, so a lawn added later follows the live gate.
+// Lawn cost-plus list mode (saved-quote replay; live env gate retired).
+// Server-written evidence only: the engine's own pricingMetadata stamp (the
+// mode plus the knob snapshot it priced with). A browser-posted option or
+// stored input is never evidence. An estimate that priced a lawn line (or had
+// one opted out) and carries no stamp was priced before the mode existed: it
+// pins OFF. An estimate that never priced a lawn pins nothing, so a lawn added
+// later prices off the market table.
 function savedLawnCostPlusSignal(estData) {
   const roots = [estData?.result, estData?.engineResult, estData].filter(Boolean);
   const pricedLawn = roots.some((r) => [].concat(r.lineItems || []).some((li) => li?.service === 'lawn_care')

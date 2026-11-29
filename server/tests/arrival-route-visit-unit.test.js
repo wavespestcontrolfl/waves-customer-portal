@@ -3,10 +3,9 @@
  * owner 2026-10-03). A visit shared by two or more services answered
  * `route_unverified` on every path, because certifying one half alone would
  * under-count the work at the stop. A caller that moves the WHOLE visit
- * passes `unit: true`: under GATE_COMBO_ROUTE_CHECK the members leave the
- * day's rows and ride the target as one stop with their summed work.
- * Anything that is not one clean stop, every caller that does not pass
- * `unit`, and the gate off all keep today's answer.
+ * passes `unit: true`: the members leave the day's rows and ride the target
+ * as one stop with their summed work. Anything that is not one clean stop and
+ * every caller that does not pass `unit` keep today's answer.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 let mockDayRows = [];
@@ -51,8 +50,7 @@ function fakeConn({ target, siblings }) {
 }
 const load = (conn, options = {}) => loadArrivalRouteContext({ conn, serviceId: 'a', date: '2035-03-08', ...options });
 
-beforeEach(() => { mockDayRows = []; delete process.env.GATE_COMBO_ROUTE_CHECK; delete process.env.GATE_SCHEDULING_CAPACITY; });
-afterAll(() => { delete process.env.GATE_COMBO_ROUTE_CHECK; });
+beforeEach(() => { mockDayRows = []; delete process.env.GATE_SCHEDULING_CAPACITY; });
 
 describe('foldVisitUnit', () => {
   test('two services at one stop become one target: both ids, both services, and the sibling\'s work carried beside the tapped row', () => {
@@ -176,8 +174,7 @@ describe('loadArrivalRouteContext({ vanDepartureMin })', () => {
 });
 
 describe('loadArrivalRouteContext({ unit })', () => {
-  test('gate on + unit: the visit is one ungrouped target and its members are off the day', async () => {
-    process.env.GATE_COMBO_ROUTE_CHECK = 'true';
+  test('unit: the visit is one ungrouped target and its members are off the day', async () => {
     mockDayRows = [stop('b', { scheduled_date: '2035-03-08' }), stop('x', { visit_id: null, scheduled_date: '2035-03-08', lat: 27.4, lng: -82.4 })];
     const context = await load(fakeConn({ target: stop('a'), siblings: [stop('b')] }), { unit: true });
     expect(context.grouped).toBe(false);
@@ -189,12 +186,8 @@ describe('loadArrivalRouteContext({ unit })', () => {
     expect(fit.reason).not.toBe('route_unverified');
   });
 
-  test('gate off, no unit, or not one clean stop: grouped, exactly as before', async () => {
+  test('no unit, or not one clean stop: grouped, exactly as before', async () => {
     const conn = () => fakeConn({ target: stop('a'), siblings: [stop('b')] });
-    const gateOff = await load(conn(), { unit: true });
-    expect(gateOff.grouped).toBe(true);
-    expect(gateOff.target.memberIds).toBeUndefined();
-    process.env.GATE_COMBO_ROUTE_CHECK = 'true';
     const noUnit = await load(conn());
     expect(noUnit.grouped).toBe(true);
     const mixedTech = await load(fakeConn({ target: stop('a'), siblings: [stop('b', { technician_id: 't2' })] }), { unit: true });
@@ -202,10 +195,8 @@ describe('loadArrivalRouteContext({ unit })', () => {
     expect(evaluateArrivalPlacement(mixedTech, { windowStart: '09:00', windowEnd: '11:00', durationMinutes: 60 }).reason).toBe('route_unverified');
   });
 
-  test('alone (the operator separates this service first): it is checked as a single visit under the gate, and stays grouped with the gate off', async () => {
+  test('alone (the operator separates this service first): it is checked as a single visit', async () => {
     const conn = () => fakeConn({ target: stop('a'), siblings: [stop('b')] });
-    expect((await load(conn(), { alone: true })).grouped).toBe(true);
-    process.env.GATE_COMBO_ROUTE_CHECK = 'true';
     mockDayRows = [stop('b', { scheduled_date: '2035-03-08' })];
     const context = await load(conn(), { alone: true });
     expect(context.grouped).toBe(false);
@@ -222,7 +213,6 @@ describe('loadArrivalRouteContext({ unit })', () => {
   });
 
   test('a visit with no live sibling is not grouped and is untouched by unit', async () => {
-    process.env.GATE_COMBO_ROUTE_CHECK = 'true';
     const solo = await load(fakeConn({ target: stop('a'), siblings: [] }), { unit: true });
     expect(solo.grouped).toBe(false);
     expect(solo.target.memberIds).toBeUndefined();

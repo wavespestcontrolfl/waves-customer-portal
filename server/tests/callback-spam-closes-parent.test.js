@@ -1,5 +1,5 @@
-// A callback that reaches a solicitor settles its parent voicemail
-// (GATE_CALLBACK_SPAM_CLOSES_PARENT). Two writers, one lifecycle each:
+// A callback that reaches a solicitor settles its parent voicemail. Two
+// writers, one lifecycle each:
 //  - cards: closeParentOnCallbackSpam resolves the parent's open asks a return
 //    call would have answered (CALLBACK_SPAM_MOOT_CODES), syncs review_status
 //    and stamps metadata.callback_verdict; the nightly triage auto-resolve
@@ -63,8 +63,6 @@ const FWD_PARENT_SID = sid('ph');
 const FWD_CHILD_SID = sid('cl');
 const LOSTSTAMP_PARENT_SID = sid('pi');
 const LOSTSTAMP_CHILD_SID = sid('cm');
-const ROLLBACK_PARENT_SID = sid('pj');
-const ROLLBACK_CHILD_SID = sid('cn');
 const NOOP_PARENT_SID = sid('pk');
 const NOOP_CHILD_SID = sid('co');
 const NOEND_PARENT_SID = sid('pl');
@@ -86,27 +84,8 @@ const DUAL_CHILD_SID = sid('cw');
 const UUID = '11111111-1111-4111-8111-111111111111';
 
 describe('closeParentOnCallbackSpam without a database', () => {
-  test('gate off: nothing happens', async () => {
-    let processor;
-    jest.isolateModules(() => {
-      delete process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT;
-      processor = require('../services/call-recording-processor');
-    });
-    const r = await processor.closeParentOnCallbackSpam({ id: UUID, direction: 'outbound', source: 'admin-callback', metadata: { relatedCallId: UUID } });
-    expect(r).toEqual({ applied: false, reason: 'gated_off' });
-    // A correction reads through the gate (a rollback never strands what was closed; the live-PG rollback
-    // test below), but still only for an office callback with a parent.
-    expect(await processor.reopenParentOnCallbackCorrected({ id: UUID, direction: 'outbound', source: 'admin-click', metadata: { relatedCallId: UUID } })).toEqual({ applied: false, reason: 'no_parent' });
-    expect(await processor.reopenParentOnCallbackCorrected({ id: UUID, direction: 'outbound', source: 'admin-callback', metadata: {} })).toEqual({ applied: false, reason: 'no_parent' });
-  });
-
-  test('gate on: an inbound call, a non-admin outbound call, or a callback with no parent is left alone before any query', async () => {
-    let processor;
-    jest.isolateModules(() => {
-      process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT = 'true';
-      processor = require('../services/call-recording-processor');
-    });
-    delete process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT;
+  test('an inbound call, a non-admin outbound call, or a callback with no parent is left alone before any query', async () => {
+    const processor = require('../services/call-recording-processor');
     const close = (call) => processor.closeParentOnCallbackSpam(call, { procGeneration: 1 });
     expect(await close({ id: UUID, direction: 'inbound', source: 'admin-callback', metadata: { relatedCallId: UUID } })).toEqual({ applied: false, reason: 'not_outbound' });
     // An outbound call that is not an office callback (admin-click, tech dial, voice agent) never settles anything.
@@ -115,17 +94,15 @@ describe('closeParentOnCallbackSpam without a database', () => {
     expect(await close({ id: UUID, direction: 'outbound', source: 'admin-callback', metadata: {} })).toEqual({ applied: false, reason: 'no_parent' });
     expect(await close({ id: UUID, direction: 'outbound', source: 'admin-callback', metadata: JSON.stringify({ relatedCallId: 'undefined' }) })).toEqual({ applied: false, reason: 'no_parent' });
     expect(await close({ id: UUID, direction: 'outbound-api', source: 'admin-callback', metadata: 'not json' })).toEqual({ applied: false, reason: 'no_parent' });
+    expect(await processor.reopenParentOnCallbackCorrected({ id: UUID, direction: 'outbound', source: 'admin-click', metadata: { relatedCallId: UUID } })).toEqual({ applied: false, reason: 'no_parent' });
+    expect(await processor.reopenParentOnCallbackCorrected({ id: UUID, direction: 'outbound', source: 'admin-callback', metadata: {} })).toEqual({ applied: false, reason: 'no_parent' });
   });
 
-  test('the promise proof is consulted only while the gate is on', async () => {
-    let cc;
-    jest.isolateModules(() => {
-      delete process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT;
-      cc = require('../services/call-commitments');
-    });
-    const neverQueried = () => { throw new Error('queried with the gate off'); };
-    const commitment = { id: UUID, call_log_id: UUID, kind: 'callback', party: 'waves' };
-    expect(await cc.callbackReachedSolicitor(neverQueried, commitment, { after: new Date(), phone: '+15555550144' })).toBeNull();
+  test('the promise proof ignores non-callback or phoneless rows before any query', async () => {
+    const cc = require('../services/call-commitments');
+    const neverQueried = () => { throw new Error('queried unexpectedly'); };
+    expect(await cc.callbackReachedSolicitor(neverQueried, { id: UUID, call_log_id: UUID, kind: 'send_estimate', party: 'waves' }, { after: new Date(), phone: '+15555550144' })).toBeNull();
+    expect(await cc.callbackReachedSolicitor(neverQueried, { id: UUID, call_log_id: UUID, kind: 'callback', party: 'waves' }, { after: new Date(), phone: null })).toBeNull();
   });
 
   test('the moot set holds the asks a return call answers and none of the human verdicts', () => {
@@ -147,7 +124,7 @@ describe('closeParentOnCallbackSpam without a database', () => {
 maybeDescribe('callback spam settles the parent voicemail (live Postgres)', () => {
   let db;
   let processor;
-  const ALL_SIDS = [PARENT_SID, CHILD_SID, OTHER_PARENT_SID, KEPT_PARENT_SID, KEPT_CHILD_SID, PLAIN_PARENT_SID, PLAIN_CHILD_SID, FAR_CHILD_SID, ORPHAN_CHILD_SID, FIXED_PARENT_SID, FIXED_CHILD_SID, SWEPT_PARENT_SID, SWEPT_CHILD_SID, SWEPT_PLAIN_PARENT_SID, SWEPT_PLAIN_CHILD_SID, TWICE_PARENT_SID, TWICE_CHILD_A_SID, TWICE_CHILD_B_SID, SIBLING_PARENT_SID, SIBLING_CHILD_A_SID, SIBLING_CHILD_B_SID, RENEW_PARENT_SID, RENEW_CHILD_A_SID, RENEW_CHILD_B_SID, RENEW_CHILD_C_SID, LOST_PARENT_SID, LOST_CHILD_SID, UNSTAMPED_PARENT_SID, UNSTAMPED_CHILD_SID, KEPT_SPAM_PARENT_SID, KEPT_SPAM_CHILD_SID, UNVM_PARENT_SID, UNVM_CHILD_SID, FWD_PARENT_SID, FWD_CHILD_SID, LOSTSTAMP_PARENT_SID, LOSTSTAMP_CHILD_SID, ROLLBACK_PARENT_SID, ROLLBACK_CHILD_SID, NOOP_PARENT_SID, NOOP_CHILD_SID, NOEND_PARENT_SID, NOEND_CHILD_SID, EXHAUST_PARENT_SID, EXHAUST_CHILD_SID, QUEUED_PARENT_SID, QUEUED_CHILD_SID, REREAD_PARENT_SID, REREAD_CHILD_SID, PEXHAUST_PARENT_SID, PEXHAUST_CHILD_SID, NOTRANS_PARENT_SID, NOTRANS_CHILD_SID, SWEPTOBS_PARENT_SID, SWEPTOBS_CHILD_SID, DUAL_PARENT_SID, DUAL_CHILD_SID];
+  const ALL_SIDS = [PARENT_SID, CHILD_SID, OTHER_PARENT_SID, KEPT_PARENT_SID, KEPT_CHILD_SID, PLAIN_PARENT_SID, PLAIN_CHILD_SID, FAR_CHILD_SID, ORPHAN_CHILD_SID, FIXED_PARENT_SID, FIXED_CHILD_SID, SWEPT_PARENT_SID, SWEPT_CHILD_SID, SWEPT_PLAIN_PARENT_SID, SWEPT_PLAIN_CHILD_SID, TWICE_PARENT_SID, TWICE_CHILD_A_SID, TWICE_CHILD_B_SID, SIBLING_PARENT_SID, SIBLING_CHILD_A_SID, SIBLING_CHILD_B_SID, RENEW_PARENT_SID, RENEW_CHILD_A_SID, RENEW_CHILD_B_SID, RENEW_CHILD_C_SID, LOST_PARENT_SID, LOST_CHILD_SID, UNSTAMPED_PARENT_SID, UNSTAMPED_CHILD_SID, KEPT_SPAM_PARENT_SID, KEPT_SPAM_CHILD_SID, UNVM_PARENT_SID, UNVM_CHILD_SID, FWD_PARENT_SID, FWD_CHILD_SID, LOSTSTAMP_PARENT_SID, LOSTSTAMP_CHILD_SID, NOOP_PARENT_SID, NOOP_CHILD_SID, NOEND_PARENT_SID, NOEND_CHILD_SID, EXHAUST_PARENT_SID, EXHAUST_CHILD_SID, QUEUED_PARENT_SID, QUEUED_CHILD_SID, REREAD_PARENT_SID, REREAD_CHILD_SID, PEXHAUST_PARENT_SID, PEXHAUST_CHILD_SID, NOTRANS_PARENT_SID, NOTRANS_CHILD_SID, SWEPTOBS_PARENT_SID, SWEPTOBS_CHILD_SID, DUAL_PARENT_SID, DUAL_CHILD_SID];
   const readCall = (s) => db('call_log').where({ twilio_call_sid: s }).first();
   // A voicemail an hour ago: the promise lifecycle counts evidence from the
   // end of the call, so the callback (now) is after it.
@@ -185,7 +162,6 @@ maybeDescribe('callback spam settles the parent voicemail (live Postgres)', () =
   const reopen = (s, procGeneration = 3) => readCall(s).then((c) => processor.reopenParentOnCallbackCorrected(c, { callSid: s, procGeneration }));
 
   beforeAll(async () => {
-    process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT = 'true';
     process.env.GATE_TRIAGE_AUTO_RESOLVE = 'true';
     process.env.GATE_TRIAGE_AUTO_RESOLVE_EVIDENCE = 'true';
     jest.resetModules();
@@ -195,7 +171,6 @@ maybeDescribe('callback spam settles the parent voicemail (live Postgres)', () =
   });
 
   afterAll(async () => {
-    delete process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT;
     delete process.env.GATE_TRIAGE_AUTO_RESOLVE;
     delete process.env.GATE_TRIAGE_AUTO_RESOLVE_EVIDENCE;
     // Notifications reference promises in JSON only (no cascade): the fixtures this suite
@@ -564,34 +539,6 @@ maybeDescribe('callback spam settles the parent voicemail (live Postgres)', () =
     expect((await db('triage_items').where({ call_log_id: parentId }).first()).status).toBe('resolved');
     expect((await readCall(LOSTSTAMP_PARENT_SID)).metadata.callback_verdict).toMatchObject({ spam: true, callback_call_log_id: childId });
     expect((await processor.reconcileCorrectedCallbackVerdicts()).settled.find((r) => r.callbackCallId === childId)).toBeUndefined();
-  });
-
-  test('a gate rollback blocks new settlements but a correction still retires what was closed', async () => {
-    const parentId = await insertCall(ROLLBACK_PARENT_SID, { from_phone: '+15555550131' });
-    await db('triage_items').insert([card(parentId, 'missing_service_address')]);
-    const [{ id: promiseId }] = await db('call_commitments').insert([promise(parentId, 'cb-rollback')]).returning('id');
-    const childId = await insertChild(ROLLBACK_CHILD_SID, parentId, { to_phone: '+15555550131' });
-    expect(await close(ROLLBACK_CHILD_SID)).toMatchObject({ applied: true, cards: 1, promises: 1 });
-    // The gate is boot-read (feature-gates captures the env at require), so a
-    // rollback is the cached object flipped, as a redeploy would read it.
-    const gates = require('../config/feature-gates').gates;
-    delete process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT;
-    gates.callbackSpamClosesParent = false;
-    try {
-      // Gate off: a new spam verdict settles nothing...
-      expect(await processor.settleParentForCallbackVerdict(await readCall(ROLLBACK_CHILD_SID), { callSid: ROLLBACK_CHILD_SID, procGeneration: 3, status: 'spam' })).toEqual({ applied: false, reason: 'no_parent' });
-      // ...and the watchdog scan runs only its correction half.
-      expect(await processor.reconcileCorrectedCallbackVerdicts()).toMatchObject({ gateOn: false, refreshed: [], settled: [] });
-      // ...but the correction of the callback that closed the cards still gives them back.
-      await db('call_log').where({ id: childId }).update({ processing_status: 'processed' });
-      expect(await processor.settleParentForCallbackVerdict(await readCall(ROLLBACK_CHILD_SID), { callSid: ROLLBACK_CHILD_SID, procGeneration: 3, status: 'processed' })).toMatchObject({ applied: true, cards: 1, promises: 1 });
-      expect((await db('triage_items').where({ call_log_id: parentId }).first()).status).toBe('open');
-      expect((await db('call_commitments').where({ id: promiseId }).first()).status).toBe('open');
-      expect((await readCall(ROLLBACK_PARENT_SID)).metadata.callback_verdict).toBeUndefined();
-    } finally {
-      process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT = 'true';
-      gates.callbackSpamClosesParent = true;
-    }
   });
 
   test('the lost-settlement source skips a callback that can settle nothing (answered parent)', async () => {

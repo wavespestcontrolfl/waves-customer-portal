@@ -311,7 +311,7 @@ function validatePricingConfigData(configKey, data, oldConfig) {
   const isPositive = (v) => Number.isFinite(num(v)) && num(v) > 0;
   const isNonNegative = (v) => Number.isFinite(num(v)) && num(v) >= 0;
 
-  // lawn_pricing_v2.costPlusList (GATE_LAWN_COST_PLUS_LIST knobs) is checked on
+  // lawn_pricing_v2.costPlusList (saved-quote replay knobs) is checked on
   // its own, ahead of the key-specific chain below, so a sibling key (such as
   // bermudaSuppression) in the same save can never skip it. One validator with
   // the pricer: a save that passes here prices.

@@ -2165,9 +2165,9 @@ async function callHandler(req, res, next) {
     // whether the UI linked the commitment (card) or the source call (the
     // existing Call Log action). Pre-policy attempts keep the legacy proof.
     // Who placed it, from the verified session, never the body: the callback
-    // spam settlement (GATE_CALLBACK_SPAM_CLOSES_PARENT) closes a voicemail's
-    // admin triage cards only on a callback an ADMIN placed, so a technician
-    // who can reach this route cannot settle admin review through it.
+    // spam settlement closes a voicemail's admin triage cards only on a
+    // callback an ADMIN placed, so a technician who can reach this route
+    // cannot settle admin review through it.
     const placedBy = { placed_by: req.technicianId, placed_by_role: req.techRole };
     // A commitment callback carries BOTH links: relatedCallId is set from the
     // promise row (authoritative, never the body) once it is locked below, so

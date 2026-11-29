@@ -143,9 +143,8 @@ export function rankBestTimes(slots, days) {
   // panel's per-day rank): for every ordinary caller the two are always the
   // same value (both copied from the same source candidate — booking.js's
   // curateSlots never touches `rank` differently for the two output
-  // shapes), so this is a no-op there; the re-service rank profile
-  // (GATE_RESERVICE_RANK_AFTER_NEW) is the one case where they now
-  // legitimately diverge — curateReserviceStrip assigns the strip's `rank`
+  // shapes), so this is a no-op there; the re-service rank profile is the
+  // one case where they now legitimately diverge — curateReserviceStrip assigns the strip's `rank`
   // by adjusted score/nearby-desc display order on copies, while
   // days[].slots keeps each candidate's original (never-mutated) rank — and
   // the strip's own order is the one that must win (pre-push audit P1 on
@@ -159,7 +158,7 @@ export function rankBestTimes(slots, days) {
       const day = s.date ? byDate.get(s.date) : null;
       // slotId first (two technicians can share a date + start), else time.
       const panelSlot = day?.slots?.find((x) => (s.slotId ? x.slotId === s.slotId : x.start_time === s.start_time));
-      // display_tier (GATE_CUSTOMER_RAIN_RANK): the server's rain tier for
+      // display_tier: the server's rain tier for
       // this recommendation, sent only when above 0. It leads the sort, so a
       // wet hour never shows ahead of a dry one for an outdoor booking just
       // because it is nearby or has the better route rank.
@@ -201,7 +200,7 @@ export function PickerBestTimes({
               <span className="wpk-best-when">{day.fullDate} {'·'} {slot.start_label}</span>
               <span className="wpk-best-why">
                 {nearby ? "We're servicing a property close to you that day" : 'Available appointment'}
-                {/* Rain marker (GATE_BOOKING_RAIN_CHIPS): appended only ≥40% */}
+                {/* Rain marker: appended only ≥40% */}
                 {Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
                   ? ` · ${Math.round(day.rainChance ?? slot.rainChance)}% rain`
                   : ''}
@@ -236,8 +235,7 @@ export function PickerDayGrid({ availability, selectedDate, onSelectDay, frame }
           const day = byDate.get(date);
           const open = !!day?.slots?.length;
           const label = day?.fullDate || pickerDayLabel(date);
-          // Rain marker (GATE_BOOKING_RAIN_CHIPS): tiny corner umbrella on
-          // ≥40% days. Field absent → nothing.
+          // Rain marker: tiny corner umbrella on ≥40% days. Field absent → nothing.
           const rainy = open && Number.isFinite(day.rainChance) && day.rainChance >= 40;
           return (
             <button

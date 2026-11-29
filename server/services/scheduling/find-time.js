@@ -308,8 +308,8 @@ async function findArrivalWindowSlots(opts) {
         ...(opts.arrivalWindow.prospective ? { prospective: opts.arrivalWindow.prospective } : {
           serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
           // The staff availability box asks for the whole stop, or for this
-          // service alone when the operator chose to separate it
-          // (GATE_COMBO_ROUTE_CHECK; ignored when off or when the visit is alone).
+          // service alone when the operator chose to separate it (ignored
+          // when the visit is alone).
           unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
         }),
         date, technicianId: tech.id, excludeServiceIds: opts.excludeServiceIds, now,
