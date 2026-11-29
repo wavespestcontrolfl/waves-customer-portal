@@ -855,6 +855,33 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(screen.getByRole('button', { name: 'Invoice now, report after payment' })).toBeTruthy();
   });
 
+  it('keeps send buttons retryable when the server returns HTTP 200 with sent: false (definite non-delivery)', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: [] },
+          });
+        }
+        return jsonResponse({ sent: false, channels: { email: { ok: false, error: 'bounced' } } });
+      }
+      return baseFetch(url, opts);
+    }));
+    await saveIntoSignStep({ onCreated: vi.fn(), onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    expect(await screen.findByText(/The invoice was not delivered\. Please retry\./i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Invoice now, report after payment' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send invoice & report' })).toBeTruthy();
+  });
+
   it('accepts immediate report delivery when account credit fully covers the invoice', async () => {
     const baseFetch = fetch;
     vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {

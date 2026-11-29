@@ -292,7 +292,11 @@ async function deliverHeldInvoice(call, onConfirmAccepted) {
     hold_report_until_paid: true,
     ...(fingerprint ? { expected_billing_fingerprint: fingerprint } : {}),
   }, 'Could not send the WDO report invoice');
-  if (!sent.sent) throw new Error('The invoice was not delivered. Please retry.');
+  if (!sent.sent) {
+    const err = new Error('The invoice was not delivered. Please retry.');
+    err.definiteNotSent = true;
+    throw err;
+  }
   return sent;
 }
 
@@ -1838,8 +1842,9 @@ export default function CreateProjectModal({
       );
       sent = await deliverHeldInvoice(call, () => { sendAttempted = true; });
     } catch (e) {
-      const definiteClientRefusal = Number.isInteger(e?.status) && e.status >= 400 && e.status < 500;
-      if (sendAttempted && !definiteClientRefusal) {
+      const definiteNonDelivery = e?.definiteNotSent === true
+        || (Number.isInteger(e?.status) && e.status >= 400 && e.status < 500);
+      if (sendAttempted && !definiteNonDelivery) {
         setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
         setError('Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.');
       } else {

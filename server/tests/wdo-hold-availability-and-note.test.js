@@ -41,6 +41,7 @@ const db = require('../models/db');
 const adminProjects = require('../routes/admin-projects');
 const { resolveWdoHoldAvailability, heldReportInvoiceSms } = adminProjects._private;
 const achMigration = require('../models/migrations/20261128220000_wdo_hold_email_ach_note');
+const customFallbackMigration = require('../models/migrations/20261128223000_wdo_hold_email_ach_note_custom_fallback');
 
 function tableChain(row = null) {
   return {
@@ -308,5 +309,88 @@ describe('20261128220000_wdo_hold_email_ach_note migration', () => {
     });
     expect(state.versions).toHaveLength(1);
     expect(state.template.active_version_id).toBeNull();
+  });
+});
+
+describe('20261128223000_wdo_hold_email_ach_note_custom_fallback migration', () => {
+  test('appends a notice paragraph before details/cta and updates text_body when staff reworded the template', async () => {
+    const state = {
+      template: { id: 'tpl-1', template_key: 'project.invoice_before_report', active_version_id: 'ver-1' },
+      versions: [
+        {
+          id: 'ver-1',
+          template_id: 'tpl-1',
+          version_number: 1,
+          status: 'active',
+          subject: 'Custom WDO invoice subject',
+          preview_text: 'Custom preview',
+          blocks: JSON.stringify([
+            { type: 'paragraph', content: 'Your official WDO report will be sent once your invoice has been paid.' },
+            { type: 'cta', label: 'Pay now', url_variable: 'pay_url' },
+          ]),
+          text_body: 'Your official WDO report will be sent once your invoice has been paid.',
+        },
+      ],
+    };
+
+    const makeTrx = () => (table) => {
+      if (table === 'email_templates') {
+        return {
+          where() { return this; },
+          forUpdate() { return this; },
+          async first() { return state.template; },
+          async update(patch) { Object.assign(state.template, patch); return 1; },
+        };
+      }
+      if (table === 'email_template_versions') {
+        let filter = {};
+        let notFilter = null;
+        let ordered = false;
+        return {
+          where(w) { filter = { ...filter, ...w }; return this; },
+          whereNot(w) { notFilter = w; return this; },
+          orderBy() { ordered = true; return this; },
+          async first() {
+            let rows = state.versions.filter((v) => Object.entries(filter).every(([k, val]) => v[k] === val));
+            if (ordered) rows = [...rows].sort((a, b) => b.version_number - a.version_number);
+            return rows[0] || null;
+          },
+          insert(row) {
+            const created = { id: `ver-${row.version_number}`, ...row };
+            state.versions.push(created);
+            return { returning: async () => [created] };
+          },
+          async update(patch) {
+            for (const v of state.versions) {
+              const match = Object.entries(filter).every(([k, val]) => v[k] === val);
+              const excluded = notFilter && Object.entries(notFilter).every(([k, val]) => v[k] === val);
+              if (match && !excluded) Object.assign(v, patch);
+            }
+            return 1;
+          },
+        };
+      }
+      return tableChain(null);
+    };
+
+    const knex = {
+      schema: { hasTable: jest.fn(async () => true) },
+      transaction: jest.fn(async (cb) => cb(makeTrx())),
+    };
+
+    await customFallbackMigration.up(knex);
+    expect(state.versions).toHaveLength(2);
+    const active = state.versions.find((v) => v.id === state.template.active_version_id);
+    const blocks = JSON.parse(active.blocks);
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0].content).toBe('Your official WDO report will be sent once your invoice has been paid.');
+    expect(blocks[1].content).toContain('Card or debit unlocks your report in minutes; bank transfers take 3–5 business days to clear.');
+    expect(blocks[2].type).toBe('cta');
+    expect(active.text_body).toContain('Your official WDO report will be sent once your invoice has been paid.');
+    expect(active.text_body).toContain('Card or debit unlocks your report in minutes; bank transfers take 3–5 business days to clear.');
+
+    // Idempotent on re-run
+    await customFallbackMigration.up(knex);
+    expect(state.versions).toHaveLength(2);
   });
 });
