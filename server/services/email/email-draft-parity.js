@@ -24,7 +24,7 @@
 const logger = require('../logger');
 const { searchCustomerSafeKnowledge } = require('../customer-knowledge-bridge');
 const { etDateString } = require('../../utils/datetime-et');
-const { dateOnlyString } = require('../../utils/date-only');
+const { dateOnlyString, formatDateOnly } = require('../../utils/date-only');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../../utils/sms-time-format');
 const { emailPlainText, stripQuotedAndSignature, ownReplySubject } = require('./email-strip');
 
@@ -91,10 +91,13 @@ function buildLabelThreadContext(email, inboundText, threadMessages = []) {
 }
 
 function formatSlotDate(dateStr) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
-  if (!m) return String(dateStr || '');
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0));
-  return d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/New_York' });
+  return formatDateOnly(dateStr, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    year: undefined,
+    fallback: String(dateStr || ''),
+  });
 }
 
 function pickArrivalWindowsForDay(slots, limit) {
