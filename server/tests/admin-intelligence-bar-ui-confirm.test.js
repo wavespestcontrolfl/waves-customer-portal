@@ -453,6 +453,38 @@ describe('UI-confirm gate in /query (GATE_IB_UI_CONFIRM=true)', () => {
     expect(JSON.stringify(firstUserTurn.content)).toContain('open_jobs');
   });
 
+  test('dictated money amounts sit in an uncached second system block after the 1h cache breakpoint', async () => {
+    scriptModelTurns([
+      { content: [{ type: 'text', text: 'I heard $61.33, is that right?' }], stop_reason: 'end_turn' },
+      { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' },
+    ]);
+    await withServer(async (baseUrl) => {
+      await postQuery(baseUrl, {
+        prompt: 'charge 61 33 for Jeff',
+        context: 'customers',
+        dictation_used: true,
+      });
+      await postQuery(baseUrl, {
+        prompt: 'check Jeff',
+        context: 'customers',
+        dictation_used: false,
+      });
+    });
+    expect(mockMessagesCreate).toHaveBeenCalledTimes(2);
+    const [dictatedCall] = mockMessagesCreate.mock.calls[0];
+    const [plainCall] = mockMessagesCreate.mock.calls[1];
+
+    expect(dictatedCall.system).toHaveLength(2);
+    expect(dictatedCall.system[0].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
+    expect(dictatedCall.system[0].text).not.toContain('DICTATED AMOUNTS:');
+    expect(dictatedCall.system[0].text).toBe(plainCall.system[0].text);
+    expect(dictatedCall.system[1].cache_control).toBeUndefined();
+    expect(dictatedCall.system[1].text).toContain('DICTATED AMOUNTS:');
+
+    expect(plainCall.system).toHaveLength(1);
+    expect(plainCall.system[0].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
+  });
+
   test('gate is FAIL-CLOSED: env unset still proposes instead of executing (owner ruling 2026-08-30)', async () => {
     // An unset/missing env var must behave as gate ON — only the explicit
     // 'false' kill switch restores legacy direct execution.

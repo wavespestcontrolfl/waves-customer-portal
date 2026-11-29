@@ -14,6 +14,7 @@
  */
 
 const MODELS = require('../../config/models');
+const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const logger = require('../logger');
 const worker = require('./link-prospect-worker');
 const { fetchPageText } = require('./contact-finder');
@@ -330,8 +331,8 @@ async function draftOne(prospect, { profile, anthropic, fetchPageFn = fetchPageT
   const loc = pickLocation(prospect, profile, cited);
   const resp = await ledgerCall('anthropic', DRAFT_MODEL, () => anthropic.messages.create({
     model: DRAFT_MODEL,
-    max_tokens: 1200,
-    system: SYSTEM_PROMPT,
+    max_tokens: anthropicMaxTokens(DRAFT_MODEL, 1200),
+    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: buildUserPrompt(prospect, profile, loc, page, cited) }],
   }), { laneId: 'outreach_drafter' });
   const text = (resp && resp.content ? resp.content : []).map((b) => b.text || '').join('');

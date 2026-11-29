@@ -3936,7 +3936,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     else if (ownerDirect) systemPrompt += OwnerDirect.OWNER_DIRECT_CARDED_PROMPT;
     if (ownerDirectCommits) systemPrompt += OwnerDirect.OWNER_DIRECT_TARGET_RULES_PROMPT;
     // A dictated message's amounts are read back (clear) or asked ($61.33 or $6,133).
-    if (req.body.dictation_used === true) systemPrompt += dictatedAmountsNote(prompt);
+    // Kept out of the cached system block so per-request amounts never bust the 1h prefix.
+    const dictatedNote = req.body.dictation_used === true ? dictatedAmountsNote(prompt) : '';
     // Live page data (current date, schedule stats, etc.) is injected on the
     // current user turn by buildUserMessageContent, NOT here — appending it to
     // the system prompt made the prefix unique per request and defeated
@@ -4088,7 +4089,10 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         // per-round message breakpoint below stays at the 5-minute default
         // (rounds are seconds apart). Longer-TTL breakpoints must precede
         // shorter-TTL ones — system renders before messages, so this is safe.
-        system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral', ttl: '1h' } }],
+        system: [
+          { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral', ttl: '1h' } },
+          ...(dictatedNote ? [{ type: 'text', text: dictatedNote.trimStart() }] : []),
+        ],
         tools,
         ...(finalRound ? { tool_choice: { type: 'none' } } : {}),
         messages: requestMessages,
