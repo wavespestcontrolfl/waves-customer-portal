@@ -3,8 +3,9 @@
  *
  * Helper service for sending server-side offline conversion events
  * (phone_booking, estimate_accepted, job_completed_revenue) to GA4 Measurement
- * Protocol. Strictly allowlists non-PII event fields and validated client_id
- * formats so customer details can never leave through GA4.
+ * Protocol. Strictly allowlists non-PII event fields, fixed category enums,
+ * structured transaction IDs, and validated client_id formats so customer
+ * details can never leave through GA4.
  *
  * Feature Gate:
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (dark/off by default; read at call time)
@@ -35,12 +36,33 @@ const ALLOWED_EVENTS = Object.freeze([
 const GA_BROWSER_CLIENT_ID_RE = /^\d{1,20}\.\d{10}$/;
 const HASHED_CLIENT_ID_RE = /^waves\.[0-9a-f]{32}$/;
 
-const SLUG_RE = /^[a-z][a-z0-9_-]{0,39}$/;
-const OPAQUE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+// Structured internal transaction ID prefix (cannot match phone numbers or names)
+const TRANSACTION_ID_RE = /^(?:inv|est|job|call|lead|txn)_[a-zA-Z0-9]{1,48}$/;
 const SESSION_ID_RE = /^\d{1,20}$/;
 
-const isSlug = (v) => typeof v === 'string' && SLUG_RE.test(v);
-const isOpaqueId = (v) => typeof v === 'string' && OPAQUE_ID_RE.test(v);
+const ALLOWED_SERVICE_LINES = new Set([
+  'general_pest', 'mosquito', 'lawn', 'termite', 'rodent', 'wdo',
+  'bed_bug', 'fire_ant', 'tree_shrub', 'commercial', 'other',
+]);
+const ALLOWED_CALL_SOURCES = new Set([
+  'google_ads', 'google_organic', 'gbp', 'lsa', 'direct',
+  'referral', 'facebook', 'nextdoor', 'bing', 'other',
+]);
+const ALLOWED_BOOKING_CHANNELS = new Set([
+  'inbound_call', 'voicemail_callback', 'sms', 'web', 'portal', 'staff',
+]);
+const ALLOWED_ESTIMATE_TYPES = new Set([
+  'recurring', 'one_time', 'bundle', 'exclusion', 'wdo', 'termite', 'commercial',
+]);
+const ALLOWED_PLAN_FREQUENCIES = new Set([
+  'one_time', 'monthly', 'bi_monthly', 'quarterly', 'annual',
+]);
+const ALLOWED_SERVICE_TYPES = new Set([
+  'initial', 'recurring', 'one_time', 'reservice', 'inspection', 'exclusion',
+]);
+
+const isInSet = (set) => (v) => typeof v === 'string' && set.has(v);
+const isTransactionId = (v) => typeof v === 'string' && TRANSACTION_ID_RE.test(v);
 const isNonNegativeNumber = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const isPositiveInt = (v) => typeof v === 'number' && Number.isInteger(v) && v > 0;
 const isCurrencyUsd = (v) => v === ALLOWED_CURRENCY;
@@ -48,31 +70,35 @@ const isSessionId = (v) => (
   (typeof v === 'string' && SESSION_ID_RE.test(v)) || isPositiveInt(v)
 );
 
-const COMMON_PARAM_VALIDATORS = Object.freeze({
+function freezeNullProto(entries) {
+  return Object.freeze(Object.assign(Object.create(null), entries));
+}
+
+const COMMON_PARAM_VALIDATORS = freezeNullProto({
   value: isNonNegativeNumber,
   currency: isCurrencyUsd,
-  service_line: isSlug,
-  transaction_id: isOpaqueId,
+  service_line: isInSet(ALLOWED_SERVICE_LINES),
+  transaction_id: isTransactionId,
   engagement_time_msec: isPositiveInt,
   session_id: isSessionId,
 });
 
-// Strict per-event allowlist: only explicitly permitted non-PII fields may leave.
-const EVENT_PARAM_VALIDATORS = Object.freeze({
-  phone_booking: Object.freeze({
+// Strict per-event allowlist with null-prototype maps + Object.hasOwn checks.
+const EVENT_PARAM_VALIDATORS = freezeNullProto({
+  phone_booking: freezeNullProto({
     ...COMMON_PARAM_VALIDATORS,
-    call_source: isSlug,
-    booking_channel: isSlug,
+    call_source: isInSet(ALLOWED_CALL_SOURCES),
+    booking_channel: isInSet(ALLOWED_BOOKING_CHANNELS),
   }),
-  estimate_accepted: Object.freeze({
+  estimate_accepted: freezeNullProto({
     ...COMMON_PARAM_VALIDATORS,
-    estimate_type: isSlug,
-    plan_frequency: isSlug,
+    estimate_type: isInSet(ALLOWED_ESTIMATE_TYPES),
+    plan_frequency: isInSet(ALLOWED_PLAN_FREQUENCIES),
   }),
-  job_completed_revenue: Object.freeze({
+  job_completed_revenue: freezeNullProto({
     ...COMMON_PARAM_VALIDATORS,
-    service_type: isSlug,
-    plan_frequency: isSlug,
+    service_type: isInSet(ALLOWED_SERVICE_TYPES),
+    plan_frequency: isInSet(ALLOWED_PLAN_FREQUENCIES),
   }),
 });
 
@@ -141,10 +167,10 @@ function validateEventParams(eventName, params, value, currency) {
   const clean = {};
   for (const [key, val] of Object.entries(merged)) {
     if (val === undefined || val === null) continue;
-    const validator = validators[key];
-    if (!validator) {
+    if (!Object.hasOwn(validators, key)) {
       throw new Error(`GA4 Measurement Protocol: param '${key}' is not allowlisted for '${eventName}'`);
     }
+    const validator = validators[key];
     if (!validator(val)) {
       throw new Error(`GA4 Measurement Protocol: invalid value for param '${key}'`);
     }
@@ -163,7 +189,7 @@ function validateEventPayload({
   timestampMicros,
   nonPersonalizedAds,
 } = {}) {
-  if (!EVENT_PARAM_VALIDATORS[eventName]) {
+  if (typeof eventName !== 'string' || !Object.hasOwn(EVENT_PARAM_VALIDATORS, eventName)) {
     throw new Error(
       `GA4 Measurement Protocol: unsupported event '${eventName}' (allowed: ${ALLOWED_EVENTS.join(', ')})`
     );

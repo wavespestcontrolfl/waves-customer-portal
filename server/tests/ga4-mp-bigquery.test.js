@@ -225,32 +225,49 @@ describe('GA4 Measurement Protocol offline events', () => {
     expect(errSpy.mock.calls[0][0]).not.toContain(secret);
   });
 
-  test('enforces strict client_id format and per-event non-PII param allowlist', async () => {
+  test('rejects inherited Object.prototype names in both eventName and params allowlists', async () => {
+    const validId = ga4Mp.hashClientId('cust-proto');
+
+    for (const inheritedEvent of ['toString', 'constructor', 'valueOf', 'hasOwnProperty']) {
+      await expect(
+        ga4Mp.sendOfflineEvent({ eventName: inheritedEvent, clientId: validId })
+      ).rejects.toThrow(/unsupported event/i);
+    }
+
+    for (const inheritedKey of ['toString', 'constructor', 'valueOf', 'hasOwnProperty']) {
+      await expect(
+        ga4Mp.sendPhoneBooking({ clientId: validId, params: { [inheritedKey]: 'leak' } })
+      ).rejects.toThrow(/not allowlisted/i);
+    }
+  });
+
+  test('enforces strict client_id format, category enums, and structured transaction_id', async () => {
     const validId = ga4Mp.hashClientId('cust-1');
 
-    // Non-conforming / PII client IDs rejected
     for (const badId of ['jane@example.com', '941-555-1234', 'Jane Doe', '123 Main St']) {
       await expect(
         ga4Mp.sendPhoneBooking({ clientId: badId, value: 100 })
       ).rejects.toThrow(/client_id must be a valid/i);
     }
 
-    // Free-text or PII params rejected by strict allowlist (including numeric phone)
     for (const badParams of [
       { notes: 'Jane Doe at 123 Main St' },
       { email: 'jane@example.com' },
       { customer_name: 'Jane Doe' },
       { phone_number: 9415551234 },
-      { ref: 9415551234 },
     ]) {
       await expect(
         ga4Mp.sendPhoneBooking({ clientId: validId, params: badParams })
       ).rejects.toThrow(/not allowlisted/i);
     }
 
-    // Allowlisted param with invalid value (e.g. email or numeric phone in slug field) rejected
+    // Customer name formatted as slug or phone number as transaction_id must fail
     await expect(
-      ga4Mp.sendPhoneBooking({ clientId: validId, params: { call_source: 'jane@example.com' } })
+      ga4Mp.sendPhoneBooking({ clientId: validId, params: { call_source: 'jane_doe' } })
+    ).rejects.toThrow(/invalid value/i);
+
+    await expect(
+      ga4Mp.sendPhoneBooking({ clientId: validId, params: { transaction_id: '941-555-1234' } })
     ).rejects.toThrow(/invalid value/i);
 
     await expect(
@@ -308,7 +325,7 @@ describe('BigQuery export read-only query helper', () => {
     expect(ga4Res).toEqual({ configured: false, rows: [] });
   });
 
-  test('queryGscSearchData sends parameterized SQL with zero string interpolation of user values', async () => {
+  test('queryGscSearchData uses parameterized Eastern date bounds, exact hostname match, and server timeout buffer', async () => {
     const fetchFn = jest.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -331,7 +348,7 @@ describe('BigQuery export read-only query helper', () => {
         rows: [
           {
             f: [
-              { v: '2026-11-20' },
+              { v: '2026-11-28' },
               { v: 'https://www.wavespestcontrol.com/' },
               { v: 'https://www.wavespestcontrol.com/sarasota-pest-control/' },
               { v: 'pest control sarasota' },
@@ -345,12 +362,13 @@ describe('BigQuery export read-only query helper', () => {
       }),
     });
 
-    const hostileDomain = "wavespestcontrol.com' OR 1=1 --";
     const result = await bq.queryGscSearchData(
-      { days: 14, domain: hostileDomain, limit: 25 },
+      { days: 7, domain: 'https://WavesPestControl.com/blog', limit: 25 },
       {
         fetchFn,
         getAccessToken: async () => 'fake-oauth-token',
+        now: new Date('2026-11-29T02:00:00Z'), // 2026-11-28 21:00 EST
+        timeoutMs: 30000,
         env: {
           GOOGLE_BIGQUERY_PROJECT_ID: 'waves-analytics-prod',
           GSC_BIGQUERY_DATASET: 'searchconsole',
@@ -367,21 +385,22 @@ describe('BigQuery export read-only query helper', () => {
     expect(body.useLegacySql).toBe(false);
     expect(body.parameterMode).toBe('NAMED');
     expect(body.maximumBytesBilled).toBe(String(bq.HARD_MAX_BYTES_BILLED));
-    expect(body.query).not.toContain(hostileDomain);
-    expect(body.query).toContain('@days');
-    expect(body.query).toContain('@limit');
-    expect(body.query).toContain('@domain');
+    expect(body.timeoutMs).toBe(25000); // shorter than 30000ms client timeout
+    expect(body.query).toContain('WHERE data_date BETWEEN @start_date AND @end_date');
+    expect(body.query).toContain('NET.HOST(site_url)');
+    expect(body.query).not.toContain('wavespestcontrol.com');
     expect(body.queryParameters).toEqual([
-      { name: 'days', parameterType: { type: 'INT64' }, parameterValue: { value: '14' } },
+      { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: '2026-11-22' } },
+      { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: '2026-11-28' } },
       { name: 'limit', parameterType: { type: 'INT64' }, parameterValue: { value: '25' } },
-      { name: 'domain', parameterType: { type: 'STRING' }, parameterValue: { value: hostileDomain } },
+      { name: 'domain', parameterType: { type: 'STRING' }, parameterValue: { value: 'wavespestcontrol.com' } },
     ]);
 
     expect(result).toEqual({
       configured: true,
       rows: [
         {
-          data_date: '2026-11-20',
+          data_date: '2026-11-28',
           site_url: 'https://www.wavespestcontrol.com/',
           url: 'https://www.wavespestcontrol.com/sarasota-pest-control/',
           query: 'pest control sarasota',
@@ -398,10 +417,30 @@ describe('BigQuery export read-only query helper', () => {
     });
   });
 
-  test('queryGa4Attribution aligns suffix window to Eastern calendar dates with inclusive days-1 bounds', async () => {
-    // 2026-11-29T02:00:00Z is 2026-11-28 21:00 EST -> inclusive 7 days = 20261122..20261128
-    expect(bq.buildDateSuffixRange(7, new Date('2026-11-29T02:00:00Z'))).toEqual({
-      startSuffix: '20261122',
+  test('rejects hostile or wildcard domain filters in queryGscSearchData', async () => {
+    for (const badDomain of ["wavespestcontrol.com' OR 1=1 --", '%waves%', 'not_a_domain']) {
+      await expect(
+        bq.queryGscSearchData(
+          { days: 7, domain: badDomain },
+          {
+            fetchFn: jest.fn(),
+            getAccessToken: async () => 'token',
+            env: {
+              GOOGLE_BIGQUERY_PROJECT_ID: 'waves-analytics-prod',
+              GSC_BIGQUERY_DATASET: 'searchconsole',
+            },
+          }
+        )
+      ).rejects.toThrow(/invalid domain filter/i);
+    }
+  });
+
+  test('queryGa4Attribution uses identical inclusive Eastern calendar date bounds as GSC', async () => {
+    // 2026-11-29T02:00:00Z is 2026-11-28 21:00 EST -> inclusive 1 day = 2026-11-28..2026-11-28
+    expect(bq.buildEasternDateRange(1, new Date('2026-11-29T02:00:00Z'))).toEqual({
+      startDate: '2026-11-28',
+      endDate: '2026-11-28',
+      startSuffix: '20261128',
       endSuffix: '20261128',
     });
 
@@ -479,7 +518,6 @@ describe('BigQuery export read-only query helper', () => {
   test('polls unfinished jobs and fetches subsequent result pages via getQueryResults', async () => {
     const schema = { fields: [{ name: 'query', type: 'STRING' }, { name: 'clicks', type: 'INT64' }] };
     const fetchFn = jest.fn()
-      // 1. Initial POST returns unfinished job
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -488,7 +526,6 @@ describe('BigQuery export read-only query helper', () => {
           jobReference: { jobId: 'job_abc_123', location: 'US' },
         }),
       })
-      // 2. First GET returns page 1 with pageToken
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -501,7 +538,6 @@ describe('BigQuery export read-only query helper', () => {
           totalBytesProcessed: '2048',
         }),
       })
-      // 3. Second GET returns page 2 with no pageToken
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -514,20 +550,63 @@ describe('BigQuery export read-only query helper', () => {
         }),
       });
 
-    const result = await bq.runBigQueryQuery(
-      { projectId: 'waves-analytics-prod', query: 'SELECT query, clicks FROM `a.b.c`' },
-      { fetchFn, getAccessToken: async () => 'token' }
+    const result = await bq.queryGscSearchData(
+      { days: 7 },
+      {
+        fetchFn,
+        getAccessToken: async () => 'token',
+        env: {
+          GOOGLE_BIGQUERY_PROJECT_ID: 'waves-analytics-prod',
+          GSC_BIGQUERY_DATASET: 'searchconsole',
+        },
+      }
     );
 
     expect(fetchFn).toHaveBeenCalledTimes(3);
     expect(fetchFn.mock.calls[1][0]).toContain('/queries/job_abc_123?');
     expect(fetchFn.mock.calls[1][0]).toContain('location=US');
+    expect(fetchFn.mock.calls[1][0]).toContain('timeoutMs=25000');
     expect(fetchFn.mock.calls[2][0]).toContain('pageToken=tok_page_2');
     expect(result.rows).toEqual([
       { query: 'term one', clicks: 10 },
       { query: 'term two', clicks: 20 },
     ]);
     expect(result.jobComplete).toBe(true);
+  });
+
+  test('preserves unsafe INT64 and exact NUMERIC/BIGNUMERIC decimals as strings', () => {
+    const parsed = bq.parseBigQueryRows(
+      {
+        fields: [
+          { name: 'safe_int', type: 'INT64' },
+          { name: 'huge_int', type: 'INT64' },
+          { name: 'exact_money', type: 'NUMERIC' },
+          { name: 'big_dec', type: 'BIGNUMERIC' },
+          { name: 'ratio', type: 'FLOAT64' },
+        ],
+      },
+      [
+        {
+          f: [
+            { v: '42' },
+            { v: '9007199254740993' }, // > Number.MAX_SAFE_INTEGER
+            { v: '12345678901234567890.123456789' },
+            { v: '99999999999999999999999999.0001' },
+            { v: '0.25' },
+          ],
+        },
+      ]
+    );
+
+    expect(parsed).toEqual([
+      {
+        safe_int: 42,
+        huge_int: '9007199254740993',
+        exact_money: '12345678901234567890.123456789',
+        big_dec: '99999999999999999999999999.0001',
+        ratio: 0.25,
+      },
+    ]);
   });
 
   test('logs only structured status and reason on BigQuery HTTP errors (no raw error body)', async () => {
@@ -546,9 +625,16 @@ describe('BigQuery export read-only query helper', () => {
     });
 
     await expect(
-      bq.runBigQueryQuery(
-        { projectId: 'waves-analytics-prod', query: 'SELECT 1' },
-        { fetchFn, getAccessToken: async () => 'token' }
+      bq.queryGscSearchData(
+        { days: 7 },
+        {
+          fetchFn,
+          getAccessToken: async () => 'token',
+          env: {
+            GOOGLE_BIGQUERY_PROJECT_ID: 'waves-analytics-prod',
+            GSC_BIGQUERY_DATASET: 'searchconsole',
+          },
+        }
       )
     ).rejects.toThrow('BigQuery HTTP 403 (accessDenied)');
 
@@ -587,20 +673,8 @@ describe('BigQuery export read-only query helper', () => {
     expect(res.maximumBytesBilled).toBe(bq.HARD_MAX_BYTES_BILLED);
   });
 
-  test('rejects non-read-only SQL and invalid dataset identifiers', async () => {
-    await expect(
-      bq.runBigQueryQuery(
-        { projectId: 'waves-analytics-prod', query: 'DELETE FROM `a.b.c` WHERE TRUE' },
-        { getAccessToken: async () => 'token', fetchFn: jest.fn() }
-      )
-    ).rejects.toThrow(/read-only SELECT\/WITH/i);
-
-    await expect(
-      bq.runBigQueryQuery(
-        { projectId: 'waves-analytics-prod', query: 'SELECT 1; DROP TABLE x' },
-        { getAccessToken: async () => 'token', fetchFn: jest.fn() }
-      )
-    ).rejects.toThrow(/multi-statement/i);
+  test('rejects invalid dataset identifiers and does not expose arbitrary SQL runner', async () => {
+    expect(bq.runBigQueryQuery).toBeUndefined();
 
     await expect(
       bq.queryGscSearchData(

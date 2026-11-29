@@ -1,8 +1,10 @@
 /**
  * BigQuery Export Read-Only Query Helper (GSC + GA4)
  *
- * Queries BigQuery REST API using existing Google Service Account credentials.
- * Caps each query at `maximumBytesBilled <= 1 GiB` as a per-query cost guard.
+ * Queries BigQuery REST API using existing Google Service Account credentials
+ * via two fixed, parameterized read-only SQL templates (GSC search data and
+ * GA4 conversion attribution). Caps each query at `maximumBytesBilled <= 1 GiB`
+ * as a per-query cost guard.
  * Note: BigQuery's free tier is 1 TiB/month aggregate across all queries, so
  * callers/schedulers must also bound query frequency before relying on $0 usage.
  *
@@ -21,11 +23,16 @@ const BIGQUERY_API_BASE = 'https://bigquery.googleapis.com/bigquery/v2/projects'
 const BIGQUERY_READONLY_SCOPE = 'https://www.googleapis.com/auth/bigquery.readonly';
 const DEFAULT_MAX_BYTES_BILLED = 1024 * 1024 * 1024; // 1 GiB per query
 const HARD_MAX_BYTES_BILLED = 1024 * 1024 * 1024; // 1 GiB hard per-query ceiling
-const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_CLIENT_TIMEOUT_MS = 30000;
+const SERVER_TIMEOUT_BUFFER_MS = 5000;
 const DEFAULT_MAX_PAGES = 20;
 
 const PROJECT_ID_RE = /^[a-zA-Z0-9._:-]{1,128}$/;
 const DATASET_ID_RE = /^[A-Za-z0-9_]{1,128}$/;
+const DOMAIN_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const INT64_RE = /^-?\d+$/;
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 // Lazy-load googleapis (~71MB) — only when BigQuery auth is actually needed
 let _googleapis;
@@ -101,32 +108,49 @@ function assertSafeDatasetId(datasetId, label) {
   return datasetId;
 }
 
-function assertReadOnlyQuery(sql) {
-  if (typeof sql !== 'string' || !sql.trim()) {
-    throw new Error('BigQuery: SQL query is required');
+function normalizeDomainFilter(domain) {
+  if (domain === undefined || domain === null) return null;
+  const raw = String(domain).trim().toLowerCase();
+  if (!raw) return null;
+  let host = raw.replace(/^sc-domain:/, '');
+  if (/^https?:\/\//.test(host)) {
+    try {
+      host = new URL(host).hostname.toLowerCase();
+    } catch {
+      throw new Error('BigQuery: invalid domain filter');
+    }
+  } else {
+    host = host.split('/')[0].split(':')[0];
   }
-  const stripped = sql
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/--[^\n]*/g, ' ')
-    .trim();
-  if (!/^(?:SELECT|WITH)\b/i.test(stripped)) {
-    throw new Error('BigQuery: only read-only SELECT/WITH queries are allowed');
+  host = host.replace(/\.$/, '');
+  if (!DOMAIN_HOST_RE.test(host)) {
+    throw new Error('BigQuery: invalid domain filter');
   }
-  if (stripped.includes(';')) {
-    throw new Error('BigQuery: multi-statement SQL is not allowed');
-  }
+  return host;
 }
 
+/**
+ * Coerce BigQuery cell values while preserving precision:
+ * - INT64/INTEGER: Number only when within JS safe integer range; otherwise exact string.
+ * - FLOAT/FLOAT64: Number when finite.
+ * - NUMERIC/BIGNUMERIC: preserved as exact decimal string.
+ * - BOOLEAN/BOOL: boolean.
+ */
 function coerceFieldValue(rawValue, fieldType) {
   if (rawValue === null || rawValue === undefined) return null;
   const type = String(fieldType || '').toUpperCase();
   if (type === 'INTEGER' || type === 'INT64') {
+    const str = String(rawValue);
+    if (!INT64_RE.test(str)) return rawValue;
+    const big = BigInt(str);
+    return big >= MIN_SAFE_BIGINT && big <= MAX_SAFE_BIGINT ? Number(str) : str;
+  }
+  if (type === 'FLOAT' || type === 'FLOAT64') {
     const parsed = Number(rawValue);
     return Number.isFinite(parsed) ? parsed : rawValue;
   }
-  if (type === 'FLOAT' || type === 'FLOAT64' || type === 'NUMERIC' || type === 'BIGNUMERIC') {
-    const parsed = Number(rawValue);
-    return Number.isFinite(parsed) ? parsed : rawValue;
+  if (type === 'NUMERIC' || type === 'BIGNUMERIC') {
+    return String(rawValue);
   }
   if (type === 'BOOLEAN' || type === 'BOOL') {
     return rawValue === true || rawValue === 'true';
@@ -150,13 +174,15 @@ function parseBigQueryRows(schema, rows) {
 }
 
 /**
- * Build inclusive Eastern-calendar YYYYMMDD suffix bounds covering `days` days
- * ending on today's Eastern date (e.g. days=7 selects exactly 7 calendar dates).
+ * Build inclusive Eastern-calendar date range covering exactly `days` days
+ * ending on today's Eastern date (e.g. days=7 selects 7 calendar dates).
  */
-function buildDateSuffixRange(days, now = new Date()) {
+function buildEasternDateRange(days, now = new Date()) {
   const endDate = etDateString(now);
   const startDate = etDateString(addETDays(now, -(days - 1)));
   return {
+    startDate,
+    endDate,
     startSuffix: startDate.replace(/-/g, ''),
     endSuffix: endDate.replace(/-/g, ''),
   };
@@ -188,6 +214,13 @@ async function buildSafeBigQueryError(response) {
   return err;
 }
 
+function computeTimeoutBudget(requestedTimeoutMs) {
+  const clientTimeoutMs = clampInt(requestedTimeoutMs, DEFAULT_CLIENT_TIMEOUT_MS, 2000, 120000);
+  // Keep server wait shorter than client abort deadline so BigQuery can return jobId cleanly.
+  const serverTimeoutMs = Math.max(1000, clientTimeoutMs - SERVER_TIMEOUT_BUFFER_MS);
+  return { clientTimeoutMs, serverTimeoutMs };
+}
+
 async function fetchQueryResultsPage({
   fetchFn,
   accessToken,
@@ -195,9 +228,10 @@ async function fetchQueryResultsPage({
   jobId,
   location,
   pageToken,
-  timeoutMs,
+  clientTimeoutMs,
+  serverTimeoutMs,
 }) {
-  const qs = new URLSearchParams({ timeoutMs: String(timeoutMs) });
+  const qs = new URLSearchParams({ timeoutMs: String(serverTimeoutMs) });
   if (location) qs.set('location', location);
   if (pageToken) qs.set('pageToken', pageToken);
 
@@ -205,7 +239,7 @@ async function fetchQueryResultsPage({
   const response = await fetchFn(url, {
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(clientTimeoutMs),
   });
 
   if (!response.ok) {
@@ -219,7 +253,8 @@ async function collectRemainingQueryResults({
   fetchFn,
   accessToken,
   projectId,
-  timeoutMs,
+  clientTimeoutMs,
+  serverTimeoutMs,
   maxPages,
 }) {
   let data = initialData;
@@ -238,7 +273,8 @@ async function collectRemainingQueryResults({
       jobId,
       location,
       pageToken: data.jobComplete === false ? undefined : data.pageToken,
-      timeoutMs,
+      clientTimeoutMs,
+      serverTimeoutMs,
     });
     if (data.schema) schema = data.schema;
     if (data.jobComplete !== false) {
@@ -254,17 +290,16 @@ async function collectRemainingQueryResults({
 }
 
 /**
- * Execute a read-only parameterized BigQuery SQL query via REST API.
- * Polls unfinished jobs and fetches subsequent result pages via getQueryResults.
+ * Private executor used only by the fixed parameterized query templates below.
  */
-async function runBigQueryQuery(
-  { projectId, query, queryParameters = [], maximumBytesBilled, timeoutMs = DEFAULT_TIMEOUT_MS },
+async function executeFixedQuery(
+  { projectId, query, queryParameters = [], maximumBytesBilled, timeoutMs },
   options = {}
 ) {
   const safeProject = assertSafeProjectId(projectId);
-  assertReadOnlyQuery(query);
   const cappedBytes = clampMaximumBytesBilled(maximumBytesBilled);
   const maxPages = clampInt(options.maxPages, DEFAULT_MAX_PAGES, 1, 100);
+  const { clientTimeoutMs, serverTimeoutMs } = computeTimeoutBudget(timeoutMs);
 
   const env = options.env || process.env;
   const fetchFn = options.fetchFn || globalThis.fetch;
@@ -288,9 +323,9 @@ async function runBigQueryQuery(
       parameterMode: 'NAMED',
       queryParameters,
       maximumBytesBilled: String(cappedBytes),
-      timeoutMs,
+      timeoutMs: serverTimeoutMs,
     }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(clientTimeoutMs),
   });
 
   if (!response.ok) {
@@ -303,7 +338,8 @@ async function runBigQueryQuery(
     fetchFn,
     accessToken,
     projectId: safeProject,
-    timeoutMs,
+    clientTimeoutMs,
+    serverTimeoutMs,
     maxPages,
   });
 
@@ -319,6 +355,7 @@ async function runBigQueryQuery(
 
 /**
  * Query Google Search Console BigQuery bulk export (`searchdata_url_impression`).
+ * Uses inclusive Eastern-calendar date bounds covering exactly `days` days.
  * Gracefully returns { configured: false, rows: [] } when env vars aren't set.
  */
 async function queryGscSearchData({ days = 28, domain, limit = 1000 } = {}, options = {}) {
@@ -335,15 +372,23 @@ async function queryGscSearchData({ days = 28, domain, limit = 1000 } = {}, opti
   const safeDataset = assertSafeDatasetId(dataset, 'GSC_BIGQUERY_DATASET');
   const safeDays = clampInt(days, 28, 1, 365);
   const safeLimit = clampInt(limit, 1000, 1, 10000);
-  const normalizedDomain = domain != null && String(domain).trim() ? String(domain).trim() : null;
+  const normalizedDomain = normalizeDomainFilter(domain);
+  const { startDate, endDate } = buildEasternDateRange(safeDays, options.now);
 
   const queryParameters = [
-    { name: 'days', parameterType: { type: 'INT64' }, parameterValue: { value: String(safeDays) } },
+    { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: startDate } },
+    { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: endDate } },
     { name: 'limit', parameterType: { type: 'INT64' }, parameterValue: { value: String(safeLimit) } },
   ];
 
   const domainFilter = normalizedDomain
-    ? 'AND LOWER(site_url) LIKE CONCAT(\'%\', LOWER(@domain), \'%\')'
+    ? `AND (
+        LOWER(COALESCE(NET.HOST(site_url), REGEXP_REPLACE(site_url, r'^sc-domain:', ''))) = @domain
+        OR ENDS_WITH(
+          LOWER(COALESCE(NET.HOST(site_url), REGEXP_REPLACE(site_url, r'^sc-domain:', ''))),
+          CONCAT('.', @domain)
+        )
+      )`
     : '';
   if (normalizedDomain) {
     queryParameters.push({
@@ -364,14 +409,14 @@ async function queryGscSearchData({ days = 28, domain, limit = 1000 } = {}, opti
       SAFE_DIVIDE(SUM(clicks), NULLIF(SUM(impressions), 0)) AS ctr,
       SAFE_DIVIDE(SUM(sum_position), NULLIF(SUM(impressions), 0)) + 1 AS avg_position
     FROM \`${safeProject}.${safeDataset}.searchdata_url_impression\`
-    WHERE data_date >= DATE_SUB(CURRENT_DATE('America/New_York'), INTERVAL @days DAY)
+    WHERE data_date BETWEEN @start_date AND @end_date
       ${domainFilter}
     GROUP BY data_date, site_url, url, query
     ORDER BY impressions DESC, clicks DESC
     LIMIT @limit
   `.trim();
 
-  return runBigQueryQuery(
+  return executeFixedQuery(
     {
       projectId: safeProject,
       query,
@@ -402,7 +447,7 @@ async function queryGa4Attribution({ days = 28, limit = 500 } = {}, options = {}
   const safeDataset = assertSafeDatasetId(dataset, 'GA4_BIGQUERY_DATASET');
   const safeDays = clampInt(days, 28, 1, 365);
   const safeLimit = clampInt(limit, 500, 1, 5000);
-  const { startSuffix, endSuffix } = buildDateSuffixRange(safeDays, options.now);
+  const { startSuffix, endSuffix } = buildEasternDateRange(safeDays, options.now);
 
   const queryParameters = [
     { name: 'start_suffix', parameterType: { type: 'STRING' }, parameterValue: { value: startSuffix } },
@@ -437,7 +482,7 @@ async function queryGa4Attribution({ days = 28, limit = 500 } = {}, options = {}
     LIMIT @limit
   `.trim();
 
-  return runBigQueryQuery(
+  return executeFixedQuery(
     {
       projectId: safeProject,
       query,
@@ -471,10 +516,10 @@ module.exports = {
   BIGQUERY_READONLY_SCOPE,
   DEFAULT_MAX_BYTES_BILLED,
   HARD_MAX_BYTES_BILLED,
-  buildDateSuffixRange,
+  buildEasternDateRange,
   clampMaximumBytesBilled,
+  normalizeDomainFilter,
   parseBigQueryRows,
-  runBigQueryQuery,
   queryGscSearchData,
   queryGa4Attribution,
   getStatus,
