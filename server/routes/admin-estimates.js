@@ -1680,6 +1680,13 @@ router.get('/customer-spend/:customerId', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function operatorFirstVisitDiscountForEditSource(estData, techRole) {
+  if (techRole !== 'admin') return null;
+  const fvd = require('../services/estimate-first-visit-discount').normalizeFirstVisitDiscount(estData?.firstVisitDiscount);
+  if (!fvd) return null;
+  return { amount: fvd.amount, label: fvd.label, internalReason: fvd.internalReason || '' };
+}
+
 // GET /api/admin/estimates/:id/edit-source — everything the estimate builder
 // needs to reopen an existing estimate for in-place editing: the saved builder
 // inputs + engine profile (when the estimate was authored in the builder), the
@@ -1782,6 +1789,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
       moveEstimate: estData.move && typeof estData.move === 'object'
         ? { moveId: estData.move.moveId || null, moveOutDate: estData.move.moveOutDate || null, moveInDate: estData.move.moveInDate || null }
         : null,
+      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole),
       addressUnverified: estData.addressUnverified === true
         ? {
           reason: String(estData.addressUnverifiedFlag?.reason || 'County records could not confirm this house number.').slice(0, 600),
@@ -7073,6 +7081,7 @@ router._internals = {
   smtpFallbackAllowed,
   resolveEstimateStatusPatch,
   applyEstimateSearchFilter,
+  operatorFirstVisitDiscountForEditSource,
 };
 
 module.exports = router;

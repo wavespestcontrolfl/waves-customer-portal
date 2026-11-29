@@ -3408,15 +3408,17 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ABQe2ijHylGTqOpb6qZKq6SANyYgBQj8Wtaw7tSUqVg",
+      "reviewedFingerprint": "6ATkMljQd-M-icQpoFZud3CGMSCYzpz5lCt6WKXAYL4",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
-        "server/tests/calculate-estimate-move-waiver.test.js"
+        "server/tests/calculate-estimate-move-waiver.test.js",
+        "client/src/pages/admin/EstimateToolViewV2.first-visit-discount.test.jsx",
+        "server/tests/estimate-first-visit-discount.test.js"
       ],
       "exception": {
-        "review": "Estimate tool price preview (doGenerate; GATE_RETURNING_SETUP_FEE_GAP, owner rulings 2026-11-24 and 2026-11-25). Staff only (adminAuthenticate + requireTechOrAdmin on the router). The request body gains one optional field, lead (the lead id and the typed phone and email of a new estimate that holds only a lead). The server reads it only while the gate is on, to price the preview for the same customer as the save (leadCustomerIdForPreview). A reopened estimate sends no lead.",
-        "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds one optional request field and no domain operation or permission, and it claims no Intelligence Bar parity."
+        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level operatorFirstVisitDiscount ({ amount, label, internalReason }, admin-only with non-empty reason) alongside lead so the builder previews a first-bill-only dollar discount identically to save.",
+        "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds one optional admin-only preview discount field and no new domain operation or permission."
       }
     },
     {

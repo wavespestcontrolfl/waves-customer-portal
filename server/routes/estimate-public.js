@@ -6359,16 +6359,26 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     payAfterFirstVisit: payAfterFirstVisitCopy,
     payAfterSetupFee: payAfterSetupFeeCopy,
   });
-  const standardInvoiceTotal = standardInvoiceCopy.totalAmount;
-  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardSetupDue || 0)}">${fmtMoney(standardInvoiceTotal)}</span>`;
+  const FirstVisitDiscount = require('../services/estimate-first-visit-discount');
+  const ssrFirstVisitDiscount = FirstVisitDiscount.publicFirstVisitDiscountView(estData);
+  const ssrFirstVisitDiscountAmount = ssrFirstVisitDiscount ? ssrFirstVisitDiscount.amount : 0;
+  const standardInvoiceSubtotal = standardInvoiceCopy.totalAmount;
+  const standardFirstVisitDiscountApplied = FirstVisitDiscount.appliedFirstVisitDiscountAmount(
+    ssrFirstVisitDiscount,
+    standardInvoiceSubtotal,
+  );
+  const standardInvoiceTotal = Math.max(0, Math.round((standardInvoiceSubtotal - standardFirstVisitDiscountApplied) * 100) / 100);
+  const standardFvdAttr = ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : '';
+  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
+  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardSetupDue);
   const standardInvoiceBillingSmallHtml = standardInvoiceCopy.hasSetup && standardInvoiceCopy.hasFirstApplication
     ? (payAfterFirstVisitCopy
       ? `No payment is charged on this page. The setup plus first application, totaling ${standardInvoiceDynamicTotalHtml}, is billed at your first visit.`
       : `No payment is charged on this page. After confirmation, we open an invoice for setup plus the first application totaling ${standardInvoiceDynamicTotalHtml}.`)
     : (standardInvoiceCopy.hasSetup
         ? (payAfterSetupFeeCopy
-          ? `No payment is charged on this page. The ${fmtMoney(standardSetupDue)} setup fee is billed with your first visit.`
-          : `No payment is charged on this page. After confirmation, we open the ${fmtMoney(standardSetupDue)} setup invoice so you can pay in-flow.`)
+          ? `No payment is charged on this page. The ${standardSetupNetLabel} setup fee is billed with your first visit.`
+          : `No payment is charged on this page. After confirmation, we open the ${standardSetupNetLabel} setup invoice so you can pay in-flow.`)
         : (standardInvoiceCopy.hasFirstApplication
             ? (payAfterFirstVisitCopy
               ? `No payment is charged on this page. The first application (${standardInvoiceDynamicTotalHtml}) is billed at your first visit.`
@@ -6405,7 +6415,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const prepayRefreshRate = annualPrepayWaivesMembership ? 0 : prepayComponents.discountRate;
   // The setup attr is emitted only when a setup is due, so the attribute
   // shape of every non-rodent page stays byte-identical.
-  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${(rodentSetupDueToday + mistingInstallDueToday) > 0 ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"` : ''}`;
+  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${(rodentSetupDueToday + mistingInstallDueToday) > 0 ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"` : ''}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
   // Effective rate can drop below 1% when the lawn program minimum (or the
   // non-discountable margin floor) protects most of the base — show one
   // decimal there so the copy never reads "save 0%".
@@ -6428,10 +6438,17 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // total includes it (codex #3591 r9 P1); on a taxable commercial prepay
   // the setup line is taxed with the rest (converter r7), so it joins the
   // subtotal BEFORE tax.
-  const prepayInvoiceTotal = annualPrepayWaivesMembership
+  const prepayGrossBase = annualPrepayWaivesMembership
     ? Math.round((annualTotal + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100
+    : Math.round((Math.max(0, prepayResolved.amount) + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const prepayFirstVisitDiscountApplied = FirstVisitDiscount.appliedFirstVisitDiscountAmount(
+    ssrFirstVisitDiscount,
+    prepayGrossBase,
+  );
+  const prepayInvoiceTotal = annualPrepayWaivesMembership
+    ? Math.max(0, Math.round((prepayGrossBase - prepayFirstVisitDiscountApplied) * 100) / 100)
     : (() => {
-      const base = Math.round((Math.max(0, prepayResolved.amount) + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+      const base = Math.max(0, Math.round((prepayGrossBase - prepayFirstVisitDiscountApplied) * 100) / 100);
       // Commercial prepay is taxed on the taxable pest share — quote the
       // TAX-INCLUSIVE total here so the page matches the invoice/PaymentIntent
       // the converter creates (same blended rate + post-discount allocation +
@@ -6506,8 +6523,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong data-rodent-setup-due="${Number(rodentSetupDueToday)}">${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong data-misting-install-due="${Number(mistingInstallDueToday)}">${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
           <div class="payment-summary-row"><span>First service visit</span>${firstServiceVisitTotal != null ? `<strong data-first-visit-total data-first-visit-amount="${Number(firstServiceVisitTotal || 0)}">${fmtMoney(firstServiceVisitTotal)}</strong>` : '<strong>After completion</strong>'}</div>
-          ${standardInvoiceTotal > 0 && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardSetupDue || 0)}">${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
+          ${standardFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)}</span><strong>−${fmtMoney(standardFirstVisitDiscountApplied)}</strong></div>` : ''}
+          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
         </div>
+        ${standardFirstVisitDiscountApplied > 0 ? `<p class="billing-small">Applies to your first bill only; ongoing visits are at the regular rate.</p>` : ''}
         ${membershipSetupWaivedForExistingCustomer && !locked ? `<p class="billing-small">Setup waived &mdash; you're already a Waves customer.</p>` : ''}
         <p class="billing-small">${standardInvoiceBillingSmallHtml}</p>
         <button type="button" class="payment-choice-cta" data-payment-setup="pay_at_visit">Choose pay per application</button>
@@ -6527,6 +6546,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${prepayMembershipSummaryHtml}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong>${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong>${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${prepayFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)} (Year 1)</span><strong>−${fmtMoney(prepayFirstVisitDiscountApplied)}</strong></div>` : ''}
           <div class="payment-summary-row payment-summary-total"><span>Prepay invoice total</span><strong data-prepay-invoice-total ${prepayRefreshAttrs}>${fmtMoney(prepayInvoiceTotal)}</strong></div>
         </div>
         <p class="billing-small">No payment is charged on this page. After confirmation, your annual prepay invoice totals <span data-prepay-copy-total ${prepayRefreshAttrs}>${fmtMoney(prepayInvoiceTotal)}</span> and secure payment is available.</p>
@@ -7933,6 +7953,7 @@ ${shellQuestionsBar()}
   const CARD_CONFIRM_SUB = ${safeJsonForScript(pageCopy.cardConfirmSub)};
   const ANNUAL_PREPAY_INVOICE_TOTAL = ${safeJsonForScript(prepayInvoiceTotal)};
   const STANDARD_INVOICE_SETUP_DUE = ${safeJsonForScript(standardSetupDue)};
+  const FIRST_VISIT_DISCOUNT_AMOUNT = ${safeJsonForScript(ssrFirstVisitDiscountAmount)};
   const STANDARD_INVOICE_HAS_FIRST_APPLICATION = ${safeJsonForScript(standardInvoiceCopy.hasFirstApplication)};
   const STANDARD_NO_PAYMENT_COPY = ${safeJsonForScript(pageCopy.noPaymentCopy)};
   const PAY_AFTER_FIRST_VISIT_COPY = ${payAfterFirstVisitCopy ? 'true' : 'false'};
@@ -7976,7 +7997,9 @@ ${shellQuestionsBar()}
       // The disclosed bait-station setup rides the prepay invoice as its
       // own (never-waived) line — same server-side total rule.
       const setupDue = Number(el.dataset.prepaySetupDue || 0);
-      return Math.max(0, roundMoney(floor + discountable * (1 - rate) + setupDue));
+      const gross = Math.max(0, roundMoney(floor + discountable * (1 - rate) + setupDue));
+      const fvd = Number(el.dataset.firstVisitDiscount || 0);
+      return Math.max(0, roundMoney(gross - Math.min(fvd, gross)));
     };
     document.querySelectorAll('[data-prepay-invoice-total]').forEach((el) => {
       el.textContent = fmt(prepayTotalFor(el));
@@ -8005,14 +8028,18 @@ ${shellQuestionsBar()}
     document.querySelectorAll('[data-standard-invoice-total]').forEach((el) => {
       const setupDue = Number(el.dataset.standardSetupDue || 0);
       const invoiceFirstVisitTotal = STANDARD_INVOICE_HAS_FIRST_APPLICATION && firstVisitTotal > 0 ? firstVisitTotal : 0;
-      const invoiceTotal = roundMoney(setupDue + invoiceFirstVisitTotal);
-      if (invoiceTotal > 0) el.textContent = fmt(invoiceTotal);
+      const gross = roundMoney(setupDue + invoiceFirstVisitTotal);
+      const fvd = Number(el.dataset.firstVisitDiscount || 0);
+      const invoiceTotal = Math.max(0, roundMoney(gross - Math.min(fvd, gross)));
+      if (gross > 0) el.textContent = fmt(invoiceTotal);
     });
     document.querySelectorAll('[data-standard-invoice-copy-total]').forEach((el) => {
       const setupDue = Number(el.dataset.standardSetupDue || 0);
       const invoiceFirstVisitTotal = STANDARD_INVOICE_HAS_FIRST_APPLICATION && firstVisitTotal > 0 ? firstVisitTotal : 0;
-      const invoiceTotal = roundMoney(setupDue + invoiceFirstVisitTotal);
-      if (invoiceTotal > 0) el.textContent = fmt(invoiceTotal);
+      const gross = roundMoney(setupDue + invoiceFirstVisitTotal);
+      const fvd = Number(el.dataset.firstVisitDiscount || 0);
+      const invoiceTotal = Math.max(0, roundMoney(gross - Math.min(fvd, gross)));
+      if (gross > 0) el.textContent = fmt(invoiceTotal);
     });
     document.querySelectorAll('[data-service-card-savings]').forEach((el) => {
       const base = Number(el.dataset.serviceBasePrice || 0);
@@ -8239,7 +8266,9 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
   }
 
   function currentStandardInvoiceTotal() {
-    return roundMoney(Number(STANDARD_INVOICE_SETUP_DUE || 0) + currentFirstVisitAmount());
+    const gross = roundMoney(Number(STANDARD_INVOICE_SETUP_DUE || 0) + currentFirstVisitAmount());
+    const fvd = Number(FIRST_VISIT_DISCOUNT_AMOUNT || 0);
+    return fvd > 0 ? Math.max(0, roundMoney(gross - Math.min(fvd, gross))) : gross;
   }
 
   function standardInvoiceTotalText() {
@@ -11691,7 +11720,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // helper so the quoted total equals the minted one. Only the rodent setup sits in the commercial tax blend, as in the converter.
         const acknowledgedOneTime = converter.frozenPrepayOneTimeLines(estData);
         const acknowledgedRodentSetup = acknowledgedOneTime.rodentSetup;
-        const base = Math.round((resolved.amount + acknowledgedOneTime.total) * 100) / 100;
+        const grossBase = Math.round((resolved.amount + acknowledgedOneTime.total) * 100) / 100;
+        const firstVisitDiscountAmt = require('../services/estimate-first-visit-discount')
+          .appliedFirstVisitDiscountAmount(acceptedSelection.data, grossBase);
+        const base = Math.max(0, Math.round((grossBase - firstVisitDiscountAmt) * 100) / 100);
         // Commercial prepay is taxed on the taxable pest share — quote the
         // TAX-INCLUSIVE total so the customer/admin message matches the invoice
         // + PaymentIntent the converter creates (uses the same blended rate +
@@ -13643,6 +13675,20 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         });
         const invoiceDepositCredit = await pendingEstimateDepositCredit(estimate.id, trx);
         const requestedInvoiceDepositCredit = invoiceDepositCredit ? Number(invoiceDepositCredit.amount) : 0;
+        const FirstVisitDiscount = require('../services/estimate-first-visit-discount');
+        const pendingInvoiceModeFvd = !treatAsOneTime
+          ? await FirstVisitDiscount.pendingFirstVisitDiscount(estimate.id, trx, { estimateData: acceptedEstDataForPricing })
+          : null;
+        const invoiceModeFvdLine = pendingInvoiceModeFvd
+          ? FirstVisitDiscount.firstVisitDiscountLine(
+            pendingInvoiceModeFvd,
+            FirstVisitDiscount.lineItemsNetSubtotal(invoiceDraft.lineItems),
+            estimate.id,
+          )
+          : null;
+        const invoiceModeLineItems = invoiceModeFvdLine
+          ? [...invoiceDraft.lineItems, invoiceModeFvdLine]
+          : invoiceDraft.lineItems;
         const inv = await InvoiceService.create({
           database: trx,
           customerId,
@@ -13651,7 +13697,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // of falling back to self-pay when the customer has no default payer.
           ...(acceptLinkedSsId ? { scheduledServiceId: acceptLinkedSsId } : {}),
           title: invoiceDraft.title,
-          lineItems: invoiceDraft.lineItems,
+          lineItems: invoiceModeLineItems,
           notes: invoiceDraft.notes,
           dueDate: (await acceptInvoiceVisitDueDate(trx, acceptLinkedSsId)) || etDateString(),
           ...(requestedInvoiceDepositCredit > 0
@@ -13660,6 +13706,15 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         });
         if (!inv?.id) {
           throw new Error('Invoice-mode acceptance could not create an invoice');
+        }
+        if (invoiceModeFvdLine) {
+          await FirstVisitDiscount.claimFirstVisitDiscount({
+            estimateId: estimate.id,
+            invoiceId: inv.id,
+            amount: Math.abs(invoiceModeFvdLine.unit_price),
+            label: invoiceModeFvdLine.description,
+            trx,
+          });
         }
         const appliedInvoiceDepositCredit = Number(inv.applied_deposit_credit) || 0;
         if (appliedInvoiceDepositCredit > 0) {
@@ -14441,6 +14496,18 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             });
             const standardDepositCredit = await pendingStandardDepositCredit(estimate.id, trx);
             const requestedStandardDepositCredit = standardDepositCredit ? Number(standardDepositCredit.amount) : 0;
+            const FirstVisitDiscount = require('../services/estimate-first-visit-discount');
+            const pendingStandardFvd = !treatAsOneTime
+              ? await FirstVisitDiscount.pendingFirstVisitDiscount(estimate.id, trx, { estimateData: conversionEstData })
+              : null;
+            const standardFvdLine = pendingStandardFvd
+              ? FirstVisitDiscount.firstVisitDiscountLine(
+                pendingStandardFvd,
+                FirstVisitDiscount.lineItemsNetSubtotal(lineItems),
+                estimate.id,
+              )
+              : null;
+            if (standardFvdLine) lineItems.push(standardFvdLine);
             const inv = await InvoiceService.create({
               database: trx,
               customerId,
@@ -14455,6 +14522,15 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             });
             if (!inv?.id) {
               throw new Error('Standard acceptance could not create the setup/first-application invoice');
+            }
+            if (standardFvdLine) {
+              await FirstVisitDiscount.claimFirstVisitDiscount({
+                estimateId: estimate.id,
+                invoiceId: inv.id,
+                amount: Math.abs(standardFvdLine.unit_price),
+                label: standardFvdLine.description,
+                trx,
+              });
             }
             const appliedStandardDepositCredit = Number(inv.applied_deposit_credit) || 0;
             if (appliedStandardDepositCredit > 0) {
@@ -29334,8 +29410,13 @@ function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts =
     estData,
   );
   const quoteState = resolveEstimateQuoteRequirement(withContract, estData);
+  const bundleFirstVisitDiscount = withContract.defaultServiceMode !== 'one_time'
+    && (Array.isArray(withContract.services) ? withContract.services : []).some((s) => s?.isRecurring)
+    ? require('../services/estimate-first-visit-discount').publicFirstVisitDiscountView(estData)
+    : null;
   return {
     ...withContract,
+    ...(bundleFirstVisitDiscount ? { firstVisitDiscount: bundleFirstVisitDiscount } : {}),
     quoteRequired: quoteState.quoteRequired,
     quoteRequiredReason: quoteState.reason,
     quoteRequiredItems: quoteState.items,
@@ -32073,6 +32154,7 @@ function whatYouPayDefaultSelection(pricingBundle) {
 // Every reason the first bill is more than the plain per-line prices (a credit, a preference credit, a plan
 // credit slice, a rodent or misting setup, another first-visit fee, a one-time charge beside the plan).
 function whatYouPayFirstBillIsPlain({ estimate, estData, pricingBundle, frequency, services, prefs, rowAmounts }) {
+  if (require('../services/estimate-first-visit-discount').publicFirstVisitDiscountView(estData)) return false;
   const liveCredit = (md) => md && Number(md.amount ?? md.recurringAmount) > 0;
   if ([frequency, pricingBundle?.combinedRecurring, pricingBundle].some((src) => liveCredit(src?.manualDiscount))) return false;
   if (rowAmounts.some((entry) => centsOfWyp(entry.amount) !== centsOfWyp(entry.baseAmount))) return false;

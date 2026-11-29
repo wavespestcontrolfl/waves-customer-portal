@@ -6441,7 +6441,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
 
 router.post('/calculate-estimate', async (req, res) => {
   try {
-    const { profile, selectedServices, options, lead } = req.body;
+    const { profile, selectedServices, options, lead, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });
     const turfConfirmation = needsTurfManualConfirmation(profile, selectedServices || [], options || {});
     if (turfConfirmation) {
@@ -6456,6 +6456,20 @@ router.post('/calculate-estimate', async (req, res) => {
     const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
     if (pricingEngine.needsSync && pricingEngine.needsSync()) {
       await pricingEngine.syncConstantsFromDB();
+    }
+    const FirstVisitDiscount = require('../services/estimate-first-visit-discount');
+    let previewFirstVisitDiscount = null;
+    if (operatorFirstVisitDiscount !== undefined && operatorFirstVisitDiscount !== null) {
+      if (req.techRole !== 'admin') {
+        return res.status(403).json({ error: 'Only an admin can apply a first-visit discount.' });
+      }
+      if (typeof operatorFirstVisitDiscount !== 'object') {
+        return res.status(400).json({ error: 'Enter a valid amount and internal reason for the first-visit discount.' });
+      }
+      previewFirstVisitDiscount = FirstVisitDiscount.normalizeFirstVisitDiscount(operatorFirstVisitDiscount, { requireReason: true });
+      if (!previewFirstVisitDiscount) {
+        return res.status(400).json({ error: 'Enter a valid amount and internal reason for the first-visit discount.' });
+      }
     }
     // Moving PR B1 (GATE_MOVING_ESTIMATE): a new-home estimate previews with
     // the $99 setup fee waived, exactly as its save stamps it (owner Q2). The
@@ -6564,6 +6578,9 @@ router.post('/calculate-estimate', async (req, res) => {
     );
     if (moveSetupFeeWaived) mapped.moveSetupFeeWaived = true;
     if (returningWaiver) mapped.returningSetupFeeWaiver = req.techRole === 'admin' ? returningWaiver : { rule: returningWaiver.rule };
+    if (previewFirstVisitDiscount) {
+      FirstVisitDiscount.applyFirstVisitDiscountToMappedResult(mapped, previewFirstVisitDiscount);
+    }
     // Good / Better / Best (GATE_ESTIMATE_OFFER_TIERS): tell the estimate tool
     // when this result may be marked for the tier picker, so it can default
     // the option on. Same stored-facts predicate the save applies (plus the

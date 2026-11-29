@@ -5309,7 +5309,10 @@ async function computeTermiteAnnualFrozenFinancials({
     });
   }
   const subtotal = roundCents(prepayResolved.amount + rodentSetupAmount + (annualPlanSetup?.amount || 0));
-  const taxAmount = taxRate ? roundCents(subtotal * taxRate) : 0;
+  const firstVisitDiscountAmount = require('./estimate-first-visit-discount')
+    .appliedFirstVisitDiscountAmount(estimateData, subtotal);
+  const taxableSubtotal = Math.max(0, roundCents(subtotal - firstVisitDiscountAmount));
+  const taxAmount = taxRate ? roundCents(taxableSubtotal * taxRate) : 0;
   return {
     version: 1,
     annualPrepayAmount: prepayResolved.amount,
@@ -5317,10 +5320,11 @@ async function computeTermiteAnnualFrozenFinancials({
     prepayDiscountRate: prepayResolved.rate,
     rodentSetupAmount,
     annualPlanSetup,
+    ...(firstVisitDiscountAmount > 0 ? { firstVisitDiscountAmount } : {}),
     taxRate,
     subtotal,
     taxAmount,
-    total: roundCents(subtotal + taxAmount),
+    total: roundCents(taxableSubtotal + taxAmount),
   };
 }
 
@@ -5339,11 +5343,14 @@ function isValidFrozenTermiteAnnualFinancials(frozen) {
   const setup = frozen.annualPlanSetup;
   if (setup != null && !(isFiniteNonNegative(setup.amount) && typeof setup.description === 'string')) return false;
   if (frozen.taxRate != null && !isFiniteNonNegative(frozen.taxRate)) return false;
+  const fvdAmt = frozen.firstVisitDiscountAmount != null ? frozen.firstVisitDiscountAmount : 0;
+  if (!isFiniteNonNegative(fvdAmt)) return false;
   const money = [frozen.annualPrepayAmount, frozen.rodentSetupAmount, frozen.subtotal, frozen.taxAmount, frozen.total];
   if (!money.every(isFiniteNonNegative) || !(frozen.annualPrepayAmount > 0)) return false;
   const lineSum = frozen.annualPrepayAmount + frozen.rodentSetupAmount + (setup?.amount || 0);
+  const netSubtotal = Math.max(0, roundCents(frozen.subtotal - fvdAmt));
   return toCents(frozen.subtotal) === toCents(lineSum)
-    && toCents(frozen.total) === toCents(frozen.subtotal + frozen.taxAmount);
+    && toCents(frozen.total) === toCents(netSubtotal + frozen.taxAmount);
 }
 
 function frozenTermiteAnnualFinancialsFor(estimate) {
@@ -8645,32 +8652,63 @@ const EstimateConverter = {
               throw new Error(`deposit ledger read failed for annual prepay invoice (estimate ${estimateId}): ${ledgerErr.message}`);
             }
             const requestedPrepayDepositCredit = prepayDepositCredit ? Number(prepayDepositCredit.amount) : 0;
+            const FirstVisitDiscount = require('./estimate-first-visit-discount');
+            const pendingPrepayFvd = frozenAnnualPlanFinancials
+              ? (Number(frozenAnnualPlanFinancials.firstVisitDiscountAmount) > 0
+                ? await FirstVisitDiscount.pendingFirstVisitDiscount(
+                  estimateId,
+                  invoiceTrx,
+                  {
+                    estimateData: {
+                      firstVisitDiscount: {
+                        amount: frozenAnnualPlanFinancials.firstVisitDiscountAmount,
+                        label: FirstVisitDiscount.publicFirstVisitDiscountView(estimateData)?.label
+                          || FirstVisitDiscount.DEFAULT_FIRST_VISIT_DISCOUNT_LABEL,
+                      },
+                    },
+                  },
+                )
+                : null)
+              : await FirstVisitDiscount.pendingFirstVisitDiscount(
+                estimateId,
+                invoiceTrx,
+                { estimateData },
+              );
+            const prepayLineItems = [{
+              description: prepayManualLabel
+                ? `${prepayLineDescription} — ${prepayManualLabel} applied`
+                : prepayLineDescription,
+              quantity: 1,
+              unit_price: annualAmount,
+              // Durable identity of the coverage line: the readers that slice this invoice across the covered visits
+              // (seededVisitPriceForTerm) take the per-visit basis from it, never from description text.
+              kind: ANNUAL_PREPAY_COVERAGE_LINE_KIND,
+            },
+            ...(prepayRodentSetupAmount > 0 ? [{
+              description: 'Bait Station Setup — one-time setup fee',
+              quantity: 1,
+              unit_price: prepayRodentSetupAmount,
+            }] : []),
+            ...(annualPlanSetupFeeAmount > 0 ? [{
+              description: annualPlanSetupDescription,
+              quantity: 1,
+              unit_price: annualPlanSetupFeeAmount,
+            }] : []),
+            ...mistingInstallInvoiceLines(mistingInstall)];
+            const prepayFvdLine = pendingPrepayFvd
+              ? FirstVisitDiscount.firstVisitDiscountLine(
+                pendingPrepayFvd,
+                FirstVisitDiscount.lineItemsNetSubtotal(prepayLineItems),
+                estimateId,
+              )
+              : null;
+            if (prepayFvdLine) prepayLineItems.push(prepayFvdLine);
             const created = await InvoiceService.create({
               database: invoiceTrx,
               customerId,
               title: `${prepayPlanPrefix} — Annual Prepay (12 months)`,
               serviceTypeLabel: 'Annual prepay',
-              lineItems: [{
-                description: prepayManualLabel
-                  ? `${prepayLineDescription} — ${prepayManualLabel} applied`
-                  : prepayLineDescription,
-                quantity: 1,
-                unit_price: annualAmount,
-                // Durable identity of the coverage line: the readers that slice this invoice across the covered visits
-                // (seededVisitPriceForTerm) take the per-visit basis from it, never from description text.
-                kind: ANNUAL_PREPAY_COVERAGE_LINE_KIND,
-              },
-              ...(prepayRodentSetupAmount > 0 ? [{
-                description: 'Bait Station Setup — one-time setup fee',
-                quantity: 1,
-                unit_price: prepayRodentSetupAmount,
-              }] : []),
-              ...(annualPlanSetupFeeAmount > 0 ? [{
-                description: annualPlanSetupDescription,
-                quantity: 1,
-                unit_price: annualPlanSetupFeeAmount,
-              }] : []),
-              ...mistingInstallInvoiceLines(mistingInstall)],
+              lineItems: prepayLineItems,
               notes: prepayNotes,
               dueDate: etDateString(),
               ...(prepayTaxRate !== undefined ? { taxRate: prepayTaxRate } : {}),
@@ -8678,6 +8716,15 @@ const EstimateConverter = {
                 ? { depositCredit: { amount: requestedPrepayDepositCredit, estimateId } }
                 : {}),
             });
+            if (created?.id && prepayFvdLine) {
+              await FirstVisitDiscount.claimFirstVisitDiscount({
+                estimateId,
+                invoiceId: created.id,
+                amount: Math.abs(prepayFvdLine.unit_price),
+                label: prepayFvdLine.description,
+                trx: invoiceTrx,
+              });
+            }
             appliedPrepayDepositCredit = Number(created?.applied_deposit_credit) || 0;
             // Frozen-price enforcement (codex round-3 P1): the minted bill
             // must be the accepted one — the same subtotal to the cent, and
@@ -8685,10 +8732,13 @@ const EstimateConverter = {
             // only lower it). Throwing rolls the invoice back.
             if (frozenAnnualPlanFinancials && created?.id) {
               const mintedSubtotalCents = Math.round(Number(created.subtotal) * 100);
+              const mintedDiscountCents = Math.round(Number(created.discount_amount || 0) * 100);
+              const expectedFvdCents = Math.round(Number(frozenAnnualPlanFinancials.firstVisitDiscountAmount || 0) * 100);
               const mintedTaxCents = Math.round(Number(created.tax_amount || 0) * 100);
               if (mintedSubtotalCents !== Math.round(frozenAnnualPlanFinancials.subtotal * 100)
+                || mintedDiscountCents !== expectedFvdCents
                 || mintedTaxCents > Math.round(frozenAnnualPlanFinancials.taxAmount * 100)) {
-                throw new Error(`termite annual invoice for estimate ${estimateId} does not match the accepted price snapshot (subtotal ${created.subtotal} vs ${frozenAnnualPlanFinancials.subtotal}, tax ${created.tax_amount} vs ${frozenAnnualPlanFinancials.taxAmount})`);
+                throw new Error(`termite annual invoice for estimate ${estimateId} does not match the accepted price snapshot (subtotal ${created.subtotal} vs ${frozenAnnualPlanFinancials.subtotal}, discount ${created.discount_amount || 0} vs ${frozenAnnualPlanFinancials.firstVisitDiscountAmount || 0}, tax ${created.tax_amount} vs ${frozenAnnualPlanFinancials.taxAmount})`);
               }
             }
             if (created?.id && appliedPrepayDepositCredit > 0) {
@@ -9041,18 +9091,42 @@ const EstimateConverter = {
                   throw new Error(`deposit ledger read failed for standard invoice (estimate ${estimateId}): ${ledgerErr.message}`);
                 }
                 requestedDepositCredit = depositCredit ? Number(depositCredit.amount) : 0;
+                const FirstVisitDiscount = require('./estimate-first-visit-discount');
+                const pendingStandardFvd = await FirstVisitDiscount.pendingFirstVisitDiscount(
+                  estimateId,
+                  trx,
+                  { estimateData },
+                );
+                const standardLineItems = [...lineItems];
+                const standardFvdLine = pendingStandardFvd
+                  ? FirstVisitDiscount.firstVisitDiscountLine(
+                    pendingStandardFvd,
+                    FirstVisitDiscount.lineItemsNetSubtotal(standardLineItems),
+                    estimateId,
+                  )
+                  : null;
+                if (standardFvdLine) standardLineItems.push(standardFvdLine);
                 const created = await InvoiceService.create({
                   database: trx,
                   customerId,
                   scheduledServiceId,
                   title: invoiceTitle,
-                  lineItems,
+                  lineItems: standardLineItems,
                   notes: invoiceNotes,
                   dueDate: etDateString(),
                   ...(requestedDepositCredit > 0
                     ? { depositCredit: { amount: requestedDepositCredit, estimateId } }
                     : {}),
                 });
+                if (created?.id && standardFvdLine) {
+                  await FirstVisitDiscount.claimFirstVisitDiscount({
+                    estimateId,
+                    invoiceId: created.id,
+                    amount: Math.abs(standardFvdLine.unit_price),
+                    label: standardFvdLine.description,
+                    trx,
+                  });
+                }
                 const effectiveDepositCredit = Number(created?.applied_deposit_credit) || 0;
                 if (created?.id && effectiveDepositCredit > 0) {
                   const allocated = await consumeDepositCredit({
