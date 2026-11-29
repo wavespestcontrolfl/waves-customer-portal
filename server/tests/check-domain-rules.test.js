@@ -2992,6 +2992,100 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/bind-nested-callable-preserves-bound-args-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read(r) { return r.content[0].text; }
+          const readRaw = read.bind(null, raw);
+          function invoke(fn) { return fn(); }
+          const wrapped = invoke.bind(null, readRaw);
+          wrapped();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-slice-copy-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          const copied = responses.slice();
+          return copied[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-slice-offset-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [safe, raw];
+          return responses.slice(1)[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-slice-offset-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const responses = [raw, safe];
+          return responses.slice(1)[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-concat-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const copied = [safe].concat([raw]);
+          return copied[1].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-concat-element-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const copied = [].concat(raw);
+          return copied[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-from-copy-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          const copied = Array.from(responses);
+          return copied[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-from-mapper-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const responses = [raw];
+          const copied = Array.from(responses, () => safe);
+          return copied[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -3862,6 +3956,31 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         let sched = cron.schedule;
         const bound = sched.bind(null, '0 8 * * *', () => {}, sched = () => {});
         bound();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-bind-nested-callable-preserves-bound-args.js', `
+        const cron = require('node-cron');
+        function reg(fn) { fn('0 8 * * *', () => {}); }
+        const regCron = reg.bind(null, cron.schedule);
+        function invoke(f) { f(); }
+        const wrapped = invoke.bind(null, regCron);
+        wrapped();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-slice-copy.js', `
+        const cron = require('node-cron');
+        [cron.schedule].slice()[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-concat-copy.js', `
+        const cron = require('node-cron');
+        [() => {}].concat([cron.schedule])[1]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-from-copy.js', `
+        const cron = require('node-cron');
+        const schedules = [cron.schedule];
+        Array.from(schedules)[0]('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
