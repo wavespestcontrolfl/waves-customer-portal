@@ -271,6 +271,9 @@ describe('Gemini Batch API (server/services/llm/gemini-batch.js)', () => {
                 metadata: { key: 'refused-3' },
                 response: { candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }] },
               },
+              {
+                metadata: { key: 'empty-4' },
+              },
             ],
           },
         },
@@ -279,10 +282,11 @@ describe('Gemini Batch API (server/services/llm/gemini-batch.js)', () => {
 
     const res = await getGeminiBatchStatus('batches/batch-mixed');
     expect(res.ok).toBe(true);
-    expect(res.responses).toHaveLength(3);
+    expect(res.responses).toHaveLength(4);
     expect(res.responses[0]).toMatchObject({ key: 'ok-1', text: 'good answer', error: null });
     expect(res.responses[1]).toMatchObject({ key: 'trunc-2', text: '', error: { code: 'gemini_incomplete' } });
     expect(res.responses[2]).toMatchObject({ key: 'refused-3', text: '', error: { code: 'gemini_refusal' } });
+    expect(res.responses[3]).toMatchObject({ key: 'empty-4', text: '', error: { code: 'invalid_response' } });
   });
 
   test('cancelGeminiBatch returns failure on non-2xx status or invalid name', async () => {
@@ -537,6 +541,46 @@ describe('Gemini Explicit Context Caching (server/services/llm/gemini-context-ca
     expect(second).toBe('cachedContents/short-ttl-1');
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
+
+  test('does not reuse a shorter-TTL cache for a longer-TTL request and scopes delete eviction to owning key', async () => {
+    const shortExp = new Date(Date.now() + 180 * 1000).toISOString();
+    const longExp = new Date(Date.now() + 3600 * 1000).toISOString();
+    global.fetch
+      .mockResolvedValueOnce(mockJsonResponse({ name: 'cachedContents/ttl-180', expireTime: shortExp }))
+      .mockResolvedValueOnce(mockJsonResponse({ name: 'cachedContents/ttl-3600', expireTime: longExp }))
+      .mockResolvedValueOnce(mockJsonResponse({}, { ok: false, status: 404 }));
+
+    const s = await getOrCreateCachedContent({
+      cacheKey: 'ttl-sep',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      ttlSeconds: 180,
+      apiKey: 'owner-key',
+    });
+    const l = await getOrCreateCachedContent({
+      cacheKey: 'ttl-sep',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      ttlSeconds: 3600,
+      apiKey: 'owner-key',
+    });
+    expect(s).toBe('cachedContents/ttl-180');
+    expect(l).toBe('cachedContents/ttl-3600');
+
+    // A 404 delete from a different credential must not evict owner-key's cache.
+    const wrongDel = await deleteCachedContent('cachedContents/ttl-3600', { apiKey: 'other-key' });
+    expect(wrongDel).toEqual({ ok: false, reason: 'gemini_404', status: 404 });
+
+    const reused = await getOrCreateCachedContent({
+      cacheKey: 'ttl-sep',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      ttlSeconds: 3600,
+      apiKey: 'owner-key',
+    });
+    expect(reused).toBe('cachedContents/ttl-3600');
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('Gemini adapter cachedContent forwarding (server/services/llm/call.js)', () => {
@@ -626,5 +670,18 @@ describe('Gemini adapter cachedContent forwarding (server/services/llm/call.js)'
     expect(body.cachedContent).toBeUndefined();
     expect(body.systemInstruction).toEqual({ parts: [{ text: 'Fallback system prompt.' }] });
     expect(logger.warn).toHaveBeenCalled();
+  });
+
+  test('rejects cachedContent on non-Gemini routes so fallbacks cannot silently drop cached context', async () => {
+    const res = await dispatch(
+      { provider: PROVIDER.OPENAI, model: 'gpt-5.6-luna' },
+      {
+        text: 'Answer from manual.',
+        cachedContent: 'cachedContents/manual-42',
+      }
+    );
+
+    expect(res).toEqual({ ok: false, reason: 'unsupported_cached_content_provider' });
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 });

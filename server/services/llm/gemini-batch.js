@@ -123,7 +123,7 @@ function normalizeInlineEntry(entry, idx, key) {
   }
   const response = entry?.response || null;
   if (!response) {
-    return { key: itemKey, response: null, text: '', error: null };
+    return { key: itemKey, response: null, text: '', error: { code: 'invalid_response', message: 'invalid_response' } };
   }
   const envelopeErr = geminiEnvelopeError(response);
   if (envelopeErr) {

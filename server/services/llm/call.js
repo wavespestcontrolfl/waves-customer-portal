@@ -865,12 +865,20 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
  *            existing injected clients and deterministic tests without bypassing
  *            the router; laneId / promptVersion only label the call-ledger row).
  */
+function geminiOnlyPayloadError(args, provider) {
+  if (provider === PROVIDER.GEMINI) return null;
+  if (args.audio) return 'unsupported_audio_provider';
+  if (args.cachedContent) return 'unsupported_cached_content_provider';
+  return null;
+}
+
 async function dispatch(route, payload = {}) {
   if (!route || !route.provider || !route.model) return { ok: false, reason: 'no_route' };
   const args = { model: route.model, ...payload };
-  // `audio` is a Gemini-only field. Every other adapter would drop it and
-  // answer from the prompt alone, as if it had heard the clip.
-  if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
+  // `audio` and `cachedContent` are Gemini-only fields. Every other adapter
+  // would drop them and answer without the clip or cached context.
+  const geminiOnlyError = geminiOnlyPayloadError(args, route.provider);
+  if (geminiOnlyError) return { ok: false, reason: geminiOnlyError };
   switch (route.provider) {
     case PROVIDER.OPENAI: return callOpenAI(args);
     case PROVIDER.GEMINI:
@@ -994,6 +1002,7 @@ function modelSupportsPayload(route, payload) {
 function canRouteServePayload(route, payload = {}) {
   if (!route?.provider || !route.model) return false;
   if (payload.audio && route.provider !== 'gemini') return false;
+  if (payload.cachedContent && route.provider !== 'gemini') return false;
   if (payload.tools?.length && route.provider !== 'anthropic') return false;
   if (!modelSupportsPayload(route, payload)) return false;
   const check = PROVIDER_CAN_SERVE[route.provider];

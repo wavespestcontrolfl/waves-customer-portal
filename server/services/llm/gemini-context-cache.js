@@ -196,7 +196,7 @@ async function getOrCreateCachedContent({
   const normalizedCacheKey = String(cacheKey || 'default');
   const contentHash = computeContentHash(cleanModel, normalizedSystem, normalizedContents);
   const keyHash = fingerprintKey(key);
-  const registryKey = `${keyHash}::${normalizedCacheKey}::${cleanModel}::${contentHash}`;
+  const registryKey = `${keyHash}::${normalizedCacheKey}::${cleanModel}::${ttl}::${contentHash}`;
   const refreshBufferMs = refreshBufferForTtl(ttl);
 
   const now = Date.now();
@@ -226,6 +226,7 @@ async function getOrCreateCachedContent({
         name: created.name,
         expiresAtMs: created.expiresAtMs,
         refreshBufferMs,
+        keyHash,
         cacheKey: normalizedCacheKey,
         model: cleanModel,
         contentHash,
@@ -253,6 +254,7 @@ async function deleteCachedContent(name, { apiKey, timeoutMs = DEFAULT_TIMEOUT_M
   const key = resolveApiKey(apiKey);
   if (!key) return { ok: false, reason: 'no_key' };
 
+  const keyHash = fingerprintKey(key);
   const url = `${GEMINI_API_BASE}/${cleanName}`;
   try {
     const resp = await fetch(url, {
@@ -262,7 +264,7 @@ async function deleteCachedContent(name, { apiKey, timeoutMs = DEFAULT_TIMEOUT_M
     });
     if (resp.ok || resp.status === 404) {
       for (const [k, entry] of activeCaches.entries()) {
-        if (entry.name === cleanName) activeCaches.delete(k);
+        if (entry.name === cleanName && entry.keyHash === keyHash) activeCaches.delete(k);
       }
     }
     if (!resp.ok) {
