@@ -4889,12 +4889,12 @@ async function createSelfBooking(payload = {}) {
         // A geocoded fallback has no customer pin to inherit. Persist the
         // exact checked pair and its address on THIS visit, not the profile.
         ...(bookingLocationStamp || {}),
-        ...(selfBookingPropertyAnchor ? { property_id: selfBookingPropertyAnchor } : {}),
         ...(pestDuplicateKeptAtBooking ? { wizard_recovery_reconciled_at: trx.fn.now() } : {}),
         ...(hasGenerationColumn && paymentPref === 'pay_at_visit' && sourceEstimateGeneration
           ? { source_estimate_generation: sourceEstimateGeneration }
           : {}),
         customer_id: custId,
+        ...(selfBookingPropertyAnchor ? { property_id: selfBookingPropertyAnchor } : {}),
         technician_id: technician_id || null,
         scheduled_date: slotDateStr,
         window_start: slot_start,
