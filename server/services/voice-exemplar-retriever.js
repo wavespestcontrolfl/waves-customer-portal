@@ -253,12 +253,16 @@ function retainTopDistinct(top, item, limit) {
   }
 }
 
-function considerCandidate(top, raw, queryFeatures, { intent = null, channel = 'sms', nowMs = Date.now(), limit = DEFAULT_LIMIT } = {}) {
+function considerCandidate(top, raw, queryFeatures, { intent = null, channel = 'sms', nowMs = Date.now(), limit = DEFAULT_LIMIT, candidateFilter = null } = {}) {
   if (raw.source === 'call_transcript' && queryFeatures.tokens.size === 0) return;
   if (!isCleanExemplar(raw.inbound_text, raw.reply_text)) return;
   const inbound = sanitizeExemplarLine(raw.inbound_text);
   const reply = sanitizeExemplarLine(raw.reply_text);
   if (!isCleanExemplar(inbound, reply)) return;
+  if (typeof candidateFilter === 'function'
+    && !candidateFilter({ inbound_text: raw.inbound_text, reply_text: raw.reply_text }, { inbound_text: inbound, reply_text: reply })) {
+    return;
+  }
   const { score, topicSim } = scoreCandidate(
     { ...raw, inbound_text: inbound, reply_text: reply },
     queryFeatures,
@@ -275,7 +279,7 @@ function considerCandidate(top, raw, queryFeatures, { intent = null, channel = '
   }, limit);
 }
 
-function rankAndSelectCandidates(candidates, { queryText = '', intent = null, channel = 'sms', limit = DEFAULT_LIMIT } = {}) {
+function rankAndSelectCandidates(candidates, { queryText = '', intent = null, channel = 'sms', limit = DEFAULT_LIMIT, candidateFilter = null } = {}) {
   const queryFeatures = extractFeatures(queryText);
   const nowMs = candidates.reduce((max, c) => {
     const t = c.occurred_at ? new Date(c.occurred_at).getTime() : 0;
@@ -284,7 +288,7 @@ function rankAndSelectCandidates(candidates, { queryText = '', intent = null, ch
 
   const top = [];
   for (const raw of candidates) {
-    considerCandidate(top, raw, queryFeatures, { intent, channel, nowMs, limit });
+    considerCandidate(top, raw, queryFeatures, { intent, channel, nowMs, limit, candidateFilter });
   }
   return top.map(({ key: _key, ...rest }) => rest);
 }
@@ -331,6 +335,7 @@ async function streamSmsCandidates(top, {
   channel,
   limit,
   nowMs,
+  candidateFilter = null,
   pageSize = CORPUS_PAGE_SIZE,
 }) {
   if (candidateLimit === 0) return;
@@ -355,7 +360,7 @@ async function streamSmsCandidates(top, {
     );
     if (!Array.isArray(rows) || !rows.length) break;
     for (const row of rows) {
-      considerCandidate(top, row, queryFeatures, { intent, channel, nowMs, limit });
+      considerCandidate(top, row, queryFeatures, { intent, channel, nowMs, limit, candidateFilter });
     }
     if (remaining !== null) {
       remaining -= rows.length;
@@ -377,6 +382,7 @@ async function streamCallCandidates(top, {
   channel,
   limit,
   nowMs,
+  candidateFilter = null,
   pageSize = CORPUS_PAGE_SIZE,
 }) {
   if (candidateLimit === 0) return;
@@ -403,7 +409,7 @@ async function streamCallCandidates(top, {
           source: 'call_transcript',
           occurred_at: row.occurred_at,
           priority_tier: 1,
-        }, queryFeatures, { intent, channel, nowMs, limit });
+        }, queryFeatures, { intent, channel, nowMs, limit, candidateFilter });
       }
     }
     if (remaining !== null) {
@@ -423,6 +429,7 @@ async function retrieveStyleExemplars({
   smsCandidateLimit = null,
   callCandidateLimit = null,
   includeCallTranscripts = true,
+  candidateFilter = null,
   dbi = db,
   excludeCustomerIds = [],
   throwOnError = false,
@@ -441,6 +448,7 @@ async function retrieveStyleExemplars({
       channel,
       limit,
       nowMs,
+      candidateFilter,
     });
     const shouldQueryCalls = includeCallTranscripts && queryFeatures.tokens.size > 0;
     if (shouldQueryCalls) {
@@ -454,6 +462,7 @@ async function retrieveStyleExemplars({
           channel,
           limit,
           nowMs,
+          candidateFilter,
         });
       } catch (callErr) {
         if (throwOnError) throw callErr;

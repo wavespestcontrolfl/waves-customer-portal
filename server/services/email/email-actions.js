@@ -1401,19 +1401,29 @@ function buildExemplarQueryText(email) {
     .slice(0, EMAIL_EXEMPLAR_QUERY_MAX_CHARS);
 }
 
-function scrubEmailExemplar(item) {
-  if (!item || !item.inbound_text || !item.reply_text) return null;
+function isSafeEmailExemplarPair(pair) {
+  if (!pair || !pair.inbound_text || !pair.reply_text) return false;
   const { isCleanExemplar } = require('../voice-exemplar-retriever');
   const { PROFILE_FACTUAL_LINE_RE } = require('../voice-agent/relay-context');
-  const inbound = String(item.inbound_text);
-  const reply = String(item.reply_text);
-  if (!isCleanExemplar(inbound, reply)) return null;
-  // Drop any exemplar carrying URLs/bare hosts/phone URIs (prevents token leaks)
-  // or concrete schedule/price commitments from another customer's account.
-  if (extractReplyLinkTokens(inbound).length > 0 || extractReplyLinkTokens(reply).length > 0) return null;
-  if (EXEMPLAR_CONCRETE_COMMITMENT_RE.test(reply) || PROFILE_FACTUAL_LINE_RE.test(reply)) return null;
-  const normalizeBrand = (s) => s.replace(RETIRED_BRAND_RE, 'Waves Pest Control');
-  return { ...item, inbound_text: normalizeBrand(inbound), reply_text: normalizeBrand(reply) };
+  const inbound = String(pair.inbound_text);
+  const reply = String(pair.reply_text);
+  if (!isCleanExemplar(inbound, reply)) return false;
+  if (extractReplyLinkTokens(inbound).length > 0 || extractReplyLinkTokens(reply).length > 0) return false;
+  // Check BOTH sides for concrete dates, times, schedule confirmations, prices, or policy claims
+  // so a pair like "Are we on for Friday at 10 AM?" / "Yes, that still works" can never bleed in.
+  if (EXEMPLAR_CONCRETE_COMMITMENT_RE.test(inbound) || EXEMPLAR_CONCRETE_COMMITMENT_RE.test(reply)) return false;
+  if (PROFILE_FACTUAL_LINE_RE.test(inbound) || PROFILE_FACTUAL_LINE_RE.test(reply)) return false;
+  return true;
+}
+
+function emailExemplarCandidateFilter(rawPair, sanitizedPair) {
+  return isSafeEmailExemplarPair(rawPair) && isSafeEmailExemplarPair(sanitizedPair);
+}
+
+function scrubEmailExemplar(item) {
+  if (!isSafeEmailExemplarPair(item)) return null;
+  const normalizeBrand = (s) => String(s).replace(RETIRED_BRAND_RE, 'Waves Pest Control');
+  return { ...item, inbound_text: normalizeBrand(item.inbound_text), reply_text: normalizeBrand(item.reply_text) };
 }
 
 async function loadEmailVoiceStyle({ email, excludeCustomerIds = [] }) {
@@ -1431,6 +1441,7 @@ async function loadEmailVoiceStyle({ email, excludeCustomerIds = [] }) {
       limit: EMAIL_EXEMPLAR_LIMIT,
       smsCandidateLimit: EMAIL_EXEMPLAR_SMS_CANDIDATE_LIMIT,
       callCandidateLimit: EMAIL_EXEMPLAR_CALL_CANDIDATE_LIMIT,
+      candidateFilter: emailExemplarCandidateFilter,
       excludeCustomerIds,
     }).catch((err) => {
       logger.warn(`[email-actions] style exemplar fetch failed (email ${email?.id || 'unknown'}): ${err.message}`);
@@ -1917,5 +1928,5 @@ module.exports = {
   senderOwnsCustomerFacts,
   findUniqueLiveCustomerByEmail,
   // Exported for unit testing
-  __test: { companyFactsSystemEntry, formatEmailVoiceProfileBlock, buildExemplarQueryText, scrubEmailExemplar },
+  __test: { companyFactsSystemEntry, formatEmailVoiceProfileBlock, buildExemplarQueryText, scrubEmailExemplar, emailExemplarCandidateFilter },
 };
