@@ -7,7 +7,7 @@ import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
 import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
-import { boxFits, canAcceptDictatedText, insertDictatedText, isEligibleBox, isSingleLineInput, readSelection } from "../../lib/dictationInsert";
+import { boxFits, canAcceptDictatedText, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection } from "../../lib/dictationInsert";
 
 // One Waves mic for every staff multi-line text box that has none of its own
 // (GATE_DICTATION_EVERY_BOX). AdminLayoutV2 mounts it once. While an eligible
@@ -76,6 +76,13 @@ function hostFor(el) {
   return dialog || document.body;
 }
 
+function spotHasControl(x, y, el) {
+  if (typeof document.elementsFromPoint !== "function") return false;
+  return document.elementsFromPoint(x, y).some(
+    (node) => node !== el && !node.closest?.("[data-focused-box-mic]") && Boolean(node.closest?.('button, a, input, select, textarea, [role="button"]')),
+  );
+}
+
 /** The mic's fixed position for a box, or null when the box is off screen or too small. */
 function placeFor(el) {
   const rect = el.getBoundingClientRect();
@@ -86,9 +93,10 @@ function placeFor(el) {
     const size = 28;
     const top = rect.top + (rect.height - size) / 2;
     if (top < 0 || top + size > viewBottom || rect.right < 0 || rect.left > window.innerWidth) return null;
-    // Place beside the input when viewport space allows so the mic never covers typed text or the caret.
+    // Place beside the input when viewport space is clear; fall back inside the right edge if an adjacent button sits there.
     const outsideLeft = rect.right + 6;
-    const left = outsideLeft + size <= window.innerWidth - 4 ? outsideLeft : rect.right - size - 6;
+    const canSitOutside = outsideLeft + size <= window.innerWidth - 4 && !spotHasControl(outsideLeft + size / 2, top + size / 2, el);
+    const left = canSitOutside ? outsideLeft : rect.right - size - 6;
     return { top, left, size, room: rect.width };
   }
   const size = rect.height >= 96 ? 40 : 32;
@@ -144,8 +152,8 @@ function useBoxPlace(el, onGone) {
     let frame = 0;
     const update = () => {
       frame = 0;
-      if (!el.isConnected) onGoneRef.current?.(el);
-      const next = el.isConnected && isEligibleBox(el) ? placeFor(el) : null;
+      if (!isBoxOpen(el)) onGoneRef.current?.(el);
+      const next = isBoxOpen(el) && isEligibleBox(el) ? placeFor(el) : null;
       setPlace((prev) => (prev && next && prev.top === next.top && prev.left === next.left && prev.size === next.size && prev.room === next.room ? prev : next));
     };
     const schedule = () => {

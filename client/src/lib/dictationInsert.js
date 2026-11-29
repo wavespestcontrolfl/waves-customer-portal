@@ -30,18 +30,29 @@ export function isSingleLineInput(el) {
   return !EXCLUDED_INPUT_MODES.has(inputMode);
 }
 
+export function isBoxOpen(el) {
+  if (!el || !el.isConnected) return false;
+  if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+  if (typeof getComputedStyle === "function") {
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const style = getComputedStyle(cur);
+      if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    }
+  }
+  return true;
+}
+
 export function isEligibleBox(el) {
   if (!el) return false;
   if (el.tagName !== "TEXTAREA" && !isSingleLineInput(el)) return false;
   if (locked(el)) return false;
   if (el.closest("[data-own-mic], [data-no-dictation]")) return false;
-  const style = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
-  return !style || (style.display !== "none" && style.visibility !== "hidden");
+  return isBoxOpen(el);
 }
 
-/** True when the box is still mounted, unlocked, and has room for at least one dictated character (used by resendWanted). */
+/** True when the box is still open, unlocked, and has room for at least one dictated character (used by resendWanted). */
 export function canAcceptDictatedText(el, selection) {
-  if (!el || !el.isConnected || locked(el)) return false;
+  if (!isBoxOpen(el) || locked(el)) return false;
   const before = el.value;
   const { start, end } = clampSelection(before, currentSelection(el, selection));
   const lead = start > 0 && !/\s/.test(before[start - 1]) ? " " : "";
@@ -104,7 +115,7 @@ function nativeSet(el, value) {
  * Returns { ok: true } or { ok: false, reason: "gone" | "locked" | "full" }.
  */
 export function insertDictatedText(el, text, selection) {
-  if (!el || !el.isConnected) return { ok: false, reason: "gone" };
+  if (!isBoxOpen(el)) return { ok: false, reason: "gone" };
   if (locked(el)) return { ok: false, reason: "locked" };
   const words = String(text || "").trim();
   if (!words) return { ok: true };
