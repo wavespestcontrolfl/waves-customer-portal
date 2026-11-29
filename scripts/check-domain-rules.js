@@ -156,8 +156,10 @@ const BANNED_VENDOR_ENV_KEYS = /\bMAKE_(?:WEBHOOK|API|SCENARIO)[A-Z_]*\b/g;
 
 const SERVER_TIMEZONE_SPEC_RX = /(?:^|\/)(?:datetime-et(?:\.[cm]?js)?|server\/utils(?:\/|$))/;
 const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
+const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
 const CONTENT_ZERO_PRECHECK_RX = /\.content\??\.?\[0\]/;
+const RAW_ANTHROPIC_PRECHECK_RX = /(?:\.messages\.create|\bcreateIbMessage\b)/;
 const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
 const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
@@ -274,8 +276,16 @@ function checkClientServerTimezoneImport(file, src, ast) {
   return hits;
 }
 
+function resolvesToComponentsUi(relPath, spec) {
+  if (!spec) return false;
+  if (COMPONENTS_UI_SPEC_RX.test(spec)) return true;
+  if (!spec.startsWith('./') && !spec.startsWith('../')) return false;
+  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(relPath), spec));
+  return COMPONENTS_UI_SPEC_RX.test(resolved);
+}
+
 function checkStyleSystemMixing(file, src, ast) {
-  if (!src.includes('components/ui') || !/\bD\b/.test(src)) return [];
+  if (!UI_IMPORT_PRECHECK_RX.test(src) || !/\bD\b/.test(src)) return [];
   const lines = src.split('\n');
   if (!ast) {
     return /\bconst\s+D\s*=\s*(?:Object\.freeze\s*\(\s*)?\{/.test(src)
@@ -286,7 +296,7 @@ function checkStyleSystemMixing(file, src, ast) {
   let dNode = null;
   walkAst(ast, (node) => {
     const spec = moduleSpecFromNode(node);
-    if (spec && COMPONENTS_UI_SPEC_RX.test(spec)) hasUiImport = true;
+    if (spec && resolvesToComponentsUi(file, spec)) hasUiImport = true;
     if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.id.name === 'D' && isObjectOrFrozenObject(node.init)) {
       if (!dNode) dNode = node;
     }
@@ -347,6 +357,8 @@ function isDirectMessagesCreate(node) {
   const expr = unwrapAwait(node);
   if (!expr || expr.type !== 'CallExpression') return false;
   const callee = expr.callee;
+  if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') return true;
+  if (isNamedProp(callee, 'createIbMessage')) return true;
   if (!isNamedProp(callee, 'create')) return false;
   return isNamedProp(callee.object, 'messages');
 }
@@ -473,7 +485,7 @@ const BRANCH_TYPES = new Set([
 ]);
 
 function checkBlindAnthropicContentZero(file, src, ast) {
-  if (!CONTENT_ZERO_PRECHECK_RX.test(src) || !src.includes('.messages.create')) return [];
+  if (!CONTENT_ZERO_PRECHECK_RX.test(src) || !RAW_ANTHROPIC_PRECHECK_RX.test(src)) return [];
   const lines = src.split('\n');
   if (!ast) return matchLines(src, /\.content\??\.?\[0\]\??\.text\b/);
 
@@ -652,13 +664,26 @@ function hasTruthyVirtualOption(optsNode) {
   });
 }
 
+const RELATIVE_RESOLVE_EXTS = ['', '.js', '.jsx', '.ts', '.tsx', '.cjs', '.mjs', '.json'];
+
+function relativeModuleExists(spec, fromFile) {
+  const base = path.resolve(path.dirname(fromFile), spec);
+  for (const ext of RELATIVE_RESOLVE_EXTS) {
+    const candidate = `${base}${ext}`;
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return true;
+  }
+  for (const ext of RELATIVE_RESOLVE_EXTS.slice(1)) {
+    const candidate = path.join(base, `index${ext}`);
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return true;
+  }
+  return false;
+}
+
 function moduleExistsOnDisk(spec, fromFile) {
   const isRelative = spec.startsWith('./') || spec.startsWith('../') || spec === '.' || spec === '..';
-  const searchPaths = isRelative
-    ? [path.dirname(fromFile)]
-    : [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT];
+  if (isRelative) return relativeModuleExists(spec, fromFile);
   try {
-    require.resolve(spec, { paths: searchPaths });
+    require.resolve(spec, { paths: [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT] });
     return true;
   } catch {
     return false;
@@ -801,11 +826,11 @@ function needsAstForFile(relPath, src) {
   if (relPath.startsWith('client/src/')) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
-      || (src.includes('components/ui') && /\bD\b/.test(src))
+      || (UI_IMPORT_PRECHECK_RX.test(src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }
   return RETIRED_COMPANY_NAME_RX.test(src)
-    || (CONTENT_ZERO_PRECHECK_RX.test(src) && src.includes('.messages.create'))
+    || (CONTENT_ZERO_PRECHECK_RX.test(src) && RAW_ANTHROPIC_PRECHECK_RX.test(src))
     || CRON_PRECHECK_RX.test(src);
 }
 

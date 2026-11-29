@@ -53,6 +53,18 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const D = Object.freeze({ bg: '#0b0c0e' });
         export default function MixedFrozen() { return <Button style={{ background: D.bg }}>Go</Button>; }
       `)).toEqual(['no-style-system-mixing']);
+
+      expect(ruleIds('client/src/components/schedule/MixedRelativeUi.jsx', `
+        import { Button } from '../ui/Button';
+        const D = { bg: '#0b0c0e' };
+        export default function MixedRelativeUi() { return <Button style={{ background: D.bg }}>Go</Button>; }
+      `)).toEqual(['no-style-system-mixing']);
+
+      expect(ruleIds('client/src/components/schedule/MixedRelativeUiIndex.jsx', `
+        import { Button } from '../ui';
+        const D = { bg: '#0b0c0e' };
+        export default function MixedRelativeUiIndex() { return <Button style={{ background: D.bg }}>Go</Button>; }
+      `)).toEqual(['no-style-system-mixing']);
     });
 
     test('allows pure V2 components/ui files and pure legacy D files', () => {
@@ -177,11 +189,19 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
       `)).toEqual([]);
     });
 
-    test('flags ledgerCall-wrapped raw Anthropic calls reading content[0].text', () => {
+    test('flags ledgerCall-wrapped raw Anthropic calls and createIbMessage calls reading content[0].text', () => {
       expect(ruleIds('server/services/ledger-raw.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         async function run(client, ledgerCall) {
           const response = await ledgerCall('anthropic', 'routine', () => client.messages.create({ messages: [] }));
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/routes/ib-raw.js', `
+        async function run(ledgerCall, createIbMessage) {
+          const response = await ledgerCall('anthropic', 'ib', () => createIbMessage({ messages: [] }));
           return response.content[0]?.text || '';
         }
         module.exports = run;
@@ -306,12 +326,18 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
   describe('no-virtual-mock-real-module', () => {
     const sampleTestPath = path.join(__dirname, 'sample-virtual.test.js');
 
-    test('flags { virtual: true } on real installed packages and existing relative modules', () => {
+    test('flags { virtual: true } on real installed packages, relative JS, and extensionless JSX modules', () => {
       const hits = checkVirtualMocksInSource(sampleTestPath, `
         jest.mock('@anthropic-ai/sdk', () => jest.fn(), { virtual: true });
         jest.mock('../utils/date-only', () => ({}), { virtual: true });
       `);
       expect(hits.map((h) => h.spec)).toEqual(['@anthropic-ai/sdk', '../utils/date-only']);
+
+      const clientSampleTest = path.join(__dirname, '../../client/src/lib/sample.test.js');
+      const jsxHits = checkVirtualMocksInSource(clientSampleTest, `
+        jest.mock('../pages/admin/SchedulePage', () => ({}), { virtual: true });
+      `);
+      expect(jsxHits.map((h) => h.spec)).toEqual(['../pages/admin/SchedulePage']);
     });
 
     test('allows { virtual: true } on genuinely nonexistent relative modules even when server/ shares the basename', () => {
