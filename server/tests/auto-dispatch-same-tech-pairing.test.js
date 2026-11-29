@@ -154,8 +154,21 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
     const currentScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
     const candScore = scoreAppointmentPlacement(pairedCand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
 
-    // Gate OFF (default): pairing-only exception stays dark ($0 proofreader spend).
-    expect(isCoVisitPairingEnabled()).toBe(false);
+    // Gate OFF (default) and non-strict env values ('1', 'on', 'TRUE'): pairing-only exception stays dark ($0 proofreader spend).
+    const prevGate = process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING;
+    try {
+      delete process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING;
+      expect(isCoVisitPairingEnabled()).toBe(false);
+      for (const nonStrict of ['1', 'on', 'TRUE', 'yes']) {
+        process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING = nonStrict;
+        expect(isCoVisitPairingEnabled()).toBe(false);
+      }
+      process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING = 'true';
+      expect(isCoVisitPairingEnabled()).toBe(true);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING;
+      else process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING = prevGate;
+    }
     const rankedOff = rankCandidates({
       service: BASE_SERVICE,
       current,

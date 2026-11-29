@@ -116,9 +116,9 @@ function isProofreaderEnabled() {
 // Gates pairing-only moves below the ordinary score/drive bar (which can invoke
 // the paid nightly move proofreader); tiebreaker + pair protection stay live.
 function isCoVisitPairingEnabled() {
-  const { gateEnvValue } = require('../../config/feature-gates');
+  const { autoDispatchCoVisitPairingLive } = require('../../config/feature-gates');
   try {
-    return gateEnvValue('GATE_AUTO_DISPATCH_CO_VISIT_PAIRING');
+    return typeof autoDispatchCoVisitPairingLive === 'function' && autoDispatchCoVisitPairingLive();
   } catch (_) {
     return false;
   }
