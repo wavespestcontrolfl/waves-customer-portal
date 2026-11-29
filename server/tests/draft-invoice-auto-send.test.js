@@ -143,6 +143,30 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ property_type: 'warehouse' }), cfg))
       .toEqual({ eligible: false, reason: 'residential_property_type_unverified' });
 
+    // Commercial secondary property on a residential customer is held (service property governs)
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
+      property_type: 'residential',
+      visit_property_id: 'prop-comm-1',
+      visit_property_type: 'commercial',
+    }), cfg)).toEqual({ eligible: false, reason: 'residential_property_type_unverified' });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
+      property_type: 'residential',
+      visit_property_id: 'prop-res-1',
+      visit_property_type: 'single_family',
+    }), cfg).eligible).toBe(true);
+    // Always-free / callback visit held even if estimated_price matches draft total
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ visit_is_callback: true }), cfg))
+      .toEqual({ eligible: false, reason: 'free_or_callback_visit' });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ visit_service_type: 'Callback Re-Service' }), cfg))
+      .toEqual({ eligible: false, reason: 'free_or_callback_visit' });
+    // Estimate deposit credit line item held
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
+      line_items: [
+        { description: 'Service', amount: 145 },
+        { description: 'Estimate Deposit', category: 'deposit_credit', amount: -50 },
+      ],
+    }), cfg)).toEqual({ eligible: false, reason: 'deposit_credit_invoice_requires_review' });
+
     // 1-cent mismatch goes to a person
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ total: '95.01', estimated_price: '95.00' }), cfg))
       .toEqual({ eligible: false, reason: 'price_mismatch_requires_person' });
@@ -256,8 +280,9 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     };
 
     const verifier = buildClaimOwnerVerifier({ config: cfg, now, preClaimUpdatedAt: '2026-12-01T10:00:00Z' });
-    // Clean row passes EVEN AFTER claimInvoiceForSend bumps claimedInvoice.updated_at to `now`
+    // Clean row passes BOTH at claim time (draft) AND at email provider handoff (sending)
     expect(await verifier(makeDraftInvoiceRow({ updated_at: now.toISOString() }), makeTrx())).toBeNull();
+    expect(await verifier(makeDraftInvoiceRow({ status: 'sending', updated_at: now.toISOString() }), makeTrx())).toBeNull();
     // Live payer assigned after scan → refused under lock
     mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-42' });
     expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toMatch(/third-party payer/i);

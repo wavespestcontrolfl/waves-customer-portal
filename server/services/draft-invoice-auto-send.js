@@ -45,9 +45,11 @@ const {
 } = require('./pricing-engine/commercial-helpers');
 const {
   approvedInvoiceVersionDigest,
+  invoiceDepositCreditCents,
   invoiceWithdrawnFromCustomer,
   invoiceHeldForChemicalReview,
 } = require('./invoice-helpers');
+const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const payerService = require('./payer');
 const { assertScheduledInvoiceNotPacketOwned } = require('./scheduled-invoice-mint');
 const { annualPrepayCoversVisit } = require('./annual-prepay-renewals');
@@ -112,9 +114,10 @@ function checkInvoiceTiming(row, config, now) {
   return now.getTime() - lastTouchedMs < minAgeMs ? 'min_age_not_elapsed' : null;
 }
 
-function checkInvoiceRowBasics(row, config, now) {
+function checkInvoiceRowBasics(row, config, now, { allowSendingStatus = false } = {}) {
+  const validStatus = row.status === 'draft' || (allowSendingStatus && row.status === 'sending');
   const checks = [
-    [row.status !== 'draft', 'not_draft'],
+    [!validStatus, 'not_draft'],
     [Boolean(row.sent_at || row.paid_at || row.archived_at || row.scheduled_send_at), 'already_sent_paid_or_archived'],
     [Boolean(row.payer_id || row.payer_statement_id || invoiceWithdrawnFromCustomer(row)), 'payer_billed_invoice'],
     [Boolean(row.visit_completion_packet_id), 'packet_invoice_requires_review'],
@@ -122,6 +125,7 @@ function checkInvoiceRowBasics(row, config, now) {
     [invoiceHeldForChemicalReview(row), 'chemical_review_hold'],
     [Number(row.tax_amount || 0) !== 0 || Number(row.tax_rate || 0) !== 0, 'taxed_invoice_requires_review'],
     [Number(row.credit_applied || 0) !== 0 || Number(row.amount_paid || 0) !== 0, 'partial_or_credit_invoice'],
+    [invoiceDepositCreditCents(row) > 0, 'deposit_credit_invoice_requires_review'],
   ];
   const hit = checks.find(([failed]) => failed);
   return hit ? hit[1] : checkInvoiceTiming(row, config, now);
@@ -129,6 +133,9 @@ function checkInvoiceRowBasics(row, config, now) {
 
 function checkVisitAndRecordEligibility(row) {
   if (!row.scheduled_service_id || row.visit_status !== 'completed') return 'visit_not_completed';
+  if (row.visit_is_callback === true || isAlwaysFreeServiceType(row.visit_service_type) || isConsultationServiceType(row.visit_service_type)) {
+    return 'free_or_callback_visit';
+  }
   if (!row.service_record_id || row.record_status !== 'completed') return 'service_record_not_completed';
   if (row.prepaid_method || Number(row.prepaid_amount || 0) > 0) return 'prepaid_visit';
   const notes = parseJsonObject(row.record_notes);
@@ -145,7 +152,10 @@ function isConfirmedResidentialPropertyType(propertyType) {
 
 function checkCustomerAndPriceMatch(row) {
   if (!row.customer_id || row.customer_deleted_at) return 'customer_missing_or_deleted';
-  if (!isConfirmedResidentialPropertyType(row.property_type)) return 'residential_property_type_unverified';
+  // Check the service property where the visit actually occurred when property_id is linked,
+  // so a residential customer's commercial secondary property stays held.
+  const effectivePropertyType = row.visit_property_id ? row.visit_property_type : row.property_type;
+  if (!isConfirmedResidentialPropertyType(effectivePropertyType)) return 'residential_property_type_unverified';
   const billingLane = resolveBillingLane({
     billing_mode: row.billing_mode,
     waveguard_tier: row.waveguard_tier,
@@ -168,7 +178,7 @@ function draftInvoiceAutoSendEligibility(row = {}, options = {}) {
     ...options,
   };
   const now = options.now instanceof Date ? options.now : new Date();
-  const reason = checkInvoiceRowBasics(row, config, now)
+  const reason = checkInvoiceRowBasics(row, config, now, { allowSendingStatus: Boolean(options.allowSendingStatus) })
     || checkVisitAndRecordEligibility(row)
     || checkCustomerAndPriceMatch(row);
   return reason ? { eligible: false, reason } : { eligible: true, reason: null, invoiceCents: toCents(row.total) };
@@ -209,7 +219,9 @@ const CANDIDATE_SELECT_COLUMNS = [
   'i.visit_completion_packet_id', 'i.annual_prepay_term_id', 'i.customer_id',
   'i.scheduled_service_id', 'i.service_record_id',
   'ss.status as visit_status', 'ss.estimated_price', 'ss.prepaid_method', 'ss.prepaid_amount',
-  'ss.annual_prepay_term_id as visit_annual_prepay_term_id',
+  'ss.annual_prepay_term_id as visit_annual_prepay_term_id', 'ss.service_type as visit_service_type',
+  'ss.is_callback as visit_is_callback', 'ss.property_id as visit_property_id',
+  'cp.property_type as visit_property_type',
   'sr.status as record_status', 'sr.structured_notes as record_notes',
   'cu.email as customer_email', 'cu.property_type', 'cu.billing_mode', 'cu.waveguard_tier',
   'cu.monthly_rate', 'cu.deleted_at as customer_deleted_at',
@@ -228,6 +240,9 @@ async function candidateDraftInvoices({
   let query = database('invoices as i')
     .join('scheduled_services as ss', function joinVisit() {
       this.on('ss.id', '=', 'i.scheduled_service_id').andOn('ss.customer_id', '=', 'i.customer_id');
+    })
+    .leftJoin('customer_properties as cp', function joinVisitProp() {
+      this.on('cp.id', '=', 'ss.property_id').andOn('cp.customer_id', '=', 'i.customer_id');
     })
     .leftJoin('service_records as sr', function joinRecord() {
       this.on('sr.id', '=', 'i.service_record_id')
@@ -267,10 +282,11 @@ async function candidateDraftInvoices({
     .select([...CANDIDATE_SELECT_COLUMNS, database.raw('i.created_at::text AS created_at_exact')]);
 }
 
-function mergeLiveClaimFields(claimedInvoice, visit, record, customer) {
+function mergeLiveClaimFields(claimedInvoice, visit, record, customer, visitProperty = null) {
   const v = visit || {};
   const r = record || {};
   const c = customer || {};
+  const p = visitProperty || {};
   return {
     ...claimedInvoice,
     visit_status: v.status || null,
@@ -278,6 +294,10 @@ function mergeLiveClaimFields(claimedInvoice, visit, record, customer) {
     prepaid_method: v.prepaid_method || null,
     prepaid_amount: v.prepaid_amount ?? null,
     visit_annual_prepay_term_id: v.annual_prepay_term_id || null,
+    visit_service_type: v.service_type || null,
+    visit_is_callback: v.is_callback === true,
+    visit_property_id: v.property_id || null,
+    visit_property_type: p.property_type || null,
     record_status: r.status || null,
     record_notes: r.structured_notes || null,
     customer_email: c.email || null,
@@ -311,6 +331,11 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
       : null,
     trx('annual_prepay_terms').where({ prepay_invoice_id: claimedInvoice.id }).first('id'),
   ]);
+  const visitProperty = visit?.property_id && claimedInvoice.customer_id
+    ? await trx('customer_properties')
+      .where({ id: visit.property_id, customer_id: claimedInvoice.customer_id })
+      .first('property_type')
+    : null;
   // claimInvoiceForSend bumps updated_at to the claim instant before calling
   // verifyOwner; use the expectedVersion-verified pre-claim timestamp for the
   // 72h wait check so valid aged drafts are not rejected by the claim itself.
@@ -320,7 +345,7 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
   return {
     visit,
     prepayTerm,
-    liveRow: mergeLiveClaimFields(invoiceForCheck, visit, record, customer),
+    liveRow: mergeLiveClaimFields(invoiceForCheck, visit, record, customer, visitProperty),
   };
 }
 
@@ -338,7 +363,9 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
     if (resolvedPayer?.payerId) return 'Invoice resolves to a third-party payer — held for office review.';
     const { visit, prepayTerm, liveRow } = await loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt);
     if (prepayTerm) return 'Invoice owns an annual prepay term — held for office review.';
-    const elig = draftInvoiceAutoSendEligibility(liveRow, { ...config, now });
+    // Runs both at claim time (status 'draft') and immediately before email
+    // provider dispatch in invoice-email.js (status 'sending').
+    const elig = draftInvoiceAutoSendEligibility(liveRow, { ...config, now, allowSendingStatus: true });
     if (!elig.eligible) return `Invoice failed live claim recheck (${elig.reason}) — held for office review.`;
     await assertScheduledInvoiceNotPacketOwned(trx, claimedInvoice.scheduled_service_id, null);
     if (await annualPrepayCoversVisit(visit, trx, { throwOnError: true })) {

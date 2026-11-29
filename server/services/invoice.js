@@ -9626,6 +9626,8 @@ const InvoiceService = {
             expectedRecipientEmail: expectedRecipients?.email,
             expectedEmailDigest: expectedVersion.emailDigest,
             expectedContentHash: expectedVersion.emailContentHash,
+          } : {}),
+          ...(emailOnly && expectedVersion?.verifyOwner ? {
             verifyOwner: expectedVersion.verifyOwner,
           } : {}),
           payUrlParams,
