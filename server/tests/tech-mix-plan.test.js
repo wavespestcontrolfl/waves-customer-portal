@@ -283,4 +283,27 @@ describe('/api/tech/mix-plan routes', () => {
     expect(ok.body.estimatedRigLoads.flowzone_4_gal.gallons).toBe(0);
     expect(ok.body.routeWarnings.some((w) => w.includes('North Port'))).toBe(false);
   });
+
+  test('GET /api/tech/mix-plan classifies Palm Fertilization as tree_shrub and ignores primary turf area on secondary property', async () => {
+    const chain = {
+      leftJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      whereNotNull: jest.fn().mockReturnThis(),
+      whereNotIn: jest.fn().mockReturnThis(),
+      whereRaw: jest.fn().mockReturnThis(),
+      orderByRaw: jest.fn().mockReturnThis(),
+      select: jest.fn().mockResolvedValue([
+        { id: 'v1', service_type: 'Palm Fertilization', status: 'scheduled', turf_lawn_sqft: 9000, service_address_line1: '100 Main St', customer_address_line1: '100 Main St', city: 'Venice' },
+        { id: 'v2', service_type: 'Every-6-Weeks Lawn Care', status: 'scheduled', turf_lawn_sqft: 9000, service_address_line1: '200 Second Home Dr', customer_address_line1: '100 Main St', city: 'Venice' },
+      ]),
+    };
+    db.mockReturnValue(chain);
+
+    const res = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=2026-11-28');
+    expect(res.status).toBe(200);
+    expect(res.body.counts.tree_shrub).toBe(1);
+    expect(res.body.counts.lawn).toBe(1);
+    expect(res.body.totalLawnSqft).toBe(0);
+    expect(res.body.missingLawnSqftStops).toBe(1);
+  });
 });

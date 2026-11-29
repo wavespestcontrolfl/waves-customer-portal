@@ -10,7 +10,7 @@
  * - All mix-safety alerts are warning-only and never block finishing a visit.
  * - No forced morning water-test / calibration prompts.
  */
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { liveStops } = require('./visit-tech-relay');
 const { spreaderSetting } = require('./spreader-settings');
 const mixRules = require('./product-mix-rules');
@@ -298,8 +298,8 @@ function calculateSoilDrench({ productKey = 'merit_2f', treeDbhIn = 0, shrubHeig
 function classifyStopKind(serviceType) {
   const s = String(serviceType || '').toLowerCase();
   if (/assessment|inspect|consult|walkthrough|estimate/.test(s)) return 'other';
-  if (/lawn|turf|weed|fert|chinch|fungus|sedg/.test(s)) return 'lawn';
   if (/tree|shrub|ornamental|palm/.test(s)) return 'tree_shrub';
+  if (/lawn|turf|weed|fert|chinch|fungus|sedg/.test(s)) return 'lawn';
   if (/mosquito/.test(s)) return 'mosquito';
   if (/termite|wdo|pre-?treat|slab/.test(s)) return 'termite';
   if (/pest|roach|cockroach|flea|bed\s*bug|ant|spider|wasp|hornet|bee|silverfish|tick/.test(s)) return 'pest';
@@ -309,16 +309,18 @@ function classifyStopKind(serviceType) {
 function parseDateParam(rawDate) {
   if (!rawDate) return etDateString(new Date());
   const text = String(rawDate).trim();
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) {
-    return null;
-  }
-  return text;
+  return validCalendarDate(text) ? text : null;
+}
+
+function normAddr(value) {
+  return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function stopMatchesPrimaryProperty(stop) {
+  const svcAddr = normAddr(stop.service_address_line1);
+  if (!svcAddr) return true;
+  const custAddr = normAddr(stop.customer_address_line1);
+  return Boolean(custAddr && svcAddr === custAddr);
 }
 
 function summarizeStops(stops) {
@@ -331,7 +333,7 @@ function summarizeStops(stops) {
     const kind = classifyStopKind(stop.service_type);
     counts[kind] += 1;
     if (kind === 'lawn') {
-      const sqft = Number(stop.turf_lawn_sqft || 0);
+      const sqft = stopMatchesPrimaryProperty(stop) ? Number(stop.turf_lawn_sqft || 0) : 0;
       if (sqft > 0) totalLawnSqft += sqft;
       else missingLawnSqftStops += 1;
       if (/north\s*port/i.test(String(stop.service_city || stop.city || ''))) northPortLawnStops += 1;
@@ -387,8 +389,10 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
         'scheduled_services.service_type',
         'scheduled_services.status',
         'scheduled_services.window_start',
+        'scheduled_services.service_address_line1',
         'scheduled_services.service_address_city as service_city',
         'ctp.lawn_sqft as turf_lawn_sqft',
+        'customers.address_line1 as customer_address_line1',
         'customers.city'
       );
     stops = Array.isArray(rows) ? rows : [];
