@@ -2838,6 +2838,84 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/reduce-feeds-return-into-next-acc-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return [null, null].reduce((acc) => {
+            if (acc) return acc.content[0].text;
+            return raw;
+          }, null);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/reduce-single-elem-with-init-no-second-iter-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return [raw].reduce((acc, item) => {
+            if (acc) return acc.content[0].text;
+            return item;
+          }, null);
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/then-arg-eval-order-mutation-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let cb = (r) => r;
+          const response = await client.messages.create({ model: 'x', messages: [] }).then(cb, cb = () => {});
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/then-arg-eval-order-noncallable-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let cb = null;
+          const response = await client.messages.create({ model: 'x', messages: [] }).then(cb, cb = () => {});
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/dynamic-array-index-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client, index) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          return responses[index].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/dynamic-array-index-write-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, idx) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [safe];
+          responses[idx] = raw;
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/dynamic-array-index-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, index) {
+          const safe = await createDeepMessage(client, {});
+          const responses = [safe];
+          return responses[index].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -3652,6 +3730,33 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-reduce-feeds-return-into-next-acc.js', `
+        const cron = require('node-cron');
+        [null, null].reduce((acc) => {
+          if (acc) acc('0 8 * * *', () => {});
+          return cron.schedule;
+        }, null);
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-then-arg-eval-order-mutation.js', `
+        const cron = require('node-cron');
+        async function run() {
+          let cb = (s) => s;
+          const sched = await Promise.resolve(cron.schedule).then(cb, cb = () => {});
+          sched('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-dynamic-array-index.js', `
+        const cron = require('node-cron');
+        function run(index) {
+          const schedules = [cron.schedule];
+          schedules[index]('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
