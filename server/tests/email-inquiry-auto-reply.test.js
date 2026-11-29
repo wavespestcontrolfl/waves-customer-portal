@@ -22,6 +22,7 @@ jest.mock('../services/llm/call', () => ({
 
 let mockDbOps = [];
 let mockLeadRow = null;
+let mockEmailRow = null;
 const mockDb = Object.assign(
   jest.fn((table) => {
     const t = String(table);
@@ -32,7 +33,11 @@ const mockDb = Object.assign(
       whereNotExists: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
       select: jest.fn(() => chain),
-      first: jest.fn(async () => (t === 'leads' ? mockLeadRow : null)),
+      first: jest.fn(async () => {
+        if (t === 'leads') return mockLeadRow;
+        if (t === 'emails') return mockEmailRow;
+        return null;
+      }),
       update: jest.fn(async (patch) => {
         mockDbOps.push({ op: 'update', table: t, patch });
         return 1;
@@ -91,6 +96,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     jest.clearAllMocks();
     mockDbOps = [];
     mockLeadRow = null;
+    mockEmailRow = null;
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -150,12 +156,86 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     // Termite / WDO stays held as draft
     expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ subject: 'WDO termite inspection quote' }), tone: 'lead' }))
       .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
-    // Commercial / HOA stays held as draft
+    // Commercial / HOA / hotel stays held as draft (including HTML-only body)
     expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ body_text: 'Need commercial pest bid for our restaurant.' }), tone: 'lead' }))
       .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
+    expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ body_text: '', body_html: '<p>Ants in our hotel lobby</p>' }), tone: 'lead' }))
+      .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
+    // Unknown property type without positive residential evidence stays held as draft
+    expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ subject: 'Pest quote', body_text: 'Please send pricing for ant service.' }), tone: 'lead' }))
+      .toEqual({ eligible: false, reason: 'residential_evidence_missing' });
+    // Multi-recipient From header never qualifies for auto-send
+    expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ from_address: 'victim@other.example, alex@example.com' }), tone: 'lead' }))
+      .toEqual({ eligible: false, reason: 'recipient_not_single_mailbox' });
 
     // Clean fresh residential inquiry passes
     expect(leadEmailAutoReplyEligible({ email, tone: 'lead' })).toEqual({ eligible: true, reason: 'ok' });
+  });
+
+  test('multi-recipient From list never reaches gmailClient.sendMessage', async () => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+
+    await draftReplyForEmail(makeLeadEmail({ from_address: 'victim@other.example, alex@example.com' }), {
+      customer: null,
+      tone: 'lead',
+      leadId: 'lead-1',
+      extracted: { service_interest: 'General pest control', property_type: 'residential' },
+    });
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('empty/whitespace reply is refused and unsupported staff sign-off downgrades to draft', async () => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+
+    mockDispatchWithFallback.mockResolvedValueOnce({ ok: true, text: '   \n\t  ' });
+    const emptyRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null,
+      tone: 'lead',
+      leadId: 'lead-1',
+      extracted: { service_interest: 'Ants', property_type: 'residential' },
+    });
+    expect(emptyRes).toBeNull();
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+    expect(mockGmail.createDraft).not.toHaveBeenCalled();
+
+    mockDispatchWithFallback.mockResolvedValueOnce({
+      ok: true,
+      text: 'Hi there,\n\nThanks for reaching out about ants in your kitchen! What is your address so we can send a quote?\n\nBest,\nJohn Smith',
+    });
+    const signedRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null,
+      tone: 'lead',
+      leadId: 'lead-1',
+      extracted: { service_interest: 'Ants', property_type: 'residential' },
+    });
+    expect(signedRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+    expect(mockGmail.createDraft).toHaveBeenCalledTimes(1);
+  });
+
+  test('reconciler retry preserves classifier summary hold from emails.extracted_data and fails closed if missing', async () => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+
+    // Saved classifier summary flagged commercial hotel even though body text looks generic
+    mockEmailRow = {
+      extracted_data: JSON.stringify({
+        category: 'lead_inquiry',
+        summary: 'Commercial hotel inquiry for kitchen ants',
+        extracted: { service_interest: 'Ants' },
+      }),
+    };
+    const heldRes = await draftReplyForEmail(makeLeadEmail(), { customer: null, tone: 'lead' });
+    expect(heldRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Missing saved classifier evidence → fails closed to draft
+    mockEmailRow = null;
+    const missingRes = await draftReplyForEmail(makeLeadEmail(), { customer: null, tone: 'lead' });
+    expect(missingRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 
   test('draftReplyForEmail creates a Gmail draft when gate is off (byte-identical behavior)', async () => {
@@ -199,9 +279,16 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
   test('reconciler retry without extracted checks stored lead service_interest and holds termite leads as drafts', async () => {
     process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
     process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+    mockEmailRow = {
+      extracted_data: JSON.stringify({
+        category: 'lead_inquiry',
+        summary: 'Homeowner pest inquiry',
+        extracted: { property_type: 'residential' },
+      }),
+    };
     mockLeadRow = { service_interest: 'Subterranean termite treatment' };
 
-    const res = await draftReplyForEmail(makeLeadEmail({ subject: 'Question about service', body_text: 'Please send info.' }), {
+    const res = await draftReplyForEmail(makeLeadEmail({ subject: 'Question about my home', body_text: 'Please send info for our house.' }), {
       customer: null,
       tone: 'lead',
     });

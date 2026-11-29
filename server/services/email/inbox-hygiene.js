@@ -815,12 +815,32 @@ function redraftEligible(row) {
   return !isAutomatedSender(row.from_address);
 }
 
+async function reconcileLeadRepliedStatus(leadId, emailId) {
+  try {
+    await db('leads').where({ id: leadId, status: 'new' })
+      .update({ status: 'contacted', updated_at: new Date() });
+    const existing = await db('lead_activities')
+      .where({ lead_id: leadId, activity_type: 'auto_replied' })
+      .first('id');
+    if (!existing) {
+      await db('lead_activities').insert({
+        lead_id: leadId,
+        activity_type: 'auto_replied',
+        description: `Lead email reply reconciled from Gmail thread (email ${emailId})`,
+        performed_by: 'Email Auto-Reply',
+      });
+    }
+  } catch (err) {
+    logger.warn(`[inbox-hygiene] lead status reconcile failed (lead ${leadId}, email ${emailId}): ${err.message}`);
+  }
+}
+
 async function reconcilePendingDrafts(now = new Date()) {
   const staleCutoff = new Date(now.getTime() - 3600000);
   const rows = await db('emails')
     .where('draft_gmail_id', 'pending')
     .where('draft_claimed_at', '<', staleCutoff)
-    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'classification', 'message_id', 'reply_to', 'received_at', 'authentication_results', 'customer_id', 'auto_action', 'lead_id');
+    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'classification', 'extracted_data', 'message_id', 'reply_to', 'received_at', 'authentication_results', 'customer_id', 'auto_action', 'lead_id');
   const counts = { settled: 0, released: 0, redrafted: 0 };
   for (const row of rows) {
     try {
@@ -844,6 +864,11 @@ async function reconcilePendingDrafts(now = new Date()) {
         .where('draft_claimed_at', '<', staleCutoff)
         .update({ ...patch, updated_at: new Date() });
       if (n) counts[(hasDraft || hasNewerSent) ? 'settled' : 'released'] += 1;
+      // Recover lead status/activity if a prior auto-reply sent to Gmail but
+      // crashed before committing the DB settlement (never resends).
+      if (n && !hasDraft && hasNewerSent && row.classification === 'lead_inquiry' && row.lead_id) {
+        await reconcileLeadRepliedStatus(row.lead_id, row.id);
+      }
       // A release is only useful if something retries — classification and
       // auto-actions ran once at insert, so re-draft eligible rows here
       // (draftReplyForEmail re-claims atomically and no-ops when the gate is
