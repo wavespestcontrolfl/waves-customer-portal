@@ -22,7 +22,9 @@ async function bounceStatus(email, { dbh = db } = {}) {
     .where({ status: 'active' })
     .whereRaw(`LOWER(suppression_type) IN (${BOUNCE_TYPES.map(() => '?').join(', ')})`, BOUNCE_TYPES)
     .where(function groupScope() {
-      this.whereNull('group_key').orWhere('group_key', SERVICE_GROUP_KEY);
+      this.whereRaw("LOWER(suppression_type) = 'bounce'")
+        .orWhereNull('group_key')
+        .orWhere('group_key', SERVICE_GROUP_KEY);
     })
     .first('id');
   if (!row) return null;

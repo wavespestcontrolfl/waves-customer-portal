@@ -32,6 +32,7 @@ describe('portal-inbox quiet chat resolution and complaint/cancellation safety',
     expect(updated).toBe(1);
     const rawFilters = calls.filter((c) => c[0] === 'whereRaw').map((c) => c[1]);
     expect(rawFilters.some((s) => s.includes("'complaint'") && s.includes("'cancellation'"))).toBe(true);
+    expect(rawFilters.some((s) => s.includes("date_trunc('milliseconds', updated_at) <= ?"))).toBe(true);
     const updateCall = calls.find((c) => c[0] === 'update');
     expect(updateCall[1].status).toBe('resolved');
   });

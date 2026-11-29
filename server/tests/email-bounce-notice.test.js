@@ -11,7 +11,13 @@ function fakeDbh(firstRow) {
   const calls = [];
   const dbh = jest.fn(() => {
     const b = {
-      where: (...args) => { calls.push(['where', ...args]); return b; },
+      where: (arg, ...rest) => {
+        if (typeof arg === 'function') arg.call(b);
+        else calls.push(['where', arg, ...rest]);
+        return b;
+      },
+      orWhere: (...args) => { calls.push(['orWhere', ...args]); return b; },
+      orWhereNull: (...args) => { calls.push(['orWhereNull', ...args]); return b; },
       whereRaw: (...args) => { calls.push(['whereRaw', ...args]); return b; },
       first: async () => firstRow,
     };
@@ -29,6 +35,7 @@ describe('email-bounce-notice bounceStatus', () => {
     const res = await bounceStatus(' Pat@Example.com ', { dbh });
     expect(res).toEqual({ bounced: true, maskedEmail: 'p***@example.com' });
     expect(dbh.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes('suppression_type'))).toBe(true);
+    expect(dbh.calls.some((c) => c[0] === 'whereRaw' && String(c[1]).includes("= 'bounce'"))).toBe(true);
   });
 
   test('returns null when no bounce suppression exists or email is invalid', async () => {

@@ -442,7 +442,7 @@ async function resolveChatQuietly(escalationId, customerId, note, { notAfter = n
   const rows = await conn('ai_escalations')
     .where({ id: escalationId, customer_id: customerId, status: 'pending' })
     .whereRaw("lower(coalesce(reason, '')) NOT IN ('complaint', 'cancellation')")
-    .where('updated_at', '<=', boundary)
+    .whereRaw("date_trunc('milliseconds', updated_at) <= ?", [boundary])
     .update({
       status: 'resolved',
       resolution_notes: conn.raw(

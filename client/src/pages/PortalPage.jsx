@@ -5781,7 +5781,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     setPrefs(prefsResult.data);
     setPropertyPrefsError(propertyPrefsData.failed);
     if (propertyPrefsData.data) setPropertyPrefs(propertyPrefsData.data.properties || []);
-  }), [readOnlyVisits]);
+  }), [readOnlyVisits, customer]);
   useEffect(() => { void loadSchedulePreferences(); }, [loadSchedulePreferences]);
 
   const handleToggle = async (key) => {
@@ -6516,7 +6516,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                 ? 'Delivery methods apply across your account. Turn appointment alerts on or off under Property notifications below.'
                 : 'Choose how you receive each update.'}
             </p>
-            <EmailBounceBanner emailBounce={prefs.emailBounce} />
+            <EmailBounceBanner emailBounce={prefs.emailBounce} canEditEmail={customer} />
             <EmailResubscribeNotice resubscribe={prefs.emailResubscribe} />
             <AppNotificationSettings prefs={prefs} app={app} saving={Object.values(prefsLocked).some(Boolean)} onSave={saveAppPreferences} />
           </div>
