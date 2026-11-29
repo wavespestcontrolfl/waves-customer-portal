@@ -2080,6 +2080,7 @@ function applyRainTermMove(entry, bestSlot, checked, run) {
     ...config,
     remainingChanges: config.maxChangesPerRun - totals.changed,
     prefs: entry.prefs,
+    assertPreferencesUnchanged: true,
     lockBoundary,
     sourceConflict: null,
     rejectGrouped: true,

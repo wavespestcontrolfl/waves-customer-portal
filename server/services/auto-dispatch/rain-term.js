@@ -54,6 +54,7 @@ const { toDateStr, shiftDateStr } = require('./dates');
 const { daysBetween, MIN_DESTINATION_DAYS_OUT } = require('./route-tiers');
 const flexTier = require('./flex-tier');
 const moveRules = require('./move-rules');
+const { isBounceBackDate } = require('./bounce-guard');
 const { DAY_OPEN, DAY_CLOSE } = require('./candidate-slots');
 const { ZONE_COORDS, stopForecastZone } = require('../scheduling/forecast-zones');
 const { getNwsHourlyRain, getNwsHourlyRainPatient } = require('../weather-forecast');
@@ -473,7 +474,8 @@ async function searchVerdict({
   const closed = await closedDays(state, run);
   state.searches += 1;
   const found = await freeSlots(service, prefs, ctx, bands);
-  const slots = found.slots.filter((slot) => !closed.has(toDateStr(slot.date)));
+  const recentLeft = state.mode === MODE_LIVE && ctx ? ctx.recentLeftDates : null;
+  const slots = found.slots.filter((slot) => !closed.has(toDateStr(slot.date)) && !isBounceBackDate(recentLeft, slot.date));
   const wetByDate = state.forecast.get(area);
   const common = {
     service, run, currentWet: wetByDate.get(base.current.date), wetByDate,
@@ -649,27 +651,16 @@ function rainPlacementFor(service, bestSlot, statusOverride = null) {
 async function logLiveBlocked(entry, state, run, helpers, block, checked = null) {
   markClaimed(run, String(entry.service.id));
   state.counts.apply_skipped = (state.counts.apply_skipped || 0) + 1;
-  const isRec = block.action === 'recommended';
-  if (isRec) run.totals.recommended += 1;
-  const payload = isRec
-    ? {
-      action: 'recommended',
-      service: entry.service,
-      reason_code: block.reason_code,
-      reason_description: block.reason_description,
-      newPlacement: rainPlacementFor(entry.service, entry.bestSlot),
-      prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
-      constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
-    }
-    : {
-      action: block.action || 'no_change',
-      service: entry.service,
-      reason_code: block.reason_code,
-      reason_description: block.reason_description,
-      ...entry.evalResult.audit,
-      constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
-    };
-  await helpers.logDecision(run.runId, payload);
+  if (block.action === 'recommended') run.totals.recommended += 1;
+  await helpers.logDecision(run.runId, {
+    action: block.action || 'no_change',
+    service: entry.service,
+    reason_code: block.reason_code,
+    reason_description: block.reason_description,
+    newPlacement: rainPlacementFor(entry.service, entry.bestSlot),
+    prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
+    constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
+  });
 }
 
 async function logLiveApplied(entry, state, run, helpers, result, checked) {
@@ -714,12 +705,14 @@ async function logLiveError(entry, state, run, helpers, err, checked) {
   const id = String(entry.service.id);
   markClaimed(run, id);
   accountPartialCommit(entry, run, err);
+  const newPlacement = rainPlacementFor(entry.service, entry.bestSlot);
+  const prefsSnapshot = entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot;
   const refused = helpers.rainRefusal ? helpers.rainRefusal(checked, err) : null;
   if (refused) {
     state.counts.apply_skipped = (state.counts.apply_skipped || 0) + 1;
     await helpers.logDecision(run.runId, {
       action: 'no_change', service: entry.service, reason_code: refused.reason_code,
-      reason_description: refused.reason_description, ...entry.evalResult.audit,
+      reason_description: refused.reason_description, newPlacement, prefsSnapshot,
       constraints: rainConstraints(entry, { applied: false, apply_status: 'refused', apply_error: refused.reason_code }, checked),
     }).catch(() => {});
     return;
@@ -729,7 +722,7 @@ async function logLiveError(entry, state, run, helpers, err, checked) {
   logger.error(`[auto-dispatch] rain term apply failed for ${id}: ${err.message}`);
   await helpers.logDecision(run.runId, {
     action: 'failed', service: entry.service, reason_code: 'RAIN_TERM_ERROR',
-    reason_description: err.message, ...entry.evalResult.audit,
+    reason_description: err.message, newPlacement, prefsSnapshot,
     constraints: rainConstraints(entry, { applied: false, apply_status: 'error', apply_error: err.code || err.name || 'error' }, checked),
     error: err.message,
   }).catch(() => {});
