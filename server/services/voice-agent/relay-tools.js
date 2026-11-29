@@ -916,6 +916,14 @@ const PRACTICE_READ_HANDLERS = Object.freeze({
   ),
 });
 
+function noteContactRestrictionIfAny(ctx, input, smsOptOut) {
+  if (!ctx || typeof ctx.noteContactRestricted !== 'function') return;
+  const pref = String((input && input.preferred_contact_method) || '').trim().toLowerCase();
+  if ((input && input.do_not_contact_request === true) || smsOptOut === true || pref === 'email' || pref === 'phone') {
+    ctx.noteContactRestricted();
+  }
+}
+
 async function executeTool(name, input = {}, ctx = {}) {
   try {
     if (ctx.practiceLine === true) {
@@ -1495,6 +1503,7 @@ async function executeTool(name, input = {}, ctx = {}) {
       // filed with `do_not_contact_request: false`, or the audit trail claims
       // no withdrawal happened while the canonical suppression is live.
       if (smsOptOut) extracted.do_not_contact_request = true;
+      noteContactRestrictionIfAny(ctx, input, smsOptOut);
       const callerVerified = ctx.callerVerified === true;
       if (optOutRequested && !callerVerified) {
         logger.warn(

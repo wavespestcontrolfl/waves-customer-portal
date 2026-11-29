@@ -587,11 +587,11 @@ async function recoverStaleScheduledEstimateClaims(now) {
   // window is a crashed send; surface it as `send_failed` so it stays editable
   // and re-sendable rather than permanently locked.
   //
-  // EXCLUDE lead-auto-send claims: they reuse the same row shape
-  // (source='lead_webhook', status='sending', no scheduled_at) but have their
-  // OWN recovery that returns an unattempted claim to `draft` for retry. Leave
-  // a row that still has an unattempted autoSend claim to that recovery so a
-  // crashed auto-send isn't downgraded to a manual `send_failed`.
+  // EXCLUDE automated quote-send claims (lead_webhook and estimator_engine):
+  // they reuse the same row shape (status='sending', no scheduled_at) but have
+  // their OWN recovery that preserves their auto-send / uncertain-delivery state.
+  // Leave rows with an unattempted autoSend claim to that recovery so a crashed
+  // auto-send isn't downgraded to a manual `send_failed`.
   const immediate = await db.raw(`
     UPDATE estimates
     SET status = 'send_failed',
@@ -601,7 +601,7 @@ async function recoverStaleScheduledEstimateClaims(now) {
       AND scheduled_at IS NULL
       AND updated_at <= ?
       AND NOT (
-        source = 'lead_webhook'
+        source IN ('lead_webhook', 'estimator_engine')
         AND COALESCE(
           estimate_data->'automation'->'autoSend'->>'claimedAt',
           estimate_data->'automation'->'autoSend'->>'claimed_at'
@@ -7891,6 +7891,27 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // EVERY 15 MINUTES — Auto-send call-promised estimator_engine quote drafts
+  // (owner 2026-11-28 "ok go", Wave 1B). Dark by default behind
+  // GATE_CALL_ESTIMATE_AUTO_SEND; off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('*/15 * * * *', async () => {
+    if (!require('../config/feature-gates').callEstimateAutoSendLive()) return;
+    await runExclusive('call_estimate_auto_send', async () => {
+      const {
+        callEstimateAutoSendConfigFromEnv,
+        processCallEstimateAutoSendBatch,
+      } = require('./estimator-engine/call-estimate-auto-send');
+      const result = await processCallEstimateAutoSendBatch({
+        config: callEstimateAutoSendConfigFromEnv(),
+      });
+      if (result.scanned || result.sent || result.blocked || result.failed || result.recovered || result.staleBlocked) {
+        logger.info(`[call-estimate-auto-send] scanned=${result.scanned} sent=${result.sent} blocked=${result.blocked} failed=${result.failed} skipped=${result.skipped} recovered=${result.recovered} staleBlocked=${result.staleBlocked}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled invoices whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
@@ -11234,6 +11255,24 @@ function initScheduledJobs() {
       }
     } catch (err) {
       logger.error(`[postmaster-tools] daily check tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 5:15 AM ET — Renew Gmail Pub/Sub watch (expires every 7 days)
+  // Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default). Outside all
+  // restart blackout windows (3:50-4:20, 6:40-7:15 Mon, 8:40-9:40).
+  // =========================================================================
+  cron.schedule('15 5 * * *', async () => {
+    const { isGooglePubsubAlertsLive } = require('../config/feature-gates');
+    if (!isGooglePubsubAlertsLive()) return;
+    try {
+      await runExclusive('gmail-pubsub-watch-renew', async () => {
+        const { renewGmailWatch } = require('./google-pubsub-alerts');
+        await renewGmailWatch();
+      });
+    } catch (err) {
+      logger.error(`[google-pubsub] Daily Gmail watch renewal failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

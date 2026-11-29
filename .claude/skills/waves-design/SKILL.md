@@ -55,15 +55,12 @@ well (Tailwind + `components/ui`, spec §5.7) — review a Knowledge change as
 Tier 1, and never introduce a `D` palette there.
 
 **Retained V1 modules (named-export only, no V1 page route):**
-`SchedulePage.jsx`, `CustomersPage.jsx`, `EstimatePage.jsx`,
-`CommunicationsPage.jsx` are shared-utility modules — they export constants
+`SchedulePage.jsx` and `EstimatePage.jsx` are shared-utility modules — they export constants
 and sub-components consumed by V2 (`CompletionPanel` / `RescheduleModal` /
-`EditServiceModal` / `ProtocolPanel` / `MONTH_NAMES` / `STAGES` /
-`STAGE_MAP` / `KANBAN_STAGES` / `LEAD_SOURCES` / `CustomerMap` /
-`CustomerIntelligenceTab` / `STATUS_CONFIG` / `PIPELINE_FILTERS` /
+`EditServiceModal` / `ProtocolPanel` / `MONTH_NAMES` / `STATUS_CONFIG` / `PIPELINE_FILTERS` /
 `DECLINE_REASONS` / `classifyEstimate` / `getUrgencyIndicator` /
-`detectCompetitor` / `ALL_NUMBERS` / `NUMBER_LABEL_MAP` /
-`PRODUCT_DESCRIPTIONS` / `TRACK_SAFETY_RULES` / `stripLegacyBoilerplate`).
+`detectCompetitor` / `PRODUCT_DESCRIPTIONS` / `TRACK_SAFETY_RULES` / `stripLegacyBoilerplate`).
+(`CommunicationsPage.jsx` and `CustomersPage.jsx` were retired after moving `ALL_NUMBERS` / `REPLY_LINE_NUMBERS` / `NUMBER_LABEL_MAP` to `constants/phoneNumbers.js` and `CustomerMap` / `CustomerIntelligenceTab` to `components/admin/`.)
 AGENTS.md points here for this inventory, but it is NOT exhaustive —
 `SchedulePage.jsx` also exports `completionResumeOwed`/`…Key`/`…Error`,
 `ZoneMarkingStep` and `StationMarkingStep`, and `EstimatePage.jsx` exports

@@ -71,7 +71,7 @@ const SERVER_INSTRUCTIONS = [
 const CALENDAR_DAY = /^(\d{4}-\d{2}-\d{2})T00:00:00\.000Z$/;
 
 // `subject` is { type, id } or null (needs-me.js); keepPaths needs its leaves named.
-const ITEM_FIELDS = ['id', 'kind', 'area', 'severity', 'who', 'headline', 'why', 'link', 'subject.type', 'subject.id', 'done_when', 'count', 'amount', 'derived', 'activity_only', 'created_at'];
+const ITEM_FIELDS = ['id', 'kind', 'area', 'severity', 'who', 'sla_hours', 'due_at', 'overdue', 'default_action', 'hold_reason', 'headline', 'why', 'link', 'subject.type', 'subject.id', 'done_when', 'count', 'amount', 'derived', 'activity_only', 'created_at'];
 
 // The allow-list. Keys are action-policy read tools; values are the only
 // response paths that leave the server (keepPaths syntax: `*` steps into a list).
