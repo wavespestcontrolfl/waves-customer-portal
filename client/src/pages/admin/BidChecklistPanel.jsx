@@ -507,7 +507,7 @@ function Submission({ bid, busy, save, invite, onDirtyChange }) {
  * @param save      (body, doneMessage) => Promise<boolean>: a PATCH of the bid, by the page
  * @param invite    true while the Decision field says Submitted: the submission record is invited, never required
  */
-export default function BidChecklistPanel({ bidId, bid, extras, save, busy: parentBusy, invite, onProgress, reloadSeqRef, onDirtyChange }) {
+export default function BidChecklistPanel({ bidId, bid, extras, save, busy: parentBusy, invite, onProgress, onReadiness, reloadSeqRef, onDirtyChange }) {
   const localSeqRef = useRef(0);
   const seqRef = reloadSeqRef || localSeqRef;
   const [state, setState] = useState(extras);
@@ -557,12 +557,13 @@ export default function BidChecklistPanel({ bidId, bid, extras, save, busy: pare
       setState({ checklist: body.checklist, progress: body.checklist_progress, missing: body.checklist_missing ?? 0, estimate: body.estimate, documents: body.documents });
       // The list row's chip follows at once, not on the next list load.
       if (onProgress) onProgress(bidId, body.checklist_progress);
+      if (onReadiness && body.readiness !== undefined) onReadiness(body.readiness, body.bid?.updated_at);
       setRefreshError("");
     } catch {
       if (seq !== seqRef.current) return;
       setRefreshError("Could not reload the checklist, so the lines below may be out of date. Reload the page to check.");
     }
-  }, [bidId, onProgress, seqRef]);
+  }, [bidId, onProgress, onReadiness, seqRef]);
 
   // A linked or unlinked estimate, or a new solicitation type, changes what the server builds (the estimate summary,
   // and how many template lines for the type the bid does not carry yet).
