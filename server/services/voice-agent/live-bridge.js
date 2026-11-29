@@ -59,6 +59,7 @@ const PROD_DELEGATION_REPLY = "I couldn't look that up just now. You can stay on
 const PROD_DIRECT_TURNS_MAX = 120;
 const HANDOFF_WAIT_MS = 2500; // grace time for Marin to finish speaking a transfer/farewell before closing the stream
 const BRAIN_CLOSE_WAIT_MS = 12000; // above RelayConversation's 10s WRITE_DRAIN_TIMEOUT_MS so writes + transcript commit before Twilio closes
+const SUMMARY_WRITE_WAIT_MS = 3000; // bound summary/ledger DB writes so a row lock never strands Twilio open after OpenAI closes
 
 // Tools mode (GATE_VOICE_GPT_LIVE_TOOLS): one brain ask per delegation.
 const BRAIN_ASK_CAP = 15; // asks a call; after that the fixed sentence (each ask is a paid model call)
@@ -389,6 +390,7 @@ function defaultDeps() {
     sessionCapMs: SESSION_CAP_MS,
     closeWaitMs: CLOSE_WAIT_MS,
     brainCloseWaitMs: BRAIN_CLOSE_WAIT_MS,
+    summaryWriteWaitMs: SUMMARY_WRITE_WAIT_MS,
     startDeadlineMs: START_DEADLINE_MS,
   };
 }
@@ -457,6 +459,7 @@ class LiveBridge {
     this.brainPromise = null; // the brain being opened, or open
     this.brainClosing = false;
     this.brainFinalized = null;
+    this.outcomeCompletedBeforeClose = null; // production snapshot taken before endBrain() so _runCaptureFloor() never masks a provider drop
     this.brainChain = Promise.resolve(); // delegations are answered one at a time
     this.delegationTimers = new Set(); // the arrival timers of delegations that may still be queued
     this.pendingHandoff = null; // production-only: transfer / agent_complete / superseded handoff from brain
@@ -1391,32 +1394,46 @@ class LiveBridge {
     }
   }
 
-  // Production close order: commit transcript, handoff metadata, and ledger
-  // settlement BEFORE closing Twilio's WebSocket so Twilio's immediate
-  // <Connect action="/api/webhooks/twilio/live-complete"> POST always reads
-  // the final handoff / failure state (or an explicit brain_finalize_pending
-  // marker if convo.end() exceeded brainCloseWaitMs) with zero race window.
+  // Production close order: snapshot pre-close completed outcome BEFORE
+  // endBrain() (so RelayConversation._runCaptureFloor() never masks an
+  // unhandled provider disconnect), commit transcript/handoff/ledger within
+  // strict bounds, and ALWAYS close Twilio's WebSocket in finally so a stalled
+  // DB query can never leave a caller on a silent stream.
   async runFinalizeProduction(reason) {
-    await this.closeOpenAi();
-    if (this.brainPromise) {
-      this.brainFinalized = false;
-      const brainEnded = this.endBrain(reason)
-        .then(() => { this.brainFinalized = true; })
-        .catch(() => {});
-      await waitAtMost(brainEnded, this.deps.brainCloseWaitMs);
-    } else {
-      this.brainFinalized = true;
-    }
-    await waitAtMost(this.admission, this.deps.closeWaitMs);
-    if (!this.admissionDone) {
-      void this.admission.then((ok) => (ok ? this.settleLedger(0) : null));
-    }
     try {
-      await this.writeSummary(reason);
-    } catch (err) {
-      logger.warn(`[voice-live] summary write failed callSid=${this.callSid} code=${errCode(err)}`);
+      await this.closeOpenAi();
+      this.outcomeCompletedBeforeClose = Boolean(
+        this.pendingHandoff
+        || (this.brain && typeof this.brain.hasCompletedOutcome === 'function' && this.brain.hasCompletedOutcome()),
+      );
+      if (this.brainPromise) {
+        this.brainFinalized = false;
+        const brainEnded = this.endBrain(reason)
+          .then(() => { this.brainFinalized = true; })
+          .catch(() => {});
+        await waitAtMost(brainEnded, this.deps.brainCloseWaitMs);
+      } else {
+        this.brainFinalized = true;
+      }
+      await waitAtMost(this.admission, this.deps.closeWaitMs);
+      if (!this.admissionDone) {
+        void this.admission.then((ok) => (ok ? this.settleLedger(0) : null));
+      }
+      let summarySettled = false;
+      const summaryWrite = Promise.resolve()
+        .then(() => this.writeSummary(reason))
+        .then(() => { summarySettled = true; })
+        .catch((err) => {
+          summarySettled = true;
+          logger.warn(`[voice-live] summary write failed callSid=${this.callSid} code=${errCode(err)}`);
+        });
+      await waitAtMost(summaryWrite, this.deps.summaryWriteWaitMs);
+      if (!summarySettled) {
+        logger.warn(`[voice-live] summary write exceeded ${this.deps.summaryWriteWaitMs}ms — closing Twilio stream callSid=${this.callSid}`);
+      }
+    } finally {
+      try { this.twilio.close(); } catch { /* already closed */ }
     }
-    try { this.twilio.close(); } catch { /* already closed */ }
   }
 
   // session.close, then up to closeWaitMs for session.closed (it carries the
@@ -1469,6 +1486,7 @@ class LiveBridge {
     if (!this.ready) return !['twilio_stop', 'twilio_closed'].includes(reason);
     if (['openai_closed', 'provider_closed', 'unexpected_delegation'].includes(reason)) {
       if (this.pendingHandoff) return false;
+      if (this.outcomeCompletedBeforeClose !== null) return !this.outcomeCompletedBeforeClose;
       if (this.brain && typeof this.brain.hasCompletedOutcome === 'function' && this.brain.hasCompletedOutcome()) return false;
       return true;
     }

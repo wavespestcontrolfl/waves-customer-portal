@@ -505,6 +505,52 @@ describe('LiveBridge production mode', () => {
     });
   });
 
+  test('capture floor setting leadCaptured during endBrain() never masks an unhandled provider disconnect', async () => {
+    let capturedDuringFloor = false;
+    const t = setupProd({
+      closeReply: false,
+      brainImpl: () => ({
+        ask: jest.fn(async () => 'Ok'),
+        syncSpokenTurns: jest.fn(),
+        hasCompletedOutcome: jest.fn(() => capturedDuringFloor),
+        end: jest.fn(async () => { capturedDuringFloor = true; }), // simulates _runCaptureFloor setting leadCaptured=true
+        softTimeouts: 0,
+        hardTimeouts: 0,
+      }),
+    });
+    await t.ready();
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(160) });
+    t.openai.emit('close');
+    await t.finalized();
+
+    const summary = JSON.parse(t.db.raw.mock.calls[0][1][0]);
+    expect(summary).toMatchObject({
+      mode: 'production',
+      failed: true,
+      failed_reason: 'openai_closed',
+    });
+  });
+
+  test('stalled summary DB update still closes Twilio stream within summaryWriteWaitMs', async () => {
+    const stalledUpdate = jest.fn(() => new Promise(() => {}));
+    const stalledWhere = jest.fn(() => ({
+      whereRaw: jest.fn().mockReturnThis(),
+      update: stalledUpdate,
+    }));
+    const stalledDb = jest.fn(() => ({ where: stalledWhere }));
+    stalledDb.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
+
+    const t = setupProd({
+      deps: { db: () => stalledDb, summaryWriteWaitMs: 25 },
+    });
+    await t.ready();
+    t.twilio.emit('message', JSON.stringify({ event: 'stop' }));
+    await t.finalized();
+
+    expect(stalledUpdate).toHaveBeenCalled();
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+  });
+
   test('provider disconnect AFTER a completed outcome does NOT mark failed=true', async () => {
     const t = setupProd({
       closeReply: false,
