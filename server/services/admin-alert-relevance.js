@@ -505,7 +505,7 @@ async function quoteAnswered(conn, { meta, customerId, bellAt }) {
   const handedOff = () => whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId);
   if (isWdoPositiveFindingBell(meta)) {
     const { isTermiteTreatmentEstimate } = require('./wdo-positive-finding-alert');
-    const estimates = await handedOff().select('estimates.id', 'estimates.estimate_data', 'estimates.title', 'estimates.service_type');
+    const estimates = await handedOff().select('estimates.id', 'estimates.estimate_data');
     return estimates.some(isTermiteTreatmentEstimate);
   }
   if (!isBundleRequestBell(meta)) return Boolean(await handedOff().first('estimates.id'));

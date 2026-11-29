@@ -1,12 +1,14 @@
 /**
- * Positive-WDO termite treatment follow-up alert (owner 2026-11-28 "ok go").
+ * Positive-WDO treatment follow-up alert (owner 2026-11-28 "ok go").
  * Verifies:
  *  - Raises one internal office alert via raiseAdminAlert on closed WDO with
- *    "Visible evidence of WDO observed" when no recent termite estimate exists.
+ *    "Visible evidence of WDO observed" when no recent treatment estimate exists.
  *  - Skips clean WDOs, non-WDO projects, and customers who already have a recent
- *    termite treatment estimate (while ignoring WDO-only inspection quotes).
- *  - Auto-closes cleanly in admin-alert-relevance.js once a termite treatment
- *    estimate is handed off after the bell.
+ *    termite/WDO treatment estimate (while ignoring WDO-only inspection quotes
+ *    and rodent bait quotes).
+ *  - Selects only real `estimates` schema columns (`estimates.id`, `estimates.estimate_data`).
+ *  - Auto-closes cleanly in admin-alert-relevance.js once a treatment estimate
+ *    is handed off after the bell.
  */
 
 jest.mock('../models/db', () => jest.fn());
@@ -28,7 +30,7 @@ const {
 const relevance = require('../services/admin-alert-relevance');
 
 function estimateChain(rows = []) {
-  const c = {
+  return {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orWhere: jest.fn().mockReturnThis(),
@@ -40,7 +42,6 @@ function estimateChain(rows = []) {
     select: jest.fn().mockResolvedValue(rows),
     first: jest.fn().mockResolvedValue(rows[0] || null),
   };
-  return c;
 }
 
 function makeKnex({ estimates = [], customer = { id: 'c1', first_name: 'Taylor', last_name: 'Brooks' } } = {}) {
@@ -55,6 +56,7 @@ function makeKnex({ estimates = [], customer = { id: 'c1', first_name: 'Taylor',
     return estimateChain([]);
   });
   fn.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
+  fn._est = est;
   return fn;
 }
 
@@ -97,23 +99,27 @@ describe('isTermiteTreatmentEstimate', () => {
     })).toBe(true);
   });
 
-  test('does NOT treat a WDO-only inspection quote or plain pest quote as termite treatment', () => {
+  test('ignores WDO-only inspection quotes, rodent bait quotes, and plain pest quotes', () => {
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { oneTimeServices: [{ serviceKey: 'wdo_inspection', name: 'WDO Inspection Service' }] },
-      title: 'WDO Inspection',
+      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'wdo_inspection', service: 'wdo', name: 'WDO Inspection Service' }] } } },
     })).toBe(false);
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { oneTimeServices: [{ serviceKey: 'onetime_pest', name: 'One-Time Pest Control' }] },
-      title: 'General Pest Control',
+      estimate_data: { result: { recurring: { services: [{ serviceKey: 'rodent_bait', name: 'Rodent Bait Stations' }] } } },
+    })).toBe(false);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { recurring: { services: [{ serviceKey: 'commercial_rodent_bait', name: 'Commercial Rodent Bait Stations' }] } } },
+    })).toBe(false);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'onetime_pest', name: 'One-Time Pest Control' }] } } },
     })).toBe(false);
   });
 });
 
 describe('buildPositiveWdoAction', () => {
   test('formats short customer name within headline cap and falls back safely on forbidden tokens', () => {
-    expect(buildPositiveWdoAction({ first_name: 'Taylor', last_name: 'Brooks' })).toBe('Quote termite treatment for Taylor B.');
-    expect(buildPositiveWdoAction({ first_name: 'bad_snake', last_name: 'Case' })).toBe('Quote termite treatment after WDO');
-    expect(buildPositiveWdoAction(null)).toBe('Quote termite treatment after WDO');
+    expect(buildPositiveWdoAction({ first_name: 'Taylor', last_name: 'Brooks' })).toBe('Quote WDO treatment for Taylor B.');
+    expect(buildPositiveWdoAction({ first_name: 'bad_snake', last_name: 'Case' })).toBe('Quote WDO treatment after inspection');
+    expect(buildPositiveWdoAction(null)).toBe('Quote WDO treatment after inspection');
   });
 });
 
@@ -125,17 +131,21 @@ describe('notifyPositiveWdoFindingIfNeeded', () => {
     findings: { wdo_finding: 'Visible evidence of WDO observed' },
   };
 
-  test('raises one structured Estimates alert when no recent termite treatment quote exists', async () => {
+  test('raises one structured Estimates alert when only a WDO-only quote exists and queries valid columns', async () => {
     const knex = makeKnex({
-      estimates: [{ id: 'e-wdo', estimate_data: { oneTimeServices: [{ serviceKey: 'wdo_inspection', name: 'WDO Inspection' }] } }],
+      estimates: [{
+        id: 'e-wdo',
+        estimate_data: { result: { oneTime: { items: [{ serviceKey: 'wdo_inspection', name: 'WDO Inspection' }] } } },
+      }],
     });
     const res = await notifyPositiveWdoFindingIfNeeded({ project: positiveProject, knex });
     expect(res.raised).toBe(true);
+    expect(knex._est.select).toHaveBeenCalledWith('estimates.id', 'estimates.estimate_data');
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
     const [category, title, body, opts] = NotificationService.notifyAdmin.mock.calls[0];
     expect(category).toBe(ALERT_CATEGORY);
-    expect(title).toBe('Estimates — Quote termite treatment for Taylor B.');
-    expect(body).toBe('WDO inspection found visible termite evidence with no termite quote on file.');
+    expect(title).toBe('Estimates — Quote WDO treatment for Taylor B.');
+    expect(body).toBe('WDO inspection found visible WDO evidence with no treatment quote on file.');
     expect(opts.link).toBe(`/admin/projects?projectId=${positiveProject.id}`);
     expect(opts.dedupeKey).toBe(`${DEDUPE_PREFIX}${positiveProject.id}`);
     expect(opts.metadata.doneWhen).toBe(ALERT_DONE_WHEN);
@@ -151,6 +161,14 @@ describe('notifyPositiveWdoFindingIfNeeded', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
+  test('does NOT skip alert when customer only has a rodent bait quote', async () => {
+    const knex = makeKnex({
+      estimates: [{ id: 'e-rodent', estimate_data: { result: { recurring: { services: [{ serviceKey: 'rodent_bait', name: 'Rodent Bait' }] } } } }],
+    });
+    const res = await notifyPositiveWdoFindingIfNeeded({ project: positiveProject, knex });
+    expect(res.raised).toBe(true);
+  });
+
   test('skips clean WDO reports with no visible signs', async () => {
     const knex = makeKnex();
     const res = await notifyPositiveWdoFindingIfNeeded({
@@ -163,7 +181,7 @@ describe('notifyPositiveWdoFindingIfNeeded', () => {
 });
 
 describe('admin-alert-relevance wdo_positive_finding class', () => {
-  test('classifies positive WDO bells and settles once a termite treatment estimate is handed off', () => {
+  test('classifies positive WDO bells and settles once a treatment estimate is handed off', () => {
     const row = {
       id: 'n-1',
       category: ALERT_CATEGORY,

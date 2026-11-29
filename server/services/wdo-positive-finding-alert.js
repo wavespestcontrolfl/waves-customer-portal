@@ -1,24 +1,23 @@
 /**
- * Positive-WDO termite treatment follow-up alert (owner 2026-11-28 "ok go").
+ * Positive-WDO treatment follow-up alert (owner 2026-11-28 "ok go").
  *
  * When a WDO inspection closes with "Visible evidence of WDO observed" and the
- * customer has no recent termite treatment estimate (30 days), raise ONE
+ * customer has no recent termite/WDO treatment estimate (30 days), raise ONE
  * internal office alert via raiseAdminAlert so a treatment quote goes out while
  * the real-estate inspection period is still active. Auto-closes in
- * admin-alert-relevance.js once a termite treatment estimate is handed off.
+ * admin-alert-relevance.js once a treatment estimate is handed off.
  *
  * Never sends any customer text or email; fail-soft after closeout commit.
  */
 
 const defaultDb = require('../models/db');
-const logger = require('./logger');
 const {
   raiseAdminAlert,
   cutAtWord,
   breaksAlertRules,
   MAX_HEADLINE_CHARS,
 } = require('./admin-alert-compose');
-const { parseEstimateData, oneTimeServicesFromData } = require('./estimate-service-lines');
+const { parseEstimateData } = require('./estimate-service-lines');
 
 const POSITIVE_WDO_FINDING = 'Visible evidence of WDO observed';
 const RECENT_ESTIMATE_DAYS = 30;
@@ -26,10 +25,12 @@ const DEDUPE_PREFIX = 'wdo-positive-finding:';
 const ALERT_CATEGORY = 'estimate';
 const ALERT_AREA = 'Estimates';
 const ALERT_DONE_WHEN = 'termite_estimate_sent';
-const TERMITE_TREATMENT_KEY_RE = /termite|foam|trench|boracare|bora_care|termidor|trelona|advance|preslab|pre_slab|bait/i;
-const WDO_ONLY_KEY_RE = /^wdo(?:_inspection)?$/i;
-const WDO_ONLY_TEXT_RE = /\bwdo\b|wood[\s-]+destroying\s+organism/i;
-const TERMITE_TREATMENT_TEXT_RE = /\b(termite\s+(?:treatment|bait|liquid|spot|trench|foam|monitor|bond|control|protection|barrier|pre-?treat|slab)|bora[\s-]*care|termidor|trelona|sentricon|advance\s+termite|liquid\s+trench)\b/i;
+
+const RODENT_KEY_RE = /rodent/i;
+const WDO_INSPECTION_KEY_RE = /^(?:onetime_)?wdo(?:_inspection)?$/i;
+const WDO_INSPECTION_TEXT_RE = /\bwdo\b|wood[\s-]+destroying\s+organism/i;
+const TERMITE_TREATMENT_KEY_RE = /^(?:(?:commercial_)?termite_(?!inspection\b)\w+|(?:onetime_)?(?:boracare|bora_care)|foam_(?:drill|recurring)|trench(?:ing)?|preslab|pre_slab|sentricon|termidor|trelona)$/i;
+const TERMITE_TREATMENT_TEXT_RE = /\b(termite\s+(?:treatment|bait|liquid|spot|trench|foam|monitor|bond|control|protection|barrier|pre-?treat|slab)|bora[\s-]*care|termidor|trelona|sentricon|advance\s+termite|liquid\s+trench|wood[\s-]*destroying\s+(?:treatment|borer\s+treatment)|powderpost\s+beetle\s+treatment)\b/i;
 
 function parseFindings(raw) {
   if (!raw) return {};
@@ -51,9 +52,20 @@ function isPositiveWdoProject(project) {
   return String(findings.wdo_finding || '').trim().toLowerCase() === POSITIVE_WDO_FINDING.toLowerCase();
 }
 
-function isTreatmentKey(key) {
+function isExplicitTreatmentKey(key) {
   const clean = String(key || '').trim();
-  return Boolean(clean) && !WDO_ONLY_KEY_RE.test(clean) && TERMITE_TREATMENT_KEY_RE.test(clean);
+  if (!clean || RODENT_KEY_RE.test(clean) || WDO_INSPECTION_KEY_RE.test(clean)) return false;
+  return TERMITE_TREATMENT_KEY_RE.test(clean);
+}
+
+function itemIsTermiteTreatment(line) {
+  if (!line || typeof line !== 'object') return false;
+  const key = String(line.serviceKey || line.service_key || line.service || line.key || '').trim();
+  const text = `${line.name || ''} ${line.label || ''} ${line.title || ''}`.trim();
+  if (RODENT_KEY_RE.test(key) || WDO_INSPECTION_KEY_RE.test(key)) return false;
+  if (isExplicitTreatmentKey(key)) return true;
+  if (WDO_INSPECTION_TEXT_RE.test(text) && !TERMITE_TREATMENT_TEXT_RE.test(text)) return false;
+  return TERMITE_TREATMENT_TEXT_RE.test(text);
 }
 
 function recurringHasTermiteTreatment(data) {
@@ -64,31 +76,29 @@ function recurringHasTermiteTreatment(data) {
     ...(Array.isArray(data.result?.recurring?.services) ? data.result.recurring.services : []),
     ...(Array.isArray(data.engineResult?.recurring?.services) ? data.engineResult.recurring.services : []),
   ];
-  return rows.some((line) => isTreatmentKey(line?.serviceKey || line?.service_key || line?.service)
-    || TERMITE_TREATMENT_TEXT_RE.test(`${line?.name || ''} ${line?.label || ''}`));
+  return rows.some(itemIsTermiteTreatment);
 }
 
-function oneTimeHasTermiteTreatment(data) {
-  const rows = [
-    ...oneTimeServicesFromData(data),
-    ...(Array.isArray(data.oneTimeServices) ? data.oneTimeServices : []),
+// Read the raw priced one-time items BEFORE estimate-service-lines family
+// normalization (which maps wdo_inspection to the generic 'termite' family).
+function rawOneTimeItems(data) {
+  return [
+    ...(Array.isArray(data?.result?.oneTime?.items) ? data.result.oneTime.items : []),
+    ...(Array.isArray(data?.result?.oneTime?.specItems) ? data.result.oneTime.specItems : []),
+    ...(Array.isArray(data?.result?.specItems) ? data.result.specItems : []),
+    ...(Array.isArray(data?.engineResult?.oneTime?.items) ? data.engineResult.oneTime.items : []),
+    ...(Array.isArray(data?.engineResult?.oneTime?.specItems) ? data.engineResult.oneTime.specItems : []),
+    ...(Array.isArray(data?.engineResult?.specItems) ? data.engineResult.specItems : []),
+    ...(Array.isArray(data?.oneTimeServices) ? data.oneTimeServices : []),
   ];
-  return rows.some((line) => {
-    const key = line?.serviceKey || line?.service_key || line?.service || line?.key || '';
-    const text = `${line?.name || ''} ${line?.label || ''} ${line?.title || ''}`;
-    if (WDO_ONLY_KEY_RE.test(String(key).trim())) return false;
-    if (isTreatmentKey(key)) return true;
-    return TERMITE_TREATMENT_TEXT_RE.test(text) && !WDO_ONLY_TEXT_RE.test(text);
-  });
 }
 
-// True when an estimate prices termite treatment/bait/protection work (not just a WDO inspection).
+// True when an estimate prices termite/WDO treatment work (never a WDO-only inspection or rodent bait).
 function isTermiteTreatmentEstimate(estimate) {
   if (!estimate) return false;
   const data = parseEstimateData(estimate.estimate_data);
-  if (data && (recurringHasTermiteTreatment(data) || oneTimeHasTermiteTreatment(data))) return true;
-  const text = `${estimate.title || ''} ${estimate.service_type || ''}`;
-  return TERMITE_TREATMENT_TEXT_RE.test(text) && !WDO_ONLY_TEXT_RE.test(text);
+  if (!data) return false;
+  return recurringHasTermiteTreatment(data) || rawOneTimeItems(data).some(itemIsTermiteTreatment);
 }
 
 async function hasRecentTermiteEstimate(knex, customerId, now = new Date()) {
@@ -99,7 +109,7 @@ async function hasRecentTermiteEstimate(knex, customerId, now = new Date()) {
     .where('estimates.created_at', '>=', cutoff)
     .whereNull('estimates.archived_at')
     .whereNotIn('estimates.status', ['void', 'declined', 'expired', 'cancelled', 'canceled'])
-    .select('estimates.id', 'estimates.estimate_data', 'estimates.title', 'estimates.service_type');
+    .select('estimates.id', 'estimates.estimate_data');
   return rows.some(isTermiteTreatmentEstimate);
 }
 
@@ -108,8 +118,8 @@ function buildPositiveWdoAction(customer) {
   const last = String(customer?.last_name || '').trim();
   const shortName = first ? `${first}${last ? ` ${last[0].toUpperCase()}.` : ''}` : '';
   const maxActionChars = MAX_HEADLINE_CHARS - `${ALERT_AREA} — `.length;
-  if (!shortName || breaksAlertRules(shortName)) return 'Quote termite treatment after WDO';
-  return cutAtWord(`Quote termite treatment for ${shortName}`, maxActionChars);
+  if (!shortName || breaksAlertRules(shortName)) return 'Quote WDO treatment after inspection';
+  return cutAtWord(`Quote WDO treatment for ${shortName}`, maxActionChars);
 }
 
 async function notifyPositiveWdoFindingIfNeeded({
@@ -132,7 +142,7 @@ async function notifyPositiveWdoFindingIfNeeded({
     {
       area: ALERT_AREA,
       action,
-      why: 'WDO inspection found visible termite evidence with no termite quote on file.',
+      why: 'WDO inspection found visible WDO evidence with no treatment quote on file.',
       severity: 'needs-you',
       who: 'person',
       subject: { type: 'customer', id: String(project.customer_id) },
