@@ -16,7 +16,6 @@ vi.mock("./ContentCalendar", () => ({ default: () => <div>Calendar</div> }));
 vi.mock("./AutonomousContentReviewPage", () => ({
   default: () => <div>Autopilot</div>,
 }));
-vi.mock("./ContentRegistryPage", () => ({ default: () => <div>Registry</div> }));
 
 import BlogPage from "./BlogPage";
 

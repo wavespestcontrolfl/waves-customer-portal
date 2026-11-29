@@ -5,22 +5,20 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
   Bot,
   CalendarDays,
-  Database,
   FileCheck2,
   FileText,
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 
-// Content Engine + Registry are folded into this page as tabs (Autopilot /
-// Registry) rather than living as their own Marketing nav items; both are
-// rendered `embedded` so their own AdminCommandHeader is suppressed and this
-// page's header is the single header. Lazy-loaded to match the ContentCalendar
-// tab — heavy optional surfaces stay out of the base blog chunk.
+// Content Engine is folded into this page as the Autopilot tab rather than
+// living as its own Marketing nav item; rendered `embedded` so its own
+// AdminCommandHeader is suppressed and this page's header stays singular.
+// Lazy-loaded to match ContentCalendar so heavy optional surfaces stay out
+// of the base blog chunk.
 const AutonomousContentReviewPage = lazyPanel(
   () => import("./AutonomousContentReviewPage"),
 );
-const ContentRegistryPage = lazyPanel(() => import("./ContentRegistryPage"));
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Tier 2 token pass: preserve the existing inline-style architecture while
@@ -2494,7 +2492,6 @@ const TABS = [
   { key: "calendar", label: "Calendar", Icon: CalendarDays },
   { key: "audit", label: "Audit", Icon: FileCheck2 },
   { key: "autopilot", label: "Autopilot", Icon: Bot },
-  { key: "registry", label: "Registry", Icon: Database },
 ];
 
 // Post lifecycle statuses are a sub-filter inside the Posts tab (was four
@@ -2698,7 +2695,7 @@ export default function BlogPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Blog section"
-        navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
+        navGridClassName="grid-cols-2 md:grid-cols-4"
       />
       {tab === "audit" ? (
         <AuditTab />
@@ -2721,16 +2718,6 @@ export default function BlogPage() {
           }
         >
           <AutonomousContentReviewPage embedded />
-        </Suspense>
-      ) : tab === "registry" ? (
-        <Suspense
-          fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading registry...
-            </div>
-          }
-        >
-          <ContentRegistryPage embedded />
         </Suspense>
       ) : (
         <>

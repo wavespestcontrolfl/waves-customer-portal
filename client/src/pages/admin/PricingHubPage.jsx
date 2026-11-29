@@ -1,8 +1,7 @@
 import React, { useState } from "react";
-import { BarChart3, Calculator, ClipboardList, Megaphone } from "lucide-react";
+import { Calculator, ClipboardList, Megaphone } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import PricingLogicPage from "./PricingLogicPage";
-import PricingStrategyPage from "./PricingStrategyPage";
 import AdminPriceChangePage from "./AdminPriceChangePage";
 import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -13,19 +12,15 @@ import { UiSurface } from "../../components/ui";
 
 export const PRICING_AREAS = [
   { key: "logic", label: "Logic", Icon: Calculator },
-  // /api/admin/pricing is admin-only (requireAdmin) — hide the area for
-  // technicians rather than mounting a page whose every request 403s.
-  { key: "strategy", label: "Strategy", Icon: BarChart3, adminOnly: true },
   { key: "notices", label: "Notices", Icon: Megaphone },
   // Dark behind GATE_RATE_REVIEW: /api/admin/rate-review answers 404 while
   // the gate is off, so the area exists only once the probe says enabled.
   { key: "rate-review", label: "Rate review", Icon: ClipboardList, adminOnly: true, gated: true },
 ];
 
-// The page each area renders; Logic and Strategy hand their section tabs up.
+// The page each area renders; Logic hands its section tabs up.
 const AREA_PAGES = {
   logic: (onSecondaryNav) => <PricingLogicPage embedded onSecondaryNav={onSecondaryNav} />,
-  strategy: (onSecondaryNav) => <PricingStrategyPage embedded onSecondaryNav={onSecondaryNav} />,
   notices: () => <AdminPriceChangePage embedded />,
   "rate-review": () => <RateReviewPage embedded />,
 };
@@ -77,11 +72,11 @@ export default function PricingHubPage() {
   // Only Price Notices is migrated, so the comfortable density has to stop at
   // it — the comfortable rule sets font-size and line-height on the surface
   // itself, and letting that cascade would push Tier-1 typography through the
-  // unmigrated inline-`D` Logic and Strategy pages. The density flips rather
-  // than the element: swapping the wrapper's type would make React unmount and
-  // remount this whole subtree, AdminCommandHeader included, on every area
-  // switch, since a host element and a component never reconcile. `legacy` is
-  // the context default, so those two areas render exactly as they do on main.
+  // unmigrated inline-`D` Logic page. The density flips rather than the element:
+  // swapping the wrapper's type would make React unmount and remount this
+  // whole subtree, AdminCommandHeader included, on every area switch, since a
+  // host element and a component never reconcile. `legacy` is the context
+  // default, so Logic renders identically to standalone.
   const density = COMFORTABLE_AREAS.has(activeArea) ? "comfortable" : "legacy";
 
   return (
