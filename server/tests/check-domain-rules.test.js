@@ -843,6 +843,83 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      // Multiline member chains pass the raw-response precheck and trigger the AST check.
+      expect(ruleIds('server/services/multiline-sdk-call.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages
+            .create({ model: 'x', messages: [] });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Object and class methods run in isolated function state without terminating the caller.
+      expect(ruleIds('server/services/object-method-isolation.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const helpers = {
+            noop() {
+              return 1;
+            },
+          };
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return [helpers, response.content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/class-method-isolation.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          class Helper {
+            noop() {
+              return 1;
+            }
+          }
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return [Helper, response.content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // var declarations bind in the enclosing function scope across blocks.
+      expect(ruleIds('server/services/var-block-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          if (true) {
+            var response = await client.messages.create({ model: 'x', messages: [] });
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/var-block-normalized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          var response = await client.messages.create({ model: 'x', messages: [] });
+          {
+            var response = stripThinkingBlocks(response);
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/var-block-bare-redecl.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          var response = await client.messages.create({ model: 'x', messages: [] });
+          {
+            var response;
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 

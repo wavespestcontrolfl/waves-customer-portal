@@ -159,7 +159,7 @@ const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
 const CONTENT_PRECHECK_RX = /\bcontent\b/;
-const RAW_ANTHROPIC_PRECHECK_RX = /(?:\.messages\.(?:create|stream)|\bfinalMessage\b|\bcreateIbMessage\b)/;
+const RAW_ANTHROPIC_PRECHECK_RX = /(?:\bmessages\b[\s\S]{0,40}\b(?:create|stream)\b|\bfinalMessage\b|\bcreateIbMessage\b)/;
 const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
 const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
@@ -514,8 +514,15 @@ function isRawContentExpr(expr, scopes, hasAnthropicSignal) {
   return false;
 }
 
-function newAnthropicScope() {
-  return { rawResponses: new Map(), rawContentArrays: new Map(), localFns: new Map() };
+function newAnthropicScope(isFnScope = false) {
+  return { rawResponses: new Map(), rawContentArrays: new Map(), localFns: new Map(), isFnScope };
+}
+
+function findFunctionScope(scopes) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].isFnScope) return scopes[i];
+  }
+  return scopes[0];
 }
 
 function bindPatternClean(pattern, scope) {
@@ -523,6 +530,14 @@ function bindPatternClean(pattern, scope) {
     scope.rawResponses.set(name, false);
     scope.rawContentArrays.set(name, false);
     scope.localFns.set(name, null);
+  }
+}
+
+function bindPatternIfMissing(pattern, scope) {
+  for (const name of collectPatternIdentifiers(pattern)) {
+    if (!scope.rawResponses.has(name)) scope.rawResponses.set(name, false);
+    if (!scope.rawContentArrays.has(name)) scope.rawContentArrays.set(name, false);
+    if (!scope.localFns.has(name)) scope.localFns.set(name, null);
   }
 }
 
@@ -589,6 +604,7 @@ const SCOPE_BLOCK_TYPES = new Set(['BlockStatement', 'CatchClause']);
 const LOOP_NODE_TYPES = new Set(['WhileStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 const FUNC_NODE_TYPES = new Set([
   'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression',
+  'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod',
 ]);
 
 function cloneScopes(stack) {
@@ -596,6 +612,7 @@ function cloneScopes(stack) {
     rawResponses: new Map(s.rawResponses),
     rawContentArrays: new Map(s.rawContentArrays),
     localFns: new Map(s.localFns),
+    isFnScope: Boolean(s.isFnScope),
   }));
 }
 
@@ -677,7 +694,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   if (!astHasRawAnthropicCall(ast, src)) return [];
 
   const checkedHelperArgs = new Map();
-  let scopes = [newAnthropicScope()];
+  let scopes = [newAnthropicScope(true)];
   let terminated = false;
   let breakTargets = [];
   let tryThrowStack = [];
@@ -748,22 +765,27 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const walkVarDecl = (node) => {
+    const isVar = node.kind === 'var';
     for (const decl of node.declarations) {
       if (decl.init) walk(decl.init);
+      const targetScope = isVar ? findFunctionScope(scopes) : scopes[scopes.length - 1];
       if (decl.id?.type === 'ArrayPattern' && decl.id.elements?.[0] && isRawContentExpr(decl.init, scopes, hasAnthropicSignal)) {
         recordHit(decl);
       }
-      const cur = scopes[scopes.length - 1];
-      const flags = {
-        isRawResp: isRawResponseExpr(decl.init, scopes, hasAnthropicSignal),
-        isRawContent: isRawContentExpr(decl.init, scopes, hasAnthropicSignal),
-        isObjFromRaw: decl.id?.type === 'ObjectPattern' && isRawResponseExpr(decl.init, scopes, hasAnthropicSignal),
-      };
-      bindPatternClean(decl.id, cur);
-      if (decl.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(decl.init?.type)) {
-        cur.localFns.set(decl.id.name, decl.init);
+      if (isVar && !decl.init) {
+        bindPatternIfMissing(decl.id, targetScope);
+      } else {
+        const flags = {
+          isRawResp: isRawResponseExpr(decl.init, scopes, hasAnthropicSignal),
+          isRawContent: isRawContentExpr(decl.init, scopes, hasAnthropicSignal),
+          isObjFromRaw: decl.id?.type === 'ObjectPattern' && isRawResponseExpr(decl.init, scopes, hasAnthropicSignal),
+        };
+        bindPatternClean(decl.id, targetScope);
+        if (decl.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(decl.init?.type)) {
+          targetScope.localFns.set(decl.id.name, decl.init);
+        }
+        recordRawContentBinding(decl, targetScope, flags, recordHit);
       }
-      recordRawContentBinding(decl, cur, flags, recordHit);
       walk(decl.id);
       recordPossibleThrow();
     }
@@ -784,7 +806,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const sig = tainted.map((t) => `${t.name}=${t.kind}`).join(',');
     if (markHelperChecked(checkedHelperArgs, fnNode, sig)) return;
     const isolated = cloneScopes(scopes);
-    const fnScope = newAnthropicScope();
+    const fnScope = newAnthropicScope(true);
     isolated.push(fnScope);
     for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
     for (const t of tainted) fnScope[t.kind].set(t.name, true);
@@ -792,13 +814,14 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const walkFunction = (node) => {
+    if (node.computed && node.key) walk(node.key);
     if (node.type === 'FunctionDeclaration' && node.id?.name) {
       const cur = scopes[scopes.length - 1];
       bindPatternClean(node.id, cur);
       cur.localFns.set(node.id.name, node);
     }
     const isolated = cloneScopes(scopes);
-    const fnScope = newAnthropicScope();
+    const fnScope = newAnthropicScope(true);
     isolated.push(fnScope);
     const bindParams = () => {
       for (const param of (node.params || [])) {
@@ -807,6 +830,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       }
     };
     runIsolatedFnBody(isolated, bindParams, node.body);
+  };
+
+  const walkStaticBlock = (node) => {
+    const isolated = cloneScopes(scopes);
+    isolated.push(newAnthropicScope(true));
+    runIsolatedFnBody(isolated, null, { type: 'BlockStatement', body: node.body || [] });
   };
 
   const walkScopeBlock = (node) => {
@@ -1105,6 +1134,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     ReturnStatement: walkReturnOrThrow,
     ThrowStatement: walkReturnOrThrow,
     LabeledStatement: walkLabeled,
+    StaticBlock: walkStaticBlock,
   };
 
   const walk = (node) => {
