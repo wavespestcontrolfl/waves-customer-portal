@@ -8723,7 +8723,7 @@ export default function EstimateToolViewV2({
               )}
               </div>
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
-                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Dead Animal, Exclusion & Guarantee</div>
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Exclusion & Guarantee</div>
               {/* New quotes only: hidden while the gate is off, unless this estimate already carries it
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
