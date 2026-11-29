@@ -5558,7 +5558,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Pages poll failed: ${err.message}`);
     }
-  });
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 2 MIN — Autonomous blog PR lifecycle. Autonomous publishes have no
@@ -5590,7 +5590,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Autonomous PR poll failed: ${err.message}`);
     }
-  });
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 5:40AM ET — Post-publish visibility sweep. Re-runs the visibility

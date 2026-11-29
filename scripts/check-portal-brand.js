@@ -144,9 +144,11 @@ const BANNED_FONT_SIZE_RX = /fontSize:\s*[^,}\n]*?(?<![\w.-])(?<![*/+-]\s*)((?:[
 const BANNED_FONT_TOKEN_RX = /fontSize:\s*FS\.(micro|caption)\b/;
 // Tailwind utilities reach the same sizes by class name. `text-xs` is 12px and
 // `text-[13px]` is a literal; the public service-outline page renders several.
-// text-sm is 14 and stays legal. A responsive variant is still a render, so
-// `md:text-xs` is matched the same as the bare class.
-const BANNED_TW_CLASS_RX = /(?:^|[\s"'`])(?:[a-z]{2}:)?text-(xs|\[(?:[1-9]|1[0-3])(?:\.\d+)?px\])(?=$|[\s"'`])/;
+// text-sm is 14 and stays legal. Any variant prefix or stack — responsive
+// (`md:`, `2xl:`), state (`hover:`, `focus-visible:`, `dark:`), or arbitrary
+// (`[&>span]:`) — still renders under the floor and is matched the same as the
+// bare class.
+const BANNED_TW_CLASS_RX = /(?:^|[\s"'`])(?:(?:[a-z0-9_/@-]|\[[^\s"'`\]]+\])+:)*!?text-(xs|\[(?:[1-9]|1[0-3])(?:\.\d+)?px\])(?:\/[^\s"'`]+)?(?=$|[\s"'`])/;
 // Customer glass sheet (owner 2026-09-03/05): weights stop at 700. 800/850/900
 // literals render heavier on iPhone than on the Inter/Segoe fallbacks and read
 // as a different face next to the sheet's 600/700; 650/750 are variable-font

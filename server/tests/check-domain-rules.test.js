@@ -1,0 +1,196 @@
+/**
+ * Unit tests for the promoted mechanical rules in scripts/check-domain-rules.js
+ * (rules 9–14). Proves each rule catches real violations and allows valid
+ * code paths without false positives.
+ */
+const path = require('path');
+const {
+  checkSource,
+  checkVirtualMocksInSource,
+} = require('../../scripts/check-domain-rules');
+
+const ruleIds = (relPath, src) => checkSource(relPath, src).map((h) => h.rule);
+
+describe('scripts/check-domain-rules.js promoted rules', () => {
+  describe('no-client-server-timezone-import', () => {
+    test('flags importing server datetime-et or server/utils into client/src', () => {
+      expect(ruleIds('client/src/pages/Sample.jsx', `
+        import { etDateString } from '../../../server/utils/datetime-et';
+        export default function Sample() { return etDateString(new Date()); }
+      `)).toEqual(['no-client-server-timezone-import']);
+
+      expect(ruleIds('client/src/lib/helper.js', `
+        const { dateOnlyString } = require('../../../server/utils/date-only');
+        module.exports = dateOnlyString;
+      `)).toEqual(['no-client-server-timezone-import']);
+    });
+
+    test('allows client/src/lib/timezone.js and ignores comments mentioning datetime-et', () => {
+      expect(ruleIds('client/src/pages/Sample.jsx', `
+        // Never import server/utils/datetime-et here — use lib/timezone instead.
+        import { formatETDate } from '../lib/timezone';
+        export default function Sample() { return formatETDate(new Date()); }
+      `)).toEqual([]);
+    });
+  });
+
+  describe('no-style-system-mixing', () => {
+    test('flags files that import components/ui and declare or import the legacy D palette', () => {
+      expect(ruleIds('client/src/pages/admin/Mixed.jsx', `
+        import { Button } from '../../components/ui/button';
+        const D = { bg: '#0b0c0e', text: '#fff' };
+        export default function Mixed() { return <Button style={{ color: D.text }}>Go</Button>; }
+      `)).toEqual(['no-style-system-mixing']);
+
+      expect(ruleIds('client/src/pages/admin/MixedImport.jsx', `
+        import { Card } from '../../components/ui/card';
+        import { D } from './legacy-theme';
+        export default function MixedImport() { return <Card style={{ color: D.text }} />; }
+      `)).toEqual(['no-style-system-mixing']);
+    });
+
+    test('allows pure V2 components/ui files and pure legacy D files', () => {
+      expect(ruleIds('client/src/pages/admin/PureV2.jsx', `
+        import { Button } from '../../components/ui/button';
+        export default function PureV2() { return <Button className="text-sm">Go</Button>; }
+      `)).toEqual([]);
+
+      expect(ruleIds('client/src/pages/admin/PureLegacy.jsx', `
+        const D = { bg: '#0b0c0e' };
+        export default function PureLegacy() { return <div style={{ background: D.bg }} />; }
+      `)).toEqual([]);
+    });
+  });
+
+  describe('retired-company-name', () => {
+    test('flags retired company names in strings, templates, and JSX text', () => {
+      expect(ruleIds('server/services/sample.js', `
+        const prompt = "Welcome to Waves Pest Control & Lawn Care!";
+        module.exports = prompt;
+      `)).toEqual(['retired-company-name']);
+
+      expect(ruleIds('client/src/pages/Sample.jsx', `
+        export default function Sample() { return <h1>Waves Lawn &amp; Pest</h1>; }
+      `)).toEqual(['retired-company-name']);
+
+      expect(ruleIds('server/services/sample2.js', `
+        const msg = \`Call Waves Lawn & Pest today\`;
+        module.exports = msg;
+      `)).toEqual(['retired-company-name']);
+    });
+
+    test('allows Waves Pest Control, explanatory comments, and allowlisted detector files', () => {
+      expect(ruleIds('server/services/sample.js', `
+        // Legacy mascot art says Waves Lawn & Pest; runtime copy uses Waves Pest Control.
+        const name = 'Waves Pest Control';
+        module.exports = name;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/comms-lint.js', `
+        const RETIRED = 'Waves Lawn & Pest';
+        module.exports = RETIRED;
+      `)).toEqual([]);
+    });
+  });
+
+  describe('no-blind-anthropic-content-zero', () => {
+    test('flags blind content[0].text on raw client.messages.create responses', () => {
+      expect(ruleIds('server/services/raw-llm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+    });
+
+    test('flags content[0].text when a variable is reassigned from a raw call', () => {
+      expect(ruleIds('server/services/reassigned-llm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client, fallback) {
+          let resp = await createDeepMessage(client, {});
+          if (fallback) resp = await client.messages.create({});
+          return resp.content?.[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+    });
+
+    test('allows createDeepMessage, stripThinkingBlocks, and non-Anthropic content[0]', () => {
+      expect(ruleIds('server/services/safe-deep.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const response = await createDeepMessage(client, { messages: [] });
+          return response.content?.[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/safe-strip.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ messages: [] });
+          return stripThinkingBlocks(raw).content?.[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/non-anthropic.js', `
+        function pick(context) { return context.content[0]?.text || ''; }
+        module.exports = pick;
+      `)).toEqual([]);
+    });
+  });
+
+  describe('node-cron-requires-et-timezone', () => {
+    test('flags cron.schedule without { timezone: "America/New_York" }', () => {
+      expect(ruleIds('server/services/jobs.js', `
+        const cron = require('../utils/scheduled-cron');
+        cron.schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-utc.js', `
+        const nodeCron = require('node-cron');
+        nodeCron.schedule('0 8 * * *', () => {}, { timezone: 'UTC' });
+      `)).toEqual(['node-cron-requires-et-timezone']);
+    });
+
+    test('allows explicit America/New_York timezone and the scheduled-cron wrapper', () => {
+      expect(ruleIds('server/services/jobs-ok.js', `
+        const cron = require('../utils/scheduled-cron');
+        const ET = 'America/New_York';
+        cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
+        cron.schedule('0 9 * * *', () => {}, { timezone: ET });
+      `)).toEqual([]);
+
+      expect(ruleIds('server/utils/scheduled-cron.js', `
+        const nodeCron = require('node-cron');
+        function schedule(expr, fn, opts) { return nodeCron.schedule(expr, fn, opts); }
+        module.exports = { schedule };
+      `)).toEqual([]);
+    });
+  });
+
+  describe('no-virtual-mock-real-module', () => {
+    const sampleTestPath = path.join(__dirname, 'sample-virtual.test.js');
+
+    test('flags { virtual: true } on real installed packages and existing relative modules', () => {
+      const hits = checkVirtualMocksInSource(sampleTestPath, `
+        jest.mock('@anthropic-ai/sdk', () => jest.fn(), { virtual: true });
+        jest.mock('../utils/date-only', () => ({}), { virtual: true });
+      `);
+      expect(hits.map((h) => h.spec)).toEqual(['@anthropic-ai/sdk', '../utils/date-only']);
+    });
+
+    test('allows { virtual: true } on genuinely nonexistent modules and regular mocks on real modules', () => {
+      const hits = checkVirtualMocksInSource(sampleTestPath, `
+        jest.mock('./nonexistent-virtual-helper-xyz', () => ({}), { virtual: true });
+        jest.mock('@anthropic-ai/sdk', () => jest.fn());
+      `);
+      expect(hits).toEqual([]);
+    });
+  });
+});

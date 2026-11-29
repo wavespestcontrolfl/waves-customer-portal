@@ -2,8 +2,8 @@
 /**
  * Domain-rules gate.
  *
- * Mechanical enforcement for the CLAUDE.md hard rules that used to be
- * prose-only. Each rule here has burned us (or will) as a silent drift:
+ * Mechanical enforcement for the CLAUDE.md / AGENTS.md hard rules that used to
+ * be prose-only. Each rule here has burned us (or will) as a silent drift:
  *
  *   1. anthropic-model-ids — "Never hardcode model IDs." Anthropic model
  *      literals (claude-*) may only appear in server/config/models.js and
@@ -58,10 +58,32 @@
  *      only shrink: remove a name once its line exists. Warning only on
  *      Railway, like rule 7.
  *
- * Scope: the whole production server tree (server/) + client/src.
- * Tests, mocks, fixtures, migrations, seeds, contract-tests, one-off
- * scripts, and ops tooling are NOT scanned — they legitimately pin model
- * IDs in assertions and reference Square-era import history.
+ *   9. no-client-server-timezone-import — client/src must use
+ *      client/src/lib/timezone.js and never import server/utils/datetime-et or
+ *      server/utils/* into the Vite bundle.
+ *
+ *  10. no-style-system-mixing — never mix components/ui primitives (Tier 1 V2)
+ *      with the legacy inline D palette (`const D = { ... }`) in one React
+ *      file (CLAUDE.md rule 4).
+ *
+ *  11. retired-company-name — company name is "Waves Pest Control" (never
+ *      "Waves Pest Control & Lawn Care" or "Waves Lawn & Pest") in runtime
+ *      code, copy, and prompts. Detector/voice-ban files are allowlisted.
+ *
+ *  12. no-blind-anthropic-content-zero — raw Anthropic SDK responses must be
+ *      read via anthropicText() / stripThinkingBlocks() / createDeepMessage(),
+ *      never blind `.content[0].text` (always-thinking models lead with a
+ *      thinking block).
+ *
+ *  13. node-cron-requires-et-timezone — every `cron.schedule(...)` call must
+ *      pass `{ timezone: 'America/New_York' }` (Railway runs TZ=UTC).
+ *
+ *  14. no-virtual-mock-real-module — `jest.mock('<spec>', ..., { virtual: true })`
+ *      is forbidden when `<spec>` resolves to a real module on disk (warmed
+ *      shared Jest workers bypass virtual mocks for real packages).
+ *
+ * Scope: runtime server/ + client/src for rules 1–4 and 9–13; server/tests/
+ * and client/src/ `*.test.*` for rule 14.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -70,6 +92,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { parse: babelParse } = require('@babel/parser');
 
 // =========================================================================
 // What to scan
@@ -77,6 +100,10 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const SCAN_DIRS = [
   path.join(ROOT, 'server'),
+  path.join(ROOT, 'client/src'),
+];
+const TEST_SCAN_DIRS = [
+  path.join(ROOT, 'server/tests'),
   path.join(ROOT, 'client/src'),
 ];
 const SCAN_FILES = [];
@@ -95,13 +122,11 @@ const EXCLUDE_PATTERNS = [
   /server\/models\/seeds\//,
 ];
 
-const rel = (f) => path.relative(ROOT, f);
+const rel = (f) => path.relative(ROOT, f).split(path.sep).join('/');
 
 // =========================================================================
-// Rules
+// Shared regex & AST helpers
 // =========================================================================
-// Each rule: { id, message, allowlist: Set<relative path>, check(file, src) -> [{line, excerpt}] }
-
 // Model-ID shapes only ("claude-" + family or version), so prose like
 // "Claude-powered" or the claude-api skill name never false-positives.
 const ANTHROPIC_MODEL_ID = /claude-(fable|mythos|opus|sonnet|haiku|instant|[0-9])[\w.-]*/gi;
@@ -129,6 +154,15 @@ const SQUARE_PATTERNS = [
 const BANNED_VENDOR_NAMES = /\b(zapier|elementor|nitropack|rankmath|integromat|make\.com)\b/gi;
 const BANNED_VENDOR_ENV_KEYS = /\bMAKE_(?:WEBHOOK|API|SCENARIO)[A-Z_]*\b/g;
 
+const SERVER_TIMEZONE_SPEC_RX = /(?:^|\/)(?:datetime-et(?:\.[cm]?js)?|server\/utils(?:\/|$))/;
+const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
+const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
+const CONTENT_ZERO_PRECHECK_RX = /\.content\??\.?\[0\]/;
+const CRON_SCHEDULE_PRECHECK_RX = /\.schedule\s*\(/;
+const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
+const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
+const ET_TIMEZONE = 'America/New_York';
+
 function matchLines(src, regex) {
   const hits = [];
   const lines = src.split('\n');
@@ -140,6 +174,373 @@ function matchLines(src, regex) {
   return hits;
 }
 
+function lineExcerpt(lines, lineNum) {
+  return (lines[(lineNum || 1) - 1] || '').trim().slice(0, 120);
+}
+
+function parseAst(src, filePath = '') {
+  const ext = path.extname(filePath).toLowerCase();
+  const plugins = ext === '.ts' ? ['typescript'] : ext === '.tsx' ? ['jsx', 'typescript'] : ['jsx'];
+  try {
+    return babelParse(src, { sourceType: 'unambiguous', plugins });
+  } catch {
+    return null;
+  }
+}
+
+const SKIP_AST_KEYS = new Set([
+  'loc', 'start', 'end', 'tokens', 'comments', 'extra',
+  'leadingComments', 'trailingComments', 'innerComments',
+]);
+
+function walkAst(node, visit, parent = null) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) walkAst(child, visit, parent);
+    return;
+  }
+  if (node.type && visit(node, parent) === false) return;
+  for (const key of Object.keys(node)) {
+    if (SKIP_AST_KEYS.has(key)) continue;
+    const val = node[key];
+    if (val && typeof val === 'object') walkAst(val, visit, node.type ? node : parent);
+  }
+}
+
+function staticStringValue(node) {
+  if (!node) return null;
+  if (node.type === 'StringLiteral') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis.map((q) => (q.value.cooked ?? q.value.raw)).join('');
+  }
+  return null;
+}
+
+function propKeyName(prop) {
+  if (!prop || !prop.key) return null;
+  if (!prop.computed && prop.key.type === 'Identifier') return prop.key.name;
+  return staticStringValue(prop.key);
+}
+
+function moduleSpecFromNode(node) {
+  if (!node) return null;
+  if (
+    (node.type === 'ImportDeclaration' || node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration')
+    && node.source && node.source.type === 'StringLiteral'
+  ) {
+    return node.source.value;
+  }
+  if (node.type === 'CallExpression' && node.arguments.length >= 1) {
+    const isRequire = node.callee.type === 'Identifier' && node.callee.name === 'require';
+    const isDynamicImport = node.callee.type === 'Import';
+    if (isRequire || isDynamicImport) return staticStringValue(node.arguments[0]);
+  }
+  return null;
+}
+
+function isObjectOrFrozenObject(init) {
+  if (!init) return false;
+  if (init.type === 'ObjectExpression') return true;
+  if (
+    init.type === 'CallExpression'
+    && init.callee.type === 'MemberExpression'
+    && init.callee.object.type === 'Identifier' && init.callee.object.name === 'Object'
+    && propKeyName(init.callee) === 'freeze'
+    && init.arguments[0]?.type === 'ObjectExpression'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+// =========================================================================
+// AST rule checkers (rules 9–14)
+// =========================================================================
+
+function checkClientServerTimezoneImport(file, src, ast) {
+  if (!src.includes('datetime-et') && !src.includes('server/utils')) return [];
+  const lines = src.split('\n');
+  if (!ast) {
+    return matchLines(src, /(?:from\s+|require\s*\(\s*|import\s*\(\s*)['"`][^'"`]*(?:datetime-et|server\/utils)[^'"`]*['"`]/);
+  }
+  const hits = [];
+  walkAst(ast, (node) => {
+    const spec = moduleSpecFromNode(node);
+    if (spec && SERVER_TIMEZONE_SPEC_RX.test(spec)) {
+      const line = node.loc?.start?.line || 1;
+      hits.push({ line, excerpt: lineExcerpt(lines, line) });
+    }
+  });
+  return hits;
+}
+
+function checkStyleSystemMixing(file, src, ast) {
+  if (!src.includes('components/ui') || !/\bD\b/.test(src)) return [];
+  const lines = src.split('\n');
+  if (!ast) {
+    return /\bconst\s+D\s*=\s*(?:Object\.freeze\s*\(\s*)?\{/.test(src)
+      ? matchLines(src, /\bconst\s+D\s*=/)
+      : [];
+  }
+  let hasUiImport = false;
+  let dNode = null;
+  walkAst(ast, (node) => {
+    const spec = moduleSpecFromNode(node);
+    if (spec && COMPONENTS_UI_SPEC_RX.test(spec)) hasUiImport = true;
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.id.name === 'D' && isObjectOrFrozenObject(node.init)) {
+      if (!dNode) dNode = node;
+    }
+    if (node.type === 'ImportSpecifier' && node.local?.name === 'D') {
+      if (!dNode) dNode = node;
+    }
+  });
+  if (!hasUiImport || !dNode) return [];
+  const line = dNode.loc?.start?.line || 1;
+  return [{ line, excerpt: lineExcerpt(lines, line) }];
+}
+
+function checkRetiredCompanyName(file, src, ast) {
+  if (!RETIRED_COMPANY_NAME_RX.test(src)) return [];
+  const lines = src.split('\n');
+  if (!ast) return matchLines(src, RETIRED_COMPANY_NAME_RX);
+  const hits = [];
+  const seenLines = new Set();
+  const record = (text, startLine) => {
+    if (!text || !RETIRED_COMPANY_NAME_RX.test(text)) return;
+    const parts = text.split('\n');
+    parts.forEach((part, offset) => {
+      if (!RETIRED_COMPANY_NAME_RX.test(part)) return;
+      const line = (startLine || 1) + offset;
+      if (seenLines.has(line)) return;
+      seenLines.add(line);
+      hits.push({ line, excerpt: lineExcerpt(lines, line) });
+    });
+  };
+  walkAst(ast, (node) => {
+    if (node.type === 'StringLiteral') record(node.value, node.loc?.start?.line);
+    else if (node.type === 'TemplateElement') record(node.value?.cooked ?? node.value?.raw, node.loc?.start?.line);
+    else if (node.type === 'JSXText') record(node.value, node.loc?.start?.line);
+  });
+  return hits;
+}
+
+const SAFE_ANTHROPIC_WRAPPERS = new Set(['createDeepMessage', 'stripThinkingBlocks']);
+
+function unwrapAwait(node) {
+  return node && node.type === 'AwaitExpression' ? node.argument : node;
+}
+
+function isSafeAnthropicCall(node) {
+  const expr = unwrapAwait(node);
+  if (!expr || expr.type !== 'CallExpression') return false;
+  if (expr.callee.type === 'Identifier') return SAFE_ANTHROPIC_WRAPPERS.has(expr.callee.name);
+  if (expr.callee.type === 'MemberExpression' && !expr.callee.computed && expr.callee.property.type === 'Identifier') {
+    return SAFE_ANTHROPIC_WRAPPERS.has(expr.callee.property.name);
+  }
+  return false;
+}
+
+function isMemberLike(node) {
+  return Boolean(node && (node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression'));
+}
+
+function isNamedProp(node, name) {
+  return isMemberLike(node) && !node.computed && node.property?.type === 'Identifier' && node.property.name === name;
+}
+
+function isZeroIndex(node) {
+  return isMemberLike(node) && node.computed && node.property?.type === 'NumericLiteral' && node.property.value === 0;
+}
+
+function isContentZeroTextMember(node) {
+  if (!isNamedProp(node, 'text')) return null;
+  if (!isZeroIndex(node.object)) return null;
+  if (!isNamedProp(node.object.object, 'content')) return null;
+  return node.object.object.object;
+}
+
+const FUNCTION_TYPES = new Set([
+  'Program', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod',
+]);
+
+function bindingUpdateFromNode(node) {
+  if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+    return { name: node.id.name, expr: node.init };
+  }
+  if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier') {
+    return { name: node.left.name, expr: node.right };
+  }
+  return null;
+}
+
+function isSafeReceiver(receiver, isBoundExclusivelySafe) {
+  if (isSafeAnthropicCall(receiver)) return true;
+  return receiver.type === 'Identifier' && isBoundExclusivelySafe(receiver.name);
+}
+
+function checkBlindAnthropicContentZero(file, src, ast) {
+  if (!CONTENT_ZERO_PRECHECK_RX.test(src) || (!src.includes('@anthropic-ai/sdk') && !src.includes('.messages.create'))) return [];
+  const lines = src.split('\n');
+  if (!ast) return matchLines(src, /\.content\??\.?\[0\]\??\.text\b/);
+
+  const scopeStack = [];
+  const hits = [];
+
+  const markBinding = (name, kind) => {
+    const top = scopeStack[scopeStack.length - 1];
+    if (!top) return;
+    if (!top.has(name)) top.set(name, new Set());
+    top.get(name).add(kind);
+  };
+
+  const isBoundExclusivelySafe = (name) => {
+    for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
+      if (scopeStack[i].has(name)) {
+        const kinds = scopeStack[i].get(name);
+        return kinds.has('safe') && !kinds.has('raw');
+      }
+    }
+    return false;
+  };
+
+  function visitNode(node) {
+    const isFn = FUNCTION_TYPES.has(node.type);
+    if (isFn) scopeStack.push(new Map());
+
+    const update = bindingUpdateFromNode(node);
+    if (update) markBinding(update.name, isSafeAnthropicCall(update.expr) ? 'safe' : 'raw');
+
+    const receiver = isContentZeroTextMember(node);
+    if (receiver && !isSafeReceiver(receiver, isBoundExclusivelySafe)) {
+      const line = node.loc?.start?.line || 1;
+      hits.push({ line, excerpt: lineExcerpt(lines, line) });
+    }
+
+    for (const key of Object.keys(node)) {
+      if (SKIP_AST_KEYS.has(key)) continue;
+      visitScoped(node[key]);
+    }
+    if (isFn) scopeStack.pop();
+  }
+
+  function visitScoped(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const child of node) visitScoped(child);
+      return;
+    }
+    visitNode(node);
+  }
+
+  visitScoped(ast.program);
+  return hits;
+}
+
+function objectHasEtTimezone(objNode, stringConsts) {
+  if (!objNode || objNode.type !== 'ObjectExpression') return false;
+  for (const prop of objNode.properties) {
+    if (prop.type !== 'ObjectProperty') continue;
+    if (propKeyName(prop) !== 'timezone') continue;
+    const val = staticStringValue(prop.value);
+    if (val === ET_TIMEZONE) return true;
+    if (prop.value?.type === 'Identifier' && stringConsts.get(prop.value.name) === ET_TIMEZONE) return true;
+  }
+  return false;
+}
+
+function checkCronTimezone(file, src, ast) {
+  if (!CRON_SCHEDULE_PRECHECK_RX.test(src) || (!src.includes('cron') && !src.includes('node-cron'))) return [];
+  const lines = src.split('\n');
+  if (!ast) return matchLines(src, /\bcron\.schedule\s*\(/);
+
+  const cronNames = new Set(['cron']);
+  const stringConsts = new Map();
+  const objectConsts = new Map();
+
+  walkAst(ast, (node) => {
+    if (node.type === 'ImportDeclaration' && CRON_MODULE_SPEC_RX.test(node.source?.value || '')) {
+      for (const s of node.specifiers) {
+        if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') cronNames.add(s.local.name);
+      }
+    }
+    if (node.type !== 'VariableDeclarator' || node.id?.type !== 'Identifier' || !node.init) return;
+    if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(node.init) || '')) cronNames.add(node.id.name);
+    const sVal = staticStringValue(node.init);
+    if (sVal !== null) stringConsts.set(node.id.name, sVal);
+    if (node.init.type === 'ObjectExpression') objectConsts.set(node.id.name, node.init);
+  });
+
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'CallExpression') return;
+    const callee = node.callee;
+    if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'schedule') return;
+    const isCronObj = (callee.object?.type === 'Identifier' && cronNames.has(callee.object.name))
+      || CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(callee.object) || '');
+    if (!isCronObj) return;
+
+    const opts = node.arguments[2];
+    const resolvedOpts = opts?.type === 'Identifier' ? objectConsts.get(opts.name) : opts;
+    if (!objectHasEtTimezone(resolvedOpts, stringConsts)) {
+      const line = node.loc?.start?.line || 1;
+      hits.push({ line, excerpt: lineExcerpt(lines, line) });
+    }
+  });
+  return hits;
+}
+
+function hasTruthyVirtualOption(optsNode) {
+  if (!optsNode || optsNode.type !== 'ObjectExpression') return false;
+  return optsNode.properties.some((prop) => {
+    if (prop.type !== 'ObjectProperty' || propKeyName(prop) !== 'virtual') return false;
+    if (prop.value?.type === 'BooleanLiteral') return prop.value.value === true;
+    if (prop.value?.type === 'UnaryExpression' && prop.value.operator === '!' && prop.value.argument?.type === 'NumericLiteral') {
+      return prop.value.argument.value === 0;
+    }
+    return false;
+  });
+}
+
+function moduleExistsOnDisk(spec, fromFile) {
+  const searchPaths = [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT];
+  try {
+    require.resolve(spec, { paths: searchPaths });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
+  if (!VIRTUAL_OPT_PRECHECK_RX.test(src) || !src.includes('jest.mock')) return [];
+  const ast = parseAst(src, file);
+  if (!ast) return matchLines(src, /\bvirtual\s*:\s*true\b/).map((h) => ({ ...h, spec: '<unparsed>' }));
+  const lines = src.split('\n');
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'CallExpression') return;
+    const c = node.callee;
+    if (c?.type !== 'MemberExpression' || c.computed || c.object?.name !== 'jest' || c.property?.name !== 'mock') return;
+    const spec = staticStringValue(node.arguments[0]);
+    if (!spec) return;
+    const opts = node.arguments[2] || (node.arguments[1]?.type === 'ObjectExpression' ? node.arguments[1] : null);
+    if (!hasTruthyVirtualOption(opts)) return;
+    if (resolver(spec, file)) {
+      const line = node.loc?.start?.line || 1;
+      hits.push({
+        line,
+        spec,
+        excerpt: lineExcerpt(lines, line),
+      });
+    }
+  });
+  return hits;
+}
+
+// =========================================================================
+// Rules
+// =========================================================================
+// Each rule: { id, message, scope?: 'server'|'client'|'all', allowlist: Set<relPath>, check(file, src, ast) -> [{line, excerpt}] }
 const RULES = [
   {
     id: 'anthropic-model-ids',
@@ -179,7 +580,92 @@ const RULES = [
       return [...matchLines(src, BANNED_VENDOR_NAMES), ...matchLines(src, BANNED_VENDOR_ENV_KEYS)];
     },
   },
+  {
+    id: 'no-client-server-timezone-import',
+    scope: 'client',
+    message:
+      'Client code must use client/src/lib/timezone.js; never import server/utils/datetime-et or server/utils/* into the Vite bundle.',
+    allowlist: new Set(),
+    check(file, src, ast) {
+      return checkClientServerTimezoneImport(file, src, ast);
+    },
+  },
+  {
+    id: 'no-style-system-mixing',
+    scope: 'client',
+    message:
+      'Do not mix components/ui primitives (Tier 1 V2) with the legacy D palette in the same file (CLAUDE.md rule 4).',
+    allowlist: new Set(),
+    check(file, src, ast) {
+      return checkStyleSystemMixing(file, src, ast);
+    },
+  },
+  {
+    id: 'retired-company-name',
+    message:
+      'Retired company name in runtime code or prompt. Always use "Waves Pest Control" (or "Waves" in customer texts and portal Messages).',
+    allowlist: new Set([
+      'server/services/comms-lint.js',
+      'server/services/service-report/pest-report-voice.js',
+      'server/services/service-report/specialty-report-voice.js',
+      'server/services/service-report/report-writer-rules.js',
+    ]),
+    check(file, src, ast) {
+      return checkRetiredCompanyName(file, src, ast);
+    },
+  },
+  {
+    id: 'no-blind-anthropic-content-zero',
+    scope: 'server',
+    message:
+      'Blind content[0].text on raw Anthropic response breaks on always-thinking models. Read via anthropicText() (server/services/llm/call.js) or stripThinkingBlocks() / createDeepMessage() (server/services/llm/deep.js).',
+    allowlist: new Set(['server/services/llm/deep.js', 'server/services/llm/call.js']),
+    check(file, src, ast) {
+      return checkBlindAnthropicContentZero(file, src, ast);
+    },
+  },
+  {
+    id: 'node-cron-requires-et-timezone',
+    scope: 'server',
+    message:
+      'cron.schedule() must pass { timezone: "America/New_York" } — Railway runs TZ=UTC and the portal is Eastern-only.',
+    allowlist: new Set(['server/utils/scheduled-cron.js']),
+    check(file, src, ast) {
+      return checkCronTimezone(file, src, ast);
+    },
+  },
 ];
+
+function ruleAppliesToPath(rule, relPath) {
+  if (rule.allowlist.has(relPath)) return false;
+  if (rule.scope === 'client') return relPath.startsWith('client/src/');
+  if (rule.scope === 'server') return relPath.startsWith('server/');
+  return true;
+}
+
+function needsAstForFile(relPath, src) {
+  if (relPath.startsWith('client/src/')) {
+    return src.includes('datetime-et')
+      || src.includes('server/utils')
+      || (src.includes('components/ui') && /\bD\b/.test(src))
+      || RETIRED_COMPANY_NAME_RX.test(src);
+  }
+  return RETIRED_COMPANY_NAME_RX.test(src)
+    || (CONTENT_ZERO_PRECHECK_RX.test(src) && (src.includes('@anthropic-ai/sdk') || src.includes('.messages.create')))
+    || (CRON_SCHEDULE_PRECHECK_RX.test(src) && (src.includes('cron') || src.includes('node-cron')));
+}
+
+function checkSource(relPath, src) {
+  const ast = needsAstForFile(relPath, src) ? parseAst(src, relPath) : null;
+  const out = [];
+  for (const rule of RULES) {
+    if (!ruleAppliesToPath(rule, relPath)) continue;
+    for (const hit of rule.check(relPath, src, ast)) {
+      out.push({ rule: rule.id, line: hit.line, excerpt: hit.excerpt, message: rule.message });
+    }
+  }
+  return out;
+}
 
 // =========================================================================
 // Walk + report
@@ -200,112 +686,153 @@ function walk(dir, out) {
   return out;
 }
 
-const files = SCAN_DIRS.reduce((acc, d) => walk(d, acc), []).concat(
-  SCAN_FILES.filter((f) => fs.existsSync(f)),
-);
+function walkTests(dir, out) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (/node_modules|__mocks__/.test(full)) continue;
+    if (e.isDirectory()) walkTests(full, out);
+    else if (/\.test\.jsx?$/.test(e.name)) out.push(full);
+  }
+  return out;
+}
 
-let violations = 0;
-for (const file of files) {
-  const relPath = rel(file);
-  const src = fs.readFileSync(file, 'utf8');
-  for (const rule of RULES) {
-    if (rule.allowlist.has(relPath)) continue;
-    for (const hit of rule.check(file, src)) {
+function checkMarkdownBudgets() {
+  let violations = 0;
+  const budgets = [
+    {
+      name: 'AGENTS.md',
+      rule: 'agents-md-budget',
+      limit: 26 * 1024,
+      reason: 'Codex truncates the cumulative AGENTS.md chain at 32 KiB',
+      fix: 'Sharpen an existing rule instead of adding one, or move prose to a skill / docs/public-route-contracts.md.',
+    },
+    {
+      name: 'CLAUDE.md',
+      rule: 'claude-md-budget',
+      limit: 24 * 1024,
+      reason: 'the file loads into every session',
+      fix: 'Gate and env var documentation goes in docs/gates-and-env.md; procedures go in a skill.',
+    },
+  ];
+  for (const b of budgets) {
+    const bytes = fs.statSync(path.join(ROOT, b.name)).size;
+    if (bytes > b.limit) {
       violations += 1;
-      console.error(`${relPath}:${hit.line}  [${rule.id}]`);
-      console.error(`    ${hit.excerpt}`);
-      console.error(`    ${rule.message}\n`);
+      console.error(`${b.name}  [${b.rule}]`);
+      console.error(`    ${bytes} bytes > ${b.limit}-byte budget (${b.reason}).`);
+      console.error(`    ${b.fix}\n`);
     }
   }
+  return violations;
 }
 
-// =========================================================================
-// AGENTS.md budget (rule 5) — a byte check, not a source scan.
-// =========================================================================
-const AGENTS_MD = path.join(ROOT, 'AGENTS.md');
-const AGENTS_MD_BUDGET_BYTES = 26 * 1024;
-const agentsMdBytes = fs.statSync(AGENTS_MD).size;
-if (agentsMdBytes > AGENTS_MD_BUDGET_BYTES) {
-  violations += 1;
-  console.error('AGENTS.md  [agents-md-budget]');
-  console.error(`    ${agentsMdBytes} bytes > ${AGENTS_MD_BUDGET_BYTES}-byte budget (Codex truncates the cumulative AGENTS.md chain at 32 KiB).`);
-  console.error('    Sharpen an existing rule instead of adding one, or move prose to a skill / docs/public-route-contracts.md.\n');
-}
-
-// =========================================================================
-// CLAUDE.md budget (rule 6) — a byte check, not a source scan.
-// =========================================================================
-const CLAUDE_MD = path.join(ROOT, 'CLAUDE.md');
-const CLAUDE_MD_BUDGET_BYTES = 24 * 1024;
-const claudeMdBytes = fs.statSync(CLAUDE_MD).size;
-if (claudeMdBytes > CLAUDE_MD_BUDGET_BYTES) {
-  violations += 1;
-  console.error('CLAUDE.md  [claude-md-budget]');
-  console.error(`    ${claudeMdBytes} bytes > ${CLAUDE_MD_BUDGET_BYTES}-byte budget (the file loads into every session).`);
-  console.error('    Gate and env var documentation goes in docs/gates-and-env.md; procedures go in a skill.\n');
-}
-
-// =========================================================================
-// Gate index (rule 7) — docs/gate-index.md matches what the code implies.
-// =========================================================================
-const { INDEX_FILE: GATE_INDEX_FILE, expectedIndex, currentIndex } = require('./generate-gate-index');
-// Markers Railway injects into a deployment's build, never a credential a
-// developer exports (RAILWAY_TOKEN must not switch the rule off locally).
-const onRailway = Boolean(process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_GIT_COMMIT_SHA);
-const gateIndexProblems = [];
-try {
-  const expectedGateIndex = expectedIndex();
-  const currentGateIndex = currentIndex();
-  if (expectedGateIndex !== currentGateIndex) {
-    const expectedGateLines = expectedGateIndex.split('\n');
-    const currentGateLines = currentGateIndex.split('\n');
-    const expectedGateLineSet = new Set(expectedGateLines);
-    const currentGateLineSet = new Set(currentGateLines);
-    gateIndexProblems.push(
-      ...expectedGateLines.filter((line) => !currentGateLineSet.has(line)).map((line) => `missing or changed: ${line}`),
-      ...currentGateLines.filter((line) => !expectedGateLineSet.has(line)).map((line) => `no longer true: ${line}`),
-    );
-    if (!gateIndexProblems.length) gateIndexProblems.push('the lines are in a different order');
+function checkGateIndex(onRailway) {
+  const { INDEX_FILE: GATE_INDEX_FILE, expectedIndex, currentIndex } = require('./generate-gate-index');
+  const problems = [];
+  try {
+    const expected = expectedIndex();
+    const current = currentIndex();
+    if (expected !== current) {
+      const expectedLines = expected.split('\n');
+      const currentLines = current.split('\n');
+      const expectedSet = new Set(expectedLines);
+      const currentSet = new Set(currentLines);
+      problems.push(
+        ...expectedLines.filter((line) => !currentSet.has(line)).map((line) => `missing or changed: ${line}`),
+        ...currentLines.filter((line) => !expectedSet.has(line)).map((line) => `no longer true: ${line}`),
+      );
+      if (!problems.length) problems.push('the lines are in a different order');
+    }
+  } catch (err) {
+    problems.push(`the gate scan failed: ${err.message}`);
   }
-} catch (err) {
-  gateIndexProblems.push(`the gate scan failed: ${err.message}`);
-}
-if (gateIndexProblems.length) {
+  if (!problems.length) return 0;
   console.error(`${GATE_INDEX_FILE}  [gate-index]${onRailway ? ' (warning only on Railway)' : ''}`);
-  for (const line of gateIndexProblems.slice(0, 10)) console.error(`    ${line.slice(0, 160)}`);
-  if (gateIndexProblems.length > 10) console.error(`    ... and ${gateIndexProblems.length - 10} more line(s).`);
+  for (const line of problems.slice(0, 10)) console.error(`    ${line.slice(0, 160)}`);
+  if (problems.length > 10) console.error(`    ... and ${problems.length - 10} more line(s).`);
   console.error('    The index differs from the gates the code reads. Run `npm run gates:index` and commit the file.\n');
-  if (!onRailway) violations += 1;
+  return onRailway ? 0 : 1;
 }
 
-// =========================================================================
-// Gate catalogue (rule 8) — every gate has a described header line.
-// =========================================================================
-const GATE_CATALOGUE_BASELINE = path.join(__dirname, 'gate-catalogue-baseline.json');
-const gateCatalogueProblems = [];
-try {
-  const { gatesMissingCatalogueLine } = require('./gate-catalogue');
-  const missing = new Set(gatesMissingCatalogueLine());
-  const baseline = new Set(JSON.parse(fs.readFileSync(GATE_CATALOGUE_BASELINE, 'utf8')).gates);
-  for (const name of [...missing].filter((n) => !baseline.has(n)).sort()) {
-    gateCatalogueProblems.push(`${name}: add its line to the header of server/config/feature-gates.js (\` *   ${name}=true (what it does, owner date, kill)\`)`);
+function checkGateCatalogue(onRailway) {
+  const GATE_CATALOGUE_BASELINE = path.join(__dirname, 'gate-catalogue-baseline.json');
+  const problems = [];
+  try {
+    const { gatesMissingCatalogueLine } = require('./gate-catalogue');
+    const missing = new Set(gatesMissingCatalogueLine());
+    const baseline = new Set(JSON.parse(fs.readFileSync(GATE_CATALOGUE_BASELINE, 'utf8')).gates);
+    for (const name of [...missing].filter((n) => !baseline.has(n)).sort()) {
+      problems.push(`${name}: add its line to the header of server/config/feature-gates.js (\` *   ${name}=true (what it does, owner date, kill)\`)`);
+    }
+    for (const name of [...baseline].filter((n) => !missing.has(n)).sort()) {
+      problems.push(`${name}: has its line now (or is gone), so remove it from ${rel(GATE_CATALOGUE_BASELINE)}`);
+    }
+  } catch (err) {
+    problems.push(`the gate catalogue check failed: ${err.message}`);
   }
-  for (const name of [...baseline].filter((n) => !missing.has(n)).sort()) {
-    gateCatalogueProblems.push(`${name}: has its line now (or is gone), so remove it from ${rel(GATE_CATALOGUE_BASELINE)}`);
-  }
-} catch (err) {
-  gateCatalogueProblems.push(`the gate catalogue check failed: ${err.message}`);
-}
-if (gateCatalogueProblems.length) {
+  if (!problems.length) return 0;
   console.error(`server/config/feature-gates.js  [gate-catalogue]${onRailway ? ' (warning only on Railway)' : ''}`);
-  for (const line of gateCatalogueProblems.slice(0, 10)) console.error(`    ${line.slice(0, 200)}`);
-  if (gateCatalogueProblems.length > 10) console.error(`    ... and ${gateCatalogueProblems.length - 10} more.`);
+  for (const line of problems.slice(0, 10)) console.error(`    ${line.slice(0, 200)}`);
+  if (problems.length > 10) console.error(`    ... and ${problems.length - 10} more.`);
   console.error('    Settings → Features shows a gate\'s line as what it does, and only a gate with one can be flipped there.\n');
-  if (!onRailway) violations += 1;
+  return onRailway ? 0 : 1;
 }
 
-if (violations) {
-  console.error(`check:domain-rules — ${violations} violation(s) in ${files.length} scanned files.`);
-  process.exit(1);
+function main() {
+  const files = SCAN_DIRS.reduce((acc, d) => walk(d, acc), []).concat(
+    SCAN_FILES.filter((f) => fs.existsSync(f)),
+  );
+
+  let violations = 0;
+  for (const file of files) {
+    const relPath = rel(file);
+    const src = fs.readFileSync(file, 'utf8');
+    for (const hit of checkSource(relPath, src)) {
+      violations += 1;
+      console.error(`${relPath}:${hit.line}  [${hit.rule}]`);
+      console.error(`    ${hit.excerpt}`);
+      console.error(`    ${hit.message}\n`);
+    }
+  }
+
+  // Rule 14 — no { virtual: true } jest mocks for real modules in test files.
+  const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
+  for (const file of testFiles) {
+    const relPath = rel(file);
+    const src = fs.readFileSync(file, 'utf8');
+    for (const hit of checkVirtualMocksInSource(file, src)) {
+      violations += 1;
+      console.error(`${relPath}:${hit.line}  [no-virtual-mock-real-module]`);
+      console.error(`    ${hit.excerpt}`);
+      console.error(`    Remove { virtual: true } from jest.mock('${hit.spec}') — '${hit.spec}' resolves to a real module on disk, and warmed shared Jest workers bypass virtual mocks for real packages.\n`);
+    }
+  }
+
+  // Markers Railway injects into a deployment's build, never a credential a
+  // developer exports (RAILWAY_TOKEN must not switch the rule off locally).
+  const onRailway = Boolean(process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_GIT_COMMIT_SHA);
+  violations += checkMarkdownBudgets();
+  violations += checkGateIndex(onRailway);
+  violations += checkGateCatalogue(onRailway);
+
+  if (violations) {
+    console.error(`check:domain-rules — ${violations} violation(s) in ${files.length} runtime + ${testFiles.length} test files.`);
+    process.exit(1);
+  }
+  console.log(`check:domain-rules — clean (${files.length} runtime + ${testFiles.length} test files scanned).`);
 }
-console.log(`check:domain-rules — clean (${files.length} files scanned).`);
+
+if (require.main === module) main();
+
+module.exports = {
+  RULES,
+  checkSource,
+  checkVirtualMocksInSource,
+  moduleExistsOnDisk,
+};
