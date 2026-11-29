@@ -16,7 +16,7 @@ const sim = (arrivals, extra = {}) => ({
 });
 
 describe('openTime', () => {
-  test('counts each wait between stops, the open tail to the close, the biggest block, the sellable minutes and lunch room', () => {
+  test('counts each wait between stops, the open tail to the close, the biggest block and the sellable minutes', () => {
     const fig = openTime(sim([arrival('a', 480, 540, 10), arrival('b', 660, 720, 5), arrival('c', 900, 960, 5)]), BOUNDS);
     // b: left a at 9:00, reached 9:05, starts 11:00 (115). c: reached 12:05, starts 3:00 PM (175). Tail 4:00 to 5:00 PM.
     expect(fig.blocks).toEqual([
@@ -24,7 +24,8 @@ describe('openTime', () => {
       { kind: 'wait', start: 725, min: 175, before: 'c' },
       { kind: 'tail', start: 960, min: 60, before: null },
     ]);
-    expect(fig).toMatchObject({ driveMin: 30, endMin: 960, waitMin: 290, biggestMin: 175, sellableMin: 350, lunch: true });
+    expect(fig).toMatchObject({ driveMin: 30, endMin: 960, waitMin: 290, biggestMin: 175, sellableMin: 350 });
+    expect(fig.lunch).toBeUndefined();
   });
 
   test('the open start counts from the day\'s first hour, not from the 7:30 departure', () => {
@@ -53,9 +54,9 @@ describe('openTime', () => {
     expect(fig.blocks).toEqual([{ kind: 'tail', start: 640, min: 380, before: null }]);
   });
 
-  test('a day with no break between 11:00 AM and 2:00 PM has no lunch room; blocks under 15 minutes are not listed', () => {
+  test('blocks under 15 minutes are not listed and no lunch field is emitted', () => {
     const fig = openTime(sim([arrival('a', 480, 600, 10), arrival('b', 610, 730, 10), arrival('c', 740, 860, 10), arrival('d', 870, 1010, 10)]), BOUNDS);
-    expect(fig.lunch).toBe(false);
+    expect(fig.lunch).toBeUndefined();
     expect(fig.blocks).toEqual([]);
     expect(fig.sellableMin).toBe(0);
   });
@@ -113,15 +114,16 @@ describe('packVerdict (P1)', () => {
   const now = { driveMin: 60, endMin: 900, biggestMin: 60 };
   const packed = { driveMin: 60, endMin: 780, biggestMin: 240 };
   test.each([
-    ['the live drive rule already takes the plan', { now, packed, kept: true, driveRuleAccepts: true }, false, 'drive_rule_accepts'],
-    ['there is no plan', { now, packed: null, kept: false, driveRuleAccepts: false }, false, 'no_plan'],
-    ['the plan misses a promise', { now, packed, kept: false, driveRuleAccepts: false }, false, 'promise_missed'],
-    ['the plan drives more', { now, packed: { ...packed, driveMin: 61 }, kept: true, driveRuleAccepts: false }, false, 'more_drive'],
-    ['the plan ends later', { now, packed: { ...packed, endMin: 901 }, kept: true, driveRuleAccepts: false }, false, 'ends_later'],
-    ['the biggest block grows by under 30 minutes', { now, packed: { ...packed, biggestMin: 89 }, kept: true, driveRuleAccepts: false }, false, 'small_gain'],
-    ['same drive, earlier end, a block 3 hours bigger', { now, packed, kept: true, driveRuleAccepts: false }, true, 'bigger_block'],
-  ])('%s', (_label, input, wouldAccept, reason) => {
-    expect(packVerdict(input)).toMatchObject({ wouldAccept, reason });
+    ['the live drive rule already takes the plan', { now, packed, kept: true, driveRuleAccepts: true }, false, 'drive_rule_accepts', 120],
+    ['there is no plan', { now, packed: null, kept: false, driveRuleAccepts: false }, false, 'no_plan', null],
+    ['the plan misses a promise', { now, packed, kept: false, driveRuleAccepts: false }, false, 'promise_missed', 120],
+    ['the plan drives more', { now, packed: { ...packed, driveMin: 61 }, kept: true, driveRuleAccepts: false }, false, 'more_drive', 120],
+    ['the plan ends later', { now, packed: { ...packed, endMin: 901 }, kept: true, driveRuleAccepts: false }, false, 'ends_later', -1],
+    ['both biggest-block gain and finish savings are under 30 minutes', { now, packed: { ...packed, endMin: 871, biggestMin: 89 }, kept: true, driveRuleAccepts: false }, false, 'small_gain', 29],
+    ['biggest block grows under 30 min, but day finishes at least 30 min earlier with zero extra drive', { now, packed: { ...packed, endMin: 870, biggestMin: 89 }, kept: true, driveRuleAccepts: false }, true, 'ends_earlier', 30],
+    ['same drive, earlier end, a block 3 hours bigger', { now, packed, kept: true, driveRuleAccepts: false }, true, 'bigger_block', 120],
+  ])('%s', (_label, input, wouldAccept, reason, endSavedMin) => {
+    expect(packVerdict(input)).toMatchObject({ wouldAccept, reason, endSavedMin });
   });
 });
 

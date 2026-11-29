@@ -20,8 +20,7 @@
  *
  * A stop is MOVABLE only when all hold; everything else stays FIXED at its hour:
  *   status pending or confirmed, not an estimate-slot hold, no staff lock (auto_dispatch_locked or
- *   auto_dispatch_excluded), not part of a grouped visit (another live row shares its visit_id), no
- *   other live stop that day for the same customer (co-visits stay together), its appointment starts
+ *   auto_dispatch_excluded), not part of a grouped visit (another live row shares its visit_id), its appointment starts
  *   more than 24.25 hours from now (America/New_York), its 24-hour reminder is not sent, and that reminder will go out
  *   (reminder_24h_off: the customer turned it off, or the answer is unknown or unreadable; it is the only notice of a new hour).
  * A night tool never changes a time the customer was already told (owner 2026-11-05, "D1 a"), so three more kinds of
@@ -50,7 +49,8 @@
  * tech-blind, other technicians') visits are taken; the day closes at the night pass's DAY_CLOSE (after_hours);
  * and, only in dry-time mode 'true' with no customer-set time, a rain-sensitive stop stays in its dry window.
  * The night pass's 'weekend' filter (skip_weekends series) is a date rule: this job never changes a date.
- * Co-visit rows (isCoVisitPair) are merged into one fixed planner stop; after the search, the app's own
+ * Co-visit rows (isCoVisitPair) are merged into one planner stop (movable together when every member is movable and
+ * their preferences overlap; fixed together otherwise); after the search, the app's own
  * simulateArrivalRoute re-simulates the baseline and the best plan (./app-sim.js) and has the last word.
  * A day is skipped (and the reason logged) with fewer than 2 stops, a day-long schedule block, a stop without coordinates, a
  * stop without a time, or a stop already en route or on site.
@@ -371,7 +371,7 @@ function toldLockReason(row, { told, personPlaced, dayTold, askRecorded, setTime
 }
 
 function fixedReason(row, ctx) {
-  const { dateStr, now, visitCounts, customerCounts, sent24 } = ctx;
+  const { dateStr, now, visitCounts, sent24 } = ctx;
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
@@ -379,7 +379,6 @@ function fixedReason(row, ctx) {
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';
   if (row.visit_id != null && visitCounts.get(row.visit_id) > 1) return 'grouped';
-  if (row.customer_id != null && customerCounts.get(row.customer_id) > 1) return 'same_customer';
   if (!startsMoreThanLockAway(row, dateStr, now)) return 'within_24h';
   if (sent24.has(row.id)) return 'reminder_24h_sent';
   // The 24-hour reminder carries the new hour; when it will not go out, nothing tells the customer. A context without
@@ -494,15 +493,29 @@ function limitToldShift(entries, toldStart, toldCap) {
   }
 }
 
+/** Intersect non-null { startMin, endMin } preferences across a co-visit group. */
+function mergeGroupPrefs(group) {
+  let pref = null;
+  for (const e of group) {
+    if (!e.pref) continue;
+    pref = pref
+      ? { startMin: Math.max(pref.startMin, e.pref.startMin), endMin: Math.min(pref.endMin, e.pref.endMin) }
+      : { startMin: e.pref.startMin, endMin: e.pref.endMin };
+  }
+  if (pref && pref.startMin >= pref.endMin) return { pref: null, conflict: true };
+  return { pref, conflict: false };
+}
+
 /**
  * One planner stop for a group of entries: a lone row, or a co-visit group (same customer, property and window)
- * merged into ONE fixed stop charged the co-visit helpers' on-site minutes, so the search can never separate it.
+ * merged into ONE stop charged the co-visit helpers' on-site minutes, so the search can never separate it.
  */
 function plannerStop(group) {
   const lead = group[0].row;
   const start = hhmmToMin(lead.window_start);
   // A booked end is the window; with none, the visit holds its estimated duration (as rowHours and the app's occupancy do), else 60.
   const widthOf = (r) => Math.max(0, (r.window_end ? hhmmToMin(r.window_end) : start + (Number(r.estimated_duration_minutes) || 60)) - start);
+  const { pref, conflict } = mergeGroupPrefs(group);
   return {
     id: lead.id,
     lat: Number(lead.lat),
@@ -514,8 +527,8 @@ function plannerStop(group) {
     workMin: group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : workDuration(lead),
     // The longest stored length of its rows: with the window, the block a shift must hold (planner closeByWork).
     storedMin: Math.max(0, ...group.map((e) => Number(e.row.estimated_duration_minutes) || 0)),
-    movable: group.every((e) => !e.why),
-    pref: group[0].pref || null,
+    movable: !conflict && group.every((e) => !e.why),
+    pref,
   };
 }
 
@@ -630,8 +643,22 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   });
   const verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin);
   const members = new Map(rowGroups.map((g) => [String(g[0].id), g.map((r) => r.id)]));
-  const finalResult = { ...result, grandfathered: result.grandfathered.flatMap((id) => members.get(String(id)) || [id]) };
+  const finalResult = {
+    ...result,
+    changes: expandGroupChanges(rowGroups, result.changes),
+    grandfathered: result.grandfathered.flatMap((id) => members.get(String(id)) || [id]),
+  };
   return { rowGroups, stops, staleReasons, check, verdict, result: finalResult, plannerResult: result };
+}
+
+/** Expand leader-keyed planner changes to every row in each moved co-visit group. */
+function expandGroupChanges(rowGroups, changes) {
+  const byLeader = new Map(rowGroups.map((g) => [String(g[0].id), g]));
+  return (changes || []).flatMap((c) => {
+    const group = byLeader.get(String(c.id));
+    if (!group || group.length <= 1) return [c];
+    return group.map((r) => ({ id: r.id, fromMin: hhmmToMin(r.window_start), toMin: c.toMin }));
+  });
 }
 
 /**
@@ -663,18 +690,20 @@ function packPlan(env, plan, { rows, techId }) {
   return { ...planned, origin: plan.origin, blocks: plan.blocks };
 }
 
-const lunchLost = (nowFig, fig) => !!(nowFig && nowFig.lunch && fig && !fig.lunch);
-
-/** Each planner stop whose hour a plan changes: the list the writer writes (apply.js movesFrom). */
-const stopChanges = (plan) => plan.stops
-  .map((s) => ({ id: s.id, fromMin: s.slotStartMin, toMin: plan.result.best.slots[s.id] }))
-  .filter((c) => c.toMin != null && c.toMin !== c.fromMin);
+/** Each planner stop whose hour a plan changes, expanded to every row in a moved co-visit group. */
+const stopChanges = (plan) => expandGroupChanges(
+  plan.rowGroups,
+  plan.stops
+    .map((s) => ({ id: s.id, fromMin: s.slotStartMin, toMin: plan.result.best.slots[s.id] }))
+    .filter((c) => c.toMin != null && c.toMin !== c.fromMin),
+);
 
 /**
  * P1 for a plan the drive rule did not take: the pack plan and its record. It is accepted when it keeps every promise,
- * drives no more, ends no later and grows the biggest open block by P1_MIN_GAIN (packVerdict), and the app's own
- * simulation without the schedule blocks (the one apply.js finalRoute compares with) agrees: no more drive, no later end
- * (else app_sim_rejects), and it changes at least one stop's hour (else no_hour_change).
+ * drives no more, ends no later and either grows the biggest open block or finishes earlier by P1_MIN_GAIN
+ * (packVerdict), and the app's own simulation without the schedule blocks (the one apply.js finalRoute compares with)
+ * agrees: no more drive, no later end (else app_sim_rejects), and it changes at least one stop's hour (else
+ * no_hour_change).
  */
 function packProposal(env, plan, { rows, techId }) {
   const bounds = boundsOf(env, plan, techId);
@@ -685,14 +714,16 @@ function packProposal(env, plan, { rows, techId }) {
   let verdict = packVerdict({ now: nowFig, packed: fig, kept: keptWithBlocks(alt, altSims), driveRuleAccepts: false });
   const { current, planned } = alt.check;
   if (verdict.wouldAccept && !(current && planned && planned.driveMin <= current.driveMin && planned.endMin <= current.endMin)) {
-    verdict = { wouldAccept: false, reason: 'app_sim_rejects', gainMin: verdict.gainMin };
+    verdict = { wouldAccept: false, reason: 'app_sim_rejects', gainMin: verdict.gainMin, endSavedMin: verdict.endSavedMin };
   }
   // The night writes hours only. A pack plan that changes no hour (two stops of one hour, in another order) has nothing
   // to write and the writer would skip it (no_hour_changes), so it is not the day's plan.
   const changes = verdict.wouldAccept ? stopChanges(alt) : [];
-  if (verdict.wouldAccept && changes.length === 0) verdict = { wouldAccept: false, reason: 'no_hour_change', gainMin: verdict.gainMin };
+  if (verdict.wouldAccept && changes.length === 0) {
+    verdict = { wouldAccept: false, reason: 'no_hour_change', gainMin: verdict.gainMin, endSavedMin: verdict.endSavedMin };
+  }
   const p1Changes = verdict.wouldAccept ? hourChanges(alt.rowGroups, alt.result.best) : [];
-  return { alt, changes, p1: { ...verdict, plan: 'pack', packed: fig, lunchLost: lunchLost(nowFig, fig), changes: p1Changes } };
+  return { alt, changes, p1: { ...verdict, plan: 'pack', packed: fig, changes: p1Changes } };
 }
 
 /**
@@ -731,7 +762,7 @@ function withPackPlan(env, plan, { rows, techId }) {
 function measurePack(plan, { nowFig, packed, sims }) {
   if (!plan.verdict.accepted || plan.packed) return plan.p1 ?? null;
   const v = packVerdict({ now: nowFig, packed, kept: keptWithBlocks(plan, sims), driveRuleAccepts: true });
-  return { ...v, plan: 'drive', packed, lunchLost: lunchLost(nowFig, packed), changes: [] };
+  return { ...v, plan: 'drive', packed, changes: [] };
 }
 
 /**

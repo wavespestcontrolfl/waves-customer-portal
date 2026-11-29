@@ -116,18 +116,41 @@ function staleReason(plan, fresh) {
   return changesKey(fresh.result.changes) === changesKey(plan.result.changes) ? null : 'changed_since_plan';
 }
 
-/** The moves of the accepted plan, from the fresh read: every changed stop must be a lone visit. */
+/** Build one move per row in a lone stop or co-visit group shifted together to `toStart`. */
+function groupMoves(group, stop, toStart) {
+  if (group.length === 1) {
+    return [{
+      id: stop.id, fromStart: toMinutes(group[0].window_start), toStart,
+      widthMin: stop.slotWidthMin, openEnd: stop.openEnd === true, workMin: stop.workMin, pref: stop.pref || null,
+    }];
+  }
+  const coVisitIds = group.map((r) => r.id);
+  return group.map((r) => {
+    const fromStart = toMinutes(r.window_start);
+    const openEnd = !r.window_end;
+    const widthMin = openEnd ? (Number(r.estimated_duration_minutes) || 60) : Math.max(0, toMinutes(r.window_end) - fromStart);
+    return { id: r.id, fromStart, toStart, widthMin, openEnd, workMin: stop.workMin, pref: stop.pref || null, coVisitIds };
+  });
+}
+
+/** The moves of the accepted plan, from the fresh read: lone visits or full co-visit groups moved together. */
 function movesFrom(fresh) {
   const stopById = new Map(fresh.stops.map((s) => [String(s.id), s]));
-  const groupOf = new Map(fresh.rowGroups.map((g) => [String(g[0].id), g]));
+  const groupByRowId = new Map(fresh.rowGroups.flatMap((g) => g.map((r) => [String(r.id), g])));
+  const toMinByRowId = new Map(fresh.result.changes.map((c) => [String(c.id), c.toMin]));
   const moves = [];
+  const seen = new Set();
   for (const change of fresh.result.changes) {
-    const stop = stopById.get(String(change.id));
-    const group = groupOf.get(String(change.id));
-    if (!stop || !group || group.length !== 1) return null;
-    moves.push({
-      id: stop.id, fromStart: change.fromMin, toStart: change.toMin, widthMin: stop.slotWidthMin, openEnd: stop.openEnd === true, workMin: stop.workMin, pref: stop.pref || null,
-    });
+    const group = groupByRowId.get(String(change.id));
+    if (!group || group.length === 0) return null;
+    const leaderId = String(group[0].id);
+    if (seen.has(leaderId)) continue;
+    seen.add(leaderId);
+    const stop = stopById.get(leaderId);
+    if (!stop) return null;
+    if (group.length > 1 && !toMinByRowId.has(leaderId)) return null;
+    if (group.some((r) => toMinByRowId.has(String(r.id)) && toMinByRowId.get(String(r.id)) !== change.toMin)) return null;
+    moves.push(...groupMoves(group, stop, change.toMin));
   }
   return moves;
 }
@@ -138,8 +161,13 @@ function movesFrom(fresh) {
  */
 function finalRoute(fresh, env, techId) {
   const best = fresh.result.best;
-  const toStart = new Map(fresh.result.changes.map((c) => [String(c.id), c.toMin]));
   const groupOf = new Map(fresh.rowGroups.map((g) => [String(g[0].id), g]));
+  const toStart = new Map();
+  for (const c of fresh.result.changes) {
+    const members = groupOf.get(String(c.id));
+    if (members) for (const r of members) toStart.set(String(r.id), c.toMin);
+    else toStart.set(String(c.id), c.toMin);
+  }
   const finalGroups = fresh.rowGroups.map((g) => g.map((r) => (toStart.has(String(r.id)) ? withHour(r, toStart.get(String(r.id))) : r)));
   const ordered = best.order.flatMap((id) => groupOf.get(String(id)) || []);
   const numbered = ordered.map((r, i) => ({ ...r, route_order: i + 1, window_start: (toStart.has(String(r.id)) ? withHour(r, toStart.get(String(r.id))) : r).window_start }));
@@ -209,16 +237,12 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
   const live = (q) => q.whereNotIn('status', deps.excludedStatuses);
   const mate = row.visit_id != null
     ? await live(trx('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id })).first('id') : null;
-  const sameCustomer = row.customer_id != null
-    ? await visitHold.excludeHeld(live(trx('scheduled_services').where({ customer_id: row.customer_id, scheduled_date: dateStr }).whereNot({ id })), 'scheduled_services')
-      .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').first('id') : null;
   const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id })
     .first('reminder_24h_sent');
   const ctx = {
     dateStr,
     now: deps.now(),
     visitCounts: new Map(row.visit_id != null ? [[row.visit_id, mate ? 2 : 1]] : []),
-    customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomer ? 2 : 1]] : []),
     sent24: new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []),
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
@@ -244,6 +268,12 @@ async function verifyLockedDay(trx, deps, { dateStr, techId, fresh, route }) {
 }
 
 const WRITE_COLUMNS = ['id', 'customer_id', 'visit_id', 'scheduled_date', 'window_start', 'window_end', 'status', 'technician_id', 'service_type', 'service_id', 'property_id'];
+
+function writtenEntry(move, row, start, end) {
+  const entry = { id: move.id, customer_id: row.customer_id ?? null, visit_id: row.visit_id ?? null, start, end: end || minToHhmm(move.toStart + move.widthMin) };
+  if (move.coVisitIds && move.coVisitIds.length > 1) entry.coVisitIds = move.coVisitIds;
+  return entry;
+}
 
 /**
  * Writes every moved visit and its reschedule_log row. The columns are the rebooker's for a same-day, same-technician
@@ -284,7 +314,7 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
       occurrence_service_id: row.service_id || null,
       occurrence_property_id: row.property_id || null,
     });
-    written.push({ id: move.id, customer_id: row.customer_id ?? null, visit_id: row.visit_id ?? null, start, end: end || minToHhmm(move.toStart + move.widthMin) });
+    written.push(writtenEntry(move, row, start, end));
   }
   return written;
 }
@@ -292,8 +322,9 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
 async function assertNoClash(trx, deps, { dateStr, techId, written }) {
   for (const w of written) {
+    const excludeServiceIds = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
     const clashes = await deps.findConflicts({
-      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds: [w.id], technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
     });
     if (clashes.length > 0) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
   }
