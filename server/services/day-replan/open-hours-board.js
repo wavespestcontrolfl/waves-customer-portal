@@ -11,11 +11,15 @@ const { buildOpenBlocksSnapshot, _internals: { dayLabel, clock, span } } = requi
 
 const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 
-function estimatePriceDollars(row) {
-  const rec = Number(row?.monthly_total || 0) || Number(row?.annual_total || 0);
-  const one = Number(row?.onetime_total || 0);
-  const total = rec + one;
-  return total > 0 ? Math.round(total) : null;
+function estimatePriceLabel(row) {
+  const monthly = Number(row?.monthly_total || 0);
+  const annual = Number(row?.annual_total || 0);
+  const onetime = Number(row?.onetime_total || 0);
+  const parts = [];
+  if (monthly > 0) parts.push(`$${Math.round(monthly)}/mo`);
+  else if (annual > 0) parts.push(`$${Math.round(annual)}/yr`);
+  if (onetime > 0) parts.push(`$${Math.round(onetime)} one-time`);
+  return parts.length ? parts.join(' + ') : null;
 }
 
 function servicePriceDollars(row) {
@@ -81,13 +85,18 @@ function fromSummary(from) {
   };
 }
 
-function priceForItem(kind, row) {
-  if (kind === 'estimate') return estimatePriceDollars(row);
-  return kind === 'visit' ? servicePriceDollars(row) : null;
+function priceLabelForItem(kind, row) {
+  if (kind === 'estimate') return estimatePriceLabel(row);
+  if (kind === 'visit') {
+    const dollars = servicePriceDollars(row);
+    return dollars != null ? `$${dollars}` : null;
+  }
+  return null;
 }
 
 function formatItem(item, block, ctxMap) {
   const row = ctxMap[item.kind]?.get(String(item.id)) || null;
+  const priceDollars = item.kind === 'visit' ? servicePriceDollars(row) : null;
   return {
     kind: item.kind,
     id: item.id,
@@ -104,14 +113,15 @@ function formatItem(item, block, ctxMap) {
     customerId: row?.customer_id || null,
     phone: row?.cust_phone || row?.phone || row?.customer_phone || null,
     city: row?.cust_city || row?.city || null,
-    priceDollars: priceForItem(item.kind, row),
+    priceDollars,
+    priceLabel: priceLabelForItem(item.kind, row),
     estimateToken: item.kind === 'estimate' ? row?.token || null : null,
     draftText: buildDraftText(item, block),
   };
 }
 
 async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
-  const { fresh, sum, listed, fill } = await buildOpenBlocksSnapshot({ conn, now });
+  const { fresh, sum, listed, fill } = await buildOpenBlocksSnapshot({ conn, now, live: true });
   const rawByBlock = fill && !fill.error && Array.isArray(fill.byBlock) ? fill.byBlock : listed.map(() => []);
   const allItems = rawByBlock.flat();
   const ctxMap = allItems.length ? await loadCandidateContext(conn, allItems) : { estimate: new Map(), lead: new Map(), visit: new Map() };
@@ -155,4 +165,4 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
   };
 }
 
-module.exports = { getOpenHoursBoard, _internals: { buildDraftText, formatItem, estimatePriceDollars, servicePriceDollars } };
+module.exports = { getOpenHoursBoard, _internals: { buildDraftText, formatItem, estimatePriceLabel, priceLabelForItem, servicePriceDollars } };

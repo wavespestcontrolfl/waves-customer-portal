@@ -120,7 +120,7 @@ const workable = (elig, day, techId) => !elig.blackout.has(day) && elig.techIds.
  * Open blocks of the tech-days the re-plan did not plan, by the hour grid. `planned`: the `<day>|<tech>` keys the run
  * planned. Returns [{ day, technician_id, stops, blocks }].
  */
-async function unplannedDays(conn, planned, elig) {
+async function unplannedDays(conn, planned, elig, { includePlannedStopCounts = false } = {}) {
   const { _internals: findTime } = require('../scheduling/find-time');
   const days = findTime.enumerateDates(elig.from, elig.to);
   if (!elig.techIds.length || !days.length) return [];
@@ -139,7 +139,7 @@ async function unplannedDays(conn, planned, elig) {
     for (const techId of elig.techIds) {
       if (planned.has(`${day}|${techId}`) || !workable(elig, day, techId)) continue;
       const own = dayRows.filter((r) => String(r.technician_id) === String(techId));
-      if (own.length >= 2 || own.some((r) => !r.window_start)) continue;
+      if ((!includePlannedStopCounts && own.length >= 2) || own.some((r) => !r.window_start)) continue;
       const held = new Set([...own.flatMap((r) => replan.rowHours(r)), ...replan.blockedHoursFor(dayRows, techId, techBlind)]);
       for (const b of blocks) {
         if (b.day !== day || (b.technician_id != null && String(b.technician_id) !== String(techId))) continue;
@@ -386,10 +386,10 @@ async function closeEarlier(conn, keepKey) {
   return closeAdminAlertKeys(conn, keys, 'next_morning_replaces', { resolution: 'A newer morning\'s open blocks replaced it.' });
 }
 
-async function buildOpenBlocksSnapshot({ conn = db, now = new Date() } = {}) {
-  const fresh = await latestRows(conn, now);
+async function buildOpenBlocksSnapshot({ conn = db, now = new Date(), live = false } = {}) {
+  const fresh = live ? null : await latestRows(conn, now);
   // No fresh run: the hour-grid days are still counted; the detail says the planned days are missing.
-  if (!fresh) logger.warn('[open-blocks] no fresh re-plan run with close-gaps numbers; only days with no stop or one are counted');
+  if (!fresh && !live) logger.warn('[open-blocks] no fresh re-plan run with close-gaps numbers; only days with no stop or one are counted');
   const rows = fresh || [];
   // The eligibility rules filter the planned days and find the unplanned ones. Unread: the planned days are listed as
   // planned (the night run's own technicians and days) and no unplanned day is added.
@@ -399,7 +399,7 @@ async function buildOpenBlocksSnapshot({ conn = db, now = new Date() } = {}) {
   try {
     const elig = await eligibility(conn, now);
     planned = rows.filter((r) => workable(elig, r.day, r.technician_id));
-    unplanned = await unplannedDays(conn, new Set(rows.map((r) => `${r.day}|${r.technician_id}`)), elig);
+    unplanned = await unplannedDays(conn, new Set(rows.map((r) => `${r.day}|${r.technician_id}`)), elig, { includePlannedStopCounts: live });
   } catch (err) {
     rulesRead = false;
     logger.warn(`[open-blocks] day rules unread (${err.message}); only the planned days are listed, unfiltered`);

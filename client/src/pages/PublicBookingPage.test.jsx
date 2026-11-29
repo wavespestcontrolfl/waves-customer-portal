@@ -67,7 +67,7 @@ const availabilityPayload = () => ({
   slots: [{ start_time: '09:00' }],
 });
 
-function stubFetch({ config, confirmMode, browseDay } = {}) {
+function stubFetch({ config, confirmMode, browseDay, defaultPayload } = {}) {
   const fetchMock = vi.fn(async (url) => {
     const parsed = new URL(String(url), 'https://portal.test');
     if (parsed.pathname.endsWith('/booking/config')) {
@@ -83,7 +83,7 @@ function stubFetch({ config, confirmMode, browseDay } = {}) {
       if (browseDay) return jsonResponse({ capture_token: 'capture-2', days: [browseDay], slots: [] });
       return jsonResponse({ error: 'unavailable' }, 503);
     }
-    return jsonResponse(availabilityPayload());
+    return jsonResponse(defaultPayload || availabilityPayload());
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -644,5 +644,21 @@ describe('PublicBookingPage ?service= names', () => {
     expect(screen.queryByText(/Your earlier time just filled/i)).not.toBeInTheDocument();
     const calls = availabilityCalls(fetchMock).map(([url]) => new URL(String(url), 'https://portal.test'));
     expect(calls.some((u) => u.searchParams.get('date_from') === farDay && u.searchParams.get('date_to') === farDay)).toBe(true);
+  });
+
+  it('restores a beyond-window ?slot= date even when the default 2-week window returns zero days', async () => {
+    const farDay = futureDay(40);
+    stubFetch({
+      config: { enabled: true, multi_service: false },
+      defaultPayload: { capture_token: 'capture-1', days: [], slots: [] },
+      browseDay: { date: farDay, fullDate: 'Saturday, September 5', nearby: false, slots: [{ start_time: '13:00', start_label: '1:00 PM' }] },
+    });
+    renderAt(`/book?slot=${encodeURIComponent(`${farDay}|13:00`)}`);
+    await fillAddress();
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const chosen = await screen.findByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ });
+    expect(chosen).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(/No times available in the next 2 weeks/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Continue/ })).toBeEnabled();
   });
 });

@@ -552,4 +552,17 @@ describe('days the re-plan does not plan (no stop, or one): open hours by the bo
     await expect(runOpenBlocksAlert({ conn, now: NOW })).rejects.toThrow('day rules unread');
     expect(closeAdminAlertKeys).not.toHaveBeenCalled();
   });
+
+  test('live snapshot recomputes 2+ stop planned days from current scheduled_services', async () => {
+    const { buildOpenBlocksSnapshot } = require('../services/day-replan/open-blocks-alert');
+    const { conn } = fakeConn({
+      rows: [{ technician_id: TECH, day: '2026-11-19', close_gaps: rec([tail(900, 120)]) }],
+      assignable: [{ id: TECH }],
+      services: [svc('s1', TECH, '2026-11-19', 8), svc('s2', TECH, '2026-11-19', 9)],
+    });
+    const out = await buildOpenBlocksSnapshot({ conn, now: NOW, live: true });
+    expect(out.fresh).toBeNull();
+    const thu = out.sum.blocks.filter((b) => b.day === '2026-11-19' && b.techId === TECH);
+    expect(thu).toEqual([expect.objectContaining({ day: '2026-11-19', start: 600, min: 420 })]);
+  });
 });

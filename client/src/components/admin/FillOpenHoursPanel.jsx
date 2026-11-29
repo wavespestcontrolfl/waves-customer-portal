@@ -6,7 +6,8 @@ import { adminFetch } from "../../utils/admin-fetch";
 
 function candidateActionUrl(item, block) {
   if (item.kind === "visit") {
-    return `/admin/schedule?date=${encodeURIComponent(block.day)}`;
+    const day = item.from?.day || block.day;
+    return `/admin/schedule?date=${encodeURIComponent(day)}&appointment=${encodeURIComponent(item.id)}`;
   }
   if (item.kind === "lead") {
     return `/admin/leads?leadId=${encodeURIComponent(item.id)}`;
@@ -123,7 +124,7 @@ export default function FillOpenHoursPanel() {
                           <div className="min-w-0">
                             <div className="text-sm font-medium text-ink-primary">
                               {item.name} &middot; {item.label}
-                              {item.priceDollars != null ? ` · $${item.priceDollars}` : ""}
+                              {item.priceLabel ? ` · ${item.priceLabel}` : item.priceDollars != null ? ` · $${item.priceDollars}` : ""}
                             </div>
                             <div className="text-sm text-ink-secondary">
                               +{item.addedDriveMin} min drive &middot; {item.lengthMin} min stop

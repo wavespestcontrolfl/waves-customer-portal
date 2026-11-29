@@ -60,6 +60,7 @@ describe('open-hours-board', () => {
 
     const board = await getOpenHoursBoard({ conn, now: new Date('2026-11-29T12:00:00Z') });
 
+    expect(buildOpenBlocksSnapshot).toHaveBeenCalledWith({ conn, now: expect.any(Date), live: true });
     expect(board.totalOpenHours).toBe(3);
     expect(board.slots).toBe(2);
     expect(board.blocks).toHaveLength(1);
@@ -68,12 +69,14 @@ describe('open-hours-board', () => {
 
     const [est, visit, wdoLead, assessLead] = board.blocks[0].candidates;
     expect(est.customerId).toBe('cust-1');
-    expect(est.priceDollars).toBe(139);
+    expect(est.priceDollars).toBeNull();
+    expect(est.priceLabel).toBe('$40/mo + $99 one-time');
     expect(est.draftText).toContain('Waves');
     expect(est.draftText).not.toMatch(/Waves Pest Control|Adam/i);
 
     expect(visit.customerId).toBe('cust-2');
     expect(visit.priceDollars).toBe(115);
+    expect(visit.priceLabel).toBe('$115');
     expect(visit.from.day).toBe('2026-12-03');
     expect(visit.draftText).toContain('move your Bi-Monthly Pest up');
 
@@ -92,6 +95,7 @@ describe('open-hours-board', () => {
     const board = await getOpenHoursBoard({ conn: mockConn(), now: new Date('2026-11-29T12:00:00Z') });
     expect(board.blocks).toEqual([]);
     expect(board.totalOpenMin).toBe(0);
-    expect(_internals.estimatePriceDollars({ monthly_total: 0, annual_total: 480 })).toBe(480);
+    expect(_internals.estimatePriceLabel({ monthly_total: 0, annual_total: 480 })).toBe('$480/yr');
+    expect(_internals.estimatePriceLabel({ monthly_total: 40, annual_total: 480, onetime_total: 99 })).toBe('$40/mo + $99 one-time');
   });
 });

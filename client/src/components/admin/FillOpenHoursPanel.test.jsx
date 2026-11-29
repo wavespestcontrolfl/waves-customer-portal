@@ -2,13 +2,18 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import FillOpenHoursPanel from "./FillOpenHoursPanel";
 import { adminFetch } from "../../utils/admin-fetch";
 
 vi.mock("../../utils/admin-fetch", () => ({
   adminFetch: vi.fn(),
 }));
+
+function LocationSpy() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="location-spy">{pathname}{search}</div>;
+}
 
 describe("FillOpenHoursPanel", () => {
   afterEach(cleanup);
@@ -39,10 +44,24 @@ describe("FillOpenHoursPanel", () => {
               lengthMin: 60,
               addedDriveMin: 5,
               priceDollars: 115,
+              priceLabel: "$115",
               phone: "+19415550111",
               customerId: "cust-1",
-              from: { dayLabel: "Thu Dec 3", startLabel: "1:00 PM" },
+              from: { day: "2026-12-03", dayLabel: "Thu Dec 3", startLabel: "1:00 PM" },
               draftText: "Hi Pat, this is Waves.",
+            },
+            {
+              kind: "estimate",
+              id: "est-1",
+              name: "Sam Taylor",
+              label: "Quarterly Pest",
+              lengthMin: 60,
+              addedDriveMin: 4,
+              priceDollars: null,
+              priceLabel: "$40/mo + $99 one-time",
+              phone: "+19415550222",
+              customerId: "cust-2",
+              draftText: "Hi Sam, this is Waves.",
             },
           ],
         },
@@ -52,6 +71,7 @@ describe("FillOpenHoursPanel", () => {
     render(
       <MemoryRouter>
         <FillOpenHoursPanel />
+        <LocationSpy />
       </MemoryRouter>,
     );
 
@@ -64,9 +84,11 @@ describe("FillOpenHoursPanel", () => {
     });
     expect(await screen.findByText(/Mon Nov 30/i)).toBeInTheDocument();
     expect(screen.getByText(/Pat Lee/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Call/i })).toHaveAttribute("href", "tel:+19415550111");
-    expect(screen.getByRole("button", { name: /Draft text/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Move earlier/i })).toBeInTheDocument();
+    expect(screen.getByText(/\$40\/mo \+ \$99 one-time/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /Call/i })[0]).toHaveAttribute("href", "tel:+19415550111");
+    expect(screen.getAllByRole("button", { name: /Draft text/i })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /Move earlier/i }));
+    expect(screen.getByTestId("location-spy")).toHaveTextContent("/admin/schedule?date=2026-12-03&appointment=vis-1");
 
     fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
     await waitFor(() => {
