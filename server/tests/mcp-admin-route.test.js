@@ -563,13 +563,24 @@ describe('answers', () => {
     const { body } = await callTool('needs_me', {});
     expect(body.result.isError).toBe(true);
     expect(toolResult(body)).toEqual({ error: 'Explicit approval is required', code: 'approval_required' });
-    expect(mockRecordToolEvent).toHaveBeenCalledWith(expect.objectContaining({ source: 'mcp-admin', success: false }));
+    expect(mockRecordToolEvent).toHaveBeenCalledWith(expect.objectContaining({ source: 'mcp-admin', success: false, errorMessage: 'approval_required' }));
+  });
+
+  test('a refusal without a code is logged with a generic reason, a success with none', async () => {
+    mockExecute.mockResolvedValue({ error: 'Something about a customer named Test Person' });
+    await callTool('needs_me', {});
+    expect(mockRecordToolEvent).toHaveBeenLastCalledWith(expect.objectContaining({ success: false, errorMessage: 'tool_error' }));
+
+    mockExecute.mockResolvedValue({ items: [] });
+    await callTool('needs_me', {});
+    expect(mockRecordToolEvent).toHaveBeenLastCalledWith(expect.objectContaining({ success: true, errorMessage: null }));
   });
 
   test('a tool crash is a generic failure and is still logged', async () => {
     mockExecute.mockRejectedValue(new Error('boom: internal detail'));
     const { body } = await callTool('needs_me', {});
     expect(toolResult(body)).toEqual({ error: 'tool execution failed' });
-    expect(mockRecordToolEvent).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'needs_me', success: false }));
+    expect(mockRecordToolEvent).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'needs_me', success: false, errorMessage: 'Error' }));
+    expect(JSON.stringify(mockRecordToolEvent.mock.calls)).not.toContain('internal detail');
   });
 });
