@@ -1,0 +1,358 @@
+/**
+ * Google Business Profile "Book Online" Place Action Links — Strictly Read-Only Audit.
+ *
+ * Owner ruling (2026-10-30, gbp-listing-edits-need-explicit-ok): the portal NEVER
+ * edits live Google Business Profile listings automatically. This service issues
+ * GET requests only (zero POST/PATCH/PUT/DELETE calls) and returns the expected
+ * canonical URL so the owner can copy-paste any fix into Google Business Profile
+ * manually.
+ */
+const { WAVES_LOCATIONS, findGbpLocationByUtmContent } = require('../config/locations');
+const defaultGbpService = require('./google-business');
+const logger = require('./logger');
+
+const PLACE_ACTIONS_API_BASE = 'https://mybusinessplaceactions.googleapis.com/v1';
+const BOOK_ONLINE_BASE_URL = 'https://www.wavespestcontrol.com/book/';
+const ALLOWED_BOOKING_HOSTS = new Set([
+  'www.wavespestcontrol.com',
+  'wavespestcontrol.com',
+  'portal.wavespestcontrol.com',
+]);
+const BOOK_ONLINE_UTM = Object.freeze({
+  source: 'gbp',
+  medium: 'organic',
+  campaign: 'book-online',
+});
+const ACCEPTED_BOOK_CAMPAIGNS = new Set(['book-online', 'book_online']);
+const PAGE_SIZE = 100;
+const MAX_PAGES = 20;
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+function buildExpectedBookOnlineUrl(locationOrId) {
+  const loc = typeof locationOrId === 'string'
+    ? WAVES_LOCATIONS.find((item) => item.id === locationOrId)
+    : locationOrId;
+  if (!loc) return null;
+  const url = new URL(BOOK_ONLINE_BASE_URL);
+  url.searchParams.set('utm_source', BOOK_ONLINE_UTM.source);
+  url.searchParams.set('utm_medium', BOOK_ONLINE_UTM.medium);
+  url.searchParams.set('utm_campaign', BOOK_ONLINE_UTM.campaign);
+  url.searchParams.set('utm_content', loc.gbpUtmContent || loc.id);
+  return url.href;
+}
+
+function resolveGoogleLocationId(loc) {
+  if (!loc) return null;
+  if (loc.googleLocationId) return String(loc.googleLocationId).trim();
+  const match = String(loc.googleLocationResourceName || '').match(/locations\/([^/]+)/);
+  return match ? match[1] : null;
+}
+
+function googleErrorWord(body) {
+  try {
+    const word = JSON.parse(body)?.error?.status;
+    return typeof word === 'string' && /^[A-Z_]{2,40}$/.test(word) ? word : '';
+  } catch {
+    return '';
+  }
+}
+
+async function readPlaceActionsPage(res) {
+  if (!res.ok) {
+    const word = googleErrorWord(await res.text().catch(() => ''));
+    const message = `GBP listPlaceActionLinks ${res.status}${word ? ` ${word}` : ''}`;
+    throw Object.assign(new Error(message), { googleStatus: res.status, googleErrorWord: word || null });
+  }
+  const text = await res.text();
+  const contentType = (res.headers?.get?.('content-type') || '').toLowerCase();
+  const trimmed = text.trimStart();
+  if (!contentType.includes('application/json') && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+    throw Object.assign(
+      new Error(`GBP listPlaceActionLinks returned non-JSON response (status ${res.status})`),
+      { googleStatus: res.status },
+    );
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw Object.assign(
+      new Error(`GBP listPlaceActionLinks returned malformed JSON (status ${res.status})`),
+      { googleStatus: res.status },
+    );
+  }
+}
+
+function buildPlaceActionsUrl(googleLocationId, pageToken) {
+  const params = new URLSearchParams({ pageSize: String(PAGE_SIZE) });
+  if (pageToken) params.set('pageToken', pageToken);
+  return `${PLACE_ACTIONS_API_BASE}/locations/${encodeURIComponent(googleLocationId)}/placeActionLinks?${params.toString()}`;
+}
+
+async function fetchSinglePage(url, headers, { fetchImpl, timeoutMs }) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    return await readPlaceActionsPage(res);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function listPlaceActionLinks(loc, {
+  gbpService = defaultGbpService,
+  fetchImpl = fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+} = {}) {
+  const googleLocationId = resolveGoogleLocationId(loc);
+  if (!googleLocationId) {
+    throw Object.assign(new Error(`No Google location ID configured for ${loc?.id || 'unknown'}`), {
+      code: 'missing_google_location_id',
+    });
+  }
+
+  const headers = await gbpService._getHeaders(loc.id);
+  const links = [];
+  const seenTokens = new Set();
+  let pageToken = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const url = buildPlaceActionsUrl(googleLocationId, pageToken);
+    const data = await fetchSinglePage(url, headers, { fetchImpl, timeoutMs });
+    if (Array.isArray(data?.placeActionLinks)) {
+      links.push(...data.placeActionLinks);
+    }
+    const nextToken = data?.nextPageToken || null;
+    if (!nextToken || seenTokens.has(nextToken)) break;
+    seenTokens.add(nextToken);
+    pageToken = nextToken;
+  }
+
+  return links;
+}
+
+function isBookingPath(pathname) {
+  const normalized = String(pathname || '').replace(/\/+$/, '') || '/';
+  return normalized.toLowerCase() === '/book';
+}
+
+function checkUtmParams(searchParams, loc) {
+  const issues = [];
+  const source = String(searchParams.get('utm_source') || '').trim().toLowerCase();
+  const medium = String(searchParams.get('utm_medium') || '').trim().toLowerCase();
+  const campaign = String(searchParams.get('utm_campaign') || '').trim().toLowerCase();
+  const content = String(searchParams.get('utm_content') || '').trim();
+
+  if (!source) issues.push('missing_utm_source');
+  else if (source !== BOOK_ONLINE_UTM.source) issues.push('utm_source_mismatch');
+
+  if (!medium) issues.push('missing_utm_medium');
+  else if (medium !== BOOK_ONLINE_UTM.medium) issues.push('utm_medium_mismatch');
+
+  if (!campaign) issues.push('missing_utm_campaign');
+  else if (!ACCEPTED_BOOK_CAMPAIGNS.has(campaign)) issues.push('utm_campaign_mismatch');
+
+  if (!content) {
+    issues.push('missing_utm_content');
+  } else {
+    const matchedLoc = findGbpLocationByUtmContent(content);
+    if (!matchedLoc || matchedLoc.id !== loc.id) issues.push('utm_content_mismatch');
+  }
+
+  return { issues, utm: { source: source || null, medium: medium || null, campaign: campaign || null, content: content || null } };
+}
+
+function inspectBookOnlineUri(uri, loc) {
+  if (!uri || typeof uri !== 'string') {
+    return { ok: false, issues: ['missing_uri'], parsed: null };
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(uri);
+  } catch {
+    return { ok: false, issues: ['invalid_url'], parsed: null };
+  }
+
+  const issues = [];
+  if (parsedUrl.protocol !== 'https:') issues.push('non_https_protocol');
+  const host = parsedUrl.hostname.toLowerCase();
+  if (!ALLOWED_BOOKING_HOSTS.has(host)) issues.push('unexpected_host');
+  if (!isBookingPath(parsedUrl.pathname)) issues.push('unexpected_path');
+
+  const utmCheck = checkUtmParams(parsedUrl.searchParams, loc);
+  issues.push(...utmCheck.issues);
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    parsed: { host, path: parsedUrl.pathname, utm: utmCheck.utm },
+  };
+}
+
+function summarizeAppointmentLink(link, loc) {
+  const evaluation = inspectBookOnlineUri(link?.uri, loc);
+  return {
+    name: link?.name || null,
+    uri: link?.uri || null,
+    providerType: link?.providerType || null,
+    placeActionType: link?.placeActionType || null,
+    isPreferred: Boolean(link?.isPreferred),
+    isEditable: link?.isEditable ?? null,
+    updateTime: link?.updateTime || null,
+    ok: evaluation.ok,
+    issues: evaluation.issues,
+  };
+}
+
+function classifyAppointmentLinks(links, loc) {
+  const expectedUrl = buildExpectedBookOnlineUrl(loc);
+  const appointmentLinks = (Array.isArray(links) ? links : [])
+    .filter((link) => String(link?.placeActionType || '').toUpperCase() === 'APPOINTMENT')
+    .map((link) => summarizeAppointmentLink(link, loc));
+
+  if (appointmentLinks.length === 0) {
+    return {
+      status: 'missing',
+      expectedUrl,
+      issues: ['missing_appointment_link'],
+      matchedLink: null,
+      appointmentLinks: [],
+    };
+  }
+
+  const merchantLinks = appointmentLinks.filter((l) => String(l.providerType || '').toUpperCase() === 'MERCHANT');
+  const candidates = merchantLinks.length > 0 ? merchantLinks : appointmentLinks;
+  const matchedLink = candidates.find((l) => l.ok) || null;
+  const allCandidatesOk = candidates.every((l) => l.ok);
+
+  if (allCandidatesOk) {
+    return {
+      status: 'ok',
+      expectedUrl,
+      issues: [],
+      matchedLink,
+      appointmentLinks,
+    };
+  }
+
+  const issueSet = new Set();
+  for (const link of candidates) {
+    for (const issue of link.issues) issueSet.add(issue);
+  }
+  return {
+    status: 'drift',
+    expectedUrl,
+    issues: Array.from(issueSet),
+    matchedLink,
+    appointmentLinks,
+  };
+}
+
+function classifyFetchError(err) {
+  const msg = String(err?.message || 'Unknown error');
+  if (err?.code === 'missing_google_location_id') {
+    return { status: 'error', errorCode: 'missing_google_location_id', httpStatus: null, error: msg };
+  }
+  if (/no gbp credentials/i.test(msg)) {
+    return { status: 'unconfigured', errorCode: 'unconfigured', httpStatus: null, error: msg };
+  }
+  const httpStatus = err?.googleStatus || null;
+  if (httpStatus === 401) return { status: 'error', errorCode: 'unauthorized', httpStatus, error: msg };
+  if (httpStatus === 403) return { status: 'error', errorCode: 'forbidden', httpStatus, error: msg };
+  if (httpStatus === 404) return { status: 'error', errorCode: 'not_found', httpStatus, error: msg };
+  if (err?.name === 'AbortError') return { status: 'error', errorCode: 'timeout', httpStatus: null, error: 'GBP Place Actions request timed out' };
+  return { status: 'error', errorCode: 'api_error', httpStatus, error: msg };
+}
+
+async function auditLocationBookOnlineLinks(loc, opts = {}) {
+  const expectedUrl = buildExpectedBookOnlineUrl(loc);
+  const googleLocationId = resolveGoogleLocationId(loc);
+  const base = {
+    locationId: loc.id,
+    locationName: loc.name,
+    area: loc.area,
+    googleLocationId,
+    expectedUrl,
+  };
+
+  try {
+    const links = await listPlaceActionLinks(loc, opts);
+    const classified = classifyAppointmentLinks(links, loc);
+    return {
+      ...base,
+      ...classified,
+      totalPlaceActionLinks: links.length,
+      error: null,
+      errorCode: null,
+      httpStatus: 200,
+    };
+  } catch (err) {
+    const failure = classifyFetchError(err);
+    logger.warn(`[gbp-place-actions-audit] ${loc.id} failed (${failure.errorCode}): ${failure.error}`);
+    return {
+      ...base,
+      status: failure.status,
+      issues: [failure.errorCode],
+      matchedLink: null,
+      appointmentLinks: [],
+      totalPlaceActionLinks: 0,
+      error: failure.error,
+      errorCode: failure.errorCode,
+      httpStatus: failure.httpStatus,
+    };
+  }
+}
+
+async function auditAllBookOnlineLinks({
+  locationId = null,
+  gbpService = defaultGbpService,
+  fetchImpl = fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+} = {}) {
+  const targetLocations = locationId
+    ? WAVES_LOCATIONS.filter((loc) => loc.id === locationId)
+    : WAVES_LOCATIONS;
+
+  const locations = await Promise.all(
+    targetLocations.map((loc) => auditLocationBookOnlineLinks(loc, { gbpService, fetchImpl, timeoutMs })),
+  );
+
+  const summary = {
+    total: locations.length,
+    ok: 0,
+    missing: 0,
+    drift: 0,
+    unconfigured: 0,
+    error: 0,
+  };
+  for (const row of locations) {
+    if (Object.prototype.hasOwnProperty.call(summary, row.status)) {
+      summary[row.status] += 1;
+    }
+  }
+
+  return {
+    readOnly: true,
+    checkedAt: new Date().toISOString(),
+    summary,
+    locations,
+  };
+}
+
+module.exports = {
+  PLACE_ACTIONS_API_BASE,
+  BOOK_ONLINE_BASE_URL,
+  BOOK_ONLINE_UTM,
+  ALLOWED_BOOKING_HOSTS,
+  buildExpectedBookOnlineUrl,
+  resolveGoogleLocationId,
+  listPlaceActionLinks,
+  inspectBookOnlineUri,
+  classifyAppointmentLinks,
+  auditLocationBookOnlineLinks,
+  auditAllBookOnlineLinks,
+};

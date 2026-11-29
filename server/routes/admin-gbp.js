@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const gbpService = require('../services/google-business');
+const { auditAllBookOnlineLinks } = require('../services/gbp-place-actions-audit');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { WAVES_LOCATIONS } = require('../config/locations');
 const logger = require('../services/logger');
@@ -729,6 +730,22 @@ router.post('/locations/bulk-edit', async (req, res, next) => {
 
     logger.info(`[gbp-mgmt] Bulk edited "${field}" for ${locationIds.length} locations`);
     res.json({ results, field, locationCount: locationIds.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// =========================================================================
+// GET /place-actions/audit — strictly read-only "Book Online" link & UTM audit
+// =========================================================================
+router.get('/place-actions/audit', async (req, res, next) => {
+  try {
+    const rawLocationId = typeof req.query.locationId === 'string' ? req.query.locationId.trim() : '';
+    if (rawLocationId && !WAVES_LOCATIONS.some((loc) => loc.id === rawLocationId)) {
+      return res.status(400).json({ error: `Unknown locationId: ${rawLocationId}` });
+    }
+    const report = await auditAllBookOnlineLinks({ locationId: rawLocationId || null });
+    res.json(report);
   } catch (err) {
     next(err);
   }
