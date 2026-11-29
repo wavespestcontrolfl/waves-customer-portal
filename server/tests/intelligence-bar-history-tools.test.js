@@ -105,7 +105,7 @@ test('full-text hit: actor-scoped, paired turn + receipts attached', async () =>
         ['dry-run', { dry_run: true, preview: [] }, 'awaiting_approval'],
         ['known-partial', { success: true, warning: 'Synthetic secondary failure' }, 'partially_completed'],
       ].map(([id, result]) => ({ id, thread_id: T1, thread_turn_seq: 2, tool_name: 'send_sms',
-        summary: 'Synthetic lifecycle fixture', status: 'confirmed', result,
+        summary: `fixture-${id}`, status: 'confirmed', result,
         created_at: '2026-08-30T01:00:35Z', consumed_at: '2026-08-30T01:02:05Z' })),
       // A LATER exchange in the same thread (assistant seq 4) → must NOT be attributed
       { id: 'pa-9', thread_id: T1, thread_turn_seq: 4, tool_name: 'create_customer', summary: 'Unrelated', status: 'confirmed', result: JSON.stringify({ success: true }), created_at: '2026-08-30T01:10:00Z', consumed_at: '2026-08-30T01:10:05Z' },
@@ -118,17 +118,19 @@ test('full-text hit: actor-scoped, paired turn + receipts attached', async () =>
   const hit = r.results[0];
   expect(hit.thread_title).toBe('acct-1042 reschedule');
   expect(hit.paired_turn).toEqual({ role: 'user', content: 'move acct-1042 to thursday', truncated: false });
-  expect(hit.receipts.map((x) => [x.id, x.status, x.outcome])).toEqual([
-    ['pa-1', 'confirmed', 'completed'], ['pa-2', 'confirmed', 'failed'], ['pa-3', 'expired', 'never_ran'],
-    ['pa-4', 'confirmed', 'blocked'], ['pa-5', 'confirmed', 'outcome_unknown'],
-    ['empty', 'confirmed', 'outcome_unknown'], ['unknown', 'confirmed', 'outcome_unknown'],
-    ['unknown-error', 'confirmed', 'outcome_unknown'], ['accepted', 'confirmed', 'provider_accepted'],
-    ['partial', 'confirmed', 'partially_completed'], ['missing', 'confirmed', 'outcome_unknown'],
-    ['no-effect', 'confirmed', 'outcome_unknown'], ['warning-only', 'confirmed', 'outcome_unknown'],
-    ['blocked-route', 'confirmed', 'blocked'], ['dry-run', 'confirmed', 'awaiting_approval'],
-    ['known-partial', 'confirmed', 'partially_completed'],
+  // Raw ib_pending_actions.id confirmation credentials must never be leaked to the model.
+  expect(hit.receipts.every((x) => !Object.prototype.hasOwnProperty.call(x, 'id'))).toBe(true);
+  expect(hit.receipts.map((x) => [x.summary, x.status, x.outcome])).toEqual([
+    ['Move → Thu', 'confirmed', 'completed'], ['Notify', 'confirmed', 'failed'], ['Notify again', 'expired', 'never_ran'],
+    ['Draft', 'confirmed', 'blocked'], ['x', 'confirmed', 'outcome_unknown'],
+    ['fixture-empty', 'confirmed', 'outcome_unknown'], ['fixture-unknown', 'confirmed', 'outcome_unknown'],
+    ['fixture-unknown-error', 'confirmed', 'outcome_unknown'], ['fixture-accepted', 'confirmed', 'provider_accepted'],
+    ['fixture-partial', 'confirmed', 'partially_completed'], ['fixture-missing', 'confirmed', 'outcome_unknown'],
+    ['fixture-no-effect', 'confirmed', 'outcome_unknown'], ['fixture-warning-only', 'confirmed', 'outcome_unknown'],
+    ['fixture-blocked-route', 'confirmed', 'blocked'], ['fixture-dry-run', 'confirmed', 'awaiting_approval'],
+    ['fixture-known-partial', 'confirmed', 'partially_completed'],
   ]);
-  expect(hit.receipts.find((x) => x.id === 'pa-9')).toBeUndefined();
+  expect(hit.receipts.find((x) => x.summary === 'Unrelated')).toBeUndefined();
 
   // Query 1 (FTS) is scoped to the actor and uses websearch_to_tsquery.
   const fts = calls[0];

@@ -83,22 +83,59 @@ function clipForm(blob, durationSeconds) {
 // off before its words (reading `{}` there used to drop the recording without a word).
 // `unsent` lets the hook offer to send the same recording again.
 export const UNSENT_MESSAGE = "The words did not come back.";
+export const CLIP_UPLOAD_TIMEOUT_MS = 60000;
 function unsentError() {
   const err = new Error(UNSENT_MESSAGE);
   err.unsent = true;
   return err;
 }
 
-async function postClip(url, blob, durationSeconds, token) {
+function createClipAbort(signal, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+  const timer = timeoutMs > 0
+    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
+    : null;
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+async function postClip(url, blob, durationSeconds, token, { signal, timeoutMs = CLIP_UPLOAD_TIMEOUT_MS } = {}) {
+  const abort = createClipAbort(signal, timeoutMs);
   let r;
+  let data;
   try {
-    r = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: clipForm(blob, durationSeconds) });
-  } catch (e) {
-    if (e?.name === "AbortError") throw e;
-    throw unsentError();
+    try {
+      r = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: clipForm(blob, durationSeconds),
+        signal: abort.signal,
+      });
+    } catch (e) {
+      if (abort.timedOut()) throw unsentError();
+      if (e?.name === "AbortError") throw e;
+      throw unsentError();
+    }
+    // A refusal's body is optional; a 2xx body that cannot be read is a send with no answer.
+    data = r.ok
+      ? await r.json().catch((e) => {
+        if (!abort.timedOut() && e?.name === "AbortError") throw e;
+        throw unsentError();
+      })
+      : await r.json().catch(() => ({}));
+  } finally {
+    abort.cleanup();
   }
-  // A refusal's body is optional; a 2xx body that cannot be read is a send with no answer.
-  const data = r.ok ? await r.json().catch(() => { throw unsentError(); }) : await r.json().catch(() => ({}));
   if (!r.ok) {
     const err = new Error(data?.error || `Transcription failed (HTTP ${r.status})`);
     err.status = r.status;
@@ -114,19 +151,19 @@ async function postClip(url, blob, durationSeconds, token) {
  * word list from its own records). Throws an Error carrying `status` when the
  * server refuses.
  */
-export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId } = {}, token) {
+export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId } = {}, token, options) {
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));
   if (serviceId) ids.set("service_id", String(serviceId));
   const query = ids.toString();
-  return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token);
+  return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, options);
 }
 
 /** One clip to words by the path the recording was made for (`clip.server`, else the per-visit route). */
-export function transcribeClip(blob, durationSeconds, clip, token) {
+export function transcribeClip(blob, durationSeconds, clip, token, options) {
   return clip.server
-    ? transcribeOnServer(blob, durationSeconds, clip, token)
-    : transcribeServiceClip(blob, durationSeconds, clip.serviceId, token);
+    ? transcribeOnServer(blob, durationSeconds, clip, token, options)
+    : transcribeServiceClip(blob, durationSeconds, clip.serviceId, token, options);
 }
 
 // Worded for both cases: no answer at all, or a 2xx answer cut off (the server may have heard it).
@@ -158,24 +195,24 @@ function pageVisible(signal) {
  * words. Resolves null when the person says no; throws the unsent error when the field moved on.
  * `signal` aborts when the mic unmounts: a wait for the page then ends at once.
  */
-export async function transcribeClipWithResend(blob, durationSeconds, clip, token, canResend, signal) {
+export async function transcribeClipWithResend(blob, durationSeconds, clip, token, canResend, signal, options) {
   for (;;) {
     try {
-      return await transcribeClip(blob, durationSeconds, clip, token);
+      return await transcribeClip(blob, durationSeconds, clip, token, { ...options, signal });
     } catch (e) {
-      if (!e?.unsent || !canResend()) throw e;
+      if (!e?.unsent || signal?.aborted || !canResend()) throw e;
       await pageVisible(signal);
-      if (!canResend()) throw e;
+      if (signal?.aborted || !canResend()) throw e;
       if (!window.confirm(RESEND_QUESTION)) return null;
       // Another tab can sign out or switch login while the question is open: check again.
-      if (!canResend()) throw e;
+      if (signal?.aborted || !canResend()) throw e;
     }
   }
 }
 
 /** The older per-visit upload (GATE_TECH_DICTATION_UPLOAD): the same clip, the visit's own route. */
-export function transcribeServiceClip(blob, durationSeconds, serviceId, token) {
-  return postClip(`${API_BASE}/tech/services/${encodeURIComponent(serviceId)}/dictation`, blob, durationSeconds, token);
+export function transcribeServiceClip(blob, durationSeconds, serviceId, token, options) {
+  return postClip(`${API_BASE}/tech/services/${encodeURIComponent(serviceId)}/dictation`, blob, durationSeconds, token, options);
 }
 
 /**
