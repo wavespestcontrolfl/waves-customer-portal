@@ -13,6 +13,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
 import BidReadinessCard from "./BidReadinessCard";
+import BidWorkflowBanners from "./BidWorkflowBanners";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
 // records the operator's decisions; nothing here sends a message to a buyer or a contractor.
@@ -533,6 +534,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         {message && <ActionFeedback error={isFailure(message)} className="mb-3">{message}</ActionFeedback>}
 
         <BidReadinessCard readiness={readiness} />
+        <BidWorkflowBanners bid={bid} />
 
         {extras && (
           <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />

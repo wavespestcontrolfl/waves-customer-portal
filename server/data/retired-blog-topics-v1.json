@@ -1,10 +1,34 @@
 {
-  "_comment": "Blog posts retired in the 2026-10-01 prune (owner approved D1). Each 301s to merged_into on the hub. The topic-targeting gate refuses a NEW blog on a retired URL or topic; grow merged_into as a refresh instead. 45 of the 51 first proposed: get-rid-of-bagworms became the outdoor-bagworm winner, get-rid-of-webworms (fall webworms) and get-rid-of-crickets-in-lakewood-ranch-fl (house crickets) have no matching live page, and the Sarasota-spoke sarasota-active-pests-by-neighborhood stays live (owner 10-01); pest-transmitted-diseases stays live (owner 10-01: 3 backlinks, no fitting page); venice-dollar-spot-fungus-lawn-treatment stays live (no live page covers dollar spot management; Codex on astro #650) as a `live: true` row: its URL is not refused (refreshes are the point) but its topic still is, so the engine grows the live post instead of writing a sibling. kid-safe-lawn, get-rid-of-boxelder-bugs and gutter-pest-control are deleted with NO redirect (redirected: false; merged_into is the closest live page to refresh). Add a row whenever a post is merged away. `topics` are the canonical phrasings the gate matches (with the slug leaf); an empty list = URL protection only (too generic to match on). 2026-10-22: quarterly-pest-control merged into what-to-expect-pest-control-visit (Search Console audit, left-out pages plan D1, owner approved; astro #702).",
+  "_comment": "Blog posts retired in the 2026-10-01 prune (owner approved D1). Each 301s to merged_into on the hub. The topic-targeting gate refuses a NEW blog on a retired URL or topic; grow merged_into as a refresh instead. 45 of the 51 first proposed: get-rid-of-bagworms became the outdoor-bagworm winner, get-rid-of-webworms (fall webworms) and get-rid-of-crickets-in-lakewood-ranch-fl (house crickets) have no matching live page, and the Sarasota-spoke sarasota-active-pests-by-neighborhood stays live (owner 10-01); pest-transmitted-diseases stays live (owner 10-01: 3 backlinks, no fitting page); venice-dollar-spot-fungus-lawn-treatment stays live (no live page covers dollar spot management; Codex on astro #650) as a `live: true` row: its URL is not refused (refreshes are the point) but its topic still is, so the engine grows the live post instead of writing a sibling. kid-safe-lawn, get-rid-of-boxelder-bugs and gutter-pest-control are deleted with NO redirect (redirected: false; merged_into is the closest live page to refresh). Add a row whenever a post is merged away. `topics` are the canonical phrasings the gate matches (with the slug leaf); an empty list = URL protection only (too generic to match on). 2026-10-22: quarterly-pest-control merged into what-to-expect-pest-control-visit (Search Console audit, left-out pages plan D1, owner approved; astro #702). 2026-11-28: consolidated 148 duplicate/thin blog posts in astro #975 (owner approved; including venice-dollar-spot-fungus-lawn-treatment -> large-patch-fungus-lakewood-ranch-fl). Consolidated duplicate city/thin URLs carry url_only: true (URL protection + link rewriting without broad slug-token topic blocks).",
   "retired_on": "2026-10-01",
   "posts": [
     {
+      "url": "/lawn-care/december-lawn-care-bradenton-fl/",
+      "merged_into": "/lawn-care/dormant-lawn-venice-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/dollarweed-control-venice-fl/",
+      "merged_into": "/lawn-care/types-of-weeds-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/fall-armyworms-parrish-fl/",
+      "merged_into": "/lawn-care/tropical-sod-webworms-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/fall-lawn-recovery-bradenton-fl/",
+      "merged_into": "/lawn-care/fall-lawn-mistakes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/lawn-care/get-rid-of-lawn-pest/",
-      "merged_into": "/lawn-care/lawn-pests-in-venice-fl/",
+      "merged_into": "/lawn-care/get-rid-of-chinch-bugs-bradenton-fl/",
       "topics": []
     },
     {
@@ -17,8 +41,14 @@
       ]
     },
     {
+      "url": "/lawn-care/gray-leaf-spot-bradenton-fl/",
+      "merged_into": "/lawn-care/large-patch-fungus-lakewood-ranch-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/lawn-care/healthy-soil/",
-      "merged_into": "/lawn-care/soil-test-parrish-fl/",
+      "merged_into": "/lawn-care/st-augustine-lawn-turning-brown/",
       "topics": [
         "healthy lawn soil",
         "improve lawn soil"
@@ -35,12 +65,30 @@
       ]
     },
     {
+      "url": "/lawn-care/lawn-burweed-stickers-prevention/",
+      "merged_into": "/lawn-care/pre-emergent-herbicides-lakewood-ranch-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/lawn-care-companies-lakewood-ranch-fl/",
+      "merged_into": "/lawn-care/national-chain-vs-local-lawn-care-vs-diy/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/lawn-care/lawn-care-hacks/",
       "merged_into": "/lawn-care/mowing-height-by-grass-type/",
       "topics": [
         "lawn care hacks",
         "lawn hacks"
       ]
+    },
+    {
+      "url": "/lawn-care/lawn-pests-in-venice-fl/",
+      "merged_into": "/lawn-care/get-rid-of-chinch-bugs-bradenton-fl/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/lawn-care/lawn-watering-tips/",
@@ -53,8 +101,110 @@
       ]
     },
     {
+      "url": "/lawn-care/liquid-aeration/",
+      "merged_into": "/lawn-care/core-aeration-in-venice-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/mole-crickets-bahia-sarasota-fl/",
+      "merged_into": "/lawn-care/white-grubs-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/new-sod-care/",
+      "merged_into": "/lawn-care/plugging-st-augustine-grass-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/november-lawn-care-parrish-fl/",
+      "merged_into": "/lawn-care/fall-lawn-mistakes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/nutsedge-control-parrish-fl/",
+      "merged_into": "/lawn-care/types-of-weeds-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/october-lawn-care-bradenton-fl/",
+      "merged_into": "/lawn-care/fall-lawn-mistakes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/october-lawn-fertilization-sarasota-fl/",
+      "merged_into": "/lawn-care/fertilizer-blackout-sarasota-county/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/post-emergent-herbicides-lakewood-ranch-fl/",
+      "merged_into": "/lawn-care/types-of-weeds-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/pre-emergent-weed-control-lakewood-ranch-fl/",
+      "merged_into": "/lawn-care/pre-emergent-herbicides-lakewood-ranch-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/rain-gauge-irrigation-schedule-venice-fl/",
+      "merged_into": "/lawn-care/overwatering-lawn-vs-underwatering/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/rust-fungus-lawn-north-port-fl/",
+      "merged_into": "/lawn-care/large-patch-fungus-lakewood-ranch-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/salt-tolerant-grass-coastal-venice-fl/",
+      "merged_into": "/lawn-care/types-of-grass-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/sarasota-fairy-ring-lawn-disease/",
+      "merged_into": "/pest-control/mushrooms-venice-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/sarasota-lawn-yellowing-micronutrient-deficiency/",
+      "merged_into": "/lawn-care/st-augustine-lawn-turning-brown/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/soil-moisture-meter-overwatering-lawn-lakewood-ranch-fl/",
+      "merged_into": "/lawn-care/overwatering-lawn-vs-underwatering/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/soil-test-parrish-fl/",
+      "merged_into": "/lawn-care/st-augustine-lawn-turning-brown/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/st-augustine-grass-parrish-fl/",
+      "merged_into": "/lawn-care/types-of-grass-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/lawn-care/st-augustine-lawn-care-bradenton-fl/",
-      "merged_into": "/lawn-care/st-augustine-grass-parrish-fl/",
+      "merged_into": "/lawn-care/types-of-grass-sarasota-fl/",
       "topics": [
         "st augustine lawn care",
         "st augustine lawn care schedule",
@@ -62,9 +212,32 @@
       ]
     },
     {
+      "url": "/lawn-care/st-augustine-mowing-mistakes/",
+      "merged_into": "/lawn-care/mowing-height-by-grass-type/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/st-augustine-shade-under-oaks-venice-fl/",
+      "merged_into": "/lawn-care/types-of-grass-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/top-dressing-lawn-with-topsoil-southwest-florida/",
+      "merged_into": "/lawn-care/core-aeration-in-venice-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/torpedograss-palmetto-fl/",
+      "merged_into": "/lawn-care/types-of-weeds-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/lawn-care/venice-dollar-spot-fungus-lawn-treatment/",
-      "merged_into": "/lawn-care/venice-dollar-spot-fungus-lawn-treatment/",
-      "live": true,
+      "merged_into": "/lawn-care/large-patch-fungus-lakewood-ranch-fl/",
       "topics": [
         "dollar spot",
         "dollar spot fungus",
@@ -78,6 +251,78 @@
         "water grass",
         "water grass weed"
       ]
+    },
+    {
+      "url": "/lawn-care/winter-ryegrass-overseeding-north-port-fl/",
+      "merged_into": "/lawn-care/dormant-lawn-venice-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/winter-weed-control-bradenton-fl/",
+      "merged_into": "/lawn-care/pre-emergent-herbicides-lakewood-ranch-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/zoysia-grass-southwest-florida/",
+      "merged_into": "/lawn-care/types-of-grass-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/lawn-care/zoysia-vs-st-augustine-lakewood-ranch-fl/",
+      "merged_into": "/lawn-care/types-of-grass-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/mosquito/are-mosquito-misting-systems-safe/",
+      "merged_into": "/mosquito/mosquito-misting-system-vs-barrier-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/mosquito/get-rid-of-mosquitoes/",
+      "merged_into": "/mosquito/professional-mosquito-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/mosquito/mosquito-treatment-guide-lakewood-ranch/",
+      "merged_into": "/mosquito/professional-mosquito-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/mosquito/no-see-um-vs-mosquito-bites/",
+      "merged_into": "/pest-control/no-see-um-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/mosquito/screens-vs-standing-water-swfl-home/",
+      "merged_into": "/mosquito/mosquitoes-breeding-in-patio-drains/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/mosquito/standing-water-checklist-swfl-patio/",
+      "merged_into": "/mosquito/mosquitoes-breeding-in-patio-drains/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/armadillo-holes/",
+      "merged_into": "/pest-control/lawn-mound-identification-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/banana-spiders-southwest-florida/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/bed-bug-treatment-bradenton/",
@@ -97,11 +342,155 @@
       ]
     },
     {
+      "url": "/pest-control/beetle-or-cockroach/",
+      "merged_into": "/pest-control/cockroach-types-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/black-widow-vs-brown-widow/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/can-cockroaches-bite/",
+      "merged_into": "/pest-control/cockroach-types-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/can-dog-fleas-live-in-human-hair/",
+      "merged_into": "/pest-control/get-rid-of-fleas/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/colorful-spiders-southwest-florida-guide/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/common-house-spiders-swfl/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/deterring-wasps-naturally/",
+      "merged_into": "/pest-control/get-rid-of-wasps/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/difference-between-pest-control-and-extermination/",
+      "merged_into": "/pest-control/one-time-pest-control-vs-ongoing-plan/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/do-dirt-daubers-sting/",
+      "merged_into": "/pest-control/mud-dauber-wasps/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/do-mud-daubers-sting/",
+      "merged_into": "/pest-control/mud-dauber-wasps/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/do-pest-control-sprays-harm-pets-sarasota/",
+      "merged_into": "/pest-control/what-pest-control-is-safe-for-pets/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/does-baking-soda-kill-ants/",
+      "merged_into": "/pest-control/how-do-i-get-rid-of-sugar-ants/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/door-sweep-stops-ants-roaches-bradenton-fl/",
+      "merged_into": "/pest-control/garage-door-seal-roaches-parrish-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/drain-flies-sarasota-bathrooms-kitchens/",
+      "merged_into": "/pest-control/get-rid-of-drain-flies/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/flea-bites-on-humans/",
+      "merged_into": "/pest-control/get-rid-of-fleas/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/florida-woods-cockroach/",
+      "merged_into": "/pest-control/cockroach-types-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/flying-ants-in-bradenton-fl/",
+      "merged_into": "/termite/termite-swarmers/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/found-a-dead-rat/",
+      "merged_into": "/pest-control/what-do-dead-mice-smell-like/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-aphids/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-argentine-ants/",
+      "merged_into": "/pest-control/get-rid-of-ants/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-armyworms/",
+      "merged_into": "/lawn-care/tropical-sod-webworms-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-bagworm-moths-bradenton/",
-      "merged_into": "/pest-control/get-rid-of-bagworms/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
       "topics": [
         "bagworm moths"
       ]
+    },
+    {
+      "url": "/pest-control/get-rid-of-bagworms/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-big-headed-ants/",
+      "merged_into": "/pest-control/get-rid-of-ants/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-biting-midges/",
+      "merged_into": "/pest-control/no-see-um-bradenton-fl/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/get-rid-of-black-ants/",
@@ -120,11 +509,29 @@
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-brown-banded-cockroaches/",
+      "merged_into": "/pest-control/cockroach-types-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-brown-recluse-spiders/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-carpenter-ants/",
       "merged_into": "/pest-control/dangerous-ants-in-florida/",
       "topics": [
         "carpenter ants"
       ]
+    },
+    {
+      "url": "/pest-control/get-rid-of-centipedes/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/get-rid-of-crazy-ants/",
@@ -133,6 +540,12 @@
         "crazy ants",
         "tawny crazy ants"
       ]
+    },
+    {
+      "url": "/pest-control/get-rid-of-crickets-in-lakewood-ranch-fl/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/get-rid-of-earwigs/",
@@ -150,6 +563,36 @@
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-flying-ants/",
+      "merged_into": "/termite/termite-swarmers/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-fruit-flies/",
+      "merged_into": "/pest-control/get-rid-of-drain-flies/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-ghost-ants-in-sarasota/",
+      "merged_into": "/pest-control/how-do-i-get-rid-of-sugar-ants/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-gnats/",
+      "merged_into": "/pest-control/get-rid-of-drain-flies/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-grubs/",
+      "merged_into": "/lawn-care/white-grubs-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-hornets/",
       "merged_into": "/pest-control/get-rid-of-wasps/",
       "topics": [
@@ -158,15 +601,33 @@
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-mice/",
+      "merged_into": "/pest-control/mice-in-attic/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-millipedes/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-mole-crickets-sarasota-fl/",
-      "merged_into": "/lawn-care/mole-crickets-bahia-sarasota-fl/",
+      "merged_into": "/lawn-care/white-grubs-bradenton-fl/",
       "topics": [
         "mole crickets"
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-moles/",
+      "merged_into": "/pest-control/lawn-mound-identification-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-norway-rats/",
-      "merged_into": "/pest-control/get-rid-of-roof-rats-lakewood-ranch/",
+      "merged_into": "/pest-control/roof-rats-attic-vents/",
       "topics": [
         "norway rats",
         "brown rats",
@@ -181,6 +642,12 @@
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-pavement-ants/",
+      "merged_into": "/pest-control/get-rid-of-ants/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-pests/",
       "merged_into": "/pest-control/local-pest-control-tips/",
       "topics": []
@@ -193,6 +660,30 @@
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-phorid-flies-lakewood-ranch/",
+      "merged_into": "/pest-control/get-rid-of-drain-flies/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-pillbugs-in-lakewood-ranch-fl/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-powderpost-beetles/",
+      "merged_into": "/termite/wdo-inspection-bradenton-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-rats-in-bradenton/",
+      "merged_into": "/pest-control/get-rid-of-rats-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-roaches/",
       "merged_into": "/pest-control/can-cockroaches-play-dead/",
       "topics": [
@@ -202,11 +693,35 @@
     },
     {
       "url": "/pest-control/get-rid-of-rodents-lakewood-ranch/",
-      "merged_into": "/pest-control/get-rid-of-roof-rats-lakewood-ranch/",
+      "merged_into": "/pest-control/roof-rats-attic-vents/",
       "topics": [
         "rodents",
         "rodent control"
       ]
+    },
+    {
+      "url": "/pest-control/get-rid-of-roof-rats-lakewood-ranch/",
+      "merged_into": "/pest-control/roof-rats-attic-vents/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-rover-ants-in-lakewood-ranch-fl/",
+      "merged_into": "/pest-control/tiny-ant-identification-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-scale-insects/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-silverfish/",
+      "merged_into": "/pest-control/silverfish-earwig-booklice-identification/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/get-rid-of-spiders/",
@@ -224,6 +739,12 @@
       ]
     },
     {
+      "url": "/pest-control/get-rid-of-ticks/",
+      "merged_into": "/pest-control/get-rid-of-fleas/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/get-rid-of-wasp-nest/",
       "merged_into": "/pest-control/get-rid-of-wasps/",
       "topics": [
@@ -231,6 +752,18 @@
         "wasp nest removal",
         "paper wasp nest"
       ]
+    },
+    {
+      "url": "/pest-control/get-rid-of-webworms/",
+      "merged_into": "/lawn-care/tropical-sod-webworms-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/get-rid-of-weevils/",
+      "merged_into": "/pest-control/get-rid-of-pantry-moths/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/get-rid-of-white-footed-ants/",
@@ -241,11 +774,23 @@
     },
     {
       "url": "/pest-control/get-rid-of-yellow-jackets/",
-      "merged_into": "/pest-control/yellow-jacket-vs-wasp/",
+      "merged_into": "/pest-control/florida-wasp-identification/",
       "topics": [
         "yellow jackets",
         "yellow jacket nest"
       ]
+    },
+    {
+      "url": "/pest-control/get-rid-rat-holes-in-yard/",
+      "merged_into": "/pest-control/get-rid-of-rats-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/gnats-vs-fruit-flies/",
+      "merged_into": "/pest-control/get-rid-of-drain-flies/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/gutter-pest-control/",
@@ -257,12 +802,54 @@
       ]
     },
     {
+      "url": "/pest-control/honeybee-vs-yellow-jacket/",
+      "merged_into": "/pest-control/florida-wasp-identification/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/how-long-do-bed-bugs-live/",
+      "merged_into": "/pest-control/get-rid-of-bed-bugs-lakewood-ranch-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/how-long-to-get-rid-of-cockroaches/",
+      "merged_into": "/pest-control/get-rid-of-cockroaches/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/how-to-get-rid-of-house-centipedes/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/hurricane-season-pest-control/",
-      "merged_into": "/pest-control/pest-prevention/",
+      "merged_into": "/pest-control/seasonal-pest-calendar-sarasota-fl/",
       "topics": [
         "hurricane season pests",
         "pests after hurricane"
       ]
+    },
+    {
+      "url": "/pest-control/is-it-worth-getting-an-exterminator/",
+      "merged_into": "/pest-control/how-much-should-you-spend-on-pest-control/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/is-pest-control-worth-it-in-bradenton-fl/",
+      "merged_into": "/pest-control/how-much-should-you-spend-on-pest-control/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/lubber-grasshoppers-southwest-florida-homeowners-guide/",
+      "merged_into": "/pest-control/eastern-lubber-grasshopper-florida/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/midge-fly-parrish-fl/",
@@ -273,11 +860,65 @@
       ]
     },
     {
+      "url": "/pest-control/millipede-vs-centipede-southwest-florida/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/murderous-hornets-southwest-florida/",
+      "merged_into": "/pest-control/florida-wasp-identification/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/neem-oil-for-whiteflies/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/nursery-web-spiders/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/palm-fronds-touching-roof-rats/",
+      "merged_into": "/pest-control/roof-rats-attic-vents/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/pest-control-costs-2025/",
+      "merged_into": "/pest-control/how-much-should-you-spend-on-pest-control/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/pest-control-in-lakewood-ranch/",
       "merged_into": "/pest-control/local-pest-control-tips/",
       "topics": [
         "new homeowner pest control checklist"
       ]
+    },
+    {
+      "url": "/pest-control/pest-control-spray/",
+      "merged_into": "/pest-control/what-pest-control-is-safe-for-pets/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/pest-havens-in-sarasota-landscaping/",
+      "merged_into": "/pest-control/shrubs-touching-house-pests/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/pest-prevention/",
+      "merged_into": "/pest-control/seasonal-pest-calendar-sarasota-fl/",
+      "topics": [],
+      "url_only": true
     },
     {
       "url": "/pest-control/quarterly-pest-control/",
@@ -288,23 +929,47 @@
     },
     {
       "url": "/pest-control/rainy-season-pest-control/",
-      "merged_into": "/seasonal/florida-pest-pressure-by-season/",
+      "merged_into": "/pest-control/seasonal-pest-calendar-sarasota-fl/",
       "topics": [
         "rainy season pests",
         "bugs after rain"
       ]
     },
     {
+      "url": "/pest-control/rat-or-mouse-identification-florida/",
+      "merged_into": "/pest-control/get-rid-of-rats-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/rodent-control-guide-lakewood-ranch-fl/",
-      "merged_into": "/pest-control/get-rid-of-roof-rats-lakewood-ranch/",
+      "merged_into": "/pest-control/roof-rats-attic-vents/",
       "topics": [
         "rodent control guide",
         "rodent exterminator"
       ]
     },
     {
+      "url": "/pest-control/roof-rats-biology/",
+      "merged_into": "/pest-control/roof-rats-attic-vents/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/sand-fleas-southwest-florida/",
+      "merged_into": "/mosquito/biting-bugs-in-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/silverfish-size/",
+      "merged_into": "/pest-control/silverfish-earwig-booklice-identification/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/skip-the-guesswork-diy-pest-control-vs-pro/",
-      "merged_into": "/pest-control/is-it-worth-getting-an-exterminator/",
+      "merged_into": "/pest-control/how-much-should-you-spend-on-pest-control/",
       "topics": [
         "diy pest control vs pro",
         "diy pest control vs professional",
@@ -312,8 +977,62 @@
       ]
     },
     {
+      "url": "/pest-control/smokybrown-cockroach-swfl/",
+      "merged_into": "/pest-control/cockroach-types-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/spider-identification/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/spiders-southwest-florida-home/",
+      "merged_into": "/pest-control/why-spiders-come-back-after-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/spotted-orb-weaver/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/stinging-wasps-southwest-florida/",
+      "merged_into": "/pest-control/florida-wasp-identification/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/taexx-system-new-home-lakewood-ranch/",
+      "merged_into": "/pest-control/in-wall-pest-control/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/tiny-cockroach/",
+      "merged_into": "/pest-control/get-rid-of-german-cockroaches/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/waves-pest-control-opens-new-location-in-sarasota-fl/",
+      "merged_into": "/pest-control-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/what-do-centipedes-eat/",
+      "merged_into": "/pest-control/florida-millipedes-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/pest-control/what-do-exterminators-get-rid-of/",
-      "merged_into": "/pest-control/difference-between-pest-control-and-extermination/",
+      "merged_into": "/pest-control/one-time-pest-control-vs-ongoing-plan/",
       "topics": [
         "what do exterminators get rid of",
         "what does an exterminator do"
@@ -321,46 +1040,166 @@
     },
     {
       "url": "/pest-control/what-is-the-difference-between-pest-control-and-exterminator/",
-      "merged_into": "/pest-control/difference-between-pest-control-and-extermination/",
+      "merged_into": "/pest-control/one-time-pest-control-vs-ongoing-plan/",
       "topics": [
         "difference between pest control and exterminator",
         "pest control vs exterminator"
       ]
     },
     {
+      "url": "/pest-control/year-round-fleas-ticks-sarasota/",
+      "merged_into": "/pest-control/get-rid-of-fleas/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/yellow-garden-spiders/",
+      "merged_into": "/pest-control/florida-spiders-identification-guide/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/pest-control/yellow-jacket-vs-wasp/",
+      "merged_into": "/pest-control/florida-wasp-identification/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/seasonal/august-pest-invasion-in-bradenton/",
-      "merged_into": "/seasonal/florida-pest-pressure-by-season/",
+      "merged_into": "/pest-control/seasonal-pest-calendar-sarasota-fl/",
       "topics": [
         "august pests",
         "summer pest invasion"
       ]
     },
     {
+      "url": "/seasonal/florida-pest-pressure-by-season/",
+      "merged_into": "/pest-control/seasonal-pest-calendar-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/bora-care-bradenton-fl/",
+      "merged_into": "/termite/termite-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/bugs-that-look-like-termites/",
+      "merged_into": "/termite/what-do-termites-look-like/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/buying-vs-renting-termite-bait-stations/",
+      "merged_into": "/termite/sentricon-termite-bait-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/drywood-termites-bradenton-fl/",
+      "merged_into": "/termite/get-rid-of-drywood-termites/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/termite/drywood-termites-in-palmetto-fl/",
-      "merged_into": "/termite/drywood-termites-bradenton-fl/",
+      "merged_into": "/termite/get-rid-of-drywood-termites/",
       "topics": [
         "drywood termites"
       ]
     },
     {
+      "url": "/termite/drywood-vs-subterranean-termites/",
+      "merged_into": "/termite/get-rid-of-drywood-termites/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/get-rid-of-dampwood-termites/",
+      "merged_into": "/termite/what-do-termites-look-like/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/get-rid-of-flying-termites/",
+      "merged_into": "/termite/termite-swarmers/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/how-did-termites-get-into-your-house-lakewood-ranch-fl/",
+      "merged_into": "/termite/concrete-termites-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/termite-bait-stations/",
+      "merged_into": "/termite/sentricon-termite-bait-southwest-florida/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/termite/termite-infestation-in-parrish/",
-      "merged_into": "/termite/termite-infestation-in-venice/",
+      "merged_into": "/termite/termite-damage-sarasota-fl/",
       "topics": [
         "termite infestation",
         "signs of termite infestation"
       ]
     },
     {
+      "url": "/termite/termite-infestation-in-venice/",
+      "merged_into": "/termite/termite-damage-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/termite-infestation-lakewood-ranch/",
+      "merged_into": "/termite/termite-damage-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/termite-infestation-sarasota-fl/",
+      "merged_into": "/termite/termite-damage-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/termite-infestations-in-bradenton-fl/",
+      "merged_into": "/termite/termite-damage-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/termite-liquid-treatment-venice-fl/",
+      "merged_into": "/termite/termite-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/termite/termite-prevention-in-bradenton/",
-      "merged_into": "/termite/termite-infestation-lakewood-ranch/",
+      "merged_into": "/termite/termite-damage-sarasota-fl/",
       "topics": [
         "termite prevention",
         "how to prevent termites"
       ]
     },
     {
+      "url": "/termite/termite-size/",
+      "merged_into": "/termite/what-do-termites-look-like/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/termite-treatment-bradenton-fl/",
+      "merged_into": "/termite/termite-treatment/",
+      "topics": [],
+      "url_only": true
+    },
+    {
       "url": "/termite/termite-trenching-in-bradenton-fl/",
-      "merged_into": "/termite/termite-liquid-treatment-venice-fl/",
+      "merged_into": "/termite/termite-treatment/",
       "topics": [
         "termite trenching",
         "trench and treat termites"
@@ -373,6 +1212,48 @@
         "termite damage cost",
         "cost of termite damage"
       ]
+    },
+    {
+      "url": "/termite/waves-pest-control-venice-new-location/",
+      "merged_into": "/pest-control-venice-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/termite/wood-touching-soil-termites/",
+      "merged_into": "/termite/concrete-termites-sarasota-fl/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/tree-shrub/crape-myrtle-powdery-mildew-parrish-fl/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/tree-shrub/croton-scale-hibiscus-mealybug-palmetto-fl/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/tree-shrub/get-rid-of-treehoppers/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/tree-shrub/mulch-placement-around-shrubs-swfl/",
+      "merged_into": "/pest-control/shrubs-touching-house-pests/",
+      "topics": [],
+      "url_only": true
+    },
+    {
+      "url": "/tree-shrub/shrub-diseases-sarasota-fl/",
+      "merged_into": "/tree-shrub/signs-shrubs-have-pest-problem/",
+      "topics": [],
+      "url_only": true
     }
   ]
 }

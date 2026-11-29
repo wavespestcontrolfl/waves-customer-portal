@@ -7591,4 +7591,5 @@ module.exports = {
   RESERVICE_MIXED_REQUEST_HINT,
   reportedPestLane,
   reportedLaneSet,
+  PEST_COMPLAINT_TIEBREAK,
 };

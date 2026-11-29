@@ -30,7 +30,12 @@ function Detail({ id, onBack, onGone }) {
   return (
     <div>
       <button type="button" style={{ ...s.small, marginBottom: 12 }} onClick={onBack}>Back</button>
-      {error && <div role="alert" style={s.error}>{error}</div>}
+      {error && (
+        <div role="alert" style={{ ...s.error, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <span>{error}</span>
+          <button type="button" style={s.small} onClick={() => { setError(''); void read(); }}>Retry</button>
+        </div>
+      )}
       {!quote && !error && <p role="status" style={s.muted}>Loading estimate…</p>}
       {quote && (
         <div>
@@ -69,7 +74,14 @@ export default function TechMyEstimates() {
       <Detail id={openId} onBack={() => close()} onGone={() => close('This estimate is no longer in your list.')} />
     );
   }
-  if (error) return <div role="alert" style={s.error}>{error}</div>;
+  if (error) {
+    return (
+      <div role="alert" style={{ ...s.error, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <span>{error}</span>
+        <button type="button" style={s.small} onClick={() => { setError(''); setVersion((v) => v + 1); }}>Retry</button>
+      </div>
+    );
+  }
   if (!rows) return <p role="status" style={s.muted}>Loading your estimates…</p>;
   return (
     <div>

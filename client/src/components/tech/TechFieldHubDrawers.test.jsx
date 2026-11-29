@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import TechFieldShell from './TechFieldShell';
+import TechNavigationLock from './TechNavigationLock';
+
+vi.mock('./AddToHomeScreenHint', () => ({ default: () => null }));
+
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      date: '2026-11-28',
+      stopCount: 4,
+      totalLawnSqft: 12000,
+      estimatedRigLoads: {
+        tank_110_1: { gallons: 24, fullTanks: 0.22 },
+        tank_110_2: { gallons: null, treeShrubStops: 1 },
+        flowzone_4_gal: { gallons: 3, fills: 1 },
+        bg_1_gal: { gallons: 0.5, fills: 1 },
+      },
+      walesOrder: [{ step: 1, code: 'PREFILL', label: 'Pre-fill tank 25-50%' }],
+      rinsateRules: ['Never dump on storm drains.'],
+      routeWarnings: [],
+      products: [
+        { id: 'p1', name: 'CrossCheck Plus', epaRegNumber: '279-3206', signalWord: 'CAUTION', activeIngredient: 'Bifenthrin', sdsUrl: '/labels/crosscheck-sds.pdf' },
+      ],
+    }),
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderFieldShell() {
+  return render(
+    <TechNavigationLock>
+      <MemoryRouter initialEntries={['/admin/today']}>
+        <Routes>
+          <Route path="/admin/today" element={<TechFieldShell techRole="technician" />}>
+            <Route index element={<div>Today route</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </TechNavigationLock>,
+  );
+}
+
+it('opens the Emergency SOS drawer with 65-gal fresh-water eye flush, 1-tap calls, and cached SDS lookup', async () => {
+  renderFieldShell();
+  fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
+  expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
+  expect(screen.getAllByText(/65-gal fresh-water tank/i).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
+  expect(screen.getByRole('link', { name: /Poison Control/i })).toHaveAttribute('href', 'tel:18002221222');
+  await waitFor(() => expect(screen.getByText('CrossCheck Plus')).toBeInTheDocument());
+});
+
+it('opens the Mix drawer with morning route loads and offline top-off/spreader tabs', async () => {
+  renderFieldShell();
+  fireEvent.click(screen.getByRole('button', { name: 'Mix' }));
+  expect(screen.getByRole('dialog', { name: 'Mix and Calculators' })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText(/12,000 measured lawn sq ft/i)).toBeInTheDocument());
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Top-Off' }));
+  expect(screen.getByText(/Add 60 gal water \+ 45 units product/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Spreader & T&S' }));
+  expect(screen.getByText(/135 lb total → 3 whole 50-lb bag/i)).toBeInTheDocument();
+  expect(screen.getByText(/1\.3 lb/i)).toBeInTheDocument();
+});

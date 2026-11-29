@@ -143,7 +143,7 @@ describe('evaluate — geo (the #476 / #491 shapes)', () => {
 
 describe('evaluate — entity ownership (the #490 shape)', () => {
   test('#490: a second Taexx post is blocked because the in-wall post owns the entity', () => {
-    const r = gate.evaluate(blog({ query: 'house came with taexx', title: 'Your New Lakewood Ranch Home Came With Taexx: What It Misses', slug: '/pest-control/taexx-system-new-home-lakewood-ranch/' }), { corpus: CORPUS });
+    const r = gate.evaluate(blog({ query: 'house came with taexx', title: 'Your New Parrish Home Came With Taexx: What It Misses', slug: '/pest-control/taexx-system-new-home-parrish/' }), { corpus: CORPUS });
     expect(r.ok).toBe(false);
     expect(r.findings).toHaveLength(1);
     expect(r.findings[0]).toMatchObject({ severity: 'P0', code: gate.CODES.CANNIBALIZES_EXISTING, entities: ['taexx'], owners: ['/pest-control/in-wall-pest-control/'] });
@@ -1172,12 +1172,24 @@ describe('retired topics', () => {
     }
   });
 
-  test('only the deliberately generic retirements have no topic (URL protection only)', () => {
+  test('only the deliberately generic topic-protected retirements have no topic (URL protection only)', () => {
     const { topicKey, RETIRED_POSTS } = gate._internals;
     const urlOnly = RETIRED_POSTS
-      .filter((p) => ![...(p.topics || []), p.url.split('/').filter(Boolean).pop().replace(/-/g, ' ')].some((t) => topicKey(t)))
+      .filter((p) => !p.url_only && ![...(p.topics || []), p.url.split('/').filter(Boolean).pop().replace(/-/g, ' ')].some((t) => topicKey(t)))
       .map((p) => p.url).sort();
     expect(urlOnly).toEqual(['/lawn-care/get-rid-of-lawn-pest/', '/pest-control/get-rid-of-pests/', '/pest-control/pest-control-in-lakewood-ranch/']);
+  });
+
+  test('#975 consolidated URLs block recreating the retired URL and resolve links without hijacking broad topics', () => {
+    const slugBlocked = gate.evaluate(blog({ slug: '/pest-control/taexx-system-new-home-lakewood-ranch/', query: 'taexx tubes' }), { requireCorpus: false });
+    expect(slugBlocked.findings.find((f) => f.code === gate.CODES.RETIRED_TOPIC)).toMatchObject({
+      url: '/pest-control/taexx-system-new-home-lakewood-ranch/',
+      merged_into: '/pest-control/in-wall-pest-control/',
+    });
+    const broadTermite = gate.evaluate(blog({ query: 'termite cost', category: 'termite' }), { requireCorpus: false });
+    expect(broadTermite.findings.filter((f) => f.code === gate.CODES.RETIRED_TOPIC)).toEqual([]);
+    const { resolveRetiredLinks } = require('../services/content/retired-blog-links');
+    expect(resolveRetiredLinks(['/pest-control/taexx-system-new-home-lakewood-ranch/'])).toEqual(['/pest-control/in-wall-pest-control/']);
   });
 
   test('"getting rid of" / "eliminating" phrasing is framing too, pre- and post-draft (local codex pass 2)', () => {
@@ -1286,38 +1298,55 @@ describe('retired topics', () => {
     }
   });
 
-  test('a live topic owner: its topic is refused for NEW blogs, its own URL and its refreshes are not', async () => {
+  test('venice dollar spot was consolidated in #975: retired URL + topic refuse new posts and resolve links to large-patch', async () => {
     const f = gate.evaluate(blog({ query: 'dollar spot treatment', category: 'lawn-care' }), { requireCorpus: false }).findings.find((x) => x.code === gate.CODES.RETIRED_TOPIC);
-    expect(f).toMatchObject({ url: '/lawn-care/venice-dollar-spot-fungus-lawn-treatment/' });
-    expect(f.message).toMatch(/live post/);
-    for (const query of ['dollar spot management', 'dollar spot on st augustine', 'what causes dollar spot in lawns']) {
-      expect(gate.evaluate(blog({ query, category: 'lawn-care' }), { requireCorpus: false }).findings.find((x) => x.code === gate.CODES.RETIRED_TOPIC)).toMatchObject({ url: '/lawn-care/venice-dollar-spot-fungus-lawn-treatment/' });
-    }
-    expect(gate.evaluate(blog({ query: 'dollar weed control', category: 'lawn-care' }), { requireCorpus: false }).findings.filter((x) => x.code === gate.CODES.RETIRED_TOPIC)).toEqual([]);
-    // Words from different fields never combine into the phrase (codex r5).
-    expect(gate.evaluate(blog({ query: 'lawn fungus guide', category: 'lawn-care', targeting: 'dollar weed control\u001eGray leaf spot treatment' }), { requireCorpus: false }).findings.filter((x) => x.code === gate.CODES.RETIRED_TOPIC)).toEqual([]);
-    // Nor in a primary field (codex r6).
-    expect(gate.evaluate(blog({ query: 'dollar weed vs gray leaf spot', category: 'lawn-care' }), { requireCorpus: false }).findings.filter((x) => x.code === gate.CODES.RETIRED_TOPIC)).toEqual([]);
-    // A field that itself spans lines still matches (codex r6).
-    expect(gate.evaluate(blog({ query: 'lawn fungus guide', category: 'lawn-care', targeting: 'What is\nDollar\nspot?' }), { requireCorpus: false }).findings.find((x) => x.code === gate.CODES.RETIRED_TOPIC)).toBeTruthy();
-    // Through the real extractor: frontmatter meta + headings.
-    const { extraTargetingOf } = gate._internals;
-    if (extraTargetingOf) {
-      const targeting = extraTargetingOf({ frontmatter: { meta_description: 'Dollar weed guide', secondary_keywords: ['gray leaf spot'] } });
-      expect(gate.evaluate(blog({ query: 'lawn fungus guide', category: 'lawn-care', targeting }), { requireCorpus: false }).findings.filter((x) => x.code === gate.CODES.RETIRED_TOPIC)).toEqual([]);
-    }
-    // Only in the other targeting fields (codex r4).
-    expect(gate.evaluate(blog({ query: 'lawn fungus guide', title: 'Lawn Fungus in Venice', category: 'lawn-care', targeting: 'Dollar spot on St. Augustine: what to do' }), { requireCorpus: false }).findings.find((x) => x.code === gate.CODES.RETIRED_TOPIC)).toMatchObject({ url: '/lawn-care/venice-dollar-spot-fungus-lawn-treatment/' });
+    expect(f).toMatchObject({
+      url: '/lawn-care/venice-dollar-spot-fungus-lawn-treatment/',
+      merged_into: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/',
+    });
     const row = await gate.evaluateBlogPostRow({ slug: 'venice-dollar-spot-fungus-lawn-treatment', status: 'published' });
-    expect(row.skipped).toBe('already_live');
-    expect(gate.evaluate({ actionType: 'refresh_existing_page', query: 'dollar spot' }, { requireCorpus: false }).ok).toBe(true);
+    expect(row.ok).toBe(false);
+    expect(row.findings[0].code).toBe(gate.CODES.RETIRED_TOPIC);
     const { resolveRetiredLinks } = require('../services/content/retired-blog-links');
-    expect(resolveRetiredLinks(['/lawn-care/venice-dollar-spot-fungus-lawn-treatment/'])).toEqual(['/lawn-care/venice-dollar-spot-fungus-lawn-treatment/']);
+    expect(resolveRetiredLinks(['/lawn-care/venice-dollar-spot-fungus-lawn-treatment/'])).toEqual(['/lawn-care/large-patch-fungus-lakewood-ranch-fl/']);
   });
 
-  test('registry size is deliberate (45 retired of 51 proposed on 10-01, quarterly-pest-control on 10-22, plus 1 live topic owner)', () => {
-    expect(gate._internals.RETIRED_POSTS.filter((p) => !p.live)).toHaveLength(46);
-    expect(gate._internals.RETIRED_POSTS.filter((p) => p.live).map((p) => p.url)).toEqual(['/lawn-care/venice-dollar-spot-fungus-lawn-treatment/']);
+  test('a live topic owner: its topic is refused for NEW blogs, its own URL and its refreshes are not', () => {
+    const { retiredTopicFindings, extraTargetingOf } = gate._internals;
+    const syntheticLive = [{
+      url: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/',
+      merged_into: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/',
+      live: true,
+      topics: ['dollar spot', 'dollar spot fungus', 'dollar spot treatment'],
+    }];
+    const find = (opts) => retiredTopicFindings({ category: 'lawn-care', posts: syntheticLive, ...opts }).find((x) => x.code === gate.CODES.RETIRED_TOPIC);
+    const f = find({ query: 'dollar spot treatment' });
+    expect(f).toMatchObject({ url: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/' });
+    expect(f.message).toMatch(/live post/);
+    for (const query of ['dollar spot management', 'dollar spot on st augustine', 'what causes dollar spot in lawns']) {
+      expect(find({ query })).toMatchObject({ url: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/' });
+    }
+    expect(find({ query: 'dollar weed control' })).toBeUndefined();
+    // Words from different fields never combine into the phrase (codex r5).
+    expect(find({ query: 'lawn fungus guide', targeting: 'dollar weed control\u001eGray leaf spot treatment' })).toBeUndefined();
+    // Nor in a primary field (codex r6).
+    expect(find({ query: 'dollar weed vs gray leaf spot' })).toBeUndefined();
+    // A field that itself spans lines still matches (codex r6).
+    expect(find({ query: 'lawn fungus guide', targeting: 'What is\nDollar\nspot?' })).toBeTruthy();
+    // Through the real extractor: frontmatter meta + headings.
+    if (extraTargetingOf) {
+      const targeting = extraTargetingOf({ frontmatter: { meta_description: 'Dollar weed guide', secondary_keywords: ['gray leaf spot'] } });
+      expect(find({ query: 'lawn fungus guide', targeting })).toBeUndefined();
+    }
+    // Only in the other targeting fields (codex r4).
+    expect(find({ query: 'lawn fungus guide', title: 'Lawn Fungus in Venice', targeting: 'Dollar spot on St. Augustine: what to do' })).toMatchObject({ url: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/' });
+    // Own URL is not blocked when urlOnly: true (refreshes stay open).
+    expect(find({ slug: '/lawn-care/large-patch-fungus-lakewood-ranch-fl/', urlOnly: true })).toBeUndefined();
+  });
+
+  test('registry size is deliberate (45 retired on 10-01, quarterly-pest-control on 10-22, 148 consolidated in #975)', () => {
+    expect(gate._internals.RETIRED_POSTS.filter((p) => !p.live)).toHaveLength(194);
+    expect(gate._internals.RETIRED_POSTS.filter((p) => p.live)).toHaveLength(0);
   });
 
   test('quarterly pest control is merged into the visit post (2026-10-22): its topic is refused, its links resolve there', () => {
