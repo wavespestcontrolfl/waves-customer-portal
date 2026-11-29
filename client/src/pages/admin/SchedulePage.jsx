@@ -7662,15 +7662,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
-      {card.serviceId && (
-        <HomeNoteSection
-          key={card.serviceId}
-          request={adminFetch}
-          path={`/admin/schedule/${card.serviceId}/home-note`}
-          serviceId={card.serviceId}
-          framed
-        />
-      )}
+      <HomeNoteSection key={card.serviceId} request={adminFetch} serviceId={card.serviceId} framed />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}

@@ -252,9 +252,11 @@ const confirmedNote = (out) => {
 };
 const movedToOtherCustomer = (pin, customerId) => Boolean(pin && customerId && pin.customerId && customerId !== pin.customerId);
 // An open draft keeps its own route when a refreshed brief carries no note (a failed lookup) or another stop member supplies it.
-const noteRoute = (picked, pin, path) => {
+const noteRoute = (picked, pin, path, serviceId) => {
   if (path) return path;
-  return picked ? visitNotePath(picked.id) : (pin && pin.route) || null;
+  if (picked) return visitNotePath(picked.id);
+  if (pin && pin.route) return pin.route;
+  return serviceId ? visitNotePath(serviceId) : null;
 };
 
 function useHomeNoteDictation({ customerId, serviceId, pinRef, onSpoken }) {
@@ -326,7 +328,7 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   const pinMoved = pinnedMemberMoved(services, pin);
   const livePin = livePinOf(pin, stopKey, wrongCustomer || pinMoved);
   const shownDraft = livePin ? draft : null;
-  const route = noteRoute(picked, livePin, fed ? null : path);
+  const route = noteRoute(picked, livePin, fed ? null : path, fed ? null : serviceId);
   const pinRef = useRef(null);
   pinRef.current = livePin;
   const onSpoken = useCallback((spoken) => setDraft((prev) => appendHomeNoteText(prev, spoken)), []);
