@@ -11038,7 +11038,7 @@ async function generateLeadSynopsis(transcription, facts = {}) {
       messages: [{
         role: 'user',
         content: `Role:
-You are a Sales Strategist and Customer Experience Analyst for Waves Pest Control & Lawn Care, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties). You think like a local business owner — direct, practical, no corporate fluff.
+You are a Sales Strategist and Customer Experience Analyst for Waves Pest Control, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties). You think like a local business owner — direct, practical, no corporate fluff.
 
 Analyze the following lead interaction (call transcription or SMS thread):
 ${transcription}
