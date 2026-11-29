@@ -18,6 +18,7 @@ const { readSiteOneProductUse } = require('./tech-scorecard-siteone-use');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
 const { readTruck } = require('./tech-rewards-scores');
+const { PAYOUT_ELIGIBLE_SOURCES } = require('./review-incentives');
 const { callbackCreditByTechnician, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-credit');
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
 
@@ -96,10 +97,11 @@ async function readMonthlyReviewsPart(technicianId, monthWin, conn) {
     `SELECT COUNT(*)::int AS total
        FROM review_incentive_payouts
       WHERE technician_id = ?
+        AND source = ANY(?)
         AND COALESCE(status, '') NOT IN ('voided', 'cancelled', 'rejected', 'reversed')
         AND (COALESCE(earned_at, created_at) AT TIME ZONE 'America/New_York')::date >= ?::date
         AND (COALESCE(earned_at, created_at) AT TIME ZONE 'America/New_York')::date <= ?::date`,
-    [technicianId, monthWin.from, monthWin.to],
+    [technicianId, PAYOUT_ELIGIBLE_SOURCES, monthWin.from, monthWin.to],
   )).rows[0];
   const reviewCount = Number(row?.total) || 0;
   return {
