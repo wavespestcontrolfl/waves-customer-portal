@@ -14,6 +14,8 @@
 // Pure policy + optional lazy read of feature-gates for `defaultAction`.
 // Never contacts a customer or writes to the database.
 
+const MAX_SLA_HOURS = 8760; // 1 year cap prevents Date overflow on corrupt metadata
+
 const PERSON_HOLD_REASONS = Object.freeze([
   'termite_wdo_signoff',
   'commercial_bid_proposal',
@@ -52,14 +54,14 @@ const STANDING_OWNERSHIP = Object.freeze({
   estimate_drafts_unsent: {
     who: 'either',
     slaHours: 4,
-    autoGate: 'leadEstimateAutoSend',
+    eligibilityCheck: 'leadEstimateAutoSend',
     defaultAction: 'escalate_to_person',
     holdReason: null,
   },
   estimates_expiring: {
     who: 'either',
     slaHours: 4,
-    autoGate: 'estimateEngagementFollowup',
+    eligibilityCheck: 'estimateEngagementFollowup',
     defaultAction: 'escalate_to_person',
     holdReason: null,
   },
@@ -91,7 +93,7 @@ const STANDING_OWNERSHIP = Object.freeze({
   payments_failed_today: {
     who: 'either',
     slaHours: 24,
-    autoGate: 'dunningCustomerSchedule',
+    eligibilityCheck: 'dunningCustomerSchedule',
     defaultAction: 'escalate_to_person',
     holdReason: null,
   },
@@ -118,7 +120,7 @@ const STANDING_OWNERSHIP = Object.freeze({
   inventory_unit_review: {
     who: 'either',
     slaHours: 72,
-    autoGate: 'inventoryUnitAutofix',
+    eligibilityCheck: 'inventoryUnitAutofix',
     defaultAction: 'escalate_to_person',
     holdReason: null,
   },
@@ -186,22 +188,56 @@ const SLA_HOURS_BY_AREA = Object.freeze({
   System: 24,
 });
 
-function gateLive(gateName) {
-  if (!gateName) return false;
+// Verify every prerequisite a background worker requires before claiming a
+// standing queue runs automatically (`auto_execute`). Fail closed on missing
+// prerequisites or narrow allowlist rollouts so uncovered items stay visible.
+function workerAutoEligible(checkName) {
+  if (!checkName) return false;
   try {
     const fg = require('./feature-gates');
-    return typeof fg.isEnabled === 'function' && fg.isEnabled(gateName) === true;
+    const isOn = (name) => typeof fg.isEnabled === 'function' && fg.isEnabled(name) === true;
+    if (checkName === 'leadEstimateAutoSend') {
+      if (!isOn('leadEstimateAutomation') || !isOn('leadEstimateAutoSend')) return false;
+      const { leadEstimateAutoSendConfigFromEnv } = require('../services/lead-estimate-auto-send');
+      return leadEstimateAutoSendConfigFromEnv(process.env).createdAfter !== null;
+    }
+    if (checkName === 'dunningCustomerSchedule') {
+      if (!isOn('dunningCustomerSchedule') || !isOn('dunningLadder90')) return false;
+      const status = typeof fg.dunningCustomerScheduleAllowlistStatus === 'function'
+        ? fg.dunningCustomerScheduleAllowlistStatus()
+        : { configured: true };
+      return !status.configured;
+    }
+    return isOn(checkName);
   } catch {
     return false;
   }
 }
 
-function resolveStandingOwnership(alertId) {
+function computeDeadlineFromAnchor(anchorAt, slaHours, now = new Date()) {
+  if (!anchorAt) return { dueAt: null, overdue: false };
+  const anchorMs = new Date(anchorAt).getTime();
+  if (!Number.isFinite(anchorMs)) return { dueAt: null, overdue: false };
+  const dueMs = anchorMs + slaHours * 3600 * 1000;
+  if (!Number.isFinite(dueMs)) return { dueAt: null, overdue: false };
+  try {
+    const dueAt = new Date(dueMs).toISOString();
+    const nowMs = now instanceof Date ? now.getTime() : Date.now();
+    return { dueAt, overdue: Number.isFinite(nowMs) && nowMs > dueMs };
+  } catch {
+    return { dueAt: null, overdue: false };
+  }
+}
+
+function resolveStandingOwnership(alertId, { oldestCreatedAt = null, now = new Date() } = {}) {
   const entry = STANDING_OWNERSHIP[String(alertId || '')] || DEFAULT_STANDING_POLICY;
-  const autoReady = entry.who === 'either' && entry.autoGate && gateLive(entry.autoGate);
+  const autoReady = entry.who === 'either' && entry.eligibilityCheck && workerAutoEligible(entry.eligibilityCheck);
+  const { dueAt, overdue } = computeDeadlineFromAnchor(oldestCreatedAt, entry.slaHours, now);
   return {
     who: entry.who,
     slaHours: entry.slaHours,
+    dueAt,
+    overdue,
     defaultAction: autoReady ? 'auto_execute' : entry.defaultAction,
     holdReason: entry.holdReason || null,
   };
@@ -221,33 +257,38 @@ function holdReasonForAlert(category, meta = {}) {
 function resolveAlertDeadline({ area, category, who, createdAt, metadata = {}, now = new Date() } = {}) {
   const meta = metadata && typeof metadata === 'object' ? metadata : {};
   const holdReason = holdReasonForAlert(category, meta);
-  const metaSla = Number(meta.slaHours);
-  const slaHours = Number.isFinite(metaSla) && metaSla > 0
-    ? metaSla
-    : (who === 'claude' ? 24 : (SLA_HOURS_BY_AREA[area] ?? 24));
-
-  let dueAt = null;
-  let overdue = false;
-  if (createdAt) {
-    const createdMs = new Date(createdAt).getTime();
-    if (Number.isFinite(createdMs)) {
-      const dueMs = createdMs + slaHours * 3600 * 1000;
-      dueAt = new Date(dueMs).toISOString();
-      const nowMs = now instanceof Date ? now.getTime() : Date.now();
-      overdue = Number.isFinite(nowMs) && nowMs > dueMs;
-    }
+  // Human holds take strict precedence over stamped/inferred `who` so held
+  // categories (disputes, WDO, commercial, legal, weekly email) stay in the
+  // person filter and never claim claude_runner or escalate_to_person.
+  const effectiveWho = holdReason ? 'person' : who;
+  const fallbackSla = effectiveWho === 'claude' ? 24 : (SLA_HOURS_BY_AREA[area] ?? 24);
+  const rawSla = Number(meta.slaHours);
+  const candidateSla = Number.isFinite(rawSla) && rawSla > 0 && rawSla <= MAX_SLA_HOURS ? rawSla : fallbackSla;
+  let deadline = computeDeadlineFromAnchor(createdAt, candidateSla, now);
+  let slaHours = candidateSla;
+  if (createdAt && deadline.dueAt === null && candidateSla !== fallbackSla) {
+    slaHours = fallbackSla;
+    deadline = computeDeadlineFromAnchor(createdAt, fallbackSla, now);
   }
 
   let defaultAction;
-  if (who === 'claude') defaultAction = 'claude_runner';
-  else if (holdReason) defaultAction = 'hold_for_person';
-  else if (who === 'either') defaultAction = 'escalate_to_person';
+  if (holdReason) defaultAction = 'hold_for_person';
+  else if (effectiveWho === 'claude') defaultAction = 'claude_runner';
+  else if (effectiveWho === 'either') defaultAction = 'escalate_to_person';
   else defaultAction = 'person_review';
 
-  return { slaHours, dueAt, overdue, defaultAction, holdReason };
+  return {
+    who: effectiveWho,
+    slaHours,
+    dueAt: deadline.dueAt,
+    overdue: deadline.overdue,
+    defaultAction,
+    holdReason,
+  };
 }
 
 module.exports = {
+  MAX_SLA_HOURS,
   PERSON_HOLD_REASONS,
   STANDING_OWNERSHIP,
   DEFAULT_STANDING_POLICY,

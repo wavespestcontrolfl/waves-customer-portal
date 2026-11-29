@@ -160,6 +160,59 @@ function excludeInternalLeads(qb) {
 // The notification bell adapter (toNotifications below) reshapes these
 // into notification-table-shaped objects with `id: 'live:<id>'`,
 // `read_at: null`, `created_at: now`.
+function oldestTimestamp(rows) {
+  let oldest = null;
+  let oldestMs = Infinity;
+  for (const r of rows || []) {
+    if (!r?.created_at) continue;
+    const ms = new Date(r.created_at).getTime();
+    if (Number.isFinite(ms) && ms < oldestMs) {
+      oldestMs = ms;
+      oldest = new Date(ms).toISOString();
+    }
+  }
+  return oldest;
+}
+
+// Portal inbox open asks (owner 2026-11-28, Track 5): reuse portal-inbox.js's
+// canonical scopes so handled portal chats (marked Done) and staff-created
+// source='admin' service requests are excluded, and both link straight to
+// /admin/communications#tab=portal with an oldestCreatedAt SLA anchor.
+async function appendPortalInboxStandingAlerts(alerts, failures) {
+  const { openChats, openRequests } = require('./portal-inbox');
+  try {
+    const pendingEsc = (await openChats(db).select('e.id', 'e.created_at')) || [];
+    if (pendingEsc.length > 0) {
+      alerts.push({
+        id: 'ai_escalations_pending',
+        kind: 'action',
+        severity: 'warn',
+        count: pendingEsc.length,
+        label: `${pendingEsc.length} pending portal chat escalation${pendingEsc.length === 1 ? '' : 's'}`,
+        href: '/admin/communications#tab=portal',
+        oldestCreatedAt: oldestTimestamp(pendingEsc),
+        members: queueMembers(pendingEsc.map((r) => r.id)),
+      });
+    }
+  } catch (err) { failures.push({ id: 'ai_escalations_pending' }); logger.error(`[dashboard-alerts] ai_escalations_pending: ${err.message}`); }
+
+  try {
+    const newReqs = (await openRequests(db).where('r.status', 'new').select('r.id', 'r.created_at')) || [];
+    if (newReqs.length > 0) {
+      alerts.push({
+        id: 'service_requests_new',
+        kind: 'action',
+        severity: 'warn',
+        count: newReqs.length,
+        label: `${newReqs.length} new customer service request${newReqs.length === 1 ? '' : 's'}`,
+        href: '/admin/communications#tab=portal',
+        oldestCreatedAt: oldestTimestamp(newReqs),
+        members: queueMembers(newReqs.map((r) => r.id)),
+      });
+    }
+  } catch (err) { failures.push({ id: 'service_requests_new' }); logger.error(`[dashboard-alerts] service_requests_new: ${err.message}`); }
+}
+
 async function computeDashboardAlertsUncached({ fresh = false } = {}) {
   const today = etDateString();
   const alerts = [];
@@ -906,39 +959,7 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     }
   } catch (err) { failures.push({ id: 'customer_duplicates_review' }); logger.error(`[dashboard-alerts] customer_duplicates_review: ${err.message}`); }
 
-  // Orphaned AI chat escalations (owner 2026-11-28, Track 5): fold into the
-  // unified standing checks so pending escalations no longer hide unseen.
-  try {
-    const pendingEsc = (await db('ai_escalations').where({ status: 'pending' }).select('id')) || [];
-    if (pendingEsc.length > 0) {
-      alerts.push({
-        id: 'ai_escalations_pending',
-        kind: 'action',
-        severity: 'warn',
-        count: pendingEsc.length,
-        label: `${pendingEsc.length} pending AI escalation${pendingEsc.length === 1 ? '' : 's'} to review`,
-        href: '/admin/agents?tab=escalations',
-        members: queueMembers(pendingEsc.map((r) => r.id)),
-      });
-    }
-  } catch (err) { failures.push({ id: 'ai_escalations_pending' }); logger.error(`[dashboard-alerts] ai_escalations_pending: ${err.message}`); }
-
-  // Orphaned customer portal service requests (owner 2026-11-28, Track 5):
-  // surface unworked new requests in the unified queue.
-  try {
-    const newReqs = (await db('service_requests').where({ status: 'new' }).select('id')) || [];
-    if (newReqs.length > 0) {
-      alerts.push({
-        id: 'service_requests_new',
-        kind: 'action',
-        severity: 'warn',
-        count: newReqs.length,
-        label: `${newReqs.length} new customer service request${newReqs.length === 1 ? '' : 's'}`,
-        href: '/admin/customers',
-        members: queueMembers(newReqs.map((r) => r.id)),
-      });
-    }
-  } catch (err) { failures.push({ id: 'service_requests_new' }); logger.error(`[dashboard-alerts] service_requests_new: ${err.message}`); }
+  await appendPortalInboxStandingAlerts(alerts, failures);
 
   // Everything not explicitly tagged above is a passive watch-state alarm; the
   // client separates do-this-now actions from alerts on `kind`, and urgent

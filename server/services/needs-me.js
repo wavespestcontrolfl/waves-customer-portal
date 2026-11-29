@@ -43,7 +43,6 @@ const AREA_BY_PATH = [
   [/^\/admin\/pipeline(\/|\?|$)/, 'Estimates'],
   [/^\/admin\/(invoices|billing)/, 'Billing'],
   [/^\/admin\/communications/, 'Comms'],
-  [/^\/admin\/agents\/?\?(.*&)?tab=escalations(&|$)/, 'Comms'],
   [/^\/admin\/customers/, 'Customers'],
   [/^\/admin\/inventory/, 'Inventory'],
   [/^\/admin\/(dispatch|schedule)/, 'Schedule'],
@@ -143,7 +142,7 @@ function sentAlertView(row, meta) {
   return shown;
 }
 
-function mapAlertRow(stored, now = new Date()) {
+function mapAlertRow(stored, now) {
   const meta = parseMeta(stored.metadata);
   const row = sentAlertView(stored, meta);
   // Composed only with ALL its parts, a valid allowlisted subject included:
@@ -169,8 +168,8 @@ function mapAlertRow(stored, now = new Date()) {
   const unsorted = !has.severity && row.category !== 'ops_digest' && !TRIGGER_REGISTRY[meta.triggerKey];
   const detail = boundedDetail(legacyDigestBody ? row.body : row.detail);
   const area = has.area ? meta.area : inferredArea(row);
-  const who = has.who ? meta.who : (row.category === 'ops_digest' && meta.audience === 'engineering' ? 'claude' : 'person');
-  const deadline = resolveAlertDeadline({ area, category: row.category, who, createdAt: row.created_at, metadata: meta, now });
+  const rawWho = has.who ? meta.who : (row.category === 'ops_digest' && meta.audience === 'engineering' ? 'claude' : 'person');
+  const deadline = resolveAlertDeadline({ area, category: row.category, who: rawWho, createdAt: row.created_at, metadata: meta, now });
   return {
     kind: 'alert',
     id: row.id,
@@ -184,7 +183,7 @@ function mapAlertRow(stored, now = new Date()) {
     ...digestLinks(row),
     subject: has.subject ? { type: meta.subject.type, id: meta.subject.id } : legacySubject(row, meta),
     doneWhen: has.doneWhen ? meta.doneWhen : null,
-    who,
+    who: deadline.who,
     slaHours: deadline.slaHours,
     dueAt: deadline.dueAt,
     overdue: deadline.overdue,
@@ -202,8 +201,8 @@ function mapAlertRow(stored, now = new Date()) {
 // A standing condition clears itself at zero (docs/admin-notifications.md section 1).
 // Ownership and SLA come from config/needs-me-ownership.js (owner 2026-11-28: AI default
 // owner + deadlines, keeping only the short hold list for a person).
-function mapStanding(alert) {
-  const ownership = resolveStandingOwnership(alert.id);
+function mapStanding(alert, now) {
+  const ownership = resolveStandingOwnership(alert.id, { oldestCreatedAt: alert.oldestCreatedAt || null, now });
   return {
     kind: 'standing',
     id: `live:${alert.id}`,
@@ -220,13 +219,13 @@ function mapStanding(alert) {
     doneWhen: 'count_zero',
     who: ownership.who,
     slaHours: ownership.slaHours,
-    dueAt: null,
-    overdue: false,
+    dueAt: ownership.dueAt,
+    overdue: ownership.overdue,
     defaultAction: ownership.defaultAction,
     holdReason: ownership.holdReason,
     // Standing conditions are first-class, not legacy rows with inferred parts.
     derived: false,
-    createdAt: null,
+    createdAt: alert.oldestCreatedAt || null,
     members: alert.members || null,
   };
 }
@@ -348,7 +347,7 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
       for (const failure of result.failures || []) {
         warnings.push({ source: 'dashboard_alerts', generator: failure.id, error: 'unavailable' });
       }
-      return (result.alerts || []).map(mapStanding);
+      return (result.alerts || []).map((a) => mapStanding(a, generatedAt));
     });
   }
 

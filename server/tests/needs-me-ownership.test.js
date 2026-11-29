@@ -69,14 +69,65 @@ describe('needs-me AI default ownership and deadlines', () => {
     });
   });
 
-  test('orphaned AI escalations map cleanly to Comms area', () => {
-    const esc = mapStanding({ id: 'ai_escalations_pending', count: 6, label: '6 pending AI escalations to review', href: '/admin/agents?tab=escalations' });
+  test('orphaned portal escalations link to Portal tab and compute standing overdue deadlines', () => {
+    const now = new Date('2026-11-28T20:00:00.000Z');
+    const esc = mapStanding({
+      id: 'ai_escalations_pending',
+      count: 6,
+      label: '6 pending portal chat escalations',
+      href: '/admin/communications#tab=portal',
+      oldestCreatedAt: '2026-11-28T14:00:00.000Z',
+    }, now);
     expect(esc).toMatchObject({
       id: 'live:ai_escalations_pending',
       area: 'Comms',
       who: 'either',
       slaHours: 4,
+      dueAt: '2026-11-28T18:00:00.000Z',
+      overdue: true,
     });
+  });
+
+  test('human holds take precedence over stamped claude/either ownership and invalid huge slaHours falls back safely', () => {
+    const now = new Date('2026-11-28T20:00:00.000Z');
+    const disputeStampedClaude = mapAlertRow({
+      id: 'd1', category: 'dispute', title: 'Dispute', body: 'Chargeback', link: '/admin/invoices',
+      metadata: { area: 'Billing', severity: 'needs-you', who: 'claude', doneWhen: 'resolved', slaHours: 1e15 },
+      created_at: '2026-11-28T10:00:00.000Z', read_at: null,
+    }, now);
+    expect(disputeStampedClaude).toMatchObject({
+      who: 'person',
+      defaultAction: 'hold_for_person',
+      holdReason: 'refund_or_billing_dispute',
+      slaHours: 24,
+      dueAt: '2026-11-29T10:00:00.000Z',
+      overdue: false,
+    });
+
+    const wdoStampedEither = mapAlertRow({
+      id: 'w1', category: 'wdo_report', title: 'WDO report', body: 'Needs license signature', link: '/admin/schedule',
+      metadata: { area: 'Schedule', severity: 'needs-you', who: 'either', doneWhen: 'signed' },
+      created_at: '2026-11-28T10:00:00.000Z', read_at: null,
+    }, now);
+    expect(wdoStampedEither).toMatchObject({
+      who: 'person',
+      defaultAction: 'hold_for_person',
+      holdReason: 'termite_wdo_signoff',
+    });
+  });
+
+  test('estimate_drafts_unsent does not claim auto_execute when prerequisites or CREATED_AFTER are unset', () => {
+    const prevAuto = process.env.GATE_LEAD_ESTIMATE_AUTOMATION;
+    const prevSend = process.env.GATE_LEAD_ESTIMATE_AUTO_SEND;
+    const prevCutoff = process.env.LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER;
+    delete process.env.LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER;
+    try {
+      expect(resolveStandingOwnership('estimate_drafts_unsent').defaultAction).toBe('escalate_to_person');
+    } finally {
+      if (prevAuto !== undefined) process.env.GATE_LEAD_ESTIMATE_AUTOMATION = prevAuto;
+      if (prevSend !== undefined) process.env.GATE_LEAD_ESTIMATE_AUTO_SEND = prevSend;
+      if (prevCutoff !== undefined) process.env.LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER = prevCutoff;
+    }
   });
 
   test('alert rows compute dueAt, overdue, and holdReason deterministically', () => {
