@@ -1448,7 +1448,7 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     t.openai.receive(created('d1'));
     await waitFor(() => answers(t).length > 0);
     expect(brain.ask).toHaveBeenCalledTimes(1);
-    expect(brain.ask).toHaveBeenCalledWith('When is my next visit?', expect.objectContaining({ onSoft: expect.any(Function), softMs: 6000, deadlineMs: 20000 }));
+    expect(brain.ask).toHaveBeenCalledWith('When is my next visit?', expect.objectContaining({ onSoft: expect.any(Function), softMs: bridgeMod.BRIDGE_HOLD_MS, deadlineMs: 20000 }));
     expect(answers(t)).toEqual([{ type: 'session.commentary.append', delegation_id: 'd1', content: 'Your next visit is Tuesday.' }]);
     // a second delegation gets only the words after the first
     t.openai.receive(said('And how much is it?', 6000, 7000));
@@ -2583,5 +2583,58 @@ describe('outbound audio volume optimizer (LUT gain + soft-clip limiter)', () =>
     t3.openai.receive({ type: 'session.output_audio.delta', delta: spiky.toString('base64') });
     const spikySent = t3.twilio.sent.filter((m) => m.event === 'media').map((m) => m.media.payload);
     expect(maxAbsOf(spikySent[0])).toBeLessThanOrEqual(OUTBOUND_LIMITER_CEILING);
+  });
+
+  test('buildLiveInstructions includes SPOKEN_DYNAMICS_ADDENDUM before trial/tools limits and pickHoldingReply adapts to caller topic', async () => {
+    const { buildLiveInstructions, SPOKEN_DYNAMICS_ADDENDUM, TOOLS_LIMITS, TRIAL_LIMITS, pickHoldingReply, BRIDGE_HOLD_MS } = bridgeMod;
+    expect(BRIDGE_HOLD_MS).toBe(2200);
+    const trialPrompt = buildLiveInstructions({ tools: false });
+    expect(trialPrompt).toContain(SPOKEN_DYNAMICS_ADDENDUM);
+    expect(trialPrompt.indexOf(SPOKEN_DYNAMICS_ADDENDUM)).toBeLessThan(trialPrompt.indexOf(TRIAL_LIMITS));
+
+    const toolsPrompt = buildLiveInstructions({ tools: true });
+    expect(toolsPrompt).toContain(SPOKEN_DYNAMICS_ADDENDUM);
+    expect(toolsPrompt.indexOf(SPOKEN_DYNAMICS_ADDENDUM)).toBeLessThan(toolsPrompt.indexOf(TOOLS_LIMITS));
+
+    expect(pickHoldingReply('Do you have any open times in Bradenton tomorrow?')).toBe('Let me check open times for you.');
+    expect(pickHoldingReply('How much does quarterly pest control cost?')).toBe('Let me check pricing on that.');
+    expect(pickHoldingReply('Do you treat wasps and ghost ants?')).toBe('One second while I check that for you.');
+    expect(pickHoldingReply('Hello there')).toBe('Still pulling that up.');
+  });
+
+  test('slow delegation holding line classifies only caller words, never the preceding agent sentence', async () => {
+    let releaseAsk;
+    const brain = {
+      ask: jest.fn((_text, opts) => new Promise((resolve) => {
+        // Trigger the soft holding callback once ask starts
+        setImmediate(() => { if (opts && opts.onSoft) opts.onSoft(); });
+        releaseAsk = () => resolve('Quarterly pest starts at $139.');
+      })),
+      end: jest.fn(async () => {}),
+    };
+    const t = setup({
+      deps: {
+        toolsOn: () => true,
+        brainFactory: async () => brain,
+        transcriptQuietMs: 0,
+        brainSoftMs: 5000,
+        brainHardMs: 20000,
+      },
+    });
+    await t.ready();
+    // Agent mentions open appointment times first; caller then asks about pricing.
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Would you like me to check open appointment times tomorrow?', start_ms: 100, end_ms: 900 });
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'How much does it cost?', start_ms: 1200, end_ms: 1900 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-price', target: 'client' }, offset_ms: 100 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price'));
+    const holdMsg = t.openai.sent.find((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price');
+    expect(holdMsg.content).toBe('Let me check pricing on that.');
+    // Brain still received the full combined prompt (agent + caller)
+    expect(brain.ask.mock.calls[0][0]).toContain('Agent just said: Would you like me to check open appointment times tomorrow?');
+    expect(brain.ask.mock.calls[0][0]).toContain('Caller said: How much does it cost?');
+    releaseAsk();
+    await waitFor(() => t.openai.sent.filter((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price').length === 2);
+    t.twilioStop();
+    await finalized(t);
   });
 });
