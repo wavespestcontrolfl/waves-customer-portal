@@ -45,7 +45,7 @@ const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
 const { flexCandidateRules } = require('./flex-tier');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
-const { routeCost, routeOrderCovers, clusterShare } = require('./route-model');
+const { routeCost, routeOrderCovers, adjacentRouteStopIds, clusterShare } = require('./route-model');
 const { techStartPointsLive, techStartPoint, START_COLUMNS } = require('../scheduling/tech-start-point');
 const { ROAD_LEGS, roadLegsOf } = require('./road-check');
 const { occupiedRows, windowsOverlap } = require('../scheduling/occupancy');
@@ -576,15 +576,17 @@ function certifiedRouteOrderIds(service, cand, stops, siblings) {
 // Lawn + T&S or Pest + Rodent/Termite on the same route day while keeping
 // separate visits/invoices). Reuses current-conflict.js samePlace so multi-home
 // accounts never pair across properties, and ignores unassigned stops.
+function isSameTechCoVisitPartner(service, techId, stop) {
+  if (!service?.customer_id || !techId || !stop) return false;
+  return stop.technician_id != null
+    && String(stop.technician_id) === String(techId)
+    && String(stop.customer_id || '') === String(service.customer_id)
+    && samePlace(stop, service);
+}
+
 function hasSameTechCoVisit(service, techId, stops) {
   if (!service?.customer_id || !techId || !Array.isArray(stops) || !stops.length) return false;
-  const custId = String(service.customer_id);
-  const tid = String(techId);
-  return stops.some((stop) => stop
-    && stop.technician_id != null
-    && String(stop.technician_id) === tid
-    && String(stop.customer_id || '') === custId
-    && samePlace(stop, service));
+  return stops.some((stop) => isSameTechCoVisitPartner(service, techId, stop));
 }
 
 function sameCoords(a, b) {
@@ -595,18 +597,43 @@ function sameCoords(a, b) {
     && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-5);
 }
 
+// Verify the immediate route neighbor (prev or next by stop ID in the placed
+// chain) IS an active matching partner stop (same tech, customer, premise, and
+// coordinates) with 0 detour — prevents an unrelated co-located neighbor from
+// satisfying the pairing exception when the real partner sits elsewhere.
+function hasAdjacentSameTechCoVisit(service, techId, stops, visit, cost) {
+  if (!cost || cost.detourMinutes !== 0 || !visit || !visit.geo) return false;
+  const partnerById = new Map();
+  for (const stop of (stops || [])) {
+    if (stop && stop.id != null && isSameTechCoVisitPartner(service, techId, stop)) {
+      partnerById.set(String(stop.id), stop);
+    }
+  }
+  if (!partnerById.size) return false;
+  const { prevIds, nextIds } = adjacentRouteStopIds(stops, visit);
+  const matchesPartner = (id) => {
+    const partner = partnerById.get(String(id));
+    return Boolean(partner && sameCoords(partner.geo, visit.geo));
+  };
+  return prevIds.some(matchesPartner) || nextIds.some(matchesPartner);
+}
+
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
-  const cost = routeCost(
-    stops,
-    serviceToRouteStop(service, geo, hhmmToMin(cand.start_time), moved, candidateRouteOrder(service, cand), Boolean(certifiedOrder), certifiedOrder),
-    home,
+  const visitStop = serviceToRouteStop(
+    service,
+    geo,
+    hhmmToMin(cand.start_time),
+    moved,
+    candidateRouteOrder(service, cand),
+    Boolean(certifiedOrder),
+    certifiedOrder,
   );
+  const cost = routeCost(stops, visitStop, home);
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
-    && cost.detourMinutes === 0
-    && Boolean(cost.neighbours && (sameCoords(cost.neighbours.prev, cost.neighbours.stop) || sameCoords(cost.neighbours.stop, cost.neighbours.next)));
+    && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -1463,7 +1490,7 @@ module.exports = {
   violatesPreferredTime,
   _internals: {
     candidateFromSlot, unitTerritory, dropCoverWhenOwnerHas, NO_SINGLE_TERRITORY, searchWindow, hhmmToMin, weekdayOf, isSaturday, isWeekendDay, loadDayStops, loadDayStopRows, loadGroupContext,
-    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, canPlaceInRoute, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, hasSameTechCoVisit, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
+    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
   },
 };
 // Own lines: the day-replan job reads the same open/close bounds the after_hours filter uses.

@@ -447,29 +447,106 @@ describe('road-check integration for same-tech co-visit pairing', () => {
   });
 });
 
-describe('apply.js transaction partner recheck (assertCoVisitPartnerActive)', () => {
-  function fakeTrx({ customer, partners }) {
-    const trx = (table) => {
-      const chain = {
-        where: jest.fn(() => chain),
-        whereNot: jest.fn(() => chain),
-        whereNotIn: jest.fn(() => chain),
-        whereNull: jest.fn(() => chain),
-        whereNotNull: jest.fn(() => chain),
-        orderBy: jest.fn(() => chain),
-        forShare: jest.fn(() => chain),
-        first: jest.fn(async () => (table === 'customers' ? customer : undefined)),
-        select: jest.fn(async () => (table === 'scheduled_services' ? partners : [])),
-      };
-      return chain;
+describe('partner adjacency & apply.js transaction partner recheck', () => {
+  test('adjacent_same_tech_co_visit rejects an unrelated co-located neighbor when the real partner sits elsewhere on the route', () => {
+    const OTHER_GEO = { lat: 27.45, lng: -82.40 };
+    const unrelatedSameCoords = {
+      id: 'svc-other-unit',
+      customer_id: 'cust-other',
+      property_id: 'prop-other',
+      technician_id: 'tech-adam',
+      geo: HOME_GEO,
+      startMin: 8 * 60,
+      window_start: '08:00',
+      service_address_line1: '100 Palm Ave Unit B',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34236',
     };
-    return trx;
-  }
+    const middleStop = {
+      id: 'svc-mid',
+      customer_id: 'cust-mid',
+      technician_id: 'tech-adam',
+      geo: OTHER_GEO,
+      startMin: 11 * 60,
+      window_start: '11:00',
+    };
+    const realPartnerLater = {
+      id: 'svc-lawn-late',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      technician_id: 'tech-adam',
+      geo: HOME_GEO,
+      startMin: 14 * 60,
+      window_start: '14:00',
+      service_address_line1: '100 Palm Ave',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34236',
+    };
+    const cand = {
+      date: '2027-01-28',
+      start_time: '09:00',
+      technician_id: 'tech-adam',
+      route_order_ids: ['svc-other-unit', '__candidate__', 'svc-mid', 'svc-lawn-late'],
+    };
+    const scored = scoreOnSharedModel(
+      BASE_SERVICE,
+      HOME_GEO,
+      cand,
+      [unrelatedSameCoords, middleStop, realPartnerLater],
+      [],
+      { targets: [] },
+    );
+    expect(scored.same_tech_co_visit).toBe(true);
+    expect(scored.adjacent_same_tech_co_visit).toBe(false);
+  });
 
-  const refuse = (id, why) => Object.assign(new Error(`${id}: ${why}`), { statusCode: 409 });
+  test('apply.js transaction partner recheck (assertCoVisitPartnerActive) handles active, vanished, retimed non-adjacent, and partial member rows', async () => {
+    function fakeTrx({ customersById = {}, partners = [], loadedRow = null }) {
+      return (table) => {
+        const state = { idEq: null, idsIn: null };
+        const chain = {
+          where: jest.fn((a, b) => {
+            if ((a === 'id' || a === 'scheduled_services.id') && b != null) state.idEq = String(b);
+            return chain;
+          }),
+          whereIn: jest.fn((col, vals) => {
+            if (col === 'id') state.idsIn = (vals || []).map(String);
+            return chain;
+          }),
+          whereNot: jest.fn(() => chain),
+          whereNotIn: jest.fn(() => chain),
+          whereNull: jest.fn(() => chain),
+          whereNotNull: jest.fn(() => chain),
+          orderBy: jest.fn(() => chain),
+          forShare: jest.fn(() => chain),
+          first: jest.fn(async () => {
+            if (table === 'customers') return customersById[state.idEq] || Object.values(customersById)[0] || undefined;
+            if (table === 'scheduled_services') return loadedRow || undefined;
+            return undefined;
+          }),
+          select: jest.fn(async () => {
+            if (table === 'scheduled_services') return partners;
+            if (table === 'customers') {
+              return (state.idsIn || Object.keys(customersById))
+                .map((id) => customersById[id])
+                .filter(Boolean);
+            }
+            return [];
+          }),
+        };
+        return chain;
+      };
+    }
 
-  test('passes when an active same-tech same-premise partner exists at destination, and refuses when partner disappeared', async () => {
-    const customer = { address_line1: '100 Palm Ave', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236' };
+    const refuse = (id, why) => Object.assign(new Error(`${id}: ${why}`), { statusCode: 409 });
+    const cust1 = {
+      id: 'cust-1', address_line1: '100 Palm Ave', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236',
+      latitude: HOME_GEO.lat, longitude: HOME_GEO.lng,
+    };
+    const custMid = {
+      id: 'cust-mid', address_line1: '500 Far Rd', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236',
+      latitude: 27.45, longitude: -82.40,
+    };
     const activePartner = {
       id: 'svc-lawn-1',
       customer_id: 'cust-1',
@@ -478,15 +555,17 @@ describe('apply.js transaction partner recheck (assertCoVisitPartnerActive)', ()
       status: 'pending',
       window_start: '08:00',
       reservation_expires_at: null,
+      lat: HOME_GEO.lat,
+      lng: HOME_GEO.lng,
       service_address_line1: '100 Palm Ave',
       service_address_line2: null,
       service_address_city: 'Sarasota',
       service_address_zip: '34236',
     };
-    const best = { date: '2027-01-28', co_visit_pairing_required: true };
+    const best = { date: '2027-01-28', start_time: '09:00', co_visit_pairing_required: true };
 
     await expect(assertCoVisitPartnerActive(
-      fakeTrx({ customer, partners: [activePartner] }),
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [activePartner] }),
       BASE_SERVICE,
       best,
       'tech-adam',
@@ -495,16 +574,58 @@ describe('apply.js transaction partner recheck (assertCoVisitPartnerActive)', ()
 
     // Partner vanished (cancelled / reassigned since scoring) -> 409 refusal!
     await expect(assertCoVisitPartnerActive(
-      fakeTrx({ customer, partners: [] }),
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [] }),
       BASE_SERVICE,
       best,
       'tech-adam',
       refuse,
     )).rejects.toMatchObject({ statusCode: 409 });
 
+    // Partial member row (from visit-groups alignMember, omitting customer_id) loads full fields from DB and passes!
+    await expect(assertCoVisitPartnerActive(
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [activePartner], loadedRow: BASE_SERVICE }),
+      { id: BASE_SERVICE.id, service_type: BASE_SERVICE.service_type, window_start: '09:00' },
+      best,
+      'tech-adam',
+      refuse,
+    )).resolves.toBeUndefined();
+
+    // Uncertified pairing-only move (co_visit_adjacency_required, no route_order_ids): passes when adjacent...
+    const adjBest = { date: '2027-01-28', start_time: '09:00', co_visit_pairing_required: true, co_visit_adjacency_required: true };
+    await expect(assertCoVisitPartnerActive(
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [activePartner] }),
+      { ...BASE_SERVICE, lat: HOME_GEO.lat, lng: HOME_GEO.lng },
+      adjBest,
+      'tech-adam',
+      refuse,
+    )).resolves.toBeUndefined();
+
+    // ...and refuses with 409 when staff retimed the partner to 14:00 behind a 11:00 stop!
+    const middleStop = {
+      id: 'svc-mid',
+      customer_id: 'cust-mid',
+      technician_id: 'tech-adam',
+      status: 'pending',
+      window_start: '11:00',
+      reservation_expires_at: null,
+      lat: 27.45,
+      lng: -82.40,
+      service_address_line1: '500 Far Rd',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34236',
+    };
+    const retimedPartner = { ...activePartner, window_start: '14:00' };
+    await expect(assertCoVisitPartnerActive(
+      fakeTrx({ customersById: { 'cust-1': cust1, 'cust-mid': custMid }, partners: [middleStop, retimedPartner] }),
+      { ...BASE_SERVICE, lat: HOME_GEO.lat, lng: HOME_GEO.lng },
+      adjBest,
+      'tech-adam',
+      refuse,
+    )).rejects.toMatchObject({ statusCode: 409 });
+
     // Non-pairing move skips recheck cleanly.
     await expect(assertCoVisitPartnerActive(
-      fakeTrx({ customer, partners: [] }),
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [] }),
       BASE_SERVICE,
       { date: '2027-01-28' },
       'tech-adam',

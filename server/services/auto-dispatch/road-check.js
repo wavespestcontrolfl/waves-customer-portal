@@ -181,7 +181,7 @@ function settledProjection(ranked, row, road, rowFloor) {
     ...dropNormalBest(ranked),
     normalBest: {
       ...row.cand,
-      ...(reliedOnPairing ? { co_visit_pairing_required: true } : {}),
+      ...(reliedOnPairing ? { co_visit_pairing_required: true, co_visit_adjacency_required: true } : {}),
       [ROAD_RESULT]: road || { source: 'estimate' },
     },
     normalBestScore: row.sc,
@@ -272,7 +272,7 @@ function evaluatedRoadSlot(row, road, baseFloor) {
   const effectiveFloor = row.pairingEligible ? 0 : baseFloor;
   const reliedOnPairing = Boolean(row.byCoVisitPairing || (row.pairingEligible && road && road.saving_minutes < baseFloor));
   const withFlag = reliedOnPairing
-    ? { ...row, byCoVisitPairing: true, cand: { ...row.cand, co_visit_pairing_required: true } }
+    ? { ...row, byCoVisitPairing: true, cand: { ...row.cand, co_visit_pairing_required: true, co_visit_adjacency_required: true } }
     : row;
   const checked = { ...withRoad(withFlag, road), floor: effectiveFloor, unavailable: !road };
   const passed = (!road && !needsConfirmedRoad(row)) || (road && road.saving_minutes >= effectiveFloor);

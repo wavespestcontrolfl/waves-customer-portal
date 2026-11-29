@@ -282,7 +282,14 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
   const pairProtectedTop = pickPairProtectedTop(rows, forced, qualifying, bouncedTop, byGain);
   // Nothing qualifies: the audit shows the bounced/pair-protected winner (if any), else the nearest miss.
   const top = qualifying[0] || bouncedTop || pairProtectedTop || rows.slice().sort(byGain)[0] || null;
-  const candWithPairingFlag = (r) => (r.needsPartnerCheck ? { ...r.cand, co_visit_pairing_required: true } : r.cand);
+  const candWithPairingFlag = (r) => {
+    if (!r.needsPartnerCheck) return r.cand;
+    return {
+      ...r.cand,
+      co_visit_pairing_required: true,
+      ...(r.byCoVisitPairing ? { co_visit_adjacency_required: true } : {}),
+    };
+  };
   return {
     best: top && candWithPairingFlag(top),
     bestScore: top && top.sc,
