@@ -121,7 +121,10 @@ function formatItem(item, block, ctxMap) {
 }
 
 async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
-  const { fresh, sum, listed, fill } = await buildOpenBlocksSnapshot({ conn, now, live: true });
+  const { fresh, sum, listed, fill, rulesRead } = await buildOpenBlocksSnapshot({ conn, now, live: true });
+  if (rulesRead === false) {
+    throw new Error('Could not read live schedule openings right now.');
+  }
   const rawByBlock = fill && !fill.error && Array.isArray(fill.byBlock) ? fill.byBlock : listed.map(() => []);
   const allItems = rawByBlock.flat();
   const ctxMap = allItems.length ? await loadCandidateContext(conn, allItems) : { estimate: new Map(), lead: new Map(), visit: new Map() };

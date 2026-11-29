@@ -98,4 +98,16 @@ describe('open-hours-board', () => {
     expect(_internals.estimatePriceLabel({ monthly_total: 0, annual_total: 480 })).toBe('$480/yr');
     expect(_internals.estimatePriceLabel({ monthly_total: 40, annual_total: 480, onetime_total: 99 })).toBe('$40/mo + $99 one-time');
   });
+
+  test('throws when live opening rules fail to read instead of reporting zero open hours', async () => {
+    buildOpenBlocksSnapshot.mockResolvedValue({
+      fresh: null,
+      rulesRead: false,
+      sum: { totalMin: 0, slots: 0, blocks: [] },
+      listed: [],
+      fill: null,
+    });
+    await expect(getOpenHoursBoard({ conn: mockConn(), now: new Date('2026-11-29T12:00:00Z') }))
+      .rejects.toThrow('Could not read live schedule openings right now.');
+  });
 });
