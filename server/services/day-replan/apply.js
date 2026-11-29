@@ -45,8 +45,8 @@ const logger = require('../logger');
 const crypto = require('crypto');
 const { toDateStr } = require('../auto-dispatch/dates');
 const { parseETDateTime } = require('../../utils/datetime-et');
-const { staleOrderReasons } = require('../route-reorder-window-fit');
-const { withHour, appSimCheck } = require('./app-sim');
+const { staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
+const { withHour, appSimCheck, coVisitGroups } = require('./app-sim');
 const { DEFAULT_OPTIONS } = require('./planner');
 
 const INITIATOR = 'day_replan';
@@ -228,7 +228,7 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
 async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
-    'id', 'status', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
+    'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
     ...TOLD_ROW_COLUMNS,
     ...visitHold.heldColumn(),
   );
@@ -237,12 +237,18 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
   const live = (q) => q.whereNotIn('status', deps.excludedStatuses);
   const mate = row.visit_id != null
     ? await live(trx('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id })).first('id') : null;
+  const sameCustomerRows = row.customer_id != null
+    ? await visitHold.excludeHeld(live(trx('scheduled_services').where({ customer_id: row.customer_id, scheduled_date: dateStr }).whereNot({ id })), 'scheduled_services')
+      .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').select('id', 'technician_id') : [];
+  const otherTechSameCustomer = sameCustomerRows.some((other) => (other.technician_id == null ? null : String(other.technician_id))
+    !== (row.technician_id == null ? null : String(row.technician_id)));
   const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id })
     .first('reminder_24h_sent');
   const ctx = {
     dateStr,
     now: deps.now(),
     visitCounts: new Map(row.visit_id != null ? [[row.visit_id, mate ? 2 : 1]] : []),
+    otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
     sent24: new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []),
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
@@ -253,8 +259,9 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
 }
 
 const sortedBlocks = (blocks) => JSON.stringify((blocks || []).map((b) => [b.startMin, b.endMin]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+const groupMembershipKey = (groups) => JSON.stringify(groups.map((g) => g.map((r) => String(r.id)).sort()).sort((a, b) => a[0].localeCompare(b[0])));
 
-/** The day under the locks must be exactly the day that was validated: every live row of the date, the technician's stops, the blocks. */
+/** The day under the locks must be exactly the day that was validated: every live row of the date, the technician's stops, co-visit groups and blocks. */
 async function verifyLockedDay(trx, deps, { dateStr, techId, fresh, route }) {
   const rows = await deps.loadDayRows(trx, dateStr);
   if (deps.versionHash(rows) !== fresh.hash) throw coded('CHANGED_SINCE_PLAN', 'a row of the date changed since the plan');
@@ -263,6 +270,10 @@ async function verifyLockedDay(trx, deps, { dateStr, techId, fresh, route }) {
   for (const before of fresh.dayContext.allRows.filter((r) => want.has(String(r.id)))) {
     const current = now.get(String(before.id));
     if (!current || stopSignature(current, deps) !== stopSignature(before, deps)) throw coded('CHANGED_SINCE_PLAN', `stop ${before.id} changed since the plan`);
+  }
+  const lockedTechRows = rows.filter((r) => want.has(String(r.id)));
+  if (groupMembershipKey(coVisitGroups(promisedWindowOrder(lockedTechRows))) !== groupMembershipKey(fresh.rowGroups)) {
+    throw coded('CHANGED_SINCE_PLAN', 'co-visit membership changed since the plan');
   }
   if (sortedBlocks(await deps.loadBlocks(trx, dateStr, techId)) !== sortedBlocks(fresh.blocks)) throw coded('CHANGED_SINCE_PLAN', 'the schedule blocks changed since the plan');
 }

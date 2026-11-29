@@ -370,6 +370,18 @@ function toldLockReason(row, { told, personPlaced, dayTold, askRecorded, setTime
   return null;
 }
 
+/** True when another live stop on the date for the same customer belongs to a different technician (or is unassigned). */
+function hasOtherTechSameCustomer(row, ctx) {
+  if (row.customer_id == null) return false;
+  if (ctx.otherTechSameCustomer && ctx.otherTechSameCustomer.has(row.id)) return true;
+  if (!Array.isArray(ctx.allRows)) return false;
+  const cust = String(row.customer_id);
+  const tech = row.technician_id == null ? null : String(row.technician_id);
+  return ctx.allRows.some((other) => String(other.id) !== String(row.id)
+    && other.customer_id != null && String(other.customer_id) === cust
+    && (other.technician_id == null ? null : String(other.technician_id)) !== tech);
+}
+
 function fixedReason(row, ctx) {
   const { dateStr, now, visitCounts, sent24 } = ctx;
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
@@ -379,6 +391,7 @@ function fixedReason(row, ctx) {
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';
   if (row.visit_id != null && visitCounts.get(row.visit_id) > 1) return 'grouped';
+  if (hasOtherTechSameCustomer(row, ctx)) return 'same_customer';
   if (!startsMoreThanLockAway(row, dateStr, now)) return 'within_24h';
   if (sent24.has(row.id)) return 'reminder_24h_sent';
   // The 24-hour reminder carries the new hour; when it will not go out, nothing tells the customer. A context without
@@ -612,11 +625,22 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
  * The planner and the app's simulation for one tech-day's entries. env.plannerOptions: planner settings for the
  * close-gaps P1 measurement (the pack objective); the live plan passes none. No database.
  */
+/** Propagate any sibling lock or preference conflict across a co-visit group so fixedList and lockedGaps see every fixed member. */
+function syncCoVisitReasons(groups) {
+  for (const group of groups) {
+    if (group.length <= 1) continue;
+    const siblingWhy = group.find((e) => e.why)?.why || (mergeGroupPrefs(group).conflict ? 'co_visit_pref_conflict' : null);
+    if (!siblingWhy) continue;
+    for (const e of group) if (!e.why) e.why = siblingWhy;
+  }
+}
+
 function planEntries(env, { rows, entries, blocks, origin, techId, dayContext }) {
   // Co-visit rows (one physical stop) are merged into one planner stop; the baselines name each group by its first row.
   const entryById = new Map(entries.map((e) => [String(e.row.id), e]));
   const rowGroups = coVisitGroups(promisedWindowOrder(rows));
   const groups = rowGroups.map((g) => g.map((r) => entryById.get(String(r.id))));
+  syncCoVisitReasons(groups);
   const leaderOf = new Map(rowGroups.flatMap((g) => g.map((r) => [String(r.id), g[0].id])));
   const { staleReasons, baselines } = baselinesFor(rows);
   const stops = groups.map(plannerStop);

@@ -603,4 +603,28 @@ describe('moving a co-visit pair together', () => {
     expect(await w.run()).toMatchObject({ status: 'skipped', reason: 'slot_taken', moved: 0 });
     expect(w.windows()).toEqual({ a: '08:00', b: '13:00', c: '15:00' });
   });
+
+  test('refuses the write if a profile address change splits co-visit membership under the lock', async () => {
+    const w = coVisitWorld();
+    w.lockDayRows.mockImplementationOnce(async () => {
+      // Customer profile address edit changes the joined premise alias without modifying scheduled_services columns.
+      w.db.rows.find((r) => r.id === 'x2').service_address_line1 = null;
+      w.db.rows.find((r) => r.id === 'x2').customer_address_line1 = '99 Other St';
+    });
+    const out = await w.run();
+    expect(out).toEqual({ status: 'skipped', reason: 'changed_since_plan', moved: 0 });
+    expect(w.windows()).toEqual({ a: '08:00', x1: '13:00', x2: '13:00' });
+  });
+
+  test('refuses the write if the same customer has a stop on another technician route', async () => {
+    const w = plan4();
+    const other = row('other-tech-same-cust', 0.05, 14, { technician_id: 'tech-2', customer_id: 'cust-a' });
+    w.db.rows.push(other);
+    w.fresh.dayContext.allRows.push({ ...other });
+    w.fresh.hash = _internals.versionHash(w.db.rows);
+    w.plan.hash = w.fresh.hash;
+    const out = await w.run();
+    expect(out).toEqual({ status: 'skipped', reason: 'visit_not_movable:same_customer', moved: 0 });
+    expect(w.rowWrites()).toEqual([]);
+  });
 });

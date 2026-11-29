@@ -292,7 +292,10 @@ describe('shadow run', () => {
       const { stops } = planDay.mock.calls[0][0];
       const merged = stops.find((st) => st.id === 'x1');
       expect(merged).toMatchObject({ movable: false, workMin: 60, slotStartMin: 9 * 60 });
-      expect(JSON.parse(inserts[0].row.fixed)).toEqual([{ id: 'x2', why: 'staff_lock' }]);
+      expect(JSON.parse(inserts[0].row.fixed)).toEqual([
+        { id: 'x1', why: 'staff_lock' },
+        { id: 'x2', why: 'staff_lock' },
+      ]);
     });
 
     test('a co-visit pair intersects member preferences and freezes when they conflict', () => {
@@ -554,6 +557,10 @@ describe('movable or fixed', () => {
     expect(_internals.fixedReason(stop({ visit_id: 'v1' }), { ...base(), visitCounts: new Map([['v1', 2]]) })).toBe('grouped');
     expect(_internals.fixedReason(stop({ visit_id: 'v1' }), { ...base(), visitCounts: new Map([['v1', 1]]) })).toBeNull();
     expect(_internals.fixedReason(stop(), { ...base(), customerCounts: new Map([['c1', 2]]) })).toBeNull();
+    expect(_internals.fixedReason(stop({ technician_id: 't1' }), {
+      ...base(),
+      allRows: [stop({ id: 's1', technician_id: 't1', customer_id: 'c1' }), stop({ id: 's2', technician_id: 't2', customer_id: 'c1' })],
+    })).toBe('same_customer');
   });
 
   test('a booking still waiting for the office review keeps its time; once confirmed it may move', () => {
