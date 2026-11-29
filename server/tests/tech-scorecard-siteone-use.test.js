@@ -1,0 +1,154 @@
+const {
+  SiteOneProductUseError,
+  scoreDeviation,
+  evaluateProductUse,
+  readSiteOneProductUse,
+} = require('../services/tech-scorecard-siteone-use');
+
+const TECH_ID = '11111111-1111-4111-8111-111111111111';
+
+describe('tech-scorecard-siteone-use', () => {
+  describe('scoreDeviation', () => {
+    test('gives 100 within +/-15%, 0 at >=40% off, and exact half-up linear scores between', () => {
+      expect(scoreDeviation(100, 0)).toBeNull();
+      expect(scoreDeviation(100, 100)).toBe(100);
+      expect(scoreDeviation(85, 100)).toBe(100);
+      expect(scoreDeviation(115, 100)).toBe(100);
+      expect(scoreDeviation(127.5, 100)).toBe(50);
+      expect(scoreDeviation(72.5, 100)).toBe(50);
+      expect(scoreDeviation(140, 100)).toBe(0);
+      expect(scoreDeviation(60, 100)).toBe(0);
+      // Symmetry check around 160 (both deviate by 44.01 -> exact 49.975 -> 49.98)
+      expect(scoreDeviation(115.99, 160)).toBe(49.98);
+      expect(scoreDeviation(204.01, 160)).toBe(49.98);
+    });
+
+    test('rejects invalid inputs', () => {
+      expect(() => scoreDeviation(-1, 100)).toThrow(SiteOneProductUseError);
+      expect(() => scoreDeviation(100, 100, { fullBandPct: 40, zeroBandPct: 40 })).toThrow(SiteOneProductUseError);
+    });
+  });
+
+  describe('evaluateProductUse', () => {
+    test('returns low_volume when no expected use or no attributed SiteOne buys exist', () => {
+      const noExpected = evaluateProductUse([]);
+      expect(noExpected.status).toBe('low_volume');
+      expect(noExpected.reason).toBe('no_expected_use');
+      expect(noExpected.score).toBeNull();
+
+      const noBuys = evaluateProductUse([
+        {
+          productId: 'p1',
+          name: 'Taurus SC',
+          unit: 'fl_oz',
+          costPerUnit: 1.5,
+          costUnit: 'fl_oz',
+          expectedQty: 100,
+          actualQty: 0,
+          serviceCount: 50,
+          buyCount: 0,
+        },
+      ]);
+      expect(noBuys.status).toBe('low_volume');
+      expect(noBuys.reason).toBe('no_attributed_buys');
+      expect(noBuys.score).toBeNull();
+    });
+
+    test('scores cost-weighted aggregate across multiple products with unit conversion on cost', () => {
+      const res = evaluateProductUse([
+        {
+          productId: 'p1',
+          name: 'Taurus SC',
+          unit: 'fl_oz',
+          costPerUnit: 1.0,
+          costUnit: 'fl_oz',
+          expectedQty: 1000, // $1000 expected
+          actualQty: 1050,   // $1050 actual (+5%)
+          serviceCount: 200,
+          buyCount: 10,
+        },
+        {
+          productId: 'p2',
+          name: 'Gentrol Complete',
+          unit: 'fl_oz',
+          costPerUnit: 2.0,
+          costUnit: 'fl_oz',
+          expectedQty: 50, // $100 expected
+          actualQty: 55,   // $110 actual (+10%)
+          serviceCount: 30,
+          buyCount: 2,
+        },
+      ]);
+      // Total expected = $1100, actual = $1160 (+5.45% -> within 15% -> 100)
+      expect(res.status).toBe('scored');
+      expect(res.basis).toBe('cost_weighted');
+      expect(res.score).toBe(100);
+      expect(res.totals.expectedCost).toBe(1100);
+      expect(res.totals.actualCost).toBe(1160);
+    });
+
+    test('penalizes under-spraying (splash-and-dash) when SiteOne buys fall well below protocol', () => {
+      const res = evaluateProductUse([
+        {
+          productId: 'p1',
+          name: 'Taurus SC',
+          unit: 'fl_oz',
+          costPerUnit: 1.0,
+          costUnit: 'fl_oz',
+          expectedQty: 1000,
+          actualQty: 725, // -27.5% -> halfway between 15% and 40% -> 50
+          serviceCount: 200,
+          buyCount: 6,
+        },
+      ]);
+      expect(res.status).toBe('scored');
+      expect(res.score).toBe(50);
+      expect(res.deviationPct).toBe(-27.5);
+    });
+  });
+
+  describe('readSiteOneProductUse', () => {
+    test('converts gallons bought to fl_oz expected and evaluates score', async () => {
+      const mockConn = {
+        raw: jest.fn()
+          .mockResolvedValueOnce({
+            rows: [
+              {
+                product_id: 'prod-1',
+                product_name: 'Taurus SC',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '1.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '2',
+                usage_unit: 'fl_oz',
+                visit_count: 128, // 256 fl_oz expected = 2 gal
+              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            rows: [
+              {
+                product_id: 'prod-1',
+                unit: 'gal',
+                bought_qty: '2', // 256 fl_oz actual
+                buy_count: 2,
+              },
+            ],
+          }),
+      };
+
+      const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
+      expect(res.status).toBe('scored');
+      expect(res.score).toBe(100);
+      expect(res.products[0].expectedQty).toBe(256);
+      expect(res.products[0].actualQty).toBe(256);
+    });
+
+    test('rejects invalid technicianId or inverted window', async () => {
+      await expect(readSiteOneProductUse('not-a-uuid', { from: '2027-01-01', to: '2027-03-31' }))
+        .rejects.toThrow(SiteOneProductUseError);
+      await expect(readSiteOneProductUse(TECH_ID, { from: '2027-04-01', to: '2027-03-31' }))
+        .rejects.toThrow(SiteOneProductUseError);
+    });
+  });
+});
