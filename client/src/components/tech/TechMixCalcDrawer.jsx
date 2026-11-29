@@ -2,20 +2,27 @@ import { useEffect, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
-const MIX_CACHE_KEY = 'waves_tech_mix_plan_cache_v1';
 
-function readCachedPlan() {
+function todayEtDate() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+
+function mixCacheKeyFor(reporterId) {
+  return `waves_tech_mix_plan_cache_v2:${reporterId || 'anon'}:${todayEtDate()}`;
+}
+
+function readCachedPlan(reporterId) {
   try {
-    const raw = window.localStorage.getItem(MIX_CACHE_KEY);
+    const raw = window.localStorage.getItem(mixCacheKeyFor(reporterId));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-function saveCachedPlan(plan) {
+function saveCachedPlan(reporterId, plan) {
   try {
-    window.localStorage.setItem(MIX_CACHE_KEY, JSON.stringify(plan));
+    window.localStorage.setItem(mixCacheKeyFor(reporterId), JSON.stringify(plan));
   } catch {
     // Ignore storage quota errors.
   }
@@ -25,14 +32,20 @@ function floorTenth(n) {
   return Math.floor(Number(n) * 10 + 1e-9) / 10;
 }
 
+function strictNonNeg(raw) {
+  if (raw === '' || raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
 function computeTopOffLocal(currentGal, targetGal, ratePer1000, carrierGalPer1000, oldFactor) {
-  const cur = Number(currentGal);
-  const tgt = Number(targetGal);
-  const rate = Number(ratePer1000);
-  const carrier = Number(carrierGalPer1000);
-  const factor = Number(oldFactor);
-  if (!Number.isFinite(cur) || !Number.isFinite(tgt) || !Number.isFinite(rate) || !(carrier > 0) || !Number.isFinite(factor) || factor < 0) {
-    return { error: 'Enter valid numbers.' };
+  const cur = strictNonNeg(currentGal);
+  const tgt = strictNonNeg(targetGal);
+  const rate = strictNonNeg(ratePer1000);
+  const carrier = strictNonNeg(carrierGalPer1000);
+  const factor = strictNonNeg(oldFactor);
+  if (cur === null || tgt === null || rate === null || !(rate > 0) || !(carrier > 0) || factor === null) {
+    return { error: 'Enter valid non-negative numbers (rate and carrier must be > 0).' };
   }
   if (tgt <= cur) return { error: 'Target gallons must be greater than current gallons.' };
   const effectiveExisting = factor * cur;
@@ -218,10 +231,14 @@ function FlagTipTab({ serviceId }) {
   );
 }
 
-export default function TechMixCalcDrawer({ open, onClose, serviceId = null }) {
+export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null }) {
   const [tab, setTab] = useState('route');
-  const [plan, setPlan] = useState(() => readCachedPlan());
+  const [plan, setPlan] = useState(() => readCachedPlan(reporterId));
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setPlan(readCachedPlan(reporterId));
+  }, [reporterId]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -235,12 +252,12 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null }) {
       .then((data) => {
         if (!active || !data) return;
         setPlan(data);
-        saveCachedPlan(data);
+        saveCachedPlan(reporterId, data);
       })
       .catch(() => {})
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [open]);
+  }, [open, reporterId]);
 
   if (!open) return null;
 

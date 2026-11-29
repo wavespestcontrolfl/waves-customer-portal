@@ -49,7 +49,7 @@ const OWNER_ALERT_KINDS = Object.freeze({
   'tech-estimate-sent': Object.freeze({ area: 'Estimates', severity: 'fyi', doneWhen: 'report_read' }),
   // Field Tech Hub (owner 2026-11-28): 1-tap Emergency SOS rings the office bell; field tips stay quiet FYI.
   'tech-sos': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'incident_resolved' }),
-  'tech-field-tip': Object.freeze({ area: 'Services', severity: 'fyi', doneWhen: 'tip_reviewed' }),
+  'tech-field-tip': Object.freeze({ area: 'Schedule', severity: 'fyi', doneWhen: 'tip_reviewed' }),
   'content-pr-stuck': Object.freeze({ area: 'Content', severity: 'needs-you', doneWhen: 'pr_resolved' }),
   'content-visibility': Object.freeze({ area: 'Content', severity: 'needs-you', doneWhen: 'page_fixed' }),
   'content-engine-error': Object.freeze({ area: 'Content', severity: 'needs-you', doneWhen: 'error_resolved' }),

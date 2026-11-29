@@ -61,8 +61,8 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
             : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
         </div>
       </div>
-      <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} />
-      <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} />
+      <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
+      <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
     </div>
   );
 }

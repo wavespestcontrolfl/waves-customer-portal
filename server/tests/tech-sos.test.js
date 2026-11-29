@@ -64,8 +64,20 @@ describe('/api/tech/sos routes', () => {
     }));
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       action: 'tech_sos_alert',
-      actorId: 'tech-uuid-1',
+      actor_type: 'technician',
+      actor_id: 'tech-uuid-1',
+      resource_type: 'tech_sos',
     }));
+  });
+
+  test('POST /api/tech/sos/alert returns 503 if office alert delivery fails', async () => {
+    recordOwnerAlert.mockResolvedValueOnce({ ok: false });
+    const res = await postJson(buildApp(), '/api/tech/sos/alert', {
+      category: 'chemical_spill',
+      note: 'Valve leak',
+    });
+    expect(res.status).toBe(503);
+    expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
   test('POST /api/tech/sos/alert rejects unknown category or prototype keys', async () => {

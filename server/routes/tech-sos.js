@@ -15,6 +15,8 @@ const logger = require('../services/logger');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const SOS_CATEGORIES = Object.freeze({
   chemical_exposure: 'Chemical exposure / eye splash',
   chemical_spill: 'Chemical / tank spill',
@@ -35,45 +37,72 @@ function cleanText(raw, maxLen) {
   return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
+function parseClientUuid(raw) {
+  if (raw === undefined || raw === null || raw === '') return crypto.randomUUID();
+  const text = String(raw).trim();
+  return UUID_RE.test(text) ? text.toLowerCase() : null;
+}
+
+function parseOccurredAt(raw) {
+  if (!raw) return new Date().toISOString();
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+function parseSosRequest(req) {
+  const category = typeof req.body?.category === 'string' ? req.body.category.trim() : '';
+  const label = Object.hasOwn(SOS_CATEGORIES, category) ? SOS_CATEGORIES[category] : null;
+  if (!label) return { error: 'Unknown SOS category' };
+  const incidentId = parseClientUuid(req.body?.incidentId);
+  if (!incidentId) return { error: 'incidentId must be a valid UUID' };
+  return {
+    category,
+    label,
+    incidentId,
+    note: cleanText(req.body?.note, 400),
+    serviceId: cleanText(req.body?.serviceId, 64) || null,
+    techName: cleanText(req.technician?.name || req.adminUser?.name || 'Technician', 60),
+    occurredAt: parseOccurredAt(req.body?.occurredAt),
+  };
+}
+
 // POST /api/tech/sos/alert
 router.post('/alert', async (req, res, next) => {
   try {
-    const category = typeof req.body?.category === 'string' ? req.body.category.trim() : '';
-    const label = Object.hasOwn(SOS_CATEGORIES, category) ? SOS_CATEGORIES[category] : null;
-    if (!label) {
-      return res.status(400).json({ error: 'Unknown SOS category' });
-    }
-    const note = cleanText(req.body?.note, 400);
-    const serviceId = cleanText(req.body?.serviceId, 64) || null;
-    const techName = cleanText(req.technician?.name || req.adminUser?.name || 'Technician', 60);
-    const incidentId = crypto.randomUUID();
+    const parsed = parseSosRequest(req);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const { category, label, incidentId, note, serviceId, techName, occurredAt } = parsed;
     const recordedAt = new Date().toISOString();
 
-    await recordOwnerAlert('tech-sos', {
+    const alertRes = await recordOwnerAlert('tech-sos', {
       action: `Schedule: ${techName} triggered SOS (${label})`,
       why: note || `${techName} tapped Emergency SOS for ${label.toLowerCase()} on the route.`,
       link: serviceId ? `/admin/schedule?service=${encodeURIComponent(serviceId)}` : '/admin/schedule',
       subject: { type: 'tech_sos', id: incidentId },
       text: `SOS (${label}) from ${techName}${note ? `: ${note}` : ''}`,
-      dedupeKey: `owner-alert:tech-sos:${incidentId}`,
+      dedupeKey: `owner-alert:tech-sos:${req.technicianId}:${incidentId}`,
       itemKeys: [incidentId],
-      metadata: { category, technicianId: req.technicianId, serviceId },
+      metadata: { category, technicianId: req.technicianId, serviceId, occurredAt },
     });
+
+    if (!alertRes || !alertRes.ok) {
+      return res.status(503).json({ error: 'Office alert could not be recorded. Call 911 or Adam directly right now.' });
+    }
 
     try {
       await recordAuditEvent({
         action: 'tech_sos_alert',
-        actorType: 'technician',
-        actorId: req.technicianId,
-        entityType: 'tech_sos',
-        entityId: incidentId,
-        metadata: { category, label, serviceId, hasNote: Boolean(note) },
+        actor_type: 'technician',
+        actor_id: req.technicianId,
+        resource_type: 'tech_sos',
+        resource_id: incidentId,
+        metadata: { category, label, serviceId, occurredAt, hasNote: Boolean(note) },
       });
     } catch (err) {
       logger.warn(`[tech-sos] audit log failed: ${err.message}`);
     }
 
-    return res.status(201).json({ ok: true, incidentId, category, label, recordedAt });
+    return res.status(201).json({ ok: true, incidentId, category, label, occurredAt, recordedAt });
   } catch (err) {
     return next(err);
   }
@@ -96,8 +125,8 @@ router.post('/field-flag', async (req, res, next) => {
     const flagId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
 
-    await recordOwnerAlert('tech-field-tip', {
-      action: `Services: ${techName} flagged ${label.toLowerCase()}`,
+    const alertRes = await recordOwnerAlert('tech-field-tip', {
+      action: `Schedule: ${techName} flagged ${label.toLowerCase()}`,
       why: note,
       link: serviceId ? `/admin/schedule?service=${encodeURIComponent(serviceId)}` : '/admin/services',
       subject: { type: 'tech_field_tip', id: flagId },
@@ -107,13 +136,17 @@ router.post('/field-flag', async (req, res, next) => {
       metadata: { kind, technicianId: req.technicianId, serviceId },
     });
 
+    if (!alertRes || !alertRes.ok) {
+      return res.status(503).json({ error: 'Could not save field tip right now. Try again shortly.' });
+    }
+
     try {
       await recordAuditEvent({
         action: 'tech_field_tip_flagged',
-        actorType: 'technician',
-        actorId: req.technicianId,
-        entityType: 'tech_field_tip',
-        entityId: flagId,
+        actor_type: 'technician',
+        actor_id: req.technicianId,
+        resource_type: 'tech_field_tip',
+        resource_id: flagId,
         metadata: { kind, label, serviceId },
       });
     } catch (err) {

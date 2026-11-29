@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const SDS_CACHE_KEY = 'waves_tech_sds_cache_v1';
-const SOS_OUTBOX_KEY = 'waves_tech_sos_outbox_v1';
 
 const SOS_TILES = [
   {
@@ -62,6 +61,21 @@ const SOS_TILES = [
   },
 ];
 
+function outboxKeyFor(reporterId) {
+  return `waves_tech_sos_outbox_v2:${reporterId || 'anon'}`;
+}
+
+function makeUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : ((r & 0x3) | 0x8);
+    return v.toString(16);
+  });
+}
+
 function readJsonStorage(key, fallback) {
   try {
     const raw = window.localStorage.getItem(key);
@@ -74,8 +88,9 @@ function readJsonStorage(key, fallback) {
 function writeJsonStorage(key, value) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // Storage quota or private browsing; keep in-memory state working.
+    return false;
   }
 }
 
@@ -93,17 +108,44 @@ async function postSosAlert(payload) {
   return res.json();
 }
 
-export default function TechEmergencySosDrawer({ open, onClose, serviceId = null }) {
+export default function TechEmergencySosDrawer({ open, onClose, serviceId = null, reporterId = null }) {
   const [selectedId, setSelectedId] = useState(SOS_TILES[0].id);
   const [note, setNote] = useState('');
   const [status, setStatus] = useState('');
   const [sending, setSending] = useState(false);
   const [sdsQuery, setSdsQuery] = useState('');
   const [sdsList, setSdsList] = useState(() => readJsonStorage(SDS_CACHE_KEY, []));
+  const outboxKey = outboxKeyFor(reporterId);
+
+  const flushOutbox = useCallback(async () => {
+    const queued = readJsonStorage(outboxKey, []);
+    if (!queued.length) return;
+    const ackedIds = new Set();
+    await Promise.allSettled(queued.map(async (item) => {
+      await postSosAlert(item);
+      ackedIds.add(item.incidentId);
+    }));
+    if (!ackedIds.size) return;
+    // Re-read storage so any SOS queued during the flush is preserved.
+    const latest = readJsonStorage(outboxKey, []);
+    const remaining = latest.filter((item) => !ackedIds.has(item.incidentId));
+    writeJsonStorage(outboxKey, remaining);
+    if (!remaining.length) {
+      setStatus('Queued SOS alert delivered to office.');
+    }
+  }, [outboxKey]);
+
+  useEffect(() => {
+    flushOutbox();
+    const onOnline = () => { flushOutbox(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [flushOutbox]);
 
   useEffect(() => {
     if (!open) return undefined;
     let active = true;
+    flushOutbox();
     const token = getAdminAuthToken();
     fetch(`${API_BASE}/tech/mix-plan/sds-index`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -115,17 +157,8 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
         writeJsonStorage(SDS_CACHE_KEY, data.products);
       })
       .catch(() => {});
-
-    // Flush any offline-queued SOS alerts when opened with connectivity.
-    const queued = readJsonStorage(SOS_OUTBOX_KEY, []);
-    if (queued.length) {
-      Promise.allSettled(queued.map((item) => postSosAlert(item))).then((results) => {
-        const remaining = queued.filter((_, idx) => results[idx].status !== 'fulfilled');
-        writeJsonStorage(SOS_OUTBOX_KEY, remaining);
-      });
-    }
     return () => { active = false; };
-  }, [open]);
+  }, [open, flushOutbox]);
 
   const filteredSds = useMemo(() => {
     const q = sdsQuery.trim().toLowerCase();
@@ -144,15 +177,23 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
   async function handleAlertOffice() {
     setSending(true);
     setStatus('');
-    const payload = { category: currentTile.id, note: note.trim(), serviceId };
+    const payload = {
+      incidentId: makeUuid(),
+      occurredAt: new Date().toISOString(),
+      category: currentTile.id,
+      note: note.trim(),
+      serviceId,
+    };
     try {
       await postSosAlert(payload);
       setNote('');
       setStatus('Urgent office alert sent to Adam & Virginia.');
     } catch {
-      const queued = readJsonStorage(SOS_OUTBOX_KEY, []);
-      writeJsonStorage(SOS_OUTBOX_KEY, [...queued, { ...payload, queuedAt: new Date().toISOString() }]);
-      setStatus('No signal — SOS alert saved on phone and will send when signal returns. Use the call buttons above right now.');
+      const queued = readJsonStorage(outboxKey, []);
+      const saved = writeJsonStorage(outboxKey, [...queued, payload]);
+      setStatus(saved
+        ? 'No signal — SOS alert saved on phone and will retry when signal returns. Use the call buttons above right now.'
+        : 'Alert could not be sent or saved on this phone. Use Call 911 or call Adam directly right now.');
     } finally {
       setSending(false);
     }
@@ -163,7 +204,7 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
       <div className="tf-drawer">
         <div className="tf-drawer-head tf-drawer-head-sos">
           <div>
-            <strong>Emergency SOS &amp; Offline SDS</strong>
+            <strong>Emergency SOS &amp; Chemical Index</strong>
             <div className="tf-muted">FDACS License JB351547 · Eye flush: 65-gal fresh-water tank</div>
           </div>
           <button type="button" className="tf-button" onClick={onClose}>Close</button>
@@ -213,8 +254,8 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
             {status && <p role="status" className="tf-alert">{status}</p>}
           </section>
 
-          <section className="tf-card tf-card-main" aria-label="Offline Chemical SDS lookup">
-            <h3>Chemical First Aid &amp; SDS ({sdsList.length} cached)</h3>
+          <section className="tf-card tf-card-main" aria-label="Offline Chemical Index">
+            <h3>Chemical Index ({sdsList.length} cached offline · SDS PDFs open online)</h3>
             <input
               type="search"
               className="tf-input"
