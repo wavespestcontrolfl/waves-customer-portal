@@ -1900,7 +1900,7 @@ const SPECIALTY = {
     plugsPerTray: 64,
     laborPerPlugs: 150, // plugs per labor unit
     marginDivisor: 0.55,  // 45% target margin
-    floor: r(250),
+    floor: 250,
   },
   topDressing: {
     eighth: { formula: 'standard', floor: r(250), marginDivisor: 0.40, sandRate: 4.09, deliveryRate: 2.62 },  // 60% target margin
