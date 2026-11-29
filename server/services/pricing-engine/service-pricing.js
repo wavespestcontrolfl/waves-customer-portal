@@ -7781,8 +7781,11 @@ function resolveBoraCareBasis(options) {
 function isDirectRawWoodInput(input, options, measurement) {
   if (measurement?.source === 'property_alias') return true;
   if (options && typeof options === 'object') {
-    const hasFloorOpt = hasValue(options.atticSqFt) || hasValue(options.atticAreaSqFt);
-    const hasRawWoodOpt = hasValue(options.rawWoodSqFt) || hasValue(options.woodTreatmentSqFt);
+    const m = options.measurements && typeof options.measurements === 'object' ? options.measurements : null;
+    const hasFloorOpt = hasValue(options.atticSqFt) || hasValue(options.atticAreaSqFt)
+      || hasValue(m?.atticSqFt) || hasValue(m?.atticAreaSqFt);
+    const hasRawWoodOpt = hasValue(options.rawWoodSqFt) || hasValue(options.woodTreatmentSqFt)
+      || hasValue(m?.rawWoodSqFt) || hasValue(m?.woodTreatmentSqFt);
     if (!hasFloorOpt && hasRawWoodOpt) return true;
   }
   return false;

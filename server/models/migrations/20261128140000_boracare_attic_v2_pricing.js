@@ -26,21 +26,21 @@ const V2_DEFAULTS = Object.freeze({
 const UP_REASON = 'Seed Bora-Care attic v2 pricing factors (owner 2026-11-28, gated behind GATE_BORACARE_ATTIC_V2)';
 const DOWN_REASON = 'Revert Bora-Care attic v2 pricing factors';
 
-async function loadRow(knex) {
-  if (!(await knex.schema.hasTable('pricing_config'))) return null;
-  const row = await knex('pricing_config').where({ config_key: CONFIG_KEY }).first();
+async function loadRowLocked(trx) {
+  if (!(await trx.schema.hasTable('pricing_config'))) return null;
+  const row = await trx('pricing_config').where({ config_key: CONFIG_KEY }).forUpdate().first();
   if (!row) return null;
   const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
   if (!data || typeof data !== 'object') return null;
   return { row, data };
 }
 
-async function save(knex, oldData, newData, reason) {
-  await knex('pricing_config')
+async function save(trx, oldData, newData, reason) {
+  await trx('pricing_config')
     .where({ config_key: CONFIG_KEY })
-    .update({ data: JSON.stringify(newData), updated_at: knex.fn.now() });
-  if (await knex.schema.hasTable('pricing_config_audit')) {
-    await knex('pricing_config_audit').insert({
+    .update({ data: JSON.stringify(newData), updated_at: trx.fn.now() });
+  if (await trx.schema.hasTable('pricing_config_audit')) {
+    await trx('pricing_config_audit').insert({
       config_key: CONFIG_KEY,
       old_value: JSON.stringify(oldData),
       new_value: JSON.stringify(newData),
@@ -51,16 +51,18 @@ async function save(knex, oldData, newData, reason) {
 }
 
 exports.up = async function (knex) {
-  const loaded = await loadRow(knex);
-  if (!loaded) return;
-  const { data } = loaded;
-  const keys = Object.keys(V2_DEFAULTS);
-  if (keys.every((k) => data[k] !== undefined)) return;
-  const newData = { ...data };
-  for (const k of keys) {
-    if (newData[k] === undefined) newData[k] = V2_DEFAULTS[k];
-  }
-  await save(knex, data, newData, UP_REASON);
+  await knex.transaction(async (trx) => {
+    const loaded = await loadRowLocked(trx);
+    if (!loaded) return;
+    const { data } = loaded;
+    const keys = Object.keys(V2_DEFAULTS);
+    if (keys.every((k) => data[k] !== undefined)) return;
+    const newData = { ...data };
+    for (const k of keys) {
+      if (newData[k] === undefined) newData[k] = V2_DEFAULTS[k];
+    }
+    await save(trx, data, newData, UP_REASON);
+  });
 };
 
 function parseJsonObj(raw) {
@@ -70,24 +72,26 @@ function parseJsonObj(raw) {
 }
 
 exports.down = async function (knex) {
-  const loaded = await loadRow(knex);
-  if (!loaded) return;
-  const { data } = loaded;
-  let insertedKeys = null;
-  if (await knex.schema.hasTable('pricing_config_audit')) {
-    const audit = await knex('pricing_config_audit')
-      .where({ config_key: CONFIG_KEY, changed_by: MIGRATION_TAG })
-      .orderBy('id', 'desc')
-      .first();
-    if (!audit) return;
-    const before = parseJsonObj(audit.old_value) || {};
-    insertedKeys = Object.keys(V2_DEFAULTS).filter((k) => before[k] === undefined);
-  } else {
-    insertedKeys = Object.keys(V2_DEFAULTS);
-  }
-  const toDelete = insertedKeys.filter((k) => data[k] === V2_DEFAULTS[k]);
-  if (!toDelete.length) return;
-  const newData = { ...data };
-  for (const k of toDelete) delete newData[k];
-  await save(knex, data, newData, DOWN_REASON);
+  await knex.transaction(async (trx) => {
+    const loaded = await loadRowLocked(trx);
+    if (!loaded) return;
+    const { data } = loaded;
+    let insertedKeys = null;
+    if (await trx.schema.hasTable('pricing_config_audit')) {
+      const audit = await trx('pricing_config_audit')
+        .where({ config_key: CONFIG_KEY, changed_by: MIGRATION_TAG })
+        .orderBy('id', 'desc')
+        .first();
+      if (!audit) return;
+      const before = parseJsonObj(audit.old_value) || {};
+      insertedKeys = Object.keys(V2_DEFAULTS).filter((k) => before[k] === undefined);
+    } else {
+      insertedKeys = Object.keys(V2_DEFAULTS);
+    }
+    const toDelete = insertedKeys.filter((k) => data[k] === V2_DEFAULTS[k]);
+    if (!toDelete.length) return;
+    const newData = { ...data };
+    for (const k of toDelete) delete newData[k];
+    await save(trx, data, newData, DOWN_REASON);
+  });
 };

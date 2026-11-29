@@ -5189,22 +5189,12 @@ export default function EstimateToolViewV2({
         return null;
       }
 
-      // Stale Bora-Care v2 gate check: if the tab loaded with GATE_BORACARE_ATTIC_V2
-      // on and the gate was flipped off mid-session, a new Bora-Care quote returns
-      // without pricingKnobs.atticV2 === true. Hide the controls, reset to defaults,
-      // and require regeneration so the operator never accepts a legacy price under
-      // preventative/tall-attic labels.
-      const boraCareLine = [
-        ...(result?.oneTime?.items || []),
-        ...(result?.oneTime?.specItems || []),
-        ...(result?.lineItems || []),
-      ].find((svc) => svc?.service === "bora_care" && !svc?.quoteRequired);
-      if (
-        boraCareAtticV2Available
-        && selectedServices.includes("BORACARE")
-        && boraCareLine
-        && boraCareLine?.pricingKnobs?.atticV2 !== true
-      ) {
+      // Stale Bora-Care v2 gate check: uses the server's live boraCareAtticV2 flag
+      // (independent of whether a reopened legacy quote replayed on pre-gate knobs).
+      // If the tab loaded with GATE_BORACARE_ATTIC_V2 on and the gate was flipped off
+      // mid-session, hide the V2 controls, reset to defaults, and require regeneration.
+      const serverBoraCareV2Live = result?.boraCareAtticV2 === true;
+      if (boraCareAtticV2Available && !serverBoraCareV2Live && selectedServices.includes("BORACARE")) {
         setBoraCareAtticV2Available(false);
         setForm((f) => ({
           ...f,
@@ -5216,6 +5206,7 @@ export default function EstimateToolViewV2({
         alert("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
         return null;
       }
+      setBoraCareAtticV2Available(serverBoraCareV2Live);
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same

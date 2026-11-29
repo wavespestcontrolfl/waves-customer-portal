@@ -315,10 +315,14 @@ describe('Bora-Care attic v2 (GATE_BORACARE_ATTIC_V2)', () => {
     expect(atticFloor.pricingKnobs.atticV2).toBe(true);
     expect(atticFloor.woodSurfaceSqFt).toBe(5324);
 
-    // Already-measured rawWoodSqFt is NOT multiplied by 3.5x or 4.5x
+    // Already-measured rawWoodSqFt is NOT multiplied by 3.5x or 4.5x (top-level or nested measurements)
     const rawWood = priceBoraCare({ rawWoodSqFt: 2400 }, { treatmentType: 'curative', atticHeight: 'tall' });
     expect(rawWood.woodSurfaceSqFt).toBe(2400);
     expect(rawWood.finishedGallons).toBe(6);
     expect(rawWood.gallons).toBe(3);
+
+    const nestedRawWood = priceBoraCare({}, { measurements: { rawWoodSqFt: 2400 }, treatmentType: 'curative', atticHeight: 'tall' });
+    expect(nestedRawWood.woodSurfaceSqFt).toBe(2400);
+    expect(nestedRawWood.price).toBe(rawWood.price);
   });
 });
