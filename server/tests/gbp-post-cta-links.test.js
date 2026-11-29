@@ -28,6 +28,8 @@ describe('gbpLocationIdFromUrl', () => {
 
   test('returns null for city-agnostic or invalid URLs', () => {
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pest-control/what-odor-do-mice-hate')).toBeNull();
+    expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pests/palmetto-bugs')).toBeNull();
+    expect(gbpLocationIdFromUrl('https://example.com/pest-control-venice-fl/')).toBeNull();
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pest-control-reviews/')).toBeNull();
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/book/')).toBeNull();
     expect(gbpLocationIdFromUrl('')).toBeNull();
@@ -119,6 +121,9 @@ describe('resolveGbpCtaUrl', () => {
     expect(pickGbpServicePath('sarasota', 'Waves Pest Control shares lawn watering tips', fixedDate)).toBe('/lawn-care-sarasota-fl/');
     // Tree/shrub plant names take precedence over mildew/fungus keywords.
     expect(pickGbpServicePath('parrish', 'Crape myrtle powdery mildew in Parrish', fixedDate)).toBe('/tree-and-shrub-care-parrish-fl/');
+    // Full fertilizer and irrigation words route to lawn care even without "lawn" or "grass".
+    expect(pickGbpServicePath('venice', 'Check your irrigation timer before winter', fixedDate)).toBe('/lawn-care-venice-fl/');
+    expect(pickGbpServicePath('bradenton', 'Fall fertilizer tips for Southwest Florida', fixedDate)).toBe('/lawn-care-lakewood-ranch-fl/');
 
     const rotated = new Set();
     for (let day = 1; day <= 10; day += 1) {

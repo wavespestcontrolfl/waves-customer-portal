@@ -2137,21 +2137,26 @@ const GBP_TOPIC_PATTERNS = [
   ['tree_shrub', /\b(tree|shrub|crape\s+myrtle|ficus|whitefly|scale\s+insect|palm\s+fronds?)\b/i, 'lawn_care'],
   ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i, 'lawn_care'],
   ['pest', /\b(ants?|roach(?:es)?|cockroach(?:es)?|bed\s*bugs?|fleas?|ticks?|wasps?|hornets?|spiders?|silverfish|millipedes?|centipedes?|springtails?|earwigs?|bees?|exterminat\w*|pests?)\b/i, 'pest'],
-  ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz|mow(?:ing)?|irrigat|sprinkler|topsoil|ryegrass)\b/i, 'lawn_care'],
+  ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz\w*|mow(?:ing)?|irrigat\w*|sprinkler|topsoil|ryegrass)\b/i, 'lawn_care'],
 ];
 
 // Derive city-slug URL patterns from the canonical REVIEW_CITY_TO_LOCATION table
 // (CITY_TO_LOCATION + neighborhood extras in config/locations.js), longest slug
-// first so multi-word names match before shorter prefixes. Matches both
-// city-suffix (/rodent-control-venice-fl/) and city-first (/venice-pest-control/).
+// first so multi-word names match before shorter prefixes. Requires explicit
+// geographic forms (-<city>-fl or city-first service slugs like /venice-pest-control/)
+// so pest names like /pests/palmetto-bugs are never misclassified as a city page.
+const GBP_CITY_FIRST_SERVICES = '(?:fl-)?(?:pest|lawn|termite|rodent|mosquito|chinch|tree|commercial|exterminator)';
 const GBP_URL_CITY_LOCATION_RULES = Object.entries(REVIEW_CITY_TO_LOCATION)
   .map(([city, locId]) => [city.trim().toLowerCase().replace(/\s+/g, '-'), locId])
   .filter(([slug]) => slug.length >= 4)
   .sort((a, b) => b[0].length - a[0].length)
-  .map(([slug, locId]) => [
-    locId,
-    new RegExp(`(?:^|[-/])${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-fl)?(?:[-/]|$)`, 'i'),
-  ]);
+  .map(([slug, locId]) => {
+    const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return [
+      locId,
+      new RegExp(`(?:(?:^|[-/])${escaped}-fl(?:/|$)|^/${escaped}-${GBP_CITY_FIRST_SERVICES})`, 'i'),
+    ];
+  });
 
 function gbpLocationIdFromUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
@@ -2159,6 +2164,9 @@ function gbpLocationIdFromUrl(rawUrl) {
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || !GBP_HUB_HOSTS.has(parsed.hostname.toLowerCase())) {
     return null;
   }
   const pathname = parsed.pathname || '/';
