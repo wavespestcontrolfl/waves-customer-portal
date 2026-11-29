@@ -11151,6 +11151,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         // A fixed quote (a restart, a plan offer) has no cadence step: the accept refuses any other cadence.
         lockedSection={(section) => restartQuote || isLockedMirrorSection(section)} oneTime={serviceMode === 'one_time'}
         oneTimeBreakdown={pricing.oneTimeBreakdown} combinedFrequency={combinedFrequency}
+        serviceCadenceCombos={serviceCadenceCombos}
         fees={(pricing.firstVisitFees?.length ? pricing.firstVisitFees : (setupFeeEffective ? [setupFeeEffective] : [])).map(tierAwareFee).filter(fee => Number(fee.amount) > 0)}
         bookingContent={<>{slotIssueBanner}{bookingContent}{paymentContent}</>} reviewContent={reviewContent}
         // A refused plan quote turns booking off, so the booking step (and its banner) is never offered: the quote
