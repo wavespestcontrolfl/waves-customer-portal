@@ -206,6 +206,29 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/stream-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const stream = client.messages.stream({ messages: [] });
+          const msg = await stream.finalMessage();
+          return msg.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/ledger-sanitized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, ledgerCall) {
+          const response = await ledgerCall('anthropic', 'routine', async () => {
+            const raw = await client.messages.create({ messages: [] });
+            return stripThinkingBlocks(raw);
+          });
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
     test('flags hoisted helpers reading content[0].text and conditional thinking-block stripping', () => {
       expect(ruleIds('server/services/hoisted-helper.js', `

@@ -159,7 +159,7 @@ const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
 const CONTENT_ZERO_PRECHECK_RX = /\.content\??\.?\[0\]/;
-const RAW_ANTHROPIC_PRECHECK_RX = /(?:\.messages\.create|\bcreateIbMessage\b)/;
+const RAW_ANTHROPIC_PRECHECK_RX = /(?:\.messages\.(?:create|stream)|\bfinalMessage\b|\bcreateIbMessage\b)/;
 const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
 const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
@@ -359,19 +359,31 @@ function isDirectMessagesCreate(node) {
   const callee = expr.callee;
   if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') return true;
   if (isNamedProp(callee, 'createIbMessage')) return true;
-  if (!isNamedProp(callee, 'create')) return false;
+  if (isNamedProp(callee, 'finalMessage')) return true;
+  if (!isNamedProp(callee, 'create') && !isNamedProp(callee, 'stream')) return false;
   return isNamedProp(callee.object, 'messages');
 }
 
-function containsDirectMessagesCreate(node) {
-  let found = false;
-  walkAst(node, (n) => {
-    if (found) return false;
-    if (isSafeAnthropicCall(n)) return false;
-    if (isDirectMessagesCreate(n)) { found = true; return false; }
+function callbackReturnsRawAnthropic(fnNode, lookupState) {
+  const body = fnNode.body;
+  if (body.type !== 'BlockStatement') return isRawAnthropicExpr(body, lookupState);
+  const localRaw = new Set();
+  const localSafe = new Set();
+  const localLookup = (name) => (localSafe.has(name) ? 'safe' : localRaw.has(name) ? 'raw' : lookupState(name));
+  let returnsRaw = false;
+  walkAst(body, (n) => {
+    if (FUNCTION_TYPES.has(n.type)) return false;
+    const upd = bindingUpdateFromNode(n);
+    if (upd) {
+      if (isSafeAnthropicCall(upd.expr)) { localSafe.add(upd.name); localRaw.delete(upd.name); }
+      else if (isRawAnthropicExpr(upd.expr, localLookup)) { localRaw.add(upd.name); localSafe.delete(upd.name); }
+    }
+    if (n.type === 'ReturnStatement' && n.argument && isRawAnthropicExpr(n.argument, localLookup)) {
+      returnsRaw = true;
+    }
     return undefined;
   });
-  return found;
+  return returnsRaw;
 }
 
 function isRawAnthropicExpr(node, lookupState) {
@@ -387,7 +399,7 @@ function isRawAnthropicExpr(node, lookupState) {
     return isRawAnthropicExpr(expr.left, lookupState) || isRawAnthropicExpr(expr.right, lookupState);
   }
   if (expr.type === 'CallExpression' && expr.arguments.some((arg) => (
-    (arg.type === 'ArrowFunctionExpression' || arg.type === 'FunctionExpression') && containsDirectMessagesCreate(arg.body)
+    (arg.type === 'ArrowFunctionExpression' || arg.type === 'FunctionExpression') && callbackReturnsRawAnthropic(arg, lookupState)
   ))) {
     return true;
   }
