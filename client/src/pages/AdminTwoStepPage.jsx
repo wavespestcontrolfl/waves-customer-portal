@@ -443,7 +443,10 @@ export default function AdminTwoStepPage() {
       const data = await finishGoogleSignIn(outcome.result);
       if (data.error) throw new Error(googleSignInMessage(data.error));
       if (data.mfaRequired && data.challengeToken) {
-        navigate('/admin/login?next=%2Fadmin%2Ftwo-step', { replace: true });
+        navigate('/admin/login?next=%2Fadmin%2Ftwo-step', {
+          replace: true,
+          state: { challengeToken: data.challengeToken },
+        });
         return;
       }
       if (data.token) {

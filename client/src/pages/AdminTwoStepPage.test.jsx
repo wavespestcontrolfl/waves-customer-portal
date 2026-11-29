@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../hooks/useFeatureFlag', () => ({
@@ -308,5 +308,46 @@ describe('AdminTwoStepPage', () => {
         headers: expect.objectContaining({ Authorization: 'Bearer old-jwt' }),
       }),
     );
+  });
+
+  it('passes the MFA challenge token to /admin/login when native Google re-auth requires a two-step code', async () => {
+    const RESULT = 'A'.repeat(43);
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Mobile/15E148 WavesAdmin/1.7');
+    const postMessage = vi.fn((message) => {
+      setTimeout(() => window.dispatchEvent(new CustomEvent('wavesadmin:googlesignin', { detail: { result: RESULT } })), 0);
+      return message;
+    });
+    window.webkit = { messageHandlers: { wavesAdmin: { postMessage } } };
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith('/admin/auth/mfa')) {
+        return reply(200, {
+          available: true, enabled: true, enrollmentRequired: false, enforced: false,
+          recoveryCodesRemaining: 4, googleOnly: true, googleReauthValid: false,
+        });
+      }
+      if (String(url).endsWith('/admin/auth/google/finish')) {
+        return reply(200, { mfaRequired: true, challengeToken: 'ch-native-reauth' });
+      }
+      return reply(200, { ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    function LoginProbe() {
+      const loc = useLocation();
+      return <div data-testid="login-probe">{`${loc.search}|${loc.state?.challengeToken || ''}`}</div>;
+    }
+    try {
+      render(
+        <MemoryRouter initialEntries={['/admin/two-step']}>
+          <Routes>
+            <Route path="/admin/two-step" element={<AdminTwoStepPage />} />
+            <Route path="/admin/login" element={<LoginProbe />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm with Google' }));
+      expect(await screen.findByTestId('login-probe')).toHaveTextContent('?next=%2Fadmin%2Ftwo-step|ch-native-reauth');
+    } finally {
+      delete window.webkit;
+    }
   });
 });

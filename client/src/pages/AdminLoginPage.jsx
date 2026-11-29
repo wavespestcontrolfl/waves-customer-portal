@@ -52,9 +52,12 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  // Two-step sign-in (GATE_ADMIN_MFA): the password step returns a short-lived
-  // challenge instead of a session for an enrolled account.
-  const [challengeToken, setChallengeToken] = useState('');
+  // Two-step sign-in (GATE_ADMIN_MFA): the password step (or a Google re-auth
+  // redirect from /admin/two-step) returns a short-lived challenge instead of a
+  // session for an enrolled account.
+  const [challengeToken, setChallengeToken] = useState(() => (
+    typeof location.state?.challengeToken === 'string' ? location.state.challengeToken : ''
+  ));
   const [code, setCode] = useState('');
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   // Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN): shown only when the server

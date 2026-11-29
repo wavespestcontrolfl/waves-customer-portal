@@ -285,4 +285,33 @@ describe('AdminLoginPage Sign in with Google', () => {
     expect(store.has('ib.favorites.dashboard')).toBe(false);
     expect(store.has('waves_tech_offline_pass')).toBe(false);
   });
+
+  it('preserves a handed-off MFA challengeToken from location state and returns to ?next= after verifying code', async () => {
+    const fetchMock = vi.fn(async () => reply(200, {
+      token: 'fresh-reauth-jwt',
+      user: { id: 'tech-2', role: 'technician', twoStep: { enabled: true, enrollmentRequired: false } },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/admin/login', search: '?next=%2Fadmin%2Ftwo-step', state: { challengeToken: 'ch-reauth-99' } }]}>
+        <Routes>
+          <Route path="/admin/login" element={<AdminLoginPage />} />
+          <Route path="/admin/two-step" element={<div>Two-step page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByLabelText('Authentication code')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Authentication code'), { target: { value: '654321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByText('Two-step page')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/auth/login/mfa',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ challengeToken: 'ch-reauth-99', code: '654321' }),
+      }),
+    );
+    expect(store.get('waves_admin_token')).toBe('fresh-reauth-jwt');
+  });
 });
