@@ -67,7 +67,10 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
     expect(constants.SPECIALTY.dethatching.equipCost).toBe(35);
 
     expect(priceFoamDrill(5).price).toBeGreaterThan(0);
-    expect(pricePlugging(500, 12).price).toBeGreaterThanOrEqual(250);
+    // Exact plugging assertions: minimum-priced job hits configured $300 floor,
+    // larger job uses configured costPerPlug ($2.00) and marginDivisor (0.50).
+    expect(pricePlugging(50, 12).price).toBe(300);
+    expect(pricePlugging(500, 12).price).toBe(Math.round((500 * 2.0 + (500 / 120) * constants.GLOBAL.LABOR_RATE) / 0.5));
     expect(priceTopDressing(3000, 'eighth', true).price).toBeGreaterThan(0);
     expect(priceDethatching(3000, { grassType: 'bermuda' }).price).toBeGreaterThan(0);
 
@@ -122,11 +125,43 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
     expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
 
+    // Consecutive refresh with slightly lower catalog price ($42 < $44.25) retains $44.25
+    await syncConstantsFromDB(makeRatchetDb(
+      [
+        { config_key: 'onetime_boracare', data: { gal_cost: 91.98 } },
+        { config_key: 'onetime_foam', data: { can_cost: 39.08 } },
+      ],
+      [
+        { name: 'Bora-Care', best_price: 98.00, unit_size_oz: 128, best_vendor_pricing_id: 'vp1' },
+        { name: 'Termidor Foam', best_price: 42.00, unit_size_oz: 21, best_vendor_pricing_id: 'vp2' },
+      ],
+    ));
+    expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
+    expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
+
+    // Transient catalog lookup failure also retains $105.50 / $44.25
+    const failingDb = (table) => {
+      if (table === 'pricing_config') {
+        return {
+          select: () => Promise.resolve([
+            { config_key: 'onetime_boracare', data: { gal_cost: 91.98 } },
+            { config_key: 'onetime_foam', data: { can_cost: 39.08 } },
+          ]),
+        };
+      }
+      throw new Error('catalog timeout');
+    };
+    failingDb.schema = { hasTable: async () => true };
+    await syncConstantsFromDB(failingDb);
+    expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
+    expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
+
+    // Disabling link clears the retained ratchet and restores configured cost;
     // 2-can foam pack ($75 for 42 oz -> $37.50/can) does NOT misprice 1 can as $75
     await syncConstantsFromDB(makeRatchetDb(
       [
         { config_key: 'onetime_boracare', data: { gal_cost: 91.98, link_container_costs_to_catalog: false } },
-        { config_key: 'onetime_foam', data: { can_cost: 39.08 } },
+        { config_key: 'onetime_foam', data: { can_cost: 39.08, link_container_costs_to_catalog: false } },
       ],
       [
         { name: 'Bora-Care', best_price: 115.00, unit_size_oz: 128, best_vendor_pricing_id: 'vp1' },
@@ -136,7 +171,7 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
     expect(constants.SPECIALTY.boraCare.galCost).toBe(91.98);
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(39.08);
 
-    // Lower catalog price does NOT auto-lower retail cost basis
+    // Re-enabling link with 2-can pack ($75 for 42 oz = $37.50/can) and boolean margin_divisor
     await syncConstantsFromDB(makeRatchetDb(
       [
         { config_key: 'onetime_boracare', data: { gal_cost: 91.98 } },
@@ -144,7 +179,7 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
       ],
       [
         { name: 'Bora-Care', best_price: 88.75, unit_size_oz: 128, best_vendor_pricing_id: 'vp1' },
-        { name: 'Termidor Foam', best_price: 37.37, unit_size_oz: 21, best_vendor_pricing_id: 'vp2' },
+        { name: 'Termidor Foam', best_price: 75.00, unit_size_oz: 42, best_vendor_pricing_id: 'vp2' },
       ],
     ));
     expect(constants.SPECIALTY.boraCare.galCost).toBe(91.98);

@@ -1290,37 +1290,57 @@ function syncTopDressingConfig(td) {
 }
 
 function syncSpecialtyOneTimeConfigs(config) {
+  constants.SPECIALTY.boraCare.linkContainerCostsToCatalog = true;
+  if (config.onetime_boracare) {
+    const bc = config.onetime_boracare;
+    setBoolean(constants.SPECIALTY.boraCare, 'linkContainerCostsToCatalog', bc.link_container_costs_to_catalog ?? bc.linkContainerCostsToCatalog);
+  }
   syncFoamConfig(config.onetime_foam);
   syncPluggingAndDethatchConfig(config.onetime_plugging, config.onetime_dethatch);
   syncTopDressingConfig(config.onetime_topdress);
 }
 
-function applyUpwardUnitCostRatchet(target, field, row, expectedUnitOz) {
+const lastSyncedBoraFoamRatchet = new Map();
+
+function applyUpwardUnitCostRatchet(name, target, field, row, expectedUnitOz) {
+  const base = Number(target[field]);
+  const prev = lastSyncedBoraFoamRatchet.get(name);
+  const retained = Number.isFinite(prev) && prev > base ? prev : base;
   const price = Number(row?.best_price);
   const actualOz = Number(row?.unit_size_oz);
-  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(actualOz) || actualOz <= 0) return;
-  const normalizedPrice = price * (expectedUnitOz / actualOz);
-  const base = Number(target[field]);
-  if (Number.isFinite(normalizedPrice) && normalizedPrice > base && normalizedPrice <= base * 2.5) {
-    target[field] = Math.round(normalizedPrice * 100) / 100;
+  let next = retained;
+  if (Number.isFinite(price) && price > 0 && Number.isFinite(actualOz) && actualOz > 0) {
+    const normalized = Math.round((price * (expectedUnitOz / actualOz)) * 100) / 100;
+    if (Number.isFinite(normalized) && normalized > retained && normalized <= base * 2.5) {
+      next = normalized;
+    }
+  }
+  if (next > base) {
+    lastSyncedBoraFoamRatchet.set(name, next);
+    target[field] = next;
+  } else {
+    lastSyncedBoraFoamRatchet.delete(name);
   }
 }
 
 // One-way upward catalog cost ratchet for Bora-Care (128 oz gal) and Termidor Foam (21 oz can):
-// normalizes package price by unit_size_oz, then raises cost if an approved vendor price climbs
-// above configured unit cost (within a 2.5x sanity ceiling) without auto-lowering retail prices.
+// normalizes package price by unit_size_oz, remembers the highest accepted cost across syncs
+// (and across transient catalog failures), and only clears when the link toggle is disabled.
 async function syncBoraCareAndFoamCatalogRatchet(db) {
   const linkBora = constants.SPECIALTY.boraCare.linkContainerCostsToCatalog !== false;
   const linkFoam = constants.SPECIALTY.foamDrill.linkContainerCostsToCatalog !== false;
+  if (!linkBora) lastSyncedBoraFoamRatchet.delete('Bora-Care');
+  if (!linkFoam) lastSyncedBoraFoamRatchet.delete('Termidor Foam');
   const names = [...(linkBora ? ['Bora-Care'] : []), ...(linkFoam ? ['Termidor Foam'] : [])];
   if (!names.length) return;
+  let byName = new Map();
   try {
-    const byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
-    if (linkBora) applyUpwardUnitCostRatchet(constants.SPECIALTY.boraCare, 'galCost', byName.get('Bora-Care'), 128);
-    if (linkFoam) applyUpwardUnitCostRatchet(constants.SPECIALTY.foamDrill, 'canCost', byName.get('Termidor Foam'), 21);
+    byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
   } catch (err) {
-    console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped:', err.message);
+    console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped (retaining last synced costs):', err.message);
   }
+  if (linkBora) applyUpwardUnitCostRatchet('Bora-Care', constants.SPECIALTY.boraCare, 'galCost', byName.get('Bora-Care'), 128);
+  if (linkFoam) applyUpwardUnitCostRatchet('Termidor Foam', constants.SPECIALTY.foamDrill, 'canCost', byName.get('Termidor Foam'), 21);
 }
 
 // Catalog rows the pricing engine may price from: ACTIVE, priced rows whose
@@ -2490,10 +2510,8 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
     // a DB override restores identical behavior across all workers.
     Object.assign(constants.SPECIALTY.boraCare, DEFAULT_BORACARE_CONSTANTS);
     constants.SPECIALTY.boraCare.atticV2 = { ...DEFAULT_BORACARE_ATTIC_V2 };
-    constants.SPECIALTY.boraCare.linkContainerCostsToCatalog = true;
     if (config.onetime_boracare) {
       const bc = config.onetime_boracare;
-      setBoolean(constants.SPECIALTY.boraCare, 'linkContainerCostsToCatalog', bc.link_container_costs_to_catalog ?? bc.linkContainerCostsToCatalog);
       const setPositive = (key, raw, max = Infinity) => {
         const n = Number(raw);
         if (raw != null && raw !== '' && Number.isFinite(n) && n > 0 && n <= max) {
