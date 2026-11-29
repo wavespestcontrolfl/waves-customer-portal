@@ -1516,6 +1516,50 @@ router.post('/', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/second-look — read-only ranked preview of eligible
+// expired residential non-termite estimates for the weekly approve-first
+// Second-Look check-in queue. Protected by router-level adminAuthenticate +
+// requireAdmin above; safe while GATE_ESTIMATE_SECOND_LOOK is off (gateLive: false).
+router.get('/second-look', async (req, res, next) => {
+  try {
+    const { listSecondLookCandidates } = require('../services/estimate-second-look');
+    const result = await listSecondLookCandidates({
+      limit: req.query.limit,
+      lookbackDays: req.query.lookbackDays ?? req.query.lookback_days,
+      cooldownDays: req.query.cooldownDays ?? req.query.cooldown_days,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/estimates/second-look/approve — approve and send Second-Look
+// emails for selected expired estimates (silently extends each quote 14 days,
+// zero SMS, emails via estimate.second_look template). Hard-blocked (409) while
+// GATE_ESTIMATE_SECOND_LOOK is off.
+router.post('/second-look/approve', async (req, res, next) => {
+  try {
+    const { approveAndSendSecondLook } = require('../services/estimate-second-look');
+    const performedBy = req.technician?.email || req.technician?.name || req.technicianId || 'admin';
+    const result = await approveAndSendSecondLook({
+      estimateIds: req.body?.estimateIds,
+      performedBy,
+      batchKey: req.body?.batchKey,
+    });
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({
+        success: false,
+        gateOff: Boolean(result.gateOff),
+        error: result.error,
+      });
+    }
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // PUT /api/admin/estimates/:id — revise an existing estimate in place. Same
 // body + server-authoritative pricing pipeline as create, but the row keeps
 // its id/token/status/expiry/linkage so the link the customer already has
