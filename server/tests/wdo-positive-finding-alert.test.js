@@ -125,6 +125,14 @@ describe('isTermiteTreatmentEstimate', () => {
       },
     })).toBe(true);
     expect(isTermiteTreatmentEstimate({
+      estimate_data: {
+        proposal: {
+          enabled: true,
+          programs: [{ service: 'termite', label: 'Quarterly station checks', annual: 600 }],
+        },
+      },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
       estimate_data: { inputs: { svcFoamRecurring: true } },
     })).toBe(true);
     expect(isTermiteTreatmentEstimate({

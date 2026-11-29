@@ -108,11 +108,19 @@ function flattenLists(lists) {
   return lists.flatMap((list) => (Array.isArray(list) ? list : []));
 }
 
+function normalizeProposalProgram(program) {
+  if (!program || typeof program !== 'object') return program;
+  if (String(program.service || '').trim().toLowerCase() === 'termite') {
+    return { ...program, service: 'termite_bait' };
+  }
+  return program;
+}
+
 function proposalLines(proposal) {
   const list = (v) => (Array.isArray(v) ? v : []);
   const bldgLines = list(proposal?.buildings).flatMap((b) => list(b?.lineItems));
   const progLines = list(proposal?.programs).flatMap((p) => [
-    p,
+    normalizeProposalProgram(p),
     ...list(p?.buildings).flatMap((b) => list(b?.lineItems)),
   ]);
   return [...bldgLines, ...progLines, ...list(proposal?.correctiveWork)];
