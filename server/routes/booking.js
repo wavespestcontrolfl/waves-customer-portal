@@ -324,10 +324,22 @@ function dateLabels(date) {
   };
 }
 
+const EXACT_START = Symbol('exactStart');
+
 function blockRankFields(slot, startMin) {
-  if (!slot || slot[BLOCK_RANK_SCORE] == null) return {};
-  if (timeToMin(slot.start_time) !== startMin) return {};
-  return { [BLOCK_RANK_SCORE]: slot[BLOCK_RANK_SCORE], [BLOCK_RANK_POS]: slot[BLOCK_RANK_POS] ?? 0 };
+  if (!slot || timeToMin(slot.start_time) !== startMin) return {};
+  return {
+    [EXACT_START]: true,
+    ...(slot[BLOCK_RANK_SCORE] != null ? { [BLOCK_RANK_SCORE]: slot[BLOCK_RANK_SCORE], [BLOCK_RANK_POS]: slot[BLOCK_RANK_POS] ?? 0 } : {}),
+  };
+}
+
+function keepsClaimedSlot(existing, reserviceRankActive, slot, startMin) {
+  if (!existing || reserviceRankActive) return false;
+  // A fanned-out packed endpoint must not block the exact-start slot (which
+  // carries its own S1 block rank) from claiming this hour.
+  if (!existing[EXACT_START] && timeToMin(slot?.start_time) === startMin && slot?.[BLOCK_RANK_SCORE] != null) return false;
+  return true;
 }
 
 function compareRankedSlots(a, b) {
@@ -491,6 +503,8 @@ function lineRankOf(ranking, slot) {
 // tie by the re-service profile's own rule (first claim keeps it otherwise).
 function claimDisplaces(candidate, existing, rank, heldRank) {
   if (rank !== heldRank) return rank < heldRank;
+  if (!existing[EXACT_START] && candidate[EXACT_START] && candidate[BLOCK_RANK_SCORE] != null
+    && (candidate.stops_that_day || 0) >= (existing.stops_that_day || 0)) return true;
   return reserviceCandidateOutranks(candidate, existing);
 }
 
@@ -2120,7 +2134,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // re-service profile live, a later technician whose ADJUSTED score is lower
   // (e.g. a packed day beating an empty one at the same start) displaces it,
   // so the empty-day penalty applies before this dedupe, not after.
-  const keepsFirstClaim = (existing) => Boolean(existing) && !reserviceRankActive;
+  const keepsFirstClaim = (existing, slot, startMin) => keepsClaimedSlot(existing, reserviceRankActive, slot, startMin);
   // Line map LIVE: a gap technician's slot never displaces the home technician's
   // at a date+start both have (rank 0 everywhere when the map is not in play).
   const claimedLineRank = new Map();
@@ -2192,7 +2206,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     const key = `${slot.date}|${startTime}`;
     // result.slots is score-sorted, so the first candidate to claim a date+time
     // is the most route-efficient one — keep it (claimSlot: re-service profile).
-    if (keepsFirstClaim(candidateMap.get(key))) return;
+    if (keepsFirstClaim(candidateMap.get(key), slot, startMin)) return;
     const labels = dateLabels(slot.date);
     claimSlot(key, {
       date: slot.date,

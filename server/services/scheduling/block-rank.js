@@ -17,6 +17,8 @@
  * Metadata rides on Symbol keys so JSON payloads sent to clients never change.
  */
 
+const { driveMin } = require('../auto-dispatch/geo');
+
 // Room for one new job: 60-min median job + ~19-min average drive leg.
 const SLOT_MIN = 80;
 const S1_DRIVE_ALLOWANCE_MIN = 5;
@@ -88,59 +90,96 @@ function summarizeBlocks(blocks) {
   };
 }
 
+function pushClippedBlock(blocks, kind, rawFrom, rawTo, openMin, closeMin) {
+  const from = Math.max(rawFrom, openMin);
+  const to = Math.min(rawTo, closeMin);
+  if (to > from) blocks.push({ kind, startMin: from, min: to - from });
+}
+
+function legDriveMinutes(prevStop, nextStop) {
+  if (!prevStop || !hasCoords(prevStop) || !hasCoords(nextStop)) return 0;
+  return Math.max(0, driveMin(prevStop, nextStop));
+}
+
 /**
  * Compute S1 open-block metrics from a route simulation's `arrivals` array
  * (`[{ arrival: 'HH:MM', departure: 'HH:MM', drive }]`).
+ * `departureMin` is the simulation's actual start minute (e.g. noon on a
+ * same-day route after completed morning work) so elapsed morning hours are
+ * never credited as sellable capacity. `driveBlocks` are the schedule blocks
+ * that delay departures; `unavailable` also includes unassigned fixed stops.
  */
-function blockMetricsFromArrivals(arrivals, { openMin, closeMin, unavailable = [] }) {
+function blockMetricsFromArrivals(arrivals, {
+  openMin, closeMin, departureMin = openMin, unavailable = [], driveBlocks = null,
+}) {
   if (!Array.isArray(arrivals) || !arrivals.length) return null;
   if (!Number.isFinite(openMin) || !Number.isFinite(closeMin) || closeMin <= openMin) return null;
-  const sortedBlocks = normalizeIntervals(unavailable);
+  const startCursor = Number.isFinite(departureMin) ? departureMin : openMin;
+  const effectiveOpen = Math.max(openMin, startCursor);
+  if (closeMin <= effectiveOpen) return { slots: 0, waitMin: 0, biggestMin: 0 };
+  const sortedDriveBlocks = normalizeIntervals(driveBlocks ?? unavailable);
+  const sortedUnavailable = normalizeIntervals(unavailable);
   const blocks = [];
-  let prevDeparture = openMin;
+  let prevDeparture = startCursor;
   for (let i = 0; i < arrivals.length; i += 1) {
     const a = arrivals[i];
     const arrivalMin = toMin(a?.arrival);
-    const departureMin = toMin(a?.departure);
-    if (arrivalMin == null || departureMin == null) return null;
+    const departureMinStop = toMin(a?.departure);
+    if (arrivalMin == null || departureMinStop == null) return null;
     const drive = Number.isFinite(a?.drive) ? Math.max(0, a.drive) : 0;
-    const depart = departAfter(prevDeparture, drive, sortedBlocks);
+    const depart = departAfter(prevDeparture, drive, sortedDriveBlocks);
     const kind = i === 0 ? 'start' : 'wait';
-    const pieces = [[prevDeparture, depart], [depart + drive, arrivalMin]];
-    for (const [rawFrom, rawTo] of pieces) {
-      const from = Math.max(rawFrom, openMin);
-      const to = Math.min(rawTo, closeMin);
-      if (to > from) blocks.push({ kind, startMin: from, min: to - from });
-    }
-    prevDeparture = Math.max(prevDeparture, departureMin);
+    pushClippedBlock(blocks, kind, prevDeparture, depart, effectiveOpen, closeMin);
+    pushClippedBlock(blocks, kind, depart + drive, arrivalMin, effectiveOpen, closeMin);
+    prevDeparture = Math.max(prevDeparture, departureMinStop);
   }
-  const tailStart = Math.max(prevDeparture, openMin);
-  if (closeMin > tailStart) blocks.push({ kind: 'tail', startMin: tailStart, min: closeMin - tailStart });
-  return summarizeBlocks(minusUnavailable(blocks, sortedBlocks));
+  pushClippedBlock(blocks, 'tail', prevDeparture, closeMin, effectiveOpen, closeMin);
+  return summarizeBlocks(minusUnavailable(blocks, sortedUnavailable));
+}
+
+function hasCoords(stop) {
+  return stop != null && Number.isFinite(Number(stop.lat)) && Number.isFinite(Number(stop.lng))
+    && stop.lat != null && stop.lng != null;
+}
+
+function normalizeStopIntervals(stops) {
+  const out = [];
+  for (const s of stops) {
+    if (!s) continue;
+    const startMin = Number.isFinite(s.startMin) ? s.startMin : toMin(s.start_time);
+    const endMin = Number.isFinite(s.endMin) ? s.endMin : toMin(s.end_time);
+    if (Number.isFinite(startMin) && Number.isFinite(endMin) && endMin > startMin) {
+      out.push({ startMin, endMin, lat: s.lat ?? null, lng: s.lng ?? null });
+    }
+  }
+  return out.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
 }
 
 /**
  * Compute S1 open-block metrics for legacy gap-mode routes from a day's
- * occupied stops (schedule blocks already merged) plus one candidate window.
+ * occupied stops (schedule blocks already merged) plus one candidate window,
+ * excluding required driving between consecutive stops that have coordinates.
  */
-function blockMetricsFromStops(dayStops, { startMin, endMin, openMin, closeMin }) {
+function blockMetricsFromStops(dayStops, { startMin, endMin, openMin, closeMin, newStop = null }) {
   if (!Number.isFinite(startMin) || !Number.isFinite(endMin) || endMin <= startMin) return null;
   if (!Number.isFinite(openMin) || !Number.isFinite(closeMin) || closeMin <= openMin) return null;
-  const intervals = normalizeIntervals([
+  const intervals = normalizeStopIntervals([
     ...(Array.isArray(dayStops) ? dayStops : []),
-    { startMin, endMin },
+    { startMin, endMin, lat: newStop?.lat ?? null, lng: newStop?.lng ?? null },
   ]);
   const blocks = [];
   let cursor = openMin;
+  let prevStop = null;
   for (let i = 0; i < intervals.length; i += 1) {
     const iv = intervals[i];
-    const from = Math.max(cursor, openMin);
-    const to = Math.min(iv.startMin, closeMin);
-    if (to > from) blocks.push({ kind: i === 0 ? 'start' : 'wait', startMin: from, min: to - from });
-    cursor = Math.max(cursor, iv.endMin);
+    const drive = legDriveMinutes(prevStop, iv);
+    pushClippedBlock(blocks, i === 0 ? 'start' : 'wait', cursor + drive, iv.startMin, openMin, closeMin);
+    if (iv.endMin >= cursor) {
+      cursor = iv.endMin;
+      prevStop = iv;
+    }
   }
-  const tailStart = Math.max(cursor, openMin);
-  if (closeMin > tailStart) blocks.push({ kind: 'tail', startMin: tailStart, min: closeMin - tailStart });
+  pushClippedBlock(blocks, 'tail', cursor, closeMin, openMin, closeMin);
   return summarizeBlocks(blocks);
 }
 

@@ -115,7 +115,9 @@ function restartHintSlot(s, m, spanMin) {
   if (m === toMin(s.start_time)) return s;
   const ctx = s[DAY_STOP_CONTEXT];
   const metrics = ctx && (s.stops_that_day || 0) > 0
-    ? blockMetricsFromStops(ctx.stops, { startMin: m, endMin: m + spanMin, openMin: ctx.openMin, closeMin: ctx.closeMin })
+    ? blockMetricsFromStops(ctx.stops, {
+      startMin: m, endMin: m + spanMin, openMin: ctx.openMin, closeMin: ctx.closeMin, newStop: ctx.newStop,
+    })
     : s[BLOCK_METRICS];
   return {
     ...s,

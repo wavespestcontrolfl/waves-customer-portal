@@ -84,6 +84,30 @@ describe('block-rank open-block math', () => {
     expect(blockMetricsFromStops(stops, { startMin: 16 * 60, endMin: 17 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }))
       .toEqual({ slots: 4, waitMin: 360, biggestMin: 360 });
   });
+
+  test('same-day departureMin clips elapsed morning hours out of sellable capacity', () => {
+    const m = blockMetricsFromArrivals(
+      makeArrivals([['a', '13:00', '14:00'], ['new', '14:00', '15:00']]),
+      { openMin: OPEN_MIN, closeMin: CLOSE_MIN, departureMin: 12 * 60 },
+    );
+    // Morning [08:00, 12:00] is already elapsed: only [12:00, 13:00] (60m = 0 slots) + [15:00, 17:00] (120m = 1 slot) remain.
+    expect(m).toEqual({ slots: 1, waitMin: 0, biggestMin: 120 });
+  });
+
+  test('legacy blockMetricsFromStops excludes required driving between stops with coordinates', () => {
+    // Two stops ~15 miles apart (> 20 min drive) with an 85-min clock gap between them:
+    // after subtracting required drive, remaining open block is < 80 min (0 sellable slots).
+    const stops = [{ startMin: 8 * 60, endMin: 9 * 60, lat: 27.3364, lng: -82.5307 }];
+    const withDrive = blockMetricsFromStops(stops, {
+      startMin: 10 * 60 + 25,
+      endMin: 11 * 60 + 25,
+      openMin: OPEN_MIN,
+      closeMin: 11 * 60 + 25,
+      newStop: { lat: 27.4989, lng: -82.5748 },
+    });
+    expect(withDrive.slots).toBe(0);
+    expect(withDrive.waitMin).toBeLessThan(80);
+  });
 });
 
 describe('rankSlotsWithBlockSteering', () => {

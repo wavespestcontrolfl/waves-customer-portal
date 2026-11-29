@@ -169,12 +169,9 @@ async function preloadBandLegs(travel, routes) {
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
 
-function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, blocks }) {
+function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
   const stopsThatDay = fit.arrivals.length - 1;
-  const blockMetrics = stopsThatDay > 0 && day
-    ? blockMetricsFromArrivals(fit.arrivals, { openMin: day.openMin, closeMin: day.closeMin, unavailable: blocks })
-    : null;
   return {
     date, technician: { id: tech.id, name: tech.name },
     start_time: windowStart, end_time: windowEnd,
@@ -187,7 +184,7 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, b
     ...(fit.travelSource ? { drive_source: GOOGLE_SOURCES.has(fit.travelSource) ? 'google' : 'estimate' } : {}),
     // This day's existing stops already arrive late; the hour adds no new late stop.
     ...(fit.dayAlreadyLate ? { day_already_late: true } : {}),
-    ...(blockMetrics ? { [BLOCK_METRICS]: blockMetrics } : {}),
+    ...arrivalBlockFields(fit, day, context, floorMin),
   };
 }
 
@@ -349,7 +346,7 @@ async function findArrivalWindowSlots(opts) {
       rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + count;
     }
     route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({
-      date, tech, dateFrom, windowStart, windowEnd, fit, day, blocks: context.blocks,
+      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin,
     }));
     slots.push(...route.slots);
   }
@@ -392,20 +389,40 @@ async function preloadCandidateTravel(candidates, travel, opts) {
   }
 }
 
-function arrivalBlockFields(arrivals, day, blocks) {
+function fixedUnassignedIntervals(context) {
+  if (!Array.isArray(context?.rows) || !context.rows.length) return [];
+  return occupiedRows(context.rows)
+    .filter((row) => row.technician_id == null && row.status !== 'completed')
+    .map((row) => ({ startMin: row.startMin, endMin: row.endMin }));
+}
+
+function arrivalBlockFields(fit, day, context, floorMin) {
+  const arrivals = fit?.arrivals;
   if (!day || !Array.isArray(arrivals) || arrivals.length <= 1) return {};
-  const metrics = blockMetricsFromArrivals(arrivals, { openMin: day.openMin, closeMin: day.closeMin, unavailable: blocks });
+  const simStartMin = Number.isFinite(fit.finishMinute) && Number.isFinite(fit.occupiedMinutes)
+    ? Math.round(fit.finishMinute - fit.occupiedMinutes)
+    : day.openMin;
+  const openMin = Math.max(day.openMin, Number.isFinite(floorMin) ? floorMin : 0);
+  const driveBlocks = context?.blocks || [];
+  const unavailable = [...driveBlocks, ...fixedUnassignedIntervals(context)];
+  const metrics = blockMetricsFromArrivals(arrivals, {
+    openMin, closeMin: day.closeMin, departureMin: simStartMin, unavailable, driveBlocks,
+  });
   return metrics ? { [BLOCK_METRICS]: metrics } : {};
 }
 
-function legacyBlockFields(dayStops, startMin, endMin, openMin, closeMin) {
+function legacyBlockFields(dayStops, startMin, endMin, openMin, closeMin, newStop) {
   if (!Array.isArray(dayStops) || !dayStops.length) return {};
-  const metrics = blockMetricsFromStops(dayStops, { startMin, endMin, openMin, closeMin });
+  const stopCoords = hasCoords(newStop) ? { lat: Number(newStop.lat), lng: Number(newStop.lng) } : null;
+  const metrics = blockMetricsFromStops(dayStops, { startMin, endMin, openMin, closeMin, newStop: stopCoords });
   if (!metrics) return {};
   return {
     [BLOCK_METRICS]: metrics,
     [DAY_STOP_CONTEXT]: {
-      stops: dayStops.map((s) => ({ startMin: s.startMin, endMin: s.endMin })),
+      stops: dayStops.map((s) => ({
+        startMin: s.startMin, endMin: s.endMin, lat: s.lat ?? null, lng: s.lng ?? null,
+      })),
+      newStop: stopCoords,
       openMin,
       closeMin,
     },
@@ -535,7 +552,7 @@ async function findCapacitySlots(opts) {
         // the shared shift whatever the job's length is: a stored length that is not positive
         // is refused hour by hour by placementFitsShift, as before.
         if (start + durationMinutes > day.closeMin || !placementFitsShift(start, start + durationMinutes)) continue;
-        candidates.push({ context, date, tech, start, day, options: {
+        candidates.push({ context, date, tech, start, day, floor, options: {
           windowStart: minutesToTime(start), windowEnd: minutesToTime(start + durationMinutes),
           // Owner policy: ordinary setup/closeout is already in the on-site allowance.
           // Standalone auto-dispatch arrival searches (opts.arrivalInsert) insert the
@@ -566,7 +583,7 @@ async function findCapacitySlots(opts) {
     ? customerMaxDetourMinutes(zoneRouteDays ? { date, technicianId, zoneSlug: opts.zoneSlug, zoneRouteDays } : undefined)
     : Infinity);
   for (const candidate of candidates) {
-    const { context, date, tech, start, day, options } = candidate;
+    const { context, date, tech, start, day, floor, options } = candidate;
     const fit = evaluateArrivalPlacement(context, options);
     if (!fit.feasible) { reject(fit.reason, date); continue; }
     // Existing save probes have no traffic preload; their fallback must fit too.
@@ -598,7 +615,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
-      ...arrivalBlockFields(fit.arrivals, day, context.blocks),
+      ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
       // capacityGapNeighbours).
@@ -1150,6 +1167,12 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   const daysOut = Math.max(0, (new Date(date + 'T12:00:00') - new Date(dateFrom + 'T12:00:00')) / (1000 * 60 * 60 * 24));
   const score = extraDrive + daysOut * 0.5;
 
+  const effectiveOpenMin = Math.max(
+    dayOpen,
+    startFloorFor(date, earliestStartMin, startFloorByDate),
+    date === todayEt ? todayFloorMin : 0,
+  );
+
   const makeCandidate = (candidateStartMin) => {
     const candidateEndMin = candidateStartMin + durationMinutes;
     return {
@@ -1193,7 +1216,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
         before_stop_id: next.id === 'HQ_START' || next.id === 'HQ_END' ? null : next.id,
       },
       stops_that_day: dayStops.length,
-      ...legacyBlockFields(dayStops, candidateStartMin, candidateEndMin, dayOpen, dayClose),
+      ...legacyBlockFields(dayStops, candidateStartMin, candidateEndMin, effectiveOpenMin, dayClose, newStop),
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,
         next: hasCoords(next) ? { lat: Number(next.lat), lng: Number(next.lng) } : null,
