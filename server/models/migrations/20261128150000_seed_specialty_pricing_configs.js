@@ -105,16 +105,15 @@ function deepEqual(a, b) {
 exports.down = async function (knex) {
   await knex.transaction(async (trx) => {
     if (!(await trx.schema.hasTable('pricing_config'))) return;
-    const hasAudit = await trx.schema.hasTable('pricing_config_audit');
+    // Require audit proof of ownership before deleting any row on rollback.
+    if (!(await trx.schema.hasTable('pricing_config_audit'))) return;
     for (const seed of SEED_ROWS) {
       const existing = await trx('pricing_config').where({ config_key: seed.config_key }).forUpdate().first();
       if (!existing) continue;
-      if (hasAudit) {
-        const audit = await trx('pricing_config_audit')
-          .where({ config_key: seed.config_key, changed_by: MIGRATION_TAG })
-          .first();
-        if (!audit) continue;
-      }
+      const audit = await trx('pricing_config_audit')
+        .where({ config_key: seed.config_key, changed_by: MIGRATION_TAG })
+        .first();
+      if (!audit) continue;
       const current = typeof existing.data === 'string' ? JSON.parse(existing.data) : existing.data;
       if (!deepEqual(current, seed.data)) continue;
       await trx('pricing_config').where({ config_key: seed.config_key }).del();

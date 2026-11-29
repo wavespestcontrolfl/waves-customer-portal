@@ -125,7 +125,8 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
     expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
 
-    // Consecutive refresh with slightly lower catalog price ($42 < $44.25) retains $44.25
+    // Consecutive refresh with a new live DB catalog price ($98 / $42, still above config floor)
+    // deterministically matches DB across all workers and restarts
     await syncConstantsFromDB(makeRatchetDb(
       [
         { config_key: 'onetime_boracare', data: { gal_cost: 91.98 } },
@@ -136,10 +137,10 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
         { name: 'Termidor Foam', best_price: 42.00, unit_size_oz: 21, best_vendor_pricing_id: 'vp2' },
       ],
     ));
-    expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
-    expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
+    expect(constants.SPECIALTY.boraCare.galCost).toBe(98.00);
+    expect(constants.SPECIALTY.foamDrill.canCost).toBe(42.00);
 
-    // Transient catalog lookup failure also retains $105.50 / $44.25
+    // Transient catalog lookup failure retains last synced costs ($98 / $42) and sync still succeeds
     const failingDb = (table) => {
       if (table === 'pricing_config') {
         return {
@@ -149,12 +150,16 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
           ]),
         };
       }
-      throw new Error('catalog timeout');
+      if (table === 'products_catalog') {
+        throw new Error('catalog timeout');
+      }
+      return { select: () => Promise.resolve([]) };
     };
-    failingDb.schema = { hasTable: async () => true };
-    await syncConstantsFromDB(failingDb);
-    expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
-    expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
+    failingDb.schema = { hasTable: async (t) => ['pricing_config', 'products_catalog', 'vendor_pricing'].includes(t) };
+    const ok = await syncConstantsFromDB(failingDb);
+    expect(ok).toBe(true);
+    expect(constants.SPECIALTY.boraCare.galCost).toBe(98.00);
+    expect(constants.SPECIALTY.foamDrill.canCost).toBe(42.00);
 
     // Disabling link clears the retained ratchet and restores configured cost;
     // 2-can foam pack ($75 for 42 oz -> $37.50/can) does NOT misprice 1 can as $75

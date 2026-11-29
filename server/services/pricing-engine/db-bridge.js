@@ -1302,45 +1302,55 @@ function syncSpecialtyOneTimeConfigs(config) {
 
 const lastSyncedBoraFoamRatchet = new Map();
 
-function applyUpwardUnitCostRatchet(name, target, field, row, expectedUnitOz) {
-  const base = Number(target[field]);
-  const prev = lastSyncedBoraFoamRatchet.get(name);
-  const retained = Number.isFinite(prev) && prev > base ? prev : base;
+function computeUpwardUnitCostRatchet(base, row, expectedUnitOz) {
   const price = Number(row?.best_price);
   const actualOz = Number(row?.unit_size_oz);
-  let next = retained;
-  if (Number.isFinite(price) && price > 0 && Number.isFinite(actualOz) && actualOz > 0) {
-    const normalized = Math.round((price * (expectedUnitOz / actualOz)) * 100) / 100;
-    if (Number.isFinite(normalized) && normalized > retained && normalized <= base * 2.5) {
-      next = normalized;
-    }
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(actualOz) || actualOz <= 0) return base;
+  const normalized = Math.round((price * (expectedUnitOz / actualOz)) * 100) / 100;
+  if (Number.isFinite(normalized) && normalized > base && normalized <= base * 2.5) {
+    return normalized;
   }
-  if (next > base) {
-    lastSyncedBoraFoamRatchet.set(name, next);
-    target[field] = next;
-  } else {
-    lastSyncedBoraFoamRatchet.delete(name);
-  }
+  return base;
 }
 
 // One-way upward catalog cost ratchet for Bora-Care (128 oz gal) and Termidor Foam (21 oz can):
-// normalizes package price by unit_size_oz, remembers the highest accepted cost across syncs
-// (and across transient catalog failures), and only clears when the link toggle is disabled.
+// deterministic from live DB (Math.max(configBase, oz-normalized catalog price) within 2.5x band)
+// so every worker computes the identical cost across restarts. Retains last synced cost only across
+// transient catalog lookup failures, and returns a commit callback run after validation passes.
 async function syncBoraCareAndFoamCatalogRatchet(db) {
   const linkBora = constants.SPECIALTY.boraCare.linkContainerCostsToCatalog !== false;
   const linkFoam = constants.SPECIALTY.foamDrill.linkContainerCostsToCatalog !== false;
-  if (!linkBora) lastSyncedBoraFoamRatchet.delete('Bora-Care');
-  if (!linkFoam) lastSyncedBoraFoamRatchet.delete('Termidor Foam');
+  const staged = new Map();
   const names = [...(linkBora ? ['Bora-Care'] : []), ...(linkFoam ? ['Termidor Foam'] : [])];
-  if (!names.length) return;
-  let byName = new Map();
-  try {
-    byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
-  } catch (err) {
-    console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped (retaining last synced costs):', err.message);
+  if (names.length) {
+    try {
+      const byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
+      if (linkBora) {
+        const next = computeUpwardUnitCostRatchet(Number(constants.SPECIALTY.boraCare.galCost), byName.get('Bora-Care'), 128);
+        constants.SPECIALTY.boraCare.galCost = next;
+        staged.set('Bora-Care', next);
+      }
+      if (linkFoam) {
+        const next = computeUpwardUnitCostRatchet(Number(constants.SPECIALTY.foamDrill.canCost), byName.get('Termidor Foam'), 21);
+        constants.SPECIALTY.foamDrill.canCost = next;
+        staged.set('Termidor Foam', next);
+      }
+    } catch (err) {
+      if (linkBora && lastSyncedBoraFoamRatchet.has('Bora-Care')) {
+        constants.SPECIALTY.boraCare.galCost = Math.max(Number(constants.SPECIALTY.boraCare.galCost), lastSyncedBoraFoamRatchet.get('Bora-Care'));
+      }
+      if (linkFoam && lastSyncedBoraFoamRatchet.has('Termidor Foam')) {
+        constants.SPECIALTY.foamDrill.canCost = Math.max(Number(constants.SPECIALTY.foamDrill.canCost), lastSyncedBoraFoamRatchet.get('Termidor Foam'));
+      }
+      console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped (retaining last synced costs):', err.message);
+    }
   }
-  if (linkBora) applyUpwardUnitCostRatchet('Bora-Care', constants.SPECIALTY.boraCare, 'galCost', byName.get('Bora-Care'), 128);
-  if (linkFoam) applyUpwardUnitCostRatchet('Termidor Foam', constants.SPECIALTY.foamDrill, 'canCost', byName.get('Termidor Foam'), 21);
+  return () => {
+    if (!linkBora) lastSyncedBoraFoamRatchet.delete('Bora-Care');
+    else if (staged.has('Bora-Care')) lastSyncedBoraFoamRatchet.set('Bora-Care', staged.get('Bora-Care'));
+    if (!linkFoam) lastSyncedBoraFoamRatchet.delete('Termidor Foam');
+    else if (staged.has('Termidor Foam')) lastSyncedBoraFoamRatchet.set('Termidor Foam', staged.get('Termidor Foam'));
+  };
 }
 
 // Catalog rows the pricing engine may price from: ACTIVE, priced rows whose
@@ -2820,9 +2830,10 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
     await syncTrenchingContainerCostsFromCatalog(db, stagedTrenching);
     await syncTermiteStationCostsFromCatalog(db);
     await syncMosquitoProductCostsFromCatalog(db);
-    await syncBoraCareAndFoamCatalogRatchet(db);
+    const commitBoraFoamRatchet = await syncBoraCareAndFoamCatalogRatchet(db);
 
     assertValidPestPricingConfig(constants);
+    commitBoraFoamRatchet();
 
     _pestPriceRowsComplete = rowsStateRecurringPestPrice(config);
     _lastSync = Date.now();
