@@ -1879,7 +1879,8 @@ router.get('/intent-modes', async (req, res, next) => {
 // over a stored suggest mode (setIntentMode enforces the ladder); every flip
 // writes an activity_log audit row.
 async function commitIntentModeChange({ suggestMode, intent, mode, actor, adminUserId, reason, promotedElig }) {
-  return db.transaction(async (trx) => {
+  const runTx = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
+  return runTx(async (trx) => {
     const prior = await trx('sms_intent_modes').where({ intent }).first();
     const row = await suggestMode.setIntentMode({ intent, mode, actor, reason, dbi: trx });
     const meta = {

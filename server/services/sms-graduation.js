@@ -113,6 +113,13 @@ const asPct = (x) => `${Math.round(x * 100)}%`;
  *     filter; backfill stays excluded regardless).
  * Returns an array of versions, or null meaning "no version filter".
  */
+function resolveActivePromptVersion() {
+  const drafter = require('./sms-shadow-drafter');
+  return typeof drafter.currentPromptVersion === 'function'
+    ? drafter.currentPromptVersion()
+    : (drafter.PROMPT_VERSION || 'unknown');
+}
+
 function resolveCohortVersions({ raw = process.env.GRAD_COHORT_VERSIONS, currentVersion } = {}) {
   const trimmed = (raw || '').trim();
   if (trimmed.toLowerCase() === 'all_live') return null;
@@ -129,7 +136,7 @@ function resolveCohortVersions({ raw = process.env.GRAD_COHORT_VERSIONS, current
   // docstring already warns about for an ordinary prompt bump. Gate off:
   // currentPromptVersion() === PROMPT_VERSION, so this is byte-identical to
   // before.
-  const current = currentVersion || require('./sms-shadow-drafter').currentPromptVersion();
+  const current = currentVersion || resolveActivePromptVersion();
   if (!trimmed) return [current];
   const versions = [...new Set(trimmed.split(',').map((v) => v.trim()).filter(Boolean))];
   if (!versions.includes(current)) {
@@ -499,7 +506,7 @@ function collectRetentionRegressions({ judge = {}, suggest = {}, retain = THRESH
 
 function cohortKeyFrom(versions, activePromptVersion) {
   const pool = Array.isArray(versions) ? versions.join(',') : 'all_live';
-  const current = activePromptVersion || require('./sms-shadow-drafter').currentPromptVersion();
+  const current = activePromptVersion || resolveActivePromptVersion();
   return `${current}|${pool}`;
 }
 
@@ -567,7 +574,7 @@ function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHO
 }
 
 async function demoteIntentIfUnchanged({ trx, row, activePromptVersion, pin, reason }) {
-  const currentNow = require('./sms-shadow-drafter').currentPromptVersion();
+  const currentNow = resolveActivePromptVersion();
   if (currentNow !== activePromptVersion) return false;
   const pinNow = await resolveVoiceProfilePin({ dbi: trx });
   if (pinNow !== pin) return false;
@@ -606,7 +613,7 @@ async function enforceAutoSendDemotions({ dbi = db } = {}) {
   const rows = await dbi('sms_intent_modes').where({ mode: 'auto_send' }).select('intent', 'updated_at');
   if (!rows.length) return { checked: 0, demoted: [] };
 
-  const activePromptVersion = require('./sms-shadow-drafter').currentPromptVersion();
+  const activePromptVersion = resolveActivePromptVersion();
   const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
   let judgeSignals = new Map();
   let pin;
@@ -698,7 +705,7 @@ function formatJudgeSummary(judge) {
  * breaking the modes endpoint.
  */
 async function computeReadiness({ intents, dbi = db } = {}) {
-  const activePromptVersion = require('./sms-shadow-drafter').currentPromptVersion();
+  const activePromptVersion = resolveActivePromptVersion();
   const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
   const cohortKey = cohortKeyFrom(cohort, activePromptVersion);
   let judgeSignals = new Map();
@@ -819,7 +826,7 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   // Pin BOTH the active drafter prompt version and cohort pool ONCE before
   // querying judge + suggest signals so a prompt switch under all_live or a
   // pooled override can never reuse its predecessor's qualification.
-  const activePromptVersion = require('./sms-shadow-drafter').currentPromptVersion();
+  const activePromptVersion = resolveActivePromptVersion();
   const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
   const cohortKey = cohortKeyFrom(cohort, activePromptVersion);
   let judge;
