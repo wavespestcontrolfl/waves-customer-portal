@@ -37,6 +37,11 @@ jest.mock('../services/invoice-email', () => ({
   invoiceRecipientFor: (...args) => mockInvoiceRecipientFor(...args),
 }));
 
+const mockAssertReconciliationPending = jest.fn(async () => {});
+jest.mock('../services/stripe', () => ({
+  assertNoInvoiceChargeReconciliationPending: (...args) => mockAssertReconciliationPending(...args),
+}));
+
 const {
   SMART_RETRY_OFFSETS_DAYS,
   AUDIT_ACTION_RUNG,
@@ -109,6 +114,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     mockMsgHold.mockResolvedValue({ held: false });
     mockResolvePayer.mockResolvedValue({ payerId: null });
     mockInvoiceRecipientFor.mockReturnValue({ recipient: { email: 'homeowner@example.com' } });
+    mockAssertReconciliationPending.mockResolvedValue(undefined);
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -464,6 +470,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       refusalOnly: true,
     }));
     expect(sendInvoice.mock.calls[0][1]).not.toHaveProperty('holdExempt');
+    expect(mockAssertReconciliationPending).toHaveBeenCalledWith('inv-soft', expect.any(Function), { readOnly: false });
     expect(auditsInserted.map((a) => [a.action, a.resource_id])).toEqual([
       [AUDIT_ACTION_RUNG, 'inv-soft'],
       [AUDIT_ACTION_PAY_LINK, 'inv-hard'],
@@ -491,8 +498,10 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       return chain;
     });
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toBeNull();
+    expect(mockAssertReconciliationPending).toHaveBeenCalledWith('inv-100', expect.any(Function), { readOnly: true });
     expect(await verifier(makeInvoice({ status: 'paid', paid_at: '2026-12-03T00:00:00Z' }), makeTrx())).toMatch(/no longer collectible/i);
-    expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ ambiguousPayment: { id: 'pay-ambig' } }))).toMatch(/unresolved Stripe/i);
+    mockAssertReconciliationPending.mockRejectedValueOnce(Object.assign(new Error('ambiguous'), { code: 'STRIPE_AMBIGUOUS_OUTCOME' }));
+    expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toMatch(/unresolved Stripe/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ scaAttempt: { id: 'att-sca' } }))).toMatch(/authentication|SCA/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ priorLink: { id: 'al-1' } }))).toMatch(/already sent/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ priorEmail: { id: 'em-1' } }))).toMatch(/already sent/i);

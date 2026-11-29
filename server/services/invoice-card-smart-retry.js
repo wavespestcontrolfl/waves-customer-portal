@@ -381,29 +381,17 @@ async function recordSmartRetryAudit(database, { action, invoiceId, metadata }) 
   });
 }
 
-// Mirrors stripe.js assertNoInvoiceChargeReconciliationPending: blocks on any
-// unresolved orphan charge, open claimed/ambiguous charge attempt, OR any
-// ambiguous failed payment row (including self-superseded parked rows).
-async function hasUnresolvedInvoiceFence(database, invoiceId) {
-  const [orphan, openAttempt, ambiguousPayment] = await Promise.all([
-    database('stripe_orphan_charges').where({ invoice_id: invoiceId, resolved: false }).first('id'),
-    database('stripe_invoice_charge_attempts')
-      .where({ invoice_id: invoiceId })
-      .whereIn('status', ['claimed', 'ambiguous'])
-      .whereNull('resolved_at')
-      .first('id'),
-    database('payments')
-      .where({ status: 'failed' })
-      .whereNull('stripe_payment_intent_id')
-      .whereRaw("metadata->>'invoice_id' = ?", [String(invoiceId)])
-      .whereRaw("COALESCE((metadata->>'ambiguous_outcome')::boolean, false) = true")
-      .where(function unresolvedAmbiguous() {
-        this.whereNull('superseded_by_payment_id')
-          .orWhereColumn('superseded_by_payment_id', 'payments.id');
-      })
-      .first('id'),
-  ]);
-  return Boolean(orphan || openAttempt || ambiguousPayment);
+// Reuses stripe.js's canonical reconciliation fence so preflight (readOnly:false)
+// safely releases stale pre-submit claims via releaseStalePreSubmitSavedCardClaim
+// instead of stranding the invoice forever, while provider-boundary checks stay
+// strictly read-only (readOnly:true).
+async function hasUnresolvedInvoiceFence(database, invoiceId, { readOnly = false } = {}) {
+  try {
+    await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoiceId, database, { readOnly });
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 // Real email_messages columns only (no metadata column exists on email_messages).
@@ -419,8 +407,11 @@ async function hasInvoiceEmailDeliveredSince(database, invoiceId, sinceDate) {
   return Boolean(hit);
 }
 
-async function loadInvoiceEpisodeContext(database, invoiceId) {
-  const [invoice, failedRows, auditRows, chargeAttempts, unresolvedFence, prepayTerm] = await Promise.all([
+async function loadInvoiceEpisodeContext(database, invoiceId, { checkFence = true } = {}) {
+  const unresolvedFence = checkFence
+    ? await hasUnresolvedInvoiceFence(database, invoiceId, { readOnly: false })
+    : false;
+  const [invoice, failedRows, auditRows, chargeAttempts, prepayTerm] = await Promise.all([
     database('invoices').where({ id: invoiceId }).first(),
     database('payments')
       .where({ status: 'failed' })
@@ -437,7 +428,6 @@ async function loadInvoiceEpisodeContext(database, invoiceId) {
     database('stripe_invoice_charge_attempts')
       .where({ invoice_id: invoiceId })
       .select('id', 'idempotency_key', 'decline_code', 'status', 'resolved_at'),
-    hasUnresolvedInvoiceFence(database, invoiceId),
     database('annual_prepay_terms').where({ prepay_invoice_id: invoiceId }).first('id'),
   ]);
   const chargeAttemptsById = new Map();
@@ -559,7 +549,7 @@ function buildLockedRetryStateVerifier({
 }) {
   return async (trx) => {
     if (!trx) return;
-    const liveCtx = await loadInvoiceEpisodeContext(trx, invoiceId);
+    const liveCtx = await loadInvoiceEpisodeContext(trx, invoiceId, { checkFence: false });
     const liveInv = liveCtx.invoice;
     const liveVisitId = liveInv?.scheduled_service_id || null;
     const liveRecordId = liveInv?.service_record_id || null;
@@ -679,7 +669,7 @@ function buildPayLinkOwnerVerifier(latestAt) {
     if (!claimedInvoice.scheduled_service_id && claimedInvoice.service_record_id) {
       return 'Service-record-only invoice requires office review — pay-link email cancelled.';
     }
-    if (await hasUnresolvedInvoiceFence(trx, claimedInvoice.id)) {
+    if (await hasUnresolvedInvoiceFence(trx, claimedInvoice.id, { readOnly: true })) {
       return 'Invoice has an unresolved Stripe attempt — pay-link email cancelled.';
     }
     if (await hasEpisodeScaEvidence(trx, claimedInvoice.id)) {
