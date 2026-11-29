@@ -6,11 +6,9 @@ jest.mock('../services/logger', () => ({
   error: jest.fn(),
 }));
 
-const mockColHold = jest.fn(async () => false);
-const mockMsgHold = jest.fn(async () => false);
+const mockMsgHold = jest.fn(async () => ({ held: false }));
 jest.mock('../services/collections/collection-hold', () => ({
-  customerHasActiveCollectionHoldChecked: (...args) => mockColHold(...args),
-  customerHasActiveMessagingHoldChecked: (...args) => mockMsgHold(...args),
+  messagingHeldByCollectionHold: (...args) => mockMsgHold(...args),
 }));
 
 const mockResolvePayer = jest.fn(async () => ({ payerId: null }));
@@ -95,8 +93,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockColHold.mockResolvedValue(false);
-    mockMsgHold.mockResolvedValue(false);
+    mockMsgHold.mockResolvedValue({ held: false });
     mockResolvePayer.mockResolvedValue({ payerId: null });
     mockAssertNotPacketOwned.mockResolvedValue(undefined);
     mockAnnualPrepayCoversVisit.mockResolvedValue(false);
@@ -369,7 +366,6 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(sendInvoice).toHaveBeenCalledWith('inv-1', expect.objectContaining({
       firstDeliveryOnly: true,
       operatorInitiated: false,
-      holdExempt: null,
       skipAccountCreditAutoApply: true,
       adoptsQueuedInvoiceSend: false,
       channels: ['email'],
@@ -381,6 +377,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
         verifyOwner: expect.any(Function),
       }),
     }));
+    expect(sendInvoice.mock.calls[0][1]).not.toHaveProperty('holdExempt');
 
     // Oversized self-pay draft ($500 > $400 full cap) is skipped without pausing smaller drafts behind it
     sendInvoice.mockClear();
@@ -420,5 +417,19 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(payerRes).toMatchObject({ scanned: 2, sent: 1, skipped: 1, pausedByDailyCap: false });
     expect(sendInvoice).toHaveBeenCalledTimes(1);
     expect(sendInvoice).toHaveBeenCalledWith('inv-self-pay', expect.any(Object));
+
+    // COLLECTION_HOLD_DEFER from InvoiceService is treated as a wait (skipped), never a failure.
+    const holdSendInvoice = jest.fn(async () => ({ email: { ok: false, code: 'COLLECTION_HOLD_DEFER' } }));
+    const holdRes = await processDraftInvoiceAutoSendBatch({
+      database: makeBatchDb({
+        trailing30dSum: 6000,
+        todayTotalRef: { value: 0 },
+        pages: [[makeDraftInvoiceRow({ id: 'inv-hold', total: '150.00', estimated_price: '150.00' })]],
+      }),
+      now,
+      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 10, dailyCapMultiplier: 2 },
+      sendInvoice: holdSendInvoice,
+    });
+    expect(holdRes).toMatchObject({ scanned: 1, sent: 0, skipped: 1, failed: 0 });
   });
 });

@@ -29,8 +29,8 @@
  *     never starve newer eligible drafts.
  *   - Sends via canonical InvoiceService.sendViaSMSAndEmail in email-only mode
  *     ($0, no billing SMS per Sept 26/28 rulings) with firstDeliveryOnly:true,
- *     holdExempt:null, skipAccountCreditAutoApply:true (Sept 29/30 D9 rule),
- *     expectedTotal, expectedVersion, and refusalOnly:true.
+ *     default-on collection-hold gating (no exemption), skipAccountCreditAutoApply:true
+ *     (Sept 29/30 D9 rule), expectedTotal, expectedVersion, and refusalOnly:true.
  */
 
 const db = require('../models/db');
@@ -53,10 +53,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const payerService = require('./payer');
 const { assertScheduledInvoiceNotPacketOwned } = require('./scheduled-invoice-mint');
 const { annualPrepayCoversVisit } = require('./annual-prepay-renewals');
-const {
-  customerHasActiveCollectionHoldChecked,
-  customerHasActiveMessagingHoldChecked,
-} = require('./collections/collection-hold');
+const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
 
 const DEFAULT_MIN_AGE_HOURS = 72; // 3+ days unsent
 const DEFAULT_LIMIT = 20;
@@ -371,11 +368,8 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
     if (await annualPrepayCoversVisit(visit, trx, { throwOnError: true })) {
       return 'Visit is covered by an active or pending annual prepay term — held for office review.';
     }
-    const [colHold, msgHold] = await Promise.all([
-      customerHasActiveCollectionHoldChecked(claimedInvoice.customer_id, trx),
-      customerHasActiveMessagingHoldChecked(claimedInvoice.customer_id, trx),
-    ]);
-    if (colHold || msgHold) return 'Customer has an active billing/messaging hold — held for office review.';
+    const msgHold = await messagingHeldByCollectionHold(claimedInvoice.customer_id, trx);
+    if (msgHold?.held) return 'Customer has an active billing/messaging hold — held for office review.';
     const liveCap = await computeDailyInvoiceCapState(trx, now, config.dailyCapMultiplier, {
       excludeInvoiceId: claimedInvoice.id,
     });
@@ -392,9 +386,8 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
 
 async function preflightPayerAndHolds(row, database) {
   try {
-    const [colHold, msgHold, prepayTerm, resolvedPayer] = await Promise.all([
-      customerHasActiveCollectionHoldChecked(row.customer_id, database),
-      customerHasActiveMessagingHoldChecked(row.customer_id, database),
+    const [msgHold, prepayTerm, resolvedPayer] = await Promise.all([
+      messagingHeldByCollectionHold(row.customer_id, database),
       database('annual_prepay_terms').where({ prepay_invoice_id: row.id }).first('id'),
       payerService.resolveForInvoice({
         database,
@@ -403,7 +396,7 @@ async function preflightPayerAndHolds(row, database) {
         throwOnError: true,
       }),
     ]);
-    return Boolean(colHold || msgHold || prepayTerm || resolvedPayer?.payerId);
+    return Boolean(msgHold?.held || prepayTerm || resolvedPayer?.payerId);
   } catch (err) {
     logger.warn(`[draft-invoice-auto-send] preflight hold/payer check failed for invoice ${row.id} — fail closed: ${err.message}`);
     return true;
@@ -454,7 +447,6 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
     const outcome = await sender(row.id, {
       firstDeliveryOnly: true,
       operatorInitiated: false,
-      holdExempt: null,
       skipAccountCreditAutoApply: true,
       adoptsQueuedInvoiceSend: false,
       channels: ['email'],
@@ -463,6 +455,10 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
       refusalOnly: true,
     });
     if (capTrippedInClaim) { results.pausedByDailyCap = true; return; }
+    if (outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER') {
+      results.skipped += 1;
+      return;
+    }
     if (outcome?.email?.ok) {
       results.sent += 1;
       results.todaySentCents += elig.invoiceCents;
