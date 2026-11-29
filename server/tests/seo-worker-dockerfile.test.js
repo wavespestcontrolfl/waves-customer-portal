@@ -18,6 +18,26 @@ const instructions = dockerfile.split('\n').filter((line) => line.trim() && !lin
 const SEO_WORKER_SERVICE_ID = '5cc1acab-c32a-4a33-9ed5-b53d0ce0c15a';
 const PORTAL_SERVICE_ID = '1134d775-0e2a-48f3-b9a7-06b290821abf';
 
+function workspacePackageJsonPaths() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const results = [];
+  for (const entry of pkg.workspaces || []) {
+    if (entry.endsWith('/*')) {
+      const parent = entry.slice(0, -2);
+      const dir = path.join(ROOT, parent);
+      if (!fs.existsSync(dir)) continue;
+      for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (dirent.isDirectory() && fs.existsSync(path.join(dir, dirent.name, 'package.json'))) {
+          results.push(`${parent}/${dirent.name}/package.json`);
+        }
+      }
+    } else if (fs.existsSync(path.join(ROOT, entry, 'package.json'))) {
+      results.push(`${entry}/package.json`);
+    }
+  }
+  return results.sort();
+}
+
 describe('deploy/seo-worker.Dockerfile', () => {
   test('starts the seo worker script, never the portal server', () => {
     const cmd = instructions.filter((line) => /^(CMD|ENTRYPOINT)\b/.test(line));
@@ -29,8 +49,22 @@ describe('deploy/seo-worker.Dockerfile', () => {
   test('stops on a Node older than the patched floor, before npm ci', () => {
     expect(instructions[0]).toMatch(/^FROM node:24-/);
     const check = instructions.findIndex((line) => line.includes("require('./scripts/dev/runtime').checkRuntime('/app')"));
-    expect(check).toBeGreaterThan(instructions.findIndex((line) => line.startsWith('COPY . .')));
-    expect(check).toBeLessThan(instructions.findIndex((line) => line.includes('npm ci --include=dev')));
+    const copyRuntime = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('scripts/dev/runtime.js'));
+    const copyNvmrc = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('.nvmrc'));
+    const npmCiIdx = instructions.findIndex((line) => line.includes('npm ci --include=dev'));
+    const copyAllIdx = instructions.findIndex((line) => line.startsWith('COPY . .'));
+    expect(copyRuntime).toBeGreaterThan(-1);
+    expect(copyNvmrc).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(copyRuntime);
+    expect(check).toBeGreaterThan(copyNvmrc);
+    expect(check).toBeLessThan(npmCiIdx);
+    expect(copyAllIdx).toBeGreaterThan(npmCiIdx);
+    const beforeInstall = instructions.slice(0, npmCiIdx).join('\n');
+    expect(beforeInstall).toContain('package.json');
+    expect(beforeInstall).toContain('package-lock.json');
+    for (const rel of workspacePackageJsonPaths()) {
+      expect(beforeInstall).toContain(rel);
+    }
   });
 
   test('keeps the Nixpacks steps the worker uses and adds no browser or client build', () => {
