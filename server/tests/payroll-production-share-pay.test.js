@@ -7,7 +7,7 @@ const { computePaycheck } = require('../services/payroll-calc');
 const { lineOvertimePremium } = require('../services/payroll-regular-rate');
 const { priceCheckLines } = require('../services/payroll-pay-lines');
 const share = require('../services/payroll-production-share');
-const { shareForWeek } = require('../services/production-share');
+const { shareForWeek, WATERFALL_DEFAULTS, WATERFALL_LEVELS } = require('../services/production-share');
 const { buildCheck, tokenOf, checksToCsv } = require('../services/payroll-runs');
 const { checkComponents, earnedGrossCents } = require('../services/tech-rewards-scoreboard');
 
@@ -916,5 +916,98 @@ describe('Tech Rewards pay dating', () => {
   test('a check with no share keeps its components', () => {
     const plain = check({ productionShareCents: 0, productionShareDays: undefined, grossCents: 80000 });
     expect(sum(checkComponents(plain))).toBe(80000);
+  });
+});
+
+describe('Waterfall production share pay line, overtime, snapshot & revision', () => {
+  const WATERFALL_SETTINGS = {
+    id: 99,
+    fromWeek: '2026-09-07',
+    barType: 'per_shift',
+    ...WATERFALL_LEVELS.tech_1,
+    ...WATERFALL_DEFAULTS,
+  };
+
+  test('Example 5 (offer-letter.v3.md) — Overtime week: 44h at $23/hr, 4 stop-days, $5,500 credited -> $255.00 share + $11.59 OT premium = $1,324.59 gross', () => {
+    const days = ['2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17'];
+    // 22 stops x $250 = $5,500 across 4 stop-days (all <= $450 cap).
+    const rows = Array.from({ length: 22 }, (_, i) => ({
+      visitId: `wf-${i}`, workDate: days[i % 4], kind: 'priced', creditCents: 25000, needsReview: false,
+    }));
+    const inputs = new Map([['tech-1', { settings: WATERFALL_SETTINGS, stops: rows }]]);
+    const out = share.sharesFor(inputs, ['tech-1'], WEEK).get('tech-1');
+    expect(out.shareCents).toBe(25500);
+    expect(out.snapshot).toMatchObject({
+      creditedCents: 550000,
+      pooledCreditedCents: 550000,
+      barCents: 418180,
+      tier1CapCents: 500000,
+      tier1ShareCents: 18000,
+      tier2CapCents: 650000,
+      tier2ShareCents: 7500,
+      tier3ShareCents: 0,
+      singleStopExcessCents: 0,
+      singleStopExcessShareCents: 0,
+      shareCents: 25500,
+    });
+
+    const weeks = [{ weekStart: WEEK, regularMinutes: String(40 * 60), overtimeMinutes: String(4 * 60) }];
+    const premium = lineOvertimePremium({
+      weeks,
+      lines: [{ kind: share.KIND, amountCents: out.shareCents, weekStart: WEEK }],
+    }).extraPremiumCents;
+    expect(premium).toBe(1159);
+
+    const pay = computePaycheck({
+      payDate: PAY_DATE,
+      hourlyRate: '23.00',
+      regularMinutes: String(40 * 60),
+      overtimeMinutes: String(4 * 60),
+      w4: W4,
+      flsaCovered: true,
+      payLines: { productionShareCents: out.shareCents, lineOvertimePremiumCents: premium },
+    });
+    // 40h x $23 ($920.00) + 4h x $34.50 ($138.00) + $255.00 share + $11.59 OT regular-rate premium = $1,324.59
+    expect(pay.regularPayCents).toBe(92000);
+    expect(pay.overtimePayCents).toBe(13800);
+    expect(pay.grossPayCents).toBe(132459);
+  });
+
+  test('sharesFor preserves individual stops for the $450 single-stop ticket cap and exposes waterfall breakdown in viewOf/revisionOf/signature', () => {
+    const days = ['2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17'];
+    // 20 stops totaling $4,550 + 1 stop of $850 ($450 pooled + $400 excess at 10% = $40.00) -> $180 + $40 = $220.00
+    const rows = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        visitId: `s-${i}`, workDate: days[i % 4], kind: 'priced', creditCents: i < 10 ? 22800 : 22700, needsReview: false,
+      })),
+      { visitId: 'big-stop', workDate: days[0], kind: 'priced', creditCents: 85000, needsReview: false },
+    ];
+    const inputs = new Map([['tech-1', { settings: WATERFALL_SETTINGS, stops: rows }]]);
+    const out = share.sharesFor(inputs, ['tech-1'], WEEK).get('tech-1');
+    expect(out.shareCents).toBe(22000);
+    expect(out.snapshot).toMatchObject({
+      creditedCents: 540000,
+      pooledCreditedCents: 500000,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 4000,
+      tier1ShareCents: 18000,
+    });
+    expect(share.viewOf({ production_share_cents: out.shareCents, production_share: out.snapshot }).productionShare).toMatchObject({
+      tier1CapCents: 500000,
+      tier1ShareCents: 18000,
+      tier2RateBps: 1500,
+      tier2CapCents: 650000,
+      tier3RateBps: 1000,
+      singleStopCapCents: 45000,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 4000,
+    });
+
+    // Changing any waterfall parameter changes both revisionOf and signature.
+    const edited = { ...WATERFALL_SETTINGS, tier2RateBps: 1600 };
+    const editedInputs = new Map([['tech-1', { settings: edited, stops: rows }]]);
+    expect(share.revisionOf(editedInputs)).not.toBe(share.revisionOf(inputs));
+    const editedOut = share.sharesFor(editedInputs, ['tech-1'], WEEK).get('tech-1');
+    expect(share.signature({ production_share: editedOut.snapshot })).not.toEqual(share.signature({ production_share: out.snapshot }));
   });
 });

@@ -119,6 +119,25 @@ describe("DictationButton with server dictation on", () => {
     expect(browserMic).not.toHaveBeenCalled();
   });
 
+  it("shows timer, level meter, and Cancel button while recording; Cancel discards without uploading", async () => {
+    let posts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).endsWith("/availability")) return { ok: true, json: async () => ({ available: true }) };
+      posts += 1;
+      return { ok: true, json: async () => ({ text: "Should not upload" }) };
+    }));
+    const onAppend = vi.fn();
+    render(<DictationButton onAppend={onAppend} title="Dictate" />);
+    const mic = await screen.findByRole("button", { name: "Dictate" });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await act(async () => { fireEvent.click(mic); });
+    expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
+    expect(posts).toBe(0);
+    expect(onAppend).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+  });
+
   it("gate off: Send is never held and the browser mic is the one that listens", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ available: false }) })));
     render(<><DictationButton onAppend={vi.fn()} title="Dictate" /><SendButton /></>);
