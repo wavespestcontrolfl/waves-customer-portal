@@ -117,6 +117,16 @@ module.exports = {
     const onHoldReleased = await json(await page.request.get(`${baseUrl}/api/admin/schedule/on-hold`, { headers: adminHeaders }));
     assert.equal((onHoldReleased.visits || []).some((v) => String(v.id) === String(id)), false, 'Released visit must leave /on-hold');
 
+    // Releasing the hold must restore reminder eligibility (not permanently suppress or pre-stamp it).
+    const beforeReleaseReminderCount = readCaptures().length;
+    const afterReleaseSweep = await runJob('appointment-reminders');
+    assert.equal(afterReleaseSweep.errors, 0);
+    assert.equal(afterReleaseSweep.sent72h, 1, 'Released visit inside 72h band must send its 72h reminder');
+    const releasedTexts = readCaptures().slice(beforeReleaseReminderCount).filter((entry) => entry.kind === 'sms');
+    assert.equal(releasedTexts.length, 1, 'Exactly one reminder SMS must send after hold release');
+    const remindedRow = await db('appointment_reminders').where({ scheduled_service_id: id }).first('reminder_72h_sent', 'reminder_72h_sent_at');
+    assert.ok(remindedRow && remindedRow.reminder_72h_sent === true && remindedRow.reminder_72h_sent_at, 'appointment_reminders must record reminder_72h_sent_at after post-release reminder sends');
+
     // Re-hold the visit, then book another visit into 2:00 PM -> release must now refuse with 409 SLOT_TAKEN.
     const reheld = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold`, {
       headers: adminHeaders,

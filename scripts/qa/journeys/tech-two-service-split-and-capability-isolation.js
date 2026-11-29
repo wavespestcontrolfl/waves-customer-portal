@@ -63,12 +63,10 @@ module.exports = {
 
     const lawnService = await db('services')
       .where('is_active', true)
-      .andWhere(function () {
-        this.where('service_key', 'like', 'lawn_%').orWhereRaw("LOWER(COALESCE(category, '')) = 'lawn'");
-      })
+      .whereIn('category', ['lawn_care', 'tree_shrub'])
       .orderBy('service_key', 'asc')
-      .first('id', 'name', 'service_key');
-    assert.ok(lawnService, 'A migrated active lawn catalog service is required');
+      .first('id', 'name', 'service_key', 'category');
+    assert.ok(lawnService, 'A migrated active lawn_care or tree_shrub catalog service is required');
 
     try {
       // 2. Configure synthetic Tech #2: pest/mosquito/termite/rodent qualified, lawn & exclusion OFF, Mon-Thu work days.
@@ -109,7 +107,8 @@ module.exports = {
         customer_id: fixture.siblingCustomerId,
         technician_id: null,
         service_id: lawnService.id,
-        service_type: lawnService.name,
+        // Neutral label ensures the capability check resolves lawn via catalog service_id, not string heuristics.
+        service_type: 'Scheduled Property Visit',
         scheduledDate: mondayDate,
         windowStart: '11:00:00',
       });
