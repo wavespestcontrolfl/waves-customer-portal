@@ -46,12 +46,13 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     }
   });
 
-  test('Bermuda lawns warn on Atrazine, Recognition, Fusilade, Segment II, and Headway 30-day cap without falsely flagging Monument/Tribute Total', () => {
+  test('Bermuda lawns warn on Atrazine, Recognition, Fusilade, Segment II, and liquid Headway 30-day cap without flagging Headway G or Monument/Tribute Total', () => {
     const ctx = activeGrassProductRules({ grassType: 'bermuda' });
     expect(matchMessages(ctx.rules, 'Atrazine 4L')[0]).toMatch(/do NOT use on Bermuda/i);
     expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/kills Bermuda/i);
     expect(matchMessages(ctx.rules, 'Fusilade II Post Emergent Liquid Herbicide')[0]).toMatch(/kills Bermudagrass/i);
-    expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/3 fl oz/i);
+    expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
+    expect(matchMessages(ctx.rules, 'Headway G')).toEqual([]);
     expect(matchMessages(ctx.rules, 'Monument 75WG')).toEqual([]);
     expect(matchMessages(ctx.rules, 'Tribute Total WDG')).toEqual([]);
   });

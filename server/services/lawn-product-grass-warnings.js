@@ -130,11 +130,11 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'headway',
-    pattern: '\\bheadway\\b',
+    pattern: '\\bheadway\\b(?!\\s*(?:g\\b|granular\\b))',
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['bermuda']),
     restrictedMessage: '',
-    cautionMessage: 'Headway on Bermudagrass: label max is 3 fl oz per 1,000 sq ft every 30 days (avoid spraying >90°F on stressed turf).',
+    cautionMessage: 'Headway (liquid) on Bermudagrass: label max is 3 fl oz per 1,000 sq ft every 30 days (avoid spraying >90°F on stressed turf).',
     unknownGrassMessage: '',
   }),
   Object.freeze({
@@ -159,7 +159,7 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
     heading: 'Bermuda on file',
     lines: Object.freeze([
       'Do not spray Atrazine, Recognition, Fusilade II, or Segment II on Bermudagrass.',
-      'Headway on Bermudagrass: max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern: 50–85°F only.',
+      'Headway (liquid) on Bermudagrass: max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern: 50–85°F only.',
     ]),
   }),
   zoysia: Object.freeze({

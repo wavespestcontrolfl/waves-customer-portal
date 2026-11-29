@@ -251,8 +251,10 @@ const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']
 
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
-  visitIdentity: null, visit: null, wrapUp: false,
+  visitIdentity: null, visit: null, wrapUp: false, grassProductWarnings: null,
 };
+
+const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
 
 // What decides a row's method and area: the server's offered methods and the
 // property's lawn size (a positive number, else none).
@@ -284,6 +286,7 @@ function contextFrom(data, service) {
     rows: lastVisitRows(products, data?.lastVisit, base),
     lastVisit: data?.lastVisit && typeof data.lastVisit === 'object' ? data.lastVisit : null,
     customerRequest: data?.customerRequest && typeof data.customerRequest === 'object' ? data.customerRequest : null,
+    grassProductWarnings: grassProductWarningsOf(data),
     visitIdentity: recapVisitIdentity(data?.service),
     // The Wrap-up section is on when the server says so.
     wrapUp: data?.wrapUp === true,
