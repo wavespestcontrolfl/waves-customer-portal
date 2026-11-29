@@ -108,6 +108,13 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     const bermudaCarpet = activeGrassProductRules({ grassType: 'bermuda', otherGrasses: ['carpetgrass'] });
     expect(matchMessages(bermudaCarpet.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/carpetgrass/i);
     expect(matchMessages(bermudaCarpet.rules, 'Celsius WG')[0]).toMatch(/carpetgrass/i);
+    expect(matchMessages(bermudaCarpet.rules, 'Monument 75WG')[0]).toMatch(/carpetgrass/i);
+    expect(matchMessages(bermudaCarpet.rules, 'Tribute Total WDG')[0]).toMatch(/carpetgrass/i);
+
+    const zoysiaBermuda = activeGrassProductRules({ grassType: 'zoysia', otherGrasses: ['bermudagrass'] });
+    expect(matchMessages(zoysiaBermuda.rules, 'Headway Fungicide')[0]).toMatch(/Bermudagrass patches noted.*3 fl oz/i);
+    expect(matchMessages(zoysiaBermuda.rules, 'Headway G')).toEqual([]);
+    expect(matchMessages(zoysiaBermuda.rules, 'Atrazine 4L')[0]).toMatch(/Waves policy.*Bermuda/i);
 
     const zoysiaBahia = activeGrassProductRules({ grassType: 'zoysia', otherGrasses: ['bahiagrass'] });
     expect(matchMessages(zoysiaBahia.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/Bahiagrass/i);
@@ -146,10 +153,13 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(carpetLine).toMatch(/Atrazine/i);
     expect(carpetLine).toMatch(/Recognition/i);
     expect(carpetLine).toMatch(/Drive XLR8/i);
+    expect(carpetLine).toMatch(/Monument/i);
+    expect(carpetLine).toMatch(/Tribute Total/i);
     expect(bahiaLine).toMatch(/Drive XLR8/i);
     expect(bahiaLine).toMatch(/Monument/i);
     expect(bahiaLine).toMatch(/Celsius WG/i);
     expect(bermudaLine).toMatch(/Atrazine/i);
+    expect(bermudaLine).toMatch(/Headway \(liquid\).*3 fl oz/i);
   });
 
   test('grassBriefWarningsForVisit returns warnings for lawn treatments, null for pest/WDO, and fails soft on errors', async () => {
@@ -217,5 +227,20 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(conflictCtx.otherGrasses).toContain('bahiagrass');
     expect(matchMessages(conflictCtx.rules, 'Celsius WG')[0]).toMatch(/Bahia/i);
     expect(matchMessages(conflictCtx.rules, 'Drive XLR8')[0]).toMatch(/St\. Augustine/i);
+
+    const profileErrorDb = jest.fn((table) => {
+      if (table === 'customer_properties') return fakeKnex({ customer_properties: [] })('customer_properties');
+      if (table === 'customer_turf_profiles') {
+        const fail = {
+          where: () => fail,
+          first: async () => { throw new Error('turf profile read failed'); },
+        };
+        return fail;
+      }
+      return fakeKnex({ customers: { lawn_type: 'St. Augustine' } })(table);
+    });
+    const failedProfileCtx = await buildGrassProductWarningContext({ id: 'v-err', customer_id: 'c1' }, profileErrorDb);
+    expect(failedProfileCtx.grassLabel).toBe('Unknown');
+    expect(matchMessages(failedProfileCtx.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
   });
 });

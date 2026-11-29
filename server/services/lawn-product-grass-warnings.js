@@ -63,9 +63,9 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     shortName: 'Atrazine',
     pattern: '\\batrazine\\b',
     restrictOn: Object.freeze(['bermuda', 'zoysia', 'bahia', 'carpetgrass']),
-    alsoRestrictPatches: Object.freeze(['bermudagrass']),
     cautionOn: Object.freeze([]),
     restrictedMessage: 'Atrazine (Waves policy — St. Augustine only): do NOT use on Bermuda, Zoysia, Bahiagrass, or carpetgrass.',
+    bermudaPatchMessage: 'Atrazine (Waves policy — St. Augustine only): do NOT use on Bermuda, Zoysia, Bahiagrass, or carpetgrass.',
     cautionMessage: '',
     unknownGrassMessage: 'Check grass first (Waves policy): Atrazine is for St. Augustine only — do NOT use on Bermuda, Zoysia, Bahiagrass, or carpetgrass.',
   }),
@@ -132,21 +132,21 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     key: 'monument',
     shortName: 'Monument',
     pattern: '\\bmonument\\b|trifloxysulfuron',
-    restrictOn: Object.freeze(['st_augustine', 'bahia']),
+    restrictOn: Object.freeze(['st_augustine', 'bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Monument: NOT labeled for St. Augustine or Bahiagrass (Bermuda and Zoysia only).',
+    restrictedMessage: 'Monument: NOT labeled for St. Augustine, Bahiagrass, or carpetgrass (Bermuda and Zoysia only).',
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: Monument is for Bermuda and Zoysia only (injures St. Augustine and Bahia).',
+    unknownGrassMessage: 'Check grass first: Monument is for Bermuda and Zoysia only (injures St. Augustine, Bahia, and carpetgrass).',
   }),
   Object.freeze({
     key: 'tribute_total',
     shortName: 'Tribute Total',
     pattern: 'tribute\\s*total',
-    restrictOn: Object.freeze(['st_augustine', 'bahia']),
+    restrictOn: Object.freeze(['st_augustine', 'bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Tribute Total: NOT labeled for St. Augustine or Bahiagrass (Bermuda and Zoysia only).',
+    restrictedMessage: 'Tribute Total: NOT labeled for St. Augustine, Bahiagrass, or carpetgrass (Bermuda and Zoysia only).',
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: Tribute Total is for Bermuda and Zoysia only (injures St. Augustine and Bahia).',
+    unknownGrassMessage: 'Check grass first: Tribute Total is for Bermuda and Zoysia only (injures St. Augustine, Bahia, and carpetgrass).',
   }),
   Object.freeze({
     key: 'msm_manor',
@@ -176,6 +176,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     cautionOn: Object.freeze(['bermuda']),
     restrictedMessage: '',
     cautionMessage: 'Headway (liquid) on Bermudagrass: label max is 3 fl oz per 1,000 sq ft every 30 days (avoid spraying >90°F on stressed turf).',
+    bermudaPatchMessage: 'Bermudagrass patches noted: Headway (liquid) max on Bermuda patches is 3 fl oz per 1,000 sq ft every 30 days (avoid spraying >90°F on stressed turf).',
     unknownGrassMessage: 'Check grass first: Headway (liquid) on Bermudagrass is max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf).',
   }),
   Object.freeze({
@@ -247,7 +248,7 @@ function extraMixedGrassLines(otherGrasses = []) {
     lines.push(`Bahiagrass patches also noted: keep ${names} off Bahia.`);
   }
   if (list.includes('bermudagrass')) {
-    lines.push('Bermudagrass patches also noted: keep Atrazine off Bermudagrass patches (Waves policy).');
+    lines.push('Bermudagrass patches also noted: keep Atrazine off Bermudagrass patches (Waves policy); Headway (liquid) max 3 fl oz per 1,000 sq ft every 30 days on Bermuda patches.');
   }
   return lines;
 }
@@ -293,16 +294,13 @@ function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {})
       : null;
   }
   const messages = [];
-  const primary = messageForGrass(rule, known);
-  if (primary) messages.push(primary);
+  const pushUnique = (msg) => { if (msg && !messages.includes(msg)) messages.push(msg); };
+  pushUnique(messageForGrass(rule, known));
   for (const patch of patchGrassesOf(known, otherGrasses)) {
-    const patchMsg = messageForGrass(rule, patch);
-    if (patchMsg && !messages.includes(patchMsg)) messages.push(patchMsg);
+    pushUnique(messageForGrass(rule, patch));
   }
-  const extraPatchList = Array.isArray(otherGrasses) ? otherGrasses : [];
-  if (rule.alsoRestrictPatches?.some((name) => extraPatchList.includes(name) && known !== 'bermuda')) {
-    const extraMsg = rule.restrictedMessage;
-    if (extraMsg && !messages.includes(extraMsg)) messages.push(extraMsg);
+  if (rule.bermudaPatchMessage && Array.isArray(otherGrasses) && otherGrasses.includes('bermudagrass') && known !== 'bermuda') {
+    pushUnique(rule.bermudaPatchMessage);
   }
   return messages.length
     ? { key: rule.key, pattern: rule.pattern, message: messages.join(' '), severity: 'warning' }
@@ -358,6 +356,24 @@ async function resolveVerifiedProfilePropertyId(svc, knex) {
   return { matched, verifiedPropertyId: matched ? verifiedPropertyId : null };
 }
 
+function normalizeProfileObject(found) {
+  return found && !Array.isArray(found) && typeof found === 'object' ? found : null;
+}
+
+function buildResolvedProfile(profile, legacyText) {
+  const otherGrasses = normalizeOtherGrasses(profile?.other_grasses);
+  const profileGrass = normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key);
+  const grassKey = profileGrass || normalizeGrassType(legacyText) || null;
+  const legacySource = profile?.grass_type || profile?.track_key ? null : legacyText;
+  if (!recordedGrassNamesBahia(profile, legacySource) || grassKey === 'bahia') {
+    return { grassType: grassKey, otherGrasses };
+  }
+  const nextOther = grassKey && !otherGrasses.includes('bahiagrass')
+    ? [...otherGrasses, 'bahiagrass']
+    : otherGrasses;
+  return { grassType: grassKey || 'bahia', otherGrasses: nextOther };
+}
+
 async function loadVisitGrassProfile(svc, knex) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
@@ -365,22 +381,13 @@ async function loadVisitGrassProfile(svc, knex) {
     if (!matched || !(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId))) {
       return { grassType: null, otherGrasses: [] };
     }
-    const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id);
-    const profile = found && !Array.isArray(found) && typeof found === 'object' ? found : null;
-    const otherGrasses = normalizeOtherGrasses(profile?.other_grasses);
-    const profileGrass = normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key);
-    const legacyText = profileGrass || typeof knex !== 'function'
+    const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id, { strict: true });
+    const profile = normalizeProfileObject(found);
+    const hasProfileGrass = Boolean(normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key));
+    const legacyRow = hasProfileGrass || typeof knex !== 'function'
       ? null
-      : (await knex('customers').where({ id: svc.customer_id }).first('lawn_type').catch(() => null))?.lawn_type;
-    const grassKey = profileGrass || normalizeGrassType(legacyText) || null;
-    const hasBahiaSignal = recordedGrassNamesBahia(profile, profile?.grass_type || profile?.track_key ? null : legacyText);
-    if (hasBahiaSignal && grassKey !== 'bahia') {
-      return {
-        grassType: grassKey || 'bahia',
-        otherGrasses: grassKey && !otherGrasses.includes('bahiagrass') ? [...otherGrasses, 'bahiagrass'] : otherGrasses,
-      };
-    }
-    return { grassType: grassKey, otherGrasses };
+      : await knex('customers').where({ id: svc.customer_id }).first('lawn_type');
+    return buildResolvedProfile(profile, legacyRow?.lawn_type || null);
   } catch (err) {
     logger.warn?.(`[lawn-product-grass-warnings] profile load skipped for visit ${svc?.id}: ${err.message}`);
     return { grassType: null, otherGrasses: [] };
