@@ -740,11 +740,17 @@ router.post('/locations/bulk-edit', async (req, res, next) => {
 // =========================================================================
 router.get('/place-actions/audit', async (req, res, next) => {
   try {
-    const rawLocationId = typeof req.query.locationId === 'string' ? req.query.locationId.trim() : '';
-    if (rawLocationId && !WAVES_LOCATIONS.some((loc) => loc.id === rawLocationId)) {
-      return res.status(400).json({ error: `Unknown locationId: ${rawLocationId}` });
+    const hasLocationParam = Object.prototype.hasOwnProperty.call(req.query, 'locationId');
+    let locationId = null;
+    if (hasLocationParam) {
+      const raw = req.query.locationId;
+      const trimmed = typeof raw === 'string' ? raw.trim() : '';
+      if (!trimmed || !WAVES_LOCATIONS.some((loc) => loc.id === trimmed)) {
+        return res.status(400).json({ error: 'Invalid locationId parameter' });
+      }
+      locationId = trimmed;
     }
-    const report = await auditAllBookOnlineLinks({ locationId: rawLocationId || null });
+    const report = await auditAllBookOnlineLinks({ locationId });
     res.json(report);
   } catch (err) {
     next(err);

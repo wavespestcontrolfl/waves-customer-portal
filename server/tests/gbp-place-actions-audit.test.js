@@ -305,6 +305,24 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     expect(res404.httpStatus).toBe(404);
     expect(res404.error).toContain('404 NOT_FOUND');
     expect(res404.expectedUrl).toBe(buildExpectedBookOnlineUrl(WAVES_LOCATIONS[1]));
+
+    const malformed = await auditLocationBookOnlineLinks(WAVES_LOCATIONS[0], {
+      gbpService: fakeGbp,
+      fetchImpl: jest.fn(async () => jsonResponse({ placeActionLinks: 'not-an-array' })),
+    });
+    expect(malformed.status).toBe('error');
+    expect(malformed.errorCode).toBe('invalid_payload');
+
+    const dbErrGbp = {
+      _tokenLookupErrors: { [WAVES_LOCATIONS[0].id]: 'connection reset' },
+      _getHeaders: jest.fn(async (id) => { throw new Error(`No GBP credentials for location: ${id}`); }),
+    };
+    const tokenLookupFail = await auditLocationBookOnlineLinks(WAVES_LOCATIONS[0], {
+      gbpService: dbErrGbp,
+      fetchImpl: jest.fn(),
+    });
+    expect(tokenLookupFail.status).toBe('error');
+    expect(tokenLookupFail.errorCode).toBe('token_lookup_failed');
   });
 });
 
@@ -385,5 +403,11 @@ describe('GET /api/admin/gbp/place-actions/audit route & auth guard', () => {
 
     const invalid = await fetch(`${base}/api/admin/gbp/place-actions/audit?locationId=invalid-city`);
     expect(invalid.status).toBe(400);
+
+    const blank = await fetch(`${base}/api/admin/gbp/place-actions/audit?locationId=`);
+    expect(blank.status).toBe(400);
+
+    const repeated = await fetch(`${base}/api/admin/gbp/place-actions/audit?locationId=sarasota&locationId=venice`);
+    expect(repeated.status).toBe(400);
   });
 });

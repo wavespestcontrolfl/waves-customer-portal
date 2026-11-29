@@ -77,14 +77,28 @@ async function readPlaceActionsPage(res) {
       { googleStatus: res.status },
     );
   }
+  let parsed;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw Object.assign(
       new Error(`GBP listPlaceActionLinks returned malformed JSON (status ${res.status})`),
       { googleStatus: res.status },
     );
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw Object.assign(
+      new Error(`GBP listPlaceActionLinks returned invalid payload shape (status ${res.status})`),
+      { googleStatus: res.status, code: 'invalid_payload' },
+    );
+  }
+  if (parsed.placeActionLinks !== undefined && !Array.isArray(parsed.placeActionLinks)) {
+    throw Object.assign(
+      new Error(`GBP listPlaceActionLinks returned non-array placeActionLinks (status ${res.status})`),
+      { googleStatus: res.status, code: 'invalid_payload' },
+    );
+  }
+  return parsed;
 }
 
 function buildPlaceActionsUrl(googleLocationId, pageToken) {
@@ -279,22 +293,36 @@ function classifyAppointmentLinks(links, loc, opts = {}) {
   };
 }
 
-function classifyFetchError(err) {
+const DIRECT_ERROR_CODES = new Set([
+  'missing_google_location_id',
+  'incomplete_pagination',
+  'invalid_payload',
+]);
+const HTTP_STATUS_ERROR_CODES = {
+  401: 'unauthorized',
+  403: 'forbidden',
+  404: 'not_found',
+};
+
+function classifyFetchError(err, gbpService, locationId) {
   const msg = String(err?.message || 'Unknown error');
-  if (err?.code === 'missing_google_location_id') {
-    return { status: 'error', errorCode: 'missing_google_location_id', httpStatus: null, error: msg };
-  }
-  if (err?.code === 'incomplete_pagination') {
-    return { status: 'error', errorCode: 'incomplete_pagination', httpStatus: null, error: msg };
+  const httpStatus = err?.googleStatus || null;
+  if (DIRECT_ERROR_CODES.has(err?.code)) {
+    return { status: 'error', errorCode: err.code, httpStatus: err.code === 'invalid_payload' ? httpStatus : null, error: msg };
   }
   if (/no gbp credentials/i.test(msg)) {
+    const tokenLookupError = gbpService?._tokenLookupErrors?.[locationId];
+    if (tokenLookupError) {
+      return { status: 'error', errorCode: 'token_lookup_failed', httpStatus: null, error: `GBP token lookup failed for ${locationId}: ${tokenLookupError}` };
+    }
     return { status: 'unconfigured', errorCode: 'unconfigured', httpStatus: null, error: msg };
   }
-  const httpStatus = err?.googleStatus || null;
-  if (httpStatus === 401) return { status: 'error', errorCode: 'unauthorized', httpStatus, error: msg };
-  if (httpStatus === 403) return { status: 'error', errorCode: 'forbidden', httpStatus, error: msg };
-  if (httpStatus === 404) return { status: 'error', errorCode: 'not_found', httpStatus, error: msg };
-  if (err?.name === 'AbortError') return { status: 'error', errorCode: 'timeout', httpStatus: null, error: 'GBP Place Actions request timed out' };
+  if (HTTP_STATUS_ERROR_CODES[httpStatus]) {
+    return { status: 'error', errorCode: HTTP_STATUS_ERROR_CODES[httpStatus], httpStatus, error: msg };
+  }
+  if (err?.name === 'AbortError') {
+    return { status: 'error', errorCode: 'timeout', httpStatus: null, error: 'GBP Place Actions request timed out' };
+  }
   return { status: 'error', errorCode: 'api_error', httpStatus, error: msg };
 }
 
@@ -321,7 +349,7 @@ async function auditLocationBookOnlineLinks(loc, opts = {}) {
       httpStatus: 200,
     };
   } catch (err) {
-    const failure = classifyFetchError(err);
+    const failure = classifyFetchError(err, opts.gbpService || defaultGbpService, loc.id);
     logger.warn(`[gbp-place-actions-audit] ${loc.id} failed (${failure.errorCode}): ${failure.error}`);
     return {
       ...base,
