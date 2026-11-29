@@ -5,15 +5,16 @@
  * wavespestcontrol.com) once a day for:
  *   1. Bulk-sender compliance (SPF, DKIM, DMARC alignment, TLS, one-click unsubscribe)
  *      via GET /v2/domains/{domain}/complianceStatus
- *   2. User-reported spam rate over the last 7 days against Google's 0.3% ceiling
- *      (warning >= 0.1%, critical >= 0.3%) via POST /v2/domains/{domain}/domainStats:query
+ *   2. User-reported spam rate over the last 7 inclusive days against Google's 0.3%
+ *      ceiling (warning >= 0.1%, critical >= 0.3%) via POST /v2/domains/{domain}/domainStats:query
  *
  * Raises an admin bell via raiseAdminAlert when a domain fails compliance or
  * crosses the spam-rate threshold, and closes the open bell via
- * closeAdminAlertKeys once both checks return healthy.
+ * closeAdminAlertKeys only when both checks return positive evidence of recovery.
  *
- * Gracefully no-ops when OAuth credentials or the postmaster.readonly scope are
- * not yet granted so the daily cron never crashes or emits noisy error alerts.
+ * Gracefully no-ops when OAuth credentials or the postmaster.traffic.readonly
+ * scope are not yet granted so the daily cron never crashes or emits noisy
+ * error alerts.
  */
 const { google } = require('googleapis');
 const logger = require('../logger');
@@ -21,9 +22,10 @@ const gmailClient = require('./gmail-client');
 const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 
 const POSTMASTER_API_BASE = 'https://gmailpostmastertools.googleapis.com/v2';
-const POSTMASTER_SCOPE = 'https://www.googleapis.com/auth/postmaster.readonly';
+const POSTMASTER_SCOPE = 'https://www.googleapis.com/auth/postmaster.traffic.readonly';
 const DEFAULT_DOMAIN = 'wavespestcontrol.com';
 const DEFAULT_TIMEOUT_MS = 15000;
+const MAX_STATS_PAGES = 10;
 const SPAM_RATE_WARN = 0.001; // 0.1%
 const SPAM_RATE_CRITICAL = 0.003; // 0.3% (Google bulk-sender ceiling)
 
@@ -59,14 +61,26 @@ function isAuthStatus(status) {
   return status === 401 || status === 403;
 }
 
-function isAuthError(err) {
-  const status = Number(err?.response?.status || err?.status || err?.code);
-  if (isAuthStatus(status)) return true;
-  const msg = String(err?.message || '').toLowerCase();
-  return msg.includes('invalid_grant')
-    || msg.includes('unauthorized_client')
-    || msg.includes('insufficient authentication scopes')
-    || msg.includes('access_denied');
+function isScopeMissingMessage(text) {
+  const msg = String(text || '').toLowerCase();
+  return msg.includes('insufficient authentication scopes')
+    || msg.includes('access_token_scope_insufficient')
+    || msg.includes('insufficientpermissions')
+    || msg.includes('invalid_scope');
+}
+
+function isScopeMissingResponse(status, data) {
+  if (!isAuthStatus(status)) return false;
+  if (isScopeMissingMessage(data?.error?.message)) return true;
+  const details = Array.isArray(data?.error?.details) ? data.error.details : [];
+  if (details.some((d) => d?.reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT')) return true;
+  const errors = Array.isArray(data?.error?.errors) ? data.error.errors : [];
+  return errors.some((e) => e?.reason === 'insufficientPermissions');
+}
+
+function isScopeMissingError(err) {
+  return isScopeMissingMessage(err?.message)
+    || isScopeMissingResponse(Number(err?.response?.status || err?.status), err?.response?.data);
 }
 
 async function getPostmasterAccessToken({ authClient } = {}) {
@@ -96,7 +110,7 @@ async function getPostmasterAccessToken({ authClient } = {}) {
     }
     return { configured: true, token };
   } catch (err) {
-    if (isAuthError(err)) {
+    if (isScopeMissingError(err)) {
       return { configured: true, token: null, scopeMissing: true, error: err.message };
     }
     return { configured: true, token: null, error: err.message };
@@ -127,8 +141,12 @@ async function postmasterFetch(url, { method = 'GET', token, body, fetchImpl = g
     const res = await fetchImpl(url, init);
     const data = await parseJsonBody(res);
     const errMsg = data?.error?.message || `HTTP ${res.status}`;
-    if (isAuthStatus(res.status)) return { ok: false, configured: true, scopeMissing: true, status: res.status, error: errMsg };
-    if (!res.ok) return { ok: false, configured: true, status: res.status, error: errMsg };
+    if (isScopeMissingResponse(res.status, data)) {
+      return { ok: false, configured: true, scopeMissing: true, status: res.status, error: errMsg };
+    }
+    if (!res.ok) {
+      return { ok: false, configured: true, authFailed: isAuthStatus(res.status), status: res.status, error: errMsg };
+    }
     return { ok: true, configured: true, status: res.status, data: data || {} };
   } catch (err) {
     return classifyFetchError(err, timeoutMs);
@@ -154,7 +172,8 @@ function parseComplianceRows(data) {
       failing.push(requirement);
     }
   }
-  return { requirements, failing: [...new Set(failing)] };
+  const hasCompliant = requirements.some((r) => r.status === 'COMPLIANT');
+  return { requirements, failing: [...new Set(failing)], hasCompliant };
 }
 
 async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
@@ -172,12 +191,12 @@ async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
     return { ...res, domain };
   }
 
-  const { requirements, failing } = parseComplianceRows(res.data);
+  const { requirements, failing, hasCompliant } = parseComplianceRows(res.data);
   return {
     ok: true,
     configured: true,
     domain,
-    compliant: failing.length === 0,
+    compliant: failing.length === 0 && hasCompliant,
     failing,
     requirements,
   };
@@ -236,18 +255,11 @@ function summarizeSpamPoints(domainStats) {
   return { points, latestRate, maxRate, avgRate, status: classifySpamRate(maxRate) };
 }
 
-async function querySpamStats(domain = DEFAULT_DOMAIN, { days = 7, now = new Date(), ...options } = {}) {
-  const auth = await getPostmasterAccessToken(options);
-  if (!auth.configured) {
-    return { ok: false, configured: false, domain, reason: auth.reason };
-  }
-  if (!auth.token) {
-    return { ok: false, configured: true, domain, scopeMissing: Boolean(auth.scopeMissing), error: auth.error };
-  }
-
+function buildSpamStatsBody(days, now, pageToken) {
+  const safeDays = Math.max(1, days);
   const endDate = new Date(now.getTime());
-  const startDate = new Date(now.getTime() - Math.max(1, days) * 24 * 60 * 60 * 1000);
-  const url = `${POSTMASTER_API_BASE}/domains/${encodeURIComponent(domain)}/domainStats:query`;
+  // Google DateRange is inclusive of both start and end, so N calendar dates subtract (N - 1) days.
+  const startDate = new Date(now.getTime() - (safeDays - 1) * 24 * 60 * 60 * 1000);
   const body = {
     metricDefinitions: [
       {
@@ -263,12 +275,34 @@ async function querySpamStats(domain = DEFAULT_DOMAIN, { days = 7, now = new Dat
       },
     },
     aggregationGranularity: 'DAILY',
-    pageSize: Math.max(10, days + 3),
+    pageSize: Math.max(10, safeDays + 3),
   };
+  if (pageToken) body.pageToken = pageToken;
+  return body;
+}
 
-  const res = await postmasterFetch(url, { method: 'POST', token: auth.token, body, ...options });
-  if (!res.ok) {
-    return { ...res, domain };
+async function querySpamStats(domain = DEFAULT_DOMAIN, { days = 7, now = new Date(), ...options } = {}) {
+  const auth = await getPostmasterAccessToken(options);
+  if (!auth.configured) {
+    return { ok: false, configured: false, domain, reason: auth.reason };
+  }
+  if (!auth.token) {
+    return { ok: false, configured: true, domain, scopeMissing: Boolean(auth.scopeMissing), error: auth.error };
+  }
+
+  const url = `${POSTMASTER_API_BASE}/domains/${encodeURIComponent(domain)}/domainStats:query`;
+  const allStats = [];
+  let pageToken = null;
+  for (let page = 0; page < MAX_STATS_PAGES; page += 1) {
+    const body = buildSpamStatsBody(days, now, pageToken);
+    const res = await postmasterFetch(url, { method: 'POST', token: auth.token, body, ...options });
+    if (!res.ok) return { ...res, domain };
+    if (Array.isArray(res.data?.domainStats)) allStats.push(...res.data.domainStats);
+    pageToken = res.data?.nextPageToken || null;
+    if (!pageToken) break;
+  }
+  if (pageToken) {
+    return { ok: false, configured: true, domain, error: `domainStats pagination exceeded ${MAX_STATS_PAGES} pages` };
   }
 
   return {
@@ -276,7 +310,7 @@ async function querySpamStats(domain = DEFAULT_DOMAIN, { days = 7, now = new Dat
     configured: true,
     domain,
     days,
-    ...summarizeSpamPoints(res.data?.domainStats),
+    ...summarizeSpamPoints(allStats),
   };
 }
 
@@ -301,7 +335,7 @@ function buildAlertContent(domain, { compliance, spam }) {
     why = `Spam rate hit ${pct} on ${domain}, over Gmail's 0.3% limit.`;
   } else if (hasComplianceFail) {
     action = 'fix email deliverability setup';
-    why = cutAtWord(`${domain} failed Gmail sender checks (${formatRequirementList(failing)}).`, MAX_WHY_CHARS);
+    why = `${domain} failed Gmail sender checks (${formatRequirementList(failing)}).`;
   } else if (spamWarning) {
     action = 'check rising email spam rate';
     why = `Spam rate reached ${pct} on ${domain}, nearing Gmail's 0.3% limit.`;
@@ -376,12 +410,8 @@ async function checkSingleDomain(domain, options = {}) {
   if (!compliance.configured && !spam.configured) {
     return { domain, status: 'not_configured', alerted: false, closed: 0, compliance, spam };
   }
-  if (compliance.scopeMissing || spam.scopeMissing) {
-    logScopeMissingOnce(domain);
-    return { domain, status: 'scope_missing', alerted: false, closed: 0, compliance, spam };
-  }
 
-  const hasComplianceFail = compliance.ok && !compliance.compliant;
+  const hasComplianceFail = compliance.ok && compliance.failing.length > 0;
   const hasSpamIssue = spam.ok && (spam.status === 'warning' || spam.status === 'critical');
 
   if (hasComplianceFail || hasSpamIssue) {
@@ -389,9 +419,18 @@ async function checkSingleDomain(domain, options = {}) {
     return { domain, status: 'alerted', alerted: true, closed: 0, compliance, spam };
   }
 
+  if (compliance.scopeMissing || spam.scopeMissing) {
+    logScopeMissingOnce(domain);
+    return { domain, status: 'scope_missing', alerted: false, closed: 0, compliance, spam };
+  }
+
   if (compliance.ok && spam.ok) {
-    const closed = await closeDeliverabilityAlert(domain, now);
-    return { domain, status: 'healthy', alerted: false, closed, compliance, spam };
+    // Require positive evidence of recovery (explicit COMPLIANT rows + measured healthy spam rate).
+    if (compliance.compliant && spam.status === 'healthy') {
+      const closed = await closeDeliverabilityAlert(domain, now);
+      return { domain, status: 'healthy', alerted: false, closed, compliance, spam };
+    }
+    return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
   }
 
   logger.warn(`[postmaster-tools] ${domain}: check incomplete (compliance=${compliance.error || 'ok'}, spam=${spam.error || 'ok'})`);
@@ -433,6 +472,8 @@ module.exports = {
     parseComplianceRows,
     summarizeSpamPoints,
     buildAlertContent,
+    buildSpamStatsBody,
+    isScopeMissingResponse,
     scopeMissingLogged,
   },
 };

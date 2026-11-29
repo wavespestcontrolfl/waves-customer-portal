@@ -7,7 +7,7 @@ const SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/gmail.labels',
-  'https://www.googleapis.com/auth/postmaster.readonly',
+  'https://www.googleapis.com/auth/postmaster.traffic.readonly',
 ];
 
 function getOAuth2Client() {

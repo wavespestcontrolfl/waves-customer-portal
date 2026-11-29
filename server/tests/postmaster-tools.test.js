@@ -263,9 +263,10 @@ describe('timeout and error handling', () => {
 });
 
 describe('wiring contracts', () => {
-  test('gmail-client OAuth URL includes postmaster.readonly scope', () => {
+  test('gmail-client OAuth URL includes postmaster.traffic.readonly scope', () => {
     const url = gmailClient.getAuthUrl('state-1');
-    expect(decodeURIComponent(url)).toContain(postmaster.POSTMASTER_SCOPE);
+    expect(decodeURIComponent(url)).toContain('https://www.googleapis.com/auth/postmaster.traffic.readonly');
+    expect(postmaster.POSTMASTER_SCOPE).toBe('https://www.googleapis.com/auth/postmaster.traffic.readonly');
   });
 
   test('admin-alert-retention RERING covers postmaster-tools dedupeOpenOnly keys', () => {
@@ -276,5 +277,96 @@ describe('wiring contracts', () => {
       emitter: 'postmaster-tools',
       kind: 'periodic',
     });
+  });
+});
+
+describe('recovery, pagination, date-range & auth-reason guards', () => {
+  test('does not close an open alert when compliance rows are empty or spam has no_data', async () => {
+    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:wavespestcontrol.com']);
+    const fetchImpl = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) return jsonResponse({ complianceData: { rowData: [] } });
+      return jsonResponse({ domainStats: [] });
+    });
+
+    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
+    expect(summary).toMatchObject({ checked: 1, alerted: 0, closed: 0 });
+    expect(summary.results[0].status).toBe('inconclusive');
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('follows nextPageToken pagination so a spam spike on page 2 raises an alert', async () => {
+    let statsCalls = 0;
+    const fetchImpl = jest.fn(async (url, init) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: { rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }] },
+        });
+      }
+      statsCalls += 1;
+      const body = JSON.parse(init.body);
+      if (statsCalls === 1) {
+        expect(body.pageToken).toBeUndefined();
+        return jsonResponse({
+          domainStats: [
+            { metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.0002 } },
+          ],
+          nextPageToken: 'page-2-token',
+        });
+      }
+      expect(body.pageToken).toBe('page-2-token');
+      return jsonResponse({
+        domainStats: [
+          { metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 24 }, value: { doubleValue: 0.0034 } },
+        ],
+      });
+    });
+
+    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
+    expect(statsCalls).toBe(2);
+    expect(summary.alerted).toBe(1);
+    expect(summary.results[0].spam.maxRate).toBe(0.0034);
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('queries exactly 7 inclusive calendar dates (start = end - 6 days)', () => {
+    const body = postmaster._private.buildSpamStatsBody(7, NOW);
+    const range = body.timeQuery.dateRanges.dateRanges[0];
+    expect(range).toEqual({
+      start: { year: 2026, month: 11, day: 22 },
+      end: { year: 2026, month: 11, day: 28 },
+    });
+  });
+
+  test('treats non-scope 403 domain-access denial as error rather than missing scope', async () => {
+    const fetchImpl = jest.fn(async () => jsonResponse({
+      error: { message: 'Caller does not have access to domain wavespestcontrol.com', status: 'PERMISSION_DENIED' },
+    }, 403));
+
+    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
+    expect(summary.scopeMissing).toBe(0);
+    expect(summary.results[0].status).toBe('error');
+    expect(summary.results[0].compliance.authFailed).toBe(true);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  test('still raises a confirmed compliance alert even when spam stats return missing scope', async () => {
+    const fetchImpl = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: { rowData: [{ requirement: 'DKIM', status: { status: 'NEEDS_WORK' } }] },
+        });
+      }
+      return jsonResponse({
+        error: {
+          message: 'Request had insufficient authentication scopes.',
+          details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }],
+        },
+      }, 403);
+    });
+
+    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
+    expect(summary.alerted).toBe(1);
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
   });
 });

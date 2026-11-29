@@ -11221,7 +11221,7 @@ function initScheduledJobs() {
 
   // DAILY 7:33 AM ET — Gmail Postmaster Tools v2 deliverability & spam-rate
   // monitor (read-only, $0 Google API). Gracefully no-ops until the
-  // postmaster.readonly OAuth scope is granted. See
+  // postmaster.traffic.readonly OAuth scope is granted. See
   // server/services/email/postmaster-tools.js.
   cron.schedule('33 7 * * *', async () => {
     try {
