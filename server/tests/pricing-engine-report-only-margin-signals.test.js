@@ -23,8 +23,12 @@ const SERVICES = {
   termite_bait: { termite: { system: 'trelona', monitoringTier: 'basic' } },
 };
 // Pest + the service under test = Silver (10% WaveGuard).
+// Owner 2026-11-28 excluded fresh termite_bait quotes from % discounts; replay
+// with legacyTermiteBaitPercentDiscount=true still exercises its post-discount
+// report-only margin signal.
 const silver = (service, extra = {}) => generateEstimate({
   ...HOME,
+  ...(service === 'termite_bait' ? { legacyTermiteBaitPercentDiscount: true } : {}),
   services: { pest: { frequency: 'quarterly' }, ...SERVICES[service] },
   ...extra,
 });

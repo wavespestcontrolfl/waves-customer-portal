@@ -396,7 +396,8 @@ postgres('Partial payments against migrated PostgreSQL', () => {
 
       const res = await confirmCard(card, invoice.id, 40);
 
-      expect(res).toMatchObject({ success: true, partial: true, amount: 40, still_owed: 60, sent_to_customer: false });
+      expect(res).toMatchObject({ success: true, part_payment: true, amount: 40, still_owed: 60, sent_to_customer: false });
+      expect(res.partial).toBeUndefined();
       const after = await row(invoice.id);
       expect(after.status).toBe('viewed');
       expect(Number(after.amount_paid)).toBe(40);

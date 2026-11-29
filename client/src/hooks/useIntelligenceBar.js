@@ -76,6 +76,7 @@ export function useIntelligenceBar({
   const epochRef = useRef(0);
   const taskHistoryEpochRef = useRef(0);
   const submittingRef = useRef(false);
+  const taskSyncRef = useRef({ inFlight: false, pending: null });
   const sessionIdRef = useRef(null);
   if (!sessionIdRef.current) sessionIdRef.current = ibSessionId();
   const identityRef = useRef(null);
@@ -121,14 +122,20 @@ export function useIntelligenceBar({
     if (data.taskId) setTasksAvailable(true);
   }, []);
 
-  const refreshTask = useCallback(async (id = activeTask?.taskId, operation = null, candidate = null) => {
+  const refreshTask = useCallback(async (id = activeTask?.taskId, operation, candidate, options) => {
+    const silent = Boolean(options?.silent);
     if (!id || submittingRef.current) return;
-    const epoch = ++epochRef.current;
-    const requestKey = getRequestKeyRef.current?.();
-    const isStale = () => epoch !== epochRef.current || (getRequestKeyRef.current && requestKey !== getRequestKeyRef.current());
-    submittingRef.current = true;
-    setLoading(true);
-    setExpanded(true);
+    const epoch = silent ? options.epoch : ++epochRef.current;
+    if (epoch !== epochRef.current) return;
+    const requestKey = silent ? options.requestKey : getRequestKeyRef.current?.();
+    const isStale = () => epoch !== epochRef.current
+      || (getRequestKeyRef.current && requestKey !== getRequestKeyRef.current())
+      || (silent && (submittingRef.current || Boolean(taskSyncRef.current.pending)));
+    if (!silent) {
+      submittingRef.current = true;
+      setLoading(true);
+      setExpanded(true);
+    }
     try {
       const data = await adminFetch(operation ? `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}/${operation}`
         : `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}?session_id=${encodeURIComponent(sessionIdRef.current)}`,
@@ -138,21 +145,48 @@ export function useIntelligenceBar({
     } catch (error) {
       if (!isStale()) setResponse(`Status unavailable: ${error.message}`);
     } finally {
-      if (epoch === epochRef.current) { submittingRef.current = false; setLoading(false); }
+      if (!silent && epoch === epochRef.current) { submittingRef.current = false; setLoading(false); }
     }
   }, [activeTask?.taskId, applyResponse]);
 
+  // Silent post-resolution task sync: never sets loading=true (which would unmount
+  // sibling PendingActionsCard state mid-flight) and never bumps epochRef (which
+  // would invalidate in-flight sibling cards). Coalesces overlapping refreshes.
+  const reconcileTask = useCallback(async (id, epoch) => {
+    if (!id || epoch !== epochRef.current) return;
+    const item = { id, epoch, requestKey: getRequestKeyRef.current?.() };
+    if (taskSyncRef.current.inFlight) {
+      taskSyncRef.current.pending = item;
+      return;
+    }
+    taskSyncRef.current.inFlight = true;
+    let current = item;
+    try {
+      while (current) {
+        taskSyncRef.current.pending = null;
+        if (current.epoch !== epochRef.current || submittingRef.current) break;
+        await refreshTask(current.id, null, null, { silent: true, epoch: current.epoch, requestKey: current.requestKey });
+        current = taskSyncRef.current.pending;
+      }
+    } finally {
+      taskSyncRef.current.inFlight = false;
+      taskSyncRef.current.pending = null;
+    }
+  }, [refreshTask]);
+
   const actionEpoch = epochRef.current;
+  const activeTaskId = activeTask?.taskId;
   const onActionResolved = useCallback((action, decision, body) => {
     if (actionEpoch !== epochRef.current) return;
+    if (body?.outcome === 'awaiting_approval') return;
     setPendingActions(previous => previous.map(item => item.id === action.id ? { ...item, receipt: body,
       resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     setActiveTask(task => retainTaskReceipt(task, action, decision, body));
     if (decision === 'confirm' && body?.success) onAfterSubmitRef.current?.({
       toolCalls: [{ name: action.tool }], confirmedAction: true, result: body.result,
     });
-    if (activeTask) void refreshTask(activeTask.taskId);
-  }, [actionEpoch, activeTask, refreshTask]);
+    if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
+  }, [actionEpoch, activeTaskId, reconcileTask]);
 
   useEffect(() => {
     setRecentPrompts(getRecents(context));
