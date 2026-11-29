@@ -51,7 +51,7 @@ const RECENT_TEXTS_BLOCK_LIMIT = 5;
 const RECENT_EMAILS_BLOCK_LIMIT = 3;
 const RECENT_EMAILS_DAYS = 30;
 const ALLOWED_VOICE_EMAIL_CATEGORIES = new Set(['lead_inquiry', 'customer_request', 'complaint', 'scheduling', 'other']);
-const EMAIL_ADDR_RE = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const EXCLUDED_VOICE_EMAIL_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
 // URLs first (scheme'd or bare-host — portal SMS links drop the scheme per the
 // SMS link rule, so `wavespestcontrol.com/pay/x` must match too), THEN any
@@ -286,36 +286,41 @@ function parseEmailLabels(value) {
   try { return JSON.parse(value || '[]'); } catch { return []; }
 }
 
-function extractEmailAddresses(value) {
-  const { normalizeAddress } = require('../email/spam-blocker');
-  return (String(value || '').match(EMAIL_ADDR_RE) || []).map(normalizeAddress);
-}
-
 function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress) {
-  const { normalizeAddress, domainFromAddress } = require('../email/spam-blocker');
+  const { extractEmailAddresses } = require('../email/email-customer-link');
+  const { domainFromAddress } = require('../email/spam-blocker');
+  const { ownMailboxAddress } = require('../email/email-source-tag');
   const { hasAlignedAuth } = require('../email/inbox-hygiene');
   const labels = parseEmailLabels(row.label_ids);
-  if (labels.includes('DRAFT')) return false;
+  if (labels.some((label) => EXCLUDED_VOICE_EMAIL_LABELS.has(label))) return false;
   if (row.cc_address == null || row.bcc_address == null) return false;
-  if (extractEmailAddresses(row.cc_address).length > 0 || extractEmailAddresses(row.bcc_address).length > 0) return false;
-  const from = normalizeAddress(row.from_address);
+  if (String(row.cc_address).trim() !== '' || String(row.bcc_address).trim() !== '') return false;
+  const fromList = extractEmailAddresses(row.from_address);
   const toList = extractEmailAddresses(row.to_address);
-  const isOutbound = labels.includes('SENT') || from === mailboxAddress;
+  if (fromList.length !== 1 || toList.length !== 1) return false;
+  const from = fromList[0];
+  const to = toList[0];
+  const isOutbound = (labels.includes('SENT') && !labels.includes('INBOX')) || ownMailboxAddress(from) === mailboxAddress;
   if (isOutbound) {
-    return from === mailboxAddress && toList.length === 1 && toList[0] === customerEmail;
+    return ownMailboxAddress(from) === mailboxAddress && to === customerEmail;
   }
-  if (row.classification && !ALLOWED_VOICE_EMAIL_CATEGORIES.has(String(row.classification))) return false;
-  if (from !== customerEmail || toList.length !== 1 || toList[0] !== mailboxAddress) return false;
-  if (row.reply_to && normalizeAddress(row.reply_to) !== customerEmail) return false;
+  if (!ALLOWED_VOICE_EMAIL_CATEGORIES.has(String(row.classification || ''))) return false;
+  if (from !== customerEmail || ownMailboxAddress(to) !== mailboxAddress) return false;
+  if (row.reply_to) {
+    const replyList = extractEmailAddresses(row.reply_to);
+    if (replyList.length !== 1 || replyList[0] !== customerEmail) return false;
+  }
   return hasAlignedAuth(row.authentication_results, domainFromAddress(customerEmail), { strict: true });
 }
 
 function formatRecentEmailEntry(row, mailboxAddress) {
-  const { normalizeAddress } = require('../email/spam-blocker');
+  const { extractEmailAddresses } = require('../email/email-customer-link');
+  const { ownMailboxAddress } = require('../email/email-source-tag');
   const { extractTopReplyText, htmlReplyToText } = require('../newsletter-proof');
   const { speakDate } = require('./relay-context');
   const labels = parseEmailLabels(row.label_ids);
-  const isOutbound = labels.includes('SENT') || normalizeAddress(row.from_address) === mailboxAddress;
+  const from = extractEmailAddresses(row.from_address)[0] || '';
+  const isOutbound = (labels.includes('SENT') && !labels.includes('INBOX')) || ownMailboxAddress(from) === mailboxAddress;
   let rawBody = '';
   if (String(row.body_text || '').trim()) {
     rawBody = extractTopReplyText(row.body_text);
@@ -341,19 +346,28 @@ async function buildRecentEmailsBlock(customerId) {
   if (!customerId) return null;
   try {
     const db = require('../../models/db');
-    const { normalizeAddress } = require('../email/spam-blocker');
+    const { extractEmailAddresses, personSentFilter } = require('../email/email-customer-link');
     const { ownMailboxAddress } = require('../email/email-source-tag');
     const customerRow = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('email');
-    const customerEmail = normalizeAddress(customerRow?.email);
-    if (!customerEmail || !customerEmail.includes('@')) return null;
+    const customerEmail = extractEmailAddresses(customerRow?.email)[0] || '';
+    if (!customerEmail) return null;
     const mailboxAddress = ownMailboxAddress(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
     const since = new Date(Date.now() - RECENT_EMAILS_DAYS * 24 * 60 * 60 * 1000);
+    // Include both customer-linked inbound rows AND staff SENT rows (email-sync leaves
+    // customer_id NULL on Waves-sent replies); exact single-recipient ownership is enforced below.
     const rows = await db('emails')
-      .where({ customer_id: customerId })
+      .where((qb) => qb
+        .where({ customer_id: customerId })
+        .orWhereRaw(
+          `(${personSentFilter('emails')} AND LOWER(COALESCE(to_address, '')) LIKE ?)`,
+          [`%${customerEmail}%`],
+        ))
       .where('received_at', '>=', since)
       .whereRaw("NOT jsonb_exists(COALESCE(label_ids, '[]'::jsonb), 'DRAFT')")
+      .whereRaw("NOT jsonb_exists(COALESCE(label_ids, '[]'::jsonb), 'SPAM')")
+      .whereRaw("NOT jsonb_exists(COALESCE(label_ids, '[]'::jsonb), 'TRASH')")
       .orderBy('received_at', 'desc')
-      .limit(10)
+      .limit(12)
       .select(
         'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
         'authentication_results', 'classification', 'label_ids', 'subject',
