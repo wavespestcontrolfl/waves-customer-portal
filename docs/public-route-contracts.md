@@ -9341,8 +9341,8 @@ tokens, PANs, access codes, and prompt-injection lines stripped — injected str
 in the user-role `dataTurn`, never in `system`; full-tier + STIR/SHAKEN attestation A
 only, single-recipient non-CC/BCC correspondence with an email uniquely owned by this
 active account, Gmail `SENT`-without-`INBOX` plus direct customer linkage or exclusive
-customer thread ownership required for staff replies (withholding any reply whose account
-ownership is uncertain after email reassignment), strict `hasAlignedAuth` + allowed
+predating customer thread ownership required for staff replies (withholding any reply whose
+account ownership is uncertain after email reassignment), strict `hasAlignedAuth` + allowed
 classification + direct customer linkage on inbound mail, excluding `DRAFT`/`SPAM`/`TRASH`,
 and not fetched at all without full-tier attestation). Enforced in
 `relay-tools.ATTESTATION_ONLY_TOOLS` BEFORE the tool runs, so a new sensitive

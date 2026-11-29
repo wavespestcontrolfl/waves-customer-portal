@@ -1194,15 +1194,21 @@ function verifyCaptureToken(token, ipKey = '', now = Date.now()) {
 // by. Drives the soft "no route near you that day yet" messaging downstream.
 const NEARBY_DETOUR_MINUTES = 15;
 
-// Voice-only proximity marker computed before stops_that_day is stripped from
-// curated slots. Non-voice callers never pass includeVoiceAreaCue and stay
-// byte-for-byte identical.
-function withVoiceAreaCue(slot, stopsThatDay, includeVoiceAreaCue) {
+// Voice-only proximity marker computed from confirmed occupancy assigned to the
+// offered technician (never unassigned visits, never holds, fails closed when
+// occupancy is unavailable). Non-voice callers never pass includeVoiceAreaCue
+// and stay byte-for-byte identical.
+function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
   if (!includeVoiceAreaCue) return slot;
-  const stops = stopsThatDay != null ? Number(stopsThatDay) : 0;
   const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
-  const inArea = Number.isFinite(stops) && stops > 0
-    && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MINUTES;
+  const techId = slot && slot.technician_id != null ? String(slot.technician_id) : '';
+  const rows = occupiedByDate && typeof occupiedByDate.get === 'function'
+    ? (occupiedByDate.get(slot.date) || [])
+    : null;
+  const hasAssignedStop = Boolean(
+    rows && techId && rows.some((row) => !row.hold && row.technician_id != null && String(row.technician_id) === techId),
+  );
+  const inArea = hasAssignedStop && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MINUTES;
   return { ...slot, tech_already_in_area: inArea };
 }
 
@@ -2400,7 +2406,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // rain_tier is internal ranking state too (customer-rain-rank.js); a
     // tier above 0 rides out as display_tier, which the picker sorts by
     // first (it re-sorts this list by nearby, then rank).
-    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withVoiceAreaCue(withDisplayTier(slot, rain_tier), stops_that_day, includeVoiceAreaCue)),
+    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withVoiceAreaCue(withDisplayTier(slot, rain_tier), occupiedByDate, includeVoiceAreaCue)),
     days,
     nearby: days.some(d => d.nearby),
     total_feasible: totalFeasible,

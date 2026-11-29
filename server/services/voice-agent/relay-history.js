@@ -291,15 +291,24 @@ function isSentByWaves(row) {
   return labels.includes('SENT') && !labels.includes('INBOX');
 }
 
+function emailTimestampMs(row) {
+  const raw = row && (row.received_at || row.created_at);
+  if (raw == null) return NaN;
+  const ms = raw instanceof Date ? raw.getTime() : Date.parse(String(raw));
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
 function isVerifiedSentVoiceEmail(row, from, to, customerEmail, mailboxAddress, customerId, ownedThreads) {
   const { ownMailboxAddress } = require('../email/email-source-tag');
   if (ownMailboxAddress(from) !== mailboxAddress || to !== customerEmail) return false;
   if (row.customer_id != null) return String(row.customer_id) === String(customerId);
   // email-sync leaves customer_id NULL on Waves-sent replies. Never rely on recipient
   // email alone (an address may have moved from another account within 30 days): require
-  // a gmail_thread_id proven to belong exclusively to this customerId.
+  // a gmail_thread_id proven to belong exclusively to this customerId BEFORE this reply.
   const tid = String(row.gmail_thread_id || '').trim();
-  return Boolean(tid && ownedThreads && ownedThreads.has(tid));
+  const earliestOwnedMs = tid && ownedThreads ? ownedThreads.get(tid) : NaN;
+  const sentMs = emailTimestampMs(row);
+  return Number.isFinite(earliestOwnedMs) && Number.isFinite(sentMs) && earliestOwnedMs <= sentMs;
 }
 
 function isVerifiedInboundVoiceEmail(row, from, to, customerEmail, mailboxAddress, customerId) {
@@ -339,21 +348,29 @@ async function loadCustomerOwnedThreads(db, customerId, rows) {
       .map((row) => String(row.gmail_thread_id).trim())
       .filter(Boolean),
   )];
-  if (!threadIds.length) return new Set();
+  if (!threadIds.length) return new Map();
   const linked = await db('emails')
     .whereIn('gmail_thread_id', threadIds)
     .whereNotNull('customer_id')
-    .select('gmail_thread_id', 'customer_id');
-  const ownersByThread = new Map();
+    .select('gmail_thread_id', 'customer_id', 'received_at', 'created_at');
+  const byThread = new Map();
   for (const item of linked || []) {
     const tid = String(item.gmail_thread_id || '').trim();
     if (!tid || item.customer_id == null) continue;
-    if (!ownersByThread.has(tid)) ownersByThread.set(tid, new Set());
-    ownersByThread.get(tid).add(String(item.customer_id));
+    let entry = byThread.get(tid);
+    if (!entry) {
+      entry = { owners: new Set(), earliestMs: Infinity };
+      byThread.set(tid, entry);
+    }
+    entry.owners.add(String(item.customer_id));
+    const ts = emailTimestampMs(item);
+    if (Number.isFinite(ts) && ts < entry.earliestMs) entry.earliestMs = ts;
   }
-  const owned = new Set();
-  for (const [tid, owners] of ownersByThread.entries()) {
-    if (owners.size === 1 && owners.has(String(customerId))) owned.add(tid);
+  const owned = new Map();
+  for (const [tid, entry] of byThread.entries()) {
+    if (entry.owners.size === 1 && entry.owners.has(String(customerId)) && Number.isFinite(entry.earliestMs)) {
+      owned.set(tid, entry.earliestMs);
+    }
   }
   return owned;
 }
@@ -421,11 +438,15 @@ async function buildRecentEmailsBlock(customerId) {
           [`%${customerEmail}%`],
         ))
       .where('received_at', '>=', since)
+      .whereNotNull('cc_address')
+      .whereNotNull('bcc_address')
+      .whereRaw("TRIM(cc_address) = ''")
+      .whereRaw("TRIM(bcc_address) = ''")
       .whereRaw("NOT jsonb_exists(COALESCE(label_ids, '[]'::jsonb), 'DRAFT')")
       .whereRaw("NOT jsonb_exists(COALESCE(label_ids, '[]'::jsonb), 'SPAM')")
       .whereRaw("NOT jsonb_exists(COALESCE(label_ids, '[]'::jsonb), 'TRASH')")
       .orderBy('received_at', 'desc')
-      .limit(12)
+      .limit(50)
       .select(
         'customer_id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
         'authentication_results', 'classification', 'label_ids', 'subject',

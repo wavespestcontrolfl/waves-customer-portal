@@ -775,6 +775,48 @@ describe('Session RECENT TEXTS block', () => {
     expect(block).not.toContain('Mixed thread reply');
   });
 
+  test('buildRecentEmailsBlock withholds an earlier unlinked SENT reply when the current customer only linked to the thread later', async () => {
+    const emailCustomer = { ...CUSTOMER, email: 'elena@example.com' };
+    primeDb({
+      customers: [emailCustomer],
+      emails: [
+        {
+          customer_id: null,
+          gmail_thread_id: 'th-later-link',
+          from_address: 'Waves Pest Control <contact@wavespestcontrol.com>',
+          to_address: 'elena@example.com',
+          cc_address: '',
+          bcc_address: '',
+          reply_to: null,
+          authentication_results: null,
+          classification: null,
+          label_ids: JSON.stringify(['SENT']),
+          subject: 'Earlier staff email before reassignment',
+          body_text: 'Private note sent before the new account ever owned this thread.',
+          received_at: '2026-11-20T14:00:00Z',
+        },
+        {
+          customer_id: CUSTOMER_ID,
+          gmail_thread_id: 'th-later-link',
+          from_address: 'elena@example.com',
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          reply_to: null,
+          authentication_results: 'mx.google.com; dkim=pass header.d=example.com',
+          classification: 'customer_request',
+          label_ids: JSON.stringify(['INBOX']),
+          subject: 'Later inbound from new owner',
+          body_text: 'New owner replied later in the same thread.',
+          received_at: '2026-11-27T15:00:00Z',
+        },
+      ],
+    });
+    const block = await relayHistory.buildRecentEmailsBlock(CUSTOMER_ID);
+    expect(block).toContain('Later inbound from new owner');
+    expect(block).not.toContain('Earlier staff email before reassignment');
+  });
+
   test('buildRecentEmailsBlock fails closed when two non-deleted customers share the same email address', async () => {
     primeDb({
       customers: [
