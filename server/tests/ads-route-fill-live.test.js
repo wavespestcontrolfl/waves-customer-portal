@@ -1,0 +1,359 @@
+// Once-daily safe live push for Google Ads Route Fill (GATE_ADS_ROUTE_FILL_LIVE + GATE_ADS_BUDGET_LIVE_PUSH).
+
+jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+
+const mockBuild = jest.fn();
+const mockLoadInput = jest.fn();
+jest.mock('../services/ads/route-areas', () => ({
+  LINES: { pest: 'general', lawn: 'lawn' },
+  buildRouteAreas: mockBuild,
+  loadRouteAreasInput: mockLoadInput,
+}));
+
+const mockGoogle = {
+  readCampaignGeoTargets: jest.fn(),
+  findPostalGeoTargets: jest.fn(),
+  syncCampaignZipTargets: jest.fn(),
+  updateBudget: jest.fn(),
+};
+jest.mock('../services/ads/google-ads', () => mockGoogle);
+
+const mockBudgetManager = {
+  MAX_DAILY_BUDGET: 1000,
+  setMode: jest.fn(),
+};
+jest.mock('../services/ads/budget-manager', () => mockBudgetManager);
+
+const mockFeatureGates = {
+  adsRouteFillLive: jest.fn(),
+  isEnabled: jest.fn(),
+};
+jest.mock('../config/feature-gates', () => mockFeatureGates);
+
+jest.mock('../models/db', () => jest.fn(() => { throw new Error('the tests pass their own connection'); }));
+
+const logger = require('../services/logger');
+const routeFill = require('../services/ads/route-fill');
+
+const NOW = new Date('2026-11-23T15:00:03Z'); // 10:00 AM ET, Monday Nov 23, 2026
+const LATER_SAME_DAY = new Date('2026-11-23T19:00:03Z'); // 2:00 PM ET, Monday Nov 23, 2026
+const NEXT_DAY = new Date('2026-11-24T15:00:03Z'); // 10:00 AM ET, Tuesday Nov 24, 2026
+
+const campaign = (over = {}) => ({
+  id: 'c-pest',
+  campaign_name: 'Waves Fill - Pest (route)',
+  platform: 'google_ads',
+  campaign_type: '2',
+  platform_campaign_id: '24535212382',
+  status: 'active',
+  budget_mode: 'stop',
+  daily_budget_base: 50,
+  daily_budget_current: 0.5,
+  metadata: { route_line: 'pest' },
+  ...over,
+});
+
+const record = ({ pest = ['34202', '34211'], lawn = [], tick = '2026-11-23T10' } = {}) => ({
+  at: NOW.toISOString(),
+  tick,
+  dates: ['2026-11-23', '2026-11-24'],
+  lines: {
+    pest: { card_line: 'general', zips: pest, areas: pest.length ? ['ranch'] : [] },
+    lawn: { card_line: 'lawn', zips: lawn, areas: lawn.length ? ['north_river'] : [] },
+  },
+});
+
+const location = (geoId) => ({
+  resourceName: `customers/1/campaignCriteria/24535212382~${geoId}`,
+  type: 'LOCATION',
+  geoId: String(geoId),
+});
+const shows = (targets, over = {}) => ({ search: true, presenceOnly: true, targets, ...over });
+
+function fakeConn({ campaigns = [campaign()], settings = {}, failReadKey = null } = {}) {
+  const store = { ...settings };
+  const table = (target) => (name) => {
+    if (name === 'ad_campaigns') {
+      const b = {
+        where: () => b,
+        then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
+      };
+      return b;
+    }
+    if (name === 'system_settings') {
+      return {
+        where: ({ key }) => ({
+          first: () => {
+            if (key === failReadKey) return Promise.reject(new Error('lock read failed'));
+            return Promise.resolve(key in target ? { key, value: target[key] } : null);
+          },
+        }),
+        insert: (row) => ({
+          onConflict: () => ({
+            merge: () => {
+              target[row.key] = row.value;
+              return Promise.resolve();
+            },
+          }),
+        }),
+      };
+    }
+    throw new Error(`Unexpected table in test: ${name}`);
+  };
+  const conn = table(store);
+  conn.transaction = async (fn) => {
+    const draft = { ...store };
+    const out = await fn(table(draft));
+    Object.assign(store, draft);
+    return out;
+  };
+  return { conn, store };
+}
+
+const saved = (store, key) => JSON.parse(store[key]);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFeatureGates.adsRouteFillLive.mockReturnValue(true);
+  mockFeatureGates.isEnabled.mockImplementation((key) => key === 'adsBudgetLivePush');
+  mockLoadInput.mockResolvedValue({ the: 'input' });
+  mockBuild.mockReturnValue(record());
+  mockGoogle.findPostalGeoTargets.mockResolvedValue({ 34202: '9012001', 34211: '9012002' });
+  mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012777)]));
+  mockGoogle.syncCampaignZipTargets.mockResolvedValue({ ok: true, added: 1, removed: 1 });
+  mockGoogle.updateBudget.mockResolvedValue({ success: true });
+  mockBudgetManager.setMode.mockResolvedValue({ googleAdsUpdated: true });
+});
+
+describe('route-fill live push gating', () => {
+  test('GATE_ADS_ROUTE_FILL_LIVE off is 100% shadow record-only with zero writes', async () => {
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(false);
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+    expect(saved(store, routeFill.LAST_KEY).mode).toBe('shadow');
+    expect(out.campaigns[0].push).toBeUndefined();
+    expect(out.campaigns[0].push_skipped).toBeUndefined();
+  });
+
+  test('disabling GATE_ADS_BUDGET_LIVE_PUSH also kills route-fill live pushes', async () => {
+    mockFeatureGates.isEnabled.mockReturnValue(false);
+    const { conn, store } = fakeConn();
+    await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(saved(store, routeFill.LAST_KEY).mode).toBe('shadow');
+  });
+});
+
+describe('route-fill live push guards and flows', () => {
+  test('paused campaign is never pushed or unpaused (push_skipped: campaign_not_active)', async () => {
+    const { conn, store } = fakeConn({ campaigns: [campaign({ status: 'paused' })] });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('campaign_not_active');
+    expect(out.campaigns[0].push).toEqual({ attempted: false, skipped: 'campaign_not_active' });
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+  });
+
+  test('active campaign happy path: syncs ZIPs first, then sets base budget, stamps daily lock', async () => {
+    const order = [];
+    mockGoogle.syncCampaignZipTargets.mockImplementation(async () => {
+      order.push('geo');
+      return { ok: true, added: 1, removed: 1 };
+    });
+    mockBudgetManager.setMode.mockImplementation(async () => {
+      order.push('budget');
+      return { googleAdsUpdated: true };
+    });
+
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(order).toEqual(['geo', 'budget']);
+    expect(mockGoogle.syncCampaignZipTargets).toHaveBeenCalledWith('24535212382', {
+      addGeoIds: ['9012002'],
+      removeResourceNames: ['customers/1/campaignCriteria/24535212382~9012777'],
+    });
+    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+      'c-pest',
+      'base',
+      expect.stringContaining('Route rule: pest room'),
+      { requireLivePush: true, requireActive: true, trigger: 'auto' },
+    );
+    expect(out.campaigns[0].push).toEqual({
+      attempted: true,
+      ok: true,
+      date_et: '2026-11-23',
+      geo: { added: 1, removed: 1 },
+      budget: { changed: true, mode: 'base', amount: 50 },
+    });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
+    expect(saved(store, routeFill.LAST_KEY).mode).toBe('live');
+    expect(saved(store, routeFill.HISTORY_KEY)[0].campaigns[0].push).toMatchObject({ ok: true, date_et: '2026-11-23' });
+  });
+
+  test('second run on same ET day is blocked by daily_limit_reached (zero writes); next ET day pushes', async () => {
+    const { conn, store } = fakeConn();
+    await routeFill.recordRun({ now: NOW, conn });
+    expect(mockGoogle.syncCampaignZipTargets).toHaveBeenCalledTimes(1);
+    expect(mockBudgetManager.setMode).toHaveBeenCalledTimes(1);
+
+    jest.clearAllMocks();
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(true);
+    mockFeatureGates.isEnabled.mockImplementation((key) => key === 'adsBudgetLivePush');
+    mockLoadInput.mockResolvedValue({ the: 'input' });
+    mockBuild.mockReturnValue(record({ tick: '2026-11-23T14' }));
+    mockGoogle.findPostalGeoTargets.mockResolvedValue({ 34202: '9012001', 34211: '9012002' });
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012777)]));
+
+    const second = await routeFill.recordRun({ now: LATER_SAME_DAY, conn });
+    expect(second.campaigns[0].push_skipped).toBe('daily_limit_reached');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+
+    // Next ET calendar day is allowed to push again
+    mockBuild.mockReturnValue(record({ tick: '2026-11-24T10' }));
+    mockGoogle.syncCampaignZipTargets.mockResolvedValue({ ok: true, added: 1, removed: 1 });
+    mockBudgetManager.setMode.mockResolvedValue({ googleAdsUpdated: true });
+    const nextDay = await routeFill.recordRun({ now: NEXT_DAY, conn });
+    expect(nextDay.campaigns[0].push).toMatchObject({ attempted: true, ok: true, date_et: '2026-11-24' });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-24' });
+  });
+
+  test('no-op suppression: matching ZIPs and base budget perform zero writes and do not stamp daily lock', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012002)]));
+    const { conn, store } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('no_change');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+  });
+
+  test('stop mode (0 ZIPs): lowers to 1% floor without ever emptying locations', async () => {
+    mockBuild.mockReturnValue(record({ pest: [] }));
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    const { conn, store } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+      'c-pest',
+      'stop',
+      expect.stringContaining('no pest technician with room'),
+      { requireLivePush: true, requireActive: true, trigger: 'auto' },
+    );
+    expect(out.campaigns[0].push).toMatchObject({
+      attempted: true,
+      ok: true,
+      geo: { added: 0, removed: 0 },
+      budget: { changed: true, mode: 'stop', amount: 0.5 },
+    });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
+  });
+
+  test('stop mode when already at 1% floor is a no-op with zero writes', async () => {
+    mockBuild.mockReturnValue(record({ pest: [] }));
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    const { conn } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('no_change');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
+  test('geo sync failure fails closed: does NOT raise budget, does NOT stamp daily lock, does NOT throw', async () => {
+    mockGoogle.syncCampaignZipTargets.mockResolvedValue(null);
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.syncCampaignZipTargets).toHaveBeenCalledTimes(1);
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(out.campaigns[0].push).toEqual({
+      attempted: true,
+      ok: false,
+      step: 'geo_targets',
+      error: 'Google Ads location update failed',
+    });
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('geo target sync failed'));
+  });
+
+  test('problem campaign (Presence-or-Interest or non-Search) is refused with zero writes', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)], { presenceOnly: false }));
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.problems).toHaveLength(1);
+    expect(out.campaigns[0].push_skipped).toBe('preflight_failed');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+  });
+
+  test('non-Search campaign is refused even on stop day with zero writes', async () => {
+    mockBuild.mockReturnValue(record({ pest: [] }));
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)], { search: false }));
+    const { conn } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.problems).toHaveLength(1);
+    expect(out.campaigns[0].push_skipped).toBe('preflight_failed');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
+  test('budget exceeding MAX_DAILY_BUDGET is refused with zero writes', async () => {
+    const { conn } = fakeConn({
+      campaigns: [campaign({ daily_budget_base: 5000, daily_budget_current: 50 })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('budget_cap_exceeded');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
+  test('unreadable daily lock fails closed with zero writes', async () => {
+    const { conn } = fakeConn({ failReadKey: routeFill.LAST_PUSH_DATE_KEY });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('daily_lock_unreadable');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
+  test('budgetManager.setMode error is caught cleanly without throwing into the cron', async () => {
+    mockBudgetManager.setMode.mockRejectedValue(new Error('Google Ads refused the budget update'));
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push).toEqual({
+      attempted: true,
+      ok: false,
+      error: 'Google Ads refused the budget update',
+    });
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('live push error'));
+  });
+});

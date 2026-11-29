@@ -25,17 +25,30 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
+const featureGates = require('../../config/feature-gates');
+const { etDateString } = require('../../utils/datetime-et');
 const routeAreas = require('./route-areas');
 
 // Lazy, like budget-manager: requiring this module must not load the google-ads-api client.
 let _googleAds;
 function getGoogleAds() { return _googleAds || (_googleAds = require('./google-ads')); }
 
+let _budgetManager;
+function getBudgetManager() { return _budgetManager || (_budgetManager = require('./budget-manager')); }
+
 const LAST_KEY = 'ads.route_fill.last';
 const HISTORY_KEY = 'ads.route_fill.history';
+const LAST_PUSH_DATE_KEY = 'ads.route_fill.last_push_date';
 const HISTORY_MAX = 120;
 // The lines of the route-areas record a campaign can follow ('pest', 'lawn').
 const ROUTE_LINES = Object.keys(routeAreas.LINES);
+
+function isLivePushEnabled() {
+  return typeof featureGates.adsRouteFillLive === 'function'
+    && featureGates.adsRouteFillLive()
+    && typeof featureGates.isEnabled === 'function'
+    && featureGates.isEnabled('adsBudgetLivePush');
+}
 
 function parseJsonObject(v) {
   if (v && typeof v === 'object' && !Array.isArray(v)) return v;
@@ -118,26 +131,34 @@ async function countTargets(campaign, zips, geo) {
   const unmapped = zips.filter((z) => !geo[z]);
   const wanted = zips.filter((z) => geo[z]).map((z) => geo[z]);
   const base = { ok: false, add: 0, remove: 0, unmapped };
+  const emptyDiff = { add: [], remove: [] };
   // ZIPs, but none with a Google id: nothing to show in, so the list would not be touched.
-  if (zips.length && !wanted.length) return { ...base, error: 'no ZIP of the list has a Google location id' };
+  if (zips.length && !wanted.length) {
+    return { targets: { ...base, error: 'no ZIP of the list has a Google location id' }, diff: emptyDiff };
+  }
   try {
     const geoRead = await getGoogleAds().readCampaignGeoTargets(campaign.platform_campaign_id);
-    if (!geoRead) return { ...base, error: 'Google did not answer the location read' };
-    if (!geoRead.search) return { ...base, error: 'the Google campaign is not a Search campaign' };
+    if (!geoRead) return { targets: { ...base, error: 'Google did not answer the location read' }, diff: emptyDiff };
+    if (!geoRead.search) return { targets: { ...base, error: 'the Google campaign is not a Search campaign' }, diff: emptyDiff };
     // Checked on every run, also when the list is already right: with "Presence or interest" the ad shows outside it.
-    if (!geoRead.presenceOnly) return { ...base, error: 'the campaign location option is not "Presence": set it in Google Ads' };
+    if (!geoRead.presenceOnly) {
+      return { targets: { ...base, error: 'the campaign location option is not "Presence": set it in Google Ads' }, diff: emptyDiff };
+    }
     // No ZIPs: only the campaign was checked. The list would be left as it is (an empty list shows everywhere).
-    if (!wanted.length) return { ...base, ok: true, current: geoRead.targets.length };
-    const { add, remove } = diffLocations(geoRead.targets, wanted);
-    return { ...base, ok: true, add: add.length, remove: remove.length, current: geoRead.targets.length };
+    if (!wanted.length) return { targets: { ...base, ok: true, current: geoRead.targets.length }, diff: emptyDiff };
+    const diff = diffLocations(geoRead.targets, wanted);
+    return {
+      targets: { ...base, ok: true, add: diff.add.length, remove: diff.remove.length, current: geoRead.targets.length },
+      diff,
+    };
   } catch (err) {
-    return { ...base, error: err.message };
+    return { targets: { ...base, error: err.message }, diff: emptyDiff };
   }
 }
 
 /** The Google step of one campaign. With no ZIPs it checks the campaign only. */
 async function campaignTargets(campaign, decision, { geo, geoError }) {
-  const failed = (error) => ({ ok: false, add: 0, remove: 0, unmapped: [], error });
+  const failed = (error) => ({ targets: { ok: false, add: 0, remove: 0, unmapped: [], error }, diff: { add: [], remove: [] } });
   // Not linked to a Google campaign: neither Search nor "Presence" can be checked, so it is a failed check.
   if (!campaign.platform_campaign_id) return failed('the campaign has no Google campaign id');
   if (decision.zips.length && geoError) return failed(geoError);
@@ -160,15 +181,137 @@ function applyTargets(decision, targets, campaign) {
 const targetsNote = (t) => `, list +${t.add} -${t.remove}${t.ok ? '' : ` FAILED (${t.error})`}`;
 
 /** One campaign's entry in the history: the decision in numbers, no ZIP list. */
-const compactCampaign = (c) => ({
-  campaign_id: c.campaign_id,
-  line: c.line,
-  status: c.status,
-  budget_mode: c.budget_mode,
-  zips: c.zips.length,
-  areas: c.areas,
-  targets: { ok: c.targets.ok, add: c.targets.add, remove: c.targets.remove, unmapped: c.targets.unmapped.length },
-});
+const compactCampaign = (c) => {
+  const out = {
+    campaign_id: c.campaign_id,
+    line: c.line,
+    status: c.status,
+    budget_mode: c.budget_mode,
+    zips: c.zips.length,
+    areas: c.areas,
+    targets: { ok: c.targets.ok, add: c.targets.add, remove: c.targets.remove, unmapped: c.targets.unmapped.length },
+  };
+  if (c.push) out.push = c.push;
+  if (c.push_skipped) out.push_skipped = c.push_skipped;
+  return out;
+};
+
+/** Loads { [campaignId]: 'YYYY-MM-DD' } from system_settings. Returns null on read failure (fail closed). */
+async function loadLastPushDates(conn) {
+  try {
+    const row = await conn('system_settings').where({ key: LAST_PUSH_DATE_KEY }).first();
+    return parseJsonObject(row?.value) || {};
+  } catch (err) {
+    logger.error(`[ads-route-fill] failed to read ${LAST_PUSH_DATE_KEY}: ${err.message}`);
+    return null;
+  }
+}
+
+/** Persists the per-campaign ET calendar date lock immediately after a successful live push. */
+async function saveLastPushDates(conn, dates, now) {
+  await conn('system_settings')
+    .insert({
+      key: LAST_PUSH_DATE_KEY,
+      value: JSON.stringify(dates),
+      category: 'ads',
+      description: 'Last ET calendar date each campaign pushed a route-fill update to Google Ads',
+    })
+    .onConflict('key')
+    .merge({ value: JSON.stringify(dates), updated_at: now });
+}
+
+/** Validates base budget, 1% stop floor, shared spend cap, and current-budget equality. */
+function computeBudgetPlan(campaign, mode) {
+  const baseBudget = parseFloat(campaign.daily_budget_base);
+  if (campaign.daily_budget_base == null || !Number.isFinite(baseBudget) || baseBudget <= 0) {
+    return { ok: false, skipped: 'missing_base_budget' };
+  }
+  const stopBudget = Math.max(0.01, Math.round(baseBudget) / 100);
+  const targetBudget = mode === 'stop' ? stopBudget : baseBudget;
+  const maxDailyBudget = Number(getBudgetManager().MAX_DAILY_BUDGET) || 1000;
+  if (targetBudget > baseBudget || targetBudget > maxDailyBudget) {
+    return { ok: false, skipped: 'budget_cap_exceeded' };
+  }
+  const expectedCents = Math.round(targetBudget * 100);
+  const currentParsed = parseFloat(campaign.daily_budget_current);
+  const currentCents = Number.isFinite(currentParsed) ? Math.round(currentParsed * 100) : null;
+  const budgetMatches = campaign.budget_mode === mode && currentCents === expectedCents;
+  return { ok: true, baseBudget, targetBudget, budgetMatches };
+}
+
+/** Applies the live budget change via budgetManager.setMode (mode change) or googleAds.updateBudget (drift). */
+async function pushCampaignBudget(campaign, decision, budgetPlan) {
+  if (budgetPlan.budgetMatches) {
+    return { ok: true, changed: false, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
+  }
+  if (campaign.budget_mode !== decision.budget_mode) {
+    await getBudgetManager().setMode(campaign.id, decision.budget_mode, decision.reason, {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+    });
+    return { ok: true, changed: true, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
+  }
+  const pushed = await getGoogleAds().updateBudget(campaign.platform_campaign_id, budgetPlan.targetBudget);
+  if (!pushed) return { ok: false, error: 'Google Ads budget update failed' };
+  return { ok: true, changed: true, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
+}
+
+/** Pre-flight skip reason for one campaign before any Google Ads write, or null if eligible to push. */
+function livePushSkipReason({ campaign, decision, targets, diff }, { todayEt, lastPushDates, hasProblems, budgetPlan }) {
+  if (campaign.status !== 'active') return 'campaign_not_active';
+  if (hasProblems || !targets.ok || !decision.budget_mode) return 'preflight_failed';
+  if (!lastPushDates) return 'daily_lock_unreadable';
+  if (lastPushDates[campaign.id] === todayEt) return 'daily_limit_reached';
+  if (!budgetPlan.ok) return budgetPlan.skipped;
+  const hasGeoChange = decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0);
+  if (!hasGeoChange && budgetPlan.budgetMatches) return 'no_change';
+  return null;
+}
+
+/** Executes the once-daily live push for one campaign. Never throws. */
+async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now }) {
+  const { campaign, decision, diff } = item;
+  try {
+    const budgetPlan = computeBudgetPlan(campaign, decision.budget_mode);
+    const skipped = livePushSkipReason(item, { todayEt, lastPushDates, hasProblems, budgetPlan });
+    if (skipped) return { attempted: false, skipped };
+
+    let geoResult = { added: 0, removed: 0 };
+    if (decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0)) {
+      const synced = await getGoogleAds().syncCampaignZipTargets(campaign.platform_campaign_id, {
+        addGeoIds: diff.add,
+        removeResourceNames: diff.remove,
+      });
+      if (!synced || !synced.ok) {
+        logger.error(`[ads-route-fill] ${campaign.campaign_name}: geo target sync failed; skipping budget raise`);
+        return { attempted: true, ok: false, step: 'geo_targets', error: 'Google Ads location update failed' };
+      }
+      geoResult = { added: synced.added, removed: synced.removed };
+    }
+
+    const budgetResult = await pushCampaignBudget(campaign, decision, budgetPlan);
+    if (!budgetResult.ok) {
+      logger.error(`[ads-route-fill] ${campaign.campaign_name}: budget push failed: ${budgetResult.error}`);
+      return { attempted: true, ok: false, step: 'budget', geo: geoResult, error: budgetResult.error };
+    }
+
+    lastPushDates[campaign.id] = todayEt;
+    await saveLastPushDates(conn, lastPushDates, now);
+    logger.info(`[ads-route-fill] ${campaign.campaign_name}: live push ok (geo +${geoResult.added} -${geoResult.removed}, `
+      + `budget ${budgetResult.changed ? `${budgetResult.mode} $${budgetResult.amount}` : 'unchanged'})`);
+    return {
+      attempted: true,
+      ok: true,
+      date_et: todayEt,
+      geo: geoResult,
+      budget: { changed: budgetResult.changed, mode: budgetResult.mode, amount: budgetResult.amount },
+    };
+  } catch (err) {
+    logger.error(`[ads-route-fill] ${campaign.campaign_name}: live push error: ${err.message}`);
+    return { attempted: true, ok: false, error: err.message };
+  }
+}
 
 /** Both rows in one transaction; one history entry per tick (a second run of the same cron occurrence replaces it). */
 async function saveRun(conn, run, now) {
@@ -187,11 +330,11 @@ async function saveRun(conn, run, now) {
 }
 
 /**
- * One run of the record.
+ * One run of the record (and once-daily live push when GATE_ADS_ROUTE_FILL_LIVE + GATE_ADS_BUDGET_LIVE_PUSH are on).
  *
  * Returns { tick, campaigns, problems }:
  *   campaigns: one entry per marked campaign: { campaign_id, platform_campaign_id, campaign_name, status, line,
- *              budget_mode: 'base' | 'stop' | null, reason, zips, areas, targets }.
+ *              budget_mode: 'base' | 'stop' | null, reason, zips, areas, targets, [push], [push_skipped] }.
  *   problems:  one line per campaign that failed a check or could not be read, plus a failed save. Empty = clean.
  * With no marked campaign it reads nothing more and returns tick null.
  * Throws when the route record cannot be built; nothing is recorded then.
@@ -212,22 +355,36 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
     try { geo = await geoTargets(allZips); } catch (err) { geoError = err.message; }
   }
 
-  // mode: this module only records ("shadow"). The field is in the record so later live runs can be told apart.
-  const run = { at: now.toISOString(), tick: record.tick, mode: 'shadow', dates: record.dates, campaigns: [] };
+  const live = isLivePushEnabled();
+  const run = { at: now.toISOString(), tick: record.tick, mode: live ? 'live' : 'shadow', dates: record.dates, campaigns: [] };
+  const evaluated = [];
   for (const { campaign, decision } of picked) {
-    const targets = await campaignTargets(campaign, decision, { geo, geoError });
+    const { targets, diff } = await campaignTargets(campaign, decision, { geo, geoError });
     const problem = applyTargets(decision, targets, campaign);
     if (problem) problems.push(problem);
-    run.campaigns.push({
+    const entry = {
       campaign_id: campaign.id,
       platform_campaign_id: campaign.platform_campaign_id || null,
       campaign_name: campaign.campaign_name,
       status: campaign.status,
       ...decision,
       targets,
-    });
+    };
+    run.campaigns.push(entry);
+    evaluated.push({ campaign, decision, targets, diff, entry });
     logger.info(`[ads-route-fill] ${campaign.campaign_name} (${decision.line}, ${campaign.status}): ${decision.budget_mode || 'no decision'}, `
       + `${decision.zips.length} ZIPs${targetsNote(targets)}`);
+  }
+
+  if (live) {
+    const todayEt = etDateString(now);
+    const lastPushDates = await loadLastPushDates(conn);
+    const hasProblems = problems.length > 0;
+    for (const item of evaluated) {
+      const pushResult = await pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now });
+      item.entry.push = pushResult;
+      if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
+    }
   }
 
   try {
@@ -254,6 +411,7 @@ async function recordRouteFill(opts) {
 module.exports = {
   LAST_KEY,
   HISTORY_KEY,
+  LAST_PUSH_DATE_KEY,
   HISTORY_MAX,
   ROUTE_LINES,
   routeLineOf,
