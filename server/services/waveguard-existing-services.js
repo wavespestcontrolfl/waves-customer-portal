@@ -748,7 +748,9 @@ async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
       .where({ customer_id: customerId })
       .whereNotIn('status', TERMINAL_STATUSES);
     if (cols.is_recurring) q = q.where({ is_recurring: true });
-    const freqCol = cols.recurrence_pattern ? 'recurrence_pattern' : (cols.frequency ? 'frequency' : null);
+    const freqCol = cols.recurring_pattern
+      ? 'recurring_pattern'
+      : (cols.recurrence_pattern ? 'recurrence_pattern' : (cols.frequency ? 'frequency' : null));
     if (!freqCol) return false;
     const rows = await q.select('service_type', freqCol);
     return rows.some((r) => {
