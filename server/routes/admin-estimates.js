@@ -1680,6 +1680,15 @@ router.get('/customer-spend/:customerId', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function operatorSetupFeeWaiverForEditSource(estData, techRole) {
+  if (techRole !== 'admin') return null;
+  if (estData?.move && typeof estData.move === 'object') return null;
+  const adj = estData?.operatorPriceAdjustment;
+  if (!adj || typeof adj !== 'object' || adj.waiveSetupFee !== true) return null;
+  if (require('../services/returning-setup-fee-waiver').returningSetupFeeWaiverOf(estData)) return null;
+  return { waived: true, internalReason: String(adj.internalReason || '').trim() };
+}
+
 // GET /api/admin/estimates/:id/edit-source — everything the estimate builder
 // needs to reopen an existing estimate for in-place editing: the saved builder
 // inputs + engine profile (when the estimate was authored in the builder), the
@@ -1782,6 +1791,9 @@ router.get('/:id/edit-source', async (req, res, next) => {
       moveEstimate: estData.move && typeof estData.move === 'object'
         ? { moveId: estData.move.moveId || null, moveOutDate: estData.move.moveOutDate || null, moveInDate: estData.move.moveInDate || null }
         : null,
+      // Admin manual $99 setup-fee waiver (distinct from move & returning-customer
+      // automatic waivers), so the builder reopens with its checkbox and reason seeded.
+      operatorSetupFeeWaiver: operatorSetupFeeWaiverForEditSource(estData, req.techRole),
       addressUnverified: estData.addressUnverified === true
         ? {
           reason: String(estData.addressUnverifiedFlag?.reason || 'County records could not confirm this house number.').slice(0, 600),
@@ -7073,6 +7085,7 @@ router._internals = {
   smtpFallbackAllowed,
   resolveEstimateStatusPatch,
   applyEstimateSearchFilter,
+  operatorSetupFeeWaiverForEditSource,
 };
 
 module.exports = router;

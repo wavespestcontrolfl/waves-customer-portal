@@ -6441,7 +6441,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
 
 router.post('/calculate-estimate', async (req, res) => {
   try {
-    const { profile, selectedServices, options, lead } = req.body;
+    const { profile, selectedServices, options, lead, operatorSetupFeeWaiver } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });
     const turfConfirmation = needsTurfManualConfirmation(profile, selectedServices || [], options || {});
     if (turfConfirmation) {
@@ -6456,6 +6456,19 @@ router.post('/calculate-estimate', async (req, res) => {
     const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
     if (pricingEngine.needsSync && pricingEngine.needsSync()) {
       await pricingEngine.syncConstantsFromDB();
+    }
+    // Admin manual $99 WaveGuard setup-fee waiver preview (owner 2026-11-29).
+    // Mirrors the save path (admin-estimate-persistence sanitizeClientSetupFeeWaivers):
+    // admin-only, requires a non-empty internal reason, and zeroes the fee before mapping.
+    let manualSetupFeeWaived = false;
+    if (operatorSetupFeeWaiver && operatorSetupFeeWaiver.waiveSetupFee === true) {
+      if (req.techRole !== 'admin') {
+        return res.status(403).json({ error: 'Only an admin can waive the WaveGuard setup fee.' });
+      }
+      if (!String(operatorSetupFeeWaiver.internalReason || '').trim()) {
+        return res.status(400).json({ error: 'Enter an internal reason to waive the WaveGuard setup fee.' });
+      }
+      manualSetupFeeWaived = true;
     }
     // Moving PR B1 (GATE_MOVING_ESTIMATE): a new-home estimate previews with
     // the $99 setup fee waived, exactly as its save stamps it (owner Q2). The
@@ -6554,15 +6567,25 @@ router.post('/calculate-estimate', async (req, res) => {
     const v1 = require('../services/estimate-flea-size-replay').generateWithFleaRecord(pricingEngine.generateEstimate, v1Input, fleaRecord);
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
-    if (moveSetupFeeWaived) {
+    const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;
+    if (setupFeeWaivedByOperatorOrMove) {
       Returning.waiveSetupFeeOnEngineResult(v1);
     }
-    // The same decision the save-time recompute makes, on the same server-priced plan (a move's waiver already
-    // covers the fee). The tool shows the reason; the dates are for an admin only (this router admits technicians).
+    // The same decision the save-time recompute makes, on the same server-priced plan (a move's or
+    // explicit staff waiver already covers the fee). The tool shows the reason; dates are admin-only.
     const { mapped, waiver: returningWaiver } = Returning.mapWithReturningWaiver(
-      v1, mapV1ToLegacyShape, { history: moveSetupFeeWaived ? null : returningVisitHistory },
+      v1, mapV1ToLegacyShape, { history: setupFeeWaivedByOperatorOrMove ? null : returningVisitHistory },
     );
     if (moveSetupFeeWaived) mapped.moveSetupFeeWaived = true;
+    if (
+      manualSetupFeeWaived
+      && !moveSetupFeeWaived
+      && v1Input.recurringCustomer !== true
+      && !(Array.isArray(v1Input.priorQualifyingServices) && v1Input.priorQualifyingServices.length > 0)
+      && require('../services/estimate-converter').recurringMixHasMembershipFeeService(mapped?.recurring?.services || [])
+    ) {
+      mapped.operatorSetupFeeWaived = true;
+    }
     if (returningWaiver) mapped.returningSetupFeeWaiver = req.techRole === 'admin' ? returningWaiver : { rule: returningWaiver.rule };
     // Good / Better / Best (GATE_ESTIMATE_OFFER_TIERS): tell the estimate tool
     // when this result may be marked for the tier picker, so it can default
