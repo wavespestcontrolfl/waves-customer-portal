@@ -530,8 +530,10 @@ async function ensureSeoKeywords() {
       for (const service of SERVICES_LIST) {
         const keyword = `${service} ${city.toLowerCase()}`;
         const isPriority1 = PRIORITY_1.some(p => keyword.includes(p.replace(/ fl$/, '')));
+        const target_url = RankTracker._private?.resolveTargetUrlForKeyword?.({ keyword, primary_city: city }) || null;
         await db('seo_target_keywords').insert({
           keyword, primary_city: city, service_category: service.replace(/\s+/g, '_'),
+          target_url,
           priority: isPriority1 ? 1 : 2,
         }).catch(() => {});
         seeded++;
@@ -539,8 +541,10 @@ async function ensureSeoKeywords() {
     }
     const nearMe = ['pest control near me', 'exterminator near me', 'lawn care near me', 'mosquito control near me', 'termite inspection near me'];
     for (const kw of nearMe) {
+      const target_url = RankTracker._private?.resolveTargetUrlForKeyword?.({ keyword: kw, primary_city: null }) || null;
       await db('seo_target_keywords').insert({
         keyword: kw, service_category: kw.split(' near')[0].replace(/\s+/g, '_'),
+        target_url,
         priority: kw === 'pest control near me' ? 1 : 2,
       }).catch(() => {});
       seeded++;

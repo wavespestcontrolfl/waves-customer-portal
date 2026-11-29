@@ -1,47 +1,71 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const dataforseo = require('./dataforseo');
+const { etDateString } = require('../../utils/datetime-et');
+const RankTracker = require('./rank-tracker');
+
+function hasPopulatedSerpRow(row) {
+  if (!row) return false;
+  if (row.ai_overview_cited === true) return true;
+  if (typeof row.serp_features === 'string') return row.serp_features !== '{}' && row.serp_features.length > 2;
+  return Boolean(row.serp_features && typeof row.serp_features === 'object' && Object.keys(row.serp_features).length > 0);
+}
 
 class AIOverviewTracker {
+  async checkKeyword(kw, today) {
+    // RankTracker runs at 2:00 AM ET and already parses AI Overviews from the same
+    // DataForSEO organic SERP response. Reuse today's row instead of paying twice.
+    const todayRow = await db('seo_rank_history').where({ keyword_id: kw.id, check_date: today }).first();
+    if (hasPopulatedSerpRow(todayRow)) {
+      return { reused: true, cited: Boolean(todayRow.ai_overview_cited) };
+    }
+    if (dataforseo.configured === false) {
+      return { reused: false, cited: false };
+    }
+
+    const { findAiOverview, extractAiOverviewSources } = RankTracker._private || {};
+    const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
+    const data = await dataforseo.serpOrganic(kw.keyword, location);
+    const items = data?.tasks?.[0]?.result?.[0]?.items || [];
+    const aio = findAiOverview ? findAiOverview(items) : items.find((i) => i.type === 'ai_overview');
+    if (!aio) return { reused: false, cited: false };
+
+    const { sources, wavesCited } = extractAiOverviewSources
+      ? extractAiOverviewSources(aio)
+      : { sources: [], wavesCited: false };
+    const latest = todayRow || await db('seo_rank_history')
+      .where('keyword_id', kw.id)
+      .orderBy('check_date', 'desc')
+      .first();
+    if (latest) {
+      await db('seo_rank_history').where('id', latest.id).update({
+        ai_overview_cited: wavesCited,
+        ai_overview_sources: JSON.stringify(sources),
+      });
+    }
+    return { reused: false, cited: wavesCited };
+  }
+
   async trackDaily() {
+    const today = etDateString();
     const keywords = await db('seo_target_keywords').where('priority', 1).limit(20);
     logger.info(`AI Overview tracker: checking ${keywords.length} keywords`);
 
-    let checked = 0, cited = 0;
+    let checked = 0, cited = 0, reused = 0;
 
     for (const kw of keywords) {
       try {
-        const location = kw.primary_city ? `${kw.primary_city},Florida,United States` : 'Bradenton,Florida,United States';
-        const data = await dataforseo.serpOrganic(kw.keyword, location);
-        const items = data?.tasks?.[0]?.result?.[0]?.items || [];
-        const aio = items.find(i => i.type === 'ai_overview');
-
-        if (aio) {
-          const sources = (aio.items || []).map(s => ({ domain: s.domain, snippet: (s.description || '').substring(0, 200) }));
-          const wavesCited = sources.some(s => (s.domain || '').includes('wavespestcontrol'));
-          if (wavesCited) cited++;
-
-          await db('seo_rank_history')
-            .where('keyword_id', kw.id)
-            .orderBy('check_date', 'desc')
-            .first()
-            .then(async (latest) => {
-              if (latest) {
-                await db('seo_rank_history').where('id', latest.id).update({
-                  ai_overview_cited: wavesCited,
-                  ai_overview_sources: JSON.stringify(sources),
-                });
-              }
-            });
-        }
+        const res = await this.checkKeyword(kw, today);
+        if (res.reused) reused++;
+        if (res.cited) cited++;
         checked++;
       } catch (err) {
         logger.error(`AIO check failed for "${kw.keyword}": ${err.message}`);
       }
     }
 
-    logger.info(`AI Overview: ${checked} checked, ${cited} citing Waves`);
-    return { checked, cited };
+    logger.info(`AI Overview: ${checked} checked (${reused} reused from rank tracker), ${cited} citing Waves`);
+    return { checked, cited, reused };
   }
 
   async getDashboard() {

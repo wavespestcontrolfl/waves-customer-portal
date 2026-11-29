@@ -1,9 +1,162 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const dataforseo = require('./dataforseo');
+const { isOwnedUrl } = require('./aeo-measurement');
+const { WAVES_LOCATIONS } = require('../../config/locations');
 const { etParts, etDateString, addETDays } = require('../../utils/datetime-et');
 
 const TRACKED_COMPETITORS = ['turnerpest.com', 'hoskinspest.com', 'hometeampestdefense.com', 'orkin.com', 'terminix.com', 'trulynolen.com', 'nozzlenolen.com'];
+const WAVES_PLACE_IDS = new Set(WAVES_LOCATIONS.map((l) => l.googlePlaceId).filter(Boolean));
+const GOOGLE_HOST_RE = /^(www\.)?google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/i;
+const WAVES_TITLE_RE = /\bwaves\s+pest\s+control\b/i;
+
+const HUB_CITIES = new Set(['bradenton', 'sarasota', 'lakewood-ranch', 'venice', 'parrish', 'north-port', 'port-charlotte', 'palmetto', 'englewood']);
+const HUB_LAWN_CITIES = new Set(['bradenton', 'sarasota', 'lakewood-ranch', 'venice', 'parrish', 'north-port', 'port-charlotte']);
+const HUB_TERMITE_CITIES = new Set(['bradenton', 'sarasota', 'lakewood-ranch', 'venice', 'parrish', 'port-charlotte']);
+const HUB_RODENT_CITIES = new Set(['bradenton', 'sarasota', 'lakewood-ranch', 'venice', 'parrish', 'north-port', 'port-charlotte']);
+const HUB_TS_CITIES = new Set(['bradenton', 'sarasota', 'lakewood-ranch', 'venice', 'parrish']);
+const HUB_MOSQUITO_CITIES = new Set(['bradenton', 'palmetto', 'parrish']);
+
+function hostFromUrl(value) {
+  try {
+    return new URL(String(value || '')).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function hostFromBreadcrumb(breadcrumb) {
+  const base = String(breadcrumb || '').split('›')[0].trim();
+  if (!base || /\s/.test(base)) return '';
+  return hostFromUrl(/^https?:\/\//i.test(base) ? base : `https://${base}`);
+}
+
+function domainMatches(host, targetDomain) {
+  const cleanHost = String(host || '').toLowerCase().replace(/^www\./, '');
+  const cleanTarget = String(targetDomain || '').toLowerCase().replace(/^www\./, '');
+  if (!cleanHost || !cleanTarget) return false;
+  return cleanHost === cleanTarget || cleanHost.endsWith(`.${cleanTarget}`);
+}
+
+// Resolve the real website host for a DataForSEO SERP item, handling repaired
+// google.<tld>/url?q=<target> redirects, /goto site_url normalization, and breadcrumbs.
+function resolveItemHost(item) {
+  if (!item || typeof item !== 'object') return '';
+  const fromUrl = resultHost(item.url);
+  if (fromUrl.includes('>')) {
+    const target = fromUrl.split('>')[1].replace(/^www\./, '');
+    if (target && !GOOGLE_HOST_RE.test(target)) return target;
+  } else if (fromUrl && !GOOGLE_HOST_RE.test(fromUrl)) {
+    return fromUrl.replace(/^www\./, '');
+  }
+  const fromSite = hostFromUrl(item.site_url);
+  if (fromSite && !GOOGLE_HOST_RE.test(fromSite)) return fromSite;
+  const rawDomain = String(item.domain || '').toLowerCase().replace(/^www\./, '');
+  if (rawDomain && !GOOGLE_HOST_RE.test(rawDomain)) return rawDomain;
+  const fromBreadcrumb = hostFromBreadcrumb(item.breadcrumb);
+  if (fromBreadcrumb && !GOOGLE_HOST_RE.test(fromBreadcrumb)) return fromBreadcrumb;
+  return '';
+}
+
+function isWavesMapEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.place_id && WAVES_PLACE_IDS.has(entry.place_id)) return true;
+  if (domainMatches(resolveItemHost(entry), 'wavespestcontrol.com')) return true;
+  return WAVES_TITLE_RE.test(String(entry.title || ''));
+}
+
+// Extract Waves' 1-based position inside a DataForSEO local_pack / maps block.
+// Supports both wrapper containers (`local_pack` / `maps` with `.items[]`) and
+// flat top-level `local_pack` business items.
+function findMapPackPosition(items) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const entries = [];
+  for (const item of list) {
+    if (item.type !== 'local_pack' && item.type !== 'maps') continue;
+    if (Array.isArray(item.items) && item.items.length > 0) {
+      for (const child of item.items) {
+        if (child && !child.is_paid) entries.push(child);
+      }
+    } else if (item.type === 'local_pack' && !item.is_paid) {
+      entries.push(item);
+    }
+  }
+  for (let idx = 0; idx < entries.length; idx++) {
+    const entry = entries[idx];
+    if (!isWavesMapEntry(entry)) continue;
+    return idx + 1;
+  }
+  return null;
+}
+
+function findAiOverview(items) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  return list.find((i) => i.type === 'ai_overview')
+    || list.filter((i) => i.type === 'knowledge_graph')
+      .flatMap((i) => (Array.isArray(i.items) ? i.items : []))
+      .find((i) => i?.type === 'knowledge_graph_ai_overview_item')
+    || list.find((i) => i.type === 'knowledge_graph_ai_overview_item')
+    || null;
+}
+
+function pushAioSource(seen, sources, raw) {
+  if (!raw || typeof raw !== 'object') return;
+  const url = typeof raw.url === 'string' ? raw.url : null;
+  const host = resolveItemHost({ domain: raw.domain, url });
+  if (!host && !url) return;
+  const key = `${host}|${url || ''}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  const snippet = String(raw.text || raw.snippet || raw.description || raw.title || '').substring(0, 200);
+  sources.push({ domain: host || raw.domain || '', url, snippet });
+}
+
+function extractAiOverviewSources(aio) {
+  if (!aio || typeof aio !== 'object') return { sources: [], wavesCited: false };
+  const seen = new Set();
+  const sources = [];
+  const addAll = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (const r of arr) pushAioSource(seen, sources, r);
+  };
+  addAll(aio.references);
+  const walk = (nodes) => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      addAll(node.references);
+      addAll(node.links);
+      if (node.domain || node.url) pushAioSource(seen, sources, node);
+      walk(node.items);
+      walk(node.components);
+    }
+  };
+  walk(aio.items);
+  const wavesCited = sources.some((s) => domainMatches(s.domain, 'wavespestcontrol.com') || (s.url && isOwnedUrl(s.url)));
+  return { sources, wavesCited };
+}
+
+const KEYWORD_TARGET_RULES = [
+  { re: /\bwdo\b|termite inspection/, cities: HUB_TERMITE_CITIES, cityPath: (c) => `/termite-control-${c}-fl/`, fallback: '/inspections/' },
+  { re: /termite/, cities: HUB_TERMITE_CITIES, cityPath: (c) => `/termite-control-${c}-fl/`, fallback: '/termite-control/' },
+  { re: /tree|shrub/, cities: HUB_TS_CITIES, cityPath: (c) => `/tree-and-shrub-care-${c}-fl/`, fallback: '/tree-and-shrub-care-bradenton-fl/' },
+  { re: /lawn|weed|fertiliz/, cities: HUB_LAWN_CITIES, cityPath: (c) => `/lawn-care-${c}-fl/`, fallback: '/lawn-care-bradenton-fl/' },
+  { re: /mosquito/, cities: HUB_MOSQUITO_CITIES, cityPath: (c) => `/mosquito-control-${c}-fl/`, fallback: '/mosquito-control-bradenton-fl/' },
+  { re: /rodent|rat|mice|mouse/, cities: HUB_RODENT_CITIES, cityPath: (c) => `/rodent-control-${c}-fl/`, fallback: '/rodent-control/' },
+  { re: /cockroach|roach/, cities: null, cityPath: null, fallback: '/cockroach-control/' },
+];
+
+// Map a tracked keyword row to its canonical hub money-page path when target_url is empty.
+function resolveTargetUrlForKeyword(kw) {
+  const keyword = String(kw?.keyword || '').toLowerCase();
+  const rawCity = String(kw?.primary_city || '').trim().toLowerCase().replace(/\s+/g, '-');
+  const city = HUB_CITIES.has(rawCity) ? rawCity : null;
+  for (const rule of KEYWORD_TARGET_RULES) {
+    if (!rule.re.test(keyword)) continue;
+    return city && rule.cities && rule.cities.has(city) ? rule.cityPath(city) : rule.fallback;
+  }
+  return city ? `/pest-control-${city}-fl/` : '/pest-control-services/';
+}
 
 // What one result page held, stored with each rank row (serp_features.page). Counts and public result
 // domains only. From 2026-11-06 no check found Waves or a tracked rival, also with DataForSEO's
@@ -132,32 +285,36 @@ class RankTracker {
         const result = serpData.tasks[0].result[0];
         const items = result.items || [];
 
-        // Find Waves position
-        const wavesResult = items.find(i => i.type === 'organic' && (i.domain || '').includes('wavespestcontrol'));
+        // Find Waves organic position (handles direct domains, repaired google.com/url?q= redirects, and /goto site_url)
+        const wavesResult = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), 'wavespestcontrol.com'));
         if (wavesResult) organicPosition = wavesResult.rank_absolute;
 
-        // Find competitor positions
-        competitorPositions = TRACKED_COMPETITORS.map(domain => {
-          const comp = items.find(i => i.type === 'organic' && (i.domain || '').includes(domain.replace('.com', '')));
+        // Find Waves map-pack position (local_pack / maps container or flat local_pack items)
+        mapPackPosition = findMapPackPosition(items);
+
+        // Find competitor positions using resolved host (handles repaired Google redirect wrappers)
+        competitorPositions = TRACKED_COMPETITORS.map((domain) => {
+          const comp = items.find((i) => i.type === 'organic' && domainMatches(resolveItemHost(i), domain));
           return { domain, position: comp?.rank_absolute || null };
-        }).filter(c => c.position);
+        }).filter((c) => c.position);
 
         // Detect SERP features
+        const aio = findAiOverview(items);
         serpFeatures = {
           faq: items.some(i => i.type === 'faq'),
           paa: items.some(i => i.type === 'people_also_ask'),
-          ai_overview: items.some(i => i.type === 'ai_overview'),
+          ai_overview: Boolean(aio),
           local_pack: items.some(i => i.type === 'maps' || i.type === 'local_pack'),
           video: items.some(i => i.type === 'video'),
           featured_snippet: items.some(i => i.type === 'featured_snippet'),
         };
         serpFeatures.page = pageFacts(items);
 
-        // Check AI Overview
-        const aio = items.find(i => i.type === 'ai_overview');
+        // Check AI Overview (handles top-level aio.references, nested element references, and legacy aio.items)
         if (aio) {
-          aiOverviewSources = (aio.items || []).map(s => ({ domain: s.domain, snippet: s.description?.substring(0, 200) }));
-          aiOverviewCited = aiOverviewSources.some(s => (s.domain || '').includes('wavespestcontrol'));
+          const extracted = extractAiOverviewSources(aio);
+          aiOverviewSources = extracted.sources;
+          aiOverviewCited = extracted.wavesCited;
         }
       }
     } else {
@@ -209,6 +366,7 @@ class RankTracker {
 
       rankings.push({
         ...kw,
+        target_url: kw.target_url || resolveTargetUrlForKeyword(kw),
         currentPosition: latest?.organic_position,
         mapPackPosition: latest?.map_pack_position,
         delta,
@@ -229,4 +387,12 @@ class RankTracker {
 }
 
 module.exports = new RankTracker();
-module.exports._private = { pageFacts, resultHost };
+module.exports._private = {
+  pageFacts,
+  resultHost,
+  resolveItemHost,
+  findMapPackPosition,
+  findAiOverview,
+  extractAiOverviewSources,
+  resolveTargetUrlForKeyword,
+};

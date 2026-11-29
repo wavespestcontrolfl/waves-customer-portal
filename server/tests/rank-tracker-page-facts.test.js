@@ -122,4 +122,61 @@ describe('checkKeyword', () => {
     expect(mockInserted[0].organic_position).toBeNull();
     expect(JSON.parse(mockInserted[0].serp_features)).toEqual({});
   });
+
+  test('finds Waves and rivals through repaired google.com/url?q= wrappers, captures map pack rank, and parses AI Overview references', async () => {
+    dataforseo.serpOrganic.mockResolvedValue(page([
+      {
+        type: 'ai_overview',
+        references: [
+          { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/pest-control-bradenton-fl/', title: 'Pest Control in Bradenton, FL' },
+          { domain: 'www.orkin.com', url: 'https://www.orkin.com/locations/florida-pest-control', title: 'Orkin FL' },
+        ],
+        items: [],
+      },
+      {
+        type: 'local_pack',
+        items: [
+          { title: 'Rival Pest Co', domain: 'rivalpest.example', rank_group: 1 },
+          { title: 'Waves Pest Control Lakewood Ranch', domain: 'www.wavespestcontrol.com', rank_group: 2 },
+        ],
+      },
+      {
+        type: 'organic',
+        domain: 'google.com',
+        url: 'https://www.google.com/url?q=https://www.turnerpest.com/pest-control/bradenton/&sa=U',
+        rank_absolute: 3,
+        checks: ['from_web'],
+      },
+      {
+        type: 'organic',
+        domain: 'google.com',
+        url: 'https://www.google.com/url?q=https://www.wavespestcontrol.com/pest-control-bradenton-fl/&sa=U',
+        rank_absolute: 6,
+        checks: ['from_web'],
+      },
+    ]));
+
+    const result = await tracker.checkKeyword(keyword, '2026-11-29');
+
+    expect(result.organicPosition).toBe(6);
+    expect(result.mapPackPosition).toBe(2);
+    expect(mockInserted[0].organic_position).toBe(6);
+    expect(mockInserted[0].map_pack_position).toBe(2);
+    expect(mockInserted[0].ai_overview_cited).toBe(true);
+    expect(JSON.parse(mockInserted[0].ai_overview_sources)).toHaveLength(2);
+    expect(JSON.parse(mockInserted[0].competitor_positions)).toEqual([{ domain: 'turnerpest.com', position: 3 }]);
+  });
+
+  test('findMapPackPosition supports flat local_pack entries, skips paid ads, and resolves target URLs cleanly', () => {
+    const { findMapPackPosition, resolveTargetUrlForKeyword } = tracker._private;
+    expect(findMapPackPosition([
+      { type: 'local_pack', title: 'Sponsored Rival', is_paid: true, rank_group: 1 },
+      { type: 'local_pack', title: 'Other Pest Co', rank_group: 1 },
+      { type: 'local_pack', title: 'Waves Pest Control Sarasota', rank_group: 2 },
+    ])).toBe(2);
+    expect(resolveTargetUrlForKeyword({ keyword: 'exterminator sarasota', primary_city: 'Sarasota' })).toBe('/pest-control-sarasota-fl/');
+    expect(resolveTargetUrlForKeyword({ keyword: 'termite inspection venice fl', primary_city: 'Venice' })).toBe('/termite-control-venice-fl/');
+    expect(resolveTargetUrlForKeyword({ keyword: 'lawn care lakewood ranch', primary_city: 'Lakewood Ranch' })).toBe('/lawn-care-lakewood-ranch-fl/');
+    expect(resolveTargetUrlForKeyword({ keyword: 'pest control near me', primary_city: null })).toBe('/pest-control-services/');
+  });
 });
