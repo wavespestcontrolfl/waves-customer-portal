@@ -1305,6 +1305,8 @@ class RelayConversation {
     // card's onConflict is per call_log_id) and would land on the dispatch
     // calendar invisible to the office confirm queue.
     this._bookingRequested = false;
+    this._bookingUnverifiedRequester = false;
+    this._turnCapEnded = false;
     // Built ONCE per session (see the prompt-caching note in _runLoop): the
     // cached prefix is a byte match, so these must not change mid-call.
     this._systemBlocks = null;
@@ -1332,6 +1334,8 @@ class RelayConversation {
     this._inFlightWrites = new Map();
     this._ownerAlerted = false;
     this._reserviceFiled = false;
+    this._contactRestricted = false;
+    this._contextLookupDone = false;
     // Office hours for the CLOCK block: read ONCE per session (booking_config,
     // the same source the availability tools quote from), then re-rendered on
     // every turn so the time stays live without a per-turn DB read.
@@ -1368,6 +1372,7 @@ class RelayConversation {
         // history tools asserted "no matching account". Guarded so a late
         // result never clobbers a context already published.
         onLateContext: (ctx) => {
+          this._contextLookupDone = true;
           if (!this._callerContext) {
             this._callerContext = ctx;
             // The system prompt may already be FROZEN (prompt-cache prefix
@@ -1380,7 +1385,10 @@ class RelayConversation {
           }
         },
       })
-        .then((ctx) => { this._callerContext = this._callerContext || ctx; })
+        .then((ctx) => {
+          this._contextLookupDone = true;
+          this._callerContext = this._callerContext || ctx;
+        })
         .catch(() => {});
       // Spanish session + CONFIDENT resolution ⇒ remember the preference on
       // the customer. DETACHED from _contextReady (codex #3561 P1): the first
@@ -2401,6 +2409,7 @@ class RelayConversation {
     // the loop to consult CLOCK DATA), so it must be true at 2 AM too.
     this.say(this._copy('turnCap'));
     this._ending = true;
+    this._turnCapEnded = true;
     try {
       if (this._endSession) this._endSession({ reason: 'turn_cap', captured: this.leadCaptured });
     } catch (e) {
@@ -2840,7 +2849,10 @@ class RelayConversation {
         }
       },
       bookingRequested: () => this._bookingRequested,
-      markBookingRequested: () => { this._bookingRequested = true; },
+      markBookingRequested: (_id, opts) => {
+        this._bookingRequested = true;
+        if (opts && opts.thirdParty) this._bookingUnverifiedRequester = true;
+      },
       leadId: () => this._leadId,
       noteLeadId: (id) => { if (id) this._leadId = id; },
       // `leadCaptured` does two jobs: it suppresses the hangup capture floor
@@ -2896,6 +2908,7 @@ class RelayConversation {
       getPromise: (kind) => { const p = this._promises.get(String(kind || '')); return p ? { ...p } : null; },
       notePromise: (kind, verdict = true, extra = {}) => { this._promises.set(String(kind || ''), { verdict: verdict === true, expectation: extra?.expectation || null, at: new Date() }); },
       markReserviceFiled: () => { this._reserviceFiled = true; },
+      noteContactRestricted: () => { this._contactRestricted = true; },
       // ── PR 2A transfer ─────────────────────────────────────────────────
       transferRequested: () => this._transferRequested,
       markTransferRequested: () => { this._transferRequested = true; },
@@ -4399,6 +4412,7 @@ class RelayConversation {
             estimateFields: this._estimateFields || null,
             fence: fenceOwner,
           });
+          await this._maybeSendPostCallWrapup(db, priorCallerTurns, detachedWrites, fenceOwner);
         }
     } catch (err) {
       logger.warn(`[voice-relay] outcome reconcile failed callSid=${this.callSid}: ${err.message}`);
@@ -4434,6 +4448,19 @@ class RelayConversation {
       }
     }
 
+  }
+
+  /**
+   * Gated post-call wrap-up SMS (GATE_VOICE_POST_CALL_SMS_WRAPUP, dark by default).
+   * Called strictly from end() after a production ai_handled reconcile. Never throws.
+   */
+  async _maybeSendPostCallWrapup(dbConn, priorCallerTurns, detachedWrites, fenceOwner) {
+    await require('./relay-post-call-sms').stageOrDispatchSessionWrapup(this, {
+      db: dbConn,
+      priorCallerTurns,
+      detachedWrites,
+      fenceOwner,
+    });
   }
 
   /** Shared repair for a superseded close and an append confirmed after end's deadline. */

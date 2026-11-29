@@ -1079,6 +1079,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
   const [counts, setCounts] = useState({ open: 0, in_progress: 0, resolved: 0, dismissed: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [actioning, setActioning] = useState(null);
   const [dismissFor, setDismissFor] = useState(null); // triage item being dismissed (note dialog)
   const [lineCanTextFor, setLineCanTextFor] = useState(null); // no-text line card whose "Line can get texts" confirm is open
@@ -1101,6 +1102,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
+    setLoadError("");
     const terminal = nextStatus === "resolved" || nextStatus === "dismissed";
     const url = nextMode === "auto_routed"
       ? `/admin/triage/auto-routed`
@@ -1114,7 +1116,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       })
       .catch((err) => {
         if (seq !== loadSeqRef.current) return;
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Failed to load.");
+        setLoadError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Failed to load.");
         setLoading(false);
       });
   }, []);
@@ -1625,8 +1627,16 @@ export default function TriageInboxTabV2({ isAdmin }) {
       )}
 
       {error && (
-        <div className="flex items-center gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
+        <div role="alert" className="flex items-center gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
           <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
+        </div>
+      )}
+      {loadError && (
+        <div role="alert" className="flex items-center justify-between gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2 flex-wrap">
+          <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {loadError}</span>
+          <Button type="button" variant="secondary" density="comfortable" onClick={() => load(mode, status, autoOnly)}>
+            Retry
+          </Button>
         </div>
       )}
 
@@ -1643,6 +1653,15 @@ export default function TriageInboxTabV2({ isAdmin }) {
         <CardBody>
           {loading ? (
             <div className="p-8 text-center text-ink-tertiary text-14">Loading…</div>
+          ) : loadError ? (
+            <div className="p-10 text-center">
+              <div className="text-14 text-ink-secondary">Could not load this list.</div>
+              <div className="mt-3">
+                <Button type="button" variant="secondary" density="comfortable" onClick={() => load(mode, status, autoOnly)}>
+                  Try again
+                </Button>
+              </div>
+            </div>
           ) : items.length === 0 ? (
             <div className="p-10 text-center">
               <Inbox size={28} strokeWidth={1.5} className="mx-auto text-ink-disabled mb-2" aria-hidden />
