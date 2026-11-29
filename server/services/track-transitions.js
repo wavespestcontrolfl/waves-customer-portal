@@ -21,7 +21,7 @@ const logger = require('./logger');
 const TwilioService = require('./twilio');
 const { getIo } = require('../sockets');
 const { setTechJobStatus, clearTechCurrentJob } = require('./tech-status');
-const { calculateBoundedTrackingEta, finiteNumber, techMappingCutoff } = require('./customer-tracking-eta');
+const { calculateBoundedTrackingEta, finiteNumber, isFreshTimestamp, techMappingCutoff } = require('./customer-tracking-eta');
 const { resolveFreshTechPosition } = require('./tracking-vehicle-location');
 const { ensureCustomerGeocoded } = require('./geocoder');
 const { stampedAddressDiverges } = require('./stamped-address');
@@ -37,6 +37,8 @@ const { sendTrackTextOnce } = require('./one-text-per-day');
 const visitLiveActivity = require('./visit-live-activity');
 
 const EN_ROUTE_GEOCODE_TIMEOUT_MS = 1200;
+const MAX_PHONE_FALLBACK_ACCURACY_METERS = 1000;
+const MAX_PHONE_FALLBACK_ETA_MINUTES = 180;
 const CUSTOMER_EVENT = 'customer:job_update';
 
 function portalOrigin() {
@@ -242,16 +244,59 @@ async function withTimeout(promise, timeoutMs, fallbackValue = null) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
 }
 
+function validFallbackCoords(raw) {
+  const lat = finiteNumber(raw.lat);
+  const lng = finiteNumber(raw.lng);
+  const inRange = lat != null && lng != null && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+  return inRange && !(lat === 0 && lng === 0) ? { lat, lng } : null;
+}
+
+function validFallbackAccuracy(value) {
+  if (value === undefined || value === null || value === '') return true;
+  const accuracy = finiteNumber(value);
+  return accuracy != null && accuracy >= 0 && accuracy <= MAX_PHONE_FALLBACK_ACCURACY_METERS;
+}
+
+function normalizeFallbackPosition(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const coords = validFallbackCoords(raw);
+  if (!coords || !validFallbackAccuracy(raw.accuracyMeters)) return null;
+  const capturedAt = raw.capturedAt == null || raw.capturedAt === ''
+    ? new Date().toISOString()
+    : raw.capturedAt;
+  return isFreshTimestamp(capturedAt) ? { ...coords, capturedAt } : null;
+}
+
+async function resolveTechOriginForEta({ technicianId, tech, fallbackPosition }) {
+  const ts = await resolveFreshTechPosition({
+    techId: technicianId,
+    cachedNotBefore: techMappingCutoff(tech?.bouncie_imei_changed_at),
+    logPrefix: 'track-transitions',
+  });
+  const techLat = finiteNumber(ts?.lat);
+  const techLng = finiteNumber(ts?.lng);
+  if (techLat != null && techLng != null) {
+    return { lat: techLat, lng: techLng, reportedAt: ts.lastReportedAt, fromPhoneFallback: false };
+  }
+  const fallback = normalizeFallbackPosition(fallbackPosition);
+  if (!fallback) return null;
+  logger.info(`[track-transitions] en-route ETA using phone GPS fallback for tech ${technicianId} (vehicle GPS unavailable or stale)`);
+  return { lat: fallback.lat, lng: fallback.lng, reportedAt: fallback.capturedAt, fromPhoneFallback: true };
+}
+
 // Best-effort ETA for the en-route SMS. Mirrors track-public.js
-// buildVehicle: needs a fresh tech_status GPS ping AND a geocoded
-// destination. Returns null on any missing-data or upstream
-// failure path so the SMS still fires (without the ETA line).
+// buildVehicle: prefers a fresh tech_status / Bouncie GPS ping AND a geocoded
+// destination; when truck GPS is offline/stale, optionally falls back to a
+// fresh phone GPS fix captured on the technician's own En Route tap using the
+// free haversine estimator (never writing phone coords to tech_status or
+// vehicle_locations). Returns null on any missing-data or upstream failure
+// path so the SMS still fires (without the ETA line).
 // Destination resolution mirrors the public tracker: the visit's own
 // coords win; the customer's primary coords/geocode only stand in when
 // the visit's stamped address doesn't diverge from the primary —
 // otherwise the SMS would quote an ETA to the wrong house while the
 // tracker shows the rental (codex round-4 P1).
-async function resolveEnRouteEtaMinutes({ technicianId, customerId, serviceId }) {
+async function resolveEnRouteEtaMinutes({ technicianId, customerId, serviceId, fallbackPosition = null }) {
   if (!technicianId || !customerId) {
     logger.info(`[track-transitions] en-route ETA skipped: missing ids (tech=${!!technicianId} cust=${!!customerId})`);
     return null;
@@ -284,19 +329,13 @@ async function resolveEnRouteEtaMinutes({ technicianId, customerId, serviceId })
           .where({ id: customerId })
           .first('latitude', 'longitude'),
     ]);
-    const ts = await resolveFreshTechPosition({
-      techId: technicianId,
-      cachedNotBefore: techMappingCutoff(tech?.bouncie_imei_changed_at),
-      logPrefix: 'track-transitions',
-    });
-    const techLat = finiteNumber(ts?.lat);
-    const techLng = finiteNumber(ts?.lng);
+    const origin = await resolveTechOriginForEta({ technicianId, tech, fallbackPosition });
     // A divergent stamp makes the primary coords the WRONG destination —
     // only the visit's own coords count for it.
     const diverges = stampedAddressDiverges(dest || {});
     let custLat = finiteNumber(dest?.service_lat) ?? (diverges ? null : finiteNumber(dest?.latitude));
     let custLng = finiteNumber(dest?.service_lng) ?? (diverges ? null : finiteNumber(dest?.longitude));
-    if (techLat == null || techLng == null) {
+    if (!origin) {
       logger.info(`[track-transitions] en-route ETA skipped: tech ${technicianId} has no fresh GPS position`);
       return null;
     }
@@ -319,15 +358,20 @@ async function resolveEnRouteEtaMinutes({ technicianId, customerId, serviceId })
     }
 
     const eta = await calculateBoundedTrackingEta({
-      techLat,
-      techLng,
+      techLat: origin.lat,
+      techLng: origin.lng,
       customerLat: custLat,
       customerLng: custLng,
-      techUpdatedAt: ts.lastReportedAt,
+      techUpdatedAt: origin.reportedAt,
       logPrefix: 'track-transitions',
+      ...(origin.fromPhoneFallback ? { allowProvider: false } : {}),
     });
     if (!eta?.minutes) {
       logger.info(`[track-transitions] en-route ETA skipped: bouncie returned no minutes for tech ${technicianId}`);
+      return null;
+    }
+    if (origin.fromPhoneFallback && eta.minutes > MAX_PHONE_FALLBACK_ETA_MINUTES) {
+      logger.info(`[track-transitions] en-route ETA skipped: phone fallback ETA ${eta.minutes}m exceeds ${MAX_PHONE_FALLBACK_ETA_MINUTES}m cap for tech ${technicianId}`);
       return null;
     }
     return eta.minutes;
@@ -492,6 +536,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
         technicianId: svc.technician_id,
         customerId: svc.customer_id,
         serviceId: svc.id,
+        fallbackPosition: opts.fallbackPosition || null,
       });
 
       // Lease RENEWED atomically under our token IMMEDIATELY before the
