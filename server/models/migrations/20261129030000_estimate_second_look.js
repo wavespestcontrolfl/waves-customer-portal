@@ -6,13 +6,17 @@
  * GATE_ESTIMATE_SECOND_LOOK).
  *
  * 1. Creates `estimate_second_look_sends` to record atomic pre-send claims,
- *    sent audit rows, and 90-day per-estimate / per-email cooldown history,
- *    with a partial unique index `estimate_second_look_active_claim_uidx` on
- *    `(estimate_id) WHERE status = 'claimed'` so concurrent approve clicks
- *    can never double-claim the same estimate.
- * 2. Seeds the `estimate.second_look` email template, its initial active
- *    version, and its default preview fixture. Seeding active does NOT send
- *    anything on its own — sending is hard-blocked behind
+ *    extension timestamps (`extended_at`), retryable delivery failures
+ *    (`failed_retryable`), sent audit rows, and 90-day per-estimate /
+ *    per-email cooldown history, with TWO partial unique active-claim indexes:
+ *      - `estimate_second_look_active_claim_uidx` on `(estimate_id) WHERE status = 'claimed'`
+ *      - `estimate_second_look_active_email_uidx` on `(lower(customer_email)) WHERE status = 'claimed'`
+ *    so concurrent approve clicks can never double-claim the same estimate or
+ *    the same homeowner email.
+ * 2. Seeds the `estimate.second_look` email template under `commercial_marketing` /
+ *    `marketing_nurture` (with service chrome pinned via `service_pinned_v1`),
+ *    its initial active version, and its default preview fixture. Seeding
+ *    active does NOT send anything on its own — sending is hard-blocked behind
  *    GATE_ESTIMATE_SECOND_LOOK=true.
  */
 
@@ -29,16 +33,16 @@ const SHARED_VARIABLES = [
 const TEMPLATE = {
   key: 'estimate.second_look',
   name: 'Estimate Second-Look — Expired Quote Check-In',
-  description: 'Weekly approve-first check-in for eligible expired residential non-termite estimates. Silently reopens the quote for 14 days (zero SMS) and sends this email. Dark behind GATE_ESTIMATE_SECOND_LOOK.',
-  required: ['first_name', 'service_label', 'area_label', 'quoted_date', 'estimate_url'],
+  description: 'Weekly approve-first check-in for eligible expired residential non-termite estimates. Silently reopens the quote for 14 days (zero SMS) and sends this email under marketing_nurture. Dark behind GATE_ESTIMATE_SECOND_LOOK.',
+  required: ['first_name', 'service_label', 'quoted_date', 'estimate_url'],
   optional: [],
   subject: 'Still thinking about {{service_label}} for your home, {{first_name}}?',
-  preview: 'We are in your area this week — no pressure either way.',
+  preview: 'Your estimate is open again for 14 days — no pressure either way.',
   blocks: [
     { type: 'paragraph', content: 'Hi {{first_name}},' },
     {
       type: 'paragraph',
-      content: 'We are working routes in {{area_label}} this week and noticed your {{service_label}} estimate from {{quoted_date}} expired before we got you on the schedule.',
+      content: 'We noticed your {{service_label}} estimate from {{quoted_date}} expired before we got you on the schedule.',
     },
     {
       type: 'paragraph',
@@ -54,7 +58,6 @@ const TEMPLATE = {
   fixture: {
     first_name: 'Taylor',
     service_label: 'pest control',
-    area_label: 'Sarasota',
     quoted_date: 'October 12',
     estimate_url: 'https://portal.wavespestcontrol.com/estimate/example-token',
     company_phone: SUPPORT_PHONE,
@@ -71,14 +74,14 @@ function templateRow(t) {
     name: t.name,
     description: t.description,
     mode: 'service',
-    purpose: 'estimate',
-    legal_classification: 'transactional_relationship',
+    purpose: 'nurture',
+    legal_classification: 'commercial_marketing',
     audience: 'customer',
     message_priority: 'normal',
-    content_sensitivity: 'account',
-    send_stream: 'service_operational',
-    suppression_group_key: 'service_operational',
-    layout_wrapper_id: 'service_default_v1',
+    content_sensitivity: 'normal',
+    send_stream: 'marketing_nurture',
+    suppression_group_key: 'marketing_nurture',
+    layout_wrapper_id: 'service_pinned_v1',
     from_name: 'Waves Pest Control',
     from_email: SERVICE_FROM,
     reply_to: SERVICE_FROM,
@@ -92,19 +95,19 @@ function templateRow(t) {
   };
 }
 
-async function ensureServiceOperationalGroup(knex) {
+async function ensureMarketingNurtureGroup(knex) {
   if (!(await knex.schema.hasTable('email_preference_groups'))) return;
   const existing = await knex('email_preference_groups')
-    .where({ key: 'service_operational' })
+    .where({ key: 'marketing_nurture' })
     .first('key');
   if (existing) return;
   await knex('email_preference_groups').insert({
-    key: 'service_operational',
-    name: 'Service & estimate updates',
-    description: 'Operational service updates, estimates, and scheduling notices.',
-    send_stream: 'service_operational',
+    key: 'marketing_nurture',
+    name: 'Follow-ups & offers',
+    description: 'Estimate check-ins, seasonal follow-ups, and service offers.',
+    send_stream: 'marketing_nurture',
     user_can_unsubscribe: true,
-    sort_order: 20,
+    sort_order: 40,
     created_at: new Date(),
     updated_at: new Date(),
   });
@@ -115,7 +118,7 @@ async function seedSecondLookTemplate(knex) {
     || !(await knex.schema.hasTable('email_template_versions'))) {
     return;
   }
-  await ensureServiceOperationalGroup(knex);
+  await ensureMarketingNurtureGroup(knex);
 
   let template = await knex('email_templates')
     .where({ template_key: TEMPLATE.key })
@@ -199,6 +202,7 @@ exports.up = async function up(knex) {
       t.text('approved_by');
       t.text('email_message_id');
       t.text('error_message');
+      t.timestamp('extended_at', { useTz: true });
       t.timestamp('sent_at', { useTz: true });
       t.timestamp('created_at', { useTz: true }).notNullable().defaultTo(knex.fn.now());
       t.timestamp('updated_at', { useTz: true }).notNullable().defaultTo(knex.fn.now());
@@ -208,7 +212,7 @@ exports.up = async function up(knex) {
     await knex.raw(`
       ALTER TABLE estimate_second_look_sends
       ADD CONSTRAINT estimate_second_look_sends_status_chk
-      CHECK (status IN ('claimed', 'sent', 'failed', 'released'))
+      CHECK (status IN ('claimed', 'sent', 'failed', 'failed_retryable', 'released'))
     `);
 
     await knex.raw(`
@@ -219,6 +223,12 @@ exports.up = async function up(knex) {
     await knex.raw(`
       CREATE UNIQUE INDEX IF NOT EXISTS estimate_second_look_active_claim_uidx
       ON estimate_second_look_sends (estimate_id)
+      WHERE status = 'claimed'
+    `);
+
+    await knex.raw(`
+      CREATE UNIQUE INDEX IF NOT EXISTS estimate_second_look_active_email_uidx
+      ON estimate_second_look_sends (lower(customer_email))
       WHERE status = 'claimed'
     `);
   }

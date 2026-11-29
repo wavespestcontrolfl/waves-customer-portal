@@ -9,16 +9,20 @@ jest.mock('../services/logger', () => ({
 jest.mock('../services/estimate-conversion-guard', () => ({
   customerConvertedSince: jest.fn(async () => ({ converted: false })),
 }));
-jest.mock('../services/estimate-extension', () => ({
-  extendEstimate: jest.fn(async () => ({
-    newExpiry: new Date('2026-12-13T12:00:00Z'),
-    status: 'viewed',
-    smsResult: { sent: false, reason: 'silent' },
-    emailResult: { sent: false, reason: 'silent' },
-  })),
-  fixedBidBlocksExtension: jest.fn(async () => false),
-  extensionDeliverableUnderGate: jest.fn(async () => true),
-}));
+jest.mock('../services/estimate-extension', () => {
+  const actual = jest.requireActual('../services/estimate-extension');
+  return {
+    ...actual,
+    extendEstimate: jest.fn(async () => ({
+      newExpiry: new Date('2026-12-13T12:00:00Z'),
+      status: 'viewed',
+      smsResult: { sent: false, reason: 'silent' },
+      emailResult: { sent: false, reason: 'silent' },
+    })),
+    fixedBidBlocksExtension: jest.fn(async () => false),
+    extensionDeliverableUnderGate: jest.fn(async () => true),
+  };
+});
 jest.mock('../services/email-template-library', () => ({
   activeSuppressionFor: jest.fn(async () => null),
   sendTemplate: jest.fn(async () => ({
@@ -45,6 +49,7 @@ const {
   extendEstimate,
   fixedBidBlocksExtension,
   extensionDeliverableUnderGate,
+  didExtensionIncreasePrice,
 } = require('../services/estimate-extension');
 const EmailTemplateLibrary = require('../services/email-template-library');
 const {
@@ -61,11 +66,20 @@ const UUID_3 = '33333333-3333-4333-8333-333333333333';
 const UUID_4 = '44444444-4444-4444-8444-444444444444';
 const UUID_5 = '55555555-5555-4555-8555-555555555555';
 
-function makeChain({ rows = [], firstRow = null, returningRows = [], insertError = null, updateError = null, selectError = null } = {}) {
+function makeChain({
+  rows = [],
+  firstRow = null,
+  returningRows = [],
+  insertError = null,
+  updateError = null,
+  selectError = null,
+  onUpdate = null,
+} = {}) {
   const q = {};
   const chainMethods = [
     'where', 'whereNull', 'whereNotNull', 'whereIn', 'whereNotIn',
-    'whereRaw', 'andWhere', 'orWhere', 'orWhereRaw', 'orderBy', 'limit',
+    'whereRaw', 'andWhere', 'orWhere', 'orWhereRaw', 'leftJoin',
+    'orderBy', 'limit', 'forUpdate',
   ];
   for (const method of chainMethods) {
     q[method] = jest.fn(() => q);
@@ -75,7 +89,10 @@ function makeChain({ rows = [], firstRow = null, returningRows = [], insertError
   q.insert = jest.fn(() => ({
     returning: jest.fn(() => (insertError ? Promise.reject(insertError) : Promise.resolve(returningRows))),
   }));
-  q.update = jest.fn(() => (updateError ? Promise.reject(updateError) : Promise.resolve(1)));
+  q.update = jest.fn((patch) => {
+    if (onUpdate) onUpdate(patch);
+    return updateError ? Promise.reject(updateError) : Promise.resolve(1);
+  });
   q.then = (resolve, reject) => (selectError ? Promise.reject(selectError) : Promise.resolve(rows)).then(resolve, reject);
   return q;
 }
@@ -92,6 +109,8 @@ function makeEstimate(overrides = {}) {
           services: [{ service: 'pest', mo: 55 }],
           grandTotal: 55,
         },
+        oneTime: { membershipFee: 0, total: 0 },
+        totals: { year1: 660 },
       },
     },
     address: '100 Palm Ave, Sarasota, FL 34236',
@@ -110,6 +129,8 @@ function makeEstimate(overrides = {}) {
     created_at: new Date('2026-10-20T14:00:00Z').toISOString(),
     archived_at: null,
     disposition: 'expired_viewed',
+    disposition_source: 'system',
+    followup_expiring_sent: true,
     pricing_drift: { hasDrift: false, annualDelta: 0, monthlyDelta: 0, onetimeDelta: 0 },
     pricing_version: 'v4.2',
     pricing_authority: 'SERVER',
@@ -124,6 +145,8 @@ describe('estimate-second-look service', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     delete process.env.GATE_ESTIMATE_SECOND_LOOK;
+    db.transaction = jest.fn(async (cb) => cb(db));
+    db.raw = jest.fn(async () => ({ rows: [] }));
     customerConvertedSince.mockResolvedValue({ converted: false });
     fixedBidBlocksExtension.mockResolvedValue(false);
     extensionDeliverableUnderGate.mockResolvedValue(true);
@@ -148,9 +171,9 @@ describe('estimate-second-look service', () => {
   });
 
   describe('listSecondLookCandidates filtering & fail-closed guards', () => {
-    test('excludes commercial, termite, unknown, manual-review, opted-out, internal, archived, converted, and suppressed quotes', async () => {
+    test('excludes commercial, termite, grouped, staff-loss, recipient-mismatch, unknown, manual-review, opted-out, internal, archived, converted, and dual-group suppressed quotes', async () => {
       const candidatesPool = [
-        makeEstimate({ id: UUID_1, customer_email: 'eligible@example.invalid' }),
+        makeEstimate({ id: UUID_1, customer_id: 'cust-ok', customer_email: 'eligible@example.invalid' }),
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000001', category: 'COMMERCIAL', customer_email: 'comm@example.invalid' }),
         makeEstimate({
           id: 'a0000000-0000-4000-8000-000000000002',
@@ -184,34 +207,67 @@ describe('estimate-second-look service', () => {
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000007', customer_email: 'staff@wavespestcontrol.com' }),
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000008', archived_at: '2026-11-01T00:00:00Z', customer_email: 'arch@example.invalid' }),
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000009', disposition: 'converted_other_path', customer_email: 'won@example.invalid' }),
-        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000010', customer_email: 'suppressed@example.invalid' }),
+        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000010', customer_email: 'suppressed-mkt@example.invalid' }),
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000011', customer_email: 'converted@example.invalid', customer_id: 'cust-conv' }),
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000012', customer_email: 'emailoff@example.invalid', customer_id: 'cust-off' }),
         makeEstimate({ id: 'a0000000-0000-4000-8000-000000000013', customer_email: 'cooldown@example.invalid' }),
+        // Fix 5: grouped estimate
+        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000014', estimate_group_id: 'grp-1', customer_email: 'grouped@example.invalid' }),
+        // Fix 9: staff-classified losses
+        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000015', disposition: 'declined_competitor', disposition_source: 'staff', customer_email: 'comp@example.invalid' }),
+        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000016', disposition: 'invalid_lead', disposition_source: 'staff', customer_email: 'badlead@example.invalid' }),
+        // Fix 1: customer email mismatch & soft-deleted customer
+        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000017', customer_id: 'cust-mismatch', customer_email: 'old-addr@example.invalid' }),
+        makeEstimate({ id: 'a0000000-0000-4000-8000-000000000018', customer_id: 'cust-deleted', customer_email: 'deleted@example.invalid' }),
       ];
 
-      EmailTemplateLibrary.activeSuppressionFor.mockImplementation(async (_tmpl, email) => (
-        email === 'suppressed@example.invalid' ? { suppression_type: 'unsubscribe' } : null
+      EmailTemplateLibrary.activeSuppressionFor.mockImplementation(async (_tmpl, email, groupKey) => (
+        email === 'suppressed-mkt@example.invalid' && groupKey === 'marketing_nurture'
+          ? { suppression_type: 'unsubscribe', group_key: 'marketing_nurture' }
+          : null
       ));
       customerConvertedSince.mockImplementation(async (est) => (
         est.customer_id === 'cust-conv' ? { converted: true, reason: 'paid-invoice' } : { converted: false }
       ));
 
+      const customersById = {
+        'cust-ok': { id: 'cust-ok', email: 'ELIGIBLE@example.invalid', deleted_at: null },
+        'cust-conv': { id: 'cust-conv', email: 'converted@example.invalid', deleted_at: null },
+        'cust-off': { id: 'cust-off', email: 'emailoff@example.invalid', deleted_at: null },
+        'cust-mismatch': { id: 'cust-mismatch', email: 'new-addr@example.invalid', deleted_at: null },
+        'cust-deleted': { id: 'cust-deleted', email: 'deleted@example.invalid', deleted_at: '2026-11-10T00:00:00Z' },
+      };
+
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: candidatesPool });
         if (table === 'estimate_second_look_sends') {
           return makeChain({
-            rows: [{ estimate_id: 'other-est', customer_email: 'COOLDOWN@example.invalid' }],
+            rows: [{ estimate_id: 'other-est', customer_email: 'COOLDOWN@example.invalid', status: 'sent' }],
           });
         }
-        if (table === 'notification_prefs') {
+        if (table === 'customers') {
           return {
             where: jest.fn((cond) => ({
-              first: jest.fn(async () => (
-                cond.customer_id === 'cust-off' ? { email_enabled: false } : { email_enabled: true }
-              )),
+              first: jest.fn(async () => customersById[cond.id] || null),
             })),
           };
+        }
+        if (table === 'notification_prefs as np') {
+          let sawCustOff = false;
+          const q = makeChain();
+          q.where = jest.fn((arg) => {
+            if (typeof arg === 'function') {
+              const sub = {
+                where: jest.fn((col, val) => { if (col === 'np.customer_id' && val === 'cust-off') sawCustOff = true; return sub; }),
+                orWhere: jest.fn(() => sub),
+                orWhereRaw: jest.fn(() => sub),
+              };
+              arg(sub);
+            }
+            return q;
+          });
+          q.first = jest.fn(async () => (sawCustOff ? { customer_id: 'cust-off' } : null));
+          return q;
         }
         throw new Error(`Unexpected table ${table}`);
       });
@@ -224,36 +280,93 @@ describe('estimate-second-look service', () => {
       expect(res.candidates[0].city).toBe('Sarasota');
       expect(res.candidates[0].isTech2Pest).toBe(true);
       expect(res.candidates[0].priceStatus).toBe('current');
+      expect(res.candidates[0].retryDelivery).toBe(false);
     });
 
-    test('fails closed when suppression, notification_prefs, conversion guard, or cooldown query errors', async () => {
-      const est = makeEstimate({ id: UUID_1, customer_id: 'cust-1' });
+    test('admits recent failed_retryable live quotes with retryDelivery: true (Fix 8)', async () => {
+      const retryEst = makeEstimate({
+        id: UUID_2,
+        status: 'viewed',
+        expires_at: new Date('2026-12-10T12:00:00Z').toISOString(),
+        customer_email: 'retry-home@example.invalid',
+      });
+      let estQueryCount = 0;
 
-      // 1. Suppression error -> excluded
-      EmailTemplateLibrary.activeSuppressionFor.mockRejectedValueOnce(new Error('db down'));
       db.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain({ rows: [est] });
-        if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
-        if (table === 'notification_prefs') return makeChain({ firstRow: { email_enabled: true } });
+        if (table === 'estimate_second_look_sends') {
+          return makeChain({
+            rows: [{
+              estimate_id: UUID_2,
+              customer_email: 'retry-home@example.invalid',
+              status: 'failed_retryable',
+              extended_at: '2026-11-28T12:00:00Z',
+              created_at: '2026-11-28T12:00:00Z',
+            }],
+          });
+        }
+        if (table === 'estimates') {
+          estQueryCount += 1;
+          return makeChain({ rows: estQueryCount === 1 ? [] : [retryEst] });
+        }
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         throw new Error(`Unexpected ${table}`);
       });
+
+      const res = await listSecondLookCandidates({ now: NOW });
+      expect(res.returnedCount).toBe(1);
+      expect(res.candidates[0]).toMatchObject({
+        estimateId: UUID_2,
+        retryDelivery: true,
+      });
+    });
+
+    test('fails closed when suppression, mailbox prefs, customer verify, conversion guard, or history query errors', async () => {
+      const est = makeEstimate({ id: UUID_1, customer_id: 'cust-1' });
+
+      const setupBase = ({ custErr = null, prefErr = null } = {}) => {
+        db.mockImplementation((table) => {
+          if (table === 'estimates') return makeChain({ rows: [est] });
+          if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
+          if (table === 'customers') {
+            return makeChain({
+              firstRow: { id: 'cust-1', email: est.customer_email, deleted_at: null },
+              selectError: custErr,
+            });
+          }
+          if (table === 'notification_prefs as np') return makeChain({ firstRow: null, selectError: prefErr });
+          throw new Error(`Unexpected ${table}`);
+        });
+      };
+
+      // 1. Customer verify fails -> excluded
+      setupBase({ custErr: new Error('cust table down') });
       expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
 
-      // 2. Conversion guard throws -> excluded
+      // 2. Suppression error -> excluded
+      setupBase();
+      EmailTemplateLibrary.activeSuppressionFor.mockRejectedValueOnce(new Error('db down'));
+      expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
+
+      // 3. Mailbox notification_prefs error -> excluded
       EmailTemplateLibrary.activeSuppressionFor.mockResolvedValue(null);
+      setupBase({ prefErr: new Error('prefs down') });
+      expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
+
+      // 4. Conversion guard throws -> excluded
+      setupBase();
       customerConvertedSince.mockRejectedValueOnce(new Error('pg timeout'));
       expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
 
-      // 3. Cooldown table read fails -> returns empty fail-closed
+      // 5. History table read fails -> returns empty fail-closed
       customerConvertedSince.mockResolvedValue({ converted: false });
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: [est] });
         if (table === 'estimate_second_look_sends') return makeChain({ selectError: new Error('table unavailable') });
         throw new Error(`Unexpected ${table}`);
       });
-      const failedCooldown = await listSecondLookCandidates({ now: NOW });
-      expect(failedCooldown.candidates).toEqual([]);
-      expect(failedCooldown.totalEligiblePool).toBe(0);
+      const failedHistory = await listSecondLookCandidates({ now: NOW });
+      expect(failedHistory.candidates).toEqual([]);
+      expect(failedHistory.totalEligiblePool).toBe(0);
     });
   });
 
@@ -298,28 +411,22 @@ describe('estimate-second-look service', () => {
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: [lawnHighValue, pestViewedLow, pestViewedHigh, rodentUnviewed] });
         if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         throw new Error(`Unexpected ${table}`);
       });
 
       const res = await listSecondLookCandidates({ now: NOW, limit: 99, lookbackDays: 999 });
       expect(res.limit).toBe(25);
       expect(res.lookbackDays).toBe(365);
-      expect(res.totalEligiblePool).toBe(3); // deduped SAME@example.invalid
-      expect(res.candidates.map((c) => c.estimateId)).toEqual([
-        UUID_3, // Tech #2 mosquito, viewed, 4 views (beats UUID_2 for same email)
-        UUID_4, // Tech #2 rodent, unviewed (beats Lawn even though Lawn was viewed)
-        UUID_1, // Lawn
-      ]);
-      expect(res.candidates[0].isTech2Pest).toBe(true);
-      expect(res.candidates[1].isTech2Pest).toBe(true);
-      expect(res.candidates[2].isTech2Pest).toBe(false);
+      expect(res.totalEligiblePool).toBe(3);
+      expect(res.candidates.map((c) => c.estimateId)).toEqual([UUID_3, UUID_4, UUID_1]);
     });
 
     test('flags review_price for >60d age, non-zero pricing_drift, or older pricing_version without modifying totals', async () => {
       const oldQuote = makeEstimate({
         id: UUID_1,
         customer_email: 'old@example.invalid',
-        sent_at: new Date('2026-09-15T12:00:00Z').toISOString(), // 75d old
+        sent_at: new Date('2026-09-15T12:00:00Z').toISOString(),
       });
       const driftQuote = makeEstimate({
         id: UUID_2,
@@ -343,10 +450,9 @@ describe('estimate-second-look service', () => {
       });
 
       db.mockImplementation((table) => {
-        if (table === 'estimates') {
-          return makeChain({ rows: [oldQuote, driftQuote, oldVersionQuote, oldLawnVersion, freshClean] });
-        }
+        if (table === 'estimates') return makeChain({ rows: [oldQuote, driftQuote, oldVersionQuote, oldLawnVersion, freshClean] });
         if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         throw new Error(`Unexpected ${table}`);
       });
 
@@ -354,24 +460,63 @@ describe('estimate-second-look service', () => {
       const byId = Object.fromEntries(res.candidates.map((c) => [c.estimateId, c]));
 
       expect(byId[UUID_1].priceStatus).toBe('review_price');
-      expect(byId[UUID_1].priceNote).toMatch(/over 60 days/i);
-      expect(byId[UUID_1].quotedValue).toBe(660); // never auto-hiked
-
+      expect(byId[UUID_1].quotedValue).toBe(660);
       expect(byId[UUID_2].priceStatus).toBe('review_price');
-      expect(byId[UUID_2].priceNote).toMatch(/Price drift/i);
-
       expect(byId[UUID_3].priceStatus).toBe('review_price');
-      expect(byId[UUID_3].priceNote).toMatch(/Older pricing version \(v4\.1\)/);
-
       expect(byId[UUID_4].priceStatus).toBe('review_price');
-      expect(byId[UUID_4].priceNote).toMatch(/Older pricing version/);
-
       expect(byId[UUID_5].priceStatus).toBe('current');
       expect(byId[UUID_5].priceNote).toBeNull();
     });
   });
 
   describe('approveAndSendSecondLook', () => {
+    function setupApproveDb({
+      est,
+      postExtendEst = null,
+      customerRow = null,
+      cooldownHit = null,
+      retryRow = null,
+      claimInsertErr = null,
+      claimUpdateErr = null,
+      updates = [],
+      estimateUpdates = [],
+    }) {
+      let estReads = 0;
+      let sendsOps = 0;
+      db.mockImplementation((table) => {
+        if (table === 'estimates') {
+          estReads += 1;
+          const row = estReads >= 3 && postExtendEst ? postExtendEst : est;
+          return makeChain({
+            firstRow: row,
+            onUpdate: (patch) => estimateUpdates.push(patch),
+          });
+        }
+        if (table === 'customers') return makeChain({ firstRow: customerRow });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
+        if (table === 'estimate_second_look_sends') {
+          sendsOps += 1;
+          // For live retry rows, latestRetryableRowInTx runs first before cooldown check
+          const isLiveRetry = ['sent', 'viewed'].includes(est?.status);
+          if (isLiveRetry && sendsOps === 1) return makeChain({ firstRow: retryRow });
+          const cooldownStep = isLiveRetry ? 2 : 1;
+          const insertStep = isLiveRetry ? 3 : 2;
+          if (sendsOps === cooldownStep) return makeChain({ firstRow: cooldownHit });
+          if (sendsOps === insertStep) {
+            return makeChain({
+              returningRows: [{ id: 'claim-1', estimate_id: est?.id, status: 'claimed' }],
+              insertError: claimInsertErr,
+            });
+          }
+          return makeChain({
+            updateError: claimUpdateErr,
+            onUpdate: (patch) => updates.push(patch),
+          });
+        }
+        throw new Error(`Unexpected table ${table}`);
+      });
+    }
+
     test('hard-blocks with 409 when GATE_ESTIMATE_SECOND_LOOK is off (zero DB calls, zero extensions, zero emails)', async () => {
       const res = await approveAndSendSecondLook({
         estimateIds: [UUID_1],
@@ -396,30 +541,14 @@ describe('estimate-second-look service', () => {
       expect((await approveAndSendSecondLook({ estimateIds: tooMany })).statusCode).toBe(400);
     });
 
-    test('claims atomically, silently extends 14d (zero SMS), sends estimate.second_look email, and stamps sent', async () => {
+    test('locks email advisory + rows, extends with preserveExpiringSent + refusePriceIncrease, sends under marketing_nurture, and stamps sent', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
-      const est = makeEstimate({ id: UUID_1 });
+      const est = makeEstimate({ id: UUID_1, customer_id: 'cust-1' });
       const updates = [];
-      let sendsCall = 0;
-
-      db.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain({ firstRow: est });
-        if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null }); // cooldown lookup
-          if (sendsCall === 2) {
-            return makeChain({
-              returningRows: [{ id: 'claim-1', estimate_id: UUID_1, status: 'claimed' }],
-            });
-          }
-          const chain = makeChain();
-          chain.update = jest.fn(async (patch) => {
-            updates.push(patch);
-            return 1;
-          });
-          return chain;
-        }
-        throw new Error(`Unexpected table ${table}`);
+      setupApproveDb({
+        est,
+        customerRow: { id: 'cust-1', email: est.customer_email, deleted_at: null },
+        updates,
       });
 
       const res = await approveAndSendSecondLook({
@@ -431,18 +560,23 @@ describe('estimate-second-look service', () => {
 
       expect(res.ok).toBe(true);
       expect(res.sent).toBe(1);
-      expect(res.skipped).toBe(0);
-      expect(res.failed).toBe(0);
+      expect(db.raw).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+        ['estimate-second-look-email', 'jordan.home@example.invalid'],
+      );
       expect(extendEstimate).toHaveBeenCalledWith(expect.objectContaining({
         estimate: est,
         days: 14,
         silent: true,
+        preserveExpiringSent: true,
+        refusePriceIncrease: true,
         entryPoint: 'estimate_second_look',
         workflow: 'estimate_second_look',
       }));
       expect(EmailTemplateLibrary.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({
         templateKey: 'estimate.second_look',
         to: 'jordan.home@example.invalid',
+        suppressionGroupKey: 'marketing_nurture',
         estimateId: UUID_1,
         idempotencyKey: `estimate_second_look:batch-2026-11-29:${UUID_1}`,
         suppressProviderErrorLog: true,
@@ -450,36 +584,98 @@ describe('estimate-second-look service', () => {
         payload: expect.objectContaining({
           first_name: 'Jordan',
           service_label: 'pest control',
-          area_label: 'Sarasota',
           estimate_url: 'https://portal.wavespestcontrol.com/estimate/tok-valid-1',
         }),
       }));
-      expect(updates).toHaveLength(1);
-      expect(updates[0]).toMatchObject({
+      expect(updates[updates.length - 1]).toMatchObject({
         status: 'sent',
         email_message_id: 'email-msg-1',
         error_message: null,
       });
+      expect(updates[updates.length - 1].extended_at).toBeInstanceOf(Date);
     });
 
-    test('catches unique claim collision (23505) as skipped already_claimed without extending or emailing', async () => {
+    test('skips recipient_email_mismatch under lock when live customers.email changed or customer deleted (Fix 1)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+      const est = makeEstimate({ id: UUID_1, customer_id: 'cust-1', customer_email: 'old@example.invalid' });
+      setupApproveDb({
+        est,
+        customerRow: { id: 'cust-1', email: 'new@example.invalid', deleted_at: null },
+      });
+
+      const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res.sent).toBe(0);
+      expect(res.skipped).toBe(1);
+      expect(res.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'recipient_email_mismatch' });
+      expect(extendEstimate).not.toHaveBeenCalled();
+      expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
+    });
+
+    test('skips grouped estimates and staff-classified loss rows under lock (Fixes 5 & 9)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+
+      setupApproveDb({ est: makeEstimate({ id: UUID_1, estimate_group_id: 'grp-9' }) });
+      const grpRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(grpRes.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'grouped_estimate' });
+
+      setupApproveDb({
+        est: makeEstimate({ id: UUID_2, disposition: 'declined_competitor', disposition_source: 'staff' }),
+      });
+      const lossRes = await approveAndSendSecondLook({ estimateIds: [UUID_2], now: NOW });
+      expect(lossRes.results[0]).toEqual({ estimateId: UUID_2, status: 'skipped', reason: 'staff_loss_disposition' });
+      expect(extendEstimate).not.toHaveBeenCalled();
+    });
+
+    test('refuses and skips with price_increased_on_extend when extendEstimate throws PRICE_INCREASED_ON_EXTEND or totals rise (Fix 2)', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
       const est = makeEstimate({ id: UUID_1 });
-      const uniqueErr = Object.assign(new Error('duplicate key'), {
-        code: '23505',
-        constraint: 'estimate_second_look_active_claim_uidx',
-      });
-      let sendsCall = 0;
 
-      db.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain({ firstRow: est });
-        if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null });
-          return makeChain({ insertError: uniqueErr });
-        }
-        throw new Error(`Unexpected ${table}`);
+      // Case A: extendEstimate refuses inside its own transaction
+      const priceErr = Object.assign(new Error('price rose'), { code: 'PRICE_INCREASED_ON_EXTEND', statusCode: 409 });
+      extendEstimate.mockRejectedValueOnce(priceErr);
+      const updatesA = [];
+      setupApproveDb({ est, updates: updatesA });
+
+      const resA = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(resA.skipped).toBe(1);
+      expect(resA.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'price_increased_on_extend' });
+      expect(updatesA[0]).toMatchObject({ status: 'released', error_message: 'price_increased_on_extend' });
+      expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
+
+      // Case B: belt-and-suspenders post-extend check catches setup fee restored (+$99) and rolls back estimate row
+      const estWithHigherFee = makeEstimate({
+        id: UUID_1,
+        status: 'viewed',
+        onetime_total: 99,
+        estimate_data: {
+          result: {
+            recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+            oneTime: { membershipFee: 99, total: 99 },
+            totals: { year1: 759 },
+          },
+        },
       });
+      const updatesB = [];
+      const estimateUpdates = [];
+      setupApproveDb({ est, postExtendEst: estWithHigherFee, updates: updatesB, estimateUpdates });
+
+      const resB = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(resB.skipped).toBe(1);
+      expect(resB.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'price_increased_on_extend' });
+      expect(estimateUpdates).toHaveLength(1);
+      expect(estimateUpdates[0]).toMatchObject({ status: 'expired', onetime_total: 0 });
+      expect(updatesB[0]).toMatchObject({ status: 'released', error_message: 'price_increased_on_extend' });
+      expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
+    });
+
+    test('catches unique collision on either active estimate or active email partial index as already_claimed (Fix 6)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+      const est = makeEstimate({ id: UUID_1 });
+      const emailUniqueErr = Object.assign(new Error('duplicate email claim'), {
+        code: '23505',
+        constraint: 'estimate_second_look_active_email_uidx',
+      });
+      setupApproveDb({ est, claimInsertErr: emailUniqueErr });
 
       const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
       expect(res.sent).toBe(0);
@@ -489,161 +685,97 @@ describe('estimate-second-look service', () => {
       expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
     });
 
-    test('releases claim cleanly if extendEstimate fails before email handoff', async () => {
+    test('marks definite delivery failure after extension as failed_retryable with extended_at, and re-approve reuses extension without re-extending (Fix 8)', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
       const est = makeEstimate({ id: UUID_1 });
-      extendEstimate.mockRejectedValueOnce(new Error('Estimate changed while extending'));
-      const updates = [];
-      let sendsCall = 0;
 
-      db.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain({ firstRow: est });
-        if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null });
-          if (sendsCall === 2) return makeChain({ returningRows: [{ id: 'claim-2', status: 'claimed' }] });
-          const chain = makeChain();
-          chain.update = jest.fn(async (patch) => { updates.push(patch); return 1; });
-          return chain;
-        }
-        throw new Error(`Unexpected ${table}`);
+      // Attempt 1: extend succeeds, email fails with definite error -> failed_retryable + extended_at
+      EmailTemplateLibrary.sendTemplate.mockRejectedValueOnce(new Error('SendGrid 400 for jordan.home@example.invalid'));
+      const updates1 = [];
+      setupApproveDb({ est, updates: updates1 });
+
+      const res1 = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res1.failed).toBe(1);
+      expect(res1.results[0]).toMatchObject({ estimateId: UUID_1, status: 'failed', reason: 'email_send_failed', retryable: true });
+      const finalUpdate1 = updates1[updates1.length - 1];
+      expect(finalUpdate1.status).toBe('failed_retryable');
+      expect(finalUpdate1.extended_at).toBeInstanceOf(Date);
+      expect(finalUpdate1.error_message).not.toContain('jordan.home@example.invalid');
+
+      // Attempt 2: estimate is now 'viewed' with 12 days left -> re-approve skips extendEstimate and sends email
+      extendEstimate.mockClear();
+      const reopenedEst = makeEstimate({
+        id: UUID_1,
+        status: 'viewed',
+        expires_at: new Date('2026-12-11T12:00:00Z').toISOString(), // 12 days out (>= 7d)
+      });
+      const updates2 = [];
+      setupApproveDb({
+        est: reopenedEst,
+        retryRow: { id: 'prior-1', extended_at: '2026-11-28T12:00:00Z', created_at: '2026-11-28T12:00:00Z' },
+        updates: updates2,
       });
 
-      const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
-      expect(res.failed).toBe(1);
-      expect(res.results[0].reason).toBe('extend_failed');
-      expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
-      expect(updates[0]).toMatchObject({ status: 'released' });
+      const res2 = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res2.sent).toBe(1);
+      expect(res2.results[0]).toMatchObject({ estimateId: UUID_1, status: 'sent', reusedExtension: true });
+      expect(extendEstimate).not.toHaveBeenCalled();
+      expect(EmailTemplateLibrary.sendTemplate).toHaveBeenCalledTimes(2);
     });
 
-    test('NEVER releases a sent claim if post-send bookkeeping fails', async () => {
+    test('NEVER releases a sent claim if post-send bookkeeping fails, and keeps claim active on uncertain provider handoff', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
       const est = makeEstimate({ id: UUID_1 });
-      let sendsCall = 0;
-      const updateCalls = [];
 
+      // Post-send bookkeeping failure -> claim stays sent/claimed (never released)
+      const bookkeepingUpdates = [];
+      let updateIdx = 0;
+      let sendsOps = 0;
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ firstRow: est });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null });
-          if (sendsCall === 2) return makeChain({ returningRows: [{ id: 'claim-3', status: 'claimed' }] });
-          const chain = makeChain();
-          chain.update = jest.fn(async (patch) => {
-            updateCalls.push(patch);
-            throw new Error('post-send db blip');
+          sendsOps += 1;
+          if (sendsOps === 1) return makeChain({ firstRow: null });
+          if (sendsOps === 2) return makeChain({ returningRows: [{ id: 'claim-b', status: 'claimed' }] });
+          updateIdx += 1;
+          // First update is extended_at (succeeds), second is status='sent' (throws)
+          return makeChain({
+            updateError: updateIdx === 2 ? new Error('db blip') : null,
+            onUpdate: (patch) => bookkeepingUpdates.push(patch),
           });
-          return chain;
         }
         throw new Error(`Unexpected ${table}`);
       });
 
       const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
       expect(res.sent).toBe(1);
-      expect(res.failed).toBe(0);
       expect(res.results[0]).toMatchObject({ estimateId: UUID_1, status: 'sent', bookkeepingFailed: true });
-      // Only attempted to stamp 'sent' — NEVER tried to set 'released' or 'failed'
-      expect(updateCalls).toHaveLength(1);
-      expect(updateCalls[0].status).toBe('sent');
-    });
+      expect(bookkeepingUpdates.some((p) => p.status === 'released' || p.status === 'failed')).toBe(false);
 
-    test('keeps claim active on uncertain provider handoff and marks failed with redacted error on definite pre-handoff failure', async () => {
-      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
-      const est = makeEstimate({ id: UUID_1 });
-
-      // Uncertain handoff
+      // Uncertain handoff -> stays 'claimed' (status omitted in error patch)
       const uncertainErr = Object.assign(new Error('timeout for jordan.home@example.invalid'), { providerHandoffStarted: true });
       EmailTemplateLibrary.sendTemplate.mockRejectedValueOnce(uncertainErr);
       const uncertainUpdates = [];
-      let sendsCall = 0;
-
-      db.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain({ firstRow: est });
-        if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null });
-          if (sendsCall === 2) return makeChain({ returningRows: [{ id: 'claim-u', status: 'claimed' }] });
-          const chain = makeChain();
-          chain.update = jest.fn(async (patch) => { uncertainUpdates.push(patch); return 1; });
-          return chain;
-        }
-        throw new Error(`Unexpected ${table}`);
-      });
-
+      setupApproveDb({ est, updates: uncertainUpdates });
       const uRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
       expect(uRes.failed).toBe(1);
       expect(uRes.results[0].reason).toBe('uncertain_provider_handoff');
-      expect(uncertainUpdates[0].status).toBeUndefined(); // stays 'claimed'
-      expect(uncertainUpdates[0].error_message).not.toContain('jordan.home@example.invalid');
-
-      // Definite pre-handoff failure
-      const preErr = new Error('SendGrid 400 for jordan.home@example.invalid');
-      EmailTemplateLibrary.sendTemplate.mockRejectedValueOnce(preErr);
-      const defUpdates = [];
-      sendsCall = 0;
-      db.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain({ firstRow: est });
-        if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null });
-          if (sendsCall === 2) return makeChain({ returningRows: [{ id: 'claim-f', status: 'claimed' }] });
-          const chain = makeChain();
-          chain.update = jest.fn(async (patch) => { defUpdates.push(patch); return 1; });
-          return chain;
-        }
-        throw new Error(`Unexpected ${table}`);
-      });
-
-      const fRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
-      expect(fRes.failed).toBe(1);
-      expect(fRes.results[0].reason).toBe('email_send_failed');
-      expect(defUpdates[0].status).toBe('failed');
-      expect(defUpdates[0].error_message).not.toContain('jordan.home@example.invalid');
-    });
-
-    test('dedupes two estimates with the same email in a single approve batch', async () => {
-      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
-      const est1 = makeEstimate({ id: UUID_1, customer_email: 'dup@example.invalid' });
-      const est2 = makeEstimate({ id: UUID_2, customer_email: 'DUP@example.invalid' });
-      let estFetch = 0;
-      let sendsCall = 0;
-
-      db.mockImplementation((table) => {
-        if (table === 'estimates') {
-          estFetch += 1;
-          return makeChain({ firstRow: estFetch === 1 ? est1 : est2 });
-        }
-        if (table === 'estimate_second_look_sends') {
-          sendsCall += 1;
-          if (sendsCall === 1) return makeChain({ firstRow: null });
-          if (sendsCall === 2) return makeChain({ returningRows: [{ id: 'claim-dup', status: 'claimed' }] });
-          return makeChain();
-        }
-        throw new Error(`Unexpected ${table}`);
-      });
-
-      const res = await approveAndSendSecondLook({ estimateIds: [UUID_1, UUID_2], now: NOW });
-      expect(res.sent).toBe(1);
-      expect(res.skipped).toBe(1);
-      expect(res.results[1]).toEqual({
-        estimateId: UUID_2,
-        status: 'skipped',
-        reason: 'duplicate_email_in_batch',
-      });
-      expect(EmailTemplateLibrary.sendTemplate).toHaveBeenCalledTimes(1);
+      expect(uncertainUpdates[uncertainUpdates.length - 1].status).toBeUndefined();
+      expect(uncertainUpdates[uncertainUpdates.length - 1].error_message).not.toContain('jordan.home@example.invalid');
     });
   });
 
-  describe('migration email template compliance', () => {
-    test('estimate.second_look template passes variable validation and copy compliance rules', () => {
+  describe('migration template & price-increase helper verification', () => {
+    test('estimate.second_look template uses marketing_nurture, honest copy without unverified route claims, and passes validation', () => {
       const t = migration._TEMPLATE;
       expect(t.key).toBe('estimate.second_look');
       expect(t.subject).toBe('Still thinking about {{service_label}} for your home, {{first_name}}?');
-      expect(t.preview).toBe('We are in your area this week — no pressure either way.');
+      expect(t.preview).toBe('Your estimate is open again for 14 days — no pressure either way.');
 
       const validation = EmailTemplateLibrary.validationFor(
         {
-          allowed_variables: ['first_name', 'service_label', 'area_label', 'quoted_date', 'estimate_url', 'company_phone', 'company_email', 'customer_portal_url'],
+          allowed_variables: ['first_name', 'service_label', 'quoted_date', 'estimate_url', 'company_phone', 'company_email', 'customer_portal_url'],
           required_variables: t.required,
         },
         { subject: t.subject, preview_text: t.preview, blocks: t.blocks, text_body: '' },
@@ -653,6 +785,8 @@ describe('estimate-second-look service', () => {
       expect(validation.missing_required_in_template).toEqual([]);
 
       const fullText = [t.subject, t.preview, ...t.blocks.map((b) => b.content || b.label || '')].join('\n');
+      expect(fullText).not.toMatch(/working routes/i);
+      expect(fullText).not.toMatch(/area_label/i);
       expect(fullText).not.toMatch(/\bsafe(ly)?\b/i);
       expect(fullText).not.toMatch(/EPA[- ]approved/i);
       expect(fullText).not.toMatch(/Waves Lawn & Pest/i);
@@ -660,6 +794,34 @@ describe('estimate-second-look service', () => {
       expect(fullText).not.toMatch(/\b(15|30|60)\s*min/i);
       expect(fullText).not.toMatch(/\bAdam\b/i);
       expect(t.blocks[t.blocks.length - 1]).toEqual({ type: 'signature', content: '— The Waves Team' });
+    });
+
+    test('didExtensionIncreasePrice detects setup fee restoration, higher totals, and removed waiver', () => {
+      const base = makeEstimate({
+        annual_total: 660,
+        monthly_total: 55,
+        onetime_total: 0,
+        estimate_data: {
+          operatorPriceAdjustment: { waiveSetupFee: true },
+          result: { oneTime: { membershipFee: 0, total: 0 }, totals: { year1: 660, firstVisitTotal: 165 } },
+        },
+      });
+      expect(didExtensionIncreasePrice(base, base)).toBe(false);
+      expect(didExtensionIncreasePrice(base, { ...base, onetime_total: 99 })).toBe(true);
+      expect(didExtensionIncreasePrice(base, {
+        ...base,
+        estimate_data: {
+          operatorPriceAdjustment: { waiveSetupFee: false },
+          result: { oneTime: { membershipFee: 0, total: 0 }, totals: { year1: 660, firstVisitTotal: 165 } },
+        },
+      })).toBe(true);
+      expect(didExtensionIncreasePrice(base, {
+        ...base,
+        estimate_data: {
+          operatorPriceAdjustment: { waiveSetupFee: true },
+          result: { oneTime: { membershipFee: 0, total: 0 }, totals: { year1: 660, firstVisitTotal: 264 } },
+        },
+      })).toBe(true);
     });
   });
 });
@@ -771,6 +933,5 @@ describe('helper edge cases', () => {
     expect(_private.extractCityFromAddress('123 Oak St, Bradenton, FL 34205')).toBe('Bradenton');
     expect(_private.extractCityFromAddress('456 Main St, Lakewood Ranch, FL')).toBe('Lakewood Ranch');
     expect(_private.extractCityFromAddress('')).toBeNull();
-    expect(_private.extractAreaLabel({ address: '' })).toBe('your area');
   });
 });

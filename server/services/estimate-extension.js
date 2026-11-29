@@ -170,10 +170,73 @@ async function fixedBidBlocksExtension(database, estimate) {
   } catch { return true; }
 }
 
+function parseEstimateDataSafe(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function toMoneyCents(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
+function firstDefinedValue(values) {
+  for (const v of values) {
+    if (v !== null && v !== undefined && v !== '') return v;
+  }
+  return 0;
+}
+
+function objectOrEmpty(value) {
+  return value && typeof value === 'object' ? value : {};
+}
+
+function priceSnapshotOf(row = {}) {
+  const data = parseEstimateDataSafe(row.estimate_data);
+  const holder = data.result && typeof data.result === 'object' ? data.result : data;
+  const oneTime = objectOrEmpty(holder.oneTime);
+  const totals = objectOrEmpty(holder.totals);
+  const engineRes = objectOrEmpty(data.engineResult);
+  return {
+    annualTotal: toMoneyCents(row.annual_total),
+    monthlyTotal: toMoneyCents(row.monthly_total),
+    onetimeTotal: toMoneyCents(row.onetime_total),
+    membershipFee: toMoneyCents(firstDefinedValue([oneTime.membershipFee, data.setupFee, engineRes.setupFee])),
+    oneTimeNestedTotal: toMoneyCents(oneTime.total),
+    year1Total: toMoneyCents(totals.year1),
+    firstVisitTotal: toMoneyCents(firstDefinedValue([
+      totals.firstVisitTotal, holder.firstVisitTotal, data.firstVisitTotal, engineRes.firstVisitTotal,
+    ])),
+    waiveSetupFee: data?.operatorPriceAdjustment?.waiveSetupFee === true
+      || Boolean(holder?.returningSetupFeeWaiver || data?.returningSetupFeeWaiver),
+  };
+}
+
+function didExtensionIncreasePrice(beforeRow, afterRow) {
+  const before = priceSnapshotOf(beforeRow);
+  const after = priceSnapshotOf(afterRow);
+  const fields = ['annualTotal', 'monthlyTotal', 'onetimeTotal', 'membershipFee', 'oneTimeNestedTotal', 'year1Total', 'firstVisitTotal'];
+  if (fields.some((key) => after[key] > before[key])) return true;
+  return Boolean(before.waiveSetupFee && !after.waiveSetupFee);
+}
+
+function priceIncreaseError() {
+  const err = new Error('Extension would increase the approved quote price.');
+  err.statusCode = 409;
+  err.code = 'PRICE_INCREASED_ON_EXTEND';
+  return err;
+}
+
 // B-41: extending an estimate past a returning customer's gap window (e.g. > 121 days)
 // must not carry forward a stale returning-customer setup-fee waiver. Re-evaluates and
 // strips stale waivers on the locked anchor (and any locked grouped siblings) inside the tx.
-async function stripAnchorReturningWaiverInTx(trx, { estimate, anchor, updates, strippedIds }) {
+async function stripAnchorReturningWaiverInTx(trx, { estimate, anchor, updates, strippedIds, refusePriceIncrease }) {
   const { refreshReturningWaiverOnExtend, returningSetupFeeWaiverOf } = require('./returning-setup-fee-waiver');
   let hydrated = anchor;
   if (hydrated && returningSetupFeeWaiverOf(hydrated.estimate_data) && hydrated.customer_id === undefined) {
@@ -188,10 +251,56 @@ async function stripAnchorReturningWaiverInTx(trx, { estimate, anchor, updates, 
     ...hydrated,
     id: estimate.id,
   };
+  if (refusePriceIncrease && didExtensionIncreasePrice(estimate, anchorRow)) {
+    throw priceIncreaseError();
+  }
   const anchorRes = await refreshReturningWaiverOnExtend(trx, anchorRow);
   if (anchorRes.stripped && anchorRes.patch) {
+    if (refusePriceIncrease) throw priceIncreaseError();
     Object.assign(updates, anchorRes.patch);
     strippedIds.push(estimate.id);
+  }
+  if (refusePriceIncrease && didExtensionIncreasePrice(estimate, { ...anchorRow, ...updates })) {
+    throw priceIncreaseError();
+  }
+}
+
+async function rearmEngagementExpiring(estimateId, preserveExpiringSent) {
+  if (preserveExpiringSent) return;
+  try {
+    // Count any uncounted sends BEFORE deleting their rows (codex 2736
+    // r11): a sent-but-unbumped expiring email leaves counted_at NULL as
+    // the heal marker — deleting it first would erase the only evidence
+    // and quietly loosen the inbox cap/spacing for an email the customer
+    // really received. Repair failure skips the deletes too (same catch):
+    // never destroy evidence that hasn't been counted. Lazy require avoids
+    // loading the follow-up module graph on every extension.
+    const { repairFollowupCounters } = require('./estimate-follow-up')._private;
+    // olderThanMinutes (codex 2736 r14): this runs OUTSIDE the follow-up
+    // advisory lock, so a seconds-old uncounted row can be a live
+    // processor's pre-send claim (which the deadline-moved abort will
+    // release) — counting it would leave a phantom touch. Ten minutes is
+    // far beyond any in-flight send; genuinely lost bumps are older.
+    await repairFollowupCounters(estimateId, { olderThanMinutes: 10 });
+    const EXPIRING_RULE_KEYS = ['expiring_engaged', 'expiring_never_viewed'];
+    await db('estimate_followup_jobs')
+      .where({ estimate_id: estimateId })
+      .whereIn('rule_key', EXPIRING_RULE_KEYS)
+      .del();
+    // Only COUNTED rows are deleted (codex 2736 r15): the age-thresholded
+    // repair above deliberately leaves sub-10-min uncounted rows (possible
+    // in-flight claims), and deleting one would erase the only marker that
+    // can later heal the counters for a real send. A surviving row is
+    // either an in-flight claim (the deadline-moved abort releases it) or
+    // a fresh lost bump — the cron-side heal counts it later, and its
+    // group-guard suppression of the re-arm errs toward fewer emails.
+    await db('estimate_followup_sends')
+      .where({ estimate_id: estimateId })
+      .whereIn('rule_key', EXPIRING_RULE_KEYS)
+      .whereNotNull('counted_at')
+      .del();
+  } catch (e) {
+    logger.warn(`[estimate-extension] engine expiring re-arm failed (non-fatal): ${e.message}`);
   }
 }
 
@@ -221,7 +330,16 @@ function clearPricingCachesForIds(ids) {
   for (const id of ids) clearEstimatePricingCache(id);
 }
 
-async function extendEstimate({ estimate, days, silent = false, entryPoint, workflow, smsMetadata = {} }) {
+async function extendEstimate({
+  estimate,
+  days,
+  silent = false,
+  entryPoint,
+  workflow,
+  smsMetadata = {},
+  preserveExpiringSent,
+  refusePriceIncrease,
+}) {
   if (!estimate || !estimate.id) throw validationError('Estimate not found');
   if (await fixedBidBlocksExtension(db, estimate)) {
     const err = validationError('This bid or a grouped property has a fixed validity date. Contact the office to revise the proposal.');
@@ -306,7 +424,7 @@ async function extendEstimate({ estimate, days, silent = false, entryPoint, work
   // timestamps that haven't moved.
   const updates = {
     expires_at: newExpiry,
-    followup_expiring_sent: false,
+    followup_expiring_sent: Boolean(preserveExpiringSent),
     updated_at: db.fn.now(),
   };
   const revivedStatus = extensionStatusUpdate(estimate);
@@ -351,7 +469,7 @@ async function extendEstimate({ estimate, days, silent = false, entryPoint, work
       // Judge the locked row before the write so refusal keeps its public
       // FIXED_BID_VALIDITY / generic-404 classification.
       anchor = await trx('estimates').where({ id: estimate.id }).whereNull('estimate_group_id')
-        .forUpdate().first('estimate_data', 'disposition', 'disposition_source');
+        .forUpdate().first('estimate_data', 'disposition', 'disposition_source', 'onetime_total', 'monthly_total', 'annual_total');
     }
     if (!anchor) {
       const err = new Error('Estimate changed groups while extending — retry.');
@@ -385,7 +503,7 @@ async function extendEstimate({ estimate, days, silent = false, entryPoint, work
       throw err;
     }
     await stripAnchorReturningWaiverInTx(trx, {
-      estimate, anchor, updates, strippedIds: strippedReturningIds,
+      estimate, anchor, updates, strippedIds: strippedReturningIds, refusePriceIncrease,
     });
     const updated = await trx('estimates')
       .where({ id: estimate.id, status: estimate.status, estimate_group_id: estimate.estimate_group_id || null })
@@ -488,49 +606,8 @@ async function extendEstimate({ estimate, days, silent = false, entryPoint, work
   clearPricingCachesForIds(strippedReturningIds);
 
   // Re-arm the ENGAGEMENT ENGINE's expiring lifecycle for the new deadline
-  // too (codex 2736 r9): the engine's one-lifecycle enqueue guard and the
-  // expiring sends-group budget would otherwise suppress expiring_* forever
-  // — job and ledger rows from the OLD deadline don't describe this one,
-  // and a lingering ledger row also blocks the legacy cron's cross-lane
-  // claim. Deletion IS the re-arm, mirroring the followup_expiring_sent
-  // reset above (the extension itself is the audit trail; the estimate's
-  // follow_up_count keeps counting the old send toward the inbox cap).
-  // Post-write invariant applies (see below): never throws.
-  try {
-    // Count any uncounted sends BEFORE deleting their rows (codex 2736
-    // r11): a sent-but-unbumped expiring email leaves counted_at NULL as
-    // the heal marker — deleting it first would erase the only evidence
-    // and quietly loosen the inbox cap/spacing for an email the customer
-    // really received. Repair failure skips the deletes too (same catch):
-    // never destroy evidence that hasn't been counted. Lazy require avoids
-    // loading the follow-up module graph on every extension.
-    const { repairFollowupCounters } = require('./estimate-follow-up')._private;
-    // olderThanMinutes (codex 2736 r14): this runs OUTSIDE the follow-up
-    // advisory lock, so a seconds-old uncounted row can be a live
-    // processor's pre-send claim (which the deadline-moved abort will
-    // release) — counting it would leave a phantom touch. Ten minutes is
-    // far beyond any in-flight send; genuinely lost bumps are older.
-    await repairFollowupCounters(estimate.id, { olderThanMinutes: 10 });
-    const EXPIRING_RULE_KEYS = ['expiring_engaged', 'expiring_never_viewed'];
-    await db('estimate_followup_jobs')
-      .where({ estimate_id: estimate.id })
-      .whereIn('rule_key', EXPIRING_RULE_KEYS)
-      .del();
-    // Only COUNTED rows are deleted (codex 2736 r15): the age-thresholded
-    // repair above deliberately leaves sub-10-min uncounted rows (possible
-    // in-flight claims), and deleting one would erase the only marker that
-    // can later heal the counters for a real send. A surviving row is
-    // either an in-flight claim (the deadline-moved abort releases it) or
-    // a fresh lost bump — the cron-side heal counts it later, and its
-    // group-guard suppression of the re-arm errs toward fewer emails.
-    await db('estimate_followup_sends')
-      .where({ estimate_id: estimate.id })
-      .whereIn('rule_key', EXPIRING_RULE_KEYS)
-      .whereNotNull('counted_at')
-      .del();
-  } catch (e) {
-    logger.warn(`[estimate-extension] engine expiring re-arm failed (non-fatal): ${e.message}`);
-  }
+  // unless the caller preserves followup_expiring_sent (e.g. Second-Look reopen).
+  await rearmEngagementExpiring(estimate.id, preserveExpiringSent);
 
   // Customer notification — Waves voice. Skipped if no phone or the caller
   // asked for silence; consent/opt-out/gate enforcement lives inside
@@ -796,4 +873,6 @@ module.exports = {
   extensionStatusUpdate,
   EXTENDABLE_STATUSES,
   stripExtendedSiblingReturningWaiversInTx,
+  didExtensionIncreasePrice,
+  priceSnapshotOf,
 };

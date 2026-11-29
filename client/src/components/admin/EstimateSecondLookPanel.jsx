@@ -108,6 +108,9 @@ function SecondLookRow({ candidate, checked, onToggle }) {
           {candidate.isTech2Pest && (
             <Badge tone="strong">Tech #2 Pest</Badge>
           )}
+          {candidate.retryDelivery && (
+            <Badge tone="warn">Retry delivery</Badge>
+          )}
         </div>
         <div className="text-12 text-ink-tertiary">
           Quoted {formatSentDate(candidate.sentAt)}

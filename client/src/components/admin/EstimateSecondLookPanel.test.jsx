@@ -40,6 +40,7 @@ const SAMPLE_CANDIDATES = [
     quotedValue: 1800,
     priceStatus: "review_price",
     priceNote: "Quoted over 60 days ago",
+    retryDelivery: true,
   },
 ];
 
@@ -81,6 +82,7 @@ describe("EstimateSecondLookPanel", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Tech #2 Pest")).toBeInTheDocument();
+    expect(screen.getByText("Retry delivery")).toBeInTheDocument();
     expect(screen.getByText("Check price before approving")).toBeInTheDocument();
     expect(screen.getByText("Quoted over 60 days ago")).toBeInTheDocument();
     expect(screen.getByText("Viewed (3x)")).toBeInTheDocument();
