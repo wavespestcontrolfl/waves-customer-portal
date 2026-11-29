@@ -3794,6 +3794,70 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-reverse-in-place-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [null, raw];
+          responses.reverse();
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-reverse-return-and-alias-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [null, raw];
+          const alias = responses;
+          const rev = alias.reverse();
+          return [responses[0].content[0].text, rev[0].content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-reverse-safe-index.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const responses = [raw, safe];
+          responses.reverse();
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-to-reversed-sort-unshift-splice-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const rev = [null, raw].toReversed();
+          const sorted = [safe, raw].slice();
+          sorted.sort();
+          const unshifted = [safe];
+          unshifted.unshift(raw);
+          const spliced = [safe, raw];
+          const [removed] = spliced.splice(1, 1);
+          return [
+            rev[0].content[0].text,
+            sorted[0].content[0].text,
+            unshifted[0].content[0].text,
+            removed.content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
     });
   });
 
@@ -4929,6 +4993,52 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         schedules.pop();
         schedules[0]('0 8 * * *', () => {});
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-array-reverse-in-place.js', `
+        const cron = require('node-cron');
+        const schedules = [() => {}, cron.schedule];
+        schedules.reverse();
+        schedules[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-reverse-alias-and-return.js', `
+        const cron = require('node-cron');
+        const schedules = [() => {}, cron.schedule];
+        const alias = schedules;
+        const rev = alias.reverse();
+        schedules[0]('0 8 * * *', () => {});
+        rev[0]('0 8 * * *', () => {});
+      `)).toEqual([
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+      ]);
+
+      expect(ruleIds('server/services/cron-array-reverse-safe.js', `
+        const cron = require('node-cron');
+        const schedules = [cron.schedule, () => {}];
+        schedules.reverse();
+        schedules[0]('0 8 * * *', () => {});
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-array-to-reversed-sort-unshift-splice.js', `
+        const cron = require('node-cron');
+        const rev = [() => {}, cron.schedule].toReversed();
+        rev[0]('0 8 * * *', () => {});
+        const sorted = [() => {}, cron.schedule];
+        sorted.sort();
+        sorted[0]('0 8 * * *', () => {});
+        const unshifted = [() => {}];
+        unshifted.unshift(cron.schedule);
+        unshifted[0]('0 8 * * *', () => {});
+        const spliced = [() => {}, cron.schedule];
+        const [removed] = spliced.splice(1, 1);
+        removed('0 8 * * *', () => {});
+      `)).toEqual([
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+      ]);
     });
   });
 

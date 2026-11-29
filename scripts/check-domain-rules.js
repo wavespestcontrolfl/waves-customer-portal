@@ -868,9 +868,16 @@ function resolveBranchArrayRefs(scopes, cur, callIndexedSource) {
   return null;
 }
 
+function isInPlaceArrayReturnMethod(callee) {
+  return isNamedProp(callee, 'reverse') || isNamedProp(callee, 'sort') || isNamedProp(callee, 'fill');
+}
+
 function resolveExprArrayRefs(scopes, expr, callIndexedSource = null) {
   const cur = unwrapPromiseStep(expr);
   if (!cur) return null;
+  if (isCallLike(cur) && isInPlaceArrayReturnMethod(cur.callee)) {
+    return resolveExprArrayRefs(scopes, cur.callee.object, callIndexedSource);
+  }
   if (cur.type === 'ArrayExpression' || isArrayCopyCall(cur)) return new Set([getAstArrayRefId(cur)]);
   const refKey = identOrThisName(cur);
   if (refKey) return cloneNonEmptySet(lookupArrayRefs(scopes, refKey));
@@ -919,6 +926,24 @@ function snapshotArrayPushReceiver(callee, scopes, findOwnerFn, callIndexedSourc
 function snapshotArrayPopShiftReceiver(callee, scopes, findOwnerFn, callIndexedSource) {
   const method = isNamedProp(callee, 'pop') ? 'pop' : (isNamedProp(callee, 'shift') ? 'shift' : null);
   if (!method) return null;
+  const obj = callee.object;
+  const refs = resolveExprArrayRefs(scopes, obj, callIndexedSource);
+  const name = identOrThisName(obj);
+  return {
+    method,
+    obj,
+    refs,
+    fallbackOwner: name ? findOwnerFn(scopes, name) : null,
+    fallbackName: name,
+  };
+}
+
+const ARRAY_TRANSFORM_METHODS = new Set(['reverse', 'sort', 'unshift', 'splice', 'fill']);
+
+function snapshotArrayTransformReceiver(callee, scopes, findOwnerFn, callIndexedSource) {
+  if (!isMemberLike(callee)) return null;
+  const method = memberPropName(callee);
+  if (!ARRAY_TRANSFORM_METHODS.has(method)) return null;
   const obj = callee.object;
   const refs = resolveExprArrayRefs(scopes, obj, callIndexedSource);
   const name = identOrThisName(obj);
@@ -1518,32 +1543,38 @@ function mutateNestedArrayRefsInScopes(scopes, targetRefs, updateSnap) {
   return mutateNestedRefsInScopes(scopes, 'arrayRefs', targetRefs, updateSnap);
 }
 
-function updatePopShiftSnap(snap, method, isExact) {
-  const { remaining } = computePopShiftOutcome(snap.indexed, method);
-  const nextIdx = isExact
-    ? remaining
-    : (remaining.length ? mergeSnapListsByIndex(snap.indexed || [], remaining) : (snap.indexed || []).slice());
-  return finalizeMutatedSnap({ ...snap, indexed: nextIdx.length ? nextIdx : null });
+function mutateIndexedTargets(scopes, recv, nextListFn) {
+  if (!recv) return false;
+  const { refs, fallbackOwner, fallbackName } = recv;
+  const targets = collectAliasedTargets(scopes, refs, fallbackOwner, fallbackName);
+  for (const target of targets) {
+    const prev = target.scope.indexedOrigins.get(target.name) || [];
+    const next = nextListFn(prev);
+    if (target.isExact && !lookupMaybeUndefined(scopes, target.name)) {
+      target.scope.indexedOrigins.set(target.name, next);
+    } else {
+      target.scope.indexedOrigins.set(
+        target.name,
+        next.length ? mergeSnapListsByIndex(prev, next) : prev.slice(),
+      );
+    }
+  }
+  const nested = mutateNestedArrayRefsInScopes(scopes, refs, (s, isExact) => {
+    const prev = s.indexed || [];
+    const next = nextListFn(prev);
+    const nextIdx = isExact ? next : (next.length ? mergeSnapListsByIndex(prev, next) : prev.slice());
+    return finalizeMutatedSnap({ ...s, indexed: nextIdx.length ? nextIdx : null });
+  });
+  return Boolean(targets.length || nested);
 }
 
 function applyPopShiftToIndexedTargets(scopes, popShiftRecv) {
   if (!popShiftRecv) return false;
-  const { method, refs, fallbackOwner, fallbackName } = popShiftRecv;
-  const targets = collectAliasedTargets(scopes, refs, fallbackOwner, fallbackName);
-  for (const target of targets) {
-    const prev = target.scope.indexedOrigins.get(target.name) || [];
-    const { remaining } = computePopShiftOutcome(prev, method);
-    if (target.isExact && !lookupMaybeUndefined(scopes, target.name)) {
-      target.scope.indexedOrigins.set(target.name, remaining);
-    } else {
-      target.scope.indexedOrigins.set(
-        target.name,
-        remaining.length ? mergeSnapListsByIndex(prev, remaining) : prev.slice(),
-      );
-    }
-  }
-  const nested = mutateNestedArrayRefsInScopes(scopes, refs, (s, isExact) => updatePopShiftSnap(s, method, isExact));
-  return Boolean(targets.length || nested);
+  return mutateIndexedTargets(scopes, popShiftRecv, (prev) => computePopShiftOutcome(prev, popShiftRecv.method).remaining);
+}
+
+function applyArrayTransformToTargets(scopes, recv, nextListFn) {
+  return mutateIndexedTargets(scopes, recv, nextListFn);
 }
 
 function walkObjectExprIn(node, walkFn, makeSnap, scopes, callIndexedSource) {
@@ -2495,12 +2526,123 @@ function isArrayStaticCall(callee, methodName) {
   return Boolean(isNamedProp(callee, methodName) && callee.object?.type === 'Identifier' && callee.object.name === 'Array');
 }
 
+const ARRAY_NEW_COPY_METHODS = new Set([
+  'slice', 'concat', 'toReversed', 'toSorted', 'toSpliced', 'with',
+]);
+
 function isArrayCopyCall(expr) {
   if (!isCallLike(expr)) return false;
   return isNamedProp(expr.callee, 'slice')
     || isNamedProp(expr.callee, 'concat')
+    || isNamedProp(expr.callee, 'toReversed')
+    || isNamedProp(expr.callee, 'toSorted')
+    || isNamedProp(expr.callee, 'toSpliced')
+    || isNamedProp(expr.callee, 'with')
+    || isNamedProp(expr.callee, 'splice')
     || isArrayStaticCall(expr.callee, 'from')
     || isArrayStaticCall(expr.callee, 'of');
+}
+
+function hasUnknownElemLength(list) {
+  return Boolean(list?.some((s) => s?.isTailSummary || s?.canInsertBefore));
+}
+
+function computeReversedList(list) {
+  if (!list?.length) return [];
+  if (hasUnknownElemLength(list)) {
+    return [{ ...toCleanIndexedSnap(mergeIterableElementSnaps(list)), isTailSummary: true }];
+  }
+  return list.slice().reverse().map((s) => toCleanIndexedSnap(s));
+}
+
+function computeSortedList(list) {
+  if (!list?.length) return [];
+  const merged = toCleanIndexedSnap(mergeIterableElementSnaps(list));
+  if (hasUnknownElemLength(list)) return [{ ...merged, isTailSummary: true }];
+  return Array.from({ length: list.length }, () => merged);
+}
+
+function computeUnshiftedList(list, argSnaps) {
+  const cur = (list || []).map(preserveIndexedSnap);
+  if (!argSnaps?.length) return cur;
+  const cleanArgs = argSnaps.map((s) => toCleanIndexedSnap(s));
+  return appendSegmentSnaps(cleanArgs, cur);
+}
+
+function clampSpliceStart(startVal, len) {
+  return startVal < 0 ? Math.max(len + startVal, 0) : Math.min(startVal, len);
+}
+
+function computeSpliceOutcome(list, rawArgSnaps, callArgs) {
+  const elems = list || [];
+  const insertSnaps = rawArgSnaps.slice(2).map((s) => toCleanIndexedSnap(s));
+  const hasSpread = (callArgs || []).some((a) => a?.type === 'SpreadElement');
+  const startVal = parseSliceBound(rawArgSnaps[0], 0);
+  const delVal = (callArgs || []).length < 2 ? elems.length : parseSliceBound(rawArgSnaps[1], 0);
+  if (!hasSpread && !hasUnknownElemLength(elems) && startVal !== null && delVal !== null) {
+    const start = clampSpliceStart(startVal, elems.length);
+    const delCount = Math.max(0, Math.min(delVal, elems.length - start));
+    return {
+      removed: elems.slice(start, start + delCount).map((s) => toCleanIndexedSnap(s)),
+      remaining: boundIndexedOrigins([...elems.slice(0, start), ...insertSnaps, ...elems.slice(start + delCount)]),
+    };
+  }
+  const merged = elems.length ? toCleanIndexedSnap(mergeIterableElementSnaps(elems)) : null;
+  const all = merged ? [merged, ...insertSnaps] : insertSnaps;
+  return {
+    removed: merged ? [{ ...merged, isTailSummary: true }] : [],
+    remaining: all.length ? [{ ...toCleanIndexedSnap(mergeIterableElementSnaps(all)), isTailSummary: true }] : [],
+  };
+}
+
+function computeFilledList(list, rawArgSnaps, callArgs) {
+  if (!list?.length || !rawArgSnaps.length) return (list || []).slice();
+  const fillSnap = toCleanIndexedSnap(rawArgSnaps[0]);
+  const hasSpread = (callArgs || []).some((a) => a?.type === 'SpreadElement');
+  const startVal = parseSliceBound(rawArgSnaps[1], 0);
+  const endVal = parseSliceBound(rawArgSnaps[2], list.length);
+  if (!hasSpread && !hasUnknownElemLength(list) && startVal !== null && endVal !== null) {
+    const s = clampSpliceStart(startVal, list.length);
+    const e = clampSpliceStart(endVal, list.length);
+    return list.map((slot, i) => (i >= s && i < e ? fillSnap : toCleanIndexedSnap(slot)));
+  }
+  if (hasUnknownElemLength(list)) {
+    return [{ ...toCleanIndexedSnap(mergeIterableElementSnaps([...list, fillSnap])), isTailSummary: true }];
+  }
+  return list.map((slot) => mergeTwoSnaps(slot || {}, fillSnap));
+}
+
+function computeWithList(list, rawArgSnaps, callArgs) {
+  if (!list?.length || rawArgSnaps.length < 2) return (list || []).slice();
+  const valSnap = toCleanIndexedSnap(rawArgSnaps[1]);
+  const hasSpread = (callArgs || []).some((a) => a?.type === 'SpreadElement');
+  const idxVal = hasSpread ? null : parseStaticAtIndex(rawArgSnaps[0]?.expr);
+  if (!hasUnknownElemLength(list) && idxVal !== null) {
+    const normIdx = idxVal < 0 ? list.length + idxVal : idxVal;
+    if (normIdx >= 0 && normIdx < list.length) {
+      return list.map((s, i) => (i === normIdx ? valSnap : toCleanIndexedSnap(s)));
+    }
+  }
+  return list.map((slot) => mergeTwoSnaps(slot || {}, valSnap));
+}
+
+function computeArrayTransformNext(method, list, rawArgSnaps, callArgs) {
+  if (method === 'reverse') return computeReversedList(list);
+  if (method === 'sort') return computeSortedList(list);
+  if (method === 'unshift') return computeUnshiftedList(list, rawArgSnaps);
+  if (method === 'fill') return computeFilledList(list, rawArgSnaps, callArgs);
+  return computeSpliceOutcome(list, rawArgSnaps, callArgs).remaining;
+}
+
+function computeArrayCopyOut(callee, copyElems, rawArgSnaps, callArgs, scopes) {
+  if (isNamedProp(callee, 'slice')) return computeSliceSnaps(copyElems, rawArgSnaps, callArgs);
+  if (isNamedProp(callee, 'concat')) return computeConcatSnaps(copyElems, rawArgSnaps, callee.object, scopes);
+  if (isNamedProp(callee, 'toReversed')) return computeReversedList(copyElems);
+  if (isNamedProp(callee, 'toSorted')) return computeSortedList(copyElems);
+  if (isNamedProp(callee, 'toSpliced')) return computeSpliceOutcome(copyElems, rawArgSnaps, callArgs).remaining;
+  if (isNamedProp(callee, 'with')) return computeWithList(copyElems, rawArgSnaps, callArgs);
+  if (isArrayStaticCall(callee, 'of')) return boundIndexedOrigins(rawArgSnaps.map((s) => toCleanIndexedSnap(s)));
+  return null;
 }
 
 function parseSliceBound(snap, fallback) {
@@ -2618,7 +2760,7 @@ function computeConcatSnaps(elemSnaps, rawArgSnaps, recvExpr = null, scopes = nu
 }
 
 function snapshotArrayCopyElems(callee, makeSnap, lookupList, callIndexedSource, scopes = null) {
-  if (!isNamedProp(callee, 'slice') && !isNamedProp(callee, 'concat')) return null;
+  if (!isMemberLike(callee) || !ARRAY_NEW_COPY_METHODS.has(memberPropName(callee))) return null;
   return collectArrayElementSnaps(callee.object, makeSnap, lookupList, callIndexedSource, scopes);
 }
 
@@ -5019,18 +5161,22 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
+  const invokeAnthropicSortComparator = (fnEntries, elems) => {
+    if (!fnEntries?.length || !elems.length) return;
+    const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(elems));
+    const cbKey = {};
+    for (const entry of fnEntries) invokeLocalHelper(entry, [elemSnap, elemSnap], 'deferred', cbKey);
+  };
+
   const walkArrayCopyCall = (callNode, rawArgSnaps, copyRecvElems) => {
-    let out = null;
-    if (isNamedProp(callNode.callee, 'slice')) {
-      out = computeSliceSnaps(copyRecvElems || [], rawArgSnaps, callNode.arguments);
-    } else if (isNamedProp(callNode.callee, 'concat')) {
-      out = computeConcatSnaps(copyRecvElems || [], rawArgSnaps, callNode.callee.object, scopes);
-    } else if (isArrayStaticCall(callNode.callee, 'of')) {
-      out = boundIndexedOrigins(rawArgSnaps.map((s) => toCleanIndexedSnap(s)));
-    } else if (isArrayStaticCall(callNode.callee, 'from')) {
+    if (isArrayStaticCall(callNode.callee, 'from')) {
       walkAnthropicArrayFrom(callNode, rawArgSnaps);
       return;
     }
+    if (isNamedProp(callNode.callee, 'toSorted')) {
+      invokeAnthropicSortComparator(rawArgSnaps[0]?.fns, copyRecvElems || []);
+    }
+    const out = computeArrayCopyOut(callNode.callee, copyRecvElems || [], rawArgSnaps, callNode.arguments, scopes);
     if (out?.length && hasInterestingSnap(out)) {
       recordCallReturnOrigin(callReturnOrigins, callNode, { returnIndexed: out });
     }
@@ -5062,6 +5208,28 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (applyPopShiftToIndexedTargets(scopes, popShiftRecv)) recordPossibleThrow();
   };
 
+  const walkAnthropicArrayTransformCall = (callNode, transformRecv, rawArgSnaps) => {
+    if (!transformRecv) return;
+    const elems = collectArrayElementSnaps(
+      transformRecv.obj, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins, scopes,
+    );
+    if (transformRecv.method === 'sort') invokeAnthropicSortComparator(rawArgSnaps[0]?.fns, elems);
+    if (applyArrayTransformToTargets(
+      scopes,
+      transformRecv,
+      (prev) => computeArrayTransformNext(transformRecv.method, prev, rawArgSnaps, callNode.arguments),
+    )) {
+      recordPossibleThrow();
+    }
+    if (transformRecv.method === 'unshift') return;
+    const out = transformRecv.method === 'splice'
+      ? computeSpliceOutcome(elems, rawArgSnaps, callNode.arguments).removed
+      : computeArrayTransformNext(transformRecv.method, elems, rawArgSnaps, callNode.arguments);
+    if (out.length && hasInterestingSnap(out)) {
+      recordCallReturnOrigin(callReturnOrigins, callNode, { returnIndexed: out });
+    }
+  };
+
   const walkCall = (node) => {
     walk(node.callee);
     const indirectKind = indirectCallKind(node.callee);
@@ -5074,6 +5242,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       : [];
     const pushReceiver = snapshotArrayPushReceiver(node.callee, scopes, findBindingScope, callReturnOrigins);
     const popShiftRecv = snapshotArrayPopShiftReceiver(node.callee, scopes, findBindingScope, callReturnOrigins);
+    const transformRecv = snapshotArrayTransformReceiver(node.callee, scopes, findBindingScope, callReturnOrigins);
     const copyRecvElems = snapshotArrayCopyElems(
       node.callee, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins, scopes,
     );
@@ -5100,6 +5269,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     applyObjectAssignMutation(node, rawArgSnaps);
     applyArrayPushMutation(pushReceiver, rawArgSnaps);
     walkAnthropicPopShiftCall(node, popShiftRecv);
+    walkAnthropicArrayTransformCall(node, transformRecv, rawArgSnaps);
     applyLocalFnBind(node, rawArgSnaps, bindTargetEntries);
     applyStripThinkingMutation(node, indirectKind, calleeTarget, effectiveArgSnaps);
     walkHelperCall(node, calleeEntries, effectiveArgSnaps, callThisSnap);
@@ -6999,18 +7169,22 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
+  const invokeCronSortComparator = (fnEntries, elems) => {
+    if (!fnEntries?.length || !elems.length) return;
+    const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(elems));
+    const cbKey = {};
+    for (const entry of fnEntries) invokeCronHelper(entry, [elemSnap, elemSnap], cbKey, 'deferred');
+  };
+
   const walkCronArrayCopyCall = (callNode, rawArgSnaps, copyRecvElems) => {
-    let out = null;
-    if (isNamedProp(callNode.callee, 'slice')) {
-      out = computeSliceSnaps(copyRecvElems || [], rawArgSnaps, callNode.arguments);
-    } else if (isNamedProp(callNode.callee, 'concat')) {
-      out = computeConcatSnaps(copyRecvElems || [], rawArgSnaps, callNode.callee.object, scopes);
-    } else if (isArrayStaticCall(callNode.callee, 'of')) {
-      out = boundIndexedOrigins(rawArgSnaps.map((s) => toCleanIndexedSnap(s)));
-    } else if (isArrayStaticCall(callNode.callee, 'from')) {
+    if (isArrayStaticCall(callNode.callee, 'from')) {
       walkCronArrayFrom(callNode, rawArgSnaps);
       return;
     }
+    if (isNamedProp(callNode.callee, 'toSorted')) {
+      invokeCronSortComparator(rawArgSnaps[0]?.fns, copyRecvElems || []);
+    }
+    const out = computeArrayCopyOut(callNode.callee, copyRecvElems || [], rawArgSnaps, callNode.arguments, scopes);
     if (out?.length && hasInterestingSnap(out)) {
       recordCallReturnIndexed(callReturnIndexed, callNode, out);
     }
@@ -7038,6 +7212,28 @@ function checkCronTimezone(file, src, ast) {
     if (applyPopShiftToIndexedTargets(scopes, popShiftRecv)) recordPossibleThrow();
   };
 
+  const walkCronArrayTransformCall = (callNode, transformRecv, rawArgSnaps) => {
+    if (!transformRecv) return;
+    const elems = collectArrayElementSnaps(
+      transformRecv.obj, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed, scopes,
+    );
+    if (transformRecv.method === 'sort') invokeCronSortComparator(rawArgSnaps[0]?.fns, elems);
+    if (applyArrayTransformToTargets(
+      scopes,
+      transformRecv,
+      (prev) => computeArrayTransformNext(transformRecv.method, prev, rawArgSnaps, callNode.arguments),
+    )) {
+      recordPossibleThrow();
+    }
+    if (transformRecv.method === 'unshift') return;
+    const out = transformRecv.method === 'splice'
+      ? computeSpliceOutcome(elems, rawArgSnaps, callNode.arguments).removed
+      : computeArrayTransformNext(transformRecv.method, elems, rawArgSnaps, callNode.arguments);
+    if (out.length && hasInterestingSnap(out)) {
+      recordCallReturnIndexed(callReturnIndexed, callNode, out);
+    }
+  };
+
   const walkCronCall = (node) => {
     walk(node.callee);
     const indirectKind = indirectCallKind(node.callee);
@@ -7053,6 +7249,7 @@ function checkCronTimezone(file, src, ast) {
     const bindBaseKind = isBindCall ? evalCronKind(node.callee.object, scopes, callReturnKinds) : CRON_NONE;
     const pushReceiver = snapshotArrayPushReceiver(node.callee, scopes, findCronOwnerScope, callReturnIndexed);
     const popShiftRecv = snapshotArrayPopShiftReceiver(node.callee, scopes, findCronOwnerScope, callReturnIndexed);
+    const transformRecv = snapshotArrayTransformReceiver(node.callee, scopes, findCronOwnerScope, callReturnIndexed);
     const copyRecvElems = snapshotArrayCopyElems(
       node.callee, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed, scopes,
     );
@@ -7078,6 +7275,7 @@ function checkCronTimezone(file, src, ast) {
     applyCronObjectAssign(node, rawArgSnaps);
     applyCronArrayPush(pushReceiver, rawArgSnaps);
     walkCronPopShiftCall(node, popShiftRecv);
+    walkCronArrayTransformCall(node, transformRecv, rawArgSnaps);
     applyCronBindCall(node, rawArgSnaps, bindTargetEntries, bindBaseKind);
     if (cronCallViolatesEtTimezone(calleeKind, effectiveArgSnaps)) {
       recordCronHit(node);
