@@ -9242,10 +9242,19 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     return joinVirtualExitList([virtualReturnCollector.suspendExits, virtualReturnCollector.exitScopes, fallthrough]);
   };
 
-  const invokeVirtualFn = (fnNode, callArgs, callNode = null, fnDepth = null, forceAwaited = false) => {
-    if (!fnNode?.body || fnNode.generator || activeVirtualFns.has(fnNode)) return;
+  const resolveVirtualIterableElements = (rightNode, curScopes) => {
+    const rhs = evalVirtualBinding(rightNode, curScopes, 0, allocObjId);
+    if (rhs?.elements) return rhs.elements;
+    if (isNamedProp(rightNode?.callee, 'values') && rightNode.callee?.object?.name === 'Object' && rightNode.arguments?.[0]) {
+      const objEntry = evalVirtualBinding(rightNode.arguments[0], curScopes, 0, allocObjId);
+      if (objEntry?.props?.size) return Array.from(objEntry.props.values());
+    }
+    return null;
+  };
+
+  const invokeVirtualFnWithArgs = (fnNode, expandedArgs, callNode = null, fnDepth = null, forceAwaited = false) => {
+    if (!fnNode?.body || fnNode.generator || activeVirtualFns.has(fnNode)) return null;
     activeVirtualFns.add(fnNode);
-    const expandedArgs = expandVirtualCallArgs(callArgs, scopes);
     const callerScopes = scopes;
     const lexDepth = Math.min(fnDepth || callerScopes.length, callerScopes.length);
     const isUnawaitedAsync = Boolean(fnNode.async && !forceAwaited && (!callNode || !awaitedCalls.has(callNode)));
@@ -9269,9 +9278,13 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     controlFrames = [];
     finallyTraps = [];
     let finalOuter = null;
+    let retEntry = null;
     try {
       finalOuter = evalVirtualFnBody(fnNode, expandedArgs, fnScope, lexDepth, isUnawaitedAsync);
-      if (callNode && !isUnawaitedAsync && collector.entry) callReturnEntries.set(callNode, cloneVirtualEntry(collector.entry));
+      if (!isUnawaitedAsync && collector.entry) {
+        retEntry = cloneVirtualEntry(collector.entry);
+        if (callNode) callReturnEntries.set(callNode, cloneVirtualEntry(retEntry));
+      }
     } finally {
       virtualReturnCollector = savedRet;
       terminated = savedTerm;
@@ -9284,6 +9297,163 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       activeVirtualFns.delete(fnNode);
     }
     scopes = reassembleCallerScopes(finalOuter, callerScopes, lexDepth);
+    return retEntry;
+  };
+
+  const invokeVirtualFn = (fnNode, callArgs, callNode = null, fnDepth = null, forceAwaited = false) => (
+    invokeVirtualFnWithArgs(fnNode, expandVirtualCallArgs(callArgs, scopes), callNode, fnDepth, forceAwaited)
+  );
+
+  const VIRTUAL_ARRAY_ITERATORS = new Set([
+    'forEach', 'map', 'flatMap', 'filter', 'some', 'every', 'find', 'findLast', 'findIndex', 'findLastIndex',
+  ]);
+  const VIRTUAL_ARRAY_SHORT_CIRCUIT = new Set(['some', 'every', 'find', 'findLast', 'findIndex', 'findLastIndex']);
+  const VIRTUAL_ARRAY_TRANSFORMS = new Set(['slice', 'concat', 'reverse', 'toReversed', 'flat']);
+
+  const makeVirtualNumEntry = (n) => ({
+    virtualState: null, boolVal: n !== 0, strVal: null, objIds: null, props: null,
+  });
+
+  const makeVirtualArrayEntry = (elements) => ({
+    virtualState: null, boolVal: true, strVal: null, objIds: null, props: null, elements,
+  });
+
+  const applyVirtualArrayTransformReturn = (node, methodName, elements) => {
+    let out = elements.map((el) => cloneVirtualEntry(el));
+    if (methodName === 'reverse' || methodName === 'toReversed') out.reverse();
+    else if (methodName === 'flat') {
+      out = out.flatMap((el) => (el?.elements ? el.elements.map((sub) => cloneVirtualEntry(sub)) : [el]));
+    } else if (methodName === 'concat') {
+      for (const arg of node.arguments || []) {
+        const entry = evalVirtualBinding(arg, scopes, 0, allocObjId);
+        if (entry?.elements) out.push(...entry.elements.map((sub) => cloneVirtualEntry(sub)));
+        else out.push(cloneVirtualEntry(entry));
+      }
+    } else if (methodName === 'slice' && (node.arguments || []).every((a) => a?.type === 'NumericLiteral')) {
+      const start = node.arguments[0]?.value ?? 0;
+      const end = node.arguments[1]?.value;
+      out = out.slice(start, end);
+    }
+    callReturnEntries.set(node, makeVirtualArrayEntry(out));
+  };
+
+  const storeArrayIterReturn = (node, methodName, collected) => {
+    if (methodName === 'map' || methodName === 'flatMap' || methodName === 'filter') {
+      callReturnEntries.set(node, makeVirtualArrayEntry(collected.items));
+    } else if ((methodName === 'find' || methodName === 'findLast') && collected.found) {
+      callReturnEntries.set(node, cloneVirtualEntry(collected.found));
+    }
+  };
+
+  const collectIterStepResult = (collected, methodName, el, ret) => {
+    if (methodName === 'map') collected.items.push(ret || null);
+    else if (methodName === 'flatMap') {
+      if (ret?.elements) collected.items.push(...ret.elements.map((sub) => cloneVirtualEntry(sub)));
+      else if (ret) collected.items.push(ret);
+    } else if (methodName === 'filter' && ret?.boolVal !== false) {
+      collected.items.push(cloneVirtualEntry(el));
+    } else if (methodName === 'find' && ret?.boolVal !== false && !collected.found) {
+      collected.found = el;
+    } else if (methodName === 'findLast' && ret?.boolVal !== false) {
+      collected.found = el;
+    }
+  };
+
+  const runVirtualArrayIter = (node, methodName, receiver, elements, cb) => {
+    if (!elements.length) {
+      if (methodName === 'map' || methodName === 'flatMap' || methodName === 'filter') {
+        callReturnEntries.set(node, makeVirtualArrayEntry([]));
+      }
+      return;
+    }
+    const arrSlot = { entry: receiver || makeVirtualArrayEntry(elements), isMissingOrUndef: false };
+    if (elements.length > 16) {
+      const joined = elements.reduce((acc, el) => (acc ? joinVirtualEntries(acc, el) : cloneVirtualEntry(el)), null);
+      invokeVirtualFnWithArgs(
+        cb.fnNode,
+        [{ entry: joined, isMissingOrUndef: !joined }, { entry: null, isMissingOrUndef: true }, arrSlot],
+        null,
+        cb.fnDepth,
+        false,
+      );
+      return;
+    }
+    const shortCircuit = VIRTUAL_ARRAY_SHORT_CIRCUIT.has(methodName);
+    const collected = { items: [], found: null };
+    elements.forEach((el, idx) => {
+      const beforeStep = shortCircuit && idx > 0 ? cloneVirtualScopes(scopes) : null;
+      const ret = invokeVirtualFnWithArgs(
+        cb.fnNode,
+        [
+          { entry: el || null, isMissingOrUndef: !el },
+          { entry: makeVirtualNumEntry(idx), isMissingOrUndef: false },
+          arrSlot,
+        ],
+        null,
+        cb.fnDepth,
+        false,
+      );
+      if (beforeStep) scopes = joinVirtualScopes(beforeStep, scopes);
+      collectIterStepResult(collected, methodName, el, ret);
+    });
+    storeArrayIterReturn(node, methodName, collected);
+  };
+
+  const runVirtualArrayReduce = (node, methodName, receiver, elements, cb) => {
+    const ordered = methodName === 'reduceRight' ? [...elements].reverse() : elements;
+    const hasSeed = (node.arguments || []).length >= 2;
+    let acc = hasSeed ? evalVirtualBinding(node.arguments[1], scopes, 0, allocObjId) : (ordered[0] || null);
+    const startIdx = hasSeed ? 0 : 1;
+    const arrSlot = { entry: receiver || makeVirtualArrayEntry(elements), isMissingOrUndef: false };
+    for (let idx = startIdx; idx < ordered.length && idx < 16; idx += 1) {
+      const el = ordered[idx];
+      acc = invokeVirtualFnWithArgs(
+        cb.fnNode,
+        [
+          { entry: acc, isMissingOrUndef: !acc },
+          { entry: el || null, isMissingOrUndef: !el },
+          { entry: makeVirtualNumEntry(idx), isMissingOrUndef: false },
+          arrSlot,
+        ],
+        null,
+        cb.fnDepth,
+        false,
+      );
+    }
+    if (acc) callReturnEntries.set(node, cloneVirtualEntry(acc));
+  };
+
+  const applyVirtualArrayFrom = (node) => {
+    const src = node.arguments?.[0];
+    const elements = src ? resolveVirtualIterableElements(src, scopes) : null;
+    if (!elements) return;
+    const mapCb = node.arguments?.[1] ? evalVirtualBinding(node.arguments[1], scopes, 0, allocObjId) : null;
+    if (mapCb?.fnNode) runVirtualArrayIter(node, 'map', null, elements, mapCb);
+    else callReturnEntries.set(node, makeVirtualArrayEntry(elements.map((el) => cloneVirtualEntry(el))));
+  };
+
+  const applyVirtualArrayCall = (node) => {
+    if (!isMemberLike(node.callee)) return;
+    const methodName = memberPropName(node.callee);
+    if (!methodName) return;
+    if (node.callee.object?.type === 'Identifier' && node.callee.object.name === 'Array' && methodName === 'from') {
+      applyVirtualArrayFrom(node);
+      return;
+    }
+    const receiver = evalVirtualBinding(node.callee.object, scopes, 0, allocObjId);
+    const elements = resolveVirtualIterableElements(node.callee.object, scopes);
+    if (!elements) return;
+    if (VIRTUAL_ARRAY_TRANSFORMS.has(methodName)) {
+      applyVirtualArrayTransformReturn(node, methodName, elements);
+      return;
+    }
+    const isIter = VIRTUAL_ARRAY_ITERATORS.has(methodName);
+    const isReduce = methodName === 'reduce' || methodName === 'reduceRight';
+    if (!isIter && !isReduce) return;
+    const cb = node.arguments?.[0] ? evalVirtualBinding(node.arguments[0], scopes, 0, allocObjId) : null;
+    if (!cb?.fnNode) return;
+    if (isReduce) runVirtualArrayReduce(node, methodName, receiver, elements, cb);
+    else runVirtualArrayIter(node, methodName, receiver, elements, cb);
   };
 
   const resolveVirtualCalledFn = (node) => {
@@ -9308,6 +9478,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     applyVirtualObjectAssign(node, scopes, allocObjId);
     const called = resolveVirtualCalledFn(node);
     if (called) invokeVirtualFn(called.fnNode, called.args, node, called.fnDepth, Boolean(called.forceAwaited));
+    else applyVirtualArrayCall(node);
     const c = node.callee;
     const isMockCall = isNamedProp(c, 'mock') || isNamedProp(c, 'doMock');
     if (!isMockCall || c.object?.type !== 'Identifier' || c.object.name !== 'jest') return;
@@ -9463,16 +9634,6 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       return;
     }
     bindVirtualPattern(left, itemEntry, isMissing, (name, val) => findVirtualScopeForName(scopes, name).set(name, val));
-  };
-
-  const resolveVirtualIterableElements = (rightNode, curScopes) => {
-    const rhs = evalVirtualBinding(rightNode, curScopes, 0, allocObjId);
-    if (rhs?.elements) return rhs.elements;
-    if (isNamedProp(rightNode?.callee, 'values') && rightNode.callee?.object?.name === 'Object' && rightNode.arguments?.[0]) {
-      const objEntry = evalVirtualBinding(rightNode.arguments[0], curScopes, 0, allocObjId);
-      if (objEntry?.props?.size) return Array.from(objEntry.props.values());
-    }
-    return null;
   };
 
   const runLoopPostBody = (node, endScopes) => {
