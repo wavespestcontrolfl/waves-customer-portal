@@ -72,8 +72,8 @@ function makeLeadEmail(overrides = {}) {
     from_address: 'alex@example.com',
     from_name: 'Alex Example',
     reply_to: null,
-    subject: 'Ants in kitchen — looking for pest control',
-    body_text: 'Hi, we have ants in our kitchen in Lakewood Ranch and would like a quote.',
+    subject: 'Ants at our house — looking for pest control',
+    body_text: 'Hi, we have ants at our home in Lakewood Ranch and would like a quote.',
     label_ids: ['INBOX'],
     message_id: '<msg-1@example.com>',
     received_at: '2026-12-01T15:00:00Z',
@@ -95,7 +95,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDbOps = [];
-    mockLeadRow = null;
+    mockLeadRow = { status: 'new', service_interest: 'General pest control' };
     mockEmailRow = null;
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
@@ -156,8 +156,10 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     // Termite / WDO stays held as draft
     expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ subject: 'WDO termite inspection quote' }), tone: 'lead' }))
       .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
-    // Commercial / HOA / hotel stays held as draft (including HTML-only body)
+    // Commercial / HOA / hotel / office kitchen stays held as draft (including HTML-only body)
     expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ body_text: 'Need commercial pest bid for our restaurant.' }), tone: 'lead' }))
+      .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
+    expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ subject: 'Ants', body_text: 'Ants in our office kitchen.' }), tone: 'lead' }))
       .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
     expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ body_text: '', body_html: '<p>Ants in our hotel lobby</p>' }), tone: 'lead' }))
       .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
@@ -286,7 +288,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
         extracted: { property_type: 'residential' },
       }),
     };
-    mockLeadRow = { service_interest: 'Subterranean termite treatment' };
+    mockLeadRow = { status: 'new', service_interest: 'Subterranean termite treatment' };
 
     const res = await draftReplyForEmail(makeLeadEmail({ subject: 'Question about my home', body_text: 'Please send info for our house.' }), {
       customer: null,
@@ -295,6 +297,39 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
 
     expect(res).toBe('draft-123');
     expect(mockGmail.createDraft).toHaveBeenCalledTimes(1);
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('already-contacted lead, generated price/booking claim, and missing threading Message-ID downgrade to draft', async () => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+
+    // Staff already called the lead (status !== 'new') → keep as draft
+    mockLeadRow = { status: 'contacted', service_interest: 'Ants' };
+    const contactedRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(contactedRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Model invents a price → downgrade to draft
+    mockLeadRow = { status: 'new', service_interest: 'Ants' };
+    mockDispatchWithFallback.mockResolvedValueOnce({
+      ok: true,
+      text: 'Hi there,\n\nGeneral pest control for your home is $39/month. Reply to get started!',
+    });
+    const pricedRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(pricedRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Missing Message-ID (cannot thread reliably) → downgrade to draft
+    mockGmail.getMessage.mockResolvedValueOnce({ message_id: null });
+    const unthreadedRes = await draftReplyForEmail(makeLeadEmail({ message_id: null }), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(unthreadedRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 });
