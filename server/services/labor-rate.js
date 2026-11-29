@@ -13,15 +13,15 @@
  */
 
 const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 
 const DEFAULT_LABOR_RATE = 35;
-const BARE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function toDateString(value) {
   if (value == null || value === '') return null;
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (BARE_DATE_RE.test(trimmed)) return trimmed;
+    if (validDateOnly(trimmed)) return trimmed;
     const parsed = new Date(trimmed);
     return Number.isNaN(parsed.getTime()) ? null : etDateString(parsed);
   }
