@@ -6143,5 +6143,80 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         jest.doMock('../utils/date-only', () => ({}), options);
       `)).toEqual([]);
     });
+
+    test('preserves helper exit states on conditional returns, evaluates logical virtual expressions, and tracks property deletions', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        function disable(stop) {
+          if (stop) return;
+          options.virtual = false;
+        }
+        disable(true);
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        function disable(stop) {
+          if (stop) return;
+          options.virtual = false;
+        }
+        disable(cond);
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        function disable(stop) {
+          if (stop) return;
+          options.virtual = false;
+        }
+        disable(false);
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        jest.doMock('../utils/date-only', () => ({}), { virtual: false || true });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: true && 1 });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: null ?? 'yes' });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: undefined ?? true });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: true ? 'ok' : false });
+      `).map((h) => h.spec)).toEqual([
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+      ]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        jest.doMock('../utils/date-only', () => ({}), { virtual: false || false });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: true && false });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: false ?? true });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: 0 ?? true });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: !(false || true) });
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        delete options.virtual;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        const alias = options;
+        delete alias.virtual;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const a = { virtual: true };
+        const b = { virtual: true };
+        const chosen = cond ? a : b;
+        delete chosen.virtual;
+        jest.doMock('../utils/date-only', () => ({}), a);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+    });
   });
 });
