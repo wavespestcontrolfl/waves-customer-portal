@@ -2601,4 +2601,40 @@ describe('outbound audio volume optimizer (LUT gain + soft-clip limiter)', () =>
     expect(pickHoldingReply('Do you treat wasps and ghost ants?')).toBe('One second while I check that for you.');
     expect(pickHoldingReply('Hello there')).toBe('Still pulling that up.');
   });
+
+  test('slow delegation holding line classifies only caller words, never the preceding agent sentence', async () => {
+    let releaseAsk;
+    const brain = {
+      ask: jest.fn((_text, opts) => new Promise((resolve) => {
+        // Trigger the soft holding callback once ask starts
+        setImmediate(() => { if (opts && opts.onSoft) opts.onSoft(); });
+        releaseAsk = () => resolve('Quarterly pest starts at $139.');
+      })),
+      end: jest.fn(async () => {}),
+    };
+    const t = setup({
+      deps: {
+        toolsOn: () => true,
+        brainFactory: async () => brain,
+        transcriptQuietMs: 0,
+        brainSoftMs: 5000,
+        brainHardMs: 20000,
+      },
+    });
+    await t.ready();
+    // Agent mentions open appointment times first; caller then asks about pricing.
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Would you like me to check open appointment times tomorrow?', start_ms: 100, end_ms: 900 });
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'How much does it cost?', start_ms: 1200, end_ms: 1900 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-price', target: 'client' }, offset_ms: 100 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price'));
+    const holdMsg = t.openai.sent.find((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price');
+    expect(holdMsg.content).toBe('Let me check pricing on that.');
+    // Brain still received the full combined prompt (agent + caller)
+    expect(brain.ask.mock.calls[0][0]).toContain('Agent just said: Would you like me to check open appointment times tomorrow?');
+    expect(brain.ask.mock.calls[0][0]).toContain('Caller said: How much does it cost?');
+    releaseAsk();
+    await waitFor(() => t.openai.sent.filter((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price').length === 2);
+    t.twilioStop();
+    await finalized(t);
+  });
 });

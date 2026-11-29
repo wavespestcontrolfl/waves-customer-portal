@@ -928,11 +928,7 @@ class LiveBridge {
       const range = this.openRange(offsetMs); // this delegation's words, bound now, not when it reaches the front of the queue
       // A timer armed at ARRIVAL: a delegation still waiting for its turn (or for the brain to open) when its 20 s run out is
       // answered with the timeout line then, not whenever the queue reaches it. One already running is bounded by the brain's own deadline.
-      const promptHint = range.prompt
-        || this.callerPending.text
-        || (this.callerRecent.length ? this.callerRecent[this.callerRecent.length - 1].text : '')
-        || '';
-      const entry = { id, expired: false, started: false, timer: null, softTimer: null, stillSaid: false, promptHint };
+      const entry = { id, expired: false, started: false, timer: null, softTimer: null, stillSaid: false, range };
       entry.timer = setTimeout(() => this.expireQueued(entry), this.deps.brainHardMs);
       if (entry.timer.unref) entry.timer.unref();
       this.delegationTimers.add(entry.timer);
@@ -1072,7 +1068,11 @@ class LiveBridge {
       words = clean(range.fallback.map((u) => u.text).join(' ')).slice(-CALLER_TEXT_MAX_CHARS);
       startMs = range.fallback.length ? range.fallback[range.fallback.length - 1].startMs : null;
     }
-    if (!words) return '';
+    if (!words) {
+      range.callerWords = '';
+      return '';
+    }
+    range.callerWords = words;
     const before = this.agentRecent.filter((u) => startMs === null || u.startMs === null || u.startMs < startMs);
     const agent = before.length ? clean(before[before.length - 1].text).slice(-AGENT_TEXT_MAX_CHARS) : '';
     return agent ? `Agent just said: ${agent}\nCaller said: ${words}` : words;
@@ -1113,11 +1113,20 @@ class LiveBridge {
   // What to say for one delegation, and whether the brain was asked (so its
   // times are kept). Never throws. A delegation past the soft deadline gets a
   // holding line through say(), then this returns the real answer.
+  static callerHintFor(range) {
+    if (!range) return '';
+    if (range.callerWords) return range.callerWords;
+    if (range.text) return range.text;
+    return Array.isArray(range.fallback) && range.fallback.length
+      ? range.fallback.map((u) => u.text).join(' ')
+      : '';
+  }
+
   sayStill(entry) {
     this.delegationTimers.delete(entry.softTimer);
     if (entry.stillSaid || entry.expired || entry.answered || this._finalizing) return;
     entry.stillSaid = true;
-    this.speak(entry.id, pickHoldingReply(entry.promptHint));
+    this.speak(entry.id, pickHoldingReply(LiveBridge.callerHintFor(entry.range)));
   }
 
   expireQueued(entry) {
@@ -1138,7 +1147,6 @@ class LiveBridge {
     if (this._finalizing) return { reply: DELEGATION_REPLY };
     const words = range.prompt;
     if (!words) return { reply: BRAIN_NO_WORDS_REPLY };
-    entry.promptHint = words;
     // A brain that is slow to open (a stalled database read) must not hold every queued
     // delegation without a word: past the bound the fixed sentence is the answer, and a
     // brain that opens later still serves the asks after it.
@@ -1168,7 +1176,7 @@ class LiveBridge {
     let reply;
     try {
       reply = await brain.ask(words, {
-        onSoft: () => { if (!entry.stillSaid) { entry.stillSaid = true; say(pickHoldingReply(entry.promptHint)); } }, // the arrival timer may have said it already
+        onSoft: () => { if (!entry.stillSaid) { entry.stillSaid = true; say(pickHoldingReply(LiveBridge.callerHintFor(entry.range))); } }, // the arrival timer may have said it already
         softMs: Math.max(0, brainSoftMs - waited),
         deadlineMs: brainHardMs - waited,
       });

@@ -9339,8 +9339,9 @@ recent-texts block, and the session's recent-emails block (last 30 days, up to
 3 messages: date, direction, and `voiceSafeText`-scrubbed subject/body — URLs,
 tokens, PANs, access codes, and prompt-injection lines stripped — injected strictly
 in the user-role `dataTurn`, never in `system`; full-tier + STIR/SHAKEN attestation A
-only, single-recipient non-CC/BCC correspondence with the account's email on file,
-strict `hasAlignedAuth` + allowed classification on inbound mail, excluding
+only, single-recipient non-CC/BCC correspondence with an email uniquely owned by this
+active account, Gmail `SENT`-without-`INBOX` required for staff replies, strict
+`hasAlignedAuth` + allowed classification on inbound mail, excluding
 `DRAFT`/`SPAM`/`TRASH`, and not fetched at all without full-tier attestation). Enforced in
 `relay-tools.ATTESTATION_ONLY_TOOLS` BEFORE the tool runs, so a new sensitive
 tool cannot be added without deciding which side of the line it is on; fails

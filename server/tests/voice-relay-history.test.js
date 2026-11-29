@@ -599,6 +599,20 @@ describe('Session RECENT TEXTS block', () => {
           body_text: 'Spoofed email must not appear.',
           received_at: '2026-11-27T16:00:00Z',
         },
+        {
+          customer_id: null,
+          from_address: 'contact@wavespestcontrol.com',
+          to_address: 'elena@example.com',
+          cc_address: '',
+          bcc_address: '',
+          reply_to: null,
+          authentication_results: null,
+          classification: 'customer_request',
+          label_ids: JSON.stringify(['INBOX']),
+          subject: 'Inbound spoofed Waves From',
+          body_text: 'Non-SENT row claiming Waves From must never bypass auth.',
+          received_at: '2026-11-27T16:15:00Z',
+        },
       ],
     });
     const ctx = await relayContext.resolveCallerContext(FROM, { callSid: CALL_SID });
@@ -615,6 +629,34 @@ describe('Session RECENT TEXTS block', () => {
     expect(ctx.dataTurn).not.toContain('Trash-labeled email');
     expect(ctx.dataTurn).not.toContain('Unclassified inbound email');
     expect(ctx.dataTurn).not.toContain('Unauthenticated spoof');
+    expect(ctx.dataTurn).not.toContain('Inbound spoofed Waves From');
+  });
+
+  test('buildRecentEmailsBlock fails closed when two non-deleted customers share the same email address', async () => {
+    primeDb({
+      customers: [
+        { ...CUSTOMER, email: 'shared@example.com' },
+        { id: 'c-2222', first_name: 'Other', phone: '+19415559999', email: 'shared@example.com' },
+      ],
+      emails: [
+        {
+          customer_id: null,
+          from_address: 'Waves Pest Control <contact@wavespestcontrol.com>',
+          to_address: 'shared@example.com',
+          cc_address: '',
+          bcc_address: '',
+          reply_to: null,
+          authentication_results: null,
+          classification: null,
+          label_ids: JSON.stringify(['SENT']),
+          subject: 'Private reply to other account',
+          body_text: 'Confidential details for the second account.',
+          received_at: '2026-11-27T17:00:00Z',
+        },
+      ],
+    });
+    const block = await relayHistory.buildRecentEmailsBlock(CUSTOMER_ID);
+    expect(block).toBeNull();
   });
 });
 

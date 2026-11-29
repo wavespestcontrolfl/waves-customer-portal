@@ -538,8 +538,10 @@ function formatSlots(slots, max = 4, rememberSlot = null, offerContext = null) {
   return (slots || []).slice(0, max).map((slot) => {
     const spoken = speakSlot(slot);
     if (!spoken) return null;
+    const stopsThatDay = slot && slot.stops_that_day != null ? Number(slot.stops_that_day) : 0;
     const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
-    const nearbyTag = Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MAX_MINUTES
+    const nearbyTag = Number.isFinite(stopsThatDay) && stopsThatDay > 0
+      && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MAX_MINUTES
       ? ' [tech already in your area]'
       : '';
     const ref = typeof rememberSlot === 'function' ? rememberSlot(slot, offerContext) : null;

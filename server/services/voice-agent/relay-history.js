@@ -286,7 +286,12 @@ function parseEmailLabels(value) {
   try { return JSON.parse(value || '[]'); } catch { return []; }
 }
 
-function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress) {
+function isSentByWaves(row) {
+  const labels = parseEmailLabels(row.label_ids);
+  return labels.includes('SENT') && !labels.includes('INBOX');
+}
+
+function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId) {
   const { extractEmailAddresses } = require('../email/email-customer-link');
   const { domainFromAddress } = require('../email/spam-blocker');
   const { ownMailboxAddress } = require('../email/email-source-tag');
@@ -300,8 +305,8 @@ function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress) {
   if (fromList.length !== 1 || toList.length !== 1) return false;
   const from = fromList[0];
   const to = toList[0];
-  const isOutbound = (labels.includes('SENT') && !labels.includes('INBOX')) || ownMailboxAddress(from) === mailboxAddress;
-  if (isOutbound) {
+  if (isSentByWaves(row)) {
+    if (row.customer_id != null && String(row.customer_id) !== String(customerId)) return false;
     return ownMailboxAddress(from) === mailboxAddress && to === customerEmail;
   }
   if (!ALLOWED_VOICE_EMAIL_CATEGORIES.has(String(row.classification || ''))) return false;
@@ -313,14 +318,10 @@ function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress) {
   return hasAlignedAuth(row.authentication_results, domainFromAddress(customerEmail), { strict: true });
 }
 
-function formatRecentEmailEntry(row, mailboxAddress) {
-  const { extractEmailAddresses } = require('../email/email-customer-link');
-  const { ownMailboxAddress } = require('../email/email-source-tag');
+function formatRecentEmailEntry(row) {
   const { extractTopReplyText, htmlReplyToText } = require('../newsletter-proof');
   const { speakDate } = require('./relay-context');
-  const labels = parseEmailLabels(row.label_ids);
-  const from = extractEmailAddresses(row.from_address)[0] || '';
-  const isOutbound = (labels.includes('SENT') && !labels.includes('INBOX')) || ownMailboxAddress(from) === mailboxAddress;
+  const isOutbound = isSentByWaves(row);
   let rawBody = '';
   if (String(row.body_text || '').trim()) {
     rawBody = extractTopReplyText(row.body_text);
@@ -336,20 +337,37 @@ function formatRecentEmailEntry(row, mailboxAddress) {
   return `${speakDate(row.received_at) || 'Undated'} — ${isOutbound ? 'Waves' : 'Customer'}: ${content}`;
 }
 
+async function resolveUniqueCustomerEmail(db, customerId) {
+  const { extractEmailAddresses } = require('../email/email-customer-link');
+  const customerRow = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('email');
+  const customerEmail = extractEmailAddresses(customerRow?.email)[0] || '';
+  if (!customerEmail) return null;
+  // Require unambiguous email ownership across non-deleted accounts: if two customers share an email
+  // address, SENT replies (which leave customer_id NULL) cannot be attributed safely, so fail closed.
+  const owners = await db('customers')
+    .whereNull('deleted_at')
+    .whereNotNull('email')
+    .whereRaw('LOWER(TRIM(email)) = ?', [customerEmail])
+    .select('id')
+    .limit(2);
+  if (!Array.isArray(owners) || owners.length !== 1 || String(owners[0].id) !== String(customerId)) return null;
+  return customerEmail;
+}
+
 /**
  * Session-start "recent emails" block — ONLY called for full-tier, STIR/SHAKEN
  * attested callers (same anti-spoofing and account-holder boundary as recent texts).
- * Strictly single-recipient, auth-aligned correspondence with the customer's email on file;
- * injected in the USER-ROLE data turn alongside recent texts, never into the system prompt.
+ * Strictly single-recipient, uniquely-owned, auth-aligned correspondence with the
+ * customer's email on file; injected in the USER-ROLE data turn alongside recent
+ * texts, never into the system prompt.
  */
 async function buildRecentEmailsBlock(customerId) {
   if (!customerId) return null;
   try {
     const db = require('../../models/db');
-    const { extractEmailAddresses, personSentFilter } = require('../email/email-customer-link');
+    const { personSentFilter } = require('../email/email-customer-link');
     const { ownMailboxAddress } = require('../email/email-source-tag');
-    const customerRow = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('email');
-    const customerEmail = extractEmailAddresses(customerRow?.email)[0] || '';
+    const customerEmail = await resolveUniqueCustomerEmail(db, customerId);
     if (!customerEmail) return null;
     const mailboxAddress = ownMailboxAddress(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
     const since = new Date(Date.now() - RECENT_EMAILS_DAYS * 24 * 60 * 60 * 1000);
@@ -369,15 +387,15 @@ async function buildRecentEmailsBlock(customerId) {
       .orderBy('received_at', 'desc')
       .limit(12)
       .select(
-        'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
+        'customer_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
         'authentication_results', 'classification', 'label_ids', 'subject',
         'body_text', 'body_html', 'snippet', 'received_at',
       );
     const matched = (rows || [])
-      .filter((row) => voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress))
+      .filter((row) => voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId))
       .slice(0, RECENT_EMAILS_BLOCK_LIMIT)
       .reverse()
-      .map((row) => formatRecentEmailEntry(row, mailboxAddress))
+      .map((row) => formatRecentEmailEntry(row))
       .filter(Boolean);
     if (!matched.length) return null;
     return [
