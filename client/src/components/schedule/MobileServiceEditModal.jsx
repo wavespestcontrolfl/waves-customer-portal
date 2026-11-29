@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { X, ChevronRight, Check } from 'lucide-react';
 import { apiErrorMessage } from './seriesMove';
-import AutoDispatchLockBox, { autoDispatchLockSeed } from './AutoDispatchLockBox';
+import AutoDispatchLockBox, { autoDispatchLockSeed, isCoveredByAskedTime } from './AutoDispatchLockBox';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -592,7 +592,7 @@ export default function MobileServiceEditModal({
           disabled={saving}
           boxSize={22}
           helperColor="#71717A"
-          coveredByAskedTime={service.customerAskedTime === true}
+          coveredByAskedTime={isCoveredByAskedTime(service, { hasWindowStart: Boolean(service.windowStart) })}
           rowProps={{ className: 'bg-white border-b border-hairline border-zinc-200 text-zinc-900', style: { padding: '14px 16px' } }}
         />
 
