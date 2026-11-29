@@ -20,9 +20,9 @@ const {
 const { MISTING_SERVICE_CATALOG_KEY: MISTING_SERVICE_KEY, MISTING_REFILL_CATALOG_KEY: MISTING_REFILL_KEY } = require('../utils/mosquito-misting-system');
 const areaAddOnGovernedRate = require('../services/area-addon-governed-rate');
 const { callAnthropic, callOpenAI } = require('../services/llm/call');
-const { isEnabled, discountStackingLive, reportPhotoContentLive, reportWriterRulesLive, visitPrepPhotosLive, tsFastCompleteLive } = require('../config/feature-gates');
+const { isEnabled, discountStackingLive, reportPhotoContentLive, reportWriterRulesLive, visitPrepPhotosLive } = require('../config/feature-gates');
 const { techWorkDaysLive } = require('../config/feature-gates');
-const { lawnReserviceFastCompleteLive, lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = require('../config/feature-gates');
+const { lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = require('../config/feature-gates');
 const { isReserviceVisit } = require('../services/reservice-asks');
 const { percentageDiscountDollars, stackGroupConflict: discountStackGroupConflict } = require('../services/discount-stack');
 const { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } = require('../../shared/legacy-visit-money-submission.cjs');
@@ -6356,9 +6356,9 @@ async function loadLinkedProjectsByServiceId(serviceIds) {
 
 async function loadProjectCompletionContextByServiceId(services) {
   const rows = Array.isArray(services) ? services : [];
-  // GATE_TS_FAST_COMPLETE alone: every tech completes T&S on the Fast Complete
-  // sheet (owner 2026-10-01, no per-tech flag).
-  const treeShrubFastCompleteEnabled = tsFastCompleteLive();
+  // Every tech completes Tree & Shrub on the Fast Complete sheet (owner
+  // 2026-10-01, no per-tech flag); constant true for pre-deploy client tabs.
+  const treeShrubFastCompleteEnabled = true;
   const linkedProjectsByServiceId = await loadLinkedProjectsByServiceId(rows.map((s) => s.id));
   const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
   const addOnVisits = await areaAddOnVisitIdsForFeed(rows);
@@ -6428,10 +6428,9 @@ async function loadProjectCompletionContextByServiceId(services) {
       // combined visit. The client also needs the map known on
       // (pest-fast-complete.js isTypedReportEligible).
       stationFastCompleteEnabled: require('../services/visit-station-facts').stationFastCompleteEnabled(completionProfile),
-      // GATE_LAWN_RESERVICE_FAST_COMPLETE: TechHomePage opens the one-screen
-      // lawn re-service sheet (instead of the typed Dispatch form) when on.
-      // Read at call time; no per-tech flag.
-      lawnReserviceFastCompleteEnabled: lawnReserviceFastCompleteLive(),
+      // Every tech opens the one-screen lawn re-service sheet (instead of the
+      // typed Dispatch form); constant true for pre-deploy client tabs.
+      lawnReserviceFastCompleteEnabled: true,
       // GATE_RESERVICE_ASKS (step S2a): the Fast Complete sheet asks the tech to answer each thing the customer told us.
       // A pest or lawn re-service only (never the rodent trapping follow-up); the catalog key is the completion profile's.
       reserviceAsksEnabled: reserviceAsksLive()
@@ -7271,6 +7270,24 @@ router.get('/on-hold', requireAdmin, async (req, res, next) => {
     if (!visitHoldService.visitHoldLive()) return visitHoldOff(res);
     return res.json({ enabled: true, visits: await visitHoldService.listHeldVisits({ conn: db }) });
   } catch (err) { next(err); }
+});
+
+// GET /api/admin/schedule/open-hours-fill — interactive Fill Open Hours board (read-only, $0).
+router.get('/open-hours-fill', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
+    return res.json(board);
+  } catch (err) { return next(err); }
+});
+
+// POST /api/admin/schedule/open-hours-fill/refresh — same-day re-read after cancellations ($0).
+router.post('/open-hours-fill/refresh', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
+    return res.json(board);
+  } catch (err) { return next(err); }
 });
 
 // POST /api/admin/schedule/:id/hold { note? } — put one visit on hold.

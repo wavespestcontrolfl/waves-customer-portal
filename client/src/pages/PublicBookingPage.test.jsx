@@ -67,7 +67,7 @@ const availabilityPayload = () => ({
   slots: [{ start_time: '09:00' }],
 });
 
-function stubFetch({ config, confirmMode, browseDay } = {}) {
+function stubFetch({ config, confirmMode, browseDay, defaultPayload } = {}) {
   const fetchMock = vi.fn(async (url) => {
     const parsed = new URL(String(url), 'https://portal.test');
     if (parsed.pathname.endsWith('/booking/config')) {
@@ -83,7 +83,7 @@ function stubFetch({ config, confirmMode, browseDay } = {}) {
       if (browseDay) return jsonResponse({ capture_token: 'capture-2', days: [browseDay], slots: [] });
       return jsonResponse({ error: 'unavailable' }, 503);
     }
-    return jsonResponse(availabilityPayload());
+    return jsonResponse(defaultPayload || availabilityPayload());
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -627,5 +627,68 @@ describe('PublicBookingPage ?service= names', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Choose 9:00 AM/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue →' }));
     expect(await screen.findByText(/Thursday, July 30 · 9:00 AM – 11:00 AM/)).toBeInTheDocument();
+  });
+
+  it('restores a beyond-window ?slot= date by fetching date_from/date_to before falling back', async () => {
+    const farDay = futureDay(40);
+    const fetchMock = stubFetch({
+      config: { enabled: true, multi_service: false },
+      browseDay: { date: farDay, fullDate: 'Saturday, September 5', nearby: false, slots: [{ start_time: '13:00', start_label: '1:00 PM' }] },
+    });
+    renderAt(`/book?slot=${encodeURIComponent(`${farDay}|13:00`)}`);
+    await fillAddress();
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const chosen = await screen.findByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ });
+    expect(chosen).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /Continue/ })).toBeEnabled();
+    expect(screen.queryByText(/Your earlier time just filled/i)).not.toBeInTheDocument();
+    const calls = availabilityCalls(fetchMock).map(([url]) => new URL(String(url), 'https://portal.test'));
+    expect(calls.some((u) => u.searchParams.get('date_from') === farDay && u.searchParams.get('date_to') === farDay)).toBe(true);
+  });
+
+  it('restores a beyond-window ?slot= date even when the default 2-week window returns zero days', async () => {
+    const farDay = futureDay(40);
+    stubFetch({
+      config: { enabled: true, multi_service: false },
+      defaultPayload: { capture_token: 'capture-1', days: [], slots: [] },
+      browseDay: { date: farDay, fullDate: 'Saturday, September 5', nearby: false, slots: [{ start_time: '13:00', start_label: '1:00 PM' }] },
+    });
+    renderAt(`/book?slot=${encodeURIComponent(`${farDay}|13:00`)}`);
+    await fillAddress();
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const chosen = await screen.findByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ });
+    expect(chosen).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(/No times available in the next 2 weeks/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Continue/ })).toBeEnabled();
+  });
+
+  it('ignores slow beyond-window recovery once the customer selects another slot manually', async () => {
+    const farDay = futureDay(40);
+    let resolveFar;
+    const farPromise = new Promise((r) => { resolveFar = r; });
+    const fetchMock = vi.fn(async (url) => {
+      const parsed = new URL(String(url), 'https://portal.test');
+      if (parsed.pathname.endsWith('/booking/config')) return jsonResponse({ enabled: true, multi_service: false });
+      if (parsed.searchParams.has('date_from')) return farPromise;
+      return jsonResponse(availabilityPayload());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt(`/book?slot=${encodeURIComponent(`${farDay}|13:00`)}`);
+    await fillAddress();
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const nineAm = await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
+    fireEvent.click(nineAm);
+    expect(nineAm).toHaveAttribute('aria-pressed', 'true');
+
+    resolveFar(jsonResponse({
+      capture_token: 'capture-2',
+      days: [{ date: farDay, fullDate: 'Saturday, September 5', nearby: false, slots: [{ start_time: '13:00', start_label: '1:00 PM' }] }],
+      slots: [],
+    }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Choose 9:00 AM/ })).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(screen.queryByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ })).not.toBeInTheDocument();
   });
 });

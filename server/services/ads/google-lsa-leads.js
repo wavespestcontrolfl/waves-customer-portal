@@ -671,10 +671,174 @@ async function runLeadSync() {
   const counts = await dbStep('match', () => matchOpenLeads());
   const refilled = await dbStep('refill', () => refillMatches());
   const relabel = await dbStep('relabel', () => relabelMatches());
-  logger.info(`[google-lsa-leads] Stored ${stored} leads (${since} to ${until}); matched ${counts.matched}, ambiguous ${counts.ambiguous}, unmatched ${counts.unmatched}, waiting ${counts.pending}, refilled ${refilled}; relabeled ${relabel.relabeled}, created ${relabel.created}, kept ${relabel.kept}, waiting ${relabel.retry}, failed ${relabel.failed}`);
+  const repoint = await dbStep('repoint', () => repointMatchedLeadSources());
+  logger.info(`[google-lsa-leads] Stored ${stored} leads (${since} to ${until}); matched ${counts.matched}, ambiguous ${counts.ambiguous}, unmatched ${counts.unmatched}, waiting ${counts.pending}, refilled ${refilled}; relabeled ${relabel.relabeled}, created ${relabel.created}, kept ${relabel.kept}, waiting ${relabel.retry}, failed ${relabel.failed}; repointed ${repoint.repointed}, skipped ${repoint.skipped}, repoint_failed ${repoint.failed}`);
   // A lead that failed is retried next run; the throw puts it in job_health.
   if (relabel.failed) throw new Error(`database step relabel, ${relabel.failed} lead(s) failed`);
-  return { configured: true, leads: stored, ...counts, refilled, relabel };
+  if (repoint.failed) throw new Error(`database step repoint, ${repoint.failed} lead(s) failed`);
+  return { configured: true, leads: stored, ...counts, refilled, relabel, repoint };
+}
+
+// ---------------------------------------------------------------------------
+// Step C: repoint proven LSA calls on leads.lead_source_id so the Leads screen,
+// Lead Sources tab, and Dashboard attribution show Google Local Services Ads
+// instead of Website — Bradenton (city page). Only repoints call-origin leads
+// with no persisted first-touch source_evidence whose current lead_source_id is
+// empty or an organic Bradenton office line row and whose funnel row is already
+// proven google_lsa for the same call.
+// ---------------------------------------------------------------------------
+const LSA_LEAD_SOURCE_NAME = 'Google Local Services Ads';
+const REPOINTABLE_RELABEL_RESULTS = ['relabeled', 'created', 'already_lsa'];
+const REPOINTABLE_OFFICE_TYPES = new Set(['main_site', 'website_organic']);
+
+function findActivePhoneLessLsaSource(conn) {
+  return conn('lead_sources')
+    .where({ source_type: 'google_lsa', is_active: true })
+    .whereNull('twilio_phone_number')
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .first('id', 'name', 'source_type', 'channel');
+}
+
+async function ensureLsaLeadSource() {
+  const existing = await findActivePhoneLessLsaSource(db);
+  if (existing) return existing;
+
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`lead_source:${LSA_LEAD_SOURCE_NAME}`]);
+    const again = await findActivePhoneLessLsaSource(trx);
+    if (again) return again;
+
+    const [source] = await trx('lead_sources')
+      .insert({
+        name: LSA_LEAD_SOURCE_NAME,
+        source_type: 'google_lsa',
+        channel: 'paid',
+        cost_type: 'paid',
+        twilio_phone_number: null,
+        is_active: true,
+        notes: 'Google Local Services Ads calls matched by phone and time (ads/google-lsa-leads.js). No phone number is stored here so ordinary Bradenton office calls stay organic.',
+        created_at: new Date(),
+        updated_at: new Date(),
+      })
+      .returning(['id', 'name', 'source_type', 'channel']);
+    return source;
+  });
+}
+
+async function loadLsaOfficeSourceIds() {
+  const rows = await db('lead_sources')
+    .whereNotNull('twilio_phone_number')
+    .select('id', 'source_type', 'twilio_phone_number');
+  const ids = new Set();
+  for (const row of rows) {
+    if (
+      REPOINTABLE_OFFICE_TYPES.has(String(row.source_type || '').toLowerCase())
+      && samePhone(row.twilio_phone_number, LSA_PROFILE_PHONE)
+    ) {
+      ids.add(String(row.id));
+    }
+  }
+  return ids;
+}
+
+function canRepointLeadSource(lead, officeSourceIds, lsaSourceId) {
+  if (!lead || lead.deleted_at) return false;
+  const { hasPersistedSourceEvidence, isCallOriginLead } = require('../lead-source-evidence');
+  if (!isCallOriginLead(lead)) return false;
+  if (hasPersistedSourceEvidence(lead.extracted_data)) return false;
+  const sourceId = lead.lead_source_id == null ? null : String(lead.lead_source_id);
+  if (lsaSourceId && sourceId === String(lsaSourceId)) return false;
+  return sourceId === null || officeSourceIds.has(sourceId);
+}
+
+function sameLockedLsaMatch(current, lsaLead) {
+  return Boolean(
+    current
+    && current.match_basis === 'phone_time'
+    && REPOINTABLE_RELABEL_RESULTS.includes(current.relabel_result)
+    && String(current.lead_id) === String(lsaLead.lead_id)
+    && String(current.customer_id) === String(lsaLead.customer_id)
+    && String(current.call_log_id) === String(lsaLead.call_log_id)
+  );
+}
+
+async function repointLeadInTransaction(trx, lsaLead, lsaSourceId, officeSourceIds) {
+  const current = await trx('lsa_leads').where({ id: lsaLead.id }).forUpdate()
+    .first('lead_id', 'customer_id', 'call_log_id', 'match_basis', 'relabel_result');
+  if (!sameLockedLsaMatch(current, lsaLead)) return { skipped: 'match_changed' };
+
+  const lead = await trx('leads').where({ id: lsaLead.lead_id }).forUpdate()
+    .first('id', 'customer_id', 'twilio_call_sid', 'lead_source_id', 'first_contact_channel', 'lead_type', 'extracted_data', 'deleted_at');
+  if (!lead || lead.deleted_at || String(lead.customer_id || '') !== String(lsaLead.customer_id)) {
+    return { skipped: 'lead_changed' };
+  }
+  if (!canRepointLeadSource(lead, officeSourceIds, lsaSourceId)) {
+    return { skipped: 'kept_source' };
+  }
+
+  const proof = await callStillAttributable(trx, lsaLead, lead);
+  if (!proof.ok) return { skipped: proof.retry || proof.unproven || 'unproven' };
+
+  const attr = await trx('ad_service_attribution')
+    .where({ lead_id: lead.id })
+    .forUpdate()
+    .first('id', 'lead_source', 'source_call_id');
+  if (!attr || attr.lead_source !== 'google_lsa' || String(attr.source_call_id || '') !== String(lsaLead.call_log_id)) {
+    return { skipped: 'funnel_not_lsa' };
+  }
+
+  await trx('leads')
+    .where({ id: lead.id })
+    .update({ lead_source_id: lsaSourceId, updated_at: new Date() });
+  return { repointed: true };
+}
+
+async function repointMatchedLeadSources() {
+  const since = new Date(Date.now() - RELABEL_LOOKBACK_DAYS * 24 * 3600 * 1000);
+  const rows = await db('lsa_leads')
+    .where({ match_basis: 'phone_time' })
+    .whereIn('relabel_result', REPOINTABLE_RELABEL_RESULTS)
+    .whereNotNull('lead_id')
+    .whereNotNull('customer_id')
+    .whereNotNull('call_log_id')
+    .where('lead_created_at', '>=', since)
+    .orderBy('lead_created_at')
+    .select('id', 'call_log_id', 'lead_id', 'customer_id', 'relabel_result');
+  const counts = { repointed: 0, skipped: 0, failed: 0 };
+  if (!rows.length) return counts;
+
+  const officeSourceIds = await loadLsaOfficeSourceIds();
+  const leadIds = [...new Set(rows.map((r) => r.lead_id))];
+  const leadRows = await db('leads')
+    .whereIn('id', leadIds)
+    .whereNull('deleted_at')
+    .select('id', 'customer_id', 'lead_source_id', 'first_contact_channel', 'lead_type', 'extracted_data', 'deleted_at');
+  const leadById = new Map(leadRows.map((l) => [String(l.id), l]));
+
+  const candidates = [];
+  for (const row of rows) {
+    const lead = leadById.get(String(row.lead_id));
+    if (!lead || String(lead.customer_id || '') !== String(row.customer_id) || !canRepointLeadSource(lead, officeSourceIds, null)) {
+      counts.skipped += 1;
+      continue;
+    }
+    candidates.push(row);
+  }
+  if (!candidates.length) return counts;
+
+  const lsaSource = await ensureLsaLeadSource();
+  for (const lsaLead of candidates) {
+    try {
+      const out = await db.transaction((trx) => repointLeadInTransaction(trx, lsaLead, lsaSource.id, officeSourceIds));
+      if (out?.repointed) counts.repointed += 1;
+      else counts.skipped += 1;
+    } catch (err) {
+      logger.error(`[google-lsa-leads] database ${dbErrorText('repoint', err)}`);
+      counts.failed += 1;
+    }
+  }
+  return counts;
 }
 
 module.exports = {
@@ -707,6 +871,12 @@ module.exports = {
     relabelAction,
     relabelInTransaction,
     relabelMatches,
+    LSA_LEAD_SOURCE_NAME,
+    ensureLsaLeadSource,
+    loadLsaOfficeSourceIds,
+    canRepointLeadSource,
+    repointLeadInTransaction,
+    repointMatchedLeadSources,
     RELABEL_BASIS,
     dbErrorText,
     callHeldByOther,

@@ -27,7 +27,7 @@ const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { SELLABLE_MIN, SLOT_MIN } = require('./close-gaps');
 const { _internals: replan } = require('./index');
 const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
-const { applyAssignable, absentTechDays } = require('../technician-eligibility');
+const { applyAssignable, absentTechDays, loadTechShifts } = require('../technician-eligibility');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { ZONE_LABELS } = require('../scheduling/forecast-zones');
 const { RAIN_PCT } = require('../scheduling/rain-fit');
@@ -116,14 +116,30 @@ async function eligibility(conn, now) {
 
 const workable = (elig, day, techId) => !elig.blackout.has(day) && elig.techIds.includes(String(techId)) && !elig.absent.has(`${techId}:${day}`);
 
+function clipBlocksToShift(blocks, shift) {
+  if (!shift) return blocks;
+  const openMin = Math.max(DAY_OPEN, Math.ceil(shift.startMin / 60) * 60);
+  const closeMin = Math.min(DAY_CLOSE, shift.endMin);
+  return blocks
+    .map((b) => {
+      const start = Math.max(b.start, openMin);
+      const end = Math.min(b.start + b.min, closeMin);
+      return end - start >= SELLABLE_MIN ? { ...b, start, min: end - start } : null;
+    })
+    .filter(Boolean);
+}
+
 /**
  * Open blocks of the tech-days the re-plan did not plan, by the hour grid. `planned`: the `<day>|<tech>` keys the run
  * planned. Returns [{ day, technician_id, stops, blocks }].
  */
-async function unplannedDays(conn, planned, elig) {
+async function unplannedDays(conn, planned, elig, { includePlannedStopCounts = false, now = new Date() } = {}) {
   const { _internals: findTime } = require('../scheduling/find-time');
-  const days = findTime.enumerateDates(elig.from, elig.to);
+  const days = findTime.enumerateDates(elig.from, elig.to, { includeWeekends: includePlannedStopCounts });
   if (!elig.techIds.length || !days.length) return [];
+  const shiftOf = includePlannedStopCounts && typeof loadTechShifts === 'function'
+    ? await loadTechShifts(conn, { technicianIds: elig.techIds, now })
+    : () => null;
   // Untimed rows are read too: a day with one is left out (it is not empty), and they hold no hour.
   const rows = await require('../visit-hold').excludeHeld(conn('scheduled_services').whereBetween('scheduled_date', [elig.from, elig.to])
     .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
@@ -136,16 +152,19 @@ async function unplannedDays(conn, planned, elig) {
   const out = [];
   for (const day of days) {
     const dayRows = rows.filter((r) => r.day === day);
+    const isSunday = new Date(`${day}T12:00:00`).getDay() === 0;
     for (const techId of elig.techIds) {
       if (planned.has(`${day}|${techId}`) || !workable(elig, day, techId)) continue;
       const own = dayRows.filter((r) => String(r.technician_id) === String(techId));
-      if (own.length >= 2 || own.some((r) => !r.window_start)) continue;
+      // Sundays are excluded unless bookings are already scheduled on that technician-day.
+      if (isSunday && own.length === 0) continue;
+      if ((!includePlannedStopCounts && own.length >= 2) || own.some((r) => !r.window_start)) continue;
       const held = new Set([...own.flatMap((r) => replan.rowHours(r)), ...replan.blockedHoursFor(dayRows, techId, techBlind)]);
       for (const b of blocks) {
         if (b.day !== day || (b.technician_id != null && String(b.technician_id) !== String(techId))) continue;
         for (const h of blockHours({ startMin: toMin(b.start_time), endMin: toMin(b.end_time) })) held.add(h);
       }
-      out.push({ day, technician_id: techId, stops: own.length, blocks: hourGridBlocks(held) });
+      out.push({ day, technician_id: techId, stops: own.length, blocks: clipBlocksToShift(hourGridBlocks(held), shiftOf(techId, day)) });
     }
   }
   return out;
@@ -386,10 +405,10 @@ async function closeEarlier(conn, keepKey) {
   return closeAdminAlertKeys(conn, keys, 'next_morning_replaces', { resolution: 'A newer morning\'s open blocks replaced it.' });
 }
 
-async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
-  const fresh = await latestRows(conn, now);
+async function buildOpenBlocksSnapshot({ conn = db, now = new Date(), live = false } = {}) {
+  const fresh = live ? null : await latestRows(conn, now);
   // No fresh run: the hour-grid days are still counted; the detail says the planned days are missing.
-  if (!fresh) logger.warn('[open-blocks] no fresh re-plan run with close-gaps numbers; only days with no stop or one are counted');
+  if (!fresh && !live) logger.warn('[open-blocks] no fresh re-plan run with close-gaps numbers; only days with no stop or one are counted');
   const rows = fresh || [];
   // The eligibility rules filter the planned days and find the unplanned ones. Unread: the planned days are listed as
   // planned (the night run's own technicians and days) and no unplanned day is added.
@@ -399,13 +418,21 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
   try {
     const elig = await eligibility(conn, now);
     planned = rows.filter((r) => workable(elig, r.day, r.technician_id));
-    unplanned = await unplannedDays(conn, new Set(rows.map((r) => `${r.day}|${r.technician_id}`)), elig);
+    unplanned = await unplannedDays(conn, new Set(rows.map((r) => `${r.day}|${r.technician_id}`)), elig, { includePlannedStopCounts: live, now });
   } catch (err) {
     rulesRead = false;
     logger.warn(`[open-blocks] day rules unread (${err.message}); only the planned days are listed, unfiltered`);
   }
   const names = await techNamesFor(conn, [...new Set([...planned, ...unplanned].map((r) => String(r.technician_id)))]);
   const sum = summarize(planned, names, unplanned);
+  const listed = sum.blocks.slice(0, MAX_DETAIL_BLOCKS);
+  const rain = sum.biggest ? await rainFor(now) : null;
+  const fill = sum.biggest ? await fillFor(conn, listed, now, rulesRead, rain) : null;
+  return { fresh, sum, listed, rain, fill, rulesRead };
+}
+
+async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
+  const { fresh, sum, listed, rain, fill, rulesRead } = await buildOpenBlocksSnapshot({ conn, now });
   const key = `${KEY_PREFIX}${etDateString(now)}`;
   if (!sum.biggest) {
     // "No open hour" is a finding only when the day rules were read: else nothing was measured, so the earlier rows
@@ -414,9 +441,6 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
     const closed = await closeEarlier(conn, null);
     return { status: 'no_open_hours', closed, ...(fresh ? {} : { noRun: true }) };
   }
-  const listed = sum.blocks.slice(0, MAX_DETAIL_BLOCKS);
-  const rain = await rainFor(now);
-  const fill = await fillFor(conn, listed, now, rulesRead, rain);
   const detail = detailText(sum, fill, rain);
   const posted = await raiseAdminAlert('schedule', alertSpec(sum, fill), {
     bell: true,
@@ -433,5 +457,6 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
 
 module.exports = {
   runOpenBlocksAlert,
+  buildOpenBlocksSnapshot,
   _internals: { summarize, alertSpec, detailText, fillSummary, fillMetadata, rainLines, rainMetadata, dayLabel, clock, span, freedMin, standing, hourGridBlocks, unplannedDays, eligibility, workable, KEY_PREFIX },
 };
