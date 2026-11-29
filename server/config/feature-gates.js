@@ -7,6 +7,7 @@
  *
  * Set these as environment variables on Railway:
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (gates the server-side GA4 Measurement Protocol offline conversion helper in server/services/analytics/ga4-measurement-protocol.js — phone_booking, estimate_accepted, job_completed_revenue — using GA4_MEASUREMENT_ID and GA4_API_SECRET with strict client_id and allowlisted non-PII params. Helper-only foundation: no booking/estimate/job producer is wired yet. Has a gate as a named instant kill switch for outbound third-party analytics calls. Read at call time via isGa4MeasurementProtocolLive(), strict 'true', dark by default. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.)
+ *   GATE_CALL_PROMISE_AUTO_FULFILL=true (owner 2026-11-28 "ok go", Wave 1C: email-only [$0, no SMS] fulfillment of grounded open waves call_commitments of kind 'send_appointment_confirmation' [unambiguous single upcoming visit via canonical appointment-email.js] and 'send_report' [unambiguous single recent completed non-WDO/non-termite service report via canonical service-report/email-delivery.js], honoring cross-call DNC opt-outs [call-dnc.js], requiring strict ISO-with-zone CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER, and closing the promise ONLY on verified provider-accepted email_messages send proof via canonical refreshFulfillment. Has a gate because it emails customers. Read at call time via callPromiseAutoFulfillLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_CALL_ESTIMATE_AUTO_SEND=true (owner 2026-11-28 "ok go", Wave 1B: auto-sends call-promised estimator_engine quote drafts via email only [$0, no SMS] whose estimatorEngine.lane is 'green' with zero laneReasons/fallback measurements, ungrouped [estimate_group_id IS NULL], autoSendShadow verdict is 'would_send', SERVER pricing authority, active open waves:send_estimate promise or valid V2 quote_promised without closed commitment, no termite/WDO or commercial hold, and no conflicting sent quote on the call, after a 4-hour staff edit/stop grace window [CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, default 240], requiring strict ISO-with-zone CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER. Has a gate because it emails quotes to prospective customers. Read at call time via callEstimateAutoSendLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_GOOGLE_PUBSUB_ALERTS=true (Google Cloud Pub/Sub instant push alerts for Gmail and Google Business Profile reviews: enables POST /api/webhooks/google-pubsub push processing, daily 5:15 AM ET Gmail users.watch renewal, and GBP notificationSetting subscription helper. Strict 'true', read at call time via isGooglePubsubAlertsLive(); dark by default. Off = webhook verifies auth then returns 200 {ok:true,skipped:'gate_off'} with no sync triggered, and watch/subscription helpers no-op. Kill = unset.)
  *   GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY=true (owner 2026-11-28 "ok go", Wave 1A: auto-sends the first-touch Gmail reply for fresh residential non-automated email inquiries instead of leaving them as Gmail drafts, requiring a strict ISO-with-zone LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER cutoff, strict SPF/DKIM alignment, matching Reply-To, existing Waves signature + bracket/verifier checks, and excluding Thumbtack/automated relays, termite/WDO, and commercial inquiries; marks the linked lead contacted and logs lead_activities. Has a gate because it emails prospective customers. Read at call time via leadEmailInquiryAutoReplyLive(), strict 'true', dark by default. Off = draft-only byte-identically as before. Kill = unset.)
@@ -9389,6 +9390,16 @@ function isGa4MeasurementProtocolLive() {
 }
 // GATE_GA4_MEASUREMENT_PROTOCOL reader, on its own line so gate PRs never conflict.
 module.exports.isGa4MeasurementProtocolLive = isGa4MeasurementProtocolLive;
+
+// GATE_CALL_PROMISE_AUTO_FULFILL read at CALL time (owner 2026-11-28 "ok go", Wave 1C): strict 'true', dark by default.
+// Gates email-only ($0) fulfillment of safe non-quote caller promises (send_appointment_confirmation, non-WDO send_report),
+// requiring strict ISO-with-zone CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER. Has a gate because it emails customers.
+// Off = zero DB queries, zero sends. Kill = unset (no redeploy).
+function callPromiseAutoFulfillLive() {
+  return process.env.GATE_CALL_PROMISE_AUTO_FULFILL === 'true';
+}
+// GATE_CALL_PROMISE_AUTO_FULFILL reader, on its own line so gate PRs never conflict.
+module.exports.callPromiseAutoFulfillLive = callPromiseAutoFulfillLive;
 
 // GATE_CALL_ESTIMATE_AUTO_SEND read at CALL time (owner 2026-11-28 "ok go", Wave 1B): strict 'true', dark by default.
 // Gates email-only ($0) auto-sending of green-lane ungrouped call-promised estimator_engine quote drafts

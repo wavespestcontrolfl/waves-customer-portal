@@ -46,6 +46,7 @@ const crypto = require('crypto');
 const { toDateStr } = require('../auto-dispatch/dates');
 const { parseETDateTime } = require('../../utils/datetime-et');
 const { staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
+const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { withHour, appSimCheck, coVisitGroups } = require('./app-sim');
 const { DEFAULT_OPTIONS } = require('./planner');
 
@@ -92,6 +93,7 @@ function fingerprintOf(row, deps) {
     row.status, row.auto_dispatch_locked === true, row.auto_dispatch_excluded === true, row.visit_id == null ? null : String(row.visit_id),
     // The duration the route was simulated with: a staff edit of it after the plan must refuse the write.
     row.estimated_duration_minutes == null ? null : Number(row.estimated_duration_minutes),
+    normalizeRampMinutes(row.ramp_extra_minutes),
     ...deps.locationFields.map((field) => {
       const value = pinned(row, field);
       return value == null ? null : String(value);

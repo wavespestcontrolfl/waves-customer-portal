@@ -26,7 +26,7 @@
 
 const RouteOptimizer = require('../route-optimizer');
 const { driveMin } = require('../auto-dispatch/geo');
-const { simulateArrivalRoute, effectiveWindowRange, workDuration } = require('../route-reorder-window-fit');
+const { simulateArrivalRoute, effectiveWindowRange, baseWorkDuration } = require('../route-reorder-window-fit');
 const {
   buildStops, planRoute, legBetween, hasGeo, minutesOf, NOT_A_STOP,
 } = require('./stop-drive-legs');
@@ -86,9 +86,12 @@ function simulateDay(stops, { departureMin, home, blockedIntervals }) {
 function memberSlots(piece, arrival, members) {
   const total = Math.round(arrival.departureMin - arrival.arrivalMin);
   if (!piece?.rows || piece.rows.length < 2) return members.map((id) => ({ id, start: arrival.arrivalMin, minutes: total }));
+  const sorted = [...piece.rows].sort((a, b) => minutesOf(a.window_start) - minutesOf(b.window_start));
+  const bases = sorted.map((r) => baseWorkDuration(r));
+  const ramp = Math.max(0, total - bases.reduce((sum, m) => sum + m, 0));
   let offset = 0;
-  return [...piece.rows].sort((a, b) => minutesOf(a.window_start) - minutesOf(b.window_start)).map((r) => {
-    const minutes = workDuration(r);
+  return sorted.map((r, idx) => {
+    const minutes = bases[idx] + (idx === 0 ? ramp : 0);
     const slot = { id: r.id, start: arrival.arrivalMin + offset, minutes };
     offset += minutes;
     return slot;

@@ -55,12 +55,13 @@ const { effectiveServiceAddress } = require('./stamped-address');
 const {
   loadReminderFreeze, freezeHoursFor, TIER2_MIN_DAYS_OUT,
 } = require('./auto-dispatch/route-tiers');
-const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, workDuration,
-  simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
+const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, baseWorkDuration, workDuration,
+  visitStepTiming, simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
   staleOrderReasons, promisedWindowOrder } = require('./route-reorder-window-fit');
 
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('./scheduling/tech-start-point');
 const { dayDepartureMinutes } = require('./scheduling/departure-time');
+const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
 
 const GOOGLE_WAYPOINT_CAP = 25;
 // The reorder pass models future days, where en_route/on_site can't occur;
@@ -177,7 +178,9 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
   let prevArrivalMin = null;
   let coFloor = 0; // longest window-derived duration in the current co-visit chain
   let coEstimates = 0; // sum of that chain's real estimates — see coVisitWork
+  let coRamp = 0; // highest single ramp buffer already charged on the chain
   let coMerged = 0; // minutes already charged for the chain, so advanceCoVisit adds only the delta
+  let visitRamp = 0; // ramp buffer already charged for consecutive raw visit_id siblings
   let geoIdx = 0;
   for (const stop of orderedStops) {
     const s = byId.get(stop.id) || stop;
@@ -210,8 +213,8 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       // One shared arithmetic, not a second copy of it — this loop walks
       // Google's legs itself so it cannot call advanceSim wholesale, but the
       // merge's timing comes from the same function advanceSim uses.
-      const merged = advanceCoVisit({ clock, arrivalMin: prevArrivalMin, coFloor, coEstimates, coMerged }, s);
-      ({ clock, coFloor, coEstimates, coMerged } = merged);
+      const merged = advanceCoVisit({ clock, arrivalMin: prevArrivalMin, coFloor, coEstimates, coRamp, coMerged }, s);
+      ({ clock, coFloor, coEstimates, coRamp, coMerged } = merged);
       prevStop = s;
       continue; // prevArrivalMin stays pinned to the sibling's arrival
     }
@@ -221,8 +224,10 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       if (startMin > range.endMin) return true; // provably misses the promise
       startMin = Math.max(startMin, range.startMin); // waiting for open is fine
     }
-    ({ coFloor, coEstimates, coMerged } = startCoVisitChain(s));
-    clock = startMin + coMerged;
+    const { duration: stepDur, visitRamp: nextVisitRamp } = visitStepTiming(prevStop, s, visitRamp);
+    ({ coFloor, coEstimates, coRamp, coMerged } = startCoVisitChain(s));
+    visitRamp = nextVisitRamp;
+    clock = startMin + stepDur;
     prevStop = s;
     prevArrivalMin = startMin;
   }
@@ -384,9 +389,9 @@ function relaxElapsedWindows(sourceStops, startMin) {
       // The window SPAN becomes the duration (so relaxing a deadline cannot
       // shrink the work), while the row's REAL estimate travels untouched:
       // nulling it made a bundle of two genuine 60-minute services count as
-      // 60 minutes rather than 120 (codex #4430 r5 P1). Span-only rows have
-      // no real estimate, so nothing is invented for them either.
-      estimated_duration_minutes: workDuration(s),
+      // 60 minutes rather than 120 (codex #4430 r5 P1). Keep unbuffered
+      // baseWorkDuration here because simulations add ramp_extra_minutes once.
+      estimated_duration_minutes: baseWorkDuration(s),
       raw_estimate_minutes: Number(s.estimated_duration_minutes) || 0,
       // The promise itself is gone, but the fact that these rows SHARED one
       // is what makes a bundle a single physical stop — carry it across, or
@@ -599,7 +604,7 @@ function chooseWindowSafeOrder({
  * "changed" and abort every write).
  */
 const ROUTE_WRITE_GUARD_COLUMNS = ['window_start', 'window_end', 'time_window',
-  'estimated_duration_minutes', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id',
+  'estimated_duration_minutes', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'technician_id',
   // status: a stop that goes en_route/on_site mid-optimize makes the order
   // unwritable (chooseWindowSafeOrder refuses a live tech-day for today).
   'status',
@@ -909,7 +914,8 @@ function windowGuardSignature(stop, { repairDurationFallback = false } = {}) {
   const premise = [eff.line1, eff.line2, eff.city, eff.zip]
     .map((v) => String(v ?? '').trim().toLowerCase()).join(',');
   const raw = Number(stop.estimated_duration_minutes) || 0;
-  return `${range ? `${range.startMin}-${range.endMin}` : 'open'}|${dur}|${raw}|${locked}|${stop.visit_id || ''}|${stop.customer_id ?? ''}|${premise}`;
+  const ramp = normalizeRampMinutes(stop?.ramp_extra_minutes);
+  return `${range ? `${range.startMin}-${range.endMin}` : 'open'}|${dur}|${raw}|${locked}|${stop.visit_id || ''}|${stop.customer_id ?? ''}|${premise}|${ramp}`;
 }
 
 /**
@@ -1111,6 +1117,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
       .whereRaw(LIVE_HOLD_SQL)
       .forUpdate('scheduled_services')
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+      .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
       .select('scheduled_services.id', 'scheduled_services.window_start',
         'scheduled_services.window_end', 'scheduled_services.visit_id',
         'scheduled_services.time_window',
@@ -1126,7 +1133,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
           customer_zip: 'customers.zip' },
         'scheduled_services.service_type', 'scheduled_services.is_recurring',
         'scheduled_services.is_callback',
-        'scheduled_services.route_order', ...guardedCoordSelects(trx));
+        'scheduled_services.route_order', 'technicians.ramp_extra_minutes as ramp_extra_minutes', ...guardedCoordSelects(trx));
     const num = (v) => (v == null || v === '' ? null : parseFloat(v));
     const windowSig = (s) => windowGuardSignature(s, { repairDurationFallback: !!repair });
     const snapshot = new Map(techStops.map((s) => [s.id, {
@@ -1486,6 +1493,7 @@ async function runRouteReorder(opts = {}, conn = db) {
         stops = await dayStopsQuery(conn, {
           dateStr,
           excludeStatuses: EXCLUDE_STATUSES,
+          includeTechRamp: true,
           select: [
             'scheduled_services.id', 'scheduled_services.technician_id',
             'scheduled_services.customer_id',

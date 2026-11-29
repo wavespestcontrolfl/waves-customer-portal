@@ -67,14 +67,14 @@
     },
     {
       "endpoint": "/admin/communications/blocked-numbers",
-      "reviewed": "Handler: blocked_numbers select mapped to number, type, reason, auto flag, time; read end to end. Re-read 2026-11-04 (technician visibility B15): a non-admin caller now gets the numbers without the reason an admin typed; an admin read, the bar's, is unchanged.",
+      "reviewed": "Handler: blocked_numbers select mapped to number, type, reason, auto flag, time; read end to end. Re-read 2026-11-04 (technician visibility B15): a non-admin caller now gets the numbers without the reason an admin typed; an admin read, the bar's, is unchanged. Re-reviewed 2026-11-29 (2nd tech Day-1 privacy): a technician caller is now scoped to blocked numbers matching customers or conversations on their own route (without reason); an admin read, the bar's, is unchanged.",
       "scope": "broad",
       "freeText": {
         "reason": "note"
       },
       "signals": [],
       "unresolved": [],
-      "hash": "60da5bab800ffc6a154f989a16b28beb"
+      "hash": "f677895be1f21c3f2c17495e280cd46d"
     },
     {
       "endpoint": "/admin/csr/overview",

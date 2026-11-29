@@ -432,6 +432,55 @@ describe('Finalized run', () => {
     }
   });
 
+  it('shows the eligible single-stop excess basis on the pay stub for full, bridge-bar, and below-bar weeks', async () => {
+    const cases = [
+      {
+        figures: {
+          creditedCents: 540000, pooledCreditedCents: 500000, barCents: 418180, aboveBarCents: 121820,
+          rateBps: 2200, barType: 'per_shift', shifts: 4, shareCents: 22000,
+          tier1CapCents: 500000, tier1Cents: 81820, tier1ShareCents: 18000, tier2RateBps: 1500, tier2Cents: 0, tier2ShareCents: 0,
+          singleStopCapCents: 45000, singleStopExcessRateBps: 1000, singleStopExcessCents: 40000,
+          singleStopExcessAboveBarCents: 40000, singleStopExcessShareCents: 4000,
+        },
+        expected: 'Over $450.00/stop (10% of $400.00)$40.00',
+      },
+      {
+        figures: {
+          creditedCents: 130000, pooledCreditedCents: 90000, barCents: 104545, aboveBarCents: 25455,
+          rateBps: 2200, barType: 'per_shift', shifts: 1, shareCents: 2546,
+          tier1CapCents: 125000, tier1Cents: 0, tier1ShareCents: 0, tier2RateBps: 1500, tier2Cents: 0, tier2ShareCents: 0,
+          singleStopCapCents: 45000, singleStopExcessRateBps: 1000, singleStopExcessCents: 40000,
+          singleStopExcessAboveBarCents: 25455, singleStopExcessShareCents: 2546,
+        },
+        expected: 'Over $450.00/stop (10% of $254.55 above bar; $145.45 toward bar)$25.46',
+      },
+      {
+        figures: {
+          creditedCents: 85000, pooledCreditedCents: 45000, barCents: 104545, aboveBarCents: 0,
+          rateBps: 2200, barType: 'per_shift', shifts: 1, shareCents: 0,
+          tier1CapCents: 125000, tier1Cents: 0, tier1ShareCents: 0, tier2RateBps: 1500, tier2Cents: 0, tier2ShareCents: 0,
+          singleStopCapCents: 45000, singleStopExcessRateBps: 1000, singleStopExcessCents: 40000,
+          singleStopExcessAboveBarCents: 0, singleStopExcessShareCents: 0,
+        },
+        expected: 'Over $450.00/stop ($0.00 above bar; $400.00 toward bar)$0.00',
+      },
+    ];
+    for (const c of cases) {
+      const saved = { ...STUB };
+      STUB.earnings = { ...STUB.earnings, productionShareCents: c.figures.shareCents, productionShare: c.figures };
+      try {
+        const detail = await openFinal();
+        fireEvent.click(within(detail).getByRole('button', { name: 'Stub for Sample Alpha' }));
+        const stub = await within(await screen.findByRole('dialog')).findByLabelText('Pay stub');
+        expect(within(stub).getByLabelText('Production share breakdown')).toHaveTextContent(c.expected);
+      } finally {
+        for (const key of Object.keys(STUB)) delete STUB[key];
+        Object.assign(STUB, saved);
+        cleanup();
+      }
+    }
+  });
+
   it('adds a production share column and run total only when a check paid one, and lists the stops to review on a draft', async () => {
     const detail = await startRun({
       checks: [check({ productionShareCents: 16200, productionShare: { needsReviewCount: 2 } }), check({ id: 'check-b', name: 'Sample Beta' })],

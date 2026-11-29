@@ -42465,6 +42465,62 @@
       "status": "unmapped"
     },
     {
+      "id": "631ccf15822ac3e1d45916b1",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/social/YouTubeShortsCard.jsx",
+        "line": 270,
+        "handler": "YouTubeShortsCard"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/social-media/youtube/overview",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RayXqREzA284P4m-0zUxHApeDFVMAuLI4IGy4r_5l7w",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-social-youtube-routes.test.js",
+        "client/src/components/social/YouTubeShortsCard.test.jsx"
+      ],
+      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js.",
+      "approval": "None: explicit button-triggered read-only load of YouTube OAuth/gate status, eligible field clips, and optional 28-day channel stats.",
+      "inputsAndEffects": "Fetches GET /api/admin/social-media/youtube/overview on click (zero mount fetch); reads non-PII visual_service_moments clips and read-only YouTube channel stats when configured; spends $0.",
+      "exception": {
+        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
+        "reason": "Admin Social Analytics tab read-only overview button. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
+      }
+    },
+    {
+      "id": "dbcd41cc6776859dc577a62a",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/social/YouTubeShortsCard.jsx",
+        "line": 301,
+        "handler": "handleUpload"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/social-media/youtube/upload/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "R9zIDjT728pJhUT7VJ1_HBEJIYWoOgC90KvmaznPCsM",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-social-youtube-routes.test.js",
+        "client/src/components/social/YouTubeShortsCard.test.jsx"
+      ],
+      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js; strictly dark-gated behind GATE_YOUTUBE_AUTO_POST (returns 200 skipped: gate_off when off).",
+      "approval": "Manual admin click per technician-approved clip (youtube_ok_at IS NOT NULL) when GATE_YOUTUBE_AUTO_POST is live; UI button stays disabled while gate is off.",
+      "inputsAndEffects": "Sends title, description, tags, and privacyStatus to POST /api/admin/social-media/youtube/upload/:momentId; validated against PII/banned brand rules and uploaded via YouTube Data API v3 only when GATE_YOUTUBE_AUTO_POST=true.",
+      "exception": {
+        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
+        "reason": "Admin Social Analytics tab manual YouTube Short upload action, dark-gated by GATE_YOUTUBE_AUTO_POST. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
+      }
+    },
+    {
       "id": "2a8542c877605e7f39703b49",
       "module": "shared admin",
       "ui": {
@@ -52142,6 +52198,18 @@
           "line": 538,
           "method": "DELETE",
           "path": "/alerts",
+          "guards": []
+        },
+        {
+          "line": 518,
+          "method": "GET",
+          "path": "/youtube/overview",
+          "guards": []
+        },
+        {
+          "line": 555,
+          "method": "POST",
+          "path": "/youtube/upload/:momentId",
           "guards": []
         }
       ]

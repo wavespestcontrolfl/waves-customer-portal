@@ -7383,6 +7383,7 @@ AppointmentReminders.smsServiceLabelStored = smsServiceLabelStored;
 // (GATE_MOVE_NOTICE_EMAIL) — shared so the admin reschedule notice follows a
 // failed text the same way handleReschedule does.
 AppointmentReminders.deliverMoveNoticeEmail = deliverMoveNoticeEmail;
+AppointmentReminders.confirmationDayOnly = confirmationDayOnly;
 
 AppointmentReminders._test = {
   holdFreshCallBookedRow,

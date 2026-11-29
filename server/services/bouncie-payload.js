@@ -74,12 +74,89 @@ function pointFromSource(source) {
   };
 }
 
+const DERIVED_SPEED_MIN_GAP_MS = 1000;
+const DERIVED_SPEED_MAX_GAP_MS = 60 * 1000;
+const METERS_PER_SECOND_TO_MPH = 2.2369362920544;
+
+function validLat(value) {
+  const parsed = num(value);
+  return parsed != null && parsed >= -90 && parsed <= 90 ? parsed : null;
+}
+
+function validLng(value) {
+  const parsed = num(value);
+  return parsed != null && parsed >= -180 && parsed <= 180 ? parsed : null;
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(lat1 * Math.PI / 180)
+    * Math.cos(lat2 * Math.PI / 180)
+    * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function sampleListFromPayload(payload = {}) {
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload.samples)) return payload.samples;
+  return null;
+}
+
+function parseGpsSample(raw) {
+  const candidate = pointFromSource(raw);
+  if (!candidate) return null;
+  const lat = validLat(candidate.lat);
+  const lng = validLng(candidate.lng);
+  const ms = Date.parse(String(candidate.reported_at ?? ''));
+  if (lat == null || lng == null || !Number.isFinite(ms)) return null;
+  return { lat, lng, ms, speedMph: candidate.speed_mph };
+}
+
+function findPriorGpsSample(arr, latestMs) {
+  let prev = null;
+  for (let i = 0; i < arr.length; i++) {
+    const sample = parseGpsSample(arr[i]);
+    if (!sample) continue;
+    const gapMs = latestMs - sample.ms;
+    if (gapMs < DERIVED_SPEED_MIN_GAP_MS || gapMs > DERIVED_SPEED_MAX_GAP_MS) continue;
+    if (!prev || sample.ms > prev.ms) prev = sample;
+  }
+  return prev;
+}
+
+// Bouncie's buffered trip-data batches omit the `speed` field on 0 mph / creeping
+// points. When the latest point has valid coordinates and a timestamp but no
+// reported speed, derive ground speed from the newest strictly-earlier valid-GPS
+// sample in the same batch (1s–60s prior). Never guesses 0 mph on a 1-point
+// packet: without a valid prior sample, speed_mph stays null.
+function deriveSpeedMphFromBatch(payload, latestPoint) {
+  if (!latestPoint || latestPoint.speed_mph != null) return latestPoint?.speed_mph ?? null;
+  const arr = sampleListFromPayload(payload);
+  if (!arr || arr.length < 2) return null;
+  const latestLat = validLat(latestPoint.lat);
+  const latestLng = validLng(latestPoint.lng);
+  const latestMs = Date.parse(String(latestPoint.reported_at ?? ''));
+  if (latestLat == null || latestLng == null || !Number.isFinite(latestMs)) return null;
+
+  const prevPoint = findPriorGpsSample(arr, latestMs);
+  if (!prevPoint) return null;
+
+  const gapMs = latestMs - prevPoint.ms;
+  const meters = haversineMeters(prevPoint.lat, prevPoint.lng, latestLat, latestLng);
+  // Refuse a physically impossible instantaneous freeze (e.g. GPS chip stuck
+  // while driving >25 mph and OBD speed dropped out).
+  if (prevPoint.speedMph != null && prevPoint.speedMph > 25 && gapMs <= 10000 && meters < 1) {
+    return null;
+  }
+  const mph = (meters / (gapMs / 1000)) * METERS_PER_SECOND_TO_MPH;
+  return Number.isFinite(mph) ? Math.round(mph * 10) / 10 : null;
+}
+
 function pickLatestSample(payload = {}) {
-  const arr = Array.isArray(payload.data)
-    ? payload.data
-    : Array.isArray(payload.samples)
-      ? payload.samples
-      : null;
+  const arr = sampleListFromPayload(payload);
   if (!arr || arr.length === 0) return null;
   let best = arr[0];
   let bestMs = Date.parse(firstPresent(best.timestamp, best.ts, best.gps?.timestamp, 0)) || 0;
@@ -117,7 +194,13 @@ function tripEndTime(payload = {}) {
 
 function pointFromPayload(payload = {}, canonicalEventType = eventTypeFromPayload(payload)) {
   if (canonicalEventType === 'trip-data') {
-    return pointFromSource(pickLatestSample(payload));
+    const point = pointFromSource(pickLatestSample(payload));
+    if (!point) return null;
+    if (point.speed_mph == null) {
+      const derived = deriveSpeedMphFromBatch(payload, point);
+      if (derived != null) point.speed_mph = derived;
+    }
+    return point;
   }
   // A trip-end is where the truck stopped, and the arrival detector stamps this point with the
   // end time. So only the trip-end's own end block gives its position: never the departure

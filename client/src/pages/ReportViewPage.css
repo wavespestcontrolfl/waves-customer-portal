@@ -1,0 +1,3268 @@
+.service-report-v1 {
+  --text: var(--sr-tok-estimate-text);
+  --muted: var(--sr-tok-estimate-muted);
+  --soft: var(--sr-tok-estimate-body);
+  --line: var(--sr-tok-estimate-border);
+  --line-strong: #D4CBB8;
+  --paper: #ffffff;
+  --wash: var(--sr-tok-estimate-input-bg);
+  --soft-blue: var(--sr-tok-estimate-input-bg);
+  --soft-blue-border: var(--sr-tok-estimate-input-border);
+  --page: var(--sr-tok-estimate-bg);
+  --red: var(--sr-tok-red);
+  --report-text: var(--text);
+  --report-muted: var(--muted);
+  --report-border: var(--line);
+  --report-action: var(--sr-tok-button-bg);
+  --report-surface: var(--paper);
+  --shadow-soft: none;
+  /* Report type scale (owner 2026-10-05): 28 greeting, 20 card
+     titles, 16 reading text, 14 only for uppercase labels, buttons,
+     chips and times. The glass sheet reads these for h1/h2. */
+  --gt-h1-size: 28px;
+  --gt-h1-line: 1.2;
+  --gt-h2-size: 20px;
+  --gt-h2-line: 1.3;
+  --gt-ask-row-size: 16px;
+  min-height: 100vh;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--sr-tok-font-body);
+}
+.sr-top {
+  position: relative;
+  z-index: 2;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  box-shadow: var(--shadow-soft);
+}
+.sr-top-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  min-height: 62px;
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-sizing: border-box;
+}
+.sr-top-phone {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.sr-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.sr-brand-logo {
+  height: 28px;
+  flex: 0 0 auto;
+}
+.sr-brand-title {
+  font-family: var(--sr-tok-font-heading);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.1;
+  letter-spacing: 0;
+}
+.sr-brand-subtitle {
+  margin-top: 3px;
+  font-size: 14px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* .sr-shell's width/gutter/margin recipe moved to <CustomerColumn>
+   (audit G-01, DECISIONS 2026-09-11 "R2a"). Only the print-only
+   padding override below still targets this class name. */
+.sr-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.report-action-bar {
+  display: block;
+  /* owner 2026-07-16: the tools card sits almost overlapping the
+     Waves AI strip below it */
+  margin: 0 0 2px;
+  padding: 20px 24px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.report-action-bar .section-eyebrow {
+  margin-bottom: 8px;
+}
+.report-action-title {
+  margin: 8px 0 4px;
+  font-family: var(--sr-tok-font-serif);
+  font-weight: 500;
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--text);
+}
+.report-action-copy {
+  margin: 2px 0 0;
+  color: var(--sr-tok-estimate-body);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.report-action-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+.report-action-buttons > a,
+.report-action-buttons > button,
+.report-action-buttons > span {
+  width: 100%;
+}
+.report-action-label-short { display: none; }
+.service-report-hero {
+  padding: 8px 0 0;
+}
+.service-report-hero-copy {
+  padding-bottom: 24px;
+}
+.service-status-card {
+  display: block;
+  padding: 24px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-soft);
+}
+.sr-title {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--sr-tok-font-serif);
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.sr-meta {
+  margin-top: 8px;
+  /* var(--muted): one supporting gray on this surface (was ESTIMATE_BODY,
+     a third ink — owner palette reduction 2026-07-09) */
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.smart-status-result {
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.smart-status-detail {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.service-meta-contact {
+  margin-top: 16px;
+  display: grid;
+  gap: 4px;
+}
+.service-meta-contact .service-meta-address {
+  margin-top: 0;
+}
+.service-meta-address {
+  margin-top: 16px;
+  color: var(--muted);
+  font-family: var(--sr-tok-font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 600;
+  letter-spacing: 0;
+  /* mixed-case contact lines (owner 2026-07-09) — no uppercase transform */
+}
+.service-meta-contact {
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: var(--sr-tok-font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+.tech-visit-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wash);
+  max-width: var(--sr-tok-doc-max);
+}
+.tech-photo {
+  width: 54px;
+  height: 54px;
+  border-radius: 999px;
+  object-fit: cover;
+  border: 2px solid #fff;
+  flex: 0 0 auto;
+}
+.tech-photo-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sr-tok-glass-navy);
+  color: #fff;
+  font-family: var(--sr-tok-font-heading);
+  font-size: 18px;
+  font-weight: 700;
+}
+.tech-name {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.tech-role {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.35;
+}
+.tech-visit-times {
+  margin-top: 3px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.hero-conditions {
+  margin-top: 16px;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.hero-conditions-copy {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.hero-conditions-copy .section-eyebrow {
+  margin-bottom: 0;
+  flex: 0 0 auto;
+}
+.weather-call-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  min-width: 176px;
+}
+.weather-call-icon {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.weather-call-icon-label {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.2;
+}
+.hero-conditions-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.5;
+  text-align: right;
+}
+.hero-condition-row {
+  display: flex;
+  gap: 1px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line);
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.hero-condition-cell {
+  flex: 0 0 148px;
+  min-height: 62px;
+  padding: 12px;
+  background: var(--wash);
+}
+.sr-hero-summary {
+  margin: 16px 0 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+  max-width: 620px;
+}
+.service-status-card {
+  margin-top: 0;
+}
+.service-status-main,
+.readiness-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  /* The "Ready now" chip sat on the Precautions box (0px). */
+  margin-bottom: 16px;
+}
+.status-badge,
+.readiness-status-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  border: 1px solid rgba(4, 57, 94, 0.45);
+  border-radius: 999px;
+  background: rgba(4, 57, 94, 0.10);
+  color: #04395E;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  white-space: nowrap;
+  padding: 8px 12px;
+}
+.status-badge.status-pending {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+}
+.status-badge.status-warning {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #B45309;
+}
+.status-badge.status-neutral {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+}
+.service-status-grid,
+.readiness-facts,
+.supporting-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+.service-status-grid {
+  grid-template-columns: 1fr;
+}
+.service-status-timeline {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.status-timeline-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.status-timeline-item {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.status-timeline-marker {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(4, 57, 94, 0.35);
+  background: rgba(4, 57, 94, 0.10);
+  color: #04395E;
+}
+.status-timeline-marker-pending {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+}
+.status-timeline-copy {
+  min-width: 0;
+  padding-top: 2px;
+}
+.status-timeline-title {
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.status-timeline-time {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.status-timeline-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.status-timeline-summary-label {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.status-timeline-summary-value {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.readiness-facts,
+.supporting-detail-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.readiness-card {
+  border-color: rgba(4, 57, 94, 0.35);
+  background: rgba(4, 57, 94, 0.05);
+}
+.readiness-card h2 {
+  margin-bottom: 8px;
+}
+.readiness-card p,
+.visit-summary-section p,
+.what-to-expect-section p,
+.contact-waves-section p,
+.supporting-detail-copy {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.timeline-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.visit-timeline-details {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.visit-timeline-detail {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+}
+.visit-timeline-detail span {
+  display: block;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.visit-timeline-detail p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.visit-timeline-data-source {
+  font-size: 14px;
+}
+.visit-progress-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+}
+.visit-progress-summary span {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.visit-progress-summary strong {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.legacy-section-anchor {
+  position: relative;
+  display: block;
+  height: 0;
+  width: 0;
+  overflow: hidden;
+}
+.service-coverage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.service-coverage-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 132px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+}
+.service-coverage-chip strong {
+  font-size: 14px;
+}
+.service-coverage-chip.status-green { border-color: rgba(4, 57, 94, 0.45); background: rgba(4, 57, 94, 0.10); color: #04395E; }
+.service-coverage-chip.status-blue { border-color: rgba(4, 57, 94, 0.35); background: rgba(4, 57, 94, 0.07); color: #04395E; }
+.service-coverage-chip.status-orange { border-color: rgba(4, 57, 94, 0.45); background: rgba(4, 57, 94, 0.10); color: #04395E; }
+.service-coverage-card-grid {
+  display: grid;
+  grid-template-columns: minmax(0, .88fr) minmax(320px, 1.12fr);
+  grid-template-areas: "list map";
+  gap: 16px;
+  align-items: start;
+}
+.service-coverage-card-grid.list-only {
+  grid-template-columns: 1fr;
+  grid-template-areas: "list";
+}
+.service-coverage-card-grid.map-only {
+  grid-template-columns: 1fr;
+  grid-template-areas: "map";
+}
+.service-coverage-card-grid.traced-stacked {
+  grid-template-columns: 1fr;
+  grid-template-areas: "map" "list";
+}
+.service-coverage-map-panel {
+  grid-area: map;
+  min-width: 0;
+}
+.service-coverage-list {
+  grid-area: list;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.service-coverage-list-group {
+  display: grid;
+  gap: 8px;
+}
+.service-coverage-list-group > h3 {
+  margin: 2px 0 4px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.coverage-map-unavailable {
+  grid-area: map;
+  margin: 0;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--wash);
+  color: var(--muted);
+  padding: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.sr-pressure {
+  justify-self: end;
+  background: var(--paper);
+  border: .5px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 220px;
+}
+.sr-pressure-value { font-size: 44px; line-height: 1; font-weight: 500; }
+.sr-pressure-label { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.sr-band {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 16px 0 0;
+  border: 1px solid var(--line);
+  background: var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.sr-metric { background: var(--paper); padding: 16px; min-height: 86px; }
+.sr-metric-value { color: var(--text); font-size: 24px; line-height: 1; font-weight: 600; }
+.sr-metric-label { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.sr-section {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 24px;
+  /* 20px rhythm: the glass hover lift (translateY(-4px) + scale 1.016)
+     intrudes ~8px into the gap above a card — at 16px cards read as
+     near-collision on hover (owner 2026-07-09). */
+  margin-top: 16px;
+  break-inside: avoid;
+}
+/* a nested glass card that closes its host section drops its trailing
+   margin — the host's 24px padding is the tail spacing; the stacked
+   margin+padding read as dead space (owner 2026-07-09). The embed
+   wrapper's trailing chain flattens for the same reason (an inner
+   grouping div was still holding 16px of tail). */
+.sr-section [data-glass="card"]:last-child,
+.sr-section div:last-child > [data-glass="card"]:last-child,
+.report-v2-embed > :last-child,
+.report-v2-embed > :last-child > :last-child,
+.report-v2-embed > :last-child > :last-child > :last-child {
+  margin-bottom: 0 !important;
+}
+.sr-section h2 {
+  margin: 0 0 16px;
+  color: var(--text);
+  font-family: var(--sr-tok-font-serif);
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.sr-map {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.sr-map svg { display: block; width: 100%; height: auto; }
+.treatment-map-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.treatment-map-header h2 {
+  margin-bottom: 8px;
+}
+.map-context-copy,
+.map-footnote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.map-footnote {
+  margin-top: 12px;
+}
+/* Re-service report card (GATE_RESERVICE_REPORT_CARD): glass type sheet —
+   16px body, 14/600 uppercase row labels (own class: the glass layout
+   hides .section-eyebrow), card titles via data-gt="h3x" (20/600). */
+.reservice-card-body {
+  margin: 0 0 12px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.reservice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.reservice-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.reservice-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.reservice-row {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.reservice-row-label {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.reservice-row-value {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.reservice-card-cta {
+  margin-top: 4px;
+}
+/* "Your re-service" (GATE_RESERVICE_ASKS): numbered cards, one soft
+   row per item, stacked full width so a long line wraps on a phone. */
+.reservice-card-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.reservice-step {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.reservice-rows-stacked {
+  grid-template-columns: 1fr;
+}
+.reservice-did-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+.reservice-did-subject {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.reservice-how-label {
+  margin-top: 8px;
+}
+.reservice-row-value {
+  overflow-wrap: anywhere;
+}
+.reservice-card-cta a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+.coverage-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.coverage-section-header h2 {
+  margin-bottom: 8px;
+}
+.coverage-map-meta {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: right;
+  max-width: 220px;
+}
+.service-coverage-map {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #eef2f1;
+  aspect-ratio: 32 / 17;
+}
+.service-coverage-map.has-map-image {
+  background-image: linear-gradient(rgba(255,255,255,.14), rgba(255,255,255,.22)), var(--coverage-map-image);
+  background-size: cover;
+  background-position: center;
+}
+.service-coverage-map.traced-zone-map {
+  aspect-ratio: 4 / 3;
+}
+.traced-zone-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.traced-zone-caption {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.coverage-map-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.coverage-map-base {
+  fill: url(#coverage-grid);
+}
+.service-coverage-map.has-map-image .coverage-map-base {
+  fill: rgba(255,255,255,.10);
+}
+.coverage-grid-line {
+  fill: none;
+  stroke: rgba(43, 75, 88, .13);
+  stroke-width: .7;
+}
+.coverage-map-lot {
+  fill: rgba(255,255,255,.72);
+  stroke: rgba(43,75,88,.20);
+  stroke-width: 1;
+}
+.coverage-map-structure {
+  fill: rgba(255,255,255,.86);
+  stroke: rgba(43,75,88,.34);
+  stroke-width: 1;
+}
+.coverage-map-drive {
+  fill: none;
+  stroke: rgba(43,75,88,.22);
+  stroke-width: 24;
+  stroke-linecap: round;
+}
+.coverage-area,
+.coverage-line,
+.coverage-marker-outer,
+.coverage-marker-inner {
+  vector-effect: non-scaling-stroke;
+}
+.coverage-area {
+  stroke-width: 2;
+  fill-opacity: .38;
+  stroke-opacity: .95;
+}
+.coverage-area.status-green,
+.coverage-marker.status-green .coverage-marker-inner {
+  fill: #04395E;
+  stroke: #04395E;
+}
+.coverage-area.status-light-green,
+.coverage-area.status-partially_treated {
+  fill: url(#coverage-partial-pattern);
+  stroke: #04395E;
+}
+.coverage-area.status-blue,
+.coverage-marker.status-blue .coverage-marker-inner {
+  fill: rgba(4, 57, 94, 0.55);
+  stroke: #04395E;
+}
+.coverage-area.status-orange,
+.coverage-marker.status-orange .coverage-marker-inner {
+  fill: #04395E;
+  stroke: #032B47;
+}
+.coverage-area.status-red,
+.coverage-marker.status-red .coverage-marker-inner {
+  fill: #dc2626;
+  stroke: #7f1d1d;
+}
+.coverage-area.status-gray,
+.coverage-marker.status-gray .coverage-marker-inner {
+  fill: #94a3b8;
+  stroke: #475569;
+}
+.coverage-partial-bg {
+  fill: rgba(4,57,94,.24);
+}
+.coverage-partial-line {
+  stroke: #04395E;
+  stroke-width: 2;
+  opacity: .65;
+}
+.coverage-line {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .92;
+}
+.coverage-line.status-green { stroke: #04395E; }
+.coverage-line.status-light-green { stroke: rgba(4, 57, 94, 0.7); stroke-dasharray: 12 8; }
+.coverage-line.status-blue { stroke: rgba(4, 57, 94, 0.55); stroke-dasharray: 7 7; }
+.coverage-line.status-orange { stroke: #04395E; stroke-dasharray: 10 8; }
+.coverage-line.status-red { stroke: #dc2626; stroke-dasharray: 7 6; }
+.coverage-line.status-gray { stroke: #94a3b8; stroke-dasharray: 8 8; }
+.coverage-geometry-group:focus,
+.coverage-marker:focus {
+  outline: none;
+}
+.coverage-geometry-group:focus .coverage-area,
+.coverage-geometry-group:focus .coverage-line,
+.coverage-marker:focus .coverage-marker-outer {
+  stroke: #111827;
+  stroke-width: 3;
+}
+.coverage-geometry-group.is-active .coverage-area,
+.coverage-geometry-group.is-active .coverage-line,
+.coverage-marker.is-active .coverage-marker-outer {
+  stroke: #111827;
+  stroke-width: 3;
+}
+.coverage-marker-outer {
+  fill: rgba(255,255,255,.94);
+  stroke: rgba(15,23,42,.28);
+  stroke-width: 1.2;
+}
+.coverage-marker-inner {
+  stroke-width: 1.5;
+}
+.coverage-marker-text {
+  fill: #fff;
+  font-family: var(--sr-tok-font-body);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.coverage-map-label {
+  fill: #111827;
+  font-family: var(--sr-tok-font-body);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  paint-order: stroke;
+  stroke: rgba(255,255,255,.92);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.coverage-point-label {
+  text-anchor: start;
+}
+.coverage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.coverage-legend-item,
+.coverage-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.coverage-legend-item {
+  min-height: 30px;
+  padding: 6px 8px;
+}
+.coverage-status-chip {
+  align-self: center;
+  padding: 8px 8px;
+  flex: 0 0 auto;
+}
+.coverage-legend-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.coverage-legend-item.status-green .coverage-legend-swatch,
+.coverage-status-chip.status-green { background: rgba(4, 57, 94, 0.10); border-color: rgba(4, 57, 94, 0.45); color: #04395E; }
+.coverage-legend-item.status-green .coverage-legend-swatch { background: #04395E; color: #fff; }
+.coverage-legend-item.status-light-green .coverage-legend-swatch,
+.coverage-status-chip.status-light-green { background: rgba(4, 57, 94, 0.08); border-color: rgba(4, 57, 94, 0.35); color: #04395E; }
+.coverage-legend-item.status-light-green .coverage-legend-swatch { background: rgba(4, 57, 94, 0.7); color: #fff; }
+.coverage-legend-item.status-blue .coverage-legend-swatch,
+.coverage-status-chip.status-blue { background: rgba(4, 57, 94, 0.07); border-color: rgba(4, 57, 94, 0.35); color: #04395E; }
+.coverage-legend-item.status-blue .coverage-legend-swatch { background: rgba(4, 57, 94, 0.55); color: #fff; }
+.coverage-legend-item.status-orange .coverage-legend-swatch,
+.coverage-status-chip.status-orange { background: rgba(4, 57, 94, 0.10); border-color: rgba(4, 57, 94, 0.45); color: #04395E; }
+.coverage-legend-item.status-orange .coverage-legend-swatch { background: #04395E; color: #fff; }
+.coverage-legend-item.status-red .coverage-legend-swatch,
+.coverage-status-chip.status-red { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
+.coverage-legend-item.status-red .coverage-legend-swatch { background: #dc2626; color: #fff; }
+.coverage-legend-item.status-gray .coverage-legend-swatch,
+.coverage-status-chip.status-gray { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+.coverage-legend-item.status-gray .coverage-legend-swatch { background: #3F4A65; color: #fff; }
+.coverage-summary-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.coverage-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--zone-color, var(--line));
+  border-radius: 10px;
+  background: #fff;
+  padding: 12px;
+}
+.zone-service-row {
+  align-items: center;
+}
+.service-coverage-item {
+  cursor: pointer;
+  transition: var(--sr-tok-transition-card);
+}
+.service-coverage-item:hover,
+.service-coverage-item:focus,
+.service-coverage-item.is-active {
+  border-color: rgba(4,57,94,.36);
+  box-shadow: 0 0 0 3px rgba(4,57,94,.08);
+  outline: none;
+}
+.zone-service-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.zone-letter-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--zone-color, var(--sr-tok-glass-navy));
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+.zone-service-copy {
+  min-width: 0;
+}
+.coverage-summary-row h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+/* The in-heading activator inherits the h3's look 1:1. */
+.coverage-summary-row h3 .zone-activate-button {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.coverage-summary-row p,
+.coverage-evidence-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.coverage-product-line {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.coverage-evidence-note {
+  margin-top: 12px;
+}
+.coverage-status-chip.zone-status-chip {
+  font-weight: 700;
+}
+.zone-status-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+  align-items: flex-end;
+}
+.zone-status-description {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.zone-status-description + .zone-status-description {
+  margin-top: 2px;
+}
+.coverage-empty-state {
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--wash);
+  color: var(--muted);
+  padding: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.coverage-empty-state-map {
+  min-height: 210px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.service-workflow-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+}
+.workflow-event {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 12px;
+  position: relative;
+  padding: 0 0 16px;
+}
+.workflow-event:last-child {
+  padding-bottom: 0;
+}
+.workflow-event:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 34px;
+  bottom: 0;
+  width: 2px;
+  background: var(--line);
+}
+.workflow-event-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(4, 57, 94, 0.35);
+  background: rgba(4, 57, 94, 0.10);
+  color: #04395E;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+.workflow-status-pending .workflow-event-icon {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+}
+.workflow-status-current .workflow-event-icon {
+  border-color: rgba(4, 57, 94, 0.45);
+  background: rgba(4, 57, 94, 0.10);
+  color: #04395E;
+}
+.workflow-status-skipped .workflow-event-icon {
+  border-color: rgba(4, 57, 94, 0.35);
+  background: rgba(4, 57, 94, 0.07);
+  color: #B45309;
+}
+.workflow-event-body {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 12px;
+}
+.workflow-event-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.workflow-event-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.workflow-event-heading time {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.workflow-event-body p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.coverage-skeleton-map,
+.coverage-skeleton-list span,
+.workflow-skeleton-list span {
+  display: block;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #eef2f7, #f8fafc, #eef2f7);
+  background-size: 200% 100%;
+  animation: report-skeleton 1.2s ease-in-out infinite;
+}
+.coverage-skeleton-map {
+  height: 280px;
+  margin-top: 12px;
+}
+.coverage-skeleton-list,
+.workflow-skeleton-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.coverage-skeleton-list span,
+.workflow-skeleton-list span {
+  height: 48px;
+}
+@keyframes report-skeleton {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .coverage-skeleton-map,
+  .coverage-skeleton-list span,
+  .workflow-skeleton-list span { animation: none; }
+}
+.map-toggle {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  flex: 0 0 auto;
+}
+.map-toggle button {
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.map-toggle button:first-child { border-left: 0; }
+.map-toggle button.is-active {
+  background: var(--sr-tok-blue-dark);
+  color: #fff;
+}
+.satellite-treatment-map {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #111;
+  aspect-ratio: 640 / 340;
+}
+.satellite-basemap-image,
+.satellite-treatment-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.satellite-basemap-image {
+  object-fit: cover;
+  filter: grayscale(100%) contrast(.88) brightness(1.1);
+  pointer-events: none;
+}
+.satellite-treatment-overlay {
+  pointer-events: auto;
+}
+.satellite-application-hit {
+  cursor: pointer;
+  outline: none;
+}
+.satellite-zone-outline {
+  fill: rgba(255,255,255,.16);
+  stroke: #111;
+  stroke-width: .9;
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+}
+.satellite-zone-label,
+.satellite-bait-label,
+.satellite-flag-mark,
+.satellite-flag-label {
+  font-family: var(--sr-tok-font-body);
+  letter-spacing: 0;
+}
+.satellite-zone-label {
+  fill: #111;
+  font-size: 14px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgba(255,255,255,.9);
+  stroke-width: 3px;
+}
+.satellite-application-overlay {
+  fill-opacity: .34;
+  stroke: var(--app-color, #111);
+  stroke-width: 1.1;
+  vector-effect: non-scaling-stroke;
+}
+.satellite-application-hit.is-selected .satellite-application-overlay,
+.satellite-application-hit:focus .satellite-application-overlay {
+  fill-opacity: .5;
+  stroke-width: 2;
+}
+.satellite-application-badge rect {
+  fill: var(--app-color, #111);
+  stroke: rgba(255,255,255,.92);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.sat-pattern-line,
+.sat-pattern-path {
+  stroke: #111;
+  stroke-width: .8;
+}
+.sat-pattern-path {
+  fill: none;
+}
+.sat-pattern-dot {
+  fill: #111;
+}
+.satellite-bait-circle {
+  fill: var(--app-color, #fff);
+  stroke: rgba(255,255,255,.92);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.satellite-flag-circle {
+  fill: var(--red);
+}
+.satellite-flag-mark {
+  fill: #fff;
+  font-size: 14px;
+  font-weight: 700;
+}
+.satellite-flag-label {
+  fill: var(--red);
+  font-size: 14px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgba(255,255,255,.92);
+  stroke-width: 3px;
+}
+.map-attribution {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 2;
+  background: rgba(255,255,255,.86);
+  color: #404040;
+  border: .5px solid rgba(0,0,0,.12);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 14px;
+  line-height: 1.2;
+}
+.treatment-overlay-key {
+  display: grid;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.2fr);
+  gap: 12px;
+  margin-top: 12px;
+  align-items: stretch;
+}
+.treatment-overlay-list {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.treatment-overlay-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+  padding: 12px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.treatment-overlay-row.is-active {
+  border-color: var(--app-color, var(--sr-tok-blue-dark));
+  box-shadow: inset 0 0 0 1px var(--app-color, var(--sr-tok-blue-dark));
+  background: #fdfdfd;
+}
+.treatment-overlay-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--app-color, var(--sr-tok-blue-dark));
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+}
+.treatment-overlay-row-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.treatment-overlay-row-copy strong {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.treatment-overlay-row-copy span {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.treatment-overlay-detail {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 16px;
+  min-height: 148px;
+}
+.treatment-overlay-detail h3 {
+  margin: 8px 0 8px;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.treatment-overlay-detail p {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.treatment-overlay-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.treatment-overlay-meta span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  padding: 6px 8px;
+}
+.sr-grid-2 { display: grid; grid-template-columns: 1fr; gap: 0; }
+.sr-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--line); }
+.sr-cell { background: #fff; padding: 16px; min-height: 72px; }
+.sr-cell-note {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.sr-cell-label { font-size: 14px; color: var(--soft); }
+/* Customer-facing body copy floor is 16px; 14px stays reserved for
+   labels (codex round-2 P2, owner type scale 2026-10-05). */
+.sr-cell-value { margin-top: 8px; font-size: 16px; color: var(--text); line-height: 1.4; }
+/* "Your plan" upcoming-visit row: label left, small secondary
+   Reschedule link right; wraps under the label on a narrow phone
+   instead of overflowing. */
+.plan-visit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 0;
+}
+.plan-visit-row .plan-visit-label { margin-top: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+/* Owner 2026-10-22 spacing audit: the note and the next line sit
+   clear of the visits box instead of 3px under it. */
+.plan-visit-service, .plan-visit-when { display: block; }
+.plan-visit-when { margin-top: 2px; color: var(--muted); }
+.plan-summary-section > .sr-cell-note,
+.upcoming-visits-card > .sr-cell-note { margin-top: 12px; }
+.plan-summary-section > .sr-cell-note + p { margin-top: 12px; }
+.plan-visit-reschedule { flex: 0 0 auto; text-decoration: none; white-space: nowrap; }
+.sr-list { display: grid; gap: 12px; }
+.sr-row {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+}
+.sr-row-title { font-size: 15px; font-weight: 700; color: var(--text); }
+.sr-row-detail { margin-top: 4px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.sr-pill { border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; font-size: 14px; color: var(--sr-tok-glass-navy); background: var(--wash); white-space: nowrap; height: fit-content; }
+.sr-finding-high { border-left: 3px solid var(--red); }
+.sr-advisory { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.sr-advisory strong { font-size: 20px; font-weight: 500; display: block; }
+.sr-advisory span { color: var(--muted); font-size: 14px; }
+.sr-footer { color: var(--soft); font-size: 16px; line-height: 1.5; padding: 24px 0 0; }
+.ai-summary-card h2 {
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.2;
+  max-width: var(--sr-tok-doc-max);
+  font-weight: 600;
+}
+.ai-summary-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.5;
+  max-width: var(--sr-tok-doc-max);
+}
+.pressure-methodology {
+  margin: 12px 0 16px;
+  max-width: var(--sr-tok-doc-max);
+  background: var(--wash);
+}
+.pressure-methodology summary {
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.pressure-methodology p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ai-summary-bullets {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.ai-summary-bullet {
+  border: 1px solid var(--report-border);
+  border-radius: 10px;
+  padding: 12px;
+  color: var(--report-text);
+  background: var(--wash);
+  font-size: 14px;
+  line-height: 1.5;
+}
+/* animated weather mark — live only; the media block below parks it */
+.weather-call-icon-animated {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+.wx .wx-rays, .wx .wx-core { transform-box: view-box; transform-origin: 18px 18px; }
+.wx--live .wx-rays { animation: wxSpin 70s linear infinite; }
+.wx--live .wx-core { animation: wxPulse 9s ease-in-out infinite; }
+.wx--live .wx-cloud { animation: wxDrift 12s ease-in-out infinite; }
+.wx--live .wx-cloud-back { animation: wxDriftBack 15s ease-in-out infinite; }
+.wx--live .wx-drop { animation: wxDrop 3.4s linear infinite; }
+.wx--live .wx-drop-2 { animation-delay: 1.1s; }
+.wx--live .wx-drop-3 { animation-delay: 2.2s; }
+.wx--live .wx-gust { stroke-dasharray: 34 14; animation: wxFlow 5.6s linear infinite; }
+.wx--live .wx-gust-2 { animation-duration: 6.8s; }
+.wx--live .wx-gust-3 { animation-duration: 4.8s; }
+@keyframes wxSpin { to { transform: rotate(360deg); } }
+@keyframes wxPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+@keyframes wxDrift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(2.5px); } }
+@keyframes wxDriftBack { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-2.5px); } }
+@keyframes wxDrop { 0% { transform: translateY(-2px); opacity: 0; } 25% { opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(5px); opacity: 0; } }
+@keyframes wxFlow { to { stroke-dashoffset: -48; } }
+@media (print), (prefers-reduced-motion: reduce) {
+  .wx--live * { animation: none !important; }
+}
+.applied-products-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+.applied-products-header h2 {
+  margin-bottom: 8px;
+}
+.applied-products-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.applied-products-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.applied-product-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: 16px;
+  min-height: 158px;
+}
+.applied-product-card h3 {
+  margin: 8px 0 8px;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.solution-detail {
+  margin-top: 12px;
+}
+.solution-detail summary {
+  align-items: flex-start;
+}
+.solution-detail summary > span:first-child {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.solution-detail-body {
+  display: grid;
+  gap: 12px;
+}
+.solution-product-detail {
+  display: grid;
+  gap: 8px;
+}
+.solution-product-detail + .solution-product-detail {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.solution-product-name {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.solution-product-facts {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 700;
+}
+.manufacturer-guideline-note {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.manufacturer-guideline-note strong {
+  color: var(--text);
+  font-weight: 700;
+}
+.poison-control-note {
+  margin: 16px 0 0;
+  font-size: 16px;
+}
+.poison-control-note a {
+  color: var(--text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.poison-control-applicator {
+  margin-top: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.applied-product-maker {
+  margin: -2px 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.product-watering-guidance {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+}
+.product-watering-guidance .watering-headline {
+  margin-top: 4px;
+  color: var(--text);
+  font-weight: 700;
+}
+.product-watering-guidance p + p {
+  margin-top: 4px;
+}
+.product-manufacturer-line {
+  font-size: 14px;
+}
+.applied-product-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+/* The products explained inside "what we did" (presentation 'story'). */
+.treatment-story .applied-products-header {
+  margin-bottom: 20px;
+}
+.treatment-story .applied-products-grid {
+  gap: 16px;
+}
+.treatment-story-card {
+  padding: 20px;
+}
+.treatment-story-card h3 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+.treatment-story-product {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.treatment-story-product .sr-cell-label,
+.treatment-story-area .sr-cell-label {
+  display: block;
+  margin-bottom: 4px;
+}
+.treatment-story-card .applied-product-maker {
+  margin: 2px 0 0;
+}
+.treatment-story-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.treatment-story-card .treatment-story-column p,
+.treatment-story-card .treatment-story-note p {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.treatment-story-area {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.treatment-story-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 16px;
+}
+.treatment-story-card .treatment-story-note p + p {
+  margin-top: 8px;
+}
+/* Owner 2026-10-22: the product facts read top to bottom in one
+   box (Purpose, then Active ingredient, then EPA Reg. No.), the
+   same grammar as the "How it works" box under it. */
+.product-purpose-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+}
+.product-why {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+}
+.product-why {
+  margin-top: 12px;
+  background: #fff;
+}
+.product-purpose-grid p,
+.product-why p {
+  margin-top: 4px;
+  color: var(--text);
+}
+/* The report_copy block stacks three labeled paragraphs: air above
+   each label after a paragraph (owner 2026-10-05). */
+.product-why p + .sr-cell-label {
+  margin-top: 14px;
+}
+.product-group-card {
+  min-height: 0;
+}
+.product-group-list {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+}
+.product-group-list ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.product-group-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.product-group-list li span {
+  color: var(--muted);
+  font-size: 14px;
+  text-align: right;
+}
+.applied-product-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.applied-product-meta span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  padding: 6px 8px;
+}
+.executive-status-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr .85fr;
+  gap: 1px;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  background: var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.executive-status-cell {
+  background: #fff;
+  padding: 16px;
+  min-height: 112px;
+}
+.executive-status-value {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.recommended-action-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.5;
+}
+.where-accordion-list {
+  display: grid;
+  gap: 12px;
+}
+.report-accordion {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  overflow: hidden;
+}
+.report-accordion summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+.report-accordion summary::-webkit-details-marker {
+  display: none;
+}
+.report-accordion[open] summary {
+  background: var(--wash);
+  border-bottom: 1px solid var(--line);
+}
+.accordion-body {
+  padding: 12px 16px 16px;
+}
+.accordion-action {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: #fff;
+}
+.where-place {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+}
+.where-detail {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0;
+}
+.report-card {
+  background: var(--report-surface);
+  border: 1px solid var(--report-border);
+  border-radius: 12px;
+  /* 24px like .sr-section, so text in every card starts at the same
+     left edge (owner 2026-10-22, "make sure fonts are aligned"). */
+  padding: 24px;
+  /* matches .sr-section's 20px rhythm — hover-lift headroom */
+  margin-top: 20px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+/* THE section eyebrow — single rule matching theme-doc's DOC_EYEBROW
+   (12px/700/0.11em/1.2/uppercase/var(--muted)), same spec the glass
+   runtime forces at [data-gt="eyebrow"]. Replaces the two previously
+   conflicting .section-eyebrow rules. */
+.section-eyebrow {
+  color: var(--muted);
+  font-family: var(--sr-tok-font-body);
+  font-size: 14px;
+  line-height: var(--sr-tok-lh-heading);
+  margin-bottom: var(--sr-tok-sp-xs);
+  font-weight: var(--sr-tok-fw-bold);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.report-card h2 {
+  margin: 0 0 16px;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.review-request-card {
+  /* Owner ruling 2026-08-13: all three CTA cards center-stack —
+     headline over button — instead of the old side-by-side grid. */
+  display: grid;
+  grid-template-columns: 1fr;
+  justify-items: center;
+  align-items: center;
+  gap: 16px;
+}
+.review-request-card-top {
+  margin-bottom: 16px;
+}
+/* Desktop (owner 2026-10-22, "renders funny on desktop"): one row,
+   headline left and button right. Phones keep the center stack. */
+@media (min-width: 761px) {
+  .review-request-card {
+    grid-template-columns: 1fr auto;
+    justify-items: start;
+  }
+  .service-report-v1 .review-request-card.report-card h3 { text-align: left; margin: 0 !important; }
+}
+.review-request-card h3 {
+  margin-bottom: 0;
+}
+.review-request-card .review-cta {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 210px;
+  padding: 12px 18px;
+  border: 1px solid var(--sr-tok-glass-navy);
+  border-radius: 12px;
+  background: var(--sr-tok-yellow);
+  color: var(--sr-tok-glass-navy);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 3px 3px 0 var(--sr-tok-glass-navy);
+  transition: var(--sr-tok-transition-cta);
+}
+.review-request-card .review-cta:hover,
+.review-request-card .review-cta:focus-visible {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--sr-tok-glass-navy);
+  outline: none;
+}
+.review-request-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.service-report-v1 .cross-sell-card h3,
+.service-report-v1 .review-request-card h3 {
+  /* Owner ruling 2026-08-13 still holds — CTA-card headlines run one
+     step smaller than section headings, centered — but the step is
+     now expressed by the element. These were h2 (26px) pulled back to
+     22 here and to 20 in glass-theme.css; both size overrides are gone
+     and h3's own 20px carries the rule. Layout only below. */
+  margin-bottom: 4px;
+  text-align: center;
+}
+.service-report-v1 .referral-card > h2 {
+  /* ReferralShareCard is shared with estimate/portal surfaces. Keep
+     the report headline aligned with its sibling CTA headlines here. */
+  margin-bottom: 4px;
+  font-family: inherit !important;
+  font-size: 20px !important;
+  line-height: 1.2 !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.02em !important;
+  text-align: center;
+}
+.service-report-v1 .referral-card > .referral-offer {
+  margin: 0 0 12px;
+  text-align: center;
+}
+.cross-sell-price {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0 2px;
+}
+.cross-sell-amount {
+  font-family: var(--sr-tok-font-serif);
+  font-size: 34px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cross-sell-unit {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cross-sell-cadence {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cross-sell-cta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.referral-share { margin-top: 14px; }
+.referral-code-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1.5px dashed var(--sr-tok-glass-navy);
+  border-radius: 12px;
+  background: rgba(255, 215, 0, 0.12);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+.referral-code {
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.12em;
+  color: var(--text);
+}
+.referral-copy {
+  border: 1px solid var(--sr-tok-glass-navy);
+  background: #fff;
+  color: var(--sr-tok-glass-navy);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.referral-share-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.referral-share-row .cross-sell-cta { min-width: 0; width: 100%; }
+/* Owner 2026-10-22: the quote offer card is centered. */
+.cross-sell-card[data-section="cross-sell"] { text-align: center; }
+.blog-post-link { display: block; color: var(--text); text-decoration: none; }
+.blog-post-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-top: 12px;
+}
+.blog-post-title {
+  display: block;
+  margin-top: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cross-sell-card .cross-sell-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 210px;
+  padding: 12px 18px;
+  border: 1px solid var(--sr-tok-glass-navy);
+  border-radius: 12px;
+  background: var(--sr-tok-yellow);
+  color: var(--sr-tok-glass-navy);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 var(--sr-tok-glass-navy);
+  transition: var(--sr-tok-transition-cta);
+}
+.cross-sell-card .cross-sell-cta:hover,
+.cross-sell-card .cross-sell-cta:focus-visible {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--sr-tok-glass-navy);
+  outline: none;
+}
+.cross-sell-confirm {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.cross-sell-fine {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.cross-sell-error {
+  color: var(--text);
+  font-weight: 600;
+}
+.cross-sell-card .cross-sell-cta:disabled {
+  opacity: 0.7;
+  cursor: default;
+  transform: none;
+}
+.sr-muted {
+  margin: 12px 0 0;
+  color: var(--report-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.hero-reentry-status {
+  margin-top: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  max-width: var(--sr-tok-doc-max);
+  display: grid;
+  grid-template-columns: minmax(128px, .7fr) minmax(0, 1.3fr);
+  gap: 16px;
+  align-items: center;
+}
+.hero-reentry-status .section-eyebrow {
+  margin-bottom: 4px;
+}
+.hero-reentry-status h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.reentry-details {
+  min-width: 0;
+}
+.reentry-target-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+/* a single ready-time target fills the row instead of leaving a
+   half-empty column (owner ask 2026-07-09) */
+.readiness-target-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.reentry-target-tile {
+  border: 1px solid var(--report-border);
+  border-radius: 10px;
+  padding: 16px;
+  min-height: 78px;
+  background: var(--wash);
+}
+.reentry-target-value {
+  margin-top: 8px;
+  color: var(--report-text);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.hero-reentry-status .reentry-target-grid {
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line);
+}
+.hero-reentry-status .reentry-target-tile {
+  min-height: 58px;
+  border: 0;
+  border-radius: 0;
+  padding: 12px;
+  background: var(--wash);
+}
+.hero-reentry-status .reentry-target-value {
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.reentry-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 8px;
+}
+.reentry-notes .sr-muted {
+  margin: 0;
+  font-size: 14px;
+}
+.pressure-trend-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 420px);
+  gap: 20px;
+  align-items: center;
+}
+.pressure-summary {
+  margin: 0;
+  color: var(--report-text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+/* One 320-wide viewBox drawn at its own size and centered (owner
+   2026-10-05); its labels keep the 14px customer floor. */
+.pressure-trend-chart {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  margin: 0 auto;
+}
+.pressure-line {
+  stroke: var(--sr-tok-glass-navy);
+  stroke-width: 1.6;
+}
+.pressure-point {
+  fill: #fff;
+  stroke: var(--sr-tok-glass-navy);
+  stroke-width: 1.5;
+}
+.pressure-point-target {
+  fill: transparent;
+  stroke: transparent;
+  pointer-events: all;
+}
+.pressure-point-hit {
+  cursor: help;
+  outline: none;
+}
+.pressure-point-hit:hover .pressure-point,
+.pressure-point-hit:focus .pressure-point {
+  fill: var(--wash);
+  stroke-width: 2.4;
+}
+.chart-axis,
+.chart-gridline {
+  stroke: var(--report-border);
+  stroke-width: .7;
+}
+.chart-label {
+  fill: var(--report-muted);
+  font-size: 14px;
+}
+.pressure-value-label {
+  fill: var(--sr-tok-glass-navy);
+  font-size: 14px;
+  font-weight: 700;
+  pointer-events: none;
+}
+/* Labels keep the 14px customer floor (owner 2026-10-05, "keep 14px"). */
+.neighborhood-pressure-line {
+  stroke: var(--report-muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.neighborhood-pressure-summary {
+  margin: 12px 0 0;
+  color: var(--report-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pressure-legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--report-muted);
+  font-size: 14px;
+}
+.pressure-trend-card-embedded {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.pressure-trend-card-embedded h2 {
+  margin: 0 0 12px;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.lawn-assessment-card-embedded {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.lawn-assessment-card h2,
+.lawn-assessment-card-embedded h2 {
+  margin: 0 0 12px;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.lawn-program-overview-card {
+  background: #fff;
+}
+.lawn-program-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.lawn-program-heading h2 {
+  margin: 3px 0 0;
+}
+.lawn-program-icon {
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--soft-blue-border);
+  border-radius: 10px;
+  background: var(--soft-blue);
+  color: var(--sr-tok-glass-navy);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.lawn-program-copy,
+.lawn-program-distinction {
+  margin: 16px 0 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.lawn-program-distinction {
+  padding: 12px;
+  border: 1px solid var(--soft-blue-border);
+  border-radius: 10px;
+  background: var(--soft-blue);
+  color: var(--sr-tok-estimate-body);
+  font-size: 14px;
+}
+.lawn-program-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line);
+}
+.lawn-program-fact {
+  min-height: 82px;
+  background: #fff;
+  padding: 12px;
+}
+.lawn-program-fact strong {
+  display: block;
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.lawn-assessment-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 420px);
+  gap: 20px;
+  align-items: center;
+}
+/* First assessment: no trend chart yet — collapse to a single column so
+   the summary text doesn't leave an empty chart gutter. */
+.lawn-assessment-layout-no-trend {
+  grid-template-columns: 1fr;
+}
+.lawn-overall-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wash);
+}
+.lawn-overall-score > span {
+  color: var(--text);
+  font-size: 34px;
+  line-height: 1;
+  font-weight: 700;
+}
+.lawn-overall-score strong,
+.lawn-overall-score em {
+  display: block;
+  font-style: normal;
+}
+.lawn-overall-score strong {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.2;
+}
+.lawn-overall-score em {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.2;
+}
+.lawn-profile-line,
+.lawn-water-line,
+.lawn-before-after-line {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.lawn-water-line {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--wash);
+  max-width: 680px;
+  color: var(--text);
+  font-weight: 600;
+}
+.lawn-mowing-height .lawn-mowing-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 14px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.lawn-mowing-height[data-mowing-status="below"] {
+  border-color: var(--red);
+  color: var(--red);
+}
+.lawn-trend-chart {
+  width: 100%;
+  max-width: 420px;
+  justify-self: end;
+}
+.lawn-health-line {
+  stroke: var(--sr-tok-glass-navy);
+  stroke-width: 1.6;
+}
+.lawn-health-point {
+  fill: #fff;
+  stroke: var(--sr-tok-glass-navy);
+  stroke-width: 1.5;
+}
+.pressure-point-hit:hover .lawn-health-point,
+.pressure-point-hit:focus .lawn-health-point {
+  fill: var(--wash);
+  stroke-width: 2.4;
+}
+.lawn-score-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+.lawn-score-cell {
+  min-height: 82px;
+  background: #fff;
+  padding: 12px;
+}
+.lawn-score-value {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+.lawn-photo-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.lawn-photo-strip figure {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+}
+.lawn-photo-strip img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+.lawn-photo-strip figcaption {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.premium-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.the-one-thing {
+  background: var(--sr-tok-blue-surface);
+}
+.the-one-thing h2 {
+  font-size: 20px;
+  line-height: 1.2;
+  margin-bottom: 0;
+}
+.one-thing-detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.one-thing-detail > div {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 12px;
+}
+.one-thing-detail p,
+.why-activity-card p,
+.bug-file-row p,
+.when-to-text p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.defense-status-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+.defense-status-item {
+  min-height: 118px;
+  background: #fff;
+  padding: 16px;
+}
+.defense-status-value {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.defense-status-item.status-needs_attention,
+.defense-status-item.status-watched {
+  background: var(--wash);
+}
+.defense-status-item.status-action_required,
+.defense-status-item.status-needs_attention {
+  border-left: 3px solid var(--red);
+}
+.bug-file-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.bug-file-section-embedded,
+.why-activity-card-embedded {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.bug-file-section-embedded h2,
+.why-activity-card-embedded h2 {
+  margin: 0 0 12px;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.bug-file-card {
+  background: var(--wash);
+}
+.bug-file-suspect {
+  margin-top: 8px;
+  color: var(--text);
+  display: block;
+  font-size: 18px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+.bug-file-row + .bug-file-row {
+  margin-top: 16px;
+}
+.why-activity-card {
+  background: var(--wash);
+}
+.why-activity-card > p {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.when-to-text {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 12px;
+}
+.what-to-expect-section,
+.contact-waves-section,
+.customer-action-section,
+.property-memory-section {
+  background: #fff;
+}
+.customer-action-list,
+.property-memory-grid {
+  display: grid;
+  gap: 12px;
+}
+.customer-action-item,
+.property-memory-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+}
+.customer-action-title {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.customer-action-item p,
+.customer-action-section > p,
+.property-memory-item p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.contact-waves-section {
+  border-color: var(--soft-blue-border);
+  background: var(--soft-blue);
+}
+.contact-waves-section ul {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.contact-waves-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 16px;
+  min-height: 40px;
+  border: 1px solid var(--sr-tok-glass-navy);
+  border-radius: 8px;
+  background: var(--sr-tok-glass-navy);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  text-decoration: none;
+  padding: 12px 16px;
+}
+.supporting-details-list {
+  display: grid;
+  gap: 12px;
+}
+.supporting-details-section > h2 {
+  margin-bottom: 16px;
+}
+.supporting-detail-grid {
+  margin-top: 12px;
+}
+.supporting-details-section .pressure-trend-card-embedded {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.supporting-metadata {
+  display: grid;
+  gap: 12px;
+}
+.supporting-metadata p,
+.supporting-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.supporting-metrics {
+  margin-top: 0;
+}
+.receipt-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+.receipt-stat {
+  min-height: 100px;
+  background: #fff;
+  padding: 16px;
+}
+.receipt-value {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 24px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+.map-tap-prompt {
+  margin: 8px 0 0;
+  color: var(--sr-tok-glass-navy);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.sr-nerd-note {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.sr-section,
+.report-card {
+  border-color: var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-soft);
+}
+.sr-section h2,
+.report-card h2,
+.applied-product-card h3,
+.coverage-summary-row h3,
+.workflow-event-heading h3 {
+  font-family: var(--sr-tok-font-serif);
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0;
+}
+.sr-section h2,
+.report-card h2 {
+  font-size: 20px;
+  line-height: 1.3;
+}
+.sr-band,
+.sr-grid-3,
+.executive-status-grid,
+.defense-status-grid,
+.receipt-grid,
+.lawn-score-grid,
+.hero-condition-row,
+.hero-reentry-status .reentry-target-grid {
+  border-radius: 10px;
+}
+.tech-visit-line,
+.hero-conditions,
+.hero-reentry-status,
+.reentry-target-tile,
+.service-coverage-map,
+.coverage-empty-state,
+.coverage-summary-row,
+.workflow-event-body,
+.map-toggle,
+.satellite-treatment-map,
+.treatment-overlay-row,
+.treatment-overlay-detail,
+.sr-map,
+.sr-row,
+.report-accordion,
+.applied-product-card,
+.when-to-text,
+.one-thing-detail > div,
+.lawn-overall-score,
+.lawn-photo-strip figure,
+.review-request-card .review-cta,
+.cross-sell-card .cross-sell-cta {
+  border-radius: 10px;
+}
+.sr-cell-label {
+  color: var(--muted);
+  font-family: var(--sr-tok-font-body);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+.map-toggle {
+  border-color: var(--line-strong);
+  border-radius: 8px;
+}
+.map-toggle button {
+  font-family: var(--sr-tok-font-heading);
+  font-weight: 700;
+}
+.map-toggle button.is-active {
+  background: var(--sr-tok-glass-navy);
+  color: #fff;
+}
+.tech-visit-line,
+.hero-conditions,
+.hero-reentry-status,
+.why-activity-card,
+.bug-file-card,
+.the-one-thing {
+  background: var(--soft-blue);
+  border-color: var(--soft-blue-border);
+}
+.review-request-card .review-cta,
+.cross-sell-card .cross-sell-cta {
+  background: var(--sr-tok-glass-navy);
+  border-color: var(--sr-tok-glass-navy);
+  color: #fff;
+  box-shadow: none;
+}
+.review-request-card .review-cta:hover,
+.review-request-card .review-cta:focus-visible,
+.cross-sell-card .cross-sell-cta:hover,
+.cross-sell-card .cross-sell-cta:focus-visible {
+  transform: none;
+  box-shadow: none;
+}
+/* Very narrow phones (320-374px): even slimmed 2-up columns can't hold
+   the nowrap button labels — fall back to a single column there only.
+   The extra .report-action-bar specificity outranks the 760px block's
+   2-up rule regardless of source order (codex P2 #3038). */
+@media (max-width: 374px) {
+  .report-action-bar .report-action-buttons { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .sr-top-inner { align-items: center; flex-direction: row; }
+  .sr-actions { width: 100%; justify-content: stretch; }
+  .sr-actions a, .sr-actions button { flex: 1; }
+  .report-action-bar { padding: 16px; }
+  /* Keep the 2×2 grid on phones — four stacked full-width buttons made
+     the utility bar a full screen tall (audit 2026-07-28). Slimmer
+     button padding so "Download PDF" / "Portal Login" fit a half-width
+     column (the doc buttons are nowrap — codex P2 #3038). */
+  .report-action-buttons { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .report-action-buttons > a,
+  .report-action-buttons > button { padding-left: 10px; padding-right: 10px; }
+  /* Owner pick B (2026-10-03): on phones the tools are one row of
+     short labels — PDF / Share / Print / Login — so the greeting
+     and Today's result fit the first screen. Column
+     auto-flow keeps the row full when Print is hidden in the app.
+     The .report-action-bar prefix outranks the 374px single-column
+     rule; !important beats the buttons' inline docButton sizing. The
+     tools keep the 44px touch floor; the bar's padding gives it back. */
+  .report-action-bar[aria-label="Report tools"] { padding: 6px 8px; }
+  .report-action-bar .report-action-buttons {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 0;
+  }
+  .report-action-bar .report-action-buttons > a,
+  .report-action-bar .report-action-buttons > button {
+    min-height: 44px !important;
+    padding: 0 4px !important;
+    font-size: 14px !important;
+  }
+  .report-action-bar .report-action-buttons svg { display: none; }
+  .report-action-label-full {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .report-action-label-short { display: inline; }
+  .service-status-main,
+  .readiness-card-header { flex-direction: column; }
+  .sr-pressure { justify-self: stretch; }
+  .sr-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sr-grid-2, .sr-grid-3, .sr-advisory, .service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .defense-status-grid, .receipt-grid, .one-thing-detail, .lawn-score-grid, .lawn-program-facts, .lawn-assessment-layout { grid-template-columns: 1fr; }
+  .lawn-trend-chart { justify-self: stretch; max-width: none; }
+  .lawn-photo-strip { grid-template-columns: 1fr; }
+  .premium-section-header { flex-direction: column; }
+  .sr-row { grid-template-columns: 1fr; }
+  .hero-conditions-copy { display: block; }
+  .hero-conditions-copy p { margin-top: 8px; text-align: left; }
+  .hero-condition-cell { flex-basis: 138px; }
+  .coverage-section-header { flex-direction: column; }
+  .coverage-map-meta { justify-items: start; text-align: left; max-width: none; }
+  .service-coverage-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .service-coverage-chip { min-width: 0; }
+  .service-coverage-card-grid,
+  .service-coverage-card-grid.has-map,
+  .service-coverage-card-grid.list-only,
+  .service-coverage-card-grid.map-only {
+    grid-template-columns: 1fr;
+    grid-template-areas: "map" "list";
+  }
+  .service-coverage-map { aspect-ratio: 32 / 17; }
+  .coverage-map-label { display: none; }
+  .coverage-summary-row { align-items: flex-start; flex-direction: column; }
+  .zone-service-row { align-items: stretch; }
+  .zone-service-identity { width: 100%; }
+  .coverage-status-chip { align-self: flex-start; }
+  .workflow-event-heading { flex-direction: column; gap: 3px; }
+  .treatment-map-header { flex-direction: column; }
+  .map-toggle { width: 100%; }
+  .map-toggle button { flex: 1; }
+  .treatment-overlay-key { grid-template-columns: 1fr; }
+  .where-row { grid-template-columns: 1fr; }
+  .reentry-target-grid, .pressure-trend-layout { grid-template-columns: 1fr; }
+  .review-request-card { grid-template-columns: 1fr; }
+}
+/* ---------- liquid glass (live mode only) ----------
+   useGlassSurface sets html[data-glass-theme]; every rule below is
+   scoped under it so the non-glass report stays pixel-identical.
+   Card material comes from glass-theme.css via data-glass attrs —
+   this block only remaps the page's own tokens + inner surfaces. */
+html[data-glass-theme] .service-report-v1 {
+  --text: #04395E;
+  --muted: #3F4A65;
+  --soft: #3F4A65;
+  --line: rgba(4, 57, 94, 0.16);
+  --line-strong: rgba(4, 57, 94, 0.24);
+  --page: transparent;
+  --wash: rgba(255, 255, 255, 0.38);
+  --soft-blue: rgba(255, 255, 255, 0.38);
+  --soft-blue-border: rgba(255, 255, 255, 0.6);
+  --report-action: #04395E;
+  background: transparent;
+}
+/* the glass ::before/::after specular layers position against the card */
+html[data-glass-theme] .service-report-v1 [data-glass] { position: relative; }
+/* the global glass card hover (translateY(-4px) scale(1.016) + 110px
+   shadow) reads as a jarring "pop" on the report's large reading
+   cards (owner-flagged 2026-07-16) — soften to a subtle 1px lift */
+html[data-glass-theme] .service-report-v1 [data-glass="card"]:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 28px 90px rgba(4, 57, 94, 0.18), 0 5px 18px rgba(4, 57, 94, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.52), inset 1px 1px 0 rgba(175, 225, 255, 0.32) !important;
+}
+/* glass layout drops the uppercase eyebrow labels (owner ask 2026-07-05);
+   the :has(+ h1) form catches the V2 dashboards' ring-header eyebrows
+   ("Overall Lawn Status") without touching their inner list labels */
+html[data-glass-theme] .service-report-v1 .section-eyebrow,
+/* V2 hero eyebrows hide under glass; the heroes are h2 now (one h1 per
+   page — codex P3 on #2567), so match them by class alongside the h1. */
+html[data-glass-theme] .service-report-v1 [data-gt="eyebrow"]:has(+ h1),
+html[data-glass-theme] .service-report-v1 [data-gt="eyebrow"]:has(+ h2.sr-v2-hero-title),
+html[data-glass-theme] .service-report-v1 [data-gt="eyebrow"]:has(+ div > h2.sr-v2-hero-title) { display: none; }
+/* EXCEPT the hero kicker — owner ruling 2026-07-16: every report leads
+   with "[Report kind] · [the service performed]" above the header,
+   mirroring the project report's kicker. */
+html[data-glass-theme] .service-report-v1 .service-report-hero .section-eyebrow { display: block; }
+/* Owner 2026-10-22 ("make sure fonts are aligned"): the pest, lawn,
+   tree and mosquito status cards print their prose in the same
+   grey, size and line height as every other card. */
+html[data-glass-theme] .service-report-v1 .sr-v2-body,
+html[data-glass-theme] .service-report-v1 .sr-v2-body p { color: #3F4A65 !important; font-size: 16px !important; line-height: 1.5 !important; }
+/* Button text at 600, the estimate's button weight (owner 2026-10-22,
+   "use the estimate as the default"). The glass sheet already sets
+   600 on anchor buttons (Download PDF, Portal Login, Reschedule);
+   these are the <button>s that still drew at 700. Size stays 14px
+   (report type scale, owner 2026-10-05). */
+html[data-glass-theme] .service-report-v1 .report-action-buttons > button,
+html[data-glass-theme] .service-report-v1 .cross-sell-card .cross-sell-cta,
+html[data-glass-theme] .service-report-v1 .review-request-card .review-cta { font-weight: 600 !important; }
+html[data-glass-theme] .service-report-v1 .sr-cell,
+html[data-glass-theme] .service-report-v1 .sr-metric {
+  background: rgba(255, 255, 255, 0.42);
+  border-radius: 12px;
+}
+/* inner fact grids + weather panel: the navy hairline wash / solid-white
+   panels read legacy on the scene — go whisper-white (owner ask 2026-07-05) */
+html[data-glass-theme] .service-report-v1 .hero-condition-row {
+  background: rgba(255, 255, 255, 0.6);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+/* fact grids: the legacy 1px-hairline separators disappear on glass and the
+   cells read as one merged slab — give the tiles real gutters instead
+   (owner ask 2026-07-09) */
+html[data-glass-theme] .service-report-v1 .service-status-grid,
+html[data-glass-theme] .service-report-v1 .readiness-facts,
+html[data-glass-theme] .service-report-v1 .supporting-detail-grid {
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+html[data-glass-theme] .service-report-v1 .service-status-grid .sr-cell,
+html[data-glass-theme] .service-report-v1 .readiness-facts .sr-cell,
+html[data-glass-theme] .service-report-v1 .supporting-detail-grid .sr-cell {
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+/* visit-timeline event tiles: solid #fff borders vanish on glass — restate
+   as glass tiles and keep the connector visible (owner ask 2026-07-09) */
+html[data-glass-theme] .service-report-v1 .workflow-event-body {
+  background: rgba(255, 255, 255, 0.42);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+html[data-glass-theme] .service-report-v1 .workflow-event:not(:last-child)::before {
+  background: rgba(4, 57, 94, 0.14);
+}
+html[data-glass-theme] .service-report-v1 .hero-conditions {
+  background: rgba(255, 255, 255, 0.42);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+html[data-glass-theme] .service-report-v1 .hero-condition-cell {
+  background: rgba(255, 255, 255, 0.5);
+}
+/* lawn V2 water callouts carry inline legacy surfaces — glass overrides
+   ride the class hooks (inert outside the theme) */
+html[data-glass-theme] .service-report-v1 .lawn-callout-watch {
+  background: rgba(255, 236, 190, 0.55) !important;
+  border-color: rgba(240, 165, 0, 0.6) !important;
+}
+html[data-glass-theme] .service-report-v1 .lawn-callout-after {
+  border-top-color: rgba(4, 57, 94, 0.16) !important;
+}
+html[data-glass-theme] .service-report-v1 .lawn-water-cta {
+  background: rgba(255, 255, 255, 0.42) !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+}
+/* photo-strip arrows + photo score badges carry the old marketing
+   navy inline — remap to the glass navy while the theme is
+   mounted (inert in the legacy / pdf render) */
+html[data-glass-theme] .service-report-v1 .lawn-photo-arrow {
+  background: rgba(4, 57, 94, 0.85) !important;
+}
+html[data-glass-theme] .service-report-v1 .lawn-photo-score {
+  background: rgba(4, 57, 94, 0.88) !important;
+}
+/* chip CTAs sit on translucent glass — their inline white text would wash out */
+html[data-glass-theme] .service-report-v1 [data-glass="chip"],
+html[data-glass-theme] .service-report-v1 [data-glass="chip"] * {
+  color: #04395E !important;
+}
+/* inline old-navy stragglers (typed-findings dd, photo summary) — the
+   inline styles stay untouched for non-glass purity; .sr-ink remaps
+   them to the glass navy only while the theme is mounted */
+html[data-glass-theme] .service-report-v1 .sr-ink {
+  color: #04395E !important;
+}
+@media print {
+  /* a customer printing the glass view still gets the paper document */
+  html[data-glass-theme] .service-report-v1 { background: #fff; }
+  html[data-glass-theme] .service-report-v1 [data-glass],
+  html[data-glass-theme] .service-report-v1 [data-glass-accent] {
+    background: #fff !important;
+    border-color: #d4d4d4 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  html[data-glass-theme] .glass-scene-orbs,
+  html[data-glass-theme] .glass-scene-grain { display: none !important; }
+}
+@media print {
+  .sr-top { position: static; }
+  .sr-actions,
+  .report-action-bar { display: none; }
+  /* Interactive chrome never prints — covers a customer hitting
+     Print on the live view, where the floating Ask-Waves bar and
+     other controls would otherwise stamp into the paper document. */
+  .waves-ask-card { display: none; }
+  /* The re-service card's call-to-action link is an action, not
+     report content (the PDF has no equivalent). This comment
+     renders into the page text, so it never quotes the CTA copy. */
+  .reservice-card-cta { display: none; }
+  .plan-visit-reschedule { display: none; }
+  /* The accordion is a control, not content: never print the
+     "More information / Details" toggle bar or its frame. An open
+     details (force-open on pdf/static, or customer-expanded on a
+     live print) keeps its body; a closed one prints nothing —
+     hiding it entirely on live dropped content the customer had
+     expanded before printing (codex P2). */
+  .report-accordion summary { display: none; }
+  .report-accordion { border: 0; background: transparent; }
+  /* Staff-only companion sections never print — the printed page
+     must match the customer artifact (the internal warning header
+     is hidden in print, so the body must go with it). */
+  .companion-internal { display: none; }
+  .service-report-v1 { background: #fff; }
+  /* !important: CustomerColumn authors this padding inline, which
+     plain stylesheet specificity can't beat — print needs zero
+     padding regardless. */
+  .sr-shell { padding: 0 !important; }
+  .service-status-card,
+  .sr-section,
+  .report-card,
+  .executive-status-grid,
+  .sr-band {
+    border-color: #d4d4d4;
+    box-shadow: none;
+  }
+  /* Paged layout: products stack one-up so a card never straddles a
+     column AND a page break at the same time. A whole product card
+     can run taller than a page, so the card itself stays breakable —
+     its labeled atoms below keep together instead (avoid on the full
+     card stranded the "Products Applied" header alone on a page). */
+  .applied-products-grid { grid-template-columns: 1fr; }
+  .reentry-timer,
+  .pressure-trend-card,
+  .product-purpose-grid,
+  .product-why,
+  .manufacturer-guideline-note,
+  .solution-product-detail,
+  .workflow-event,
+  .sr-cell,
+  .sr-band,
+  .service-report-v1 img,
+  .service-report-v1 video {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  /* Headings stay with the content they introduce — no orphaned
+     section titles at the bottom of a page. */
+  .service-report-v1 h2,
+  .service-report-v1 h3,
+  .service-report-v1 .section-eyebrow {
+    break-after: avoid-page;
+    page-break-after: avoid;
+  }
+}

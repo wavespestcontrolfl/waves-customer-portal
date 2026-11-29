@@ -126,4 +126,103 @@ describe('Bouncie payload normalization', () => {
     expect(pointFromPayload({ eventType: 'tripEnd', connect: { lat: 27.1, lon: -82.1 } }, 'trip-end')).toBeNull();
     expect(pointFromPayload({ eventType: 'tripEnd', end: { timestamp: 'x' } }, 'trip-end')).toBeNull();
   });
+
+  describe('derived speed for blank-speed tripData batches', () => {
+    test('derives near-zero speed when Bouncie omits speed on consecutive stopped points', () => {
+      const point = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:38:35.000Z', speed: 5.6, gps: { lat: 27.45010, lon: -82.41000, heading: 270 } },
+          { timestamp: '2026-11-28T18:38:40.000Z', gps: { lat: 27.45000, lon: -82.41000, heading: 265 } },
+          { timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.449994, lon: -82.410001, heading: 265 } },
+        ],
+      }, 'trip-data');
+
+      expect(point).toMatchObject({
+        lat: 27.449994,
+        lng: -82.410001,
+        reported_at: '2026-11-28T18:38:45.000Z',
+      });
+      expect(point.speed_mph).toBeGreaterThanOrEqual(0);
+      expect(point.speed_mph).toBeLessThan(1);
+    });
+
+    test('derives high speed and never guesses stopped when a vehicle is moving fast without speed', () => {
+      // ~0.0009 deg lat ≈ 100 m in 5 s ≈ 44.7 mph
+      const point = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:38:40.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+          { timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.4509, lon: -82.4100 } },
+        ],
+      }, 'trip-data');
+
+      expect(point.speed_mph).toBeGreaterThan(40);
+      expect(point.speed_mph).toBeLessThan(50);
+    });
+
+    test('leaves speed_mph null on a single-sample packet, out-of-window gap, or frozen GPS after highway speed', () => {
+      const single = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [{ timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.4500, lon: -82.4100 } }],
+      }, 'trip-data');
+      expect(single.speed_mph).toBeNull();
+
+      const tooOldGap = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:37:00.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+          { timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+        ],
+      }, 'trip-data');
+      expect(tooOldGap.speed_mph).toBeNull();
+
+      const tooShortGap = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:38:44.500Z', gps: { lat: 27.4500, lon: -82.4100 } },
+          { timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+        ],
+      }, 'trip-data');
+      expect(tooShortGap.speed_mph).toBeNull();
+
+      const frozenGps = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:38:40.000Z', speed: 42, gps: { lat: 27.4500, lon: -82.4100 } },
+          { timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+        ],
+      }, 'trip-data');
+      expect(frozenGps.speed_mph).toBeNull();
+    });
+
+    test('skips intermediate non-GPS samples when finding the prior GPS point and preserves explicit speed', () => {
+      const skipped = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:38:35.000Z', speed: 4, gps: { lat: 27.4500, lon: -82.4100 } },
+          { timestamp: '2026-11-28T18:38:40.000Z', fuelLevelInput: 50 },
+          { timestamp: '2026-11-28T18:38:45.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+        ],
+      }, 'trip-data');
+      expect(skipped.speed_mph).toBe(0);
+
+      const explicit = pointFromPayload({
+        eventType: 'tripData',
+        imei: 'imei-1',
+        data: [
+          { timestamp: '2026-11-28T18:38:40.000Z', gps: { lat: 27.4500, lon: -82.4100 } },
+          { timestamp: '2026-11-28T18:38:45.000Z', speed: 14, gps: { lat: 27.4500, lon: -82.4100 } },
+        ],
+      }, 'trip-data');
+      expect(explicit.speed_mph).toBe(14);
+    });
+  });
 });
