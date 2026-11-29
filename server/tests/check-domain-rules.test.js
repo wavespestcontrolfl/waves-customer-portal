@@ -1077,6 +1077,24 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      // Dependency-injected streams preserve raw origin through finalMessage() without an SDK import.
+      expect(ruleIds('server/services/injected-stream-final-message.js', `
+        async function run(client) {
+          const stream = client.messages.stream({ model: 'x', messages: [] });
+          const response = await stream.finalMessage();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/injected-stream-chained-final-message.js', `
+        async function run(client) {
+          const response = await client.messages.stream({ model: 'x', messages: [] }).finalMessage();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -1167,6 +1185,38 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           schedule = () => {};
         } catch (e) {}
         schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-ternary-alias.js', `
+        const cron = require('node-cron');
+        function run(cond) {
+          const schedule = cond ? cron.schedule : () => {};
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-logical-fallback-alias.js', `
+        function run(fallback) {
+          const schedule = fallback || require('node-cron').schedule;
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-loop-carried-alias.js', `
+        let schedule = () => {};
+        for (let i = 0; i < 2; i += 1) {
+          schedule('0 8 * * *', () => {});
+          schedule = require('node-cron').schedule;
+        }
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-loop-update-alias.js', `
+        let schedule = () => {};
+        for (let i = 0; i < 2; i += 1, schedule = require('node-cron').schedule) {
+          schedule('0 8 * * *', () => {});
+        }
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
