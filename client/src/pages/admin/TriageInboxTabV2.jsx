@@ -1101,6 +1101,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
   const load = useCallback((nextMode, nextStatus, nextAutoOnly = false) => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
+    setError("");
     setLoadError("");
     const terminal = nextStatus === "resolved" || nextStatus === "dismissed";
     const url = nextMode === "auto_routed"
@@ -1652,7 +1653,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         <CardBody>
           {loading ? (
             <div className="p-8 text-center text-ink-tertiary text-14">Loading…</div>
-          ) : loadError && items.length === 0 ? (
+          ) : loadError ? (
             <div className="p-10 text-center">
               <div className="text-14 text-ink-secondary">Could not load this list.</div>
               <div className="mt-3">
