@@ -25,6 +25,7 @@
 const { validateCustomerCopy } = require('./premium-experience');
 const { detectServiceLine } = require('./service-line-configs');
 const { pestReportExpectationsGateOn, buildPestExpectations } = require('./pest-report-expectations');
+const { attachLivingVisualsFields } = require('./living-visuals-meta');
 
 // propertyDefenseStatus.overallLabel → the customer-facing protection status.
 // tone drives the client accent (good = green, watch = amber, attention = red).
@@ -238,9 +239,9 @@ function buildPestReportV2({
   applications = [],
   actionLabels = [],
   actionEntries = [],
-  techCareCard = null,
-  protectionStreak = null,
-  fourteenDayTimeline = null,
+  techCareCard,
+  protectionStreak,
+  fourteenDayTimeline,
 } = {}) {
   if (!premiumExperience) return null;
   const defenseStatus = premiumExperience.propertyDefenseStatus;
@@ -320,7 +321,7 @@ function buildPestReportV2({
     'Your service is complete and your protection plan is on track.',
   );
 
-  return {
+  return attachLivingVisualsFields({
     status,
     statusSummary,
     supportingMetric,
@@ -336,10 +337,7 @@ function buildPestReportV2({
     // contract promises the gate-off payload has no `expectations` key at
     // all — unlike the always-present-but-nullable siblings above.
     ...(expectations ? { expectations } : {}),
-    ...(techCareCard ? { techCareCard } : {}),
-    ...(protectionStreak ? { protectionStreak } : {}),
-    ...(Array.isArray(fourteenDayTimeline) && fourteenDayTimeline.length ? { fourteenDayTimeline } : {}),
-  };
+  }, { techCareCard, protectionStreak, fourteenDayTimeline });
 }
 
 // PDF cache-key component (mirrors mosquitoReportV2PdfSignature — see that

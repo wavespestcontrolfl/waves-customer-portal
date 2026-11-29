@@ -466,8 +466,8 @@ function buildTermiteReportV2({
   // labels) — the only thing that can replace the typed location as the
   // customer-visible location evidence (codex P2 #3600 r31).
   stationMapRendered = false,
-  techCareCard = null,
-  protectionStreak = null,
+  techCareCard,
+  protectionStreak,
 } = {}) {
   if (typedReportType !== TERMITE_BAIT_TYPED_TYPE) return null;
   const values = typedSnapshotValues && typeof typedSnapshotValues === 'object' ? typedSnapshotValues : {};
@@ -601,7 +601,7 @@ function buildTermiteReportV2({
     nextStepText = 'We will re-check the active stations at your next monitoring visit.';
   }
 
-  return {
+  return require('./living-visuals-meta').attachLivingVisualsFields({
     status,
     statusSummary,
     metrics: buildTodaysMetrics({ checked, total, activityCount, activityObserved, feedingNoted, servicedCount, servicedToday, baitConsumption: values.bait_consumption || null }),
@@ -625,9 +625,7 @@ function buildTermiteReportV2({
     aiSummary: typeof technicianReport === 'string' && technicianReport.trim()
       ? { headline: null, body: technicianReport.trim() }
       : null,
-    ...(techCareCard ? { techCareCard } : {}),
-    ...(protectionStreak ? { protectionStreak } : {}),
-  };
+  }, { techCareCard, protectionStreak });
 }
 
 function serviceDataOf(service = {}) {
@@ -672,7 +670,7 @@ function termiteBaitSnapshotOf(service = {}) {
  * termiteReportV2.nextVisit only). Not gated on the name-derived service
  * line — see the applicability note inside.
  */
-function attachTermiteReportV2(data, service = {}, { protectionStreak = null } = {}) {
+function attachTermiteReportV2(data, service = {}, options) {
   if (!data || typeof data !== 'object') return data;
   const nextVisit = data.termiteNextMonitoringVisit || null;
   delete data.termiteNextMonitoringVisit;
@@ -755,13 +753,8 @@ function attachTermiteReportV2(data, service = {}, { protectionStreak = null } =
           ? report.todaysResult.body
           : null;
       })(),
-      techCareCard: require('./living-visuals-meta').buildTechCareCard({
-        technician: data.technician,
-        applicatorFdacsId: data.applicatorFdacsId,
-        waveGuardTier: data.waveGuardTier,
-        techVisitCard: data.techVisitCard === true,
-      }),
-      protectionStreak,
+      techCareCard: require('./living-visuals-meta').buildTechCareCardFromReportData(data),
+      protectionStreak: require('./living-visuals-meta').extractProtectionStreak(options),
     });
     // `source` tells the client which typed section the dashboard replaces:
     // the primary cards, or the bait-station companion block.

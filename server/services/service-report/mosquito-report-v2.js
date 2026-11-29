@@ -26,6 +26,7 @@
 const { validateCustomerCopy } = require('./premium-experience');
 const { detectServiceLine } = require('./service-line-configs');
 const { isOneTimeServiceLabel } = require('../pest-pressure/review-window');
+const { attachLivingVisualsFields } = require('./living-visuals-meta');
 
 const STATUS_BY_KEY = {
   protected: { key: 'protected', label: 'Yard protected', tone: 'good' },
@@ -309,9 +310,9 @@ function buildMosquitoReportV2({
   applications = [],
   forecast = null,
   technicianReport = null,
-  techCareCard = null,
-  protectionStreak = null,
-  fourteenDayTimeline = null,
+  techCareCard,
+  protectionStreak,
+  fourteenDayTimeline,
 } = {}) {
   if (!premiumExperience) return null;
 
@@ -345,7 +346,7 @@ function buildMosquitoReportV2({
   });
   const status = STATUS_BY_KEY[statusKey] || STATUS_BY_KEY.watching;
 
-  return {
+  return attachLivingVisualsFields({
     status,
     statusSummary: STATUS_SUMMARY[statusKey] || STATUS_SUMMARY.watching,
     supportingMetric,
@@ -353,10 +354,7 @@ function buildMosquitoReportV2({
     primaryMove,
     outlook,
     aiSummary,
-    ...(techCareCard ? { techCareCard } : {}),
-    ...(protectionStreak ? { protectionStreak } : {}),
-    ...(habitat.treatedToday && Array.isArray(fourteenDayTimeline) && fourteenDayTimeline.length ? { fourteenDayTimeline } : {}),
-  };
+  }, { techCareCard, protectionStreak, fourteenDayTimeline, allowTimeline: habitat.treatedToday });
 }
 
 // Recurring gate for the dashboard: legacy one-time mosquito rows completed

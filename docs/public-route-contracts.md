@@ -358,6 +358,44 @@ label, worded "Pest pressure: …"), and the "Your plan" card (`planSummary` cou
 `planSummary.tier`, the account-wide `nextAppointment` named with its service,
 `reserviceEligible`). The one payload addition is `planSummary.tier`.
 
+Core V2 living-visuals metadata (Wave 2, ungated, owner-approved 2026-11-27;
+`/api/reports/:token/data` and the PDF renders that share `reports-public.js` /
+`pdf-queue.js` — no new route, token, privacy, or rate-limit surface; auth and
+headers unchanged): `server/services/service-report/living-visuals-meta.js`
+adds up to three optional keys onto existing V2 report objects (omitted
+entirely whenever null/empty, never serialized as `null`):
+- `techCareCard: { name, photoUrl, verifiedLine, memberBadge }` on
+  `pestReportV2`, `mosquitoReportV2`, `termiteReportV2`, and `cockroachReportV2`:
+  built only when `data.technician.name` is a non-generic technician name
+  (`!isGenericTechnicianLabel`). `photoUrl` is populated ONLY when
+  `data.techVisitCard === true` (`GATE_REPORT_TECH_PHOTO === 'true'` and a
+  technician is recorded on the visit), and is `null` whenever that photo gate
+  is off. `verifiedLine` is `'FDACS Applicator Verified'` only when
+  `data.applicatorFdacsId` is present (already license-expiry and
+  identity-snapshot verified by `report-data.js`); `memberBadge` is
+  `'WaveGuard <tier> Member'` only for WaveGuard tiers (`Bronze`, `Silver`,
+  `Gold`, `Platinum`), else `null`.
+- `protectionStreak: { completedVisits, monthsSpan, label }` on
+  `pestReportV2`, `mosquitoReportV2`, and `termiteReportV2` (non-preview
+  reports only, queried only when one of those three V2 dashboards applies):
+  computed from completed, performed, customer-visible `service_records` on or
+  before `service.service_date` (`COALESCE(service_records.status, 'completed')
+  = 'completed'`, deduplicated per physical stop/appointment via `visit_id` ->
+  `scheduled_service_id` -> `service_records.id`, excluding `internal_only`
+  suppressed artifacts and non-performed outcomes). Omitted when fewer than 2
+  completed visits exist.
+- `fourteenDayTimeline: [{ key, label, heading, body }, ...]` on `pestReportV2`
+  and recurring `mosquitoReportV2` (where `habitat.treatedToday` is also
+  required): built only when `applicationMade !== false` and at least one
+  applied product row (`isProductApplicationRow`) is recorded (and for
+  mosquito, at least one mosquito treatment method). Drying instructions
+  (`Today (Dry)` / waiting for treated areas or foliage to dry) require
+  dry-down spray/liquid evidence (`isSprayApplicationMethod(app.method)`
+  excluding dry `granular_broadcast`); bait-only and granular-only visits omit
+  drying claims and adapt Stage 1 (`Today`) to undisturbed-placement guidance.
+  Every stage string passes `validateCustomerCopy` and carries no fixed
+  re-entry timing.
+
 Pest Report V2 "expectations" blocks (owner-approved 2026-09-27/28,
 `GATE_PEST_REPORT_EXPECTATIONS` — dark, off unless exactly `'true'`, read at
 call time, no redeploy to flip): on the pest-line service-report payload

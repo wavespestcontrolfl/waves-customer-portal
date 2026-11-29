@@ -101,35 +101,60 @@ describe('living-visuals-meta — buildProtectionStreak (#7028 completed-only & 
 describe('living-visuals-meta — buildFourteenDayTimeline', () => {
   it('returns null when no application was logged or applicationMade is false', () => {
     expect(buildFourteenDayTimeline({ serviceLine: 'pest', applications: [] })).toBeNull();
-    expect(buildFourteenDayTimeline({ serviceLine: 'pest', applications: [{ id: 1 }], applicationMade: false })).toBeNull();
-    expect(buildFourteenDayTimeline({ serviceLine: 'termite', applications: [{ id: 1 }] })).toBeNull();
+    expect(buildFourteenDayTimeline({ serviceLine: 'pest', applications: [{ id: 1, method: 'perimeter_spray' }], applicationMade: false })).toBeNull();
+    expect(buildFourteenDayTimeline({ serviceLine: 'pest', applications: [{ id: 1, method: 'station_check', product: { name: 'Rodent Bait Station' } }] })).toBeNull();
+    expect(buildFourteenDayTimeline({ serviceLine: 'mosquito', applications: [{ id: 1, method: 'station_check' }] })).toBeNull();
+    expect(buildFourteenDayTimeline({ serviceLine: 'termite', applications: [{ id: 1, method: 'perimeter_spray' }] })).toBeNull();
   });
 
-  it('builds compliant 3-stage timelines for pest and mosquito with zero banned words or fixed drying times', () => {
-    const pestMember = buildFourteenDayTimeline({
+  it('requires dry-down evidence before showing drying copy and adapts bait-only / granular-only visits', () => {
+    const pestSpray = buildFourteenDayTimeline({
       serviceLine: 'pest',
-      applications: [{ id: 1 }],
+      applications: [{ id: 1, method: 'perimeter_spray' }],
       waveGuardTier: 'Silver',
     });
-    expect(pestMember).toHaveLength(3);
-    expect(pestMember[2].body).toContain('WaveGuard members receive free re-service');
+    expect(pestSpray).toHaveLength(3);
+    expect(pestSpray[0].label).toBe('Today (Dry)');
+    expect(pestSpray[0].body).toMatch(/dry completely/i);
+    expect(pestSpray[2].body).toContain('WaveGuard members receive free re-service');
 
-    const pestOneTime = buildFourteenDayTimeline({
+    const pestBaitOnly = buildFourteenDayTimeline({
       serviceLine: 'pest',
-      applications: [{ id: 1 }],
+      applications: [{ id: 1, method: 'bait_placement', product: { name: 'Advion Ant Gel' } }],
       waveGuardTier: null,
       reserviceEligible: false,
     });
-    expect(pestOneTime).toHaveLength(3);
-    expect(pestOneTime[2].body).not.toContain('free re-service');
+    expect(pestBaitOnly).toHaveLength(3);
+    expect(pestBaitOnly[0].label).toBe('Today');
+    expect(pestBaitOnly[0].body).not.toMatch(/\bdry\b/i);
+    expect(pestBaitOnly[0].body).toMatch(/bait placements undisturbed/i);
+    expect(pestBaitOnly[2].body).not.toContain('free re-service');
 
-    const mosquito = buildFourteenDayTimeline({
-      serviceLine: 'mosquito',
-      applications: [{ id: 1 }],
+    const pestGranularOnly = buildFourteenDayTimeline({
+      serviceLine: 'pest',
+      applications: [{ id: 1, method: 'granular_broadcast', product: { name: 'Bifen LP Granules' } }],
     });
-    expect(mosquito).toHaveLength(3);
+    expect(pestGranularOnly[0].label).toBe('Today');
+    expect(pestGranularOnly[0].body).not.toMatch(/\bdry\b/i);
+    expect(pestGranularOnly[0].body).not.toMatch(/\bbait\b/i);
 
-    for (const stage of [...pestMember, ...pestOneTime, ...mosquito]) {
+    const mosquitoSpray = buildFourteenDayTimeline({
+      serviceLine: 'mosquito',
+      applications: [{ id: 1, method: 'fog_ulv' }],
+    });
+    expect(mosquitoSpray).toHaveLength(3);
+    expect(mosquitoSpray[0].label).toBe('Today (Dry)');
+    expect(mosquitoSpray[0].body).toMatch(/dry completely/i);
+
+    const mosquitoGranular = buildFourteenDayTimeline({
+      serviceLine: 'mosquito',
+      applications: [{ id: 1, method: 'granular_broadcast' }],
+    });
+    expect(mosquitoGranular).toHaveLength(3);
+    expect(mosquitoGranular[0].label).toBe('Today');
+    expect(mosquitoGranular[0].body).not.toMatch(/\bdry\b/i);
+
+    for (const stage of [...pestSpray, ...pestBaitOnly, ...pestGranularOnly, ...mosquitoSpray, ...mosquitoGranular]) {
       expect(validateCustomerCopy(stage.label)).toBe(true);
       expect(validateCustomerCopy(stage.heading)).toBe(true);
       expect(validateCustomerCopy(stage.body)).toBe(true);
@@ -160,7 +185,7 @@ describe('living-visuals-meta — wiring into Core V2 report builders', () => {
     };
     const techCareCard = buildTechCareCard({ technician: { name: 'Adam S.' }, applicatorFdacsId: 'JE1' });
     const protectionStreak = { completedVisits: 4, monthsSpan: 12, label: '4 visits · 12 months cared for by Waves' };
-    const timeline = buildFourteenDayTimeline({ serviceLine: 'pest', applications: [{ id: 1 }] });
+    const timeline = buildFourteenDayTimeline({ serviceLine: 'pest', applications: [{ id: 1, method: 'perimeter_spray' }] });
 
     const pestOut = buildPestReportV2({
       premiumExperience: premium,
@@ -177,7 +202,7 @@ describe('living-visuals-meta — wiring into Core V2 report builders', () => {
     expect(barePest).not.toHaveProperty('protectionStreak');
     expect(barePest).not.toHaveProperty('fourteenDayTimeline');
 
-    const mosqTimeline = buildFourteenDayTimeline({ serviceLine: 'mosquito', applications: [{ id: 1 }] });
+    const mosqTimeline = buildFourteenDayTimeline({ serviceLine: 'mosquito', applications: [{ id: 1, method: 'fog_ulv' }] });
     const mosqOut = buildMosquitoReportV2({
       premiumExperience: premium,
       applications: [{ method: 'fog_ulv', product: { name: 'Demand CS' } }],

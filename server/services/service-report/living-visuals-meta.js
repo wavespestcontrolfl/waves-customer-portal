@@ -16,10 +16,17 @@
 
 const { isGenericTechnicianLabel } = require('../../utils/technician-name');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
+const { isSprayApplicationMethod, isProductApplicationRow } = require('./service-line-configs');
 const { isPerformedVisitOutcome } = require('../pest-pressure/first-visit');
 const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../pest-pressure/history-filter');
 
 const WAVEGUARD_TIERS = new Set(['Bronze', 'Silver', 'Gold', 'Platinum']);
+const MOSQUITO_LIQUID_METHODS = new Set(['fog_ulv', 'foliar_spray', 'spot_treatment']);
+const MOSQUITO_TREATMENT_METHODS = new Set(['fog_ulv', 'foliar_spray', 'spot_treatment', 'granular_broadcast']);
+
+function normalizeMethodKey(method) {
+  return String(method || '').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+}
 
 function parseCalendarDay(value) {
   if (!value) return null;
@@ -187,10 +194,35 @@ function verifyStages(stages) {
   return stages;
 }
 
+function buildPestStageOne(appliedRows) {
+  const hasDryDown = appliedRows.some((app) => (
+    isSprayApplicationMethod(app.method) && normalizeMethodKey(app.method) !== 'granular_broadcast'
+  ));
+  if (hasDryDown) {
+    return {
+      key: 'days_1_2',
+      label: 'Today (Dry)',
+      heading: 'Days 1–2',
+      body: 'Allow treated areas to dry completely before regular activity resumes in those spots. Follow any label precautions listed below.',
+    };
+  }
+  const allBait = appliedRows.every((app) => normalizeMethodKey(app.method) === 'bait_placement');
+  return {
+    key: 'days_1_2',
+    label: 'Today',
+    heading: 'Days 1–2',
+    body: allBait
+      ? 'Leave bait placements undisturbed so foraging pests can locate and carry the bait back to harborages. Follow any label precautions listed below.'
+      : 'Leave treated areas and product placements undisturbed so pests encounter today’s treatment. Follow any label precautions listed below.',
+  };
+}
+
 /**
  * Pure 3-stage post-treatment timeline for Pest V2 and Mosquito V2.
- * Returns null on inspection-only / no-application visits so drying claims are
- * never fabricated when no treatment was applied.
+ * Returns null on inspection-only / no-application visits so treatment claims
+ * are never fabricated. Drying instructions require dry-down spray/liquid
+ * evidence (`isSprayApplicationMethod` excluding dry granular broadcast);
+ * bait-only and granular-only visits omit drying claims.
  */
 function buildFourteenDayTimeline({
   serviceLine = null,
@@ -201,16 +233,13 @@ function buildFourteenDayTimeline({
 } = {}) {
   if (applicationMade === false) return null;
   if (!Array.isArray(applications) || applications.length === 0) return null;
+  const appliedRows = applications.filter(isProductApplicationRow);
+  if (!appliedRows.length) return null;
 
   if (serviceLine === 'pest') {
     const hasMemberReservice = WAVEGUARD_TIERS.has(waveGuardTier) || reserviceEligible === true;
     return verifyStages([
-      {
-        key: 'days_1_2',
-        label: 'Today (Dry)',
-        heading: 'Days 1–2',
-        body: 'Allow treated areas to dry completely before regular activity resumes in those spots. Follow any label precautions listed below.',
-      },
+      buildPestStageOne(appliedRows),
       {
         key: 'days_3_7',
         label: 'Days 3–7',
@@ -229,18 +258,30 @@ function buildFourteenDayTimeline({
   }
 
   if (serviceLine === 'mosquito') {
+    const mosquitoRows = appliedRows.filter((app) => MOSQUITO_TREATMENT_METHODS.has(normalizeMethodKey(app.method)));
+    if (!mosquitoRows.length) return null;
+    const hasLiquidSpray = mosquitoRows.some((app) => MOSQUITO_LIQUID_METHODS.has(normalizeMethodKey(app.method)));
     return verifyStages([
-      {
-        key: 'today',
-        label: 'Today (Dry)',
-        heading: 'Today',
-        body: 'Allow treated foliage and shaded resting areas to dry completely before using treated sections of the yard.',
-      },
+      hasLiquidSpray
+        ? {
+          key: 'today',
+          label: 'Today (Dry)',
+          heading: 'Today',
+          body: 'Allow treated foliage and shaded resting areas to dry completely before using treated sections of the yard.',
+        }
+        : {
+          key: 'today',
+          label: 'Today',
+          heading: 'Today',
+          body: 'Leave treated yard and drainage areas undisturbed so today’s application can take effect. Follow any label precautions listed below.',
+        },
       {
         key: 'days_2_7',
         label: 'Days 2–7',
         heading: 'Days 2–7',
-        body: 'Adult mosquito pressure eases as resting mosquitoes contact treated foliage and brush.',
+        body: hasLiquidSpray
+          ? 'Adult mosquito pressure eases as resting mosquitoes contact treated foliage and brush.'
+          : 'Larval mosquito activity drops as today’s treatment works in treated yard and drainage zones.',
       },
       {
         key: 'days_8_21',
@@ -317,11 +358,43 @@ async function resolveLivingVisualsMeta({ data, service, dynamicContext = null, 
   };
 }
 
+function buildTechCareCardFromReportData(data) {
+  return buildTechCareCard({
+    technician: data?.technician,
+    applicatorFdacsId: data?.applicatorFdacsId,
+    waveGuardTier: data?.waveGuardTier,
+    techVisitCard: data?.techVisitCard === true,
+  });
+}
+
+function attachLivingVisualsFields(payload, {
+  techCareCard = null,
+  protectionStreak = null,
+  fourteenDayTimeline = null,
+  allowTimeline = true,
+} = {}) {
+  if (!payload) return payload;
+  const extras = {};
+  if (techCareCard) extras.techCareCard = techCareCard;
+  if (protectionStreak) extras.protectionStreak = protectionStreak;
+  if (allowTimeline && Array.isArray(fourteenDayTimeline) && fourteenDayTimeline.length) {
+    extras.fourteenDayTimeline = fourteenDayTimeline;
+  }
+  return Object.keys(extras).length ? { ...payload, ...extras } : payload;
+}
+
+function extractProtectionStreak(options) {
+  return options && options.protectionStreak ? options.protectionStreak : null;
+}
+
 module.exports = {
   buildTechCareCard,
+  buildTechCareCardFromReportData,
   buildProtectionStreak,
   loadCompletedVisitHistoryForStreak,
   buildFourteenDayTimeline,
+  attachLivingVisualsFields,
+  extractProtectionStreak,
   resolveLivingVisualsMeta,
   resolveTermiteProtectionStreak,
 };
