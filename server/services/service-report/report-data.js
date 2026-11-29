@@ -6003,11 +6003,12 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       const afterIso = svcIso && svcIso > todayIso ? svcIso : todayIso;
 
-      const [waterSnapshot, waterGapHistory, wateringResult, nitrogenApplied, resolvedProgramVisit, propertyNextResult] = await Promise.all([
+      const [{ waterSnapshot, waterGapHistory }, wateringResult, nitrogenApplied, resolvedProgramVisit, propertyNextResult] = await Promise.all([
         (async () => {
+          let snap = null;
           try {
             const { computeLawnWaterIntakeSnapshot } = require('../lawn-water-area');
-            let snap = preview
+            snap = preview
               ? null
               : await knex('lawn_water_intake_snapshots').where({ service_record_id: service.id }).first().catch(failSoft(readFailures, 'water_snapshot', null));
             if (!snap) {
@@ -6021,35 +6022,35 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
                 signals: { overwatering: !!lawnAssessment.overwateringSignal },
               }, knex).catch(failSoft(readFailures, 'water_snapshot', null));
             }
-            return snap;
           } catch {
             readFailures.add('water_snapshot');
-            return null;
           }
-        })(),
-        (async () => {
+          // Read water-gap history AFTER any on-the-fly snapshot upsert completes
+          // so the first render includes the current visit in trends.waterGap.
+          let gapHistory = [];
           try {
-            if (!snapDate) return [];
-            const gapRows = await knex('lawn_water_intake_snapshots')
-              .where({ customer_id: service.customer_id })
-              .modify((q) => {
-                if (lawnEligibleVisitIds !== undefined) {
-                  require('../lawn-assessment-history').restrictVisitHistory(q, 'lawn_water_intake_snapshots', lawnEligibleVisitIds, knex);
-                }
-              })
-              .whereNotNull('water_gap_inches')
-              .whereNotNull('service_date')
-              .where('service_date', '<=', snapDate)
-              .orderBy('service_date', 'asc')
-              .select('service_date', 'water_gap_inches');
-            return gapRows.map((r) => ({
-              serviceDate: r.service_date,
-              waterGapInches: r.water_gap_inches,
-            }));
+            if (snapDate) {
+              const gapRows = await knex('lawn_water_intake_snapshots')
+                .where({ customer_id: service.customer_id })
+                .modify((q) => {
+                  if (lawnEligibleVisitIds !== undefined) {
+                    require('../lawn-assessment-history').restrictVisitHistory(q, 'lawn_water_intake_snapshots', lawnEligibleVisitIds, knex);
+                  }
+                })
+                .whereNotNull('water_gap_inches')
+                .whereNotNull('service_date')
+                .where('service_date', '<=', snapDate)
+                .orderBy('service_date', 'asc')
+                .select('service_date', 'water_gap_inches');
+              gapHistory = gapRows.map((r) => ({
+                serviceDate: r.service_date,
+                waterGapInches: r.water_gap_inches,
+              }));
+            }
           } catch {
             readFailures.add('water_gap_history');
-            return [];
           }
+          return { waterSnapshot: snap, waterGapHistory: gapHistory };
         })(),
         (async () => {
           let instruction = null;
