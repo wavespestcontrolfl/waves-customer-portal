@@ -132,16 +132,24 @@ function ownPreferenceScore(score) {
 // road-confirmed 10+ min (15+ min on re-move) savings are not vetoed by
 // stabilityPenalty, cross-tech continuity (-5), clusterShare dilution, or
 // DETOUR_CAP_MIN saturation on far lone stops.
+function noScoreRegression(currentScore, candScore) {
+  return ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
+    && (Number(candScore.technician_score) || 0) >= (Number(currentScore.technician_score) || 0)
+    && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
+}
+
+function isExactZeroDetour(cand) {
+  const d = cand && cand.detour_minutes;
+  return d != null && Number.isFinite(Number(d)) && Number(d) === 0;
+}
+
 function minutesRuleOk({ service, current, cand, currentScore, candScore, config }) {
   const floor = minutesRuleFloor(service, config);
   if (floor <= 0 || config.roadCheckEnabled !== true || !((config.minDayMoveDriveSavingMinutes || 0) > 0)) return false;
   // A grouped visit moves with its siblings, whose own move counts this row
   // cannot see: it keeps the score bar (candidate-slots.js groupFields).
   if (!current || !cand || !isDayMove(current, cand) || current.grouped || current.detour_group_blind) return false;
-  return driveSavingMinutes(current, cand) >= floor
-    && ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
-    && (Number(candScore.technician_score) || 0) >= (Number(currentScore.technician_score) || 0)
-    && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
+  return driveSavingMinutes(current, cand) >= floor && noScoreRegression(currentScore, candScore);
 }
 
 // Owner 2026-11-28 (same-tech co-visit pairing, behind
@@ -155,17 +163,11 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
 // giving up no customer preference, technician capability, or day workload.
 // Separate visits/invoices stay intact.
 function coVisitPairingOk({ service, current, cand, currentScore, candScore, config }) {
-  if (!config || config.coVisitPairingEnabled !== true) return false;
-  if (!current || !cand || !isDayMove(current, cand) || current.grouped || current.detour_group_blind) return false;
-  if (service && service.visit_id != null) return false;
-  if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true) return false;
-  if (cand.adjacent_same_tech_co_visit !== true) return false;
-  if (cand.detour_minutes == null || !Number.isFinite(Number(cand.detour_minutes)) || Number(cand.detour_minutes) !== 0) return false;
-  if (isSundayDate(cand.date)) return false;
-  return driveSavingMinutes(current, cand) >= 0
-    && ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
-    && (Number(candScore.technician_score) || 0) >= (Number(currentScore.technician_score) || 0)
-    && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
+  if (!config?.coVisitPairingEnabled || !current || !cand) return false;
+  if (!isDayMove(current, cand) || current.grouped || current.detour_group_blind || service?.visit_id != null) return false;
+  if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true || cand.adjacent_same_tech_co_visit !== true) return false;
+  if (!isExactZeroDetour(cand) || isSundayDate(cand.date)) return false;
+  return driveSavingMinutes(current, cand) >= 0 && noScoreRegression(currentScore, candScore);
 }
 
 // Protect an already-paired visit from ordinary optimization splitting it off
