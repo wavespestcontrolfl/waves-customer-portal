@@ -22,6 +22,7 @@ describe('Search Console SWFL buyer vs. Huntsman Spider segment split', () => {
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/pest-control-bradenton-fl/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/lawn-care-sarasota-fl/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/pest-control/')).toBe('swflBuyer');
+    expect(classifyGscPageSegment('https://www.wavespestcontrol.com/mosquito-control/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/field-report/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/estimate/pest-control/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/service-areas/')).toBe('swflBuyer');

@@ -101,7 +101,7 @@ function throwIfAborted(signal) {
 
 const HUNTSMAN_SEGMENT_RE = /(?:^|\/)florida-huntsman-spider(?:\/|$)/i;
 const BLOG_SEGMENT_RE = /^(?:\/(?:pest-control|lawn-care|mosquito|termite|tree-shrub|rodent|seasonal)\/[^/]+|\/blog(?:\/|$))/i;
-const SWFL_BUYER_SEGMENT_RE = /^(?:\/$|\/(?:pest-control|lawn-care|termite|mosquito|cockroach-control|rodent-control|termite-control|commercial|inspections|pest-inspection|termite-inspection|mosquito-misting-systems|waveguard-memberships|service-areas|field-report|pest-pressure-index|quote|book|contact|pest-control-reviews|pest-control-deals|pest-control-calculator|pest-control-quote|pest-control-services)\/?$|\/(?:estimate|lp)\/|\/[a-z0-9-]+-fl\/?$)/i;
+const SWFL_BUYER_SEGMENT_RE = /^(?:\/$|\/(?:pest-control|lawn-care|termite|mosquito|mosquito-control|cockroach-control|rodent-control|termite-control|commercial|inspections|pest-inspection|termite-inspection|mosquito-misting-systems|waveguard-memberships|service-areas|field-report|pest-pressure-index|quote|book|contact|pest-control-reviews|pest-control-deals|pest-control-calculator|pest-control-quote|pest-control-services)\/?$|\/(?:estimate|lp)\/|\/[a-z0-9-]+-fl\/?$)/i;
 
 function classifyGscPageSegment(url) {
   let pathname = '';
