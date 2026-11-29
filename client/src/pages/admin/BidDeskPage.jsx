@@ -488,7 +488,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
 
         {message && <ActionFeedback error={isFailure(message)} className="mb-3">{message}</ActionFeedback>}
 
-        <BidWorkflowBanners bid={bid} estimate={extras?.estimate} />
+        <BidWorkflowBanners bid={bid} />
 
         {extras && (
           <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />

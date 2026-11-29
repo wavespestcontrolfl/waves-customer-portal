@@ -7,14 +7,13 @@ function isFederalBid(bid) {
   return bid?.source === "sam_gov" || bid?.solicitation_type === "federal";
 }
 
-export default function BidWorkflowBanners({ bid, estimate }) {
+export default function BidWorkflowBanners({ bid }) {
   if (!bid) return null;
   const showSca = isFederalBid(bid) && (bid.status === "new" || bid.status === "bid");
   const showWonHandoff = bid.status === "won";
   if (!showSca && !showWonHandoff) return null;
 
-  const proposalHref = estimate?.proposal_path
-    || (bid.estimate_id ? `/admin/estimates/${bid.estimate_id}/proposal` : "/admin/estimates");
+  const proposalHref = bid.estimate_id ? `/admin/estimates/${bid.estimate_id}/proposal` : "/admin/estimates";
 
   return (
     <div className="mb-4 grid gap-2" data-bid-workflow-banners>
