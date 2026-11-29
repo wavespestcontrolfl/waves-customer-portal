@@ -690,16 +690,16 @@ function joinScopes(a, b) {
   return out;
 }
 
-function joinOptionalScopes(a, b) {
-  if (a && b) return joinScopes(a, b);
+function joinOptionalScopes(a, b, joinFn = joinScopes) {
+  if (a && b) return joinFn(a, b);
   return a || b || null;
 }
 
-function combineBranches(a, b) {
+function combineBranches(a, b, joinFn = joinScopes) {
   if (a.terminated && b.terminated) return { scopes: a.scopes, terminated: true };
   if (a.terminated) return { scopes: b.scopes, terminated: false };
   if (b.terminated) return { scopes: a.scopes, terminated: false };
-  return { scopes: joinScopes(a.scopes, b.scopes), terminated: false };
+  return { scopes: joinFn(a.scopes, b.scopes), terminated: false };
 }
 
 function findJumpTarget(targets, labelName, loopsOnly) {
@@ -729,6 +729,30 @@ function scopesEqual(a, b) {
     }
   }
   return true;
+}
+
+function collectHelperParamTaint(param, arg, idx, scopes, hasAnthropicSignal) {
+  const target = param?.type === 'AssignmentPattern' ? param.left : param;
+  if (!target) return null;
+  if (target.type === 'Identifier') {
+    if (isRawResponseExpr(arg, scopes, hasAnthropicSignal)) return { idx, kind: 'rawResp', name: target.name };
+    if (isRawContentExpr(arg, scopes, hasAnthropicSignal)) return { idx, kind: 'rawContent', name: target.name };
+    return null;
+  }
+  if (target.type === 'ObjectPattern' && isRawResponseExpr(arg, scopes, hasAnthropicSignal)) {
+    return { idx, kind: 'objFromRaw', pattern: target };
+  }
+  if (target.type === 'ArrayPattern' && isRawContentExpr(arg, scopes, hasAnthropicSignal)) {
+    return { idx, kind: 'arrFromRaw', pattern: target };
+  }
+  return null;
+}
+
+function applyHelperParamTaint(t, fnScope, recordHit) {
+  if (t.kind === 'rawResp') fnScope.rawResponses.set(t.name, true);
+  else if (t.kind === 'rawContent') fnScope.rawContentArrays.set(t.name, true);
+  else if (t.kind === 'objFromRaw') recordObjectPatternContent(t.pattern, fnScope, false, recordHit, t.pattern);
+  else if (t.kind === 'arrFromRaw' && t.pattern.elements?.[0]) recordHit(t.pattern);
 }
 
 // Origin-tracked lexical rule: tracks raw Anthropic SDK responses
@@ -849,20 +873,18 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const fnNode = entry.node;
     const tainted = [];
     (callNode.arguments || []).forEach((arg, idx) => {
-      const param = fnNode.params?.[idx];
-      if (!param || param.type !== 'Identifier') return;
-      if (isRawResponseExpr(arg, scopes, hasAnthropicSignal)) tainted.push({ name: param.name, kind: 'rawResponses' });
-      else if (isRawContentExpr(arg, scopes, hasAnthropicSignal)) tainted.push({ name: param.name, kind: 'rawContentArrays' });
+      const taint = collectHelperParamTaint(fnNode.params?.[idx], arg, idx, scopes, hasAnthropicSignal);
+      if (taint) tainted.push(taint);
     });
     const captured = cloneScopes(scopes.slice(0, entry.depth));
     const capSig = capturedRawSignature(captured);
     if (!tainted.length && !capSig) return;
-    const sig = `${tainted.map((t) => `${t.name}=${t.kind}`).join(',')}|${capSig}`;
+    const sig = `${tainted.map((t) => `${t.idx}:${t.kind}`).join(',')}|${capSig}`;
     if (markHelperChecked(checkedHelperArgs, fnNode, sig)) return;
     const fnScope = newAnthropicScope(true);
     captured.push(fnScope);
     for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
-    for (const t of tainted) fnScope[t.kind].set(t.name, true);
+    for (const t of tainted) applyHelperParamTaint(t, fnScope, recordHit);
     runIsolatedFnBody(captured, null, fnNode.body);
   };
 
@@ -1372,6 +1394,10 @@ function checkCronTimezone(file, src, ast) {
   const root = newCronScope(true);
   root.bindings.set('cron', CRON_OBJ);
   let scopes = [root];
+  let terminated = false;
+  let breakTargets = [];
+  let tryThrowStack = [];
+  let pendingLabel = null;
   const hits = [];
   const seenLines = new Set();
 
@@ -1380,6 +1406,12 @@ function checkCronTimezone(file, src, ast) {
     if (seenLines.has(line)) return;
     seenLines.add(line);
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  };
+
+  const recordPossibleThrow = () => {
+    if (!tryThrowStack.length) return;
+    const top = tryThrowStack[tryThrowStack.length - 1];
+    top.state = joinCronScopes(top.state, scopes.slice(0, top.baseLen));
   };
 
   for (const stmt of ast.program.body || []) {
@@ -1397,14 +1429,42 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
-  const walkCronInScopes = (node, startScopes) => {
+  const walkCronWithStatus = (node, startScopes) => {
     const saved = scopes;
+    const savedTerm = terminated;
     scopes = startScopes;
+    terminated = false;
     try {
       walk(node);
-      return scopes;
+      return { scopes, terminated };
     } finally {
       scopes = saved;
+      terminated = savedTerm;
+    }
+  };
+
+  const walkCronInScopes = (node, startScopes) => walkCronWithStatus(node, startScopes).scopes;
+
+  const runIsolatedCronBody = (fnScopes, setupParams, body) => {
+    const savedScopes = scopes;
+    const savedTerm = terminated;
+    const savedBreaks = breakTargets;
+    const savedTry = tryThrowStack;
+    const savedLabel = pendingLabel;
+    scopes = fnScopes;
+    terminated = false;
+    breakTargets = [];
+    tryThrowStack = [];
+    pendingLabel = null;
+    try {
+      if (setupParams) setupParams();
+      walk(body);
+    } finally {
+      scopes = savedScopes;
+      terminated = savedTerm;
+      breakTargets = savedBreaks;
+      tryThrowStack = savedTry;
+      pendingLabel = savedLabel;
     }
   };
 
@@ -1416,17 +1476,13 @@ function checkCronTimezone(file, src, ast) {
     const isolated = cloneCronScopes(scopes);
     const fnScope = newCronScope(true);
     isolated.push(fnScope);
-    const saved = scopes;
-    scopes = isolated;
-    try {
+    const bindParams = () => {
       for (const param of (node.params || [])) {
         bindCronPatternClean(param, fnScope);
         walk(param);
       }
-      walk(node.body);
-    } finally {
-      scopes = saved;
-    }
+    };
+    runIsolatedCronBody(isolated, bindParams, node.body);
   };
 
   const walkCronClassProp = (node) => {
@@ -1435,19 +1491,41 @@ function checkCronTimezone(file, src, ast) {
     if (node.static) { walk(node.value); return; }
     const isolated = cloneCronScopes(scopes);
     isolated.push(newCronScope(true));
-    walkCronInScopes(node.value, isolated);
+    runIsolatedCronBody(isolated, null, node.value);
+  };
+
+  const walkCronStaticBlock = (node) => {
+    const savedBreaks = breakTargets;
+    const savedLabel = pendingLabel;
+    breakTargets = [];
+    pendingLabel = null;
+    const scope = newCronScope(true);
+    scopes.push(scope);
+    try {
+      hoistCronBlockFunctions(node.body, scope);
+      for (const stmt of node.body || []) {
+        walk(stmt);
+        if (terminated) break;
+      }
+    } finally {
+      scopes.pop();
+      breakTargets = savedBreaks;
+      pendingLabel = savedLabel;
+    }
   };
 
   const walkCronIf = (node) => {
     walk(node.test);
     const before = cloneCronScopes(scopes);
-    const cons = walkCronInScopes(node.consequent, cloneCronScopes(before));
-    const alt = node.alternate ? walkCronInScopes(node.alternate, cloneCronScopes(before)) : before;
-    scopes = joinCronScopes(cons, alt);
+    const cons = walkCronWithStatus(node.consequent, cloneCronScopes(before));
+    const alt = node.alternate ? walkCronWithStatus(node.alternate, cloneCronScopes(before)) : { scopes: before, terminated: false };
+    const comb = combineBranches(cons, alt, joinCronScopes);
+    scopes = comb.scopes;
+    terminated = comb.terminated;
   };
 
   const walkCronBlock = (node) => {
-    const scope = newCronScope(node.type === 'StaticBlock');
+    const scope = newCronScope(false);
     scopes.push(scope);
     try {
       if (node.type === 'CatchClause') {
@@ -1456,7 +1534,10 @@ function checkCronTimezone(file, src, ast) {
         return;
       }
       hoistCronBlockFunctions(node.body, scope);
-      visitChildren(node);
+      for (const stmt of node.body || []) {
+        walk(stmt);
+        if (terminated) break;
+      }
     } finally {
       scopes.pop();
     }
@@ -1470,6 +1551,7 @@ function checkCronTimezone(file, src, ast) {
       if (isVar && !decl.init) bindCronPatternIfMissing(decl.id, targetScope);
       else recordCronBinding(decl.id, evalCronKind(decl.init, scopes), targetScope, false);
       walk(decl.id);
+      recordPossibleThrow();
     }
   };
 
@@ -1480,52 +1562,199 @@ function checkCronTimezone(file, src, ast) {
     scopes = joinCronScopes(before, right);
   };
 
+  const walkCronBreak = (node) => {
+    const target = findJumpTarget(breakTargets, node.label?.name || null, false);
+    if (target) target.breaks = joinOptionalScopes(target.breaks, cloneCronScopes(scopes.slice(0, target.baseLen)), joinCronScopes);
+    terminated = true;
+  };
+
+  const walkCronContinue = (node) => {
+    const target = findJumpTarget(breakTargets, node.label?.name || null, true);
+    if (target) target.continues = joinOptionalScopes(target.continues, cloneCronScopes(scopes.slice(0, target.baseLen)), joinCronScopes);
+    terminated = true;
+  };
+
+  const walkCronReturnOrThrow = (node) => {
+    if (node.argument) walk(node.argument);
+    if (node.type === 'ThrowStatement') recordPossibleThrow();
+    terminated = true;
+  };
+
+  const walkCronLabeled = (node) => {
+    const labelName = node.label?.name || null;
+    const isLoopOrSwitch = node.body?.type === 'DoWhileStatement' || node.body?.type === 'SwitchStatement' || LOOP_NODE_TYPES.has(node.body?.type);
+    if (isLoopOrSwitch) {
+      const prev = pendingLabel;
+      pendingLabel = labelName;
+      try { walk(node.body); } finally { pendingLabel = prev; }
+      return;
+    }
+    const target = { kind: 'block', label: labelName, baseLen: scopes.length, breaks: null, continues: null };
+    breakTargets.push(target);
+    try { walk(node.body); } finally { breakTargets.pop(); }
+    const norm = terminated ? null : scopes;
+    const merged = joinOptionalScopes(norm, target.breaks, joinCronScopes);
+    if (merged) { scopes = merged; terminated = false; }
+  };
+
+  const detachCronOuterJumps = () => breakTargets.map((t) => {
+    const snap = { target: t, breaks: t.breaks, continues: t.continues };
+    t.breaks = null;
+    t.continues = null;
+    return snap;
+  });
+
+  const runCronFinalizerOnJump = (jumpScopes, targetBaseLen, finalizer, before) => {
+    const padded = jumpScopes.length < before.length
+      ? [...cloneCronScopes(jumpScopes), ...cloneCronScopes(before.slice(jumpScopes.length))]
+      : cloneCronScopes(jumpScopes);
+    const finRes = walkCronWithStatus(finalizer, padded);
+    return finRes.terminated ? null : finRes.scopes.slice(0, targetBaseLen);
+  };
+
+  const applyCronFinalizerToOuterJumps = (snapshots, finalizer, before) => {
+    const captured = snapshots.map((s) => {
+      const entry = { target: s.target, newBreaks: s.target.breaks, newContinues: s.target.continues };
+      s.target.breaks = s.breaks;
+      s.target.continues = s.continues;
+      return entry;
+    });
+    for (const { target, newBreaks, newContinues } of captured) {
+      if (newBreaks) {
+        target.breaks = joinOptionalScopes(target.breaks, runCronFinalizerOnJump(newBreaks, target.baseLen, finalizer, before), joinCronScopes);
+      }
+      if (newContinues) {
+        target.continues = joinOptionalScopes(target.continues, runCronFinalizerOnJump(newContinues, target.baseLen, finalizer, before), joinCronScopes);
+      }
+    }
+  };
+
+  const finishCronTry = (node, before, throwEntry, outerJumps) => {
+    if (!node.finalizer) {
+      if (!node.handler && tryThrowStack.length) {
+        const outerTop = tryThrowStack[tryThrowStack.length - 1];
+        outerTop.state = joinCronScopes(outerTop.state, throwEntry.state.slice(0, outerTop.baseLen));
+      }
+      return;
+    }
+    applyCronFinalizerToOuterJumps(outerJumps, node.finalizer, before);
+    if (!node.handler && tryThrowStack.length) {
+      const outerTop = tryThrowStack[tryThrowStack.length - 1];
+      const throwFin = walkCronWithStatus(node.finalizer, cloneCronScopes(throwEntry.state));
+      if (!throwFin.terminated) outerTop.state = joinCronScopes(outerTop.state, throwFin.scopes.slice(0, outerTop.baseLen));
+    }
+    if (!terminated) {
+      const finRes = walkCronWithStatus(node.finalizer, scopes);
+      scopes = finRes.scopes;
+      terminated = finRes.terminated;
+    } else {
+      walkCronWithStatus(node.finalizer, joinCronScopes(throwEntry.state, scopes));
+    }
+  };
+
   const walkCronTry = (node) => {
     const before = cloneCronScopes(scopes);
-    const tryOut = walkCronInScopes(node.block, cloneCronScopes(before));
-    let next = tryOut;
-    if (node.handler) {
-      const catchOut = walkCronInScopes(node.handler, joinCronScopes(before, tryOut));
-      next = joinCronScopes(tryOut, catchOut);
+    const outerJumps = node.finalizer ? detachCronOuterJumps() : null;
+    const throwEntry = { baseLen: before.length, state: cloneCronScopes(before) };
+    tryThrowStack.push(throwEntry);
+    let tryRes;
+    try {
+      tryRes = walkCronWithStatus(node.block, cloneCronScopes(before));
+    } finally {
+      tryThrowStack.pop();
     }
-    scopes = node.finalizer ? walkCronInScopes(node.finalizer, next) : next;
+    if (node.handler) {
+      const catchIn = tryRes.terminated ? cloneCronScopes(throwEntry.state) : joinCronScopes(throwEntry.state, tryRes.scopes);
+      const comb = combineBranches(tryRes, walkCronWithStatus(node.handler, catchIn), joinCronScopes);
+      scopes = comb.scopes;
+      terminated = comb.terminated;
+    } else {
+      scopes = tryRes.scopes;
+      terminated = tryRes.terminated;
+    }
+    finishCronTry(node, before, throwEntry, outerJumps);
+  };
+
+  const runCronSwitchCase = (stmts, startScopes) => {
+    const caseScope = newCronScope(false);
+    const withCase = [...startScopes, caseScope];
+    hoistCronBlockFunctions(stmts, caseScope);
+    return walkCronWithStatus({ type: 'BlockStatement', body: stmts || [] }, withCase);
   };
 
   const walkCronSwitch = (node) => {
+    const label = pendingLabel;
+    pendingLabel = null;
     walk(node.discriminant);
     const before = cloneCronScopes(scopes);
-    let merged = cloneCronScopes(before);
+    const cases = node.cases || [];
+    const hasDefault = cases.some((c) => !c.test);
+    const target = { kind: 'switch', label, baseLen: before.length, breaks: null, continues: null };
     let fallthrough = null;
-    for (const c of node.cases || []) {
-      if (c.test) walkCronInScopes(c.test, cloneCronScopes(before));
-      const start = fallthrough ? joinCronScopes(before, fallthrough) : cloneCronScopes(before);
-      const caseOut = walkCronInScopes({ type: 'BlockStatement', body: c.consequent || [] }, start);
-      const trimmed = caseOut.slice(0, before.length);
-      merged = joinCronScopes(merged, trimmed);
-      fallthrough = trimmed;
+    breakTargets.push(target);
+    try {
+      for (const c of cases) {
+        if (c.test) walkCronInScopes(c.test, cloneCronScopes(before));
+        const start = fallthrough ? joinCronScopes(before, fallthrough) : cloneCronScopes(before);
+        const res = runCronSwitchCase(c.consequent, start);
+        fallthrough = res.terminated ? null : res.scopes.slice(0, before.length);
+      }
+    } finally {
+      breakTargets.pop();
     }
-    scopes = merged;
+    let merged = hasDefault ? null : cloneCronScopes(before);
+    merged = joinOptionalScopes(merged, target.breaks, joinCronScopes);
+    merged = joinOptionalScopes(merged, fallthrough, joinCronScopes);
+    if (merged) { scopes = merged; terminated = false; }
+    else terminated = true;
+  };
+
+  const runCronLoopPasses = (node, hasZeroIterExit, label) => {
+    let loopHead = cloneCronScopes(scopes);
+    let exitState = hasZeroIterExit ? cloneCronScopes(scopes) : null;
+    let converged = false;
+    while (!converged) {
+      const target = { kind: 'loop', label, baseLen: loopHead.length, breaks: null, continues: null };
+      breakTargets.push(target);
+      let bodyRes;
+      try {
+        bodyRes = walkCronWithStatus(node.body, cloneCronScopes(loopHead));
+      } finally {
+        breakTargets.pop();
+      }
+      exitState = joinOptionalScopes(exitState, target.breaks, joinCronScopes);
+      let stepState = joinOptionalScopes(bodyRes.terminated ? null : bodyRes.scopes, target.continues, joinCronScopes);
+      if (!stepState) break;
+      if (node.update) stepState = walkCronInScopes(node.update, stepState);
+      if (node.test) stepState = walkCronInScopes(node.test, stepState);
+      exitState = joinOptionalScopes(exitState, stepState, joinCronScopes);
+      const nextHead = joinCronScopes(loopHead, stepState);
+      if (cronScopesEqual(loopHead, nextHead)) converged = true;
+      else loopHead = nextHead;
+    }
+    return exitState;
   };
 
   const walkCronLoop = (node) => {
-    const hasLoopScope = node.type !== 'WhileStatement' && node.type !== 'DoWhileStatement';
+    const label = pendingLabel;
+    pendingLabel = null;
+    const hasLoopScope = node.type !== 'WhileStatement';
     if (hasLoopScope) scopes.push(newCronScope(false));
     try {
       for (const part of [node.init, node.right, node.left, node.test]) if (part) walk(part);
-      let loopHead = cloneCronScopes(scopes);
-      let converged = false;
-      while (!converged) {
-        let stepState = walkCronInScopes(node.body, cloneCronScopes(loopHead));
-        if (node.update) stepState = walkCronInScopes(node.update, stepState);
-        if (node.test) stepState = walkCronInScopes(node.test, stepState);
-        const nextHead = joinCronScopes(loopHead, stepState);
-        if (cronScopesEqual(loopHead, nextHead)) converged = true;
-        else loopHead = nextHead;
-      }
-      scopes = loopHead;
+      scopes = runCronLoopPasses(node, true, label);
+      terminated = false;
     } finally {
       if (hasLoopScope) scopes.pop();
     }
+  };
+
+  const walkCronDoWhile = (node) => {
+    const label = pendingLabel;
+    pendingLabel = null;
+    const exitState = runCronLoopPasses(node, false, label);
+    if (exitState) { scopes = exitState; terminated = false; }
+    else terminated = true;
   };
 
   const walkCronAssignment = (node) => {
@@ -1542,6 +1771,7 @@ function checkCronTimezone(file, src, ast) {
       } else if (node.left) {
         walk(node.left);
       }
+      recordPossibleThrow();
       return;
     }
     walk(node.right);
@@ -1549,10 +1779,11 @@ function checkCronTimezone(file, src, ast) {
       recordCronBinding(node.left, evalCronKind(node.right, scopes), scopes, true);
     }
     walk(node.left);
+    recordPossibleThrow();
   };
 
   const cronHandlers = {
-    StaticBlock: walkCronBlock,
+    StaticBlock: walkCronStaticBlock,
     ClassProperty: walkCronClassProp,
     ClassPrivateProperty: walkCronClassProp,
     IfStatement: walkCronIf,
@@ -1560,7 +1791,12 @@ function checkCronTimezone(file, src, ast) {
     LogicalExpression: walkCronLogical,
     TryStatement: walkCronTry,
     SwitchStatement: walkCronSwitch,
-    DoWhileStatement: walkCronLoop,
+    DoWhileStatement: walkCronDoWhile,
+    BreakStatement: walkCronBreak,
+    ContinueStatement: walkCronContinue,
+    ReturnStatement: walkCronReturnOrThrow,
+    ThrowStatement: walkCronReturnOrThrow,
+    LabeledStatement: walkCronLabeled,
     VariableDeclaration: walkCronVarDecl,
     AssignmentExpression: walkCronAssignment,
   };

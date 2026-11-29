@@ -1095,6 +1095,56 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Destructured helper parameters propagate raw content origins and flag nested destructuring.
+      expect(ruleIds('server/services/destructured-helper-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          function read({ content }) {
+            return content[0].text;
+          }
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/destructured-helper-renamed-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          function read({ content: blocks } = {}) {
+            return blocks[0].text;
+          }
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/destructured-helper-array-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          function read({ content: [first] }) {
+            return first.text;
+          }
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/destructured-helper-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          function read({ content }) {
+            return content[0].text;
+          }
+          const response = await createDeepMessage(client, {});
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -1218,9 +1268,76 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           schedule('0 8 * * *', () => {});
         }
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-try-intermediate-throw.js', `
+        let schedule = () => {};
+        function run(doSomething) {
+          try {
+            schedule = require('node-cron').schedule;
+            doSomething();
+            schedule = () => {};
+          } catch (e) {}
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-loop-continue-skip.js', `
+        const cron = require('node-cron');
+        function run(skip) {
+          let schedule = () => {};
+          for (let i = 0; i < 2; i += 1) {
+            schedule('0 8 * * *', () => {});
+            schedule = cron.schedule;
+            if (skip) continue;
+            schedule = () => {};
+          }
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-loop-break-skip.js', `
+        const cron = require('node-cron');
+        function run(stop) {
+          let schedule = () => {};
+          do {
+            schedule = cron.schedule;
+            if (stop) break;
+            schedule = () => {};
+          } while (false);
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-try-break-finally.js', `
+        let schedule = () => {};
+        do {
+          try {
+            break;
+          } finally {
+            schedule = require('node-cron').schedule;
+          }
+        } while (false);
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
     test('allows inline { timezone: "America/New_York" } on member or destructured calls, shadowed locals, and the scheduled-cron wrapper', () => {
+      expect(ruleIds('server/services/jobs-try-catch-returns-clean.js', `
+        let schedule = () => {};
+        function run(doSomething) {
+          try {
+            schedule = require('node-cron').schedule;
+            doSomething();
+            schedule = () => {};
+          } catch (e) {
+            return null;
+          }
+          return schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual([]);
       expect(ruleIds('server/services/jobs-ok.js', `
         const cron = require('../utils/scheduled-cron');
         const { schedule } = require('node-cron');
