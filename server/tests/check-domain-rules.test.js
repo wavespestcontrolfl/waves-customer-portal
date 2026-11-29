@@ -1145,6 +1145,43 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      // Promise .then() success callbacks receive the tracked receiver origin.
+      expect(ruleIds('server/services/promise-then-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        function run(client) {
+          return client.messages.create({ model: 'x', messages: [] }).then((response) => response.content[0].text);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/promise-then-destructured-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        function run(client) {
+          return client.messages.create({ model: 'x', messages: [] }).then(({ content }) => content[0].text);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/promise-then-helper-ref.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        function run(client) {
+          function read(response) {
+            return response.content[0].text;
+          }
+          return client.messages.create({ model: 'x', messages: [] }).then(read);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/promise-then-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        function run(client) {
+          return createDeepMessage(client, {}).then((response) => response.content[0].text);
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -1321,9 +1358,40 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         } while (false);
         schedule('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-captured-helper-post-assign.js', `
+        let schedule;
+        function init() {
+          schedule('0 8 * * *', () => {});
+        }
+        schedule = require('node-cron').schedule;
+        init();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-arg-helper-cron.js', `
+        const cron = require('node-cron');
+        function run(sched) {
+          sched('0 8 * * *', () => {});
+        }
+        run(cron.schedule);
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
     test('allows inline { timezone: "America/New_York" } on member or destructured calls, shadowed locals, and the scheduled-cron wrapper', () => {
+      expect(ruleIds('server/services/jobs-captured-shadow-safe.js', `
+        function outer(flag) {
+          let schedule = () => {};
+          function init() {
+            schedule('0 8 * * *', () => {});
+          }
+          if (flag) {
+            const schedule = require('node-cron').schedule;
+            schedule('0 9 * * *', () => {}, { timezone: 'America/New_York' });
+            init();
+          }
+        }
+        module.exports = outer;
+      `)).toEqual([]);
       expect(ruleIds('server/services/jobs-try-catch-returns-clean.js', `
         let schedule = () => {};
         function run(doSomething) {

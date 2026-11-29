@@ -866,13 +866,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
-  const walkHelperCall = (callNode) => {
-    if (callNode.callee?.type !== 'Identifier') return;
-    const entry = lookupLocalFnEntry(scopes, callNode.callee.name);
-    if (!entry) return;
+  const invokeLocalHelper = (entry, args) => {
     const fnNode = entry.node;
     const tainted = [];
-    (callNode.arguments || []).forEach((arg, idx) => {
+    args.forEach((arg, idx) => {
       const taint = collectHelperParamTaint(fnNode.params?.[idx], arg, idx, scopes, hasAnthropicSignal);
       if (taint) tainted.push(taint);
     });
@@ -886,6 +883,33 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
     for (const t of tainted) applyHelperParamTaint(t, fnScope, recordHit);
     runIsolatedFnBody(captured, null, fnNode.body);
+  };
+
+  const walkHelperCall = (callNode) => {
+    if (callNode.callee?.type !== 'Identifier') return;
+    const entry = lookupLocalFnEntry(scopes, callNode.callee.name);
+    if (entry) invokeLocalHelper(entry, callNode.arguments || []);
+  };
+
+  const walkPromiseThen = (callNode) => {
+    if (!isNamedProp(callNode.callee, 'then') || !callNode.arguments?.[0]) return;
+    const onFulfilled = callNode.arguments[0];
+    const receiver = callNode.callee.object;
+    if (onFulfilled.type === 'ArrowFunctionExpression' || onFulfilled.type === 'FunctionExpression') {
+      const taint = collectHelperParamTaint(onFulfilled.params?.[0], receiver, 0, scopes, hasAnthropicSignal);
+      if (!taint) return;
+      const isolated = cloneScopes(scopes);
+      const fnScope = newAnthropicScope(true);
+      isolated.push(fnScope);
+      for (const p of (onFulfilled.params || [])) bindPatternClean(p, fnScope);
+      applyHelperParamTaint(taint, fnScope, recordHit);
+      runIsolatedFnBody(isolated, null, onFulfilled.body);
+      return;
+    }
+    if (onFulfilled.type === 'Identifier') {
+      const entry = lookupLocalFnEntry(scopes, onFulfilled.name);
+      if (entry) invokeLocalHelper(entry, [receiver]);
+    }
   };
 
   const walkFunction = (node) => {
@@ -1219,6 +1243,13 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     runIsolatedFnBody(isolated, null, node.value);
   };
 
+  const walkCall = (node) => {
+    walk(node.callee);
+    for (const arg of node.arguments || []) walk(arg);
+    walkHelperCall(node);
+    walkPromiseThen(node);
+  };
+
   const nodeHandlers = {
     VariableDeclaration: walkVarDecl,
     AssignmentExpression: walkAssignment,
@@ -1236,6 +1267,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     StaticBlock: walkStaticBlock,
     ClassProperty: walkClassProp,
     ClassPrivateProperty: walkClassProp,
+    CallExpression: walkCall,
   };
 
   const walk = (node) => {
@@ -1245,7 +1277,6 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (LOOP_NODE_TYPES.has(node.type)) { walkLoop(node); return; }
     if (nodeHandlers[node.type]) { nodeHandlers[node.type](node); return; }
 
-    if (node.type === 'CallExpression') walkHelperCall(node);
     if (isZeroIndex(node) && isRawContentExpr(node.object, scopes, hasAnthropicSignal)) recordHit(node);
     visitChildren(node);
   };
@@ -1276,11 +1307,15 @@ const CRON_OBJ = 1;
 const CRON_FN = 2;
 
 function newCronScope(isFnScope = false) {
-  return { bindings: new Map(), isFnScope };
+  return { bindings: new Map(), localFns: new Map(), isFnScope };
 }
 
 function cloneCronScopes(stack) {
-  return stack.map((s) => ({ bindings: new Map(s.bindings), isFnScope: Boolean(s.isFnScope) }));
+  return stack.map((s) => ({
+    bindings: new Map(s.bindings),
+    localFns: new Map(s.localFns),
+    isFnScope: Boolean(s.isFnScope),
+  }));
 }
 
 function mergeCronMap(dst, src) {
@@ -1290,7 +1325,10 @@ function mergeCronMap(dst, src) {
 function joinCronScopes(a, b) {
   const out = cloneCronScopes(a);
   const count = Math.min(out.length, b.length);
-  for (let i = 0; i < count; i += 1) mergeCronMap(out[i].bindings, b[i].bindings);
+  for (let i = 0; i < count; i += 1) {
+    mergeCronMap(out[i].bindings, b[i].bindings);
+    mergeFnMaps(out[i].localFns, b[i].localFns);
+  }
   return out;
 }
 
@@ -1318,25 +1356,50 @@ function findCronFnScope(scopes) {
 
 function findCronOwnerScope(scopes, name) {
   for (let i = scopes.length - 1; i >= 0; i -= 1) {
-    if (scopes[i].bindings.has(name)) return scopes[i];
+    if (scopes[i].bindings.has(name) || scopes[i].localFns.has(name)) return scopes[i];
   }
   return scopes[scopes.length - 1];
 }
 
 function bindCronPatternClean(pattern, scope) {
-  for (const name of collectPatternIdentifiers(pattern)) scope.bindings.set(name, CRON_NONE);
+  for (const name of collectPatternIdentifiers(pattern)) {
+    scope.bindings.set(name, CRON_NONE);
+    scope.localFns.set(name, null);
+  }
 }
 
 function bindCronPatternIfMissing(pattern, scope) {
   for (const name of collectPatternIdentifiers(pattern)) {
     if (!scope.bindings.has(name)) scope.bindings.set(name, CRON_NONE);
+    if (!scope.localFns.has(name)) scope.localFns.set(name, null);
   }
 }
 
 function hoistCronBlockFunctions(stmts, scope) {
   for (const stmt of stmts || []) {
-    if (stmt?.type === 'FunctionDeclaration' && stmt.id?.name) scope.bindings.set(stmt.id.name, CRON_NONE);
+    if (stmt?.type !== 'FunctionDeclaration' || !stmt.id?.name) continue;
+    scope.bindings.set(stmt.id.name, CRON_NONE);
+    scope.localFns.set(stmt.id.name, stmt);
   }
+}
+
+function capturedCronSignature(capturedScopes) {
+  const parts = [];
+  for (let i = 0; i < capturedScopes.length; i += 1) {
+    for (const [k, v] of capturedScopes[i].bindings.entries()) if (v) parts.push(`${i}:${k}=${v}`);
+  }
+  return parts.sort().join(',');
+}
+
+function collectCronParamTaint(param, arg, idx, scopes) {
+  const target = param?.type === 'AssignmentPattern' ? param.left : param;
+  if (!target) return null;
+  const kind = evalCronKind(arg, scopes);
+  if (!kind) return null;
+  if (target.type === 'Identifier' || (target.type === 'ObjectPattern' && (kind & CRON_OBJ))) {
+    return { idx, kind, pattern: target };
+  }
+  return null;
 }
 
 function recordCronImport(node, scope) {
@@ -1372,7 +1435,10 @@ function evalCronKind(expr, scopes) {
 
 function recordCronBinding(id, kind, scopeOrScopes, useOwners) {
   const ownerFor = (name) => (useOwners ? findCronOwnerScope(scopeOrScopes, name) : scopeOrScopes);
-  for (const name of collectPatternIdentifiers(id)) ownerFor(name).bindings.set(name, CRON_NONE);
+  for (const name of collectPatternIdentifiers(id)) {
+    ownerFor(name).bindings.set(name, CRON_NONE);
+    ownerFor(name).localFns.set(name, null);
+  }
   if (!kind) return;
   if (id?.type === 'Identifier') {
     ownerFor(id.name).bindings.set(id.name, kind);
@@ -1393,6 +1459,7 @@ function checkCronTimezone(file, src, ast) {
 
   const root = newCronScope(true);
   root.bindings.set('cron', CRON_OBJ);
+  const checkedHelpers = new Map();
   let scopes = [root];
   let terminated = false;
   let breakTargets = [];
@@ -1471,7 +1538,9 @@ function checkCronTimezone(file, src, ast) {
   const walkCronFunction = (node) => {
     if (node.computed && node.key) walk(node.key);
     if (node.type === 'FunctionDeclaration' && node.id?.name) {
-      scopes[scopes.length - 1].bindings.set(node.id.name, CRON_NONE);
+      const cur = scopes[scopes.length - 1];
+      cur.bindings.set(node.id.name, CRON_NONE);
+      cur.localFns.set(node.id.name, node);
     }
     const isolated = cloneCronScopes(scopes);
     const fnScope = newCronScope(true);
@@ -1549,7 +1618,12 @@ function checkCronTimezone(file, src, ast) {
       if (decl.init) walk(decl.init);
       const targetScope = isVar ? findCronFnScope(scopes) : scopes[scopes.length - 1];
       if (isVar && !decl.init) bindCronPatternIfMissing(decl.id, targetScope);
-      else recordCronBinding(decl.id, evalCronKind(decl.init, scopes), targetScope, false);
+      else {
+        recordCronBinding(decl.id, evalCronKind(decl.init, scopes), targetScope, false);
+        if (decl.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(decl.init?.type)) {
+          targetScope.localFns.set(decl.id.name, decl.init);
+        }
+      }
       walk(decl.id);
       recordPossibleThrow();
     }
@@ -1777,9 +1851,43 @@ function checkCronTimezone(file, src, ast) {
     walk(node.right);
     if (node.operator === '=') {
       recordCronBinding(node.left, evalCronKind(node.right, scopes), scopes, true);
+      if (node.left?.type === 'Identifier' && FUNC_NODE_TYPES.has(node.right?.type)) {
+        findCronOwnerScope(scopes, node.left.name).localFns.set(node.left.name, node.right);
+      }
     }
     walk(node.left);
     recordPossibleThrow();
+  };
+
+  const walkCronHelperCall = (callNode) => {
+    if (callNode.callee?.type !== 'Identifier') return;
+    const entry = lookupLocalFnEntry(scopes, callNode.callee.name);
+    if (!entry) return;
+    const fnNode = entry.node;
+    const tainted = [];
+    (callNode.arguments || []).forEach((arg, idx) => {
+      const taint = collectCronParamTaint(fnNode.params?.[idx], arg, idx, scopes);
+      if (taint) tainted.push(taint);
+    });
+    const captured = cloneCronScopes(scopes.slice(0, entry.depth));
+    const capSig = capturedCronSignature(captured);
+    if (!tainted.length && !capSig) return;
+    const sig = `${tainted.map((t) => `${t.idx}:${t.kind}`).join(',')}|${capSig}`;
+    if (markHelperChecked(checkedHelpers, fnNode, sig)) return;
+    const fnScope = newCronScope(true);
+    captured.push(fnScope);
+    for (const p of (fnNode.params || [])) bindCronPatternClean(p, fnScope);
+    for (const t of tainted) recordCronBinding(t.pattern, t.kind, fnScope, false);
+    runIsolatedCronBody(captured, null, fnNode.body);
+  };
+
+  const walkCronCall = (node) => {
+    walk(node.callee);
+    for (const arg of node.arguments || []) walk(arg);
+    if ((evalCronKind(node.callee, scopes) & CRON_FN) && !inlineObjectHasEtTimezone(node.arguments[2])) {
+      recordCronHit(node);
+    }
+    walkCronHelperCall(node);
   };
 
   const cronHandlers = {
@@ -1799,6 +1907,7 @@ function checkCronTimezone(file, src, ast) {
     LabeledStatement: walkCronLabeled,
     VariableDeclaration: walkCronVarDecl,
     AssignmentExpression: walkCronAssignment,
+    CallExpression: walkCronCall,
   };
 
   const walk = (node) => {
@@ -1807,9 +1916,6 @@ function checkCronTimezone(file, src, ast) {
     if (SCOPE_BLOCK_TYPES.has(node.type)) { walkCronBlock(node); return; }
     if (cronHandlers[node.type]) { cronHandlers[node.type](node); return; }
     if (LOOP_NODE_TYPES.has(node.type)) { walkCronLoop(node); return; }
-    if (node.type === 'CallExpression' && (evalCronKind(node.callee, scopes) & CRON_FN)) {
-      if (!inlineObjectHasEtTimezone(node.arguments[2])) recordCronHit(node);
-    }
     visitChildren(node);
   };
 
