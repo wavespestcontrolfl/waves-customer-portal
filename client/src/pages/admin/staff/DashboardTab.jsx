@@ -75,9 +75,9 @@ export function DashboardTab({ showToast }) {
     0,
   );
   const todayJobs = todaySummaries.reduce((s, d) => s + (d.job_count || 0), 0);
-  // Labor cost is per-tech: regular hours at pay_rate, overtime hours at 1.5x,
-  // plus active-shift elapsed hours (falling back to LABOR_RATE = $35 only when
-  // pay_rate is unset, preserving an explicit $0 rate).
+  // Labor cost is per-tech: regular hours at pay_rate (or server-supplied
+  // technician wage fallback when pay_rate is unset, never loaded company
+  // overhead), overtime hours at 1.5x, plus active-shift elapsed hours.
   const todayLaborCost =
     todaySummaries.reduce((s, d) => {
       const tech = allTechs.find((t) => t.id === d.technician_id);
