@@ -340,6 +340,106 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = pick;
       `)).toEqual([]);
     });
+
+    test('merges raw-response origins across conditional, logical, try/catch, and loop paths', () => {
+      // 1. Single-branch conditional normalization leaves false branch raw -> flagged.
+      expect(ruleIds('server/services/cond-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, normalize) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          if (normalize) response = stripThinkingBlocks(response);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // 2. Normalizing in both branches cleans all paths -> passes.
+      expect(ruleIds('server/services/both-branch-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, flag) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          if (flag) response = stripThinkingBlocks(response);
+          else response = stripThinkingBlocks(response);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // 3. Reading inside the normalized branch is clean -> passes.
+      expect(ruleIds('server/services/in-branch-read.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, normalize) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          if (normalize) {
+            response = stripThinkingBlocks(response);
+            return response.content[0].text;
+          }
+          return '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // 4. Short-circuit logical normalization can skip -> flagged.
+      expect(ruleIds('server/services/logical-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, normalize) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          normalize && (response = stripThinkingBlocks(response));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // 5a. Swallowed catch after try normalization keeps raw path -> flagged.
+      expect(ruleIds('server/services/try-swallow-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          try {
+            response = stripThinkingBlocks(response);
+          } catch (e) {
+            console.warn(e);
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // 5b. Rethrowing catch guarantees try normalization ran -> passes.
+      expect(ruleIds('server/services/try-rethrow-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          try {
+            response = stripThinkingBlocks(response);
+          } catch (e) {
+            throw e;
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // 6. Loop body normalization may execute zero times -> flagged.
+      expect(ruleIds('server/services/loop-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, cond) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          while (cond) {
+            response = stripThinkingBlocks(response);
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+    });
   });
 
   describe('node-cron-requires-et-timezone', () => {

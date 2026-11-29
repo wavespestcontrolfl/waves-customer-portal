@@ -529,12 +529,44 @@ function collectLocalFunctions(ast) {
   return fns;
 }
 
-const SCOPE_BLOCK_TYPES = new Set([
-  'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'CatchClause',
-]);
+const SCOPE_BLOCK_TYPES = new Set(['BlockStatement', 'CatchClause']);
+const LOOP_NODE_TYPES = new Set(['WhileStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 const FUNC_NODE_TYPES = new Set([
   'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression',
 ]);
+
+function cloneScopes(stack) {
+  return stack.map((s) => ({
+    rawResponses: new Map(s.rawResponses),
+    rawContentArrays: new Map(s.rawContentArrays),
+  }));
+}
+
+function mergeScopeMaps(dst, src) {
+  for (const [k, v] of src.entries()) {
+    if (v || !dst.has(k)) dst.set(k, Boolean(dst.get(k)) || Boolean(v));
+  }
+}
+
+function joinScopes(a, b) {
+  const out = cloneScopes(a);
+  const count = Math.min(out.length, b.length);
+  for (let i = 0; i < count; i += 1) {
+    mergeScopeMaps(out[i].rawResponses, b[i].rawResponses);
+    mergeScopeMaps(out[i].rawContentArrays, b[i].rawContentArrays);
+  }
+  return out;
+}
+
+function stmtAlwaysExits(node) {
+  if (!node) return false;
+  if (node.type === 'ReturnStatement' || node.type === 'ThrowStatement') return true;
+  if (node.type === 'BlockStatement') return (node.body || []).some(stmtAlwaysExits);
+  if (node.type === 'IfStatement') {
+    return Boolean(node.alternate) && stmtAlwaysExits(node.consequent) && stmtAlwaysExits(node.alternate);
+  }
+  return false;
+}
 
 // Origin-tracked lexical rule: tracks raw Anthropic SDK responses
 // (messages.create, messages.stream, finalMessage, createIbMessage, and
@@ -551,7 +583,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const localFns = collectLocalFunctions(ast);
   const checkedHelperArgs = new Set();
-  const scopes = [newAnthropicScope()];
+  let scopes = [newAnthropicScope()];
   const hits = [];
   const seenLines = new Set();
 
@@ -569,6 +601,17 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       if (!val || typeof val !== 'object') continue;
       if (Array.isArray(val)) val.forEach((child) => walk(child));
       else if (val.type) walk(val);
+    }
+  };
+
+  const walkInScopes = (node, startScopes) => {
+    const saved = scopes;
+    scopes = startScopes;
+    try {
+      walk(node);
+      return scopes;
+    } finally {
+      scopes = saved;
     }
   };
 
@@ -633,11 +676,29 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const walkAssignment = (node) => {
-    if (node.left?.type === 'ArrayPattern' && node.left.elements?.[0] && isRawContentExpr(node.right, scopes, hasAnthropicSignal)) {
-      recordHit(node);
+    if (node.operator === '&&=' || node.operator === '||=' || node.operator === '??=') {
+      const before = cloneScopes(scopes);
+      const rightScopes = walkInScopes(node.right, cloneScopes(before));
+      scopes = joinScopes(before, rightScopes);
+      if (node.left?.type === 'Identifier') {
+        const targetScope = findBindingScope(scopes, node.left.name);
+        if (isRawResponseExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawResponses.set(node.left.name, true);
+        if (isRawContentExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawContentArrays.set(node.left.name, true);
+      } else if (node.left) {
+        walk(node.left);
+      }
       return;
     }
-    if (node.left?.type !== 'Identifier') return;
+    walk(node.right);
+    if (node.left?.type === 'ArrayPattern' && node.left.elements?.[0] && isRawContentExpr(node.right, scopes, hasAnthropicSignal)) {
+      recordHit(node);
+      walk(node.left);
+      return;
+    }
+    if (node.left?.type !== 'Identifier') {
+      if (node.left) walk(node.left);
+      return;
+    }
     const targetScope = findBindingScope(scopes, node.left.name);
     const isRawResp = isRawResponseExpr(node.right, scopes, hasAnthropicSignal);
     const isRawContent = isRawContentExpr(node.right, scopes, hasAnthropicSignal);
@@ -645,13 +706,108 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     targetScope.rawContentArrays.set(node.left.name, isRawContent);
   };
 
+  const walkIf = (node) => {
+    walk(node.test);
+    const before = cloneScopes(scopes);
+    const cons = walkInScopes(node.consequent, cloneScopes(before));
+    const alt = node.alternate ? walkInScopes(node.alternate, cloneScopes(before)) : before;
+    const isIfStmt = node.type === 'IfStatement';
+    const consExits = isIfStmt && stmtAlwaysExits(node.consequent);
+    const altExits = isIfStmt && Boolean(node.alternate) && stmtAlwaysExits(node.alternate);
+    if (consExits && !altExits) scopes = alt;
+    else if (altExits && !consExits) scopes = cons;
+    else scopes = joinScopes(cons, alt);
+  };
+
+  const walkLogical = (node) => {
+    walk(node.left);
+    const before = cloneScopes(scopes);
+    const right = walkInScopes(node.right, cloneScopes(before));
+    scopes = joinScopes(before, right);
+  };
+
+  const walkTry = (node) => {
+    const before = cloneScopes(scopes);
+    const tryOut = walkInScopes(node.block, cloneScopes(before));
+    const tryExits = stmtAlwaysExits(node.block);
+    if (node.handler) {
+      const catchOut = walkInScopes(node.handler, joinScopes(before, tryOut));
+      const catchExits = stmtAlwaysExits(node.handler.body);
+      if (catchExits && !tryExits) scopes = tryOut;
+      else if (tryExits && !catchExits) scopes = catchOut;
+      else scopes = joinScopes(tryOut, catchOut);
+    } else {
+      scopes = tryOut;
+    }
+    if (node.finalizer) walk(node.finalizer);
+  };
+
+  const walkLoop = (node) => {
+    const hasLoopScope = node.type !== 'WhileStatement';
+    if (hasLoopScope) scopes.push(newAnthropicScope());
+    for (const part of [node.init, node.right, node.left, node.test]) {
+      if (part) walk(part);
+    }
+    const before = cloneScopes(scopes);
+    const bodyOut = walkInScopes(node.body, cloneScopes(before));
+    const afterIter = node.update ? walkInScopes(node.update, bodyOut) : bodyOut;
+    scopes = joinScopes(before, afterIter);
+    if (hasLoopScope) scopes.pop();
+  };
+
+  const runSwitchCase = (stmts, startScopes) => {
+    const saved = scopes;
+    scopes = startScopes;
+    let outcome = 'fallthrough';
+    try {
+      for (const stmt of stmts || []) {
+        if (stmt.type === 'BreakStatement') { outcome = 'break'; break; }
+        walk(stmt);
+        if (stmtAlwaysExits(stmt)) { outcome = 'exit'; break; }
+      }
+      return { out: scopes, outcome };
+    } finally {
+      scopes = saved;
+    }
+  };
+
+  const walkSwitch = (node) => {
+    walk(node.discriminant);
+    const before = cloneScopes(scopes);
+    const cases = node.cases || [];
+    const hasDefault = cases.some((c) => !c.test);
+    let merged = hasDefault ? null : cloneScopes(before);
+    let fallthrough = null;
+    for (const c of cases) {
+      const start = fallthrough ? joinScopes(before, fallthrough) : cloneScopes(before);
+      const afterTest = c.test ? walkInScopes(c.test, start) : start;
+      const { out, outcome } = runSwitchCase(c.consequent, afterTest);
+      if (outcome !== 'exit') {
+        const branchOut = outcome === 'fallthrough' ? cloneScopes(out) : out;
+        merged = merged ? joinScopes(merged, branchOut) : branchOut;
+      }
+      fallthrough = outcome === 'fallthrough' ? out : null;
+    }
+    if (merged) scopes = merged;
+  };
+
+  const nodeHandlers = {
+    VariableDeclaration: walkVarDecl,
+    AssignmentExpression: walkAssignment,
+    IfStatement: walkIf,
+    ConditionalExpression: walkIf,
+    LogicalExpression: walkLogical,
+    TryStatement: walkTry,
+    SwitchStatement: walkSwitch,
+  };
+
   const walk = (node) => {
     if (!node || typeof node !== 'object' || !node.type) return;
     if (FUNC_NODE_TYPES.has(node.type)) { walkFunction(node); return; }
     if (SCOPE_BLOCK_TYPES.has(node.type)) { walkScopeBlock(node); return; }
-    if (node.type === 'VariableDeclaration') { walkVarDecl(node); return; }
+    if (LOOP_NODE_TYPES.has(node.type)) { walkLoop(node); return; }
+    if (nodeHandlers[node.type]) { nodeHandlers[node.type](node); return; }
 
-    if (node.type === 'AssignmentExpression') walkAssignment(node);
     if (node.type === 'CallExpression') walkHelperCall(node);
     if (isZeroIndex(node) && isRawContentExpr(node.object, scopes, hasAnthropicSignal)) recordHit(node);
     visitChildren(node);
