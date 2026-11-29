@@ -267,7 +267,7 @@ describe('reschedule-public booking window', () => {
 
   test('defaults match the public /book funnel defaults', () => {
     const range = bookingRange({}, NOW);
-    expect(range).toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-16' });
+    expect(range).toEqual({ rangeFrom: '2026-07-02', rangeTo: '2026-07-16' });
   });
 });
 
@@ -279,7 +279,7 @@ describe('reschedule-public AI search window', () => {
 
   test('defaults mirror bookingRange defaults so search never exceeds the slot list', () => {
     const opts = searchParseOpts({}, NOW);
-    expect(opts.minDaysOut).toBe(1);
+    expect(opts.minDaysOut).toBe(0);
     expect(opts.maxDaysOut).toBe(14);
     expect(opts.defaultWindowDays).toBe(14);
   });

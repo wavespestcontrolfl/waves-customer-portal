@@ -229,14 +229,15 @@ describe('validateBookingSlotDate — commit mirrors the builder\'s ET date boun
   const now = new Date('2026-07-10T16:00:00Z');
   const day = (n) => etDateString(addETDays(now, n));
 
-  test('accepts every day the builder can offer (advance_days_min .. horizon)', () => {
+  test('accepts every day the builder can offer (advance_days_min .. horizon, default 0 allows same-day)', () => {
+    expect(validateBookingSlotDate(day(0), {}, now)).toBeNull();
     expect(validateBookingSlotDate(day(1), {}, now)).toBeNull();
     expect(validateBookingSlotDate(day(14), {}, now)).toBeNull();
     expect(validateBookingSlotDate(day(MAX_BOOKING_HORIZON_DAYS), {}, now)).toBeNull();
   });
 
-  test('rejects days before the advance_days_min floor (default 1 — same-day never offered)', () => {
-    expect(validateBookingSlotDate(day(0), {}, now)).toMatch(/no longer open/i);
+  test('rejects days before the advance_days_min floor (default 0 — past days never offered)', () => {
+    expect(validateBookingSlotDate(day(-1), {}, now)).toMatch(/no longer open/i);
     expect(validateBookingSlotDate(day(-3), {}, now)).toMatch(/no longer open/i);
   });
 
@@ -244,6 +245,8 @@ describe('validateBookingSlotDate — commit mirrors the builder\'s ET date boun
     const config = { advance_days_min: 3 };
     expect(validateBookingSlotDate(day(2), config, now)).toMatch(/no longer open/i);
     expect(validateBookingSlotDate(day(3), config, now)).toBeNull();
+    const minOne = { advance_days_min: 1 };
+    expect(validateBookingSlotDate(day(0), minOne, now)).toMatch(/no longer open/i);
   });
 
   test('rejects days beyond the 90-day booking horizon', () => {

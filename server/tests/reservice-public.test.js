@@ -241,7 +241,7 @@ describe('reservice-public token + booking window', () => {
     expect(bookingRange({ advance_days_min: 1, advance_days_max: 14 }, NOW))
       .toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-16' });
     expect(bookingRange({}, NOW))
-      .toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-16' });
+      .toEqual({ rangeFrom: '2026-07-02', rangeTo: '2026-07-16' });
   });
 
   test('AI search opts clamp BOTH ends to the booking window — no 90-day reach', () => {
