@@ -3221,6 +3221,155 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-nested-default-obj-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read({ r = raw }) {
+            return r.content[0].text;
+          }
+          return read({});
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-nested-default-obj-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          function read({ r = raw }) {
+            return r.content[0].text;
+          }
+          return read({ r: safe });
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/helper-nested-default-arr-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read([r = raw]) {
+            return r.content[0].text;
+          }
+          return read([]);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-spread-clean-overwrite-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const clean = { response: safe };
+          const merged = { ...{ response: raw }, ...clean };
+          return merged.response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/object-assign-clean-overwrite-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const clean = { response: safe };
+          const merged = Object.assign({}, { response: raw }, clean);
+          return merged.response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/object-spread-conditional-clean-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, flag) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          let patch = {};
+          if (flag) patch = { response: safe };
+          const merged = { ...{ response: raw }, ...patch };
+          return merged.response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/raw-content-array-at-zero-direct.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return raw.content.at(0).text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/raw-content-array-at-zero-alias.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const content = raw.content;
+          return content.at(0).text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/raw-content-array-at-zero-optional.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return raw.content?.at(0)?.text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/raw-content-array-at-zero-omitted-arg.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return raw.content.at().text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-spread-clean-overwrite-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          function wrap(rawBox, patch) {
+            return { ...rawBox, ...patch };
+          }
+          return wrap({ response: raw }, { response: safe }).response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/raw-content-array-at-safe-index1.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          return [raw.content.at(1)?.text, safe.content.at(0)?.text];
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-at-zero-element-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          return [raw].at(0).content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -4169,6 +4318,35 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         box.run = () => {};
         box.run('0 8 * * *', () => {});
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-helper-nested-default-obj-unsafe.js', `
+        const cron = require('node-cron');
+        function register({ schedule = cron.schedule }) {
+          schedule('0 8 * * *', () => {});
+        }
+        register({});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-helper-nested-default-obj-safe.js', `
+        const cron = require('node-cron');
+        function register({ schedule = cron.schedule }) {
+          schedule('0 8 * * *', () => {});
+        }
+        register({ schedule: () => {} });
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-object-spread-clean-overwrite-safe.js', `
+        const cron = require('node-cron');
+        const clean = { run: () => {} };
+        const merged = { ...{ run: cron.schedule }, ...clean };
+        merged.run('0 8 * * *', () => {});
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-array-at-zero.js', `
+        const cron = require('node-cron');
+        const fns = [cron.schedule];
+        fns.at(0)('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
