@@ -64,6 +64,7 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { labelAnimalWarningsForVisit } = require('./lawn-label-animal-lines');
+const { grassBriefWarningsForVisit } = require('./lawn-product-grass-warnings');
 const { compilePropertyAlerts } = require('./nextstop-alerts');
 // The shared deterministic access-code redactor (context-aggregator's own
 // layer) — re-applied here to EVERY free-text slice at the LLM boundary.
@@ -268,6 +269,8 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   // Label warnings for the animal kinds on the Pets form (owner 2026-11-15, no gate: it sends nothing). Additive: the key
   // is present only for a lawn treatment member at the customer's home with such a kind on file. Never throws.
   const animalWarnings = prefsUnavailable ? [] : await labelAnimalWarningsForVisit(svc, prefs, dbh);
+  // Grass & product label warnings (owner 2026-11-28, no gate): non-blocking cautions for the lawn's grass type.
+  const grassWarnings = await grassBriefWarningsForVisit(svc, dbh);
   // customerFlagged (PR 3a — customer photos before a visit, dark behind
   // GATE_VISIT_PREP_PHOTOS): present ONLY when the gate is live AND the
   // stop's CURRENT membership has submissions — visitPrepPhotosLive() is
@@ -302,6 +305,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     ...(customerFlagged ? { customerFlagged } : {}),
     ...(customerAsked ? { customer_asked: customerAsked } : {}),
     ...(animalWarnings.length ? { labelAnimalWarnings: animalWarnings } : {}),
+    ...(grassWarnings ? { labelGrassWarnings: grassWarnings } : {}),
   };
 }
 

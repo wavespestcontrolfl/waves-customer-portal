@@ -42,6 +42,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
+import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
@@ -700,7 +701,18 @@ function ProductsSection({ ctx, form, products, locked, other, popover, heardLin
         ))}
       </div>
       {rows.filter((row) => row.active).map((row) => (
-        <ProductEditor key={row.productId} row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} targetIssues={isPesticideRow(row) ? targetIssuesOf(form) : null} rate={rowRate(row)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />
+        <ProductEditor
+          key={row.productId}
+          row={row}
+          methods={ctx.methods}
+          sqft={needsSqft(ctx, row)}
+          targetIssues={isPesticideRow(row) ? targetIssuesOf(form) : null}
+          rate={rowRate(row)}
+          note={grassWarningsForProduct(ctx.grassProductWarnings, row.name).join(' ') || null}
+          locked={locked}
+          onChange={(patch) => updateRow(row.productId, patch)}
+          onRemove={() => removeRow(row.productId)}
+        />
       ))}
       {heardLines}
       <OtherProductButton {...other} popover={popover} />
@@ -728,7 +740,7 @@ function ProductTile({ row, locked, onClick }) {
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, onChange, onRemove }) {
+function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, onChange, onRemove }) {
   const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
@@ -746,6 +758,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, onChang
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}
       <WhereSection {...part} />
+      {note && <p className="tech-visit-muted" role="status">{note}</p>}
       {row.added && (
         <div className="tech-product-editor-actions">
           <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
