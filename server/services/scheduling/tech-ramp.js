@@ -96,6 +96,16 @@ function annotateStopsWithRamp(stops = [], rampMap = null) {
 }
 
 /**
+ * Load technician ramp buffers for a list of scheduled_services rows and
+ * annotate `ramp_extra_minutes` onto each row in place.
+ */
+async function annotateRowRamps(conn, rows = []) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const rampMap = await loadRowRampMap(conn, rows);
+  return annotateStopsWithRamp(rows, rampMap);
+}
+
+/**
  * Stamp one technician's normalized ramp buffer onto a list of stop rows.
  */
 function stampRampMinutes(stops = [], ramp = 0) {
@@ -159,6 +169,7 @@ module.exports = {
   loadRowRampMap,
   applyCandidateRampMinutes,
   annotateStopsWithRamp,
+  annotateRowRamps,
   stampRampMinutes,
   capExpectedMinutesWithRamp,
   withRampField,

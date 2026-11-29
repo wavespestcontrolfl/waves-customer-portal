@@ -600,7 +600,7 @@ function chooseWindowSafeOrder({
  * "changed" and abort every write).
  */
 const ROUTE_WRITE_GUARD_COLUMNS = ['window_start', 'window_end', 'time_window',
-  'estimated_duration_minutes', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id',
+  'estimated_duration_minutes', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'technician_id',
   // status: a stop that goes en_route/on_site mid-optimize makes the order
   // unwritable (chooseWindowSafeOrder refuses a live tech-day for today).
   'status',

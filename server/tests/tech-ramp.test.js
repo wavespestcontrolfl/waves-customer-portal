@@ -10,13 +10,14 @@ const {
   loadRowRampMap,
   applyCandidateRampMinutes,
   annotateStopsWithRamp,
+  annotateRowRamps,
   stampRampMinutes,
   capExpectedMinutesWithRamp,
 } = require('../services/scheduling/tech-ramp');
 const { _internals: findTimeInternals } = require('../services/scheduling/find-time');
 const { workDuration, startCoVisitChain, advanceCoVisit } = require('../services/route-reorder-window-fit');
 const { routeCost, physicalStops } = require('../services/auto-dispatch/route-model');
-const { writeTechDayOrder, windowGuardSignature } = require('../services/route-reorder');
+const { writeTechDayOrder, windowGuardSignature, ROUTE_WRITE_GUARD_COLUMNS } = require('../services/route-reorder');
 
 describe('tech-ramp helpers', () => {
   test('normalizeRampMinutes clamps out-of-range and non-integer inputs safely to 0', () => {
@@ -184,5 +185,21 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
       else process.env.GATE_SLOT_TRAVEL_GAP = prevGate;
     }
     expect(typeof writeTechDayOrder).toBe('function');
+  });
+
+  test('annotateRowRamps loads ramp_extra_minutes onto route guard rows and ROUTE_WRITE_GUARD_COLUMNS carries technician_id', async () => {
+    expect(ROUTE_WRITE_GUARD_COLUMNS).toContain('technician_id');
+    const conn = jest.fn(() => ({
+      whereIn: jest.fn(() => ({
+        select: jest.fn(async () => [{ id: 't1', ramp_extra_minutes: 15 }]),
+      })),
+    }));
+    const rows = [
+      { id: 's1', technician_id: 't1', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 45 },
+      { id: 's2', technician_id: null, window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 45 },
+    ];
+    await annotateRowRamps(conn, rows);
+    expect(rows[0].ramp_extra_minutes).toBe(15);
+    expect(rows[1].ramp_extra_minutes).toBe(0);
   });
 });
