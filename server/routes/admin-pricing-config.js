@@ -1545,6 +1545,10 @@ router.get('/:key', async (req, res, next) => {
       // while the gate is on, so gate-off shapes are unchanged.
       ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').cageTwoSizesLive?.() === true
         ? { poolCageTwoSizes: true } : {}),
+      // GATE_BORACARE_ATTIC_V2 (strict 'true', owner 2026-11-28): tells the estimator whether
+      // Bora-Care attic v2 inputs (treatment type, attic peak height, attic difficulty) are live.
+      ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').boraCareAtticV2Live?.() === true
+        ? { boraCareAtticV2: true } : {}),
       // GATE_EXCLUSION_WHOLE_HOME (strict 'true' like its reader): the estimator's startup read of this row
       // tells it whether to offer the Whole home seal scope. Present only while the gate is on.
       ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').exclusionWholeHomeLive?.() === true

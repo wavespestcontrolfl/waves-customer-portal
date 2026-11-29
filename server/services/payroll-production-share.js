@@ -69,6 +69,30 @@ function snapshotOf({ weekStart, settings, result, stops, degraded = false, take
     barCents: result.barCents,
     aboveBarCents: result.aboveBarCents,
     shareCents: result.shareCents,
+    // Waterfall tier & single-stop ticket cap breakdown, frozen only when configured so flat-mode snapshots stay unchanged.
+    ...(settings.tier1CapCents != null ? {
+      tier1CapPerUnitCents: settings.tier1CapCents,
+      tier2RateBps: settings.tier2RateBps,
+      tier1CapCents: result.tier1CapCents,
+      tier1Cents: result.tier1Cents,
+      tier1ShareCents: result.tier1ShareCents,
+      tier2Cents: result.tier2Cents,
+      tier2ShareCents: result.tier2ShareCents,
+    } : {}),
+    ...(settings.tier2CapCents != null ? {
+      tier2CapPerUnitCents: settings.tier2CapCents,
+      tier3RateBps: settings.tier3RateBps,
+      tier2CapCents: result.tier2CapCents,
+      tier3Cents: result.tier3Cents,
+      tier3ShareCents: result.tier3ShareCents,
+    } : {}),
+    ...(settings.singleStopCapCents != null ? {
+      singleStopCapCents: settings.singleStopCapCents,
+      singleStopExcessRateBps: settings.singleStopExcessRateBps,
+      pooledCreditedCents: result.pooledCreditedCents,
+      singleStopExcessCents: result.singleStopExcessCents,
+      singleStopExcessShareCents: result.singleStopExcessShareCents,
+    } : {}),
     // Refund take-backs moved this week (signed), and the paid stops with a new refund the owner has not answered (see the header).
     ...(takeBacks.length ? {
       refundTakeBackCents: takeBacks.reduce((sum, one) => sum + one.cents, 0),
@@ -91,7 +115,7 @@ function snapshotOf({ weekStart, settings, result, stops, degraded = false, take
       })),
     } : {}),
     stops: stops.map((stop) => ({
-      visitId: stop.visitId, workDate: stop.workDate, kind: stop.kind, creditCents: stop.creditCents, needsReview: Boolean(stop.needsReview),
+      visitId: stop.visitId, ...(stop.stopKey ? { stopKey: stop.stopKey } : {}), workDate: stop.workDate, kind: stop.kind, creditCents: stop.creditCents, needsReview: Boolean(stop.needsReview),
       // The refund signals at finalize: a later signal that is not here is a new refund on a paid stop.
       ...(stop.refundSignals && stop.refundSignals.length ? { refundSignals: [...stop.refundSignals].sort() } : {}),
       // The invoice ids those signals were read from, for a paid stop (the term's prepay invoice included), so a later refund is found even
@@ -201,11 +225,19 @@ function revisionOf(inputs) {
   const rows = [...inputs.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([id, input]) => {
     if (input.error) return [id, 'error', input.error];
     const { settings } = input;
-    const stops = input.stops.map((stop) => [stop.visitId, stop.workDate, stop.kind, Number(stop.creditCents), stop.needsReview === true, basesSignature(stop.bases, stop.invoices), [...(stop.dependsOnRuns || [])].sort(), stopRefundSignature(stop)])
+    const stops = input.stops.map((stop) => [stop.visitId, stop.stopKey || null, stop.workDate, stop.kind, Number(stop.creditCents), stop.needsReview === true, basesSignature(stop.bases, stop.invoices), [...(stop.dependsOnRuns || [])].sort(), stopRefundSignature(stop)])
       .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     const moved = takeBackSignature(refunds.applyTakeBacks(input.stops, input.takeBackOwed || []).takeBacks, input.takeBackToSet,
       (input.takeBackAnswers || []).map((one) => ({ sourceCheckId: one.checkId, visitId: one.visitId, cents: one.cents, revision: one.revision })));
-    return [id, settings.id, settings.rateBps, settings.barType, settings.barCents, settings.callbackStopValueCents, stops, input.degraded === true, moved];
+    const waterfallSettings = [
+      settings.tier1CapCents == null ? null : Number(settings.tier1CapCents),
+      settings.tier2RateBps == null ? null : Number(settings.tier2RateBps),
+      settings.tier2CapCents == null ? null : Number(settings.tier2CapCents),
+      settings.tier3RateBps == null ? null : Number(settings.tier3RateBps),
+      settings.singleStopCapCents == null ? null : Number(settings.singleStopCapCents),
+      settings.singleStopExcessRateBps == null ? null : Number(settings.singleStopExcessRateBps),
+    ];
+    return [id, settings.id, settings.rateBps, settings.barType, settings.barCents, settings.callbackStopValueCents, waterfallSettings, stops, input.degraded === true, moved];
   });
   return JSON.stringify(rows);
 }
@@ -226,7 +258,12 @@ function sharesFor(inputs, technicianIds, weekStart) {
       const { settings, stops } = input;
       // A take-back the owner set for a refund on a paid stop comes off this week's credited production, never below $0.
       const applied = refunds.applyTakeBacks(stops, input.takeBackOwed || []);
-      const result = productionShare.shareForWeek({ credits: [applied.creditedCents], shifts: productionShare.shiftDays(stops).length, settings });
+      const result = productionShare.shareForWeek({
+        credits: stops,
+        shifts: productionShare.shiftDays(stops).length,
+        settings,
+        takeBackCents: applied.refundTakeBackCents,
+      });
       shares.set(id, {
         shareCents: result.shareCents,
         snapshot: snapshotOf({ weekStart, settings, result, stops, degraded: input.degraded === true, takeBacks: applied.takeBacks, takeBackToSet: input.takeBackToSet || [], takeBackAnswers: input.takeBackAnswers || [], outstandingTakeBackCents: applied.outstandingCents }),
@@ -285,16 +322,53 @@ function snapshotOfRow(row) {
 function signature(row) {
   const snapshot = snapshotOfRow(row) || {};
   const stops = (Array.isArray(snapshot.stops) ? snapshot.stops : [])
-    .map((stop) => [stop.visitId, stop.workDate, stop.kind, Number(stop.creditCents), stop.needsReview === true, basesSignature(stop.bases, stop.invoices), [...(stop.dependsOnRuns || [])].sort(), stopRefundSignature(stop)])
+    .map((stop) => [stop.visitId, ...(stop.stopKey ? [stop.stopKey] : []), stop.workDate, stop.kind, Number(stop.creditCents), stop.needsReview === true, basesSignature(stop.bases, stop.invoices), [...(stop.dependsOnRuns || [])].sort(), stopRefundSignature(stop)])
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const waterfallSig = [
+    snapshot.tier1CapPerUnitCents == null ? null : Number(snapshot.tier1CapPerUnitCents),
+    snapshot.tier2RateBps == null ? null : Number(snapshot.tier2RateBps),
+    snapshot.tier2CapPerUnitCents == null ? null : Number(snapshot.tier2CapPerUnitCents),
+    snapshot.tier3RateBps == null ? null : Number(snapshot.tier3RateBps),
+    snapshot.singleStopCapCents == null ? null : Number(snapshot.singleStopCapCents),
+    snapshot.singleStopExcessRateBps == null ? null : Number(snapshot.singleStopExcessRateBps),
+  ];
   return [
     snapshot.settingsId == null ? null : Number(snapshot.settingsId),
     Number(snapshot.rateBps), snapshot.barType, Number(snapshot.barPerUnitCents), Number(snapshot.shifts),
     Number(snapshot.creditedCents), Number(snapshot.barCents), Number(snapshot.aboveBarCents), Number(snapshot.shareCents),
+    ...(waterfallSig.some((v) => v != null) ? [waterfallSig] : []),
     stops,
     snapshot.degraded === true,
     takeBackSignature(snapshot.takeBacks, snapshot.takeBackToSet, snapshot.refundAnswers),
   ];
+}
+
+/** Frozen waterfall tier and single-stop excess breakdown fields for viewOf and pay stubs ({} in flat mode). Pure. */
+function waterfallBreakdownOf(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return {};
+  const out = {};
+  if (snapshot.tier1CapCents != null) {
+    out.tier1CapCents = Number(snapshot.tier1CapCents);
+    out.tier1Cents = Number(snapshot.tier1Cents || 0);
+    out.tier1ShareCents = Number(snapshot.tier1ShareCents || 0);
+    out.tier2RateBps = Number(snapshot.tier2RateBps || 0);
+    out.tier2Cents = Number(snapshot.tier2Cents || 0);
+    out.tier2ShareCents = Number(snapshot.tier2ShareCents || 0);
+  }
+  if (snapshot.tier2CapCents != null) {
+    out.tier2CapCents = Number(snapshot.tier2CapCents);
+    out.tier3RateBps = Number(snapshot.tier3RateBps || 0);
+    out.tier3Cents = Number(snapshot.tier3Cents || 0);
+    out.tier3ShareCents = Number(snapshot.tier3ShareCents || 0);
+  }
+  if (snapshot.singleStopCapCents != null) {
+    out.singleStopCapCents = Number(snapshot.singleStopCapCents);
+    out.singleStopExcessRateBps = Number(snapshot.singleStopExcessRateBps || 0);
+    out.pooledCreditedCents = Number(snapshot.pooledCreditedCents || 0);
+    out.singleStopExcessCents = Number(snapshot.singleStopExcessCents || 0);
+    out.singleStopExcessShareCents = Number(snapshot.singleStopExcessShareCents || 0);
+  }
+  return out;
 }
 
 /**
@@ -319,6 +393,7 @@ function viewOf(row) {
       shifts: Number(snapshot.shifts || 0),
       stopCount: Array.isArray(snapshot.stops) ? snapshot.stops.length : 0,
       needsReviewCount: review.length,
+      ...waterfallBreakdownOf(snapshot),
       // Refund take-backs this week moved (the net cents, negative = credit given back), and paid stops with a refund the owner has not answered.
       ...(moved.length ? { refundTakeBackCents: Number(snapshot.refundTakeBackCents || 0), takeBackCount: moved.length } : {}),
       ...(toSet.length ? { takeBackToSetCount: toSet.length } : {}),
@@ -347,4 +422,4 @@ async function alertRefundFlags(inputs, weekStart = '') {
   }
 }
 
-module.exports = { KIND, shareOn, readInputs, readInputsUnderLock, restrictInputs, dependentChecksOf, revisionOf, sharesFor, priceableLine, signature, viewOf, reviewNote, takeBackNote, alertRefundFlags, snapshotOf };
+module.exports = { KIND, shareOn, readInputs, readInputsUnderLock, restrictInputs, dependentChecksOf, revisionOf, sharesFor, priceableLine, signature, viewOf, waterfallBreakdownOf, reviewNote, takeBackNote, alertRefundFlags, snapshotOf };
