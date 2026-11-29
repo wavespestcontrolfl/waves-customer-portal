@@ -927,39 +927,42 @@ class LiveBridge {
     }
   }
 
-  // Keep only the spoken prefix of an interrupted utterance (by word ratio) so
-  // the helper brain never assumes the caller heard a cut-off price or slot.
-  // Reads head-retained text + overflow word count when an utterance exceeded
-  // CALLER_TEXT_MAX_CHARS so ratio indexing never maps onto a tail slice.
-  static trimTextByRatio(source, ratio) {
-    if (!(ratio > 0)) return '';
-    if (source && typeof source === 'object') {
-      const overflow = source.overflowWords || 0;
-      const head = String(source.headText ?? source.text ?? '').replace(/\s+/g, ' ').trim();
-      const fullTail = String(source.text ?? '').replace(/\s+/g, ' ').trim();
-      if (!overflow) return LiveBridge.trimTextByRatio(head || fullTail, ratio);
-      const headWords = head ? head.split(' ') : [];
-      const totalWords = headWords.length + overflow;
-      if (ratio >= 1) return fullTail;
-      const keepWords = Math.floor(totalWords * ratio);
-      if (keepWords <= 0) return '';
-      if (keepWords >= totalWords) return fullTail;
-      if (keepWords <= headWords.length) return `${headWords.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
-      const tailWords = fullTail ? fullTail.split(' ') : [];
-      const tailStart = totalWords - tailWords.length;
-      const prefix = keepWords > tailStart
-        ? tailWords.slice(0, keepWords - tailStart).join(' ')
-        : headWords.join(' ');
-      return prefix ? `${prefix}${INTERRUPTED_SUFFIX}` : '';
-    }
-    const cleaned = String(source || '').replace(/\s+/g, ' ').trim();
-    if (!cleaned) return '';
+  static trimWords(cleaned, ratio) {
+    if (!cleaned || !(ratio > 0)) return '';
     if (ratio >= 1) return cleaned;
     const words = cleaned.split(' ');
     const keepWords = Math.floor(words.length * ratio);
     if (keepWords <= 0) return '';
     if (keepWords >= words.length) return cleaned;
     return `${words.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
+  }
+
+  static trimEntryByRatio(entry, ratio) {
+    const head = String(entry.headText || entry.text || '').replace(/\s+/g, ' ').trim();
+    const fullTail = String(entry.text || '').replace(/\s+/g, ' ').trim();
+    const overflow = entry.overflowWords || 0;
+    if (!overflow) return LiveBridge.trimWords(head || fullTail, ratio);
+    if (ratio >= 1) return fullTail;
+    const headWords = head.split(' ').filter(Boolean);
+    const totalWords = headWords.length + overflow;
+    const keepWords = Math.floor(totalWords * ratio);
+    if (keepWords <= 0) return '';
+    if (keepWords >= totalWords) return fullTail;
+    if (keepWords <= headWords.length) return `${headWords.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
+    const tailWords = fullTail.split(' ').filter(Boolean);
+    const tailStart = totalWords - tailWords.length;
+    const prefix = keepWords > tailStart
+      ? tailWords.slice(0, keepWords - tailStart).join(' ')
+      : headWords.join(' ');
+    return prefix ? `${prefix}${INTERRUPTED_SUFFIX}` : '';
+  }
+
+  // Keep only the spoken prefix of an interrupted utterance (by word ratio) so
+  // the helper brain never assumes the caller heard a cut-off price or slot.
+  static trimTextByRatio(source, ratio) {
+    if (!(ratio > 0)) return '';
+    if (typeof source === 'object' && source !== null) return LiveBridge.trimEntryByRatio(source, ratio);
+    return LiveBridge.trimWords(String(source || '').replace(/\s+/g, ' ').trim(), ratio);
   }
 
   // Track head prefix + overflow word count for an agent utterance so long
@@ -1178,7 +1181,13 @@ class LiveBridge {
 
   appendAgentTranscriptDelta(msg, t) {
     const prevLast = this.agentRecent.length ? this.agentRecent[this.agentRecent.length - 1] : null;
-    const preAudioNext = this.replySeq === 0 || this.callerSpokeSinceReply === true;
+    const prevIsActiveReply = prevLast && prevLast.replyId === this.replySeq;
+    const spokeAfterPlayback = this.callerSpokeAt !== null && this.callerSpokeAt >= this.voiceEndsAt;
+    const preAudioNext = this.replySeq === 0 || (
+      this.callerSpokeSinceReply === true
+      && t >= this.voiceEndsAt
+      && (!prevIsActiveReply || spokeAfterPlayback || LiveBridge.startsUtterance(true, this.agentFragmentEndMs, msg))
+    );
     const targetReplyId = preAudioNext ? this.replySeq + 1 : this.replySeq;
     const forceNew = Boolean(
       prevLast

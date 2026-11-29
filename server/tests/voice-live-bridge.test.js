@@ -2233,6 +2233,26 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     ]);
   });
 
+  test('keeps active reply transcript deltas attached to replySeq even when caller starts overlapping speech mid-reply', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // 2000 ms voiced audio queued at Twilio -> active reply plays until t = 3000.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(16000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Our quarterly plan', start_ms: 1000, end_ms: 1600 });
+    // Caller starts speaking over the active reply (120 ms voiced audio triggers callerSpokeSinceReply before interrupt transcript arrives).
+    t.advance(100);
+    for (let ms = 0; ms < 120; ms += 20) {
+      t.twilio.emit('message', JSON.stringify({ event: 'media', media: { payload: Buffer.alloc(160, 0x00).toString('base64'), timestamp: String(ms) } }));
+    }
+    // Second delta of the active reply arrives while caller is already speaking over it.
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: ' costs ninety nine dollars.', start_ms: 1600, end_ms: 2400 });
+    // Caller's interruption transcript triggers barge-in before any mark acks play -> whole active reply must drop cleanly.
+    t.advance(100);
+    t.openai.receive(said('Wait a minute.', 1100, 1300));
+    expect(t.bridge.agentRecent).toEqual([]);
+  });
+
   test('the summary counts asks, soft and hard timeouts and each ask\'s timing parts, and holds no words', async () => {
     const { t, brain } = toolsSetup({
       reply: async () => { t.advance(700); return 'Your next visit is Tuesday, the secret-gate-code reply.'; },
