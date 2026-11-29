@@ -1824,6 +1824,52 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero', 'no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/spread-args-helper.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(r) { return r.content[0].text; }
+          read(...[response]);
+          read(...[stripThinkingBlocks(response)]);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/spread-args-forwarder.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(r) { return r.content[0].text; }
+          function wrap(...args) { return read(...args); }
+          return wrap(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-assign-mutation-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const response = {};
+          Object.assign(response, raw);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-assign-mutation-overridden.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const response = {};
+          Object.assign(response, raw, { content: stripThinkingBlocks(raw).content });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -2334,6 +2380,22 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         regDestruct(cron.schedule);
         regArgs(cron.schedule);
       `)).toEqual(['node-cron-requires-et-timezone', 'node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-spread-args.js', `
+        const cron = require('node-cron');
+        function register(fn) { fn('0 8 * * *', () => {}); }
+        register(...[cron.schedule]);
+        register(...[() => {}]);
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-object-assign-mutation.js', `
+        const cron = require('node-cron');
+        const wrapper = {};
+        Object.assign(wrapper, cron);
+        wrapper.schedule('0 8 * * *', () => {});
+        Object.assign(wrapper, { schedule: () => {} });
+        wrapper.schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 

@@ -759,9 +759,16 @@ function objectExprHasRawContent(objExpr, scopes, hasAnthropicSignal, callReturn
   return hasRaw;
 }
 
+function isObjectAssignCallee(callee) {
+  return Boolean(
+    isNamedProp(callee, 'assign')
+    && callee.object?.type === 'Identifier'
+    && callee.object.name === 'Object',
+  );
+}
+
 function isObjectAssignRaw(expr, scopes, hasAnthropicSignal, callReturnOrigins) {
-  if (!isCallLike(expr) || !isNamedProp(expr.callee, 'assign')) return false;
-  if (expr.callee.object?.type !== 'Identifier' || expr.callee.object.name !== 'Object') return false;
+  if (!isCallLike(expr) || !isObjectAssignCallee(expr.callee)) return false;
   let hasRaw = false;
   for (const arg of expr.arguments || []) {
     if (arg?.type === 'ObjectExpression') {
@@ -771,6 +778,29 @@ function isObjectAssignRaw(expr, scopes, hasAnthropicSignal, callReturnOrigins) 
     }
   }
   return hasRaw;
+}
+
+function pushArgElement(arg, walkFn, makeSnap, lookupList, out) {
+  if (!arg) { out.push({ expr: null, fns: [] }); return; }
+  if (arg.type !== 'SpreadElement') {
+    walkFn(arg);
+    out.push(makeSnap(arg));
+    return;
+  }
+  if (arg.argument?.type === 'ArrayExpression') {
+    for (const el of arg.argument.elements || []) pushArgElement(el, walkFn, makeSnap, lookupList, out);
+    return;
+  }
+  walkFn(arg.argument);
+  const list = arg.argument?.type === 'Identifier' ? lookupList(arg.argument.name) : null;
+  if (list?.length) out.push(...list.map((item) => ({ ...item, expr: arg })));
+  else out.push({ expr: arg, fns: [] });
+}
+
+function walkAndCollectArgSnaps(args, walkFn, makeSnap, lookupList) {
+  const out = [];
+  for (const arg of args || []) pushArgElement(arg, walkFn, makeSnap, lookupList, out);
+  return out;
 }
 
 function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
@@ -1772,21 +1802,41 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     };
   };
 
+  const applyObjectAssignMutation = (callNode, argSnaps) => {
+    if (!isObjectAssignCallee(callNode.callee) || !argSnaps.length) return;
+    let hasRaw = false;
+    for (const snap of argSnaps) {
+      if (snap.expr?.type === 'ObjectExpression') {
+        hasRaw = objectExprHasRawContent(snap.expr, scopes, hasAnthropicSignal, callReturnOrigins, hasRaw);
+      } else if (snap.isRawResp) {
+        hasRaw = true;
+      }
+    }
+    if (hasRaw) recordCallReturnOrigin(callReturnOrigins, callNode, { returnsRawResp: true, returnsRawContent: false });
+    const targetName = argSnaps[0]?.expr?.type === 'Identifier' ? argSnaps[0].expr.name : null;
+    if (targetName) {
+      findBindingScope(scopes, targetName).rawResponses.set(targetName, hasRaw);
+      recordPossibleThrow();
+    }
+  };
+
   const walkCall = (node) => {
     walk(node.callee);
     const calleeEntries = resolveFnNodes(node.callee, scopes);
     const receiverSnap = snapshotPromiseReceiver(node.callee);
     const beforeOpt = node.type === 'OptionalCallExpression' ? cloneScopes(scopes) : null;
-    const argSnaps = [];
-    for (const arg of node.arguments || []) {
-      walk(arg);
-      argSnaps.push({
+    const argSnaps = walkAndCollectArgSnaps(
+      node.arguments,
+      walk,
+      (arg) => ({
         expr: arg,
         isRawResp: isRawResponseExpr(arg, scopes, hasAnthropicSignal, callReturnOrigins),
         isRawContent: isRawContentExpr(arg, scopes, hasAnthropicSignal, callReturnOrigins),
         fns: resolveFnNodes(arg, scopes),
-      });
-    }
+      }),
+      (name) => lookupIndexedList(scopes, name),
+    );
+    applyObjectAssignMutation(node, argSnaps);
     walkHelperCall(node, calleeEntries, argSnaps);
     walkPromiseThen(node, receiverSnap);
     if (beforeOpt) {
@@ -1986,8 +2036,8 @@ function evalCronLogical(expr, scopes, callReturnKinds) {
   return CRON_NONE;
 }
 
-function objectExprHasCron(objExpr, scopes, callReturnKinds) {
-  let hasCron = false;
+function objectExprHasCron(objExpr, scopes, callReturnKinds, initial = false) {
+  let hasCron = initial;
   for (const prop of objExpr.properties || []) {
     if (prop.type === 'SpreadElement') {
       if (evalCronKind(prop.argument, scopes, callReturnKinds) & CRON_OBJ) hasCron = true;
@@ -2697,21 +2747,43 @@ function checkCronTimezone(file, src, ast) {
     visitChildren(node);
   };
 
+  const applyCronObjectAssign = (callNode, argSnaps) => {
+    if (!isObjectAssignCallee(callNode.callee) || !argSnaps.length) return;
+    let hasCron = false;
+    for (const snap of argSnaps) {
+      if (snap.expr?.type === 'ObjectExpression') {
+        hasCron = objectExprHasCron(snap.expr, scopes, callReturnKinds, hasCron);
+      } else if (snap.kind & CRON_OBJ) {
+        hasCron = true;
+      }
+    }
+    if (hasCron) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | CRON_OBJ);
+    const targetName = argSnaps[0]?.expr?.type === 'Identifier' ? argSnaps[0].expr.name : null;
+    if (targetName) {
+      const owner = findCronOwnerScope(scopes, targetName);
+      const cur = owner.bindings.get(targetName) || CRON_NONE;
+      owner.bindings.set(targetName, hasCron ? (cur | CRON_OBJ) : (cur & ~CRON_OBJ));
+      recordPossibleThrow();
+    }
+  };
+
   const walkCronCall = (node) => {
     walk(node.callee);
     const calleeKind = evalCronKind(node.callee, scopes, callReturnKinds);
     const calleeEntries = resolveFnNodes(node.callee, scopes);
     const receiverSnap = snapshotCronPromiseReceiver(node.callee);
     const beforeOpt = node.type === 'OptionalCallExpression' ? cloneCronScopes(scopes) : null;
-    const argSnaps = [];
-    for (const arg of node.arguments || []) {
-      walk(arg);
-      argSnaps.push({
+    const argSnaps = walkAndCollectArgSnaps(
+      node.arguments,
+      walk,
+      (arg) => ({
         expr: arg,
         kind: evalCronKind(arg, scopes, callReturnKinds),
         fns: resolveFnNodes(arg, scopes),
-      });
-    }
+      }),
+      (name) => lookupIndexedList(scopes, name),
+    );
+    applyCronObjectAssign(node, argSnaps);
     if ((calleeKind & CRON_FN) && !inlineObjectHasEtTimezone(node.arguments[2])) {
       recordCronHit(node);
     }
