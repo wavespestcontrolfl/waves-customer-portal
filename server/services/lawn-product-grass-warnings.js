@@ -71,14 +71,14 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
     restrictedMessage: '',
-    cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify grass cultivar, apply only 50–85°F, and avoid spring green-up or fall transition.',
+    cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
     cautionByGrass: Object.freeze({
-      st_augustine: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, and avoid spring green-up or fall transition.',
-      bermuda: 'SpeedZone Southern / EW: apply only 50–85°F and avoid heat-stressed turf.',
-      zoysia: 'SpeedZone Southern / EW: verify cultivar, apply only 50–85°F, and avoid heat-stressed turf.',
-      bahia: 'SpeedZone Southern / EW: apply only 50–85°F per label.',
+      st_augustine: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
+      bermuda: 'SpeedZone Southern / EW: apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
+      zoysia: 'SpeedZone Southern / EW: verify cultivar, apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
+      bahia: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     }),
-    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam or Bitterblue St. Augustine, requires 50–85°F only, and no green-up/fall transition sprays.',
+    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam or Bitterblue St. Augustine, requires 50–85°F only, no <40°F within 10 days, and no green-up/fall transition sprays.',
   }),
   Object.freeze({
     key: 'recognition',
@@ -185,20 +185,20 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
   bahia: Object.freeze({
     heading: 'Bahia on file',
     lines: Object.freeze([
-      'Do not spray Celsius WG, Blindside, Atrazine (Waves policy), MSM / Manor, Recognition, Fusilade II, Drive XLR8, Monument, Tribute Total, or Segment II on Bahiagrass. Certainty: never mix with Celsius on Bahia.',
+      'Do not spray Celsius WG, Blindside, Atrazine (Waves policy), MSM / Manor, Recognition, Fusilade II, Drive XLR8, Monument, Tribute Total, or Segment II on Bahiagrass. Certainty: never mix with Celsius on Bahia. SpeedZone Southern / EW: 50–85°F only (none if <40°F within 10 days).',
     ]),
   }),
   bermuda: Object.freeze({
     heading: 'Bermuda on file',
     lines: Object.freeze([
       'Do not spray Atrazine (Waves policy), Fusilade II, or Segment II on Bermudagrass (Recognition + Fusilade II tank mix kills Bermuda).',
-      'Headway (liquid) on Bermudagrass: max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern: 50–85°F only.',
+      'Headway (liquid) on Bermudagrass: max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern / EW: 50–85°F only (none if <40°F within 10 days).',
     ]),
   }),
   zoysia: Object.freeze({
     heading: 'Zoysia on file',
     lines: Object.freeze([
-      'Do not spray Atrazine (Waves policy) or Segment II on Zoysiagrass. SpeedZone Southern: verify cultivar and apply 50–85°F only.',
+      'Do not spray Atrazine (Waves policy) or Segment II on Zoysiagrass. SpeedZone Southern / EW: verify cultivar, 50–85°F only (none if <40°F within 10 days).',
       'Fusilade II / Recognition: can injure Zoysia if Fusilade II is used alone — follow Syngenta 2(ee) Recognition + Fusilade II rules only.',
     ]),
   }),
@@ -206,7 +206,7 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
     heading: 'St. Augustine on file',
     lines: Object.freeze([
       'Do not spray Drive XLR8, Monument, Tribute Total, or Segment II on St. Augustine.',
-      'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine; apply 50–85°F only, never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
+      'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine; 50–85°F only (none if <40°F within 10 days), never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
     ]),
   }),
   unknown: Object.freeze({
@@ -304,40 +304,46 @@ function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
   };
 }
 
-async function loadReferenceAddress(svc, knex) {
+async function loadProfileTarget(svc, knex) {
   if (svc.property_id) {
-    return knex('customer_properties').where({ id: svc.property_id }).first('address_line1', 'address_line2', 'city', 'zip');
+    const prop = await knex('customer_properties').where({ id: svc.property_id }).first('id', 'address_line1', 'address_line2', 'city', 'zip');
+    return { ref: prop || null, verifiedPropertyId: svc.property_id };
   }
   const props = await knex('customer_properties')
     .where({ customer_id: svc.customer_id, active: true })
-    .select('id', 'address_line1', 'address_line2', 'city', 'zip');
-  if (Array.isArray(props) && props.length === 1) return props[0];
-  if (Array.isArray(props) && props.length > 1) return null;
-  return knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+    .select('id', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip');
+  if (Array.isArray(props) && props.length > 0) {
+    const target = props.length === 1 ? props[0] : props.find((row) => row.is_primary === true);
+    return target ? { ref: target, verifiedPropertyId: target.id || null } : { ref: null, verifiedPropertyId: null };
+  }
+  const customer = await knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+  return { ref: customer || null, verifiedPropertyId: null };
 }
 
-async function visitMatchesProfileAddress(svc, knex) {
-  if (!svc?.service_address_line1 && !svc?.source_estimate_id) return true;
-  if (typeof knex !== 'function') return false;
+async function resolveVerifiedProfilePropertyId(svc, knex) {
+  if (!svc?.service_address_line1 && !svc?.source_estimate_id) {
+    return { matched: true, verifiedPropertyId: svc?.property_id || null };
+  }
+  if (typeof knex !== 'function') return { matched: false, verifiedPropertyId: null };
   const linkage = require('./estimate-property-linkage');
   const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
   let failed = false;
   const scope = await resolveVisitPropertyScope(svc, knex, { onLookupFailure: () => { failed = true; } });
-  if (failed) return false;
-  if (!scope?.hasEvidence) return true;
-  if (!scope.key) return false;
-  const ref = await loadReferenceAddress(svc, knex);
+  if (failed) return { matched: false, verifiedPropertyId: null };
+  if (!scope?.hasEvidence) return { matched: true, verifiedPropertyId: svc?.property_id || null };
+  if (!scope.key) return { matched: false, verifiedPropertyId: null };
+  const { ref, verifiedPropertyId } = await loadProfileTarget(svc, knex);
   const refKey = ref ? linkage.normalizedStampedStreet(ref.address_line1, ref.address_line2, ref.city, ref.zip) : null;
-  return Boolean(refKey && !linkage.scopeKeyLacksLocality(refKey) && sameResolvedProperty(scope.key, refKey));
+  const matched = Boolean(refKey && !linkage.scopeKeyLacksLocality(refKey) && sameResolvedProperty(scope.key, refKey));
+  return { matched, verifiedPropertyId: matched ? verifiedPropertyId : null };
 }
 
 async function loadVisitGrassProfile(svc, knex) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
-    if (!(await visitMatchesProfileAddress(svc, knex))) {
-      return { grassType: null, otherGrasses: [] };
-    }
-    const flags = await loadLawnLimitFlags(svc.customer_id, svc.property_id || null, knex);
+    const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
+    if (!matched) return { grassType: null, otherGrasses: [] };
+    const flags = await loadLawnLimitFlags(svc.customer_id, verifiedPropertyId, knex);
     return {
       grassType: flags?.grassKey || null,
       otherGrasses: Array.isArray(flags?.otherGrasses) ? flags.otherGrasses : [],

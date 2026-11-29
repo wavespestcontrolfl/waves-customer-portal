@@ -74,8 +74,8 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(clean.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Monument 75WG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Tribute Total WDG')[0]).toMatch(/St\. Augustine/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/Floratam or Bitterblue.*50–85°F/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue.*50–85°F/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/Floratam or Bitterblue.*50–85°F.*<40°F.*10 days/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue.*50–85°F.*<40°F.*10 days/i);
     expect(matchMessages(clean.rules, 'SpeedZone Broadleaf')).toEqual([]);
     expect(matchMessages(clean.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/ProVista/i);
 
@@ -176,5 +176,26 @@ describe('grassBriefWarnings & DB loaders', () => {
     }, mockKnex);
     expect(est.grassLabel).toBe('Unknown');
     expect(matchMessages(est.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
+
+    const multiPrimaryKnex = jest.fn((table) => ({
+      where: () => ({
+        select: async () => (table === 'customer_properties'
+          ? [
+            { id: 'prop-primary', is_primary: true, address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34231' },
+            { id: 'prop-second', is_primary: false, address_line1: '999 Oak Ave', address_line2: null, city: 'Sarasota', zip: '34231' },
+          ]
+          : []),
+        first: async () => (table === 'estimates'
+          ? { address: '100 Main St, Sarasota, FL 34231' }
+          : { address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34231' }),
+      }),
+    }));
+    const multiMatched = await buildGrassProductWarningContext({
+      id: 'v-multi',
+      customer_id: 'c1',
+      source_estimate_id: 'est-primary',
+    }, multiPrimaryKnex);
+    expect(multiMatched.grassLabel).toBe('St. Augustine');
+    expect(loadLawnLimitFlags).toHaveBeenLastCalledWith('c1', 'prop-primary', multiPrimaryKnex);
   });
 });
