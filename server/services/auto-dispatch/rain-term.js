@@ -635,18 +635,41 @@ function markClaimed(run, id) {
   if (run.claimedPairIds) run.claimedPairIds.add(id);
 }
 
+function rainPlacementFor(service, bestSlot, statusOverride = null) {
+  const fallbackStatus = service.status === 'pending' ? 'pending' : 'confirmed';
+  return {
+    date: toDateStr(bestSlot.date),
+    window_start: bestSlot.start_time,
+    window_end: bestSlot.end_time,
+    technician_id: bestSlot.technician_id || service.technician_id,
+    status: statusOverride || fallbackStatus,
+  };
+}
+
 async function logLiveBlocked(entry, state, run, helpers, block, checked = null) {
   markClaimed(run, String(entry.service.id));
   state.counts.apply_skipped = (state.counts.apply_skipped || 0) + 1;
-  if (block.action === 'recommended') run.totals.recommended += 1;
-  await helpers.logDecision(run.runId, {
-    action: block.action || 'no_change',
-    service: entry.service,
-    reason_code: block.reason_code,
-    reason_description: block.reason_description,
-    ...entry.evalResult.audit,
-    constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
-  });
+  const isRec = block.action === 'recommended';
+  if (isRec) run.totals.recommended += 1;
+  const payload = isRec
+    ? {
+      action: 'recommended',
+      service: entry.service,
+      reason_code: block.reason_code,
+      reason_description: block.reason_description,
+      newPlacement: rainPlacementFor(entry.service, entry.bestSlot),
+      prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
+      constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
+    }
+    : {
+      action: block.action || 'no_change',
+      service: entry.service,
+      reason_code: block.reason_code,
+      reason_description: block.reason_description,
+      ...entry.evalResult.audit,
+      constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
+    };
+  await helpers.logDecision(run.runId, payload);
 }
 
 async function logLiveApplied(entry, state, run, helpers, result, checked) {
@@ -666,19 +689,31 @@ async function logLiveApplied(entry, state, run, helpers, result, checked) {
       date: fromDate, window_start: entry.service.window_start, window_end: entry.service.window_end,
       technician_id: entry.service.technician_id, status: result.pre_status || entry.service.status,
     },
-    newPlacement: {
-      date: toDate, window_start: entry.bestSlot.start_time, window_end: entry.bestSlot.end_time,
-      technician_id: entry.bestSlot.technician_id || entry.service.technician_id, status: result.post_status || entry.service.status,
-    },
+    newPlacement: rainPlacementFor(entry.service, entry.bestSlot, result.post_status || entry.service.status),
     prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
     constraints: rainConstraints(entry, { applied: true, apply_status: 'applied' }, checked),
     appliedBy: 'auto_dispatch',
   });
 }
 
+function accountPartialCommit(entry, run, err) {
+  const moved = err && Number(err.movedCount) > 0 ? err.movedCount : 0;
+  if (moved > 0) {
+    run.totals.changed += moved;
+    if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
+    if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
+  }
+  const failedMembers = err && Array.isArray(err.failedMembers) ? err.failedMembers : [];
+  for (const memberId of failedMembers) {
+    if (run.quarantinedIds) run.quarantinedIds.add(String(memberId));
+    if (run.strandedIds) run.strandedIds.add(String(memberId));
+  }
+}
+
 async function logLiveError(entry, state, run, helpers, err, checked) {
   const id = String(entry.service.id);
   markClaimed(run, id);
+  accountPartialCommit(entry, run, err);
   const refused = helpers.rainRefusal ? helpers.rainRefusal(checked, err) : null;
   if (refused) {
     state.counts.apply_skipped = (state.counts.apply_skipped || 0) + 1;

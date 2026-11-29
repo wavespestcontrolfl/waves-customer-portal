@@ -2082,6 +2082,8 @@ function applyRainTermMove(entry, bestSlot, checked, run) {
     prefs: entry.prefs,
     lockBoundary,
     sourceConflict: null,
+    rejectGrouped: true,
+    rainTermOutdoorCheck: true,
     startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(entry.ctx, technicianId),
     sourceDayTechnicianId: null,
     ...moveCheck.writeOptions(checked, { alternateCandidates: [] }),

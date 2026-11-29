@@ -820,13 +820,17 @@ describe('live mode (true)', () => {
     expect(helpers.applyMove).toHaveBeenCalledTimes(1);
     expect(r.totals.changed).toBe(2);
     expect(r.totals.recommended).toBe(1);
-    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+    const capCall = helpers.logDecision.mock.calls.find((c) => c[1].reason_code === 'MAX_CHANGES_REACHED')[1];
+    expect(capCall).toMatchObject({
       action: 'recommended',
       reason_code: 'MAX_CHANGES_REACHED',
+      newPlacement: { date: '2026-12-02', window_start: '09:00', window_end: '10:00', technician_id: 't1' },
       constraints: expect.objectContaining({
         rain_term: expect.objectContaining({ mode: 'true', applied: false, apply_status: 'cap_held' }),
       }),
-    }));
+    });
+    expect(capCall.scores).toBeUndefined();
+    expect(capCall.routeMetrics).toBeUndefined();
   });
 
   test('skips grouped, unverified, drive-time-moved, and already-claimed visits', async () => {
@@ -901,6 +905,23 @@ describe('live mode (true)', () => {
     expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
       action: 'changed', reason_code: 'RAIN_TERM_MOVED',
     }));
+  });
+  test('partial commit failure counts movedCount, invalidates southDays, and quarantines failedMembers', async () => {
+    const { state } = await liveStateWith();
+    const s1 = visit({ id: 'v-partial' });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    await rainTerm.note(state, { service: s1, prefs: {}, ctx: {}, guard: flexGuard(s1), evalResult: freshEval(), run });
+    const r = liveRun({ rainTerm: state, strandedIds: new Set() });
+    const helpers = liveHelpers({
+      applyMove: jest.fn().mockRejectedValueOnce(Object.assign(new Error('partial'), { movedCount: 1, failedMembers: ['sib-9'] })),
+    });
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(r.totals.changed).toBe(1);
+    expect(r.totals.failed).toBe(1);
+    expect(r.southDays.invalidate).toHaveBeenCalledTimes(1);
+    expect(r.sundays.note).toHaveBeenCalledTimes(1);
+    expect(r.quarantinedIds.has('sib-9')).toBe(true);
+    expect(r.strandedIds.has('sib-9')).toBe(true);
   });
 });
 
