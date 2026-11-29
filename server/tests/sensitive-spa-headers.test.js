@@ -60,14 +60,14 @@ describe('sensitive SPA document headers', () => {
     expect(res.set).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
   });
 
-  test('marks the portal home and login page noindex only', () => {
-    for (const path of ['/', '/login', '/login/']) {
+  test('marks the portal home, login, and booking pages noindex only', () => {
+    for (const path of ['/', '/login', '/login/', '/LOGIN', '/%6Cogin', '/login//', '/book', '/book/', '/BOOK', '/%62ook', '/book//']) {
       const res = mockResponse();
       applySensitiveSpaHeaders(path, res);
       expect(res.set).toHaveBeenCalledTimes(1);
       expect(res.set).toHaveBeenCalledWith('X-Robots-Tag', 'noindex');
     }
-    for (const path of ['/book', '/login-help', '/loginx']) {
+    for (const path of ['/booking-help', '/login-help', '/loginx']) {
       const res = mockResponse();
       applySensitiveSpaHeaders(path, res);
       expect(res.set).not.toHaveBeenCalled();

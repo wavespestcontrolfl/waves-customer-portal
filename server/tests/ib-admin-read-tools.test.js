@@ -14,7 +14,7 @@ const rules = require('../utils/admin-read-rules');
 const { ADMIN_READ_HEADER, adminReadMarkerValue } = require('../utils/redact-request-url');
 const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
 const registry = require('../services/intelligence-bar/action-registry');
-const { executeAdminReadTool, shapeResponse, MAX_RESULT_CHARS } = require('../services/intelligence-bar/admin-read-tools');
+const { executeAdminReadTool, shapeResponse, MAX_RESULT_CHARS, MAX_BODY_BYTES } = require('../services/intelligence-bar/admin-read-tools');
 
 const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJ0ZXN0IjoidG9rZW4ifQ.c2lnbmF0dXJl';
 const AUTH = `Bearer ${TOKEN}`;
@@ -1052,5 +1052,43 @@ describe('session-style query keys carry a credential', () => {
   test('code is not a credential key', () => {
     const link = 'https://www.example.test/offer?code=SPRING';
     expect(redactString(link, newState())).toBe(link);
+  });
+});
+
+describe('streamed response body size cap', () => {
+  test('enforces MAX_BODY_BYTES while streaming chunks even without Content-Length and cancels the stream early', async () => {
+    const chunkSize = Math.ceil(MAX_BODY_BYTES / 2) + 1024;
+    let reads = 0;
+    const cancel = jest.fn(async () => {});
+    const releaseLock = jest.fn();
+    const response = {
+      status: 200,
+      headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? 'application/json' : null) },
+      body: {
+        getReader: () => ({
+          read: jest.fn(async () => {
+            reads += 1;
+            if (reads <= 3) return { done: false, value: new Uint8Array(chunkSize).fill(97) };
+            return { done: true, value: undefined };
+          }),
+          cancel,
+          releaseLock,
+        }),
+      },
+    };
+    const res = await shapeResponse(response, NO_PARAM, AUTH);
+    expect(res).toMatchObject({ code: 'response_too_large', status: 200, endpoint: NO_PARAM.endpoint });
+    expect(reads).toBe(2);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(releaseLock).toHaveBeenCalledTimes(1);
+  });
+
+  test('enforces MAX_BODY_BYTES when Content-Length under-reports a .text() response', async () => {
+    const response = jsonResponse(200, `"${'x'.repeat(MAX_BODY_BYTES + 16)}"`, {
+      'content-type': 'application/json',
+      'content-length': '128',
+    });
+    const res = await shapeResponse(response, NO_PARAM, AUTH);
+    expect(res).toMatchObject({ code: 'response_too_large', status: 200, endpoint: NO_PARAM.endpoint });
   });
 });

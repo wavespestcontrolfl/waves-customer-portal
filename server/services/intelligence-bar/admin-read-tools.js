@@ -308,6 +308,38 @@ function scrubToken(text, authorization) {
   return token && noMarker.includes(token) ? noMarker.split(token).join('[redacted]') : noMarker;
 }
 
+const TOO_LARGE_ERROR = 'The response is too large to read. Narrow it with query filters.';
+
+async function readStreamLimited(reader, maxBytes) {
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value instanceof Uint8Array ? value : Buffer.from(value);
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { tooLarge: true };
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  return { text: Buffer.concat(chunks, total).toString('utf8') };
+}
+
+async function readBodyLimited(response, maxBytes) {
+  if (response.body && typeof response.body.getReader === 'function') {
+    return readStreamLimited(response.body.getReader(), maxBytes);
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) return { tooLarge: true };
+  return { text };
+}
+
 async function shapeResponse(response, entry, authorization, options = {}) {
   const status = response.status;
   const type = String(response.headers?.get?.('content-type') || '').toLowerCase();
@@ -320,9 +352,11 @@ async function shapeResponse(response, entry, authorization, options = {}) {
     if (status >= 400) return rejected(status, entry, `The admin endpoint answered HTTP ${status}`);
     return { status, endpoint: entry.endpoint, error: 'The endpoint did not answer with JSON; this is not a JSON data read.' };
   }
-  if (length > MAX_BODY_BYTES) return { status, endpoint: entry.endpoint, error: 'The response is too large to read. Narrow it with query filters.', code: 'response_too_large' };
+  if (length > MAX_BODY_BYTES) return { status, endpoint: entry.endpoint, error: TOO_LARGE_ERROR, code: 'response_too_large' };
+  const bodyRead = await readBodyLimited(response, MAX_BODY_BYTES);
+  if (bodyRead.tooLarge) return { status, endpoint: entry.endpoint, error: TOO_LARGE_ERROR, code: 'response_too_large' };
   let parsed;
-  try { parsed = JSON.parse(scrubToken(await response.text(), authorization)); } catch { parsed = undefined; }
+  try { parsed = JSON.parse(scrubToken(bodyRead.text, authorization)); } catch { parsed = undefined; }
   if (status < 200 || status >= 300) return rejected(status, entry, errorText(parsed, status));
   if (parsed === undefined) return { status, endpoint: entry.endpoint, error: 'The admin endpoint did not return readable JSON' };
   return answerFrom(parsed, status, entry, options);
@@ -453,7 +487,7 @@ async function executeAdminReadTool(name, input, actionContext = {}) {
 
 module.exports = {
   ADMIN_READ_TOOLS, executeAdminReadTool, adminReadLive, scopeBinding, wordsOf, stem, STOPWORDS,
-  ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL, MAX_RESULT_CHARS, READ_TIMEOUT_MS,
+  ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL, MAX_RESULT_CHARS, MAX_BODY_BYTES, READ_TIMEOUT_MS,
   // Exported for the withholding fixtures: the answer as the office login (notes withheld) gets it, for any catalog row.
   shapeResponse,
 };

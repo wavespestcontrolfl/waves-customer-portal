@@ -29,6 +29,8 @@ const journeys = [
   require('./journeys/visit-reminder-text-names-the-visit-once'),
   require('./journeys/completion-text-names-service-and-report-once'),
   require('./journeys/prepayment-and-series-cancellation-race'),
+  require('./journeys/visit-hold-release-and-reschedule-lifecycle'),
+  require('./journeys/tech-two-service-split-and-capability-isolation'),
   // Last: accepting an annual prepay enrolls the saved card in Auto Pay, which earlier journeys' invoices must not see.
   require('./journeys/prepay-at-booking-matches-quoted-total'),
 ];
@@ -87,6 +89,8 @@ async function main() {
       QA_CONTROL_TOKEN: controlToken, GATE_TWILIO_SMS: 'true', GATE_SMS_SEND_WINDOW: 'false', TWILIO_SIGNATURE_VALIDATION: 'enforce',
       // The card-on-file rails a prepaying customer meets: the saved card is quoted and charged when the year is accepted.
       RECURRING_CARD_ON_FILE: 'true', GATE_PREPAY_CARD_AND_CHARGE: 'true', GATE_AUTO_APPLY_ACCOUNT_CREDIT: 'true',
+      // Visit hold, technician work days, and job-type capability checks exercised by their dedicated journeys.
+      GATE_VISIT_HOLD: 'true', GATE_TECH_WORK_DAYS: 'true', GATE_TECH_JOB_TYPE_CHECKS: 'true',
       TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`, TWILIO_AUTH_TOKEN: 'qa-fixture-auth-token',
       AWS_ACCESS_KEY_ID: 'qa-fixture', AWS_SECRET_ACCESS_KEY: 'qa-fixture-secret',
       CLIENT_URL: baseUrl, STRIPE_SECRET_KEY: 'sk_test_qa_fixture', STRIPE_WEBHOOK_SECRET: webhookSecret };

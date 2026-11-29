@@ -11,6 +11,7 @@ import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
 import { markUsageSource } from '../../lib/adminUsage';
 import { encodeJpegDataUrl } from '../../utils/imageCompression';
 import { reloadHoldNames } from '../../lib/reloadHolds';
+import { setDictationPending } from '../../hooks/dictationPending';
 
 vi.mock('../../lib/adminUsage', () => ({ markUsageSource: vi.fn(), trackAdminPageView: vi.fn() }));
 
@@ -1315,4 +1316,134 @@ test('a picked photo holds the Reload bar while it is still converting, with no 
   await act(async () => finish('data:image/jpeg;base64,QUJD'));
   expect(screen.queryByText('Attaching…')).not.toBeInTheDocument();
   expect(reloadHoldNames()).toContain('ask-draft');
+});
+
+describe('multi-card confirmation race (P1-3) and composer provenance / disabled alignment (P3-11)', () => {
+  afterEach(() => { setDictationPending('test-mic', false); });
+
+  it.each([false, true])('confirming Card 1 while Card 2 is in flight keeps Card 2 mounted and preserves both receipts (mobile=%s)', async (mobile) => {
+    useIsMobile.mockReturnValue(mobile);
+    const card1 = { id: 'card-1', tool: 'update_customer', summary: 'Update A', expiresInMs: 600000, contract: { action_label: 'Update A', effects: [] } };
+    const card2 = { id: 'card-2', tool: 'reschedule_appointment', summary: 'Move B', expiresInMs: 600000, contract: { action_label: 'Move B', effects: [] } };
+    const confirmResolvers = {};
+    const taskGets = [];
+    fetchMock.mockImplementation((url, opts) => {
+      if (url.endsWith('/query')) {
+        return Promise.resolve(ok({
+          taskId: 'task-race', taskState: 'awaiting_approval', response: 'Two cards prepared.',
+          pendingActions: [card1, card2], receipts: [],
+        }));
+      }
+      if (url.endsWith('/confirm-action')) {
+        const { pending_action_id } = JSON.parse(opts.body);
+        return new Promise((resolve) => { confirmResolvers[pending_action_id] = resolve; });
+      }
+      if (url.includes('/tasks/task-race?')) {
+        return new Promise((resolve) => taskGets.push(resolve));
+      }
+      if (url.includes('/threads/latest')) return Promise.resolve(ok({ thread: null }));
+      return Promise.resolve(ok({ actions: [], tasks: [], threads: [] }));
+    });
+
+    await mount();
+    submit('Do both updates');
+    const confirmBtns = await screen.findAllByRole('button', { name: 'Confirm', exact: true });
+    expect(confirmBtns).toHaveLength(2);
+
+    // Click Confirm on Card 1, then immediately click Confirm on Card 2 while Card 1 is still in flight.
+    fireEvent.click(confirmBtns[0]);
+    fireEvent.click(confirmBtns[1]);
+    expect(screen.getAllByRole('button', { name: 'Confirming…' })).toHaveLength(2);
+
+    // Card 1's confirm completes first while Card 2 is still in flight.
+    await act(async () => confirmResolvers['card-1'](ok({ success: true, outcome: 'completed' })));
+    await waitFor(() => expect(taskGets).toHaveLength(1));
+
+    // PendingActionsCard stayed mounted (no full-pane loading unmount): Card 1 is Done and Card 2 is STILL Confirming….
+    expect(screen.getByText('✓ Done')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirming…' })).toBeDisabled();
+
+    // Card 2's confirm completes while Card 1's silent task GET is still in flight.
+    await act(async () => confirmResolvers['card-2'](ok({ success: true, outcome: 'completed' })));
+    expect(screen.getAllByText('✓ Done')).toHaveLength(2);
+
+    // Card 1's stale GET returns (only card-1 settled); skipped and coalesced into a single follow-up GET.
+    await act(async () => taskGets[0](ok({
+      taskId: 'task-race', taskState: 'awaiting_approval', response: 'One done.',
+      pendingActions: [card2], receipts: [{ ...card1, outcome: 'completed' }],
+    })));
+    await waitFor(() => expect(taskGets).toHaveLength(2));
+    expect(screen.getAllByText('✓ Done')).toHaveLength(2);
+
+    // Final coalesced GET settles with both receipts.
+    await act(async () => taskGets[1](ok({
+      taskId: 'task-race', taskState: 'completed', response: 'Both done.',
+      pendingActions: [], receipts: [{ ...card1, outcome: 'completed' }, { ...card2, outcome: 'completed' }],
+    })));
+    expect(screen.getAllByText('✓ Done')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
+  });
+
+  it('resets pasted_text when composer prompt is cleared and omits composer provenance flags on quick-action submits', async () => {
+    fetchMock.mockImplementation((url) => {
+      if (url.endsWith('/query')) return new Promise((resolve) => queryResolvers.push(resolve));
+      if (url.includes('/quick-actions')) {
+        return Promise.resolve(ok({ actions: [{ id: 'qa1', label: 'Daily summary', prompt: 'Summarize today' }] }));
+      }
+      if (url.includes('/threads/latest')) return Promise.resolve(ok({ thread: null }));
+      return Promise.resolve(ok({ actions: [], tasks: [], threads: [] }));
+    });
+    await mount();
+    const input = screen.getByPlaceholderText('Ask anything...');
+
+    // Paste into composer, then click a Quick Action — quick action must NOT carry pasted_text.
+    fireEvent.paste(input, { clipboardData: { getData: () => 'pasted email text' } });
+    fireEvent.change(input, { target: { value: 'pasted email text' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Daily summary' }));
+    await waitFor(() => expect(queryResolvers).toHaveLength(1));
+    const quickBody = JSON.parse(fetchMock.mock.calls.filter(([u]) => u.endsWith('/query'))[0][1].body);
+    expect(quickBody.prompt).toBe('Summarize today');
+    expect(quickBody.pasted_text).toBeUndefined();
+    expect(quickBody.dictation_used).toBeUndefined();
+    await act(async () => queryResolvers[0](ok({ response: 'Summary ready.', conversationHistory: [] })));
+
+    // Paste again into composer, clear it to empty, then type freshly — pasted_text must be reset.
+    const topInput = screen.getByPlaceholderText('Ask anything...');
+    fireEvent.paste(topInput, { clipboardData: { getData: () => 'customer paste' } });
+    fireEvent.change(topInput, { target: { value: 'customer paste' } });
+    fireEvent.change(topInput, { target: { value: '' } });
+    fireEvent.change(topInput, { target: { value: 'Freshly typed question' } });
+    fireEvent.keyDown(topInput, { key: 'Enter' });
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+    const typedBody = JSON.parse(fetchMock.mock.calls.filter(([u]) => u.endsWith('/query'))[1][1].body);
+    expect(typedBody.prompt).toBe('Freshly typed question');
+    expect(typedBody.pasted_text).toBeUndefined();
+  });
+
+  it('disables desktop Go and follow-up Send while dictation is pending (aligned with mobile Ask)', async () => {
+    await mount();
+    const input = screen.getByPlaceholderText('Ask anything...');
+    fireEvent.change(input, { target: { value: 'First question' } });
+    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeEnabled();
+
+    act(() => setDictationPending('test-mic', true));
+    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeDisabled();
+
+    act(() => setDictationPending('test-mic', false));
+    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go', exact: true }));
+    await waitFor(() => expect(queryResolvers).toHaveLength(1));
+    await act(async () => queryResolvers[0](ok({ response: 'Done.', conversationHistory: [] })));
+
+    const followUp = await screen.findByPlaceholderText('Follow up...');
+    fireEvent.change(followUp, { target: { value: 'Second question' } });
+    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+
+    act(() => setDictationPending('test-mic', true));
+    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+
+    act(() => setDictationPending('test-mic', false));
+    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+  });
 });
