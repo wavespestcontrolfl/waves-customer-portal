@@ -104,6 +104,65 @@ function sameReviewerAndTime(row, reviewerName, createdAt, maxDriftMs = 24 * 60 
     Math.abs(rowTime - reviewTime) <= maxDriftMs;
 }
 
+function normalizeReviewMatchText(text) {
+  return String(text || '').trim().replace(/\s+/g, ' ');
+}
+
+function gbpReviewStarRating(gbpRev) {
+  return starRatingToNumber(gbpRev?.starRating) || Number(gbpRev?.starRating) || 0;
+}
+
+function sameReviewTimestampSecond(a, b) {
+  const msA = Date.parse(a);
+  const msB = Date.parse(b);
+  return Number.isFinite(msA) && Number.isFinite(msB) && Math.floor(msA / 1000) === Math.floor(msB / 1000);
+}
+
+function isGbpResourceMatchCandidate(localRow, gbpRev, claimedNames) {
+  if (!gbpRev || !gbpRev.name || claimedNames.has(gbpRev.name)) return false;
+  const localName = String(localRow.reviewer_name || '').trim().toLowerCase();
+  const gbpName = String(gbpRev.reviewer ? gbpRev.reviewer.displayName || '' : '').trim().toLowerCase();
+  if (!localName || localName !== gbpName) return false;
+  const localRating = Number(localRow.star_rating) || 0;
+  if (localRating <= 0 || gbpReviewStarRating(gbpRev) !== localRating) return false;
+  const localTime = Date.parse(localRow.review_created_at);
+  const gbpTime = Date.parse(gbpRev.createTime);
+  if (Number.isNaN(localTime) || Number.isNaN(gbpTime)) return false;
+  if (Math.abs(localTime - gbpTime) > 86400000) return false;
+  return normalizeReviewMatchText(localRow.review_text) === normalizeReviewMatchText(gbpRev.comment);
+}
+
+function resolveUniqueGbpResourcePairs(localReviews, gbpReviews, claimedNames) {
+  const gbpByLocal = new Map();
+  const localByGbp = new Map();
+  for (const localRow of localReviews) {
+    for (const gbpRev of gbpReviews) {
+      if (!isGbpResourceMatchCandidate(localRow, gbpRev, claimedNames)) continue;
+      if (!gbpByLocal.has(localRow.id)) gbpByLocal.set(localRow.id, []);
+      gbpByLocal.get(localRow.id).push(gbpRev);
+      if (!localByGbp.has(gbpRev.name)) localByGbp.set(gbpRev.name, []);
+      localByGbp.get(gbpRev.name).push(localRow);
+    }
+  }
+  const pairs = [];
+  for (const localRow of localReviews) {
+    let gbpMatches = gbpByLocal.get(localRow.id) || [];
+    const textless = normalizeReviewMatchText(localRow.review_text) === '';
+    if (gbpMatches.length > 1 && textless) {
+      gbpMatches = gbpMatches.filter((g) => sameReviewTimestampSecond(localRow.review_created_at, g.createTime));
+    }
+    if (gbpMatches.length !== 1) continue;
+    const gbpRev = gbpMatches[0];
+    let localMatches = localByGbp.get(gbpRev.name) || [];
+    if (localMatches.length > 1 && textless) {
+      localMatches = localMatches.filter((r) => sameReviewTimestampSecond(r.review_created_at, gbpRev.createTime));
+    }
+    if (localMatches.length !== 1 || localMatches[0].id !== localRow.id) continue;
+    pairs.push({ localRow, gbpRev });
+  }
+  return pairs;
+}
+
 /**
  * Google Business Profile service — fully separate credentials per account.
  *
@@ -2678,6 +2737,40 @@ class GoogleBusinessService {
     }
   }
 
+  async _resolveLocationGbpResourceNames(loc, reviews) {
+    // GBP v4 reviews.list caps pageSize at 50; helper paginates all pages.
+    const gbpReviews = await this.getAllLocationReviews(loc.googleLocationResourceName, loc.id, 50);
+    const candidateNames = [...new Set(gbpReviews.map(g => g?.name).filter(Boolean))];
+    const existingNamed = candidateNames.length
+      ? await db('google_reviews').whereIn('gbp_review_name', candidateNames).select('gbp_review_name')
+      : [];
+    const claimedNames = new Set(existingNamed.map(r => r.gbp_review_name));
+    const pairs = resolveUniqueGbpResourcePairs(reviews, gbpReviews, claimedNames);
+
+    for (const { localRow: match, gbpRev } of pairs) {
+      if (claimedNames.has(gbpRev.name)) continue;
+      const alreadyOwned = await db('google_reviews').where({ gbp_review_name: gbpRev.name }).first('id');
+      if (alreadyOwned) {
+        claimedNames.add(gbpRev.name);
+        continue;
+      }
+      // Compare-and-set on the empty slot, as the publisher's match
+      // save is (review-reply/publisher.js resolveGbpReviewName): the
+      // rows were read before Google's list, so a name the publisher
+      // saved meanwhile (and may be posting to) is never replaced.
+      // Retract finds the reply by the name on the row.
+      const saved = await db('google_reviews')
+        .where({ id: match.id })
+        .whereNull('gbp_review_name')
+        .whereNull('missing_since')
+        .update({ gbp_review_name: gbpRev.name });
+      if (saved) {
+        claimedNames.add(gbpRev.name);
+        logger.info(`[gbp] Resolved GBP resource name for review ${match.id}: ${gbpRev.name}`);
+      }
+    }
+  }
+
   /**
    * Fetch reviews from GBP API and match to stored reviews to populate gbp_review_name.
    * This enables reply posting. Only processes reviews without a gbp_review_name already set.
@@ -2686,11 +2779,11 @@ class GoogleBusinessService {
     try {
       const unresolved = await db('google_reviews')
         .whereNull('gbp_review_name')
+        .whereNull('missing_since')
         .where('reviewer_name', '!=', '_stats')
-        .select('id', 'reviewer_name', 'review_created_at', 'location_id');
+        .select('id', 'reviewer_name', 'review_created_at', 'location_id', 'star_rating', 'review_text');
       if (unresolved.length === 0) return;
 
-      // Group by location
       const byLocation = {};
       for (const r of unresolved) {
         if (!byLocation[r.location_id]) byLocation[r.location_id] = [];
@@ -2701,32 +2794,8 @@ class GoogleBusinessService {
         const loc = WAVES_LOCATIONS.find(l => l.id === locId);
         if (!loc?.googleLocationResourceName) continue;
         if (!(await this._getClient(locId))) continue;
-
         try {
-          const gbpReviews = await this.getAllLocationReviews(loc.googleLocationResourceName, locId, 100);
-          for (const gbpRev of gbpReviews) {
-            // Match by reviewer display name + approximate timestamp
-            const gbpName = gbpRev.reviewer?.displayName || '';
-            const gbpTime = gbpRev.createTime ? new Date(gbpRev.createTime).getTime() : 0;
-
-            const match = reviews.find(r => {
-              if (!r.reviewer_name || !r.review_created_at) return false;
-              const localTime = new Date(r.review_created_at).getTime();
-              const nameMatch = r.reviewer_name.toLowerCase() === gbpName.toLowerCase();
-              const timeClose = Math.abs(localTime - gbpTime) < 86400000; // within 24h
-              return nameMatch && timeClose;
-            });
-
-            if (match && gbpRev.name) {
-              // Compare-and-set on the empty slot, as the publisher's match
-              // save is (review-reply/publisher.js resolveGbpReviewName): the
-              // rows were read before Google's list, so a name the publisher
-              // saved meanwhile (and may be posting to) is never replaced.
-              // Retract finds the reply by the name on the row.
-              const saved = await db('google_reviews').where({ id: match.id }).whereNull('gbp_review_name').update({ gbp_review_name: gbpRev.name });
-              if (saved) logger.info(`[gbp] Resolved GBP resource name for review ${match.id}: ${gbpRev.name}`);
-            }
-          }
+          await this._resolveLocationGbpResourceNames(loc, reviews);
         } catch (err) {
           logger.warn(`[gbp] GBP resource name resolution failed for ${loc.name}: ${err.message}`);
         }

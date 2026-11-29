@@ -756,6 +756,61 @@ postgres('payroll review bonus import', () => {
       expect(await importedLines()).toHaveLength(0);
       expect((await payoutRow(legacy)).status).toBe('earned');
     });
+
+    it('drops open lines and excludes unpaid payouts when a Google review is removed or drops below policy minRating, while paid rows stay immutable', async () => {
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W1);
+      await savePolicy({ minRating: 4, monthlyCapCount: 1 }, trx);
+      const makeReview = async (starRating, extra = {}) => {
+        const [row] = await trx('google_reviews').insert({
+          google_review_id: `rev-${randomUUID()}`,
+          location_id: 'bradenton',
+          reviewer_name: 'Sample Reviewer',
+          star_rating: starRating,
+          review_created_at: '2026-09-16T15:00:00Z',
+          ...extra,
+        }).returning('id');
+        return row && row.id ? row.id : row;
+      };
+      const revRemoved = await makeReview(5);
+      const revDropped = await makeReview(5);
+      const revLive = await makeReview(5);
+      const revPaidGone = await makeReview(5);
+
+      const pPaid = await payout(id, '2026-09-14T15:00:00Z', { status: 'paid', paid_at: new Date(), google_review_id: revPaidGone });
+      // Raise cap to 2 so pPaid + one earned payout fit under cap.
+      await savePolicy({ minRating: 4, monthlyCapCount: 2 }, trx);
+      const pRemoved = await payout(id, '2026-09-15T15:00:00Z', { google_review_id: revRemoved });
+      const pDropped = await payout(id, '2026-09-16T15:00:00Z', { google_review_id: revDropped });
+      const pLive = await payout(id, '2026-09-17T15:00:00Z', { google_review_id: revLive });
+
+      const created = await draft(W1);
+      expect(created.status).toBe(201);
+      // Initially pPaid (rank 1) + pRemoved (rank 2) fit under cap=2; pDropped and pLive are over cap.
+      expect((await importedLines()).map((l) => l.source_id)).toEqual([pRemoved]);
+
+      // Google removes revRemoved and revPaidGone, and revDropped drops to 2 stars (< minRating 4).
+      await trx('google_reviews').where({ id: revRemoved }).update({ missing_since: new Date('2026-09-18T12:00:00Z') });
+      await trx('google_reviews').where({ id: revPaidGone }).update({ missing_since: new Date('2026-09-18T12:00:00Z') });
+      await trx('google_reviews').where({ id: revDropped }).update({ star_rating: 2 });
+
+      // Recompute drops pRemoved's open line, skips pDropped, and promotes pLive into cap rank 2!
+      const recomputed = await recompute(created.body.run.id);
+      expect(recomputed.status).toBe(200);
+      expect((await importedLines()).map((l) => l.source_id)).toEqual([pLive]);
+      expect(byName(recomputed.body.run, 'Sample Alpha').reviewBonusCents).toBe(500);
+
+      // Manual markPaid skips removed/downgraded unpaid payouts.
+      expect(await markPaid([pRemoved, pDropped], { conn: trx, paidBy: ADMIN_ID })).toEqual({ updated: 0, skippedOverCap: 0 });
+      // Already-paid payout stays immutable despite missing_since.
+      expect((await payoutRow(pPaid)).status).toBe('paid');
+
+      // Finalize succeeds for pLive.
+      expect((await finalize(created.body.run.id)).status).toBe(200);
+      expect((await payoutRow(pLive)).status).toBe('paid');
+      expect((await payoutRow(pRemoved)).status).toBe('earned');
+      expect((await payoutRow(pDropped)).status).toBe('earned');
+    });
   });
 
   describe('with the import gate off', () => {
