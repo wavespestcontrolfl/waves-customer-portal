@@ -1172,7 +1172,7 @@ REPLY MODE: ${mode}. ${rules.guidance}
 LENGTH: at most ${rules.maxWords} words before the sign-off. Shorter is better.
 
 WHAT YOU MAY REFERENCE (nothing else exists):
-- What the reviewer wrote, in their words. Respond to the specific thing they said.
+- What the reviewer wrote, in their words. Respond to the specific thing they said; when they name a specific pest or service (ants, termites, rodents, mosquitoes, lawn care), echo that service naturally once.
 - The reviewer's first name (only if one is given) for the greeting.
 - A technician's name ONLY if the reviewer wrote it. Never introduce a name.
 - The public-safe account facts listed (relationship, tenure, service categories, city) — these may shape tone or one phrase ("glad to keep looking after your lawn"), never a claim of a specific date, price, visit, or conversation.
@@ -1180,6 +1180,9 @@ WHAT YOU MAY REFERENCE (nothing else exists):
 HARD RULES (a reply breaking any of these is discarded):
 - Never mention phone calls, texts, emails, records, notes, accounts, invoices, payments, billing, or anything the reviewer did not write in the review.
 - Never state an address, date, dollar amount, phone number, email, or link.
+- Never add praise adjectives or visit actions the reviewer did not write (no unmentioned "great", "wonderful", "amazing", "helpful", "friendly", "professional", "thorough", "quick", "fast", "efficient", "on time", "came out", "stopped by", or "cleaned up").
+- Never use the word "kind" (including "that kind of" or "any kind of", or about our team) except in "thank you for the kind words/review/note" or "that was kind of you".
+- Never add service words ("treatment", "spray", "inspection", "plan", "program") unless the reviewer wrote them or they appear in the listed account services.
 - No incentives of any kind (discount, free, credit, gift, reward). Never ask for stars or for the review to be changed.
 - No safety claims ("safe", "non-toxic", "EPA"), no re-entry or drying times, no guarantees or warranties, no "best"/"#1" claims, no competitor names.
 - No emoji in the body. No em dashes. No stock phrases: "means the world", "thrilled", "delighted to hear", "made our day", "taking the time to", "pest and lawn team", "down here", "here in the neighborhood".

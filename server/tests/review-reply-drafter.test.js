@@ -1313,4 +1313,11 @@ describe('draftReviewReply — fallback ladder', () => {
     expect(r.ok).toBe(true);
     expect(r.text).toBe(CLEAN);
   });
+  test('system prompt warns against verifier-rejected praise words, bare kind, and unmentioned service terms', () => {
+    const prompt = Drafter.buildSystemPrompt('service_quality', grounding());
+    expect(prompt).toMatch(/Never add praise adjectives or visit actions/i);
+    expect(prompt).toMatch(/Never use the word "kind"/i);
+    expect(prompt).toMatch(/Never add service words/i);
+    expect(prompt).toMatch(/echo that service naturally once/i);
+  });
 });
