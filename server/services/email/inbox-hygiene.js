@@ -825,9 +825,9 @@ function earliestSentAfter(msgs, inboundAt) {
   return earliest;
 }
 
-async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, newerSent }) {
+async function settlePendingDraftRow({ row, staleCutoff, patch, newerSent }) {
   const claimState = row.draft_gmail_id || 'pending';
-  const recoverAutoReply = !hasDraft && Boolean(newerSent)
+  const recoverAutoReply = Boolean(newerSent)
     && claimState === 'pending_auto_send' && Boolean(row.lead_id);
   if (!recoverAutoReply) {
     return db('emails')
@@ -881,17 +881,19 @@ async function reconcilePendingDrafts(now = new Date()) {
       const inboundAt = new Date(row.received_at || 0).getTime();
       const newerSent = earliestSentAfter(msgs, inboundAt);
       const hasNewerSent = Boolean(newerSent);
-      const patch = hasDraft
-        ? { draft_gmail_id: 'reconciled_existing_draft' }
-        : (hasNewerSent
-          ? { draft_gmail_id: 'reconciled_replied' }
-          : { draft_gmail_id: null, draft_claimed_at: null });
+      const patch = (hasNewerSent && row.draft_gmail_id === 'pending_auto_send')
+        ? { draft_gmail_id: 'reconciled_replied' }
+        : (hasDraft
+          ? { draft_gmail_id: 'reconciled_existing_draft' }
+          : (hasNewerSent
+            ? { draft_gmail_id: 'reconciled_replied' }
+            : { draft_gmail_id: null, draft_claimed_at: null }));
       // Re-assert STALENESS in the update — a concurrent draftReplyForEmail
       // takeover refreshes draft_claimed_at, and releasing that ACTIVE claim
       // would let another worker mint a duplicate draft mid-flight. When an
       // auto-reply attempt crashed after Gmail accepted the send, commit email
       // settlement + lead status + activity together inside one transaction.
-      const n = await settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, newerSent });
+      const n = await settlePendingDraftRow({ row, staleCutoff, patch, newerSent });
       if (n) counts[(hasDraft || hasNewerSent) ? 'settled' : 'released'] += 1;
       // A release is only useful if something retries — classification and
       // auto-actions ran once at insert, so re-draft eligible rows here
