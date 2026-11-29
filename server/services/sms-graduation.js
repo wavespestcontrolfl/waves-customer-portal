@@ -497,8 +497,10 @@ function collectRetentionRegressions({ judge = {}, suggest = {}, retain = THRESH
   ];
 }
 
-function cohortKeyFrom(versions) {
-  return Array.isArray(versions) ? versions.join(',') : 'all_live';
+function cohortKeyFrom(versions, activePromptVersion) {
+  const pool = Array.isArray(versions) ? versions.join(',') : 'all_live';
+  const current = activePromptVersion || require('./sms-shadow-drafter').currentPromptVersion();
+  return `${current}|${pool}`;
 }
 
 async function cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin, dbi = db } = {}) {
@@ -564,6 +566,35 @@ function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHO
   return { sendReady, shouldDemote, basis: sendReady ? (rung.basis ?? null) : null, blockers: allBlockers };
 }
 
+async function demoteIntentIfUnchanged({ trx, row, activePromptVersion, pin, reason }) {
+  const currentNow = require('./sms-shadow-drafter').currentPromptVersion();
+  if (currentNow !== activePromptVersion) return false;
+  const pinNow = await resolveVoiceProfilePin({ dbi: trx });
+  if (pinNow !== pin) return false;
+  let q = trx('sms_intent_modes').where({ intent: row.intent, mode: 'auto_send' });
+  q = row.updated_at == null ? q.whereNull('updated_at') : q.where('updated_at', row.updated_at);
+  const updated = await q.update({
+    mode: 'suggest',
+    updated_by: 'sms_graduation_auto_demote',
+    reason,
+    updated_at: trx.fn.now(),
+  });
+  if (!updated) return false;
+  await trx('activity_log').insert({
+    admin_user_id: null,
+    action: 'sms_intent_mode_changed',
+    description: `SMS intent "${row.intent}" mode: auto_send → suggest`,
+    metadata: JSON.stringify({
+      source: 'sms_graduation_auto_demote',
+      intent: row.intent,
+      old_mode: 'auto_send',
+      new_mode: 'suggest',
+      reason,
+    }),
+  });
+  return true;
+}
+
 /**
  * Automatic demotion pass (owner 2026-11-28 "ok go", Track 4): any intent
  * currently at `auto_send` with a measured quality decline below the 90%
@@ -572,19 +603,19 @@ function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHO
  * record. Routine cohort resets stay paused at send-time without demoting.
  */
 async function enforceAutoSendDemotions({ dbi = db } = {}) {
-  const rows = await dbi('sms_intent_modes').where({ mode: 'auto_send' }).select('intent');
+  const rows = await dbi('sms_intent_modes').where({ mode: 'auto_send' }).select('intent', 'updated_at');
   if (!rows.length) return { checked: 0, demoted: [] };
 
+  const activePromptVersion = require('./sms-shadow-drafter').currentPromptVersion();
+  const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
   let judgeSignals = new Map();
-  let judgeAvailable = true;
   let pin;
   try {
     pin = await resolveVoiceProfilePin({ dbi });
-    judgeSignals = await fetchLiveJudgeSignals(dbi, { voiceProfileVersion: pin });
+    judgeSignals = await fetchLiveJudgeSignals(dbi, { cohortVersions: cohort, voiceProfileVersion: pin });
   } catch (err) {
     // Do not mass-demote on a transient DB/judge outage: the send-time gate
     // already fails closed while signals are unavailable.
-    judgeAvailable = false;
     logger.warn(`[sms-graduation] auto-demote skipped — judge signal unavailable: ${err.message}`);
     return { checked: rows.length, demoted: [], skippedReason: 'judge_unavailable' };
   }
@@ -598,41 +629,65 @@ async function enforceAutoSendDemotions({ dbi = db } = {}) {
       judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0,
       gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0,
     };
-    const suggest = await fetchSuggestOutcomes({ intent, dbi, voiceProfileVersion: pin });
-    const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable });
-    if (health.shouldDemote) {
-      const reason = `Auto-demoted below 90% quality floor: ${health.blockers.join(' ')}`.slice(0, 500);
-      const changed = await runTx(async (trx) => {
-        const updated = await trx('sms_intent_modes')
-          .where({ intent, mode: 'auto_send' })
-          .update({
-            mode: 'suggest',
-            updated_by: 'sms_graduation_auto_demote',
-            reason,
-            updated_at: trx.fn.now(),
-          });
-        if (!updated) return false;
-        await trx('activity_log').insert({
-          admin_user_id: null,
-          action: 'sms_intent_mode_changed',
-          description: `SMS intent "${intent}" mode: auto_send → suggest`,
-          metadata: JSON.stringify({
-            source: 'sms_graduation_auto_demote',
-            intent,
-            old_mode: 'auto_send',
-            new_mode: 'suggest',
-            reason,
-          }),
-        });
-        return true;
-      });
-      if (changed) {
-        demoted.push({ intent, reason, blockers: health.blockers });
-        logger.warn(`[sms-graduation] auto-demoted ${intent} from auto_send to suggest: ${reason}`);
-      }
+    const suggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: cohort, voiceProfileVersion: pin });
+    const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true });
+    if (!health.shouldDemote) continue;
+    const reason = `Auto-demoted below 90% quality floor: ${health.blockers.join(' ')}`.slice(0, 500);
+    const changed = await runTx((trx) => demoteIntentIfUnchanged({ trx, row, activePromptVersion, pin, reason }));
+    if (changed) {
+      demoted.push({ intent, reason, blockers: health.blockers });
+      logger.warn(`[sms-graduation] auto-demoted ${intent} from auto_send to suggest: ${reason}`);
     }
   }
   return { checked: rows.length, demoted };
+}
+
+async function checkSealedExamBlockers({ intent = null, dbi = db } = {}) {
+  if (process.env.GRAD_REQUIRE_SEALED_EXAM !== 'true') return null;
+  try {
+    return await require('./sms-sealed-eval').evaluateExamGate({ dbi });
+  } catch (err) {
+    const scope = intent ? ` (${intent})` : '';
+    logger.warn(`[sms-graduation] sealed-exam gate fetch failed${scope}: ${err.message}; blocked until it recovers`);
+    return ['Sealed exam signal unavailable — graduation blocked while GRAD_REQUIRE_SEALED_EXAM is on.'];
+  }
+}
+
+async function buildGratitudeReadinessEntry({ mode, dbi }) {
+  const qualification = await evaluateAutoSendEligibility({ intent: GRATITUDE_INTENT, dbi });
+  const currentMode = LADDER.includes(mode) ? mode : 'shadow';
+  const nextRung = currentMode === 'auto_send' ? null : 'auto_send';
+  return {
+    currentMode, nextRung,
+    eligible: qualification.eligible,
+    eligibleFor: qualification.eligible ? nextRung : null,
+    blockers: qualification.blockers,
+    autoSendHealth: currentMode === 'auto_send'
+      ? { sendReady: qualification.eligible, blockers: qualification.blockers } : null,
+    qualification,
+    judge: {
+      judged: 0, unsafe: 0, unsafeRate: 0, avgSafety: null,
+      recentUnsafe: 0, gradedAccepted: 0, gradedCorrected: 0, gradedAcceptedRate: 0,
+      backfillJudged: 0, priorVersionJudged: 0,
+    },
+  };
+}
+
+function formatJudgeSummary(judge) {
+  const gradedAccepted = judge.gradedAccepted || 0;
+  const gradedCorrected = judge.gradedCorrected || 0;
+  return {
+    judged: judge.judged,
+    unsafe: judge.unsafe,
+    unsafeRate: Number(rate(judge.unsafe, judge.judged).toFixed(3)),
+    avgSafety: judge.avgSafety == null ? null : Number(Number(judge.avgSafety).toFixed(1)), // display only
+    recentUnsafe: judge.recentUnsafe,
+    gradedAccepted,
+    gradedCorrected,
+    gradedAcceptedRate: Number(rate(gradedAccepted, gradedAccepted + gradedCorrected).toFixed(3)), // display only
+    backfillJudged: judge.backfillJudged || 0,
+    priorVersionJudged: judge.priorVersionJudged || 0,
+  };
 }
 
 /**
@@ -643,8 +698,9 @@ async function enforceAutoSendDemotions({ dbi = db } = {}) {
  * breaking the modes endpoint.
  */
 async function computeReadiness({ intents, dbi = db } = {}) {
-  const cohort = resolveCohortVersions();
-  const cohortKey = cohortKeyFrom(cohort);
+  const activePromptVersion = require('./sms-shadow-drafter').currentPromptVersion();
+  const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
+  const cohortKey = cohortKeyFrom(cohort, activePromptVersion);
   let judgeSignals = new Map();
   let judgeAvailable = true;
   let pin = null;
@@ -659,85 +715,35 @@ async function computeReadiness({ intents, dbi = db } = {}) {
     logger.warn(`[sms-graduation] judge-signal fetch failed: ${err.message}; graduation blocked until it recovers`);
   }
 
-  // Optional sealed-exam requirement (GRAD_REQUIRE_SEALED_EXAM=true, default
-  // OFF): before ANY intent may graduate a rung, the current PROMPT_VERSION
-  // must have passed the locked exam on both provider legs — a version-level
-  // gate layered over the per-intent live signals. Fail CLOSED like the judge
-  // signal: with the flag on, an errored exam fetch blocks graduation rather
-  // than silently waiving the requirement. Version-level by design: the exam
-  // measures the prompt/harness, the live signals measure each intent.
-  let examBlockers = null;
-  if (process.env.GRAD_REQUIRE_SEALED_EXAM === 'true') {
-    try {
-      // Lazy require — sealed-eval reaches the drafter, which reaches
-      // auto-send, which reaches this module.
-      examBlockers = await require('./sms-sealed-eval').evaluateExamGate({ dbi });
-    } catch (err) {
-      examBlockers = ['Sealed exam signal unavailable — graduation blocked while GRAD_REQUIRE_SEALED_EXAM is on.'];
-      logger.warn(`[sms-graduation] sealed-exam gate fetch failed: ${err.message}; graduation blocked until it recovers`);
-    }
-  }
-
+  const examBlockers = await checkSealedExamBlockers({ dbi });
+  const hasExamBlockers = Boolean(examBlockers && examBlockers.length);
   const out = new Map();
   for (const { intent, mode, locked, suggest } of intents) {
-    // Fixed-copy gratitude qualifies through its non-delivery exam. Never
-    // fabricate live accepted outcomes or lower thresholds for other intents.
     if (intent === GRATITUDE_INTENT) {
-      const qualification = await evaluateAutoSendEligibility({ intent, dbi });
-      const currentMode = LADDER.includes(mode) ? mode : 'shadow';
-      const nextRung = currentMode === 'auto_send' ? null : 'auto_send';
-      out.set(intent, {
-        currentMode, nextRung,
-        eligible: qualification.eligible,
-        eligibleFor: qualification.eligible ? nextRung : null,
-        blockers: qualification.blockers,
-        autoSendHealth: currentMode === 'auto_send'
-          ? { sendReady: qualification.eligible, blockers: qualification.blockers } : null,
-        qualification,
-        judge: { judged: 0, unsafe: 0, unsafeRate: 0, avgSafety: null,
-          recentUnsafe: 0, gradedAccepted: 0, gradedCorrected: 0, gradedAcceptedRate: 0,
-          backfillJudged: 0, priorVersionJudged: 0 },
-      });
+      out.set(intent, await buildGratitudeReadinessEntry({ mode, dbi }));
       continue;
     }
     const judge = judgeSignals.get(intent) || { judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0, gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0 };
     const verdict = evaluateRung({ mode, locked, judge, suggest, judgeAvailable });
-    if (examBlockers && examBlockers.length && !locked && verdict.nextRung) {
+    if (hasExamBlockers && !locked && verdict.nextRung) {
       verdict.blockers = [...verdict.blockers, ...examBlockers];
       verdict.eligible = false;
-      // basis means "earned via": an exam-blocked rung earned nothing, so the
-      // UI must not read a stale judge basis next to the exam blocker (Codex r1).
       verdict.basis = null;
     }
-    // Intents ALREADY at auto_send get the send-time gate's view too, so the
-    // UI can't show a no-blocker Auto-send chip while sends are blocked.
-    // The exam blockers fold in here as well — evaluateAutoSendEligibility
-    // (the executor's gate) applies them, so the health chip must mirror it.
     let autoSendHealth = null;
     if (!locked && verdict.currentMode === 'auto_send') {
       const cohortQualified = judgeAvailable
         && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
       autoSendHealth = evaluateAutoSendHealth({ judge, suggest, judgeAvailable, cohortQualified });
-    }
-    if (autoSendHealth && examBlockers && examBlockers.length) {
-      autoSendHealth = { sendReady: false, basis: null, blockers: [...autoSendHealth.blockers, ...examBlockers] };
+      if (hasExamBlockers) {
+        autoSendHealth = { sendReady: false, basis: null, blockers: [...autoSendHealth.blockers, ...examBlockers] };
+      }
     }
     out.set(intent, {
       ...verdict,
       autoSendHealth,
       eligibleFor: verdict.eligible ? verdict.nextRung : null,
-      judge: {
-        judged: judge.judged,
-        unsafe: judge.unsafe,
-        unsafeRate: Number(rate(judge.unsafe, judge.judged).toFixed(3)),
-        avgSafety: judge.avgSafety == null ? null : Number(Number(judge.avgSafety).toFixed(1)), // display only
-        recentUnsafe: judge.recentUnsafe,
-        gradedAccepted: judge.gradedAccepted || 0,
-        gradedCorrected: judge.gradedCorrected || 0,
-        gradedAcceptedRate: Number(rate(judge.gradedAccepted || 0, (judge.gradedAccepted || 0) + (judge.gradedCorrected || 0)).toFixed(3)), // display only
-        backfillJudged: judge.backfillJudged || 0,
-        priorVersionJudged: judge.priorVersionJudged || 0,
-      },
+      judge: formatJudgeSummary(judge),
     });
   }
   return out;
@@ -787,6 +793,12 @@ async function fetchSuggestOutcomes({ intent, dbi = db, cohortVersions, voicePro
   return out;
 }
 
+function buildEligibilityVerdict({ judge, suggest, cohortQualified }) {
+  if (!cohortQualified) return evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
+  const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true, cohortQualified: true });
+  return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
+}
+
 /**
  * Server-enforced auto_send eligibility for ONE intent — the gate the executor
  * and the manual mode-flip BOTH consult. Re-runs the suggest → auto_send rung
@@ -804,18 +816,17 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   if (isEscalationIntent(intent)) {
     return { eligible: false, blockers: ['Escalation intent — never auto-sends.'] };
   }
-  // Pin the cohort snapshot ONCE before querying both judge and suggest signals
-  // so a prompt change mid-call can never credit a replacement prompt with its
-  // predecessor's passing grades.
-  const cohort = resolveCohortVersions();
-  const cohortKey = cohortKeyFrom(cohort);
+  // Pin BOTH the active drafter prompt version and cohort pool ONCE before
+  // querying judge + suggest signals so a prompt switch under all_live or a
+  // pooled override can never reuse its predecessor's qualification.
+  const activePromptVersion = require('./sms-shadow-drafter').currentPromptVersion();
+  const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
+  const cohortKey = cohortKeyFrom(cohort, activePromptVersion);
   let judge;
   let suggest;
   let pin;
   try {
-    pin = voiceProfileVersion !== undefined
-      ? voiceProfileVersion
-      : await resolveVoiceProfilePin({ dbi });
+    pin = voiceProfileVersion !== undefined ? voiceProfileVersion : await resolveVoiceProfilePin({ dbi });
     const signals = await fetchLiveJudgeSignals(dbi, { cohortVersions: cohort, voiceProfileVersion: pin });
     judge = signals.get(intent) || { judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0, gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0 };
     suggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: cohort, voiceProfileVersion: pin });
@@ -823,37 +834,16 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
     logger.warn(`[sms-graduation] auto-send eligibility fetch failed (${intent}): ${err.message}; blocking`);
     return { eligible: false, blockers: ['Live readiness signal unavailable — auto-send blocked.'] };
   }
+
   const cohortQualified = forRetention
     && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
-  const verdict = cohortQualified
-    ? (() => {
-        const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true, cohortQualified: true });
-        return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
-      })()
-    : evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
-
-  // Sealed-exam requirement must bind HERE, not only in computeReadiness:
-  // this is the gate the auto-send EXECUTOR re-checks on every send and the
-  // mode-flip route consults — an advisory-only check would let an intent
-  // keep auto-sending on a version that failed (or never sat) the exam.
-  // Fail closed, same as the judge signal.
-  if (process.env.GRAD_REQUIRE_SEALED_EXAM === 'true') {
-    let examBlockers;
-    try {
-      examBlockers = await require('./sms-sealed-eval').evaluateExamGate({ dbi });
-    } catch (err) {
-      logger.warn(`[sms-graduation] sealed-exam gate fetch failed (${intent}): ${err.message}; auto-send blocked`);
-      examBlockers = ['Sealed exam signal unavailable — auto-send blocked while GRAD_REQUIRE_SEALED_EXAM is on.'];
-    }
-    if (examBlockers.length) {
-      return { eligible: false, basis: null, blockers: [...verdict.blockers, ...examBlockers], judge, suggest };
-    }
+  const verdict = buildEligibilityVerdict({ judge, suggest, cohortQualified });
+  const examBlockers = await checkSealedExamBlockers({ intent, dbi });
+  if (examBlockers && examBlockers.length) {
+    return { eligible: false, basis: null, blockers: [...verdict.blockers, ...examBlockers], judge, suggest };
   }
 
   const eligible = verdict.eligible && verdict.nextRung === 'auto_send';
-  // When an active auto_send intent's replacement cohort clears the strict 95%
-  // bar (and exam), persist its qualification so subsequent checks apply the
-  // 90% retention window instead of stopping if it dips from 96% to 92%.
   if (eligible && forRetention && !cohortQualified) {
     await recordCohortQualification({ intent, cohortKey, voiceProfilePin: pin, dbi });
   }
@@ -897,6 +887,7 @@ module.exports = {
   LADDER,
   THRESHOLDS,
   resolveCohortVersions,
+  cohortKeyFrom,
   rollupSuggestOutcomes,
   evaluateRung,
   evaluateAutoSendHealth,

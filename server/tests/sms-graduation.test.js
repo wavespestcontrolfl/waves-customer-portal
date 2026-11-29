@@ -2,7 +2,7 @@
  * SMS graduation readiness engine — pure-logic coverage (no DB, no LLM).
  * Guards the Phase E gate: an intent graduates only when the data earns it.
  */
-const { evaluateRung, evaluateAutoSendHealth, evaluateAutoSendEligibility, enforceAutoSendDemotions, resolveCohortVersions, THRESHOLDS, LADDER } = require('../services/sms-graduation');
+const { evaluateRung, evaluateAutoSendHealth, evaluateAutoSendEligibility, enforceAutoSendDemotions, resolveCohortVersions, cohortKeyFrom, THRESHOLDS, LADDER } = require('../services/sms-graduation');
 
 // Fixed thresholds so the tests don't drift with env overrides.
 const T = {
@@ -372,20 +372,34 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(mixedBadHuman.shouldDemote).toBe(true);
   });
 
-  test('enforceAutoSendDemotions demotes on measured quality failure, records activity_log transactionally, and ignores 0-row concurrent races', async () => {
-    const buildFakeDbi = ({ updatedCount, judgedRow }) => {
+  test('enforceAutoSendDemotions demotes on measured quality failure, records activity_log transactionally, guards updated_at CAS, and aborts on voice profile drift', async () => {
+    const buildFakeDbi = ({ updatedCount, judgedRow, rowUpdatedAt = '2026-11-28T10:00:00Z', voiceVersions = [1, 1] }) => {
       const updates = [];
       const audits = [];
+      const whereCalls = [];
+      let vpReads = 0;
       const makeChain = (table) => {
         const t = typeof table === 'string' ? table : Object.values(table || {})[0];
         const chain = new Proxy({}, {
           get(_, prop) {
-            if (prop === 'first') return async () => (t === 'voice_profiles' ? { version: 1 } : null);
+            if (prop === 'where') {
+              return (...args) => { whereCalls.push({ table: t, args }); return chain; };
+            }
+            if (prop === 'first') {
+              return async () => {
+                if (t === 'voice_profiles') {
+                  const v = voiceVersions[Math.min(vpReads, voiceVersions.length - 1)];
+                  vpReads += 1;
+                  return { version: v };
+                }
+                return null;
+              };
+            }
             if (prop === 'update') return async (patch) => { updates.push(patch); return updatedCount; };
             if (prop === 'insert') return async (row) => { audits.push(row); return [1]; };
             if (prop === 'then') {
               const out = t === 'sms_intent_modes'
-                ? [{ intent: 'GENERAL' }]
+                ? [{ intent: 'GENERAL', updated_at: rowUpdatedAt }]
                 : (t === 'shadow_draft_judgments' ? judgedRow : []);
               return (resolve) => Promise.resolve(out).then(resolve);
             }
@@ -400,10 +414,10 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
         fn: { now: () => 'NOW()' },
         transaction: async (fn) => fn(dbi),
       });
-      return { dbi, updates, audits };
+      return { dbi, updates, audits, whereCalls };
     };
 
-    // Failing judged sample (40/50 = 80%) → demoted + activity_log written
+    // Failing judged sample (40/50 = 80%) → demoted + activity_log written + updated_at CAS predicate applied
     const failing = buildFakeDbi({
       updatedCount: 1,
       judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
@@ -414,6 +428,7 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(res.demoted[0].intent).toBe('GENERAL');
     expect(failing.updates[0]).toMatchObject({ mode: 'suggest', updated_by: 'sms_graduation_auto_demote' });
     expect(failing.audits[0]).toMatchObject({ action: 'sms_intent_mode_changed' });
+    expect(failing.whereCalls.some((c) => c.table === 'sms_intent_modes' && c.args[0] === 'updated_at' && c.args[1] === '2026-11-28T10:00:00Z')).toBe(true);
 
     // Concurrent admin change (0 rows updated) → not reported as demoted and no audit row inserted
     const raced = buildFakeDbi({
@@ -424,6 +439,16 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(resRaced.demoted).toHaveLength(0);
     expect(raced.audits).toHaveLength(0);
 
+    // Voice profile changed mid-sweep (1 → 2) → aborts demotion so replacement profile is not punished
+    const drifted = buildFakeDbi({
+      updatedCount: 1,
+      judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
+      voiceVersions: [1, 2],
+    });
+    const resDrifted = await enforceAutoSendDemotions({ dbi: drifted.dbi });
+    expect(resDrifted.demoted).toHaveLength(0);
+    expect(drifted.updates).toHaveLength(0);
+
     // Routine cohort reset (0 observations) → NOT demoted
     const fresh = buildFakeDbi({ updatedCount: 1, judgedRow: [] });
     const resFresh = await enforceAutoSendDemotions({ dbi: fresh.dbi });
@@ -431,8 +456,9 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(fresh.updates).toHaveLength(0);
   });
 
-  test('replacement cohort stays paused at 46/50 (92%) until earning 95%, while qualified cohort stays live on 90% retention', async () => {
-    const cohortKey = resolveCohortVersions().join(',');
+  test('replacement cohort stays paused at 46/50 (92%) until earning 95%, and cohortKey pins active prompt even under all_live', async () => {
+    expect(cohortKeyFrom(null, 'prompt_v1')).not.toBe(cohortKeyFrom(null, 'prompt_v2'));
+    const cohortKey = cohortKeyFrom(resolveCohortVersions());
     const makeEligDb = (qualifiedMeta) => {
       const makeChain = (table) => {
         const t = typeof table === 'string' ? table : Object.values(table || {})[0];
