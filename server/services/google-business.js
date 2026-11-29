@@ -489,6 +489,36 @@ class GoogleBusinessService {
     return readJsonOrThrow(res, 'GBP getReview');
   }
 
+  // Targeted single-review sync for Pub/Sub review pushes: fetches and stores
+  // only the affected review via GBP v4 GET without calling billable Places APIs
+  // or scanning unrelated locations. Hourly syncAllReviews retains full removal
+  // reconciliation.
+  async syncSingleReview(reviewResourceName) {
+    const match = String(reviewResourceName || '').trim().match(/^accounts\/(\d+)\/locations\/(\d+)\/reviews\/([A-Za-z0-9_-]+)$/);
+    if (!match) {
+      return { synced: 0, new: 0, skipped: 'invalid_review_resource' };
+    }
+    const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
+    const loc = WAVES_LOCATIONS.find(
+      (l) => l.googleLocationResourceName === locationResource || l.googleAccountId === match[1],
+    );
+    if (!loc) {
+      return { synced: 0, new: 0, skipped: 'unknown_location' };
+    }
+    await require('./review-low-rating-alert').recordActivation();
+    const cycle = await runExclusive(`gbp-review-sync:${loc.id}`, async () => {
+      const review = await this.getReview(reviewResourceName, loc.id);
+      const pendingUnlinked = [];
+      const locRestored = [];
+      const feed = await this._storeGbpFeed(loc, [review], new Date(), pendingUnlinked, locRestored);
+      return { synced: feed.stored, new: feed.inserted, errors: feed.errors };
+    });
+    if (cycle && cycle.skipped) {
+      return { synced: 0, new: 0, skipped: cycle.reason || 'lease_held' };
+    }
+    return cycle;
+  }
+
   async deleteReply(reviewResourceName, locationId, { signal } = {}) {
     if (!locationId) {
       const match = reviewResourceName.match(/accounts\/(\d+)\/locations\/(\d+)/);
