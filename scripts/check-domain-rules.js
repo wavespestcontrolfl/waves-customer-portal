@@ -158,7 +158,7 @@ const SERVER_TIMEZONE_SPEC_RX = /(?:^|\/)(?:datetime-et(?:\.[cm]?js)?|server\/ut
 const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
-const CONTENT_ZERO_PRECHECK_RX = /\bcontent\??\.?\[0\]\??\.text\b/;
+const CONTENT_PRECHECK_RX = /\bcontent\b/;
 const RAW_ANTHROPIC_PRECHECK_RX = /(?:\.messages\.(?:create|stream)|\bfinalMessage\b|\bcreateIbMessage\b)/;
 const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
@@ -337,11 +337,13 @@ function checkRetiredCompanyName(file, src, ast) {
   return hits;
 }
 
-function isStripThinkingCall(node) {
+function isSafeAnthropicCall(node) {
   const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
   if (!expr || expr.type !== 'CallExpression') return false;
-  if (expr.callee?.type === 'Identifier') return expr.callee.name === 'stripThinkingBlocks';
-  return isNamedProp(expr.callee, 'stripThinkingBlocks');
+  if (expr.callee?.type === 'Identifier') {
+    return expr.callee.name === 'stripThinkingBlocks' || expr.callee.name === 'createDeepMessage';
+  }
+  return isNamedProp(expr.callee, 'stripThinkingBlocks') || isNamedProp(expr.callee, 'createDeepMessage');
 }
 
 function isMemberLike(node) {
@@ -354,18 +356,6 @@ function isNamedProp(node, name) {
 
 function isZeroIndex(node) {
   return isMemberLike(node) && node.computed && node.property?.type === 'NumericLiteral' && node.property.value === 0;
-}
-
-// Matches `<expr>.content[0].text`, `<expr>.content?.[0]?.text`, and bare
-// destructured `content[0].text` / `content?.[0]?.text`. Returns `{ receiver }`
-// (null for bare `content[0].text`) or null if the node is not a match.
-function matchContentZeroText(node) {
-  if (!isNamedProp(node, 'text')) return null;
-  if (!isZeroIndex(node.object)) return null;
-  const target = node.object.object;
-  if (isNamedProp(target, 'content')) return { receiver: target.object };
-  if (target?.type === 'Identifier' && target.name === 'content') return { receiver: null };
-  return null;
 }
 
 function astHasRawAnthropicCall(ast) {
@@ -385,28 +375,166 @@ function astHasRawAnthropicCall(ast) {
   return found;
 }
 
-// Strict inline rule: any server file that directly invokes Anthropic SDK
-// responses (messages.create, messages.stream, finalMessage, createIbMessage)
-// may NOT read `content[0].text` directly (member or destructured) unless the
-// immediate receiver is `stripThinkingBlocks(...)`. Everything else uses
-// `anthropicText(resp)` from server/services/llm/call.js.
+function collectPatternIdentifiers(pattern, out = []) {
+  if (!pattern) return out;
+  if (pattern.type === 'Identifier') out.push(pattern.name);
+  else if (pattern.type === 'RestElement') collectPatternIdentifiers(pattern.argument, out);
+  else if (pattern.type === 'AssignmentPattern') collectPatternIdentifiers(pattern.left, out);
+  else if (pattern.type === 'ArrayPattern') {
+    for (const el of pattern.elements) collectPatternIdentifiers(el, out);
+  } else if (pattern.type === 'ObjectPattern') {
+    for (const prop of pattern.properties) {
+      if (prop.type === 'RestElement') collectPatternIdentifiers(prop.argument, out);
+      else if (prop.type === 'ObjectProperty') collectPatternIdentifiers(prop.value, out);
+    }
+  }
+  return out;
+}
+
+function collectMutatedContentReceivers(ast) {
+  const mutated = new Set();
+  walkAst(ast.program, (node) => {
+    if (node.type === 'AssignmentExpression' && isNamedProp(node.left, 'content') && node.left.object?.type === 'Identifier') {
+      mutated.add(node.left.object.name);
+    }
+  });
+  return mutated;
+}
+
+function lookupScopeFlag(scopes, kind, name) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i][kind].has(name)) return scopes[i][kind].get(name);
+  }
+  return false;
+}
+
+function isSafeAnthropicResponse(expr, scopes, mutated) {
+  if (!expr) return false;
+  if (isSafeAnthropicCall(expr)) return true;
+  if (expr.type === 'Identifier' && !mutated.has(expr.name)) {
+    return lookupScopeFlag(scopes, 'safeResponses', expr.name);
+  }
+  return false;
+}
+
+function isUnsafeContentSource(expr, scopes, mutated) {
+  if (isNamedProp(expr, 'content')) return !isSafeAnthropicResponse(expr.object, scopes, mutated);
+  if (expr?.type === 'Identifier' && expr.name === 'content') {
+    return !lookupScopeFlag(scopes, 'safeContentArrays', 'content');
+  }
+  return false;
+}
+
+function newAnthropicScope() {
+  return { safeResponses: new Map(), safeContentArrays: new Map() };
+}
+
+function bindPatternUnsafe(pattern, scope) {
+  for (const name of collectPatternIdentifiers(pattern)) {
+    scope.safeResponses.set(name, false);
+    scope.safeContentArrays.set(name, false);
+  }
+}
+
+function recordSafeConstBinding(decl, scopes, mutated) {
+  const cur = scopes[scopes.length - 1];
+  if (decl.id?.type === 'Identifier' && isSafeAnthropicCall(decl.init) && !mutated.has(decl.id.name)) {
+    cur.safeResponses.set(decl.id.name, true);
+    return;
+  }
+  if (decl.id?.type !== 'ObjectPattern' || !isSafeAnthropicResponse(decl.init, scopes, mutated)) return;
+  for (const prop of decl.id.properties) {
+    if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'content' && prop.value?.type === 'Identifier') {
+      cur.safeContentArrays.set(prop.value.name, true);
+    }
+  }
+}
+
+const SCOPE_BLOCK_TYPES = new Set([
+  'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'CatchClause',
+]);
+const FUNC_NODE_TYPES = new Set([
+  'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression',
+]);
+
+// Strict lexical rule: any server file that directly invokes raw Anthropic SDK
+// calls (messages.create, messages.stream, finalMessage, createIbMessage) may
+// NOT index `content[0]` or array-destructure `const [first] = resp.content`
+// unless the receiver is a normalized `createDeepMessage()` or
+// `stripThinkingBlocks()` result (inline or a non-mutated lexical `const`).
 function checkBlindAnthropicContentZero(file, src, ast) {
-  if (!CONTENT_ZERO_PRECHECK_RX.test(src) || !RAW_ANTHROPIC_PRECHECK_RX.test(src)) return [];
+  if (!CONTENT_PRECHECK_RX.test(src) || !RAW_ANTHROPIC_PRECHECK_RX.test(src)) return [];
   const lines = src.split('\n');
-  if (!ast) return matchLines(src, CONTENT_ZERO_PRECHECK_RX);
+  if (!ast) return matchLines(src, /\bcontent\??\.?\[0\]/);
   if (!astHasRawAnthropicCall(ast)) return [];
 
+  const mutated = collectMutatedContentReceivers(ast);
+  const scopes = [newAnthropicScope()];
   const hits = [];
   const seenLines = new Set();
-  walkAst(ast.program, (node) => {
-    const matched = matchContentZeroText(node);
-    if (!matched) return;
-    if (matched.receiver && isStripThinkingCall(matched.receiver)) return;
+
+  const recordHit = (node) => {
     const line = node.loc?.start?.line || 1;
     if (seenLines.has(line)) return;
     seenLines.add(line);
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
-  });
+  };
+
+  const visitChildren = (node) => {
+    for (const key of Object.keys(node)) {
+      if (SKIP_AST_KEYS.has(key)) continue;
+      const val = node[key];
+      if (!val || typeof val !== 'object') continue;
+      if (Array.isArray(val)) val.forEach((child) => walk(child));
+      else if (val.type) walk(val);
+    }
+  };
+
+  const walkVarDecl = (node) => {
+    const cur = scopes[scopes.length - 1];
+    for (const decl of node.declarations) {
+      if (decl.init) walk(decl.init);
+      if (decl.id?.type === 'ArrayPattern' && decl.id.elements?.[0] && isUnsafeContentSource(decl.init, scopes, mutated)) {
+        recordHit(decl);
+      }
+      bindPatternUnsafe(decl.id, cur);
+      if (node.kind === 'const' && decl.init) recordSafeConstBinding(decl, scopes, mutated);
+      walk(decl.id);
+    }
+  };
+
+  const walkFunction = (node) => {
+    if (node.type === 'FunctionDeclaration' && node.id?.name) bindPatternUnsafe(node.id, scopes[scopes.length - 1]);
+    scopes.push(newAnthropicScope());
+    const fnScope = scopes[scopes.length - 1];
+    for (const param of (node.params || [])) {
+      bindPatternUnsafe(param, fnScope);
+      walk(param);
+    }
+    walk(node.body);
+    scopes.pop();
+  };
+
+  const walkScopeBlock = (node) => {
+    scopes.push(newAnthropicScope());
+    if (node.type === 'CatchClause' && node.param) bindPatternUnsafe(node.param, scopes[scopes.length - 1]);
+    visitChildren(node);
+    scopes.pop();
+  };
+
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || !node.type) return;
+    if (FUNC_NODE_TYPES.has(node.type)) { walkFunction(node); return; }
+    if (SCOPE_BLOCK_TYPES.has(node.type)) { walkScopeBlock(node); return; }
+    if (node.type === 'VariableDeclaration') { walkVarDecl(node); return; }
+
+    const isArrayAssign = node.type === 'AssignmentExpression' && node.left?.type === 'ArrayPattern' && node.left.elements?.[0];
+    if (isArrayAssign && isUnsafeContentSource(node.right, scopes, mutated)) recordHit(node);
+    if (isZeroIndex(node) && isUnsafeContentSource(node.object, scopes, mutated)) recordHit(node);
+    visitChildren(node);
+  };
+
+  walk(ast.program);
   return hits;
 }
 
@@ -664,7 +792,7 @@ function needsAstForFile(relPath, src) {
       || RETIRED_COMPANY_NAME_RX.test(src);
   }
   return RETIRED_COMPANY_NAME_RX.test(src)
-    || (CONTENT_ZERO_PRECHECK_RX.test(src) && RAW_ANTHROPIC_PRECHECK_RX.test(src))
+    || (CONTENT_PRECHECK_RX.test(src) && RAW_ANTHROPIC_PRECHECK_RX.test(src))
     || CRON_PRECHECK_RX.test(src);
 }
 
