@@ -418,7 +418,7 @@ function partReport(plan, json, base) {
   const remaining = Number(json.partial.remaining);
   logger.info(`[intelligence-bar:record-payment] recorded ${plan.method} part payment on invoice ${plan.invoice_id}`);
   return {
-    ...base, success: true, partial: true, status: json.invoice?.status || plan.status, method: plan.method, amount: plan.amount, still_owed: remaining, sent_to_customer: false,
+    ...base, success: true, part_payment: true, status: json.invoice?.status || plan.status, method: plan.method, amount: plan.amount, still_owed: remaining, sent_to_customer: false,
     note: `Part payment of ${money(plan.amount * 100)} by ${plan.method} recorded on ${plan.invoice_number}; ${money(remaining * 100)} is still owed and the invoice stays open, with its reminders running. No receipt was sent: a receipt becomes available once the rest is paid.`,
   };
 }

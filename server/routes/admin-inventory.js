@@ -2798,6 +2798,56 @@ router.post('/:productId/adjust', async (req, res, next) => {
 });
 
 // =========================================================================
+// PATCH /movements/:movementId/technician — admin-only restock movement tech attribution
+// =========================================================================
+router.patch('/movements/:movementId/technician', requireAdmin, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const result = await inventoryOperations.attributeMovementTechnician(
+      req.params.movementId,
+      body.technicianId,
+      {
+        actorId: req.technicianId || null,
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === 'function' ? (req.get('user-agent') || null) : null,
+      },
+    );
+    res.json(result);
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    next(err);
+  }
+});
+
+// =========================================================================
+// POST /:productId/tech-transfer — admin-only net-zero-stock garage transfer
+// =========================================================================
+router.post('/:productId/tech-transfer', requireAdmin, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const result = await inventoryOperations.recordGarageTechTransfer(
+      req.params.productId,
+      {
+        toTechnicianId: body.toTechnicianId,
+        fromTechnicianId: body.fromTechnicianId,
+        quantity: body.quantity,
+        unit: body.unit,
+        note: body.note,
+      },
+      {
+        actorId: req.technicianId || null,
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === 'function' ? (req.get('user-agent') || null) : null,
+      },
+    );
+    res.json({ success: true, product: mapProduct(result.product), movement: result.movement });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    next(err);
+  }
+});
+
+// =========================================================================
 // GET /service-usage — COGS mappings by service type
 // =========================================================================
 router.get('/service-usage', async (req, res, next) => {

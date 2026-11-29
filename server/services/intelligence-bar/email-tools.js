@@ -14,8 +14,36 @@ const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-
 // always-thinking models (Opus 5.5, Fable), so content[0] is not the answer.
 const { anthropicText } = require('../llm/call');
 const { etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
-const { sendManualCustomerSms } = require('../messaging/send-manual-customer-sms');
+const { sendManualCustomerSms, manualSmsDeliveryState } = require('../messaging/send-manual-customer-sms');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+
+const INTERLOCK_REFUSAL_CODE = 'MANUAL_REPLY_OUTCOME_UNRESOLVED';
+
+function classifyDeliveryCertainty(outcome) {
+  const fn = require('../messaging/send-customer-message').classifyDeliveryCertainty;
+  return typeof fn === 'function' ? fn(outcome) : null;
+}
+
+function isUncertainManualSmsOutcome(outcome) {
+  const state = typeof manualSmsDeliveryState === 'function'
+    ? manualSmsDeliveryState(outcome)
+    : (outcome?.manualSmsInterlock?.deliveryState || null);
+  return state === 'uncertain'
+    || [outcome, outcome?.providerOutcome].some((o) => o?.deliveryOutcome && classifyDeliveryCertainty(o) === 'unknown');
+}
+
+function uncertainManualSmsResponse(outcome) {
+  const code = outcome?.code || 'SMS_DELIVERY_UNCERTAIN';
+  return {
+    success: false,
+    error: 'The carrier did not confirm this text. It may still go out; check the thread and do not retry it.',
+    ...(code === INTERLOCK_REFUSAL_CODE ? { blocked: true } : { outcome_unknown: true }),
+    code,
+    mayHaveSent: true,
+    retry: false,
+    retryable: false,
+  };
+}
 
 let Anthropic;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
@@ -620,21 +648,21 @@ async function resolveReplyTarget({ email_id, customer_name, customer_id }, sour
     // Pinned recipient (Intelligence Bar confirm card, W0B): the proposal
     // resolved the customer and the operator approved THAT identity —
     // send to exactly that row, never a fresh name/email match.
-    const customer = await db('customers').where('id', customer_id).first();
+    const customer = await db('customers').where('id', customer_id).whereNull('deleted_at').first();
     return customer ? found(customer) : { error: 'Pinned customer no longer exists' };
   }
   if (email_id) {
     if (sourceEmail?.customer_id) {
-      const customer = await db('customers').where('id', sourceEmail.customer_id).first();
+      const customer = await db('customers').where('id', sourceEmail.customer_id).whereNull('deleted_at').first();
       // An attributed customer with no phone falls through to the address match.
       if (customer?.phone) return found(customer);
     }
     // Try matching by email address
-    const byAddress = sourceEmail ? await db('customers').where('email', sourceEmail.from_address).first() : null;
+    const byAddress = sourceEmail ? await db('customers').where('email', sourceEmail.from_address).whereNull('deleted_at').first() : null;
     return byAddress ? found(byAddress, { recipientSelected: false }) : { custName: customer_name, custId: null, phone: null, recipientSelected: true };
   }
   if (customer_name) {
-    const customer = await db('customers').where(function () {
+    const customer = await db('customers').whereNull('deleted_at').where(function () {
       const s = `%${customer_name}%`;
       this.whereILike('first_name', s).orWhereILike('last_name', s);
     }).first();
@@ -725,6 +753,7 @@ function acceptedReplyResult(accepted, extra) {
 
 async function replyViaSms({ email_id, customer_name, message, customer_id, _pinned_phone, _pinned_email }) {
   let providerOutcome = null;
+  let sendAttempted = false;
   try {
     const source = await pinnedSourceEmail(email_id, _pinned_email);
     if (source.refusal) return source.refusal;
@@ -735,7 +764,11 @@ async function replyViaSms({ email_id, customer_name, message, customer_id, _pin
     const refusal = await replyRecipientRefusal(target, message, _pinned_phone);
     if (refusal) return refusal;
 
+    sendAttempted = true;
     const smsResult = await sendReplyText(target, message, email_id);
+    if (isUncertainManualSmsOutcome(smsResult)) {
+      return uncertainManualSmsResponse(smsResult);
+    }
     if (!smsResult.sent) {
       return { error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' };
     }
@@ -760,6 +793,9 @@ async function replyViaSms({ email_id, customer_name, message, customer_id, _pin
         partial: !!email_id,
         warning: 'The provider accepted the SMS, but the local inbox or audit update failed. Check its status before retrying.',
       });
+    }
+    if (sendAttempted && isUncertainManualSmsOutcome(err)) {
+      return uncertainManualSmsResponse(err);
     }
     logger.error(`[intelligence-bar:email] reply_via_sms failed (code=${err.code || 'unknown'})`);
     return { error: err.message };

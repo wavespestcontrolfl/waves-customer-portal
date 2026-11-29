@@ -357,7 +357,7 @@ const shownAddress = (a) => ({ address_line1: a.address_line1 || null, address_l
 
 async function planAddressCorrection(input) {
   const invoiceId = uuid(input?.invoice_id);
-  const invoiceNumber = String(input?.invoice_number || '').trim();
+  const invoiceNumber = String(input?.invoice_number || '').trim().toUpperCase();
   if (!invoiceId === !invoiceNumber) return { error: 'Give exactly one of invoice_id or invoice_number.' };
 
   let corrected;

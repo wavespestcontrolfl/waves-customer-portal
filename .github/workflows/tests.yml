@@ -1265,9 +1265,11 @@ jobs:
         # untouched legacy code. PR events only: a push to main already ran
         # this on its PR.
         if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           files=$(git diff --name-only --diff-filter=ACMR \
-            "origin/${{ github.base_ref }}...HEAD" -- \
+            "origin/${BASE_REF}...HEAD" -- \
             '*.js' '*.jsx' '*.cjs' '*.mjs')
           if [ -n "$files" ]; then
             echo "$files"
