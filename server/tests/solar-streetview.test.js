@@ -67,6 +67,24 @@ describe('fetchSolarBuildingInsights', () => {
     expect(getMonthlyUsage().solar).toBe(1);
   });
 
+  it('prefers projected groundAreaMeters2 over pitched roof areaMeters2 when both are present', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        solarPotential: {
+          wholeRoofStats: { areaMeters2: 240, groundAreaMeters2: 190 },
+          roofSegmentStats: [{}, {}],
+          maxSunshineHoursPerYear: 1650,
+        },
+      }),
+    });
+
+    const result = await fetchSolarBuildingInsights(27.3364, -82.5307);
+
+    expect(result.buildingFootprintSqft).toBe(Math.round(190 * SQFT_PER_SQM));
+  });
+
   it('falls back to buildingStats.areaMeters2 when wholeRoofStats.areaMeters2 is absent', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
@@ -170,11 +188,13 @@ describe('fetchStreetViewContext', () => {
     });
     expect(global.fetch).toHaveBeenCalledTimes(2);
     expect(String(global.fetch.mock.calls[0][0])).toContain('/maps/api/streetview/metadata?');
+    expect(String(global.fetch.mock.calls[0][0])).toContain('source=outdoor');
     const imgUrl = String(global.fetch.mock.calls[1][0]);
     expect(imgUrl).toContain('/maps/api/streetview?');
     expect(imgUrl).toContain('size=640x480');
     expect(imgUrl).toContain('fov=80');
     expect(imgUrl).toContain('pitch=5');
+    expect(imgUrl).toContain('source=outdoor');
     expect(getMonthlyUsage().streetView).toBe(1);
   });
 

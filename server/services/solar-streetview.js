@@ -82,11 +82,12 @@ function parseCoordinates(lat, lng) {
   return { lat: latNum, lng: lngNum };
 }
 
-async function fetchWithTimeout(url, timeoutMs) {
+async function fetchWithTimeout(url, timeoutMs, readBody) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal });
+    const resp = await fetch(url, { signal: controller.signal });
+    return await readBody(resp);
   } finally {
     clearTimeout(timer);
   }
@@ -104,15 +105,26 @@ function formatImageryDate(raw) {
   return null;
 }
 
+function pickPositiveNumber(...candidates) {
+  for (const raw of candidates) {
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+  return null;
+}
+
 function extractSolarMetrics(data) {
   const potential = data?.solarPotential;
   if (!potential || typeof potential !== 'object') return null;
 
-  const wholeRoofSqm = Number(potential.wholeRoofStats?.areaMeters2);
-  const buildingSqm = Number(potential.buildingStats?.areaMeters2);
-  const areaSqm = Number.isFinite(wholeRoofSqm) && wholeRoofSqm > 0
-    ? wholeRoofSqm
-    : (Number.isFinite(buildingSqm) && buildingSqm > 0 ? buildingSqm : null);
+  // Prefer projected horizontal groundAreaMeters2 so pitched roofs do not inflate
+  // the building footprint; fall back to areaMeters2 when groundAreaMeters2 is absent.
+  const areaSqm = pickPositiveNumber(
+    potential.wholeRoofStats?.groundAreaMeters2,
+    potential.buildingStats?.groundAreaMeters2,
+    potential.wholeRoofStats?.areaMeters2,
+    potential.buildingStats?.areaMeters2,
+  );
 
   const buildingFootprintSqft = areaSqm !== null ? Math.round(areaSqm * SQFT_PER_SQM) : null;
   const roofSegmentCount = Array.isArray(potential.roofSegmentStats)
@@ -160,13 +172,14 @@ async function fetchSolarBuildingInsights(lat, lng, options = {}) {
   });
 
   try {
-    const resp = await fetchWithTimeout(`${SOLAR_ENDPOINT}?${params.toString()}`, timeoutMs);
-    if (!resp || !resp.ok) {
-      logger.warn(`Solar API buildingInsights unavailable (HTTP ${resp?.status || 'unknown'})`);
-      return null;
-    }
-    const data = await resp.json();
-    return extractSolarMetrics(data);
+    return await fetchWithTimeout(`${SOLAR_ENDPOINT}?${params.toString()}`, timeoutMs, async (resp) => {
+      if (!resp || !resp.ok) {
+        logger.warn(`Solar API buildingInsights unavailable (HTTP ${resp?.status || 'unknown'})`);
+        return null;
+      }
+      const data = await resp.json();
+      return extractSolarMetrics(data);
+    });
   } catch (err) {
     logger.warn(`Solar API buildingInsights failed: ${err.message}`);
     return null;
@@ -174,14 +187,15 @@ async function fetchSolarBuildingInsights(lat, lng, options = {}) {
 }
 
 async function fetchStreetViewMetadata(location, apiKey, timeoutMs) {
-  const metaParams = new URLSearchParams({ location, key: apiKey });
+  const metaParams = new URLSearchParams({ location, source: 'outdoor', key: apiKey });
   try {
-    const metaResp = await fetchWithTimeout(`${STREETVIEW_METADATA_ENDPOINT}?${metaParams.toString()}`, timeoutMs);
-    if (!metaResp || !metaResp.ok) {
-      logger.warn(`Street View metadata unavailable (HTTP ${metaResp?.status || 'unknown'})`);
-      return null;
-    }
-    return await metaResp.json();
+    return await fetchWithTimeout(`${STREETVIEW_METADATA_ENDPOINT}?${metaParams.toString()}`, timeoutMs, async (metaResp) => {
+      if (!metaResp || !metaResp.ok) {
+        logger.warn(`Street View metadata unavailable (HTTP ${metaResp?.status || 'unknown'})`);
+        return null;
+      }
+      return metaResp.json();
+    });
   } catch (err) {
     logger.warn(`Street View metadata check failed: ${err.message}`);
     return null;
@@ -193,21 +207,23 @@ async function fetchStreetViewImage(location, apiKey, timeoutMs) {
     size: '640x480',
     fov: '80',
     pitch: '5',
+    source: 'outdoor',
     location,
     key: apiKey,
   });
   try {
-    const imgResp = await fetchWithTimeout(`${STREETVIEW_IMAGE_ENDPOINT}?${imageParams.toString()}`, timeoutMs);
-    if (!imgResp || !imgResp.ok) {
-      logger.warn(`Street View image fetch unavailable (HTTP ${imgResp?.status || 'unknown'})`);
-      return null;
-    }
-    const buffer = await imgResp.arrayBuffer();
-    if (!buffer || buffer.byteLength === 0) return null;
+    return await fetchWithTimeout(`${STREETVIEW_IMAGE_ENDPOINT}?${imageParams.toString()}`, timeoutMs, async (imgResp) => {
+      if (!imgResp || !imgResp.ok) {
+        logger.warn(`Street View image fetch unavailable (HTTP ${imgResp?.status || 'unknown'})`);
+        return null;
+      }
+      const buffer = await imgResp.arrayBuffer();
+      if (!buffer || buffer.byteLength === 0) return null;
 
-    const rawMime = imgResp.headers?.get?.('content-type') || 'image/jpeg';
-    const mimeType = rawMime.split(';')[0].trim() || 'image/jpeg';
-    return { imageBase64: Buffer.from(buffer).toString('base64'), mimeType };
+      const rawMime = imgResp.headers?.get?.('content-type') || 'image/jpeg';
+      const mimeType = rawMime.split(';')[0].trim() || 'image/jpeg';
+      return { imageBase64: Buffer.from(buffer).toString('base64'), mimeType };
+    });
   } catch (err) {
     logger.warn(`Street View image fetch failed: ${err.message}`);
     return null;
