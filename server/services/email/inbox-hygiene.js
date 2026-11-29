@@ -907,7 +907,7 @@ async function reconcilePendingDrafts(now = new Date()) {
   const rows = await db('emails')
     .whereIn('draft_gmail_id', ['pending', 'pending_auto_send'])
     .where('draft_claimed_at', '<', staleCutoff)
-    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'classification', 'extracted_data', 'message_id', 'reply_to', 'received_at', 'authentication_results', 'customer_id', 'auto_action', 'lead_id', 'draft_gmail_id');
+    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'classification', 'extracted_data', 'message_id', 'reply_to', 'reply_to_invalid', 'received_at', 'authentication_results', 'customer_id', 'auto_action', 'lead_id', 'draft_gmail_id');
   const counts = { settled: 0, released: 0, redrafted: 0 };
   for (const row of rows) {
     try {
