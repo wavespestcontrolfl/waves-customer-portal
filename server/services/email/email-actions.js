@@ -1763,7 +1763,7 @@ async function checkLeadOpenForFirstTouch(effectiveLeadId, email) {
     }
     const leadEmail = normalizeAddress(leadRow.email);
     const fromEmail = normalizeAddress(email?.from_address);
-    if (leadEmail && fromEmail && leadEmail !== fromEmail) {
+    if (!leadEmail || !fromEmail || leadEmail !== fromEmail) {
       return { ok: false, reason: 'lead_email_mismatch' };
     }
     return { ok: true, customerId: leadRow.customer_id ?? null };

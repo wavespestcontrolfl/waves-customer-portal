@@ -111,7 +111,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     jest.clearAllMocks();
     mockDbOps = [];
     mockLeadWhereNullCols = [];
-    mockLeadRow = { status: 'new', service_interest: 'General pest control', customer_id: null, deleted_at: null };
+    mockLeadRow = { status: 'new', service_interest: 'General pest control', customer_id: null, deleted_at: null, email: 'alex@example.com' };
     mockEmailRow = null;
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
@@ -318,7 +318,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
         extracted: { property_type: 'residential' },
       }),
     };
-    mockLeadRow = { status: 'new', service_interest: 'Subterranean termite treatment' };
+    mockLeadRow = { status: 'new', service_interest: 'Subterranean termite treatment', email: 'alex@example.com' };
 
     const res = await draftReplyForEmail(makeLeadEmail({ subject: 'Question about my home', body_text: 'Please send info for our house.' }), {
       customer: null,
@@ -335,7 +335,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
 
     // Staff already called the lead (status !== 'new') → keep as draft
-    mockLeadRow = { status: 'contacted', service_interest: 'Ants' };
+    mockLeadRow = { status: 'contacted', service_interest: 'Ants', email: 'alex@example.com' };
     const contactedRes = await draftReplyForEmail(makeLeadEmail(), {
       customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
     });
@@ -343,7 +343,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
 
     // Model invents a price → downgrade to draft
-    mockLeadRow = { status: 'new', service_interest: 'Ants' };
+    mockLeadRow = { status: 'new', service_interest: 'Ants', email: 'alex@example.com' };
     mockDispatchWithFallback.mockResolvedValueOnce({
       ok: true,
       text: 'Hi there,\n\nGeneral pest control for your home is $39/month. Reply to get started!',
@@ -390,12 +390,19 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(commFlagRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
 
-    // Lead email differs from inbound From → downgraded to draft
+    // Lead email differs from inbound From OR cleared by staff (null) → downgraded to draft
     mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, email: 'different@example.com' };
     const mismatchRes = await draftReplyForEmail(makeLeadEmail(), {
       customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
     });
     expect(mismatchRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, email: null };
+    const clearedEmailRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(clearedEmailRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
 
     // Standalone booking confirmation ("Your appointment is confirmed.") → downgraded to draft
