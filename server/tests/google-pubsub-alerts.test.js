@@ -72,11 +72,22 @@ describe('google-pubsub-alerts', () => {
   });
 
   describe('verifyPubSubPushRequest', () => {
-    test('fails closed with 503 when neither token nor OIDC audience is configured', async () => {
+    test('fails closed with 503 when neither token nor complete OIDC config (audience + email) is set', async () => {
       const res = await verifyPubSubPushRequest({
         headers: { 'x-goog-pubsub-token': 'anything' },
       });
       expect(res).toEqual({
+        ok: false,
+        status: 503,
+        reason: 'verification_token_not_configured',
+      });
+
+      // Audience without expected service-account email must still fail closed!
+      process.env.GOOGLE_PUBSUB_OIDC_AUDIENCE = 'https://portal.wavespestcontrol.com/api/webhooks/google-pubsub';
+      const resMissingEmail = await verifyPubSubPushRequest({
+        headers: { authorization: 'Bearer any.oidc.jwt' },
+      });
+      expect(resMissingEmail).toEqual({
         ok: false,
         status: 503,
         reason: 'verification_token_not_configured',
@@ -181,49 +192,56 @@ describe('google-pubsub-alerts', () => {
       })).toMatchObject({ ok: false, status: 400 });
     });
 
-    test('triggers awaited Gmail incremental sync and schedules a trailing sync during cooldown', async () => {
+    test('triggers awaited Gmail incremental sync and returns retryable 429 during cooldown', async () => {
       const envelope = encodeEnvelope({
         emailAddress: 'contact@wavespestcontrol.com',
         historyId: '987654',
       });
 
-      const first = await handlePubSubPush(envelope, { now: 10_000, cooldownMs: 50 });
+      const first = await handlePubSubPush(envelope, { now: 10_000, cooldownMs: 5000 });
       expect(first).toEqual({ ok: true, kind: 'gmail', triggered: true });
       expect(emailSync.syncEmails).toHaveBeenCalledTimes(1);
 
-      // Within cooldown — coalesced into a trailing sync
-      const second = await handlePubSubPush(envelope, { now: 10_010, cooldownMs: 50 });
+      // Within cooldown — returns retryable 429 so Pub/Sub durably redelivers
+      const second = await handlePubSubPush(envelope, { now: 12_000, cooldownMs: 5000 });
       expect(second).toEqual({
-        ok: true,
-        kind: 'gmail',
-        triggered: false,
-        reason: 'cooldown',
-        trailingScheduled: true,
+        ok: false,
+        status: 429,
+        error: 'Sync cooldown active — retry',
+        retryAfterSec: 3,
       });
       expect(emailSync.syncEmails).toHaveBeenCalledTimes(1);
 
-      // Wait for trailing timer to fire
-      await new Promise((r) => setTimeout(r, 80));
+      // After cooldown expires — triggers again
+      const third = await handlePubSubPush(envelope, { now: 15_001, cooldownMs: 5000 });
+      expect(third).toEqual({ ok: true, kind: 'gmail', triggered: true });
       expect(emailSync.syncEmails).toHaveBeenCalledTimes(2);
     });
 
-    test('returns 500 when Gmail sync fails so Pub/Sub retries delivery', async () => {
+    test('returns 500 when Gmail sync rejects OR resolves with an error/incomplete result', async () => {
       emailSync.syncEmails.mockRejectedValueOnce(new Error('DB connection lost'));
-      const res = await handlePubSubPush(encodeEnvelope({
+      const rejected = await handlePubSubPush(encodeEnvelope({
         emailAddress: 'contact@wavespestcontrol.com',
         historyId: '101',
       }));
-      expect(res).toEqual({ ok: false, status: 500, error: 'Gmail incremental sync failed' });
+      expect(rejected).toEqual({ ok: false, status: 500, error: 'Gmail incremental sync failed' });
+
+      emailSync.syncEmails.mockResolvedValueOnce({ newEmails: 0, error: 'Gmail not connected' });
+      const resolvedErr = await handlePubSubPush(encodeEnvelope({
+        emailAddress: 'contact@wavespestcontrol.com',
+        historyId: '102',
+      }));
+      expect(resolvedErr).toEqual({ ok: false, status: 500, error: 'Gmail incremental sync incomplete' });
     });
 
-    test('uses targeted syncSingleReview when GBP review push names a review resource', async () => {
+    test('uses targeted syncSingleReview and returns retryable 500 on busy lock or storage failure', async () => {
       const reviewName = 'accounts/111/locations/222/reviews/abc123';
       const newReview = encodeEnvelope({
         type: 'NEW_REVIEW',
         review: reviewName,
       });
 
-      const first = await handlePubSubPush(newReview, { now: 20_000, cooldownMs: 50 });
+      const first = await handlePubSubPush(newReview, { now: 20_000, cooldownMs: 5000 });
       expect(first).toEqual({
         ok: true,
         kind: 'gbp_review',
@@ -234,24 +252,39 @@ describe('google-pubsub-alerts', () => {
       expect(googleBusiness.syncSingleReview).toHaveBeenCalledWith(reviewName);
       expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
 
-      // Burst UPDATED_REVIEW during cooldown schedules trailing single-review sync
+      // Burst UPDATED_REVIEW during cooldown returns retryable 429
       const updatedReviewName = 'accounts/111/locations/222/reviews/xyz789';
       const second = await handlePubSubPush(
         encodeEnvelope({ notificationType: 'UPDATED_REVIEW', review: updatedReviewName }),
-        { now: 20_010, cooldownMs: 50 }
+        { now: 21_000, cooldownMs: 5000 }
       );
-      expect(second).toMatchObject({
-        ok: true,
-        kind: 'gbp_review',
-        eventType: 'UPDATED_REVIEW',
-        triggered: false,
-        reason: 'cooldown',
-        trailingScheduled: true,
+      expect(second).toEqual({
+        ok: false,
+        status: 429,
+        error: 'Sync cooldown active — retry',
+        retryAfterSec: 4,
       });
 
-      await new Promise((r) => setTimeout(r, 80));
-      expect(googleBusiness.syncSingleReview).toHaveBeenCalledWith(updatedReviewName);
-      expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
+      // After cooldown, busy lock returns retryable 500
+      googleBusiness.syncSingleReview.mockResolvedValueOnce({ synced: 0, new: 0, skipped: 'lease_held' });
+      const locked = await handlePubSubPush(
+        encodeEnvelope({ notificationType: 'UPDATED_REVIEW', review: updatedReviewName }),
+        { now: 26_000, cooldownMs: 5000 }
+      );
+      expect(locked).toEqual({ ok: false, status: 500, error: 'GBP review sync incomplete' });
+
+      // Unknown location is non-retryable 200 no-op
+      googleBusiness.syncSingleReview.mockResolvedValueOnce({ synced: 0, new: 0, skipped: 'unknown_location' });
+      const unknown = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: 'accounts/999/locations/888/reviews/r1' }),
+        { now: 26_001, cooldownMs: 5000 }
+      );
+      expect(unknown).toMatchObject({
+        ok: true,
+        kind: 'gbp_review',
+        triggered: false,
+        reason: 'unknown_location',
+      });
     });
 
     test('falls back to syncAllReviews only when GBP push has no review resource name', async () => {

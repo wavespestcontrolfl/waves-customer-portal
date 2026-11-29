@@ -499,22 +499,28 @@ class GoogleBusinessService {
       return { synced: 0, new: 0, skipped: 'invalid_review_resource' };
     }
     const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
-    const loc = WAVES_LOCATIONS.find(
-      (l) => l.googleLocationResourceName === locationResource || l.googleAccountId === match[1],
-    );
+    const loc = WAVES_LOCATIONS.find((l) => l.googleLocationResourceName === locationResource);
     if (!loc) {
       return { synced: 0, new: 0, skipped: 'unknown_location' };
     }
     await require('./review-low-rating-alert').recordActivation();
+    const pendingUnlinked = [];
     const cycle = await runExclusive(`gbp-review-sync:${loc.id}`, async () => {
       const review = await this.getReview(reviewResourceName, loc.id);
-      const pendingUnlinked = [];
       const locRestored = [];
       const feed = await this._storeGbpFeed(loc, [review], new Date(), pendingUnlinked, locRestored);
+      await this._notifyRestoredReviews(locRestored);
       return { synced: feed.stored, new: feed.inserted, errors: feed.errors };
-    });
+    }, { recordHealth: false });
     if (cycle && cycle.skipped) {
       return { synced: 0, new: 0, skipped: cycle.reason || 'lease_held' };
+    }
+    for (const row of pendingUnlinked) {
+      const autoLinked = await this._attemptClickAutoLink(row);
+      if (!autoLinked) await this._notifyUnlinkedReview(row);
+    }
+    if (cycle && cycle.synced > 0) {
+      await require('./review-low-rating-alert').syncLowRatingReviewAlerts();
     }
     return cycle;
   }

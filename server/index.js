@@ -610,6 +610,9 @@ app.use('/api/public/reservice', require('./routes/reservice-public').reserviceP
 app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
 app.use('/api/public/estimates', require('./middleware/no-store').noStore);
 app.use('/api/visit-summary', require('./middleware/no-store').noStore);
+// Google Cloud Pub/Sub push webhook: stamp privacy headers before the global
+// /api limiter (429) and body parser (400/413) per docs/public-route-contracts.md.
+app.use('/api/webhooks/google-pubsub', require('./middleware/no-store').noStore);
 // Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
 // SetupIntent client secret, a terminal bearer token, a customer name or the
 // saved card's details. Privacy headers land BEFORE the mint's dark-gate 404,

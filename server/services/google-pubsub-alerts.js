@@ -3,15 +3,16 @@
  *
  * Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default).
  *
- * - verifyPubSubPushRequest(req): fail-closed authentication supporting both
- *   shared static token (GOOGLE_PUBSUB_VERIFICATION_TOKEN via timingSafeEqual)
- *   and Google Cloud Pub/Sub OIDC Bearer ID tokens (GOOGLE_PUBSUB_OIDC_AUDIENCE,
- *   optional GOOGLE_PUBSUB_OIDC_EMAIL). Static query/header tokens are never
- *   shadowed by an attached OIDC Bearer header.
- * - handlePubSubPush(body): decodes base64 JSON envelope, awaits bounded
- *   incremental Gmail sync or targeted GBP review sync (returning 500 on failure
- *   so Pub/Sub retries), and coalesces burst pushes during cooldown into a
- *   scheduled trailing sync so no change waits for hourly polling.
+ * - verifyPubSubPushRequest(req): fail-closed authentication supporting:
+ *   1. Shared static token (GOOGLE_PUBSUB_VERIFICATION_TOKEN via timingSafeEqual)
+ *      checked across x-goog-pubsub-token, ?token=, and Authorization: Bearer.
+ *   2. Google Cloud Pub/Sub OIDC Bearer ID tokens requiring BOTH
+ *      GOOGLE_PUBSUB_OIDC_AUDIENCE AND GOOGLE_PUBSUB_OIDC_EMAIL (verified via
+ *      OAuth2Client.verifyIdToken).
+ * - handlePubSubPush(body): decodes base64 JSON envelope, enforces an in-memory
+ *   burst cooldown (returning retryable 429 + retryAfterSec so Pub/Sub durably
+ *   redelivers after cooldown without volatile in-memory timers), awaits bounded
+ *   sync completion, and returns retryable 500 on any sync error/skip/timeout.
  * - renewGmailWatch(): calls Gmail users.watch to keep the 7-day push watch active.
  * - configureGbpNotifications(): reads existing GBP notificationSetting first,
  *   rejects an existing topic mismatch, merges NEW_REVIEW/UPDATED_REVIEW types
@@ -27,12 +28,9 @@ const DEFAULT_ACK_TIMEOUT_MS = 8000;
 const GBP_REVIEW_EVENTS = new Set(['NEW_REVIEW', 'UPDATED_REVIEW']);
 const ACCOUNT_NAME_RE = /^accounts\/[A-Za-z0-9_-]+$/;
 const REVIEW_RESOURCE_RE = /^accounts\/\d+\/locations\/\d+\/reviews\/[A-Za-z0-9_-]+$/;
+const NON_RETRYABLE_GBP_SKIPS = new Set(['unknown_location', 'invalid_review_resource']);
 
 const lastTriggerAt = new Map();
-const trailingTimers = new Map();
-const pendingGbpReviews = new Set();
-let pendingGbpFullFallback = false;
-let pendingGmailSync = false;
 
 let _oidcClient = null;
 function getOidcClient() {
@@ -45,13 +43,6 @@ function getOidcClient() {
 
 function resetCooldowns() {
   lastTriggerAt.clear();
-  for (const timer of trailingTimers.values()) {
-    clearTimeout(timer);
-  }
-  trailingTimers.clear();
-  pendingGbpReviews.clear();
-  pendingGbpFullFallback = false;
-  pendingGmailSync = false;
 }
 
 function getCooldownMs(overrideMs) {
@@ -98,10 +89,10 @@ async function verifyOidcBearerToken(bearerToken, audience, expectedEmail, verif
     if (!payload || payload.email_verified !== true) {
       return { ok: false, status: 403, reason: 'invalid_oidc_token' };
     }
-    if (expectedEmail && String(payload.email || '').toLowerCase() !== expectedEmail.toLowerCase()) {
+    if (String(payload.email || '').toLowerCase() !== expectedEmail.toLowerCase()) {
       return { ok: false, status: 403, reason: 'oidc_email_mismatch' };
     }
-    return { ok: true, method: 'oidc', email: payload.email || null };
+    return { ok: true, method: 'oidc', email: payload.email };
   } catch {
     return { ok: false, status: 403, reason: 'invalid_oidc_token' };
   }
@@ -111,8 +102,9 @@ async function verifyPubSubPushRequest(req, options = {}) {
   const expectedToken = String(process.env.GOOGLE_PUBSUB_VERIFICATION_TOKEN || '').trim();
   const oidcAudience = String(process.env.GOOGLE_PUBSUB_OIDC_AUDIENCE || '').trim();
   const expectedEmail = String(process.env.GOOGLE_PUBSUB_OIDC_EMAIL || '').trim();
+  const oidcEnabled = Boolean(oidcAudience && expectedEmail);
 
-  if (!expectedToken && !oidcAudience) {
+  if (!expectedToken && !oidcEnabled) {
     return { ok: false, status: 503, reason: 'verification_token_not_configured' };
   }
 
@@ -123,13 +115,11 @@ async function verifyPubSubPushRequest(req, options = {}) {
     return { ok: false, status: 401, reason: 'missing_token' };
   }
 
-  // Check static shared token across header, query, and bearer so an OIDC
-  // Bearer header never shadows a valid ?token= query parameter.
   if (expectedToken && staticCandidates.some((c) => timingSafeTokenEqual(c, expectedToken))) {
     return { ok: true, method: 'token' };
   }
 
-  if (oidcAudience && bearerToken) {
+  if (oidcEnabled && bearerToken) {
     return verifyOidcBearerToken(bearerToken, oidcAudience, expectedEmail, options.verifyIdToken);
   }
 
@@ -165,18 +155,13 @@ function awaitBounded(promise, timeoutMs, label) {
   });
 }
 
-function scheduleTrailingTimer(kind, delayMs, runner) {
-  if (trailingTimers.has(kind)) return;
-  const timer = setTimeout(async () => {
-    trailingTimers.delete(kind);
-    try {
-      await runner();
-    } catch (err) {
-      logger.error(`[google-pubsub] Trailing ${kind} sync failed: ${err?.message || err}`);
-    }
-  }, Math.max(1, delayMs));
-  if (typeof timer.unref === 'function') timer.unref();
-  trailingTimers.set(kind, timer);
+function checkCooldown(kind, now, cooldownMs) {
+  const prev = lastTriggerAt.get(kind);
+  if (prev !== undefined && now - prev < cooldownMs) {
+    const retryAfterSec = Math.max(1, Math.ceil((cooldownMs - (now - prev)) / 1000));
+    return { ok: false, status: 429, error: 'Sync cooldown active — retry', retryAfterSec };
+  }
+  return null;
 }
 
 function extractReviewResourceName(payload) {
@@ -185,30 +170,23 @@ function extractReviewResourceName(payload) {
   return REVIEW_RESOURCE_RE.test(trimmed) ? trimmed : null;
 }
 
-async function runGbpReviewSync(googleBusiness, reviewResourceName) {
-  if (reviewResourceName && typeof googleBusiness.syncSingleReview === 'function') {
-    return googleBusiness.syncSingleReview(reviewResourceName);
-  }
-  return googleBusiness.syncAllReviews();
+function isGmailSyncIncomplete(result) {
+  if (!result || typeof result !== 'object') return false;
+  return Boolean(result.error || result.ok === false || result.retry === true || result.skipped);
 }
 
 async function handleGmailPush(now, cooldownMs, ackTimeoutMs, options) {
-  const emailSync = options.emailSync || require('./email/email-sync');
-  const prev = lastTriggerAt.get('gmail');
-  if (prev !== undefined && now - prev < cooldownMs) {
-    pendingGmailSync = true;
-    scheduleTrailingTimer('gmail', cooldownMs - (now - prev), async () => {
-      if (!pendingGmailSync) return;
-      pendingGmailSync = false;
-      lastTriggerAt.set('gmail', Date.now());
-      await emailSync.syncEmails();
-    });
-    return { ok: true, kind: 'gmail', triggered: false, reason: 'cooldown', trailingScheduled: true };
-  }
+  const cooldownHit = checkCooldown('gmail', now, cooldownMs);
+  if (cooldownHit) return cooldownHit;
 
-  lastTriggerAt.set('gmail', now);
+  const emailSync = options.emailSync || require('./email/email-sync');
   try {
-    await awaitBounded(emailSync.syncEmails(), ackTimeoutMs, 'Gmail incremental sync');
+    const syncResult = await awaitBounded(emailSync.syncEmails(), ackTimeoutMs, 'Gmail incremental sync');
+    if (isGmailSyncIncomplete(syncResult)) {
+      logger.warn(`[google-pubsub] Gmail sync incomplete: ${syncResult.error || syncResult.skipped || 'retry_required'}`);
+      return { ok: false, status: 500, error: 'Gmail incremental sync incomplete' };
+    }
+    lastTriggerAt.set('gmail', now);
     return { ok: true, kind: 'gmail', triggered: true };
   } catch (err) {
     logger.error(`[google-pubsub] Gmail incremental sync failed: ${err?.message || err}`);
@@ -216,56 +194,50 @@ async function handleGmailPush(now, cooldownMs, ackTimeoutMs, options) {
   }
 }
 
-async function drainPendingGbpTrailing(googleBusiness) {
-  const reviews = [...pendingGbpReviews];
-  const needFull = pendingGbpFullFallback;
-  pendingGbpReviews.clear();
-  pendingGbpFullFallback = false;
-  lastTriggerAt.set('gbp_review', Date.now());
-
-  if (needFull) {
-    await googleBusiness.syncAllReviews();
-    return;
-  }
-  for (const reviewName of reviews) {
-    await runGbpReviewSync(googleBusiness, reviewName);
-  }
-}
-
-async function handleGbpReviewPush(payload, reviewEventType, now, cooldownMs, ackTimeoutMs, options) {
-  const googleBusiness = options.googleBusiness || require('./google-business');
-  const reviewResourceName = extractReviewResourceName(payload);
-  const prev = lastTriggerAt.get('gbp_review');
-
-  if (prev !== undefined && now - prev < cooldownMs) {
-    if (reviewResourceName) pendingGbpReviews.add(reviewResourceName);
-    else pendingGbpFullFallback = true;
-    scheduleTrailingTimer('gbp_review', cooldownMs - (now - prev), () => drainPendingGbpTrailing(googleBusiness));
+function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType) {
+  if (syncResult?.skipped && NON_RETRYABLE_GBP_SKIPS.has(syncResult.skipped)) {
     return {
       ok: true,
       kind: 'gbp_review',
       eventType: reviewEventType,
       review: reviewResourceName,
       triggered: false,
-      reason: 'cooldown',
-      trailingScheduled: true,
+      reason: syncResult.skipped,
     };
   }
+  const hasErrors = Array.isArray(syncResult?.errors) && syncResult.errors.length > 0;
+  const targetedStoredNothing = Boolean(reviewResourceName) && syncResult && syncResult.synced === 0;
+  if (syncResult?.skipped || syncResult?.error || hasErrors || targetedStoredNothing) {
+    return { ok: false, status: 500, error: 'GBP review sync incomplete' };
+  }
+  return {
+    ok: true,
+    kind: 'gbp_review',
+    eventType: reviewEventType,
+    review: reviewResourceName,
+    triggered: true,
+  };
+}
 
-  lastTriggerAt.set('gbp_review', now);
+async function handleGbpReviewPush(payload, reviewEventType, now, cooldownMs, ackTimeoutMs, options) {
+  const cooldownHit = checkCooldown('gbp_review', now, cooldownMs);
+  if (cooldownHit) return cooldownHit;
+
+  const googleBusiness = options.googleBusiness || require('./google-business');
+  const reviewResourceName = extractReviewResourceName(payload);
+  const runSync = () => (
+    reviewResourceName && typeof googleBusiness.syncSingleReview === 'function'
+      ? googleBusiness.syncSingleReview(reviewResourceName)
+      : googleBusiness.syncAllReviews()
+  );
+
   try {
-    await awaitBounded(
-      runGbpReviewSync(googleBusiness, reviewResourceName),
-      ackTimeoutMs,
-      `GBP review sync (${reviewEventType})`
-    );
-    return {
-      ok: true,
-      kind: 'gbp_review',
-      eventType: reviewEventType,
-      review: reviewResourceName,
-      triggered: true,
-    };
+    const syncResult = await awaitBounded(runSync(), ackTimeoutMs, `GBP review sync (${reviewEventType})`);
+    const outcome = evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType);
+    if (outcome.ok && outcome.triggered) {
+      lastTriggerAt.set('gbp_review', now);
+    }
+    return outcome;
   } catch (err) {
     logger.error(`[google-pubsub] GBP review sync (${reviewEventType}) failed: ${err?.message || err}`);
     return { ok: false, status: 500, error: 'GBP review sync failed' };

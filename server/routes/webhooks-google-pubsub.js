@@ -1,15 +1,18 @@
 /**
  * Google Cloud Pub/Sub Push Webhook
  *
- * Mounted at POST /api/webhooks/google-pubsub (after express.json() in index.js).
+ * Mounted at POST /api/webhooks/google-pubsub (after express.json() in index.js;
+ * pre-limiter/pre-parser privacy headers mounted via middleware/no-store in index.js
+ * and re-stamped here).
  * Always verifies push authentication FIRST (fail-closed static token or OIDC
- * Bearer ID token) before checking GATE_GOOGLE_PUBSUB_ALERTS so unauthenticated
- * callers always receive 401/403/503.
+ * Bearer ID token with audience + service-account email) before checking
+ * GATE_GOOGLE_PUBSUB_ALERTS so unauthenticated callers always receive 401/403/503.
  *
  * When the gate is off (after auth succeeds), returns 200 { ok: true, skipped: 'gate_off' }
  * to prevent Pub/Sub exponential retry storms if a subscription already points here.
- * When live, awaits the bounded sync before acknowledging 200 and returns 500 on
- * failure/timeout so Pub/Sub retries delivery.
+ * When live, awaits bounded sync completion before acknowledging 200; returns
+ * retryable 429 (with Retry-After) during burst cooldown and 500 on sync
+ * failure/incomplete/timeout so Pub/Sub durably retries delivery.
  */
 
 const express = require('express');
@@ -38,6 +41,9 @@ router.post('/', async (req, res) => {
 
   const result = await handlePubSubPush(req.body);
   if (!result.ok) {
+    if (result.retryAfterSec) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+    }
     return res.status(result.status || 400).json({ ok: false, error: result.error });
   }
 
