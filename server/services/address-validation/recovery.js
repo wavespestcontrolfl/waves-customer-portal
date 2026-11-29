@@ -130,18 +130,30 @@ function numberedRouteRespelling(street) {
   return key;
 }
 
-/** Places Autocomplete → array of prediction descriptions ([] on zero results, null on API failure). */
+/** Places Autocomplete (New) → array of prediction descriptions ([] on zero results, null on API failure). */
 async function fetchAutocompletePredictions(input, { deadline = newDeadline() } = {}) {
   const key = GOOGLE_KEY();
   if (!key) return null;
   try {
-    const url = 'https://maps.googleapis.com/maps/api/place/autocomplete/json'
-      + `?input=${encodeURIComponent(input)}&types=address&components=country:us&key=${key}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(remainingMs(deadline)) });
+    const res = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': key,
+        'X-Goog-FieldMask': 'suggestions.placePrediction.text.text',
+      },
+      body: JSON.stringify({
+        input,
+        includedPrimaryTypes: ['street_address', 'premise', 'subpremise'],
+        includedRegionCodes: ['us'],
+      }),
+      signal: AbortSignal.timeout(remainingMs(deadline)),
+    });
     if (!res.ok) return null;
     const data = await res.json();
-    if (data.status !== 'OK' && data.status !== 'ZERO_RESULTS') return null;
-    return (data.predictions || []).map((p) => p.description).filter(Boolean);
+    return (data.suggestions || [])
+      .map((s) => s.placePrediction?.text?.text)
+      .filter(Boolean);
   } catch {
     return null;
   }
