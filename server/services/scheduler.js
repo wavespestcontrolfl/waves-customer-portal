@@ -8094,7 +8094,8 @@ function initScheduledJobs() {
         // refused for a blank or safety verifier (refused_blank / refused_verifier)
         // are not drafts this agent created.
         const drafted = emails.filter(e => e.draft_gmail_id
-          && !['pending', 'reconciled_existing_draft', 'reconciled_replied', 'refused_blank', 'refused_verifier'].includes(e.draft_gmail_id)).length;
+          && !['pending', 'pending_auto_send', 'reconciled_existing_draft', 'reconciled_replied', 'refused_blank', 'refused_verifier'].includes(e.draft_gmail_id)
+          && !String(e.draft_gmail_id).startsWith('auto_sent:')).length;
         if (drafted > 0) parts.push(`${drafted} repl${drafted > 1 ? 'ies' : 'y'} drafted`);
 
         // Follow-up nudges: inbound conversation mail nobody has answered.
