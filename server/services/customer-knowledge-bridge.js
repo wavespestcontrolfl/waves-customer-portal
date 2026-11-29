@@ -35,6 +35,7 @@ const { redactAccessCodes } = require('./context-aggregator');
 const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
 const { reentrySafetyClaimFinding } = require('./content/content-guardrails');
 const { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES } = require('./knowledge/customer-safe-categories');
+const { CITY_COUNTY } = require('../config/address-county');
 
 const CUSTOMER_SAFE_SOURCES = Object.freeze(['species', 'jurisdiction', 'kb']);
 const MAX_SNIPPETS = 2;
@@ -45,7 +46,14 @@ const RETIRED_BRAND_RE = /\bWaves\s+(?:Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|
 const URL_RE = /(?:https?:\/\/|www\.|\/pay\/|\/reservice\/|\/receipt\/|\/l\/[a-z0-9]+)/i;
 const PRICE_RE = /\$\s*\d/;
 const PROMPT_INJECTION_LINE_RE = /(?:^|\n)\s*(?:ignore\s+(?:all\s+|your\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+|previous\s+)?instructions|system\s*:|assistant\s*:|developer\s*:|you\s+are\s+now\b|new\s+instructions\s*:)/i;
-const JURISDICTION_INTENT_RE = /\b(?:fertiliz\w*|blackout|summer\s+ban|nitrogen|phosphorus|ordinance|county\s+rule|manatee|sarasota|charlotte|bradenton|venice|north\s+port|lakewood\s+ranch|parrish|palmetto)\b/i;
+const JURISDICTION_INTENT_RE = /\b(?:fertiliz\w*|blackout|summer\s+ban|nitrogen|phosphorus|ordinance|county\s+rule|manatee|sarasota|charlotte|bradenton|venice|north\s+port|lakewood\s+ranch|parrish|palmetto|ellenton|nokomis|osprey|siesta\s+key|port\s+charlotte|punta\s+gorda|englewood|longboat\s+key)\b/i;
+const UNRESOLVED_SWFL_PLACE_RE = /\b(?:lakewood\s+ranch|longboat\s+key|englewood|university\s+park|city\s+of\s+[a-z][a-z\s]{1,24}|[a-z]+\s+county)\b/i;
+const SORTED_CITY_ENTRIES = Object.entries(CITY_COUNTY).sort((a, b) => b[0].length - a[0].length);
+
+function containsWordPhrase(haystack, phrase) {
+  const escaped = String(phrase || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return Boolean(escaped && new RegExp(`\\b${escaped}\\b`, 'i').test(haystack));
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -130,21 +138,37 @@ async function lookupApprovedSpecies(query, dbConn) {
   }
 }
 
-function matchJurisdictionInText(candidates, text) {
+function findCountywideRow(candidates, countyName) {
+  const target = String(countyName || '').trim().toLowerCase();
+  if (!target) return null;
+  return candidates.find((r) => !String(r.municipality || '').trim() && String(r.county || '').trim().toLowerCase() === target) || null;
+}
+
+function resolveJurisdictionInText(candidates, text) {
   const haystack = String(text || '').toLowerCase();
-  if (!haystack.trim()) return null;
-  // Prefer exact municipality match; fall back ONLY to countywide rows (no municipality).
-  const muniMatch = candidates.find((r) => {
-    const muni = String(r.municipality || '').trim().toLowerCase();
-    return muni && haystack.includes(muni);
-  });
-  if (muniMatch) return muniMatch;
+  if (!haystack.trim()) return { kind: 'none', row: null };
+  // 1. Exact municipality row match (longest first)
+  const muniCandidates = candidates
+    .filter((r) => String(r.municipality || '').trim())
+    .sort((a, b) => String(b.municipality).length - String(a.municipality).length);
+  const muniMatch = muniCandidates.find((r) => containsWordPhrase(haystack, String(r.municipality).trim()));
+  if (muniMatch) return { kind: 'row', row: muniMatch };
+  // 2. Canonical SW Florida city -> county map (e.g., Bradenton -> Manatee County)
+  const cityHit = SORTED_CITY_ENTRIES.find(([city]) => containsWordPhrase(haystack, city));
+  if (cityHit) {
+    const row = findCountywideRow(candidates, cityHit[1]);
+    return row ? { kind: 'row', row } : { kind: 'unresolved', row: null };
+  }
+  // 3. Explicit countywide match (strictly !municipality)
   const countyMatch = candidates.find((r) => {
     const muni = String(r.municipality || '').trim();
-    const county = String(r.county || '').trim().toLowerCase();
-    return !muni && county && haystack.includes(county);
+    const county = String(r.county || '').trim();
+    return !muni && county && containsWordPhrase(haystack, county);
   });
-  return countyMatch || null;
+  if (countyMatch) return { kind: 'row', row: countyMatch };
+  // 4. An explicit straddling or unrecognized place was named -> withhold instead of falling back to home address
+  if (UNRESOLVED_SWFL_PLACE_RE.test(haystack)) return { kind: 'unresolved', row: null };
+  return { kind: 'none', row: null };
 }
 
 function matchJurisdictionRow(rows, query, locationHint) {
@@ -154,9 +178,12 @@ function matchJurisdictionRow(rows, query, locationHint) {
     newest.set(r.jurisdiction_id, r);
   }
   const candidates = [...newest.values()];
-  // Resolve an explicitly named jurisdiction in the question FIRST; fall back to
-  // the customer's service address only when the question leaves location unspecified.
-  return matchJurisdictionInText(candidates, query) || matchJurisdictionInText(candidates, locationHint);
+  // Resolve an explicitly named city/county in the question FIRST; withhold if
+  // an explicit place cannot be resolved cleanly; use service address only when unspecified.
+  const fromQuery = resolveJurisdictionInText(candidates, query);
+  if (fromQuery.kind === 'row') return fromQuery.row;
+  if (fromQuery.kind === 'unresolved') return null;
+  return resolveJurisdictionInText(candidates, locationHint).row;
 }
 
 async function lookupPublicJurisdictionRules(query, locationHint, dbConn) {

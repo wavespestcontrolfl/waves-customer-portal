@@ -203,18 +203,27 @@ async function loadLatestCompletedRecords(customerId, dbConn) {
   return rows.filter((r) => dateOnlyString(r.service_date) === latestDay);
 }
 
+function emailReceivedDateET(email) {
+  if (!email?.received_at) return null;
+  const d = email.received_at instanceof Date ? email.received_at : new Date(email.received_at);
+  return Number.isNaN(d.getTime()) ? null : etDateString(d);
+}
+
 async function loadLabelFactsBlock(customerId, email, inboundText, threadMessages, dbConn) {
   if (!customerId || !LABEL_INTENT_RE.test(inboundText)) return '';
   try {
     const labelFactsMod = require('../sms-label-facts');
     const { inboundTexts, inboundDates, renderedTexts } = buildLabelThreadContext(email, inboundText, threadMessages);
+    // Keep current-date freshness check in readLastVisitLabelFacts, while anchoring
+    // relative words ("today", "yesterday") in labelFactsForInbound to received_at in ET.
     const rawFacts = await labelFactsMod.readLastVisitLabelFacts({
       customerId,
       conn: dbConn,
       inbound: inboundTexts,
     });
+    const emailDateET = emailReceivedDateET(email);
     const scopedFacts = labelFactsMod.labelFactsForInbound
-      ? labelFactsMod.labelFactsForInbound(rawFacts, inboundTexts, etDateString(), renderedTexts, inboundDates)
+      ? labelFactsMod.labelFactsForInbound(rawFacts, inboundTexts, emailDateET, renderedTexts, inboundDates)
       : rawFacts;
     if (!scopedFacts) return '';
     return String(labelFactsMod.renderLabelFactsSection(scopedFacts) || '').trim();
@@ -222,6 +231,30 @@ async function loadLabelFactsBlock(customerId, email, inboundText, threadMessage
     logger.warn(`[email-draft-parity] label facts skipped: ${err.code || err.name || 'error'}`);
     return '';
   }
+}
+
+function formatPrepGuideBlock(guide) {
+  if (!guide || !Array.isArray(guide.sections) || !guide.sections.length) return '';
+  const sourceNote = guide.source === 'last'
+    ? 'customer-safe published instructions for this service; based on their last completed visit, NOT a confirmed upcoming booking'
+    : 'customer-safe published instructions for this booked visit';
+  const lines = [`PREP GUIDE (${guide.label || guide.key} — ${sourceNote}):`];
+  let chars = lines[0].length;
+  for (const section of guide.sections) {
+    if (section.heading) {
+      const hLine = `  ${section.heading}:`;
+      if (chars + hLine.length > MAX_PREP_GUIDE_CHARS) break;
+      lines.push(hLine);
+      chars += hLine.length + 1;
+    }
+    for (const sentence of section.sentences || []) {
+      const line = `  - ${sentence}`;
+      if (chars + line.length > MAX_PREP_GUIDE_CHARS) break;
+      lines.push(line);
+      chars += line.length + 1;
+    }
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
 }
 
 async function loadPrepGuideBlock(customerId, inboundText, dbConn) {
@@ -236,24 +269,7 @@ async function loadPrepGuideBlock(customerId, inboundText, dbConn) {
     const lastRecords = await loadLatestCompletedRecords(customerId, dbConn).catch(() => null);
     const { loadPrepGuideFacts } = require('../sms-staff-facts');
     const guide = await loadPrepGuideFacts(customerId, lastRecords, { db: dbConn, family });
-    if (!guide || !Array.isArray(guide.sections) || !guide.sections.length) return '';
-    const lines = [`PREP GUIDE (${guide.label || guide.key} — customer-safe published instructions for this booked visit):`];
-    let chars = lines[0].length;
-    for (const section of guide.sections) {
-      if (section.heading) {
-        const hLine = `  ${section.heading}:`;
-        if (chars + hLine.length > MAX_PREP_GUIDE_CHARS) break;
-        lines.push(hLine);
-        chars += hLine.length + 1;
-      }
-      for (const sentence of section.sentences || []) {
-        const line = `  - ${sentence}`;
-        if (chars + line.length > MAX_PREP_GUIDE_CHARS) break;
-        lines.push(line);
-        chars += line.length + 1;
-      }
-    }
-    return lines.length > 1 ? lines.join('\n') : '';
+    return formatPrepGuideBlock(guide);
   } catch (err) {
     logger.warn(`[email-draft-parity] prep guide skipped: ${err.code || err.name || 'error'}`);
     return '';
@@ -294,7 +310,7 @@ async function loadOpenTimesBlock(customer, inboundText, dbConn) {
  * @returns {Promise<{ block: string, labelFactsSection: string }>}
  */
 async function loadEmailDraftParity({ email, customer, threadMessages = [], db: dbOverride } = {}) {
-  const empty = { block: '', labelFactsSection: '' };
+  const empty = { block: '', labelFactsSection: '', inboundText: '' };
   if (!email || !customer?.id) return empty;
   const inboundText = extractCurrentInboundText(email, threadMessages);
   if (!inboundText) return empty;
@@ -317,6 +333,7 @@ async function loadEmailDraftParity({ email, customer, threadMessages = [], db: 
     return {
       block: sections.join('\n\n'),
       labelFactsSection: labelFactsSection || '',
+      inboundText,
     };
   })();
 

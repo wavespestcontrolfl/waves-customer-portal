@@ -35,7 +35,7 @@ const EPA_CERTIFIED_RE = /\bEPA(?:'s\s+(?:(?:full|formal|official|officially)\s+
 // exact verbatim copies of its authorized applied-product sentences are
 // exempted from the generic re-entry claim check while any paraphrased or
 // ungrounded timing claim is still hard-refused (exact-sentence contract).
-function verifyEmailReplyClaims({ text, labelFactsSection } = {}) {
+function verifyEmailReplyClaims({ text, labelFactsSection, inboundText = '' } = {}) {
   const draft = String(text || '');
   const normalized = normalizeCopy(draft);
   const violations = [];
@@ -46,12 +46,17 @@ function verifyEmailReplyClaims({ text, labelFactsSection } = {}) {
   let complianceTarget = draft;
   let normalizedTarget = normalized;
   if (labelFactsSection) {
-    const { stripLabelSentences, hasUngroundedLabelClaim } = require('../sms-label-facts');
-    complianceTarget = stripLabelSentences(draft, labelFactsSection);
-    if (hasUngroundedLabelClaim(complianceTarget)) {
+    const {
+      stripLabelSentences,
+      askedLabelKinds,
+      replyClaimsUngroundedLabelTiming,
+    } = require('../sms-label-facts');
+    const asked = inboundText ? askedLabelKinds(inboundText) : [];
+    if (replyClaimsUngroundedLabelTiming(draft, labelFactsSection, asked)) {
       violations.push('customer_copy_compliance');
       return { ok: false, violations };
     }
+    complianceTarget = stripLabelSentences(draft, labelFactsSection);
     normalizedTarget = normalizeCopy(complianceTarget);
   }
   if (findBannedCustomerCopy(normalizedTarget).length > 0

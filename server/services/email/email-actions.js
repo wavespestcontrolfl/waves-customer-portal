@@ -1484,9 +1484,11 @@ function buildUnifiedMatchedEmailPrompt({ assembled, firstName, tone, profileBlo
   const resolvedFirstName = cleaned || firstName;
   const parityBlock = parity && parity.block ? parity.block : '';
   const labelFactsSection = parity && parity.labelFactsSection ? parity.labelFactsSection : '';
+  const labelInboundText = parity && parity.inboundText ? parity.inboundText : '';
   return {
     firstName: resolvedFirstName,
     labelFactsSection,
+    labelInboundText,
     system: [
       'You draft reply emails from Waves Pest Control (a family-owned pest control and lawn care company in SW Florida).',
       `Greeting name: ${resolvedFirstName}. Tone: warm, direct, natural, concise (2 to 4 short sentences, target under 75 words whenever a short answer fits; never filler like "Hope this email finds you well" or "Please don't hesitate to reach out"). ${DRAFT_TONE_RULES[tone] || DRAFT_TONE_RULES.service}`,
@@ -1580,7 +1582,7 @@ async function buildEmailReplyPrompt({ email, customer, tone, firstName, unified
   return buildUnifiedFallbackEmailPrompt({ email, customer, assembled, firstName, tone, userMessageBlock, profileBlock, exemplarBlock });
 }
 
-function checkUnifiedEmailDraft({ replyText, firstName, emailId, email, labelFactsSection = '' }) {
+function checkUnifiedEmailDraft({ replyText, firstName, emailId, email, labelFactsSection = '', labelInboundText = '' }) {
   const { verifyEmailReplyStructure } = require('./email-reply-verifier');
   const { verifyEmailReplyClaims } = require('./email-reply-claims-verifier');
   const structure = verifyEmailReplyStructure({
@@ -1588,7 +1590,7 @@ function checkUnifiedEmailDraft({ replyText, firstName, emailId, email, labelFac
     customer: { firstName: firstName === 'there' ? '' : firstName },
     wordBudget: UNIFIED_EMAIL_WORD_BUDGET,
   });
-  const claims = verifyEmailReplyClaims({ text: replyText, labelFactsSection });
+  const claims = verifyEmailReplyClaims({ text: replyText, labelFactsSection, inboundText: labelInboundText });
   const structureViolations = structure.violations || [];
   const violations = [...new Set([...structureViolations, ...(claims.violations || [])])];
   const hard = violations.filter((v) => HARD_VERIFIER_VIOLATIONS.has(v));
@@ -1773,6 +1775,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
         emailId: email.id,
         email,
         labelFactsSection: prompt.labelFactsSection,
+        labelInboundText: prompt.labelInboundText,
       });
       if (verdict.refuse) {
         await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })

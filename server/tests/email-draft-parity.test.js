@@ -157,6 +157,36 @@ describe('loadEmailDraftParity', () => {
     });
     expect(outThreadOtherVisit.labelFactsSection).toBe('');
     expect(outThreadOtherVisit.block).not.toContain('LABEL FACTS');
+
+    // Relative word ("today's spray") anchored to email.received_at (2 days ago) refuses yesterday's visit!
+    const twoDaysAgo = addETDays(new Date(), -2);
+    const outStaleRelative = await loadEmailDraftParity({
+      email: {
+        subject: "Question about today's spray",
+        body_text: "Will rain wash off today's spray for our dogs?",
+        received_at: twoDaysAgo.toISOString(),
+      },
+      customer: { id: 'cust-1', city: 'Bradenton' },
+      db: dbConn,
+    });
+    expect(outStaleRelative.labelFactsSection).toBe('');
+    expect(outStaleRelative.block).not.toContain('LABEL FACTS');
+  });
+
+  test('distinguishes past-visit prep guide (source: last) from a confirmed upcoming booking', async () => {
+    smsStaffFacts.loadPrepGuideFacts.mockResolvedValueOnce({
+      source: 'last',
+      key: 'prep.interior_pest',
+      label: 'Interior Pest Treatment',
+      sections: [{ heading: 'Before we arrive', sentences: ['Unlock side gates before our arrival window.'] }],
+    });
+    const out = await loadEmailDraftParity({
+      email: { subject: 'Prep instructions', body_text: 'What prep is normally needed before a pest control visit?' },
+      customer: { id: 'cust-1' },
+      db: makeParityDb({ completedRows: [{ id: 'sr-1', scheduled_service_id: 'ss-1', service_type: 'Pest Control', service_date: '2026-11-20' }] }),
+    });
+    expect(out.block).toContain('NOT a confirmed upcoming booking');
+    expect(out.block).not.toContain('for this booked visit');
   });
 
   test('loads family-scoped prep guide with completed last-visit records, 2-hour arrival open times, and local knowledge', async () => {
@@ -321,7 +351,7 @@ describe('loadEmailDraftParity', () => {
       customer: { id: 'cust-1', latitude: 27.5, longitude: -82.5 },
       db: makeParityDb(),
     });
-    expect(out).toEqual({ block: '', labelFactsSection: '' });
+    expect(out).toEqual({ block: '', labelFactsSection: '', inboundText: expect.any(String) });
   });
 });
 
@@ -332,12 +362,23 @@ describe('verifyEmailReplyClaims with authorized applied-product LABEL FACTS', (
     "- For the products applied at your Nov 27 visit, the label says rain won't wash it off after 1 hour.",
   ].join('\n');
 
-  test('accepts an exact verbatim authorized applied-product label sentence', () => {
+  test('accepts an exact verbatim authorized applied-product label sentence matching the asked kind', () => {
     const res = verifyEmailReplyClaims({
-      text: 'Hi Elena, thanks for checking in. For the products applied at your Nov 27 visit, the label says to keep people and pets off treated areas for 2 hours.',
+      text: 'Hi Elena,\n\nFor the products applied at your Nov 27 visit, the label says to keep people and pets off treated areas for 2 hours.',
       labelFactsSection: LABEL_SECTION,
+      inboundText: 'When can our dogs go back outside?',
     });
     expect(res.ok).toBe(true);
+  });
+
+  test('refuses a copied rainfast sentence when the customer asked about pet re-entry', () => {
+    const res = verifyEmailReplyClaims({
+      text: "Hi Elena,\n\nFor the products applied at your Nov 27 visit, the label says rain won't wash it off after 1 hour.",
+      labelFactsSection: LABEL_SECTION,
+      inboundText: 'When can our dogs go back outside?',
+    });
+    expect(res.ok).toBe(false);
+    expect(res.violations).toContain('customer_copy_compliance');
   });
 
   test('hard-refuses paraphrased or invented re-entry timing even when labelFactsSection is present', () => {

@@ -192,6 +192,31 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     expect(crossJurisdictionRes.items[0].sourceId).toBe('sarasota-county');
     expect(crossJurisdictionRes.block).toContain('June 1 through September 30');
     expect(crossJurisdictionRes.block).not.toContain('North Port');
+
+    // A North Port customer asking about Bradenton resolves Bradenton -> Manatee County (not North Port!).
+    const manateeRow = {
+      jurisdiction_id: 'manatee-county',
+      jurisdiction_name: 'Manatee County',
+      county: 'Manatee',
+      municipality: null,
+      version: 2,
+      public_summary: 'Manatee County blackout applies June 1 through September 30.',
+    };
+    const bradentonRes = await bridge.searchCustomerSafeKnowledge({
+      query: 'What are the Bradenton summer fertilizer blackout rules?',
+      locationHint: 'North Port, FL',
+      db: makeDb({ jurisdictionRows: [northPortRow, manateeRow] }),
+    });
+    expect(bradentonRes.items).toHaveLength(1);
+    expect(bradentonRes.items[0].sourceId).toBe('manatee-county');
+
+    // Straddling / unresolved explicit place (Lakewood Ranch) withholds instead of falling back to North Port!
+    const lwrRes = await bridge.searchCustomerSafeKnowledge({
+      query: 'What are the Lakewood Ranch fertilizer blackout rules?',
+      locationHint: 'North Port, FL',
+      db: makeDb({ jurisdictionRows: [northPortRow, sarasotaCountyRow, manateeRow] }),
+    });
+    expect(lwrRes.items).toEqual([]);
   });
 
   test('never queries kb rows while KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES is empty', async () => {
