@@ -430,21 +430,23 @@ function isDirectRawAnthropicCall(node, hasAnthropicSignal) {
   return isMessagesCreateCall(expr, hasAnthropicSignal);
 }
 
+function isPromiseStaticCall(expr, name) {
+  return Boolean(
+    isCallLike(expr)
+    && isNamedProp(expr.callee, name)
+    && expr.callee.object?.type === 'Identifier'
+    && expr.callee.object.name === 'Promise'
+    && expr.arguments?.[0],
+  );
+}
+
 function unwrapPromiseStep(cur) {
   if (!cur) return cur;
   if (cur.type === 'AwaitExpression') return cur.argument;
   if (isCallLike(cur) && (isNamedProp(cur.callee, 'catch') || isNamedProp(cur.callee, 'finally'))) {
     return cur.callee.object;
   }
-  if (
-    isCallLike(cur)
-    && isNamedProp(cur.callee, 'resolve')
-    && cur.callee.object?.type === 'Identifier'
-    && cur.callee.object.name === 'Promise'
-    && cur.arguments?.[0]
-  ) {
-    return cur.arguments[0];
-  }
+  if (isPromiseStaticCall(cur, 'resolve')) return cur.arguments[0];
   return cur;
 }
 
@@ -663,8 +665,13 @@ function lookupCallIndexed(callIndexedSource, expr) {
 function lookupIndexedOrigin(scopes, expr, callIndexedSource = null) {
   const idx = staticArrayIndex(expr);
   if (idx < 0) return null;
-  const obj = unwrapPromiseStep(expr.object);
+  let obj = unwrapPromiseStep(expr.object);
+  if (isPromiseStaticCall(obj, 'all')) obj = unwrapPromiseStep(obj.arguments[0]);
   if (obj?.type === 'Identifier') return getIndexedSnapAt(lookupIndexedList(scopes, obj.name), idx);
+  if (obj?.type === 'ArrayExpression') {
+    const cached = callIndexedSource?.arraySnaps?.get(obj);
+    if (cached) return getIndexedSnapAt(cached, idx);
+  }
   const callList = lookupCallIndexed(callIndexedSource, obj);
   return callList ? getIndexedSnapAt(callList, idx) : null;
 }
@@ -1002,7 +1009,12 @@ function collectBranchArrayElementSnaps(expr, makeSnap, lookupList, recurse, cal
 function collectArrayElementSnaps(expr, makeSnap, lookupList, callIndexedSource = null) {
   const cur = unwrapPromiseStep(expr);
   if (!cur) return [];
+  if (isPromiseStaticCall(cur, 'all')) {
+    return collectArrayElementSnaps(cur.arguments[0], makeSnap, lookupList, callIndexedSource);
+  }
   if (cur.type === 'ArrayExpression') {
+    const cached = callIndexedSource?.arraySnaps?.get(cur);
+    if (cached) return cached.slice();
     const out = [];
     for (const el of cur.elements || []) {
       if (!el) out.push({ expr: null, fns: [] });
@@ -1422,6 +1434,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   const activeHelpers = new Set();
   const awaitedCalls = new WeakSet();
   const callReturnOrigins = new WeakMap();
+  const arrayElementSnaps = new WeakMap();
+  callReturnOrigins.arraySnaps = arrayElementSnaps;
   const callReturnFns = new WeakMap();
   let scopes = [newAnthropicScope(true)];
   let terminated = false;
@@ -2417,7 +2431,19 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
+  const walkArrayExpr = (node) => {
+    const snaps = walkAndCollectArgSnaps(
+      node.elements,
+      walk,
+      makeAnthropicSnap,
+      (name) => lookupIndexedList(scopes, name),
+      callReturnOrigins,
+    );
+    arrayElementSnaps.set(node, snaps);
+  };
+
   const nodeHandlers = {
+    ArrayExpression: walkArrayExpr,
     AwaitExpression: walkAwait,
     VariableDeclaration: walkVarDecl,
     AssignmentExpression: walkAssignment,
@@ -2690,6 +2716,8 @@ function checkCronTimezone(file, src, ast) {
   const callReturnKinds = new WeakMap();
   const callReturnFns = new WeakMap();
   const callReturnIndexed = new WeakMap();
+  const arrayElementSnaps = new WeakMap();
+  callReturnIndexed.arraySnaps = arrayElementSnaps;
   callReturnKinds.indexed = callReturnIndexed;
   let scopes = [root];
   let terminated = false;
@@ -3630,7 +3658,19 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
+  const walkCronArrayExpr = (node) => {
+    const snaps = walkAndCollectArgSnaps(
+      node.elements,
+      walk,
+      makeCronSnap,
+      (name) => lookupIndexedList(scopes, name),
+      callReturnIndexed,
+    );
+    arrayElementSnaps.set(node, snaps);
+  };
+
   const cronHandlers = {
+    ArrayExpression: walkCronArrayExpr,
     AwaitExpression: walkCronAwait,
     StaticBlock: walkCronStaticBlock,
     ClassProperty: walkCronClassProp,
