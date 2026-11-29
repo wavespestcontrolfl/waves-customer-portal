@@ -2179,6 +2179,8 @@ export function calculateEstimate(inputs) {
     // preview's own record only: the server never stores a browser-priced lawn row (409), and writes its own reading of this stamp
     // on a save it could not price.
     legacyLawnOneLane: false,
+    // Termite bait % discount exclusion (owner 2026-11-28): termite_bait counts toward WaveGuard tier, receives 0% discount.
+    legacyTermiteBaitPercentDiscount: false,
     // Resolved program minimum for THIS run (0 = disarmed) — same replay
     // rule: estimate-public and the converter clamp/protect a saved fallback
     // quote at the minimum it was priced with, never the live global at
@@ -2988,6 +2990,13 @@ export function calculateEstimate(inputs) {
         // (perApp = monthly × 3, exact by construction).
         perTreatment: Math.round(monMonthly * 3 * 100) / 100,
         visitsPerYear: 4,
+        countsTowardWaveGuardTier: true,
+        waveGuardTierEligible: true,
+        discountable: false,
+        discountEligible: false,
+        waveGuardDiscountEligible: false,
+        excludeFromPctDiscount: true,
+        legacyTermiteBaitPercentDiscount: false,
       });
       // Bond rider (owner 2026-07-20) — mirrors server priceTermiteBond +
       // the engine's quote-time bondOptions snapshot. Fixed quarterly rate
@@ -3827,7 +3836,9 @@ export function calculateEstimate(inputs) {
     const termiteMonthly = R.tmBait.monMonthly ?? termiteMonitoringMonthly(R.tmBait.sta);
     ac++;
     ra += termiteMonthly * 12;
-    lineItems.push({ name: 'Termite Bait', service: 'termite_bait', ann: termiteMonthly * 12, discountable: true });
+    // Owner ruling 2026-11-28: termite_bait counts toward WaveGuard tier (ac++),
+    // but receives 0% tier/bundle percentage discount on new quotes.
+    lineItems.push({ name: 'Termite Bait', service: 'termite_bait', ann: termiteMonthly * 12, discountable: false });
     // Bond rider: in the recurring totals, no tier count (no ac++), no
     // bundle % discount — mirrors server excludedFromPercentDiscount.
     if (R.tmBond) {

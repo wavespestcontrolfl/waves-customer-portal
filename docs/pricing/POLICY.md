@@ -162,6 +162,11 @@ Rules in v4.3:
    services instead. The two never combine on the same line item.
 3. **Excluded services** (`WAVEGUARD.excludedFromPercentDiscount`) get
    no percentage discount. Some get a fixed flat credit:
+   - `termite_bait` (owner ruling 2026-11-28, new quotes only): stays in
+     `WAVEGUARD.qualifyingServices` (still counts toward Bronze/Silver/Gold/Platinum
+     so bundling with Termite Bait unlocks the tier discount on other qualifying
+     services), but receives 0% tier/bundle percentage discount itself. Saved
+     pre-change quotes replay frozen via `legacyTermiteBaitPercentDiscount`.
    - `palm_injection`: $10/palm/yr for Gold+ members
    - `rodent_bait` left this list 2026-08-29 (owner directive): it now
      tier-counts AND takes the tier %. Footprint-bracket pricing,

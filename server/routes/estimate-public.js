@@ -157,6 +157,7 @@ const {
   estimateLawnFloorArmed,
   lawnRowsShowFloorEnforcement,
   savedFloorReplaySignals,
+  savedLegacyTermiteBaitPercentDiscountSignal,
   savedOneTimePestRuleLegacy,
 } = require('../services/estimate-floor-signal-replay');
 const featureGates = require('../config/feature-gates');
@@ -4156,8 +4157,21 @@ function recurringServiceReceivesTierDiscount(svc = {}) {
     && svc.perApplicationBilled !== true
     && !(Number(svc.stations) > 0)) return false;
   if (key === 'palm_injection') return false;
+  if (key === 'termite_bait' && svc.legacyTermiteBaitPercentDiscount === true) return true;
   if (serviceExcludedFromPercentDiscount(key)) return false;
   return serviceCountsTowardWaveGuardTier(key);
+}
+
+function withLegacyTermiteBaitFlag(services, estData) {
+  if (!Array.isArray(services) || !services.length) return services;
+  if (savedLegacyTermiteBaitPercentDiscountSignal(estData).legacyTermiteBaitPercentDiscount !== true) return services;
+  return services.map((svc) => (
+    svc && recurringServiceKey(svc) === 'termite_bait'
+      && typeof svc.legacyTermiteBaitPercentDiscount !== 'boolean'
+      && !lineFlagsBlockPercentDiscount(svc)
+      ? { ...svc, legacyTermiteBaitPercentDiscount: true }
+      : svc
+  ));
 }
 
 function recurringServiceReceivesManualDiscount(svc = {}) {
@@ -24087,7 +24101,7 @@ function readV1Shape(estData) {
     : (Array.isArray(result.pestTiers) ? result.pestTiers : []);
 
   const recurring = result.recurring || {};
-  const services = recurringServicesWithSupplements(result);
+  const services = withLegacyTermiteBaitFlag(recurringServicesWithSupplements(result), estData);
   if (pestTiers.length === 0 && services.length === 0) return null;
   return {
     pestTiers,
@@ -27173,7 +27187,7 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
   return fallback ? [fallback] : [];
 }
 
-function buildServiceSection({ key, category, label, isRecurring, isPest, frequencies, setupFee, oneTimeBreakdown, quoteRequired, memberKeys }) {
+function buildServiceSection({ key, category, label, isRecurring, isPest, frequencies, setupFee, oneTimeBreakdown, quoteRequired, memberKeys, excludeFromPctDiscount }) {
   const shapedFrequencies = (Array.isArray(frequencies) ? frequencies : [])
     .map((frequency) => shapeServiceFrequency(frequency, { allowAddOns: isPest && isRecurring }));
   const sectionQuoteRequired = quoteRequired === true || shapedFrequencies.some((frequency) => frequency.quoteRequired === true);
@@ -27189,7 +27203,7 @@ function buildServiceSection({ key, category, label, isRecurring, isPest, freque
     waveGuardTierEligible: sectionTierEligibleFromKeys(isRecurring, normalizedMemberKeys),
     memberKeys: normalizedMemberKeys,
     isWaveGuardQualifier: serviceCountsTowardWaveGuardTier(key),
-    excludeFromPctDiscount: serviceExcludedFromPercentDiscount(key),
+    excludeFromPctDiscount: typeof excludeFromPctDiscount === 'boolean' ? excludeFromPctDiscount : serviceExcludedFromPercentDiscount(key),
     defaultFrequencyKey: defaultFrequencyKeyFor(shapedFrequencies),
     frequencies: shapedFrequencies,
     setupFee: setupFee || null,
@@ -27776,7 +27790,7 @@ function resolvePricingEstResult(estData = {}) {
 
 function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
   const estResult = resolvePricingEstResult(estData);
-  const recurringServices = recurringServicesWithSupplements(estResult);
+  const recurringServices = withLegacyTermiteBaitFlag(recurringServicesWithSupplements(estResult), estData);
   const oneTimeBreakdown = payload.oneTimeBreakdown || normalizeOneTimeBreakdown(estData);
   const oneTimeItems = Array.isArray(oneTimeBreakdown?.items) ? oneTimeBreakdown.items : [];
   const serviceCategory = deriveServiceCategory(estData, recurringServices, oneTimeItems);
@@ -27846,10 +27860,11 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
     // display pricing and the "Billed $X/mo" clarification. The misting plan
     // is the other fixed-cadence service: its one monthly entry is built the
     // same way, from its own row.
+    const soloRow = (recurringRows.find(([rowKey]) => rowKey === key) || [])[1] || {};
     const soloTermiteFrequencies = (key === 'termite_bait' || key === 'mosquito_misting')
       ? sectionFrequenciesForRecurringService(
         key,
-        (recurringRows.find(([rowKey]) => rowKey === key) || [])[1] || {},
+        soloRow,
         frequencies,
         recurringDiscount,
       )
@@ -27867,6 +27882,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
       setupFee: (key === 'pest_control' || key === 'mosquito') ? waveGuardSetupFee : null,
       oneTimeBreakdown,
       quoteRequired: payload.quoteRequired === true,
+      ...(key === 'termite_bait' ? { excludeFromPctDiscount: !recurringServiceReceivesTierDiscount(soloRow) } : {}),
     })];
   }
 
@@ -27924,6 +27940,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
           setupFee: key === 'pest_control' ? waveGuardSetupFee : null,
           oneTimeBreakdown,
           quoteRequired: payload.quoteRequired === true,
+          ...(key === 'termite_bait' ? { excludeFromPctDiscount: !recurringServiceReceivesTierDiscount(recurringService) } : {}),
         });
       }).filter(Boolean);
 

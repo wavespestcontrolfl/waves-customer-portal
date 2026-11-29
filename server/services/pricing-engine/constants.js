@@ -2795,6 +2795,10 @@ const WAVEGUARD = {
   ],
   // Services excluded from percentage discounts (flat credits only where explicitly allowed)
   excludedFromPercentDiscount: {
+    // Owner ruling 2026-11-28: termite_bait still counts toward WaveGuard tier
+    // (stays in qualifyingServices), but receives 0% percentage discounts on new
+    // quotes (saved quotes replay frozen via legacyTermiteBaitPercentDiscount).
+    termite_bait: true,
     rodent_guarantee: true,     // Gated annual re-entry warranty ($199/$249/$299 by tier): fixed per-tier price, excluded from the recurring-customer one-time perk
     palm_injection: true,       // $10/palm/yr Gold+ flat credit
     bed_bug: true,              // Bed bug services are not eligible for recurring-customer discounts
