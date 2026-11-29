@@ -50,6 +50,7 @@ const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { normalizeSpokenMoney } = require('../utils/spoken-money');
 const { respellRecordName } = require('../utils/name-spelling');
+const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -130,9 +131,18 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         logger.warn(`[server-dictation] implausible transcript rejected chars=${heard.length} seconds=${durationSeconds}`);
         return res.status(502).json({ error: 'Transcription looked unreliable. Try again or type.' });
       }
+      // Optional smart cleanup (GATE_DICTATION_CLEANUP): strips fillers, fixes punctuation, applies self-corrections.
+      let working = heard;
+      let cleaned = false;
+      if (working && featureGates.dictationCleanupLive?.() === true) {
+        const resCleanup = await cleanupDictationTranscript(working);
+        working = resCleanup.text;
+        cleaned = resCleanup.cleaned;
+      }
       // The on-screen customer's first name in the record's spelling: "Hi Sarah." becomes "Hi Sara." for
       // a customer the record calls Sara (owner 2026-11-06). The log carries the count, never the words.
-      const { text, fixes } = respellRecordName(heard, recordName || {});
+      const { text, fixes } = respellRecordName(working, recordName || {});
+      if (cleaned) logger.info(`[server-dictation] smart cleanup applied rawChars=${heard.length} outChars=${working.length}`);
       if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
       return res.json(dictationAnswer(text));
     } catch (err) { return next(err); }

@@ -9355,3 +9355,12 @@ function zelleBankReconcileLive(env = process.env) {
   return ['true', '1', 'on'].includes(String(val || '').trim().toLowerCase());
 }
 module.exports.zelleBankReconcileLive = zelleBankReconcileLive;
+
+// GATE_DICTATION_CLEANUP read at CALL time (owner 2026-11-28): strict 'true', dark by default.
+// Cleans raw staff dictation transcripts via gpt-5-mini (strips fillers, fixes punctuation, applies spoken self-corrections).
+// Has a gate because it adds a paid OpenAI call (~$0.0003/clip). Off = raw transcript unchanged. Kill = unset.
+function dictationCleanupLive() {
+  return process.env.GATE_DICTATION_CLEANUP === 'true';
+}
+// GATE_DICTATION_CLEANUP reader, on its own line so gate PRs never conflict.
+module.exports.dictationCleanupLive = dictationCleanupLive;

@@ -14,6 +14,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 const mockTranscribe = jest.fn();
 const mockImplausible = jest.fn(() => false);
 const mockHints = jest.fn();
+const mockCleanup = jest.fn(async (text) => ({ text, cleaned: false }));
 
 const mockVisit = jest.fn();
 const mockCustomerAllowed = jest.fn();
@@ -36,6 +37,9 @@ jest.mock('../services/fast-complete-voice-fill', () => ({ VOICE_FILL_TRANSCRIBE
 jest.mock('../services/dictation-word-list', () => ({
   ...jest.requireActual('../services/dictation-word-list'),
   buildDictationHints: (...args) => mockHints(...args),
+}));
+jest.mock('../services/dictation-cleanup', () => ({
+  cleanupDictationTranscript: (...args) => mockCleanup(...args),
 }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
@@ -103,11 +107,15 @@ describe('server dictation endpoint', () => {
     mockCustomerAllowed.mockResolvedValue(true);
     mockHints.mockResolvedValue({ prompt: 'SERVER-BUILT WORD LIST', keywords: ['Examplesmith', 'Todayman'] });
     delete process.env.GATE_DICTATION_LIVE_WORDS;
+    delete process.env.GATE_DICTATION_CLEANUP;
+    mockCleanup.mockImplementation(async (text) => ({ text, cleaned: false }));
     mockTranscribe.mockResolvedValue({ text: '  Treated the lanai for roaches. ' });
     mockImplausible.mockReturnValue(false);
   });
   afterAll(() => {
     delete process.env.GATE_DICTATION_LIVE_WORDS;
+    delete process.env.GATE_DICTATION_CLEANUP;
+    mockCleanup.mockImplementation(async (text) => ({ text, cleaned: false }));
     if (originalGate === undefined) delete process.env.GATE_SERVER_DICTATION;
     else process.env.GATE_SERVER_DICTATION = originalGate;
     if (originalModel === undefined) delete process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL;
@@ -374,6 +382,20 @@ describe('server dictation endpoint', () => {
         expect(plain).toEqual({ text: 'Treated 1234 Main St at 10:30, 5 gallons.', money: { changes: [], ambiguous: [] } });
         const silence = await say(baseUrl, '');
         expect(silence.text).toBe('');
+      });
+    });
+
+    test('GATE_DICTATION_CLEANUP runs smart cleanup before respellRecordName when on, and never when off', async () => {
+      mockHints.mockResolvedValue({ prompt: 'SERVER-BUILT WORD LIST', keywords: [], recordName: { firstName: 'Sara', lastName: 'Miller' } });
+      await withServer(async (baseUrl) => {
+        await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        expect(mockCleanup).not.toHaveBeenCalled();
+
+        process.env.GATE_DICTATION_CLEANUP = 'true';
+        mockCleanup.mockResolvedValueOnce({ text: 'Hi Sarah, move it to Wednesday.', cleaned: true });
+        const body = await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        expect(mockCleanup).toHaveBeenCalledWith('Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        expect(body.text).toBe('Hi Sara, move it to Wednesday.');
       });
     });
   });
