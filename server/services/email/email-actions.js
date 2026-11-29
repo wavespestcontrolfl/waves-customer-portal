@@ -1272,9 +1272,12 @@ const HARD_VERIFIER_VIOLATIONS = new Set(['access_code', 'untrusted_instruction'
 const VERIFIED_OWNERSHIP_FALLBACK_REASONS = new Set(['context_unavailable', 'context_too_large']);
 const UNIFIED_EMAIL_WORD_BUDGET = 120;
 const EMAIL_EXEMPLAR_LIMIT = 3;
+const EMAIL_EXEMPLAR_SMS_CANDIDATE_LIMIT = 200;
+const EMAIL_EXEMPLAR_CALL_CANDIDATE_LIMIT = 40;
 const EMAIL_EXEMPLAR_QUERY_MAX_CHARS = 600;
-const RETIRED_BRAND_RE = /Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care/gi;
-const EXEMPLAR_BARE_LINK_RE = /(?<![@\w])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|net|org|io|co|us|gov|edu|app|ly|me|link|info|biz|ai|dev|page|site|gl)\/[^\s<>()]+/gi;
+const RETIRED_BRAND_RE = /\b(?:Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Waves\s+Lawn\s*(?:&|and)\s*Pest)\b/gi;
+const RETIRED_BRAND_TEST_RE = /\b(?:Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Waves\s+Lawn\s*(?:&|and)\s*Pest)\b/i;
+const EXEMPLAR_CONCRETE_COMMITMENT_RE = /\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:tomorrow|tonight|this\s+(?:morning|afternoon|evening)|next\s+week)\b|\b(?:all\s+set\s+for|confirmed\s+for|scheduled\s+for|booked\s+for|set\s+for|moved\s+to|rescheduled\s+(?:to|for))\b|\$\s*\d/i;
 const REPLY_EXPLICIT_LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+/gi;
 const REPLY_PHONE_URI_RE = /\b(?:tel|sms):(?:\/\/)?(?:\+?\d|\(\d)[\d()+.,;*#?=&%-]*/gi;
 const REPLY_BARE_HOST_RE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi;
@@ -1401,13 +1404,16 @@ function buildExemplarQueryText(email) {
 function scrubEmailExemplar(item) {
   if (!item || !item.inbound_text || !item.reply_text) return null;
   const { isCleanExemplar } = require('../voice-exemplar-retriever');
-  if (!isCleanExemplar(item.inbound_text, item.reply_text)) return null;
-  const scrub = (s) => String(s)
-    .replace(RETIRED_BRAND_RE, 'Waves Pest Control')
-    .replace(REPLY_EXPLICIT_LINK_RE, '(link omitted)')
-    .replace(EXEMPLAR_BARE_LINK_RE, '(link omitted)')
-    .replace(REPLY_PHONE_URI_RE, '(link omitted)');
-  return { ...item, inbound_text: scrub(item.inbound_text), reply_text: scrub(item.reply_text) };
+  const { PROFILE_FACTUAL_LINE_RE } = require('../voice-agent/relay-context');
+  const inbound = String(item.inbound_text);
+  const reply = String(item.reply_text);
+  if (!isCleanExemplar(inbound, reply)) return null;
+  // Drop any exemplar carrying URLs/bare hosts/phone URIs (prevents token leaks)
+  // or concrete schedule/price commitments from another customer's account.
+  if (extractReplyLinkTokens(inbound).length > 0 || extractReplyLinkTokens(reply).length > 0) return null;
+  if (EXEMPLAR_CONCRETE_COMMITMENT_RE.test(reply) || PROFILE_FACTUAL_LINE_RE.test(reply)) return null;
+  const normalizeBrand = (s) => s.replace(RETIRED_BRAND_RE, 'Waves Pest Control');
+  return { ...item, inbound_text: normalizeBrand(inbound), reply_text: normalizeBrand(reply) };
 }
 
 async function loadEmailVoiceStyle({ email, excludeCustomerIds = [] }) {
@@ -1423,6 +1429,8 @@ async function loadEmailVoiceStyle({ email, excludeCustomerIds = [] }) {
       queryText,
       channel: 'email',
       limit: EMAIL_EXEMPLAR_LIMIT,
+      smsCandidateLimit: EMAIL_EXEMPLAR_SMS_CANDIDATE_LIMIT,
+      callCandidateLimit: EMAIL_EXEMPLAR_CALL_CANDIDATE_LIMIT,
       excludeCustomerIds,
     }).catch((err) => {
       logger.warn(`[email-actions] style exemplar fetch failed (email ${email?.id || 'unknown'}): ${err.message}`);
@@ -1543,6 +1551,9 @@ function checkUnifiedEmailDraft({ replyText, firstName, emailId, email }) {
   const hard = violations.filter((v) => HARD_VERIFIER_VIOLATIONS.has(v));
   if (replyHasUnmatchedLink(replyText, email, structureViolations) && !hard.includes('link_unsupported')) {
     hard.push('link_unsupported');
+  }
+  if (RETIRED_BRAND_TEST_RE.test(String(replyText || '')) && !hard.includes('retired_brand_name')) {
+    hard.push('retired_brand_name');
   }
   const soft = violations.filter((v) => !hard.includes(v));
   if (soft.length) {
