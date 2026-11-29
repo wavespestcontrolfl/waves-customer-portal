@@ -1637,3 +1637,28 @@ describe('lawn minimum markers on tiers the engine already lifted (owner 2026-11
     for (const entry of ladder) expect(entry.minimumAfterDiscountPerVisit).toBe(55);
   });
 });
+
+describe('a discount blocked on the selected cadence still prices alternates (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, lawnFrequenciesFromResultStats } = require('../routes/estimate-public');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const quote = (lawnFreq) => generateEstimate(baseInput({
+    measuredTurfSf: 2870,
+    manualDiscount: { type: 'FIXED', value: 50 },
+    services: { lawn: { track: 'st_augustine', lawnFreq } },
+  }));
+  const inputs = { engineInputs: { services: { lawn: { track: 'st_augustine' } } } };
+
+  test('both ladders match the engine on the 9-application cadence', () => {
+    const selected12 = quote(12);
+    const engine9 = quote(9);
+    const engine9Annual = engine9.summary.recurringAnnualAfterDiscount;
+    expect(engine9Annual).toBeCloseTo(495, 2);
+    const stored = { engineResult: selected12, result: mapV1ToLegacyShape(selected12) };
+    for (const ladder of [lawnFrequenciesFromEngineResult(selected12, inputs), lawnFrequenciesFromResultStats(stored)]) {
+      const enhanced = ladder.find((e) => e.key === 'enhanced');
+      expect(enhanced).toBeDefined();
+      expect(enhanced.annual).toBeCloseTo(engine9Annual, 2);
+      for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+    }
+  });
+});

@@ -3466,6 +3466,33 @@ function normalizeManualDiscountSummary(estData = {}) {
   };
 }
 
+// A requested manual discount that applied $0 (fully blocked on the generated
+// cadence). Per-cadence ladders recompute it from type/value, so it must not
+// be dropped like normalizeManualDiscountSummary drops zero amounts.
+function manualDiscountCandidates(source) {
+  if (!source || typeof source !== 'object') return [];
+  const result = source.result && typeof source.result === 'object'
+    ? source.result
+    : (source.engineResult && typeof source.engineResult === 'object' ? source.engineResult : source);
+  return [result?.manualDiscount, result?.totals?.manualDiscount, result?.summary?.manualDiscount, source?.summary?.manualDiscount];
+}
+
+function requestedBlockedManualDiscount(...sources) {
+  for (const source of sources) {
+    const manual = manualDiscountCandidates(source)
+      .find((item) => item && !(Number(item.amount) > 0) && Number(item.value) > 0 && Number(item.requestedAmount) > 0);
+    if (!manual) continue;
+    return {
+      ...stripManualDiscountAuditFields(manual),
+      amount: 0,
+      label: manual.label || manual.catalogName || (manual.type === 'PERCENT' ? `Discount (${manual.value}%)` : 'Discount'),
+      scope: manual.scope || 'recurring_annual_after_waveguard',
+      stackingOrder: manual.stackingOrder || 'after_waveguard',
+    };
+  }
+  return null;
+}
+
 function manualDiscountMonthlyAmount(estData = {}) {
   const manual = normalizeManualDiscountSummary(estData);
   if (!manual) return 0;
@@ -25772,7 +25799,7 @@ function lawnFrequenciesFromResultStats(estData = {}) {
 // summary that the stored blob doesn't carry); otherwise it's read from estData.
 function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride, generatedResult) {
   const seen = new Set();
-  const rawManualDiscount = manualDiscountOverride !== undefined
+  const appliedManualDiscount = manualDiscountOverride !== undefined
     ? manualDiscountOverride
     : normalizeManualDiscountSummary(estData);
   // Arm resolution, once per estimate so every cadence row clamps under the
@@ -25809,6 +25836,12 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
   const programMinMonthly = require('../services/estimate-converter')
     .resolveLawnProgramMinimumMonthlyIgnoringBreach(estData);
   const netMinPerVisit = lawnNetMinimumPerVisitFor(estData, generatedResult);
+  // A discount the $55/application minimum fully blocked on the selected
+  // cadence applies $0 there, but alternate cadences with headroom must still
+  // price it (codex P2 round 3 on #8920). New-minimum quotes only; the clamp
+  // below still suppresses savings on any fully blocked entry.
+  const rawManualDiscount = appliedManualDiscount
+    || (netMinPerVisit > 0 ? requestedBlockedManualDiscount(generatedResult, estData) : null);
   const shaped = (Array.isArray(rows) ? rows : [])
     .map((row) => {
       const tierKey = lawnTierKey(row);
