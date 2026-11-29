@@ -47,7 +47,7 @@
  */
 
 const logger = require('../logger');
-const { SOFT_DEADLINE_MS, ASK_DEADLINE_MS, TIMEOUT_REPLY } = require('./live-brain');
+const { ASK_DEADLINE_MS, TIMEOUT_REPLY } = require('./live-brain');
 
 const OPENAI_LIVE_URL = 'wss://api.openai.com/v1/live/sessions';
 const LIVE_VOICES = Object.freeze(['marin', 'delta']);
@@ -61,7 +61,19 @@ const BRAIN_REPLY_MAX_CHARS = 1800;
 const BRAIN_REPLY_MAX_TOKENS = 450; // one commentary append holds 500 tokens at most; bounded by UTF-8 bytes (tokens <= bytes)
 const BRAIN_NO_WORDS_REPLY = "Sorry, I didn't catch that. Could you say it again?";
 const BRAIN_OPEN_MAX_MS = 4000; // the brain must be open within this of a delegation reaching its turn, or the fixed sentence
-const BRAIN_STILL_REPLY = 'Still pulling that up.'; // spoken when an ask runs past the brain's soft deadline
+const BRIDGE_HOLD_MS = 2200; // speak a natural holding line after 2.2 s instead of leaving 6 s of dead air
+const BRAIN_STILL_REPLY = 'Still pulling that up.'; // fallback holding line when no topic keyword matched
+const HOLD_TIMES_RE = /\b(?:open\s+times?|availab\w*|schedule\w*|appoint\w*|book\w*|slot\w*|tomorrow|next\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+const HOLD_PRICING_RE = /\b(?:pric\w*|cost\w*|how\s+much|quote\w*|estimat\w*|rate\w*|fee\w*|monthly|quarterly|annual|prepay)\b/i;
+const HOLD_SERVICE_RE = /\b(?:pest\w*|ant\w*|roach\w*|rodent\w*|rat\w*|mice|mouse|termite\w*|wasp\w*|bee\w*|hornet\w*|mosquito\w*|lawn\w*|shrub\w*|bed\s*bug\w*|flea\w*|tick\w*|wdo|service\w*)\b/i;
+
+function pickHoldingReply(words) {
+  const text = String(words || '');
+  if (HOLD_TIMES_RE.test(text)) return 'Let me check open times for you.';
+  if (HOLD_PRICING_RE.test(text)) return 'Let me check pricing on that.';
+  if (HOLD_SERVICE_RE.test(text)) return 'One second while I check that for you.';
+  return BRAIN_STILL_REPLY;
+}
 const AGENT_TEXT_MAX_CHARS = 300; // what GPT-Live said, kept for the brain's context (the latest part)
 const AGENT_UTTERANCES_KEPT = 4;
 const BRAIN_EMPTY_REPLY = "I wasn't able to get that just now. You can call or text the Waves office.";
@@ -213,15 +225,24 @@ const TOOLS_LIMITS = [
   'text or transfer the call, and nobody will call back from this line.',
 ].join('\n');
 
+const SPOKEN_DYNAMICS_ADDENDUM = [
+  'SPOKEN CALL DYNAMICS (this is a live speech-to-speech phone call):',
+  '- Sound like a warm, steady Southwest Florida front-desk teammate — never scripted, never hype. Use natural contractions (we\'re, I\'ll, don\'t, that\'s) and 1 to 2 short spoken sentences.',
+  '- Active listening: brief natural cues ("mm-hmm", "got it", "right") are fine during longer caller stories, but never talk over the caller.',
+  '- Interruption recovery: if the caller cuts in mid-sentence, stop immediately and answer what they just said. Never say "as I was saying" or apologize for being cut off.',
+  '- Calm urgency: for urgent pests (wasps, hornets, rodents, bed bugs, termite swarmers), validate calmly in one short beat ("I hear you, let\'s get that taken care of") and move straight to helping. For routine calls, stay relaxed and conversational.',
+  '- Never read menus or numbered lists aloud. When sharing open appointment times, speak two or three options naturally and lead with any window where a technician is already in their area.',
+].join('\n');
+
 // ── Session setup pieces (pure, exported for tests) ────────────────────────
 
 // Sandy's production system prompt (the same pure builders RelayConversation
-// calls), then the trial limits last so they govern.
+// calls), spoken call dynamics, then the trial limits last so they govern.
 function buildLiveInstructions({ tools = false } = {}) {
   const { buildBasePrompt, composeSystemPrompt, getVoiceProfileTextNonBlocking } = require('./relay-conversation');
   const { isContextEnabled } = require('./relay-context');
   const base = buildBasePrompt(isContextEnabled(), null, { officeOpen: null });
-  const text = `${composeSystemPrompt(base, getVoiceProfileTextNonBlocking())}\n\n${tools ? TOOLS_LIMITS : TRIAL_LIMITS}`;
+  const text = `${composeSystemPrompt(base, getVoiceProfileTextNonBlocking())}\n\n${SPOKEN_DYNAMICS_ADDENDUM}\n\n${tools ? TOOLS_LIMITS : TRIAL_LIMITS}`;
   if (text.length >= INSTRUCTIONS_MAX_CHARS) {
     throw new Error(`live instructions are ${text.length} chars (limit ${INSTRUCTIONS_MAX_CHARS})`);
   }
@@ -341,7 +362,7 @@ function defaultDeps() {
     toolsOn: () => require('../../config/feature-gates').voiceGptLiveToolsLive(),
     brainFactory: (args) => require('./live-brain').LiveBrain.open(args),
     brainOpenMs: BRAIN_OPEN_MAX_MS,
-    brainSoftMs: SOFT_DEADLINE_MS,
+    brainSoftMs: BRIDGE_HOLD_MS,
     brainHardMs: ASK_DEADLINE_MS,
     transcriptQuietMs: TRANSCRIPT_QUIET_MS,
     transcriptMaxWaitMs: TRANSCRIPT_MAX_WAIT_MS,
@@ -907,7 +928,11 @@ class LiveBridge {
       const range = this.openRange(offsetMs); // this delegation's words, bound now, not when it reaches the front of the queue
       // A timer armed at ARRIVAL: a delegation still waiting for its turn (or for the brain to open) when its 20 s run out is
       // answered with the timeout line then, not whenever the queue reaches it. One already running is bounded by the brain's own deadline.
-      const entry = { id, expired: false, started: false, timer: null, softTimer: null, stillSaid: false };
+      const promptHint = range.prompt
+        || this.callerPending.text
+        || (this.callerRecent.length ? this.callerRecent[this.callerRecent.length - 1].text : '')
+        || '';
+      const entry = { id, expired: false, started: false, timer: null, softTimer: null, stillSaid: false, promptHint };
       entry.timer = setTimeout(() => this.expireQueued(entry), this.deps.brainHardMs);
       if (entry.timer.unref) entry.timer.unref();
       this.delegationTimers.add(entry.timer);
@@ -1092,7 +1117,7 @@ class LiveBridge {
     this.delegationTimers.delete(entry.softTimer);
     if (entry.stillSaid || entry.expired || entry.answered || this._finalizing) return;
     entry.stillSaid = true;
-    this.speak(entry.id, BRAIN_STILL_REPLY);
+    this.speak(entry.id, pickHoldingReply(entry.promptHint));
   }
 
   expireQueued(entry) {
@@ -1113,6 +1138,7 @@ class LiveBridge {
     if (this._finalizing) return { reply: DELEGATION_REPLY };
     const words = range.prompt;
     if (!words) return { reply: BRAIN_NO_WORDS_REPLY };
+    entry.promptHint = words;
     // A brain that is slow to open (a stalled database read) must not hold every queued
     // delegation without a word: past the bound the fixed sentence is the answer, and a
     // brain that opens later still serves the asks after it.
@@ -1142,7 +1168,7 @@ class LiveBridge {
     let reply;
     try {
       reply = await brain.ask(words, {
-        onSoft: () => { if (!entry.stillSaid) { entry.stillSaid = true; say(BRAIN_STILL_REPLY); } }, // the arrival timer may have said it already
+        onSoft: () => { if (!entry.stillSaid) { entry.stillSaid = true; say(pickHoldingReply(entry.promptHint)); } }, // the arrival timer may have said it already
         softMs: Math.max(0, brainSoftMs - waited),
         deadlineMs: brainHardMs - waited,
       });
@@ -1359,6 +1385,9 @@ module.exports = {
   DELEGATION_REPLY,
   TRIAL_LIMITS,
   TOOLS_LIMITS,
+  SPOKEN_DYNAMICS_ADDENDUM,
+  BRIDGE_HOLD_MS,
+  pickHoldingReply,
   BRAIN_ASK_CAP,
   BRAIN_REPLY_MAX_CHARS,
   capReply,

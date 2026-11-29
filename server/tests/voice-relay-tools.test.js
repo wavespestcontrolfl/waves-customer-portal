@@ -163,6 +163,19 @@ describe('slot formatting (speakable)', () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ date: '2026-07-0' + (i + 1), start_label: '9:00 AM' }));
     expect(formatSlots(many).split('; ')).toHaveLength(4);
   });
+  test('formatSlots marks route-dense slots (detour_minutes <= 15) as [tech already in your area] and preserves slot_ref', () => {
+    const slots = [
+      { date: '2026-07-01', start_label: '9:00 AM', detour_minutes: 6 },
+      { date: '2026-07-02', start_label: '11:00 AM', detour_minutes: 22 },
+      { date: '2026-07-03', start_label: '2:00 PM' },
+    ];
+    let n = 0;
+    const out = formatSlots(slots, 4, () => `S${++n}`);
+    expect(out).toContain('July 1 at 9 AM [tech already in your area] (slot_ref: S1)');
+    expect(out).toContain('July 2 at 11 AM (slot_ref: S2)');
+    expect(out).not.toContain('July 2 at 11 AM [tech already in your area]');
+    expect(out).toContain('July 3 at 2 PM (slot_ref: S3)');
+  });
 });
 
 describe('get_availability', () => {

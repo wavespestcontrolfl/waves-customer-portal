@@ -532,12 +532,18 @@ function speakSlot(slot) {
  * lookup_customer refs: the model echoes an opaque handle, and an invented one
  * resolves to nothing.
  */
+const NEARBY_DETOUR_MAX_MINUTES = 15; // matches routes/booking.js proximityReason "in your area" threshold
+
 function formatSlots(slots, max = 4, rememberSlot = null, offerContext = null) {
   return (slots || []).slice(0, max).map((slot) => {
     const spoken = speakSlot(slot);
     if (!spoken) return null;
+    const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
+    const nearbyTag = Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MAX_MINUTES
+      ? ' [tech already in your area]'
+      : '';
     const ref = typeof rememberSlot === 'function' ? rememberSlot(slot, offerContext) : null;
-    return ref ? `${spoken} (slot_ref: ${ref})` : spoken;
+    return ref ? `${spoken}${nearbyTag} (slot_ref: ${ref})` : `${spoken}${nearbyTag}`;
   }).filter(Boolean).join('; ');
 }
 
@@ -705,7 +711,7 @@ function practiceAvailabilityResultToText(res) {
   }
   return (
     `Open times: ${list}. ` +
-    'PRACTICE LINE — NOTHING IS BOOKED OR HELD. Read the caller two or three of these options. ' +
+    'PRACTICE LINE — NOTHING IS BOOKED OR HELD. Read the caller two or three of these options, leading naturally with any option marked [tech already in your area] to keep routes tight. ' +
     'Do NOT say anything is reserved and do NOT promise a callback, a confirmation, or a call from the office. ' +
     'Tell them they can call or text the Waves office to lock in a real appointment.'
   );
@@ -792,7 +798,7 @@ function availabilityResultToText(res, ctx = {}) {
   }
   return (
     `${res.summary ? res.summary + ' ' : ''}Open times: ${list}. ` +
-    'NOTHING IS BOOKED YET — read the caller two or three of these options and let them pick. ' +
+    'NOTHING IS BOOKED YET — read the caller two or three of these options (lead naturally with any option marked [tech already in your area] to keep routes tight) and let them pick. ' +
     'After they choose, tell them a Waves team member will call to confirm and lock it in (set WHEN ' +
     'from the latest CLOCK DATA — never "shortly" while the office is closed), ' +
     'then call capture_lead with their chosen time in preferred_date_time. Do not promise the slot is reserved. ' +

@@ -1448,7 +1448,7 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     t.openai.receive(created('d1'));
     await waitFor(() => answers(t).length > 0);
     expect(brain.ask).toHaveBeenCalledTimes(1);
-    expect(brain.ask).toHaveBeenCalledWith('When is my next visit?', expect.objectContaining({ onSoft: expect.any(Function), softMs: 6000, deadlineMs: 20000 }));
+    expect(brain.ask).toHaveBeenCalledWith('When is my next visit?', expect.objectContaining({ onSoft: expect.any(Function), softMs: bridgeMod.BRIDGE_HOLD_MS, deadlineMs: 20000 }));
     expect(answers(t)).toEqual([{ type: 'session.commentary.append', delegation_id: 'd1', content: 'Your next visit is Tuesday.' }]);
     // a second delegation gets only the words after the first
     t.openai.receive(said('And how much is it?', 6000, 7000));
@@ -2583,5 +2583,22 @@ describe('outbound audio volume optimizer (LUT gain + soft-clip limiter)', () =>
     t3.openai.receive({ type: 'session.output_audio.delta', delta: spiky.toString('base64') });
     const spikySent = t3.twilio.sent.filter((m) => m.event === 'media').map((m) => m.media.payload);
     expect(maxAbsOf(spikySent[0])).toBeLessThanOrEqual(OUTBOUND_LIMITER_CEILING);
+  });
+
+  test('buildLiveInstructions includes SPOKEN_DYNAMICS_ADDENDUM before trial/tools limits and pickHoldingReply adapts to caller topic', async () => {
+    const { buildLiveInstructions, SPOKEN_DYNAMICS_ADDENDUM, TOOLS_LIMITS, TRIAL_LIMITS, pickHoldingReply, BRIDGE_HOLD_MS } = bridgeMod;
+    expect(BRIDGE_HOLD_MS).toBe(2200);
+    const trialPrompt = buildLiveInstructions({ tools: false });
+    expect(trialPrompt).toContain(SPOKEN_DYNAMICS_ADDENDUM);
+    expect(trialPrompt.indexOf(SPOKEN_DYNAMICS_ADDENDUM)).toBeLessThan(trialPrompt.indexOf(TRIAL_LIMITS));
+
+    const toolsPrompt = buildLiveInstructions({ tools: true });
+    expect(toolsPrompt).toContain(SPOKEN_DYNAMICS_ADDENDUM);
+    expect(toolsPrompt.indexOf(SPOKEN_DYNAMICS_ADDENDUM)).toBeLessThan(toolsPrompt.indexOf(TOOLS_LIMITS));
+
+    expect(pickHoldingReply('Do you have any open times in Bradenton tomorrow?')).toBe('Let me check open times for you.');
+    expect(pickHoldingReply('How much does quarterly pest control cost?')).toBe('Let me check pricing on that.');
+    expect(pickHoldingReply('Do you treat wasps and ghost ants?')).toBe('One second while I check that for you.');
+    expect(pickHoldingReply('Hello there')).toBe('Still pulling that up.');
   });
 });
