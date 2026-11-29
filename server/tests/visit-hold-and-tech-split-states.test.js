@@ -10,11 +10,12 @@
 //   2. visit-hold.js constants (HOLDABLE_STATUSES, BELL_DAY, HELD_SIBLING_STATUS)
 //      change without updating the state doc.
 //   3. Tech #2 service-line maps (CAPABILITY_CATEGORIES, CATALOG_CATEGORY_LINES,
-//      CATALOG_KEY_LINES, line-technician SOURCES) or their documented Adam vs.
-//      Tech #2 split change without updating the doc.
+//      CATALOG_KEY_LINES, TERRITORY_LINES, line-technician SOURCES) or their
+//      documented Adam vs. Tech #2 split change without updating the doc.
 
 const fs = require('fs');
 const path = require('path');
+const babelParser = require('@babel/parser');
 
 jest.mock('../models/db', () => {
   const db = jest.fn(() => { throw new Error('db access in a state guard test'); });
@@ -40,11 +41,8 @@ const ALLOWED_SCHEDULED_SERVICE_HOLD_WRITERS = new Set([
   'server/services/intelligence-bar/schedule-tools.js',
 ]);
 
-// Files that write held_at on a DIFFERENT table (not scheduled_services).
-const OTHER_TABLE_HOLD_FILES = new Set([
-  'server/services/disclaimed-number-holds.js',
-  'server/services/estimate-card-holds.js',
-]);
+const HOLD_COLS = new Set(['held_at', 'hold_released_at']);
+const SCHEDULED_SERVICES_TABLE = 'scheduled_services';
 
 function walkProdServerJs(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -62,69 +60,195 @@ function walkProdServerJs(dir, out = []) {
   return out;
 }
 
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
-}
-
-const HOLD_PROP_RX = /(?:^|[^a-zA-Z0-9_$.])(?:held_at|hold_released_at)(?=\s*(?::|,|\}))/m;
-
-function balancedSlice(code, openIdx, openChar, closeChar) {
-  let depth = 0;
-  for (let i = openIdx; i < code.length; i += 1) {
-    const ch = code[i];
-    if (ch === openChar) depth += 1;
-    else if (ch === closeChar) {
-      depth -= 1;
-      if (depth === 0) return code.slice(openIdx, i + 1);
+function walkAst(node, visit) {
+  if (!node || typeof node !== 'object') return;
+  visit(node);
+  for (const key of Object.keys(node)) {
+    if (key === 'loc' || key === 'start' || key === 'end' || key === 'tokens' || key === 'comments') continue;
+    const val = node[key];
+    if (Array.isArray(val)) {
+      for (const child of val) {
+        if (child && typeof child.type === 'string') walkAst(child, visit);
+      }
+    } else if (val && typeof val.type === 'string') {
+      walkAst(val, visit);
     }
   }
-  return code.slice(openIdx);
 }
 
-function collectHoldPatchIdentifiers(code) {
-  const vars = new Set();
-  for (const m of code.matchAll(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*\{/g)) {
-    const body = balancedSlice(code, m.index + m[0].length - 1, '{', '}');
-    if (HOLD_PROP_RX.test(body)) vars.add(m[1]);
-  }
-  for (const m of code.matchAll(/\bfunction\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\([^)]*\)\s*\{/g)) {
-    const body = balancedSlice(code, m.index + m[0].length - 1, '{', '}');
-    if (HOLD_PROP_RX.test(body)) vars.add(m[1]);
-  }
-  for (const m of code.matchAll(/\b([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\.(?:held_at|hold_released_at)|\[\s*['"`](?:held_at|hold_released_at)['"`]\s*\])\s*=/g)) {
-    vars.add(m[1]);
-  }
-  for (const m of code.matchAll(/\bObject\.assign\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*,/g)) {
-    const callBody = balancedSlice(code, m.index + m[0].indexOf('('), '(', ')');
-    if (HOLD_PROP_RX.test(callBody)) vars.add(m[1]);
-  }
-  for (const m of code.matchAll(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/g)) {
-    vars.add(m[1]);
-  }
-  return vars;
+function propKeyName(prop) {
+  if (!prop || !prop.key) return null;
+  if (!prop.computed && prop.key.type === 'Identifier') return prop.key.name;
+  if (prop.key.type === 'StringLiteral') return prop.key.value;
+  return null;
 }
 
-// Detect mutations to scheduled_services.held_at or hold_released_at while
-// allowing pure read predicates (`.where({ held_at: null })`, `.where({ hold_released_at: null })`).
-function hasScheduledServiceHoldWrite(source) {
-  const code = stripComments(source);
-  if (!code.includes('held_at') && !code.includes('hold_released_at') && !code.includes('releasePatchFor')) return false;
-  if (/\bSET\b[^;]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*=/i.test(code)) return true;
+function stringFromNode(node, stringConsts) {
+  if (!node) return null;
+  if (node.type === 'StringLiteral') return node.value;
+  if (node.type === 'Identifier' && stringConsts.has(node.name)) return stringConsts.get(node.name);
+  if (node.type === 'TemplateLiteral') {
+    let out = '';
+    for (let i = 0; i < node.quasis.length; i += 1) {
+      out += node.quasis[i].value.cooked || node.quasis[i].value.raw || '';
+      if (i < node.expressions.length) {
+        const exprVal = stringFromNode(node.expressions[i], stringConsts);
+        out += exprVal !== null ? exprVal : ' __expr__ ';
+      }
+    }
+    return out;
+  }
+  return null;
+}
 
-  const patchVars = collectHoldPatchIdentifiers(code);
-  for (const m of code.matchAll(/\.(?:update|insert)\s*\(/g)) {
-    const args = balancedSlice(code, m.index + m[0].length - 1, '(', ')');
-    if (/^\(\s*['"`](?:held_at|hold_released_at)['"`]/.test(args)) return true;
-    if (/(?:^|\.\.\.|[^a-zA-Z0-9_$.])(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/.test(args)) return true;
-    if (HOLD_PROP_RX.test(args)) return true;
-    for (const name of patchVars) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (new RegExp(`(?:^|\\.\\.\\.|[^a-zA-Z0-9_$.])${escaped}\\b`).test(args)) return true;
+function isReleasePatchCall(node) {
+  if (!node || node.type !== 'CallExpression') return false;
+  if (node.callee.type === 'Identifier') return node.callee.name === 'releasePatchFor';
+  if (node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.property.type === 'Identifier') {
+    return node.callee.property.name === 'releasePatchFor';
+  }
+  return false;
+}
+
+function subtreeHasHoldPatch(node) {
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return;
+    if (n.type === 'ObjectProperty' && HOLD_COLS.has(propKeyName(n))) found = true;
+    else if (isReleasePatchCall(n)) found = true;
+  });
+  return found;
+}
+
+function subtreeMentionsAny(node, identSet) {
+  if (!identSet.size) return false;
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return;
+    if (n.type === 'Identifier' && identSet.has(n.name)) found = true;
+  });
+  return found;
+}
+
+function sqlWritesScheduledServiceHold(sql) {
+  if (!sql || !/held_at|hold_released_at/i.test(sql)) return false;
+  // UPDATE scheduled_services ... SET <assignments up to WHERE/RETURNING/FROM/;>
+  for (const m of sql.matchAll(/\bUPDATE\s+([a-zA-Z0-9_."]+)(?:\s+(?:AS\s+)?[a-zA-Z0-9_]+)?\s+SET\s+([\s\S]*?)(?=\b(?:WHERE|RETURNING|FROM)\b|;|$)/gi)) {
+    const table = m[1].replace(/"/g, '').split('.').pop().toLowerCase();
+    if (table === SCHEDULED_SERVICES_TABLE && /(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*=/i.test(m[2])) {
+      return true;
+    }
+  }
+  // INSERT INTO scheduled_services (... held_at ...)
+  for (const m of sql.matchAll(/\bINSERT\s+INTO\s+([a-zA-Z0-9_."]+)\s*\(([^)]+)\)/gi)) {
+    const table = m[1].replace(/"/g, '').split('.').pop().toLowerCase();
+    if (table === SCHEDULED_SERVICES_TABLE && /\b(?:held_at|hold_released_at)\b/i.test(m[2])) {
+      return true;
     }
   }
   return false;
+}
+
+function tableNameFromKnexExpr(node, stringConsts) {
+  if (!node) return null;
+  if (node.type === 'CallExpression') {
+    if (node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.property.type === 'Identifier') {
+      const mName = node.callee.property.name;
+      if (mName === 'from' || mName === 'table' || mName === 'into') {
+        const tbl = stringFromNode(node.arguments[0], stringConsts);
+        if (tbl) return tbl.trim().split(/\s+/)[0].replace(/"/g, '').toLowerCase();
+      }
+      return tableNameFromKnexExpr(node.callee.object, stringConsts);
+    }
+    // db('scheduled_services') / trx('estimate_card_holds') / conn(TABLE)
+    if (node.callee.type === 'Identifier' && node.arguments.length >= 1) {
+      const firstStr = stringFromNode(node.arguments[0], stringConsts);
+      if (firstStr) return firstStr.trim().split(/\s+/)[0].replace(/"/g, '').toLowerCase();
+      // Wrapper around a Knex query, e.g., applyTrackLifecycleCas(trx('scheduled_services')...)
+      return tableNameFromKnexExpr(node.arguments[0], stringConsts);
+    }
+  }
+  return null;
+}
+
+function collectContext(ast) {
+  const stringConsts = new Map();
+  const patchIdents = new Set();
+  const tableVars = new Map();
+
+  walkAst(ast.program, (node) => {
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init) {
+      if (node.init.type === 'StringLiteral' && !stringConsts.has(node.id.name)) {
+        stringConsts.set(node.id.name, node.init.value);
+      }
+      if (subtreeHasHoldPatch(node.init)) patchIdents.add(node.id.name);
+      const tbl = tableNameFromKnexExpr(node.init, stringConsts);
+      if (tbl) tableVars.set(node.id.name, tbl);
+    } else if (node.type === 'FunctionDeclaration' && node.id && subtreeHasHoldPatch(node.body)) {
+      patchIdents.add(node.id.name);
+    } else if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression' && node.left.object.type === 'Identifier') {
+      const key = propKeyName({ key: node.left.property, computed: node.left.computed });
+      if (HOLD_COLS.has(key)) patchIdents.add(node.left.object.name);
+    } else if (
+      node.type === 'CallExpression'
+      && node.callee.type === 'MemberExpression'
+      && node.callee.object.type === 'Identifier' && node.callee.object.name === 'Object'
+      && node.callee.property.type === 'Identifier' && node.callee.property.name === 'assign'
+      && node.arguments[0] && node.arguments[0].type === 'Identifier'
+      && node.arguments.slice(1).some((arg) => subtreeHasHoldPatch(arg))
+    ) {
+      patchIdents.add(node.arguments[0].name);
+    }
+  });
+
+  return { stringConsts, patchIdents, tableVars };
+}
+
+function resolvedTargetTable(knexObj, stringConsts, tableVars) {
+  const direct = tableNameFromKnexExpr(knexObj, stringConsts);
+  if (direct) return direct;
+  if (knexObj && knexObj.type === 'Identifier' && tableVars.has(knexObj.name)) {
+    return tableVars.get(knexObj.name);
+  }
+  return null;
+}
+
+function isHoldMutationArgs(args, patchIdents) {
+  if (!args.length) return false;
+  if (args[0].type === 'StringLiteral' && HOLD_COLS.has(args[0].value)) return true;
+  return args.some((arg) => subtreeHasHoldPatch(arg) || subtreeMentionsAny(arg, patchIdents));
+}
+
+// Detect mutations to scheduled_services.held_at or hold_released_at while
+// allowing pure read predicates (`.where({ held_at: null })`, `.where({ hold_released_at: null })`)
+// and writes to OTHER tables (e.g., `estimate_card_holds`, `disclaimed_number_holds`).
+function hasScheduledServiceHoldWrite(source) {
+  if (!source.includes('held_at') && !source.includes('hold_released_at') && !source.includes('releasePatchFor')) {
+    return false;
+  }
+  const ast = babelParser.parse(source, { sourceType: 'unambiguous', errorRecovery: true });
+  const { stringConsts, patchIdents, tableVars } = collectContext(ast);
+
+  let writesHold = false;
+  walkAst(ast.program, (node) => {
+    if (writesHold || node.type !== 'CallExpression') return;
+    if (node.callee.type !== 'MemberExpression' || node.callee.computed || node.callee.property.type !== 'Identifier') return;
+
+    const method = node.callee.property.name;
+    if (method === 'raw') {
+      const sql = stringFromNode(node.arguments[0], stringConsts);
+      if (sqlWritesScheduledServiceHold(sql)) writesHold = true;
+      return;
+    }
+
+    if (method !== 'update' && method !== 'insert') return;
+    const targetTable = resolvedTargetTable(node.callee.object, stringConsts, tableVars);
+    // Skip proven non-scheduled_services tables (e.g., estimate_card_holds); fail closed on unknown.
+    if (targetTable && targetTable !== SCHEDULED_SERVICES_TABLE) return;
+    if (isHoldMutationArgs(node.arguments, patchIdents)) writesHold = true;
+  });
+
+  return writesHold;
 }
 
 function extractBacktickKeysFromLine(doc, prefix) {
@@ -170,17 +294,25 @@ function extractSectionBackticks(doc, headingPrefix) {
 }
 
 describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
-  test('hold-write detector distinguishes legitimate readers from unauthorized writers', () => {
+  test('hold-write detector distinguishes readers and other-table writes from scheduled_services writers', () => {
+    // Pure readers on scheduled_services -> false
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ held_at: null }).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ hold_released_at: null }).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').andWhere({ id, held_at: null });")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const filter = { held_at: null }; db('scheduled_services').where(filter).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db.raw('SELECT id FROM scheduled_services ss WHERE ss.held_at = $1', [t]);")).toBe(false);
+    expect(hasScheduledServiceHoldWrite("db.raw('UPDATE scheduled_services SET status = ? WHERE held_at IS NULL', ['confirmed']);")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const p = visitHoldLive() ? { held_at: null } : {};")).toBe(false);
+    // Writes to OTHER tables (not scheduled_services) -> false
+    expect(hasScheduledServiceHoldWrite("db('estimate_card_holds').where({ id }).update({ held_at: now });")).toBe(false);
+    expect(hasScheduledServiceHoldWrite("const TABLE = 'disclaimed_number_holds'; db.raw(`INSERT INTO ${TABLE} (phone, held_at) VALUES ($1, now())`);")).toBe(false);
+
+    // Direct, shorthand, conditional, helper, and SQL writes to scheduled_services -> true
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update('held_at', now);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ hold_released_at });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const p = live ? { held_at: null } : {}; db('scheduled_services').where({ id }).update(p);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const patch = { held_at: now }; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const patch = { status: 'pending' }; patch.held_at = now; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const extra = { held_at: null }; db('scheduled_services').where({ id }).update({ ...extra, updated_at: now });")).toBe(true);
@@ -195,7 +327,6 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     const foundWriters = [];
 
     for (const { full, rel } of files) {
-      if (OTHER_TABLE_HOLD_FILES.has(rel)) continue;
       const src = fs.readFileSync(full, 'utf8');
       if (hasScheduledServiceHoldWrite(src)) {
         foundWriters.push(rel);
