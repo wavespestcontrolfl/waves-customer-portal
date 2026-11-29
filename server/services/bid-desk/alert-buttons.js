@@ -1,10 +1,10 @@
 'use strict';
 
-// The bell's No bid / Bid buttons on a new bid invite's row (owner 2026-10-29 "bid buttons, as a trial";
-// docs/admin-notifications.md section 2, part 9, kind bid_decision; GATE_BID_ALERT_BUTTONS). A tap runs the Bid
+// The bell's No bid / Bid buttons on a new bid invite's row (always on; GATE_BID_ALERT_BUTTONS removed after
+// the Nov 5 trial; docs/admin-notifications.md section 2, part 9, kind bid_decision). A tap runs the Bid
 // desk's own save step (routes/admin-bid-desk.js saveBidUpdate, behind the page's Save decision) with two more
 // checks under its lock: the bid is still new, and Bid needs a confirmed due date, the only kind its reminders run
-// on. It sends nothing to a buyer or customer and moves no money. Week-1 read-out: ops job bid-buttons-trial-week1.
+// on. It sends nothing to a buyer or customer and moves no money.
 
 const db = require('../../models/db');
 
@@ -65,7 +65,7 @@ async function run({ row, item }) {
 }
 
 const buttonHandler = {
-  live: () => require('../../config/feature-gates').bidAlertButtonsLive(),
+  live: () => true,
   visibleItems,
   run,
 };
