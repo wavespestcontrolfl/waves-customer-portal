@@ -511,6 +511,117 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
     });
+
+    test('rechecks loop-carried origins, object-pattern assignments, and switch fallthrough exits', () => {
+      // Loop-carried raw response flags the read on the second iteration.
+      expect(ruleIds('server/services/loop-carried-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          let response = await createDeepMessage(client, {});
+          for (let i = 0; i < 2; i++) {
+            console.log(response.content[0].text);
+            response = await client.messages.create({ model: 'x', messages: [] });
+          }
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // do..while always executes once before checking condition -> safe.
+      expect(ruleIds('server/services/do-while-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, cond) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          do {
+            response = stripThinkingBlocks(response);
+          } while (cond);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // do..while assigning raw response later in body flags second-iteration read.
+      expect(ruleIds('server/services/do-while-carried-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, cond) {
+          let response = await createDeepMessage(client, {});
+          do {
+            console.log(response.content[0].text);
+            response = await client.messages.create({ model: 'x', messages: [] });
+          } while (cond);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Object-pattern destructuring assignments propagate raw content and clear when safe.
+      expect(ruleIds('server/services/obj-assign-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let blocks;
+          ({ content: blocks } = await client.messages.create({ model: 'x', messages: [] }));
+          return blocks[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/obj-assign-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          let blocks = raw.content;
+          ({ content: blocks } = await createDeepMessage(client, {}));
+          return blocks[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/obj-assign-array-pattern.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let first;
+          ({ content: [first] } = await client.messages.create({ model: 'x', messages: [] }));
+          return first;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Switch case falling through into normalizing default -> passes.
+      expect(ruleIds('server/services/switch-fallthrough-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, flag) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          switch (flag) {
+            case 'x':
+              console.log('x');
+            default:
+              response = stripThinkingBlocks(response);
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // Switch case with conditional break before normalizing default -> flagged.
+      expect(ruleIds('server/services/switch-conditional-break.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, flag, early) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          switch (flag) {
+            case 'x':
+              if (early) break;
+            default:
+              response = stripThinkingBlocks(response);
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+    });
   });
 
   describe('node-cron-requires-et-timezone', () => {
