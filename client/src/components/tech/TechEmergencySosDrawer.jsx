@@ -27,8 +27,8 @@ const SOS_TILES = [
     id: 'dog_bite_heat',
     title: '3. Dog Bite / Severe Sting / Heat',
     steps: [
-      'Retreat behind fence or truck cab; wash wound 5+ min or cool in A/C.',
-      'Use EpiPen / call 911 right away for breathing trouble, confusion, or deep wound.',
+      'Retreat behind fence or truck cab; wash bites/wounds 5+ min or cool heat stress in A/C.',
+      'Call 911 right away for breathing trouble, confusion, fainting, or deep bleeding. Use an EpiPen ONLY for a severe allergic reaction (anaphylaxis) from a sting.',
       'Photo gate or hazard; alert Adam & Virginia to flag property and move route.',
     ],
   },
@@ -184,15 +184,18 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
       note: note.trim(),
       serviceId,
     };
+    // Persist before sending so closing the page during a stalled request cannot lose the alert.
+    const queued = readJsonStorage(outboxKey, []);
+    const saved = writeJsonStorage(outboxKey, [...queued, payload]);
     try {
       await postSosAlert(payload);
+      const latest = readJsonStorage(outboxKey, []);
+      writeJsonStorage(outboxKey, latest.filter((item) => item.incidentId !== payload.incidentId));
       setNote('');
       setStatus('Urgent office alert sent to Adam & Virginia.');
     } catch {
-      const queued = readJsonStorage(outboxKey, []);
-      const saved = writeJsonStorage(outboxKey, [...queued, payload]);
       setStatus(saved
-        ? 'No signal — SOS alert saved on phone and will retry when signal returns. Use the call buttons above right now.'
+        ? 'Alert could not reach office yet — saved on phone and will retry. Use the call buttons above right now.'
         : 'Alert could not be sent or saved on this phone. Use Call 911 or call Adam directly right now.');
     } finally {
       setSending(false);

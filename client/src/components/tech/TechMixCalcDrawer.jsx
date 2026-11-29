@@ -48,6 +48,7 @@ function computeTopOffLocal(currentGal, targetGal, ratePer1000, carrierGalPer100
     return { error: 'Enter valid non-negative numbers (rate and carrier must be > 0).' };
   }
   if (tgt <= cur) return { error: 'Target gallons must be greater than current gallons.' };
+  if (tgt > 110) return { error: 'Target gallons cannot exceed the 110-gal tank capacity.' };
   const effectiveExisting = factor * cur;
   const deficitGal = Math.max(0, tgt - effectiveExisting);
   const targetUnreachable = effectiveExisting > tgt + 1e-6;
@@ -166,7 +167,7 @@ function SpreaderAndTsTab() {
         <ul className="tf-bullet-list">
           <li><strong>Palm dose (width² ÷ 105, floor 0.1):</strong> {palmLb} lb (8-0-12 non-blackout; 0-0-16 summer)</li>
           <li><strong>Bed 13-0-13 (0.75 lb/100):</strong> {bed13013} lb · <strong>Bed 8-0-12 cap (1.25 lb/100):</strong> {bed8012} lb</li>
-          <li><strong>Soil drench bands:</strong> Merit 2F 0.1–0.2 fl oz/in DBH or ft height; Zylam single shrubs/sagos ONLY 0.18–0.4 fl oz/ft height (never DBH); Sequestar up to 2 oz/100 sq ft or 2 oz/in DBH.</li>
+          <li><strong>Soil drench bands:</strong> Merit 2F 0.1–0.2 fl oz/in DBH or ft height (trees &ge;15 in DBH have separate borer label directions); Zylam single shrubs/sagos ONLY 0.18–0.4 fl oz/ft height (never DBH); Sequestar up to 2 oz/100 sq ft or 2 oz/in DBH.</li>
         </ul>
       </div>
     </div>
@@ -242,6 +243,8 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
 
   useEffect(() => {
     if (!open) return undefined;
+    const today = todayEtDate();
+    setPlan((prev) => (prev && prev.date === today ? prev : readCachedPlan(reporterId)));
     let active = true;
     setLoading(true);
     const token = getAdminAuthToken();
