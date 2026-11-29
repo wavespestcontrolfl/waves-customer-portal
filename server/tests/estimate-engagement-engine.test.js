@@ -519,6 +519,7 @@ describe('processDueJobs', () => {
         category_benefit: expect.stringContaining('money-back guarantee'),
         category_question: expect.any(String),
         estimate_accept_url: expect.any(String),
+        estimate_not_ready_url: expect.any(String),
       }),
     );
     // The accept variant is a SEPARATE tracked link with the intent param
@@ -527,6 +528,13 @@ describe('processDueJobs', () => {
       expect.objectContaining({ id: 'est-1' }),
       'estimate_engage_viewed_gone_quiet_72h_accept',
       { query: 'intent=accept', emailOnly: true },
+    );
+    // The not-ready variant is ALSO a separate tracked link minted from the
+    // canonical full URL before shortening (never mutating a /l/:code URL).
+    expect(followupShared.mintStageLinks).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'est-1' }),
+      'estimate_engage_viewed_gone_quiet_72h_not_ready',
+      { query: 'action=not-ready', emailOnly: true },
     );
     // Non-expiring rules carry no deadline variable.
     expect(followupShared.estimateEmailPayload.mock.calls[0][3].expires_date).toBeUndefined();
@@ -1265,10 +1273,16 @@ describe('processDueJobs', () => {
       expect.anything(), expect.anything(), expect.anything(),
       expect.objectContaining({
         service_label: 'pest control',
+        estimate_not_ready_url: expect.any(String),
         expires_date: expires.toLocaleDateString('en-US', {
           month: 'long', day: 'numeric', timeZone: 'America/New_York',
         }),
       }),
+    );
+    expect(followupShared.mintStageLinks).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'est-1' }),
+      'estimate_engage_expiring_engaged_not_ready',
+      { query: 'action=not-ready', emailOnly: true },
     );
   });
 
@@ -1456,6 +1470,100 @@ describe('processDueJobs', () => {
     expect(result.sent).toBe(0);
     const jobUpdate = writes.filter((w) => w.table === 'estimate_followup_jobs' && w.op === 'update').pop();
     expect(jobUpdate.payload).toEqual(expect.objectContaining({ status: 'skipped', outcome_reason: 'estimate-inactive' }));
+  });
+
+  test('estimate_not_ready_url receives the distinctly minted link (never appends ?action=not-ready onto a /l/:code short URL)', async () => {
+    followupShared.mintStageLinks.mockImplementation(async (_est, purpose) => {
+      if (purpose.endsWith('_accept')) return { smsUrl: 'https://portal.wavespestcontrol.com/l/acc', emailUrl: 'https://portal.wavespestcontrol.com/l/acc' };
+      if (purpose.endsWith('_not_ready')) return { smsUrl: 'https://portal.wavespestcontrol.com/l/nrd', emailUrl: 'https://portal.wavespestcontrol.com/l/nrd' };
+      return { smsUrl: 'https://portal.wavespestcontrol.com/l/view', emailUrl: 'https://portal.wavespestcontrol.com/l/view' };
+    });
+
+    enqueueProcessorHappyPath();
+    const quietRes = await Engine.processDueJobs(NOW);
+    expect(quietRes.sent).toBe(1);
+    const quietExtra = followupShared.estimateEmailPayload.mock.calls.at(-1)[3];
+    expect(quietExtra.estimate_not_ready_url).toBe('https://portal.wavespestcontrol.com/l/nrd');
+    expect(quietExtra.estimate_not_ready_url).not.toContain('/l/view?');
+
+    const expires = new Date(NOW.getTime() + 1 * 86400000);
+    enqueue('estimate_followup_jobs', { rows: [pendingJob({ rule_key: 'expiring_engaged' })] });
+    enqueue('estimate_followup_rules', { rows: [EXPIRING_RULE] });
+    enqueue('estimates', { first: baseEstimate({ expires_at: expires }) });
+    enqueue('estimate_followup_sends', { first: undefined });
+    enqueue('notification_prefs', { first: { email_enabled: true } });
+    enqueue('estimates', { first: { expires_at: expires } });
+    const expRes = await Engine.processDueJobs(NOW);
+    expect(expRes.sent).toBe(1);
+    const expExtra = followupShared.estimateEmailPayload.mock.calls.at(-1)[3];
+    expect(expExtra.estimate_not_ready_url).toBe('https://portal.wavespestcontrol.com/l/nrd');
+    expect(expExtra.estimate_not_ready_url).not.toContain('/l/view?');
+  });
+});
+
+describe('categoryEligible & non-termite residential scope (Decision 2)', () => {
+  const { categoryEligible, DEFAULT_RULE_PARAMS, NON_TERMITE_RESIDENTIAL_CATEGORIES } = Engine._private;
+  const defaultRule = { params: { eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] } };
+
+  test('all 7 rules default to the 6 non-termite residential categories', () => {
+    const expected = ['pest', 'lawn', 'mosquito', 'tree_shrub', 'palm_injection', 'rodent'];
+    expect([...NON_TERMITE_RESIDENTIAL_CATEGORIES]).toEqual(expected);
+    const ruleKeys = Object.keys(DEFAULT_RULE_PARAMS);
+    expect(ruleKeys).toHaveLength(7);
+    for (const key of ruleKeys) {
+      expect(DEFAULT_RULE_PARAMS[key].eligibleCategories).toEqual(expected);
+    }
+  });
+
+  test.each([
+    ['pest', ['pest']],
+    ['lawn', ['lawn']],
+    ['mosquito', ['mosquito']],
+    ['tree_shrub', ['tree_shrub']],
+    ['palm_injection', ['palm_injection']],
+    ['rodent', ['rodent']],
+    ['pest + lawn bundle', ['pest', 'lawn']],
+    ['pest + mosquito bundle', ['pest', 'mosquito']],
+    ['lawn + tree_shrub + palm_injection bundle', ['lawn', 'tree_shrub', 'palm_injection']],
+    ['pest + rodent bundle', ['pest', 'rodent']],
+  ])('admits %s', (_label, keys) => {
+    inferEstimateServiceLines.mockReturnValue(keys.map((key) => ({ key })));
+    expect(categoryEligible(baseEstimate(), defaultRule)).toBe(true);
+  });
+
+  test.each([
+    ['termite', ['termite']],
+    ['pest + termite mixed bundle', ['pest', 'termite']],
+    ['mosquito + termite mixed bundle', ['mosquito', 'termite']],
+    ['commercial_pest', ['commercial_pest']],
+    ['commercial_lawn', ['commercial_lawn']],
+    ['commercial_tree_shrub', ['commercial_tree_shrub']],
+    ['commercial_mosquito', ['commercial_mosquito']],
+    ['commercial_termite_bait', ['commercial_termite_bait']],
+    ['commercial_rodent_bait', ['commercial_rodent_bait']],
+    ['unknown', ['unknown']],
+    ['pest + unknown', ['pest', 'unknown']],
+    ['empty lines', []],
+  ])('rejects %s', (_label, keys) => {
+    inferEstimateServiceLines.mockReturnValue(keys.map((key) => ({ key })));
+    expect(categoryEligible(baseEstimate(), defaultRule)).toBe(false);
+  });
+
+  test('fails closed when service-line inference throws', () => {
+    inferEstimateServiceLines.mockImplementation(() => { throw new Error('parse error'); });
+    expect(categoryEligible(baseEstimate(), defaultRule)).toBe(false);
+  });
+
+  test.each([
+    ['category=commercial', { category: 'commercial' }],
+    ['category=COMMERCIAL', { category: 'COMMERCIAL' }],
+    ['commercial_flag=true', { commercial_flag: true }],
+    ['estimate_data.isCommercial=true', { estimate_data: { isCommercial: true } }],
+    ['estimate_data.propertyType=commercial (JSON string)', { estimate_data: JSON.stringify({ propertyType: 'commercial' }) }],
+    ['estimate_data.inputs.category=commercial', { estimate_data: { inputs: { category: 'commercial' } } }],
+  ])('fails closed on commercial estimate (%s) even when inferred lines are residential', (_label, overrides) => {
+    inferEstimateServiceLines.mockReturnValue([{ key: 'pest' }]);
+    expect(categoryEligible(baseEstimate(overrides), defaultRule)).toBe(false);
   });
 });
 
