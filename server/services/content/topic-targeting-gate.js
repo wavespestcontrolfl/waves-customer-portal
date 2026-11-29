@@ -1327,12 +1327,13 @@ function topicKey(text) {
 }
 
 let retiredIndexCache = null;
-function retiredIndex() {
-  if (retiredIndexCache) return retiredIndexCache;
+function retiredIndex(posts = RETIRED_POSTS) {
+  const isDefault = posts === RETIRED_POSTS;
+  if (isDefault && retiredIndexCache) return retiredIndexCache;
   const byUrl = new Map();
   const byLeaf = new Map();
   const byTopic = new Map();
-  for (const post of RETIRED_POSTS) {
+  for (const post of posts) {
     const url = normalizeSlug(post.url);
     // A `live` row is a kept post that owns its topic: its own URL stays
     // open (the live corpus already blocks a new blog there, and refreshes
@@ -1341,14 +1342,19 @@ function retiredIndex() {
       byUrl.set(url, post);
       byLeaf.set(slugLeaf(url), post);
     }
-    // Keys come from the row's canonical `topics` and its slug leaf (a
-    // decorative slug like skip-the-guesswork-… alone would miss "diy pest
-    // control vs pro"). A post made only of generic words (get-rid-of-pests)
-    // has no key: matching it would block every "pest control <city>" idea,
-    // so it keeps URL protection only.
-    for (const phrase of [...(post.topics || []), slugWords(url)]) {
-      const key = topicKey(phrase);
-      if (key && !byTopic.has(key)) byTopic.set(key, post);
+    // `url_only: true` marks a consolidated duplicate URL (e.g. a city variant
+    // merged into a canonical post): protect the retired URL + rewrite links
+    // to merged_into without polluting byTopic with broad slug tokens.
+    if (!post.url_only) {
+      // Keys come from the row's canonical `topics` and its slug leaf (a
+      // decorative slug like skip-the-guesswork-… alone would miss "diy pest
+      // control vs pro"). A post made only of generic words (get-rid-of-pests)
+      // has no key: matching it would block every "pest control <city>" idea,
+      // so it keeps URL protection only.
+      for (const phrase of [...(post.topics || []), slugWords(url)]) {
+        const key = topicKey(phrase);
+        if (key && !byTopic.has(key)) byTopic.set(key, post);
+      }
     }
   }
   // Live topic owners also match when their phrase appears, in order, in a
@@ -1357,15 +1363,16 @@ function retiredIndex() {
   // (containment blocked 12 of 82 curated planned topics when tried for
   // them). Ordered, per field: loose words would read "dollar weed vs gray
   // leaf spot" as "dollar spot".
-  const livePhrases = RETIRED_POSTS.filter((p) => p.live)
+  const livePhrases = posts.filter((p) => p.live)
     .flatMap((post) => (post.topics || []).map((t) => ({ phrase: topicWords(t), post })))
     .filter((x) => x.phrase.length > 1);
-  retiredIndexCache = { byUrl, byLeaf, byTopic, livePhrases };
-  return retiredIndexCache;
+  const built = { byUrl, byLeaf, byTopic, livePhrases };
+  if (isDefault) retiredIndexCache = built;
+  return built;
 }
 
-function retiredTopicFindings({ query = '', title = '', slug = '', category = null, targeting = '', leafOnly = false, urlOnly = false } = {}) {
-  const idx = retiredIndex();
+function retiredTopicFindings({ query = '', title = '', slug = '', category = null, targeting = '', leafOnly = false, urlOnly = false, posts = RETIRED_POSTS } = {}) {
+  const idx = retiredIndex(posts);
   const url = normalizeSlug(slug);
   const leaf = slugLeaf(url);
   const routes = [url, category && leaf ? `/${category}/${leaf}/` : ''].filter(Boolean);

@@ -8,6 +8,7 @@
  * Set these as environment variables on Railway:
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (gates the server-side GA4 Measurement Protocol offline conversion helper in server/services/analytics/ga4-measurement-protocol.js — phone_booking, estimate_accepted, job_completed_revenue — using GA4_MEASUREMENT_ID and GA4_API_SECRET with strict client_id and allowlisted non-PII params. Helper-only foundation: no booking/estimate/job producer is wired yet. Has a gate as a named instant kill switch for outbound third-party analytics calls. Read at call time via isGa4MeasurementProtocolLive(), strict 'true', dark by default. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.)
  *   GATE_CALL_ESTIMATE_AUTO_SEND=true (owner 2026-11-28 "ok go", Wave 1B: auto-sends call-promised estimator_engine quote drafts via email only [$0, no SMS] whose estimatorEngine.lane is 'green' with zero laneReasons/fallback measurements, ungrouped [estimate_group_id IS NULL], autoSendShadow verdict is 'would_send', SERVER pricing authority, active open waves:send_estimate promise or valid V2 quote_promised without closed commitment, no termite/WDO or commercial hold, and no conflicting sent quote on the call, after a 4-hour staff edit/stop grace window [CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, default 240], requiring strict ISO-with-zone CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER. Has a gate because it emails quotes to prospective customers. Read at call time via callEstimateAutoSendLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
+ *   GATE_GOOGLE_PUBSUB_ALERTS=true (Google Cloud Pub/Sub instant push alerts for Gmail and Google Business Profile reviews: enables POST /api/webhooks/google-pubsub push processing, daily 5:15 AM ET Gmail users.watch renewal, and GBP notificationSetting subscription helper. Strict 'true', read at call time via isGooglePubsubAlertsLive(); dark by default. Off = webhook verifies auth then returns 200 {ok:true,skipped:'gate_off'} with no sync triggered, and watch/subscription helpers no-op. Kill = unset.)
  *   GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY=true (owner 2026-11-28 "ok go", Wave 1A: auto-sends the first-touch Gmail reply for fresh residential non-automated email inquiries instead of leaving them as Gmail drafts, requiring a strict ISO-with-zone LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER cutoff, strict SPF/DKIM alignment, matching Reply-To, existing Waves signature + bracket/verifier checks, and excluding Thumbtack/automated relays, termite/WDO, and commercial inquiries; marks the linked lead contacted and logs lead_activities. Has a gate because it emails prospective customers. Read at call time via leadEmailInquiryAutoReplyLive(), strict 'true', dark by default. Off = draft-only byte-identically as before. Kill = unset.)
  *   GATE_BORACARE_ATTIC_V2=true (owner 2026-11-28 "yes": enables Bora-Care attic v2 pricing — treatment type [Curative 1:1 vs Preventative 5:1], attic peak height [<=6 ft 3.5x wood surface vs >6 ft 4.5x], attic access/insulation difficulty [+40% labor], 1x flat wall/surface coverage, and gallon-aware FlowZone refill labor. Has a gate because it changes prices on new Bora-Care estimates. Off = legacy flat 275 sq ft/gal formula; pre-gate estimates replay unchanged via stamped pricingKnobs. Read at call time via boraCareAtticV2Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_SMS_POST_VISIT_REDRAFT=true (owner 2026-11-27, Decision 4D: when a visit completes and the customer sent an unanswered inbound SMS earlier that same ET day whose original house_voice draft predated closeout, generates ONE linked post_visit_closeout revision draft with fresh visit findings — never alters the original draft, never auto-sends, never enters the nightly judge baseline. Paid Anthropic draft+verify call on Railway [est. 1-2/day x ~$0.02 = ~$0.02-0.04/day, ~$0.60-1.20/mo; findPostVisitRedraftCandidates is a read-only discovery helper for a future Mac runner], so ships 100% DARK. Requires smsPromptB1Live() [GATE_SMS_PROMPT_B1 + GATE_SMS_REAL_ANSWERS] so visit findings actually load. Strict `=== 'true'`, read at call time via smsPostVisitRedraftLive(). Off = zero DB queries, zero API cost. Kill: unset.)
@@ -214,6 +215,7 @@
  *   GATE_SERVICE_REPORT_COMPLETION_CHOICES=true (searchable completion choices plus prior same-line recommendations; dark by default)
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
+ *   GATE_VOICE_POST_CALL_SMS_WRAPUP=true (owner 2026-11-28, human-like AI comms PR 3: after a verified production AI voice call ends cleanly as ai_handled with a completed outcome — booking request, re-service request, queued estimate, or captured lead — sends ONE deterministic Waves wrap-up SMS through sendCustomerMessage so the caller immediately has a text thread for photos or extra notes. Respects all 4 SMS hold switches, verbal/persisted opt-outs, cached landline skips, comms-lint, and atomic per-call claiming. Never runs on sandbox, practice line, transferred, unverified, secondary-contact, or no-outcome calls. Strict 'true', read at call time via voicePostCallSmsWrapupLive(), ships DARK; owner flips separately after live voice cutover and explicit Twilio SMS spend approval (~$0.0083/text, est. ~$0.50-$1.50/mo at 2-6 calls/day). Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -9007,6 +9009,17 @@ function voicemailTextCallerOnlyLive() {
 // GATE_VOICEMAIL_TEXT_CALLER_ONLY reader, on its own line so gate PRs never conflict.
 module.exports.voicemailTextCallerOnlyLive = voicemailTextCallerOnlyLive;
 
+// GATE_VOICE_POST_CALL_SMS_WRAPUP read at CALL time (owner 2026-11-28, human-like AI comms PR 3): strict 'true', dark by default.
+// Gates one deterministic post-call wrap-up SMS after a verified production AI voice call closes as ai_handled with a
+// completed outcome (booking request, re-service filed, estimate queued, or lead captured). Has a gate because it sends
+// customer SMS and incurs Twilio SMS spend (~$0.0083/text) when flipped. Owner flips separately after live voice cutover.
+// Off = zero DB queries, zero claims, zero sends. Kill = unset.
+function voicePostCallSmsWrapupLive() {
+  return process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP === 'true';
+}
+// GATE_VOICE_POST_CALL_SMS_WRAPUP reader, on its own line so gate PRs never conflict.
+module.exports.voicePostCallSmsWrapupLive = voicePostCallSmsWrapupLive;
+
 // GATE_DICTATION_LIVE_WORDS read at CALL time, strict `=== 'true'`, dark in every environment. The one reader for the
 // live-words preview (services/dictation-live.js opens a second audio path, our server to OpenAI's live transcription,
 // and the availability answer in routes/tech-dictation.js tells the mic). Off = no live session opens.
@@ -9392,6 +9405,16 @@ function callEstimateAutoSendLive() {
 }
 // GATE_CALL_ESTIMATE_AUTO_SEND reader, on its own line so gate PRs never conflict.
 module.exports.callEstimateAutoSendLive = callEstimateAutoSendLive;
+
+// GATE_GOOGLE_PUBSUB_ALERTS read at CALL time: strict 'true', dark by default.
+// Enables Google Cloud Pub/Sub instant push alerts for Gmail and GBP reviews
+// (POST /api/webhooks/google-pubsub, daily 5:15 AM ET Gmail watch renewal, and GBP notificationSetting helper).
+// Off = webhook returns 200 {ok:true,skipped:'gate_off'} after auth verification; helpers no-op. Kill = unset.
+function isGooglePubsubAlertsLive() {
+  return process.env.GATE_GOOGLE_PUBSUB_ALERTS === 'true';
+}
+// GATE_GOOGLE_PUBSUB_ALERTS reader, on its own line so gate PRs never conflict.
+module.exports.isGooglePubsubAlertsLive = isGooglePubsubAlertsLive;
 
 // GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY read at CALL time (owner 2026-11-28 "ok go", Wave 1A): strict 'true', dark by default.
 // Gates sending the first-touch Gmail reply for fresh residential non-automated email inquiries inside email-actions.js

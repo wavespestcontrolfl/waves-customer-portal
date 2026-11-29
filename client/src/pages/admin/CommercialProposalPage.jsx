@@ -146,6 +146,14 @@ function signingLine(agreement) {
   if (agreement.state === 'awaiting') return `Agreement awaiting signature since ${readinessDate(agreement.since)}`;
   return 'Ready: the customer can sign on the proposal page. Agreement not started';
 }
+function termsConflictTarget(agreement) {
+  if (agreement?.signingBlocked !== 'terms_conflict') return null;
+  if (agreement.field === 'buildingUse') {
+    return { focusId: 'proposal-building-use', label: 'Fix Building use in Proposal details' };
+  }
+  const fieldLabel = agreement.field === 'paymentTerms' ? 'payment terms' : 'contract terms';
+  return { section: 'terms', label: `Open Terms to fix ${fieldLabel}` };
+}
 function firstVisitLine(firstVisit) {
   if (firstVisit.state === 'online') return 'The customer books it online after signing.';
   if (firstVisit.state === 'booked') {
@@ -1675,7 +1683,7 @@ function CommercialProposalEditor() {
                 <div className="block">
                   <label className="block">
                     <span className={LABEL}>Building use</span>
-                    <Select className="mt-1" value={buildingUse} disabled={!!locked}
+                    <Select id="proposal-building-use" className="mt-1" value={buildingUse} disabled={!!locked}
                       onChange={(e) => chooseBuildingUse(e.target.value)}>
                       {!buildingUse && <option value="">{locked ? 'Not set' : 'Pick one'}</option>}
                       {BUILDING_USE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -2374,6 +2382,26 @@ function CommercialProposalEditor() {
                   <div>
                     <div className="font-medium text-zinc-500">Online signing</div>
                     <div data-testid="proposal-agreement-status" className="text-zinc-900">{signingLine(commercialAgreement)}</div>
+                    {termsConflictTarget(commercialAgreement) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="mt-2"
+                        data-testid="proposal-fix-terms-conflict"
+                        onClick={() => {
+                          const target = termsConflictTarget(commercialAgreement);
+                          if (target?.section) setOpenSections((prev) => ({ ...prev, [target.section]: true }));
+                          if (target?.focusId) {
+                            const el = document.getElementById(target.focusId);
+                            el?.scrollIntoView?.({ block: 'center' });
+                            el?.focus?.();
+                          }
+                        }}
+                      >
+                        {termsConflictTarget(commercialAgreement).label}
+                      </Button>
+                    )}
                   </div>
                 )}
                 {firstVisit && (

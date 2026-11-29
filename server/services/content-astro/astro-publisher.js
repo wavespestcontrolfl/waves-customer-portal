@@ -246,6 +246,8 @@ async function buildFrontmatter(post) {
   // a genuinely PAST publish_date (backdated original publish) is preserved.
   const todayEt = etDateString();
   const today = clampDateToToday(calendarDateOnly(post.publish_date), todayEt) || todayEt;
+  const isLiveUpdate = post.astro_status === 'live' || post.astro_status === 'merged';
+  const updatedDate = isLiveUpdate ? todayEt : today;
   const hub = (process.env.ASTRO_HUB_ORIGIN || 'https://www.wavespestcontrol.com').replace(/\/$/, '');
   const canonical = `${hub}/${slug}/`;
 
@@ -325,7 +327,7 @@ async function buildFrontmatter(post) {
       bio_url: reviewer.bio_url,
     } : undefined,
     published: today,
-    updated: today,
+    updated: updatedDate,
     technically_reviewed: reviewer && technicallyReviewedDate ? technicallyReviewedDate : undefined,
     fact_checked: factCheckedDate || undefined,
     review_cadence: 'quarterly',
@@ -1299,10 +1301,12 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     // (build_failed / publish_failed with markers) records the close it now
     // owes for that PR in the same write — cleanupStaleAstroPr below is
     // never reached, and an open rejected PR must not stay human-mergeable.
+    const preserveLive = post.astro_status === 'live' || post.astro_status === 'merged';
+    const isRetryRow = post.astro_status === 'build_failed' || post.astro_status === 'publish_failed';
     const stampTopicFailure = (message, { retire = false } = {}) => db('blog_posts').where({ id: postId, astro_status: post.astro_status ?? null }).update({
-      astro_status: 'publish_failed',
+      ...(preserveLive ? {} : { astro_status: 'publish_failed' }),
       astro_publish_error: String(message).slice(0, 1000),
-      ...(retire && post.astro_pr_number ? { astro_retire_pr_number: post.astro_pr_number } : {}),
+      ...(retire && isRetryRow && post.astro_pr_number ? { astro_retire_pr_number: post.astro_pr_number } : {}),
     });
     let topic;
     try {
@@ -1315,10 +1319,11 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
       const tErr = new Error(`topic-targeting gate blocked publish: ${topic.findings.map((f) => `${f.severity} ${f.code} — ${f.message}`).join('; ')}`);
       tErr.code = 'BLOG_TOPIC_TARGETING_BLOCKED';
       tErr.details = topic.findings;
-      const stamped = await stampTopicFailure(tErr.message, { retire: true });
+      const stamped = await stampTopicFailure(tErr.message, { retire: isRetryRow });
       // Debt durable → retire the rejected PR now (verified close + branch
-      // delete); a lost close is retried by every pages-poll tick.
-      if (stamped && post.astro_pr_number) await retireTopicBlockedPostPr({ ...post, astro_retire_pr_number: post.astro_pr_number });
+      // delete); a lost close is retried by every pages-poll tick. Only retry
+      // rows owe a close — a live/merged row's astro_pr_number is its historical merge.
+      if (stamped && isRetryRow && post.astro_pr_number) await retireTopicBlockedPostPr({ ...post, astro_retire_pr_number: post.astro_pr_number });
       throw tErr;
     }
   }
@@ -1350,6 +1355,25 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
   let prCreateAttempted = false;
 
   try {
+    // 0. Guard interactive MDX posts BEFORE any paid image/LLM work: this flat
+    // `.md` publisher must never create a sibling `.md` beside a live `.mdx`
+    // post (would duplicate the route or strip MDX components). Check both the
+    // exact slug path and the category-prefixed path for leaf-only slugs.
+    const cleanSlug = String(slug).replace(/^\/+|\/+$/g, '');
+    const resolvedCategory = normalizeCategory(post.category, post.tag);
+    const mdxCandidates = [`${ASTRO_BLOG_DIR}/${cleanSlug}.mdx`];
+    if (!cleanSlug.includes('/') && resolvedCategory) {
+      mdxCandidates.push(`${ASTRO_BLOG_DIR}/${resolvedCategory}/${cleanSlug}.mdx`);
+    }
+    for (const mdxPath of mdxCandidates) {
+      const liveMdxFile = await gh.getFile(mdxPath);
+      if (liveMdxFile) {
+        const mdxErr = new Error(`Live post ${slug} uses interactive MDX (${mdxPath}) — update it in a site PR instead of the plain-text portal editor.`);
+        mdxErr.code = 'BLOG_MDX_UNSUPPORTED';
+        throw mdxErr;
+      }
+    }
+
     // 1. Hero image (required by the Astro schema). Fetch before branch
     // creation so validation/fetch failures do not leave orphan branches.
     //
@@ -1741,20 +1765,22 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
         survivingBranch = branch;
       }
     }
+    const preserveLiveStatus = (post.astro_status === 'live' || post.astro_status === 'merged')
+      && !openedPr && !survivingBranch;
     await db('blog_posts').where({ id: postId }).update({
-      astro_status: 'publish_failed',
       astro_publish_error: err.message.slice(0, 1000),
-      // Markers record THIS attempt's true external state. A known or
-      // recovered PR persists number+branch (the scheduler treats the row
-      // as PR-backed; the stale-PR path cleans it up on republish). A
-      // surviving branch persists alone — same parking, same reclaim. A
-      // provably-clean failure NULLs both: a retried publish_failed row
-      // must not keep the PREVIOUS attempt's marker after
-      // cleanupStaleAstroPr closed that PR, or the fixed post stays
-      // parked as PR-backed forever.
-      ...(openedPr
-        ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
-        : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+      // Markers record THIS attempt's true external state. When a pre-PR
+      // validation fails on an already-live/merged post, omit astro_status and
+      // PR markers completely so a concurrent merged->live flip is never
+      // regressed while still surfacing the error message.
+      ...(preserveLiveStatus
+        ? {}
+        : {
+            astro_status: 'publish_failed',
+            ...(openedPr
+              ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
+              : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+          }),
       updated_at: new Date(),
     });
     throw err;
