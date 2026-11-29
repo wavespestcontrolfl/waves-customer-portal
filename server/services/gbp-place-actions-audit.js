@@ -14,14 +14,14 @@ const logger = require('./logger');
 
 const PLACE_ACTIONS_API_BASE = 'https://mybusinessplaceactions.googleapis.com/v1';
 const BOOK_ONLINE_BASE_URL = 'https://www.wavespestcontrol.com/book/';
-const PUBLIC_BOOKING_HOSTS = new Set([
-  'www.wavespestcontrol.com',
-  'wavespestcontrol.com',
+const PUBLIC_BOOKING_ORIGINS = new Set([
+  'https://www.wavespestcontrol.com',
+  'https://wavespestcontrol.com',
 ]);
-const PORTAL_BOOKING_HOST = 'portal.wavespestcontrol.com';
-const ALLOWED_BOOKING_HOSTS = new Set([
-  ...PUBLIC_BOOKING_HOSTS,
-  PORTAL_BOOKING_HOST,
+const PORTAL_BOOKING_ORIGIN = 'https://portal.wavespestcontrol.com';
+const ALLOWED_BOOKING_ORIGINS = new Set([
+  ...PUBLIC_BOOKING_ORIGINS,
+  PORTAL_BOOKING_ORIGIN,
 ]);
 const BOOK_ONLINE_UTM = Object.freeze({
   source: 'gbp',
@@ -182,7 +182,7 @@ function checkUtmParams(searchParams, loc) {
 
 function isBookingCustomersOnlyActive(override) {
   if (typeof override === 'boolean') return override;
-  return Boolean(featureGates.bookingCustomersOnly);
+  return Boolean(featureGates.isEnabled('bookingCustomersOnly'));
 }
 
 function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly } = {}) {
@@ -198,10 +198,10 @@ function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly } = {}) {
 
   const issues = [];
   if (parsedUrl.protocol !== 'https:') issues.push('non_https_protocol');
-  const host = parsedUrl.hostname.toLowerCase();
-  if (!ALLOWED_BOOKING_HOSTS.has(host)) {
+  const origin = parsedUrl.origin.toLowerCase();
+  if (!ALLOWED_BOOKING_ORIGINS.has(origin)) {
     issues.push('unexpected_host');
-  } else if (host === PORTAL_BOOKING_HOST && isBookingCustomersOnlyActive(bookingCustomersOnly)) {
+  } else if (origin === PORTAL_BOOKING_ORIGIN && isBookingCustomersOnlyActive(bookingCustomersOnly)) {
     issues.push('portal_host_customers_only');
   }
   if (!isBookingPath(parsedUrl.pathname)) issues.push('unexpected_path');
@@ -212,7 +212,7 @@ function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly } = {}) {
   return {
     ok: issues.length === 0,
     issues,
-    parsed: { host, path: parsedUrl.pathname, utm: utmCheck.utm },
+    parsed: { origin, host: parsedUrl.hostname.toLowerCase(), path: parsedUrl.pathname, utm: utmCheck.utm },
   };
 }
 
@@ -224,6 +224,7 @@ function summarizeAppointmentLink(link, loc, opts) {
     providerType: link?.providerType || null,
     placeActionType: link?.placeActionType || null,
     isPreferred: Boolean(link?.isPreferred),
+    isDisabled: Boolean(link?.isDisabled),
     isEditable: link?.isEditable ?? null,
     updateTime: link?.updateTime || null,
     ok: evaluation.ok,
@@ -237,20 +238,21 @@ function classifyAppointmentLinks(links, loc, opts = {}) {
     .filter((link) => String(link?.placeActionType || '').toUpperCase() === 'APPOINTMENT')
     .map((link) => summarizeAppointmentLink(link, loc, opts));
 
-  if (appointmentLinks.length === 0) {
+  const activeAppointmentLinks = appointmentLinks.filter((l) => !l.isDisabled);
+  if (activeAppointmentLinks.length === 0) {
     return {
       status: 'missing',
       expectedUrl,
       issues: ['missing_appointment_link'],
       matchedLink: null,
-      appointmentLinks: [],
+      appointmentLinks,
     };
   }
 
-  const primaryLinks = appointmentLinks.filter(
+  const primaryLinks = activeAppointmentLinks.filter(
     (l) => String(l.providerType || '').toUpperCase() === 'MERCHANT' || l.isPreferred,
   );
-  const candidates = primaryLinks.length > 0 ? primaryLinks : appointmentLinks;
+  const candidates = primaryLinks.length > 0 ? primaryLinks : activeAppointmentLinks;
   const matchedLink = candidates.find((l) => l.ok) || null;
   const allCandidatesOk = candidates.every((l) => l.ok);
 
@@ -381,7 +383,7 @@ module.exports = {
   PLACE_ACTIONS_API_BASE,
   BOOK_ONLINE_BASE_URL,
   BOOK_ONLINE_UTM,
-  ALLOWED_BOOKING_HOSTS,
+  ALLOWED_BOOKING_ORIGINS,
   buildExpectedBookOnlineUrl,
   resolveGoogleLocationId,
   listPlaceActionLinks,

@@ -76,10 +76,17 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     const portalCustomersOnly = inspectBookOnlineUri(
       'https://portal.wavespestcontrol.com/book?utm_source=gbp&utm_medium=organic&utm_campaign=book_online&utm_content=sarasota',
       sarasota,
-      { bookingCustomersOnly: true },
     );
+    // In non-prod test env, featureGates.isEnabled('bookingCustomersOnly') is true by default
     expect(portalCustomersOnly.ok).toBe(false);
     expect(portalCustomersOnly.issues).toContain('portal_host_customers_only');
+
+    const nonStandardPort = inspectBookOnlineUri(
+      'https://www.wavespestcontrol.com:8443/book/?utm_source=gbp&utm_medium=organic&utm_campaign=book-online&utm_content=sarasota-profile',
+      sarasota,
+    );
+    expect(nonStandardPort.ok).toBe(false);
+    expect(nonStandardPort.issues).toContain('unexpected_host');
 
     const wrongLocation = inspectBookOnlineUri(
       'https://www.wavespestcontrol.com/book/?utm_source=gbp&utm_medium=organic&utm_campaign=book-online&utm_content=venice-profile',
@@ -256,6 +263,24 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
 
     expect(result.status).toBe('drift');
     expect(result.issues).toContain('unexpected_host');
+  });
+
+  test('excludes disabled appointment links and reports missing when no active link remains', () => {
+    const loc = WAVES_LOCATIONS[0];
+    const result = classifyAppointmentLinks([
+      {
+        name: 'link-disabled',
+        providerType: 'AGGREGATOR',
+        placeActionType: 'APPOINTMENT',
+        isDisabled: true,
+        uri: buildExpectedBookOnlineUrl(loc),
+      },
+    ], loc);
+
+    expect(result.status).toBe('missing');
+    expect(result.matchedLink).toBeNull();
+    expect(result.appointmentLinks).toHaveLength(1);
+    expect(result.appointmentLinks[0].isDisabled).toBe(true);
   });
 
   test('gracefully handles 403 PERMISSION_DENIED and 404 NOT_FOUND without crashing', async () => {
