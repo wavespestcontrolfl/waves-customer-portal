@@ -484,65 +484,72 @@ function buildLocationAlertContent(loc, actualUri, expectedUri) {
   return { action, why, detail };
 }
 
+async function raiseLocationAlert(loc) {
+  const { raiseAdminAlert } = require('./admin-alert-compose');
+  const key = alertKey(loc.locationId);
+  const actualUri = resolveActualUri(loc);
+  const expectedUri = loc.expectedUrl || null;
+  const { action, why, detail } = buildLocationAlertContent(loc, actualUri, expectedUri);
+  const issues = loc.issues || [];
+  const dedupeVersion = `${loc.status}:${[...issues].sort().join(',')}:${actualUri || ''}`;
+  const raised = await raiseAdminAlert('system', {
+    area: ALERT_AREA,
+    action,
+    why,
+    severity: 'needs-you',
+    link: ALERT_LINK,
+    subject: { type: 'check', id: key },
+    doneWhen: ALERT_DONE_WHEN,
+    who: 'person',
+  }, {
+    detail,
+    bellDefault: true,
+    dedupeKey: key,
+    dedupeVersion,
+    dedupeOpenOnly: true,
+    refreshOnDedupe: true,
+    metadata: {
+      source: 'gbp-place-actions-audit',
+      locationId: loc.locationId,
+      status: loc.status,
+      issues,
+      actualUri,
+      expectedUri,
+    },
+  });
+  if (!raised) {
+    logger.warn(`[gbp-place-actions-audit] ${loc.locationId}: failed to persist alert`);
+    return 0;
+  }
+  return raised.suppressed ? 0 : 1;
+}
+
+async function closeLocationAlertIfOpen(loc, now) {
+  const db = require('../models/db');
+  const episodes = require('./admin-alert-episodes');
+  const key = alertKey(loc.locationId);
+  const openKeys = await episodes.openAdminAlertKeys(db, key);
+  if (!openKeys.includes(key)) return 0;
+  return Number(await episodes.closeAdminAlertKeys(db, [key], ALERT_DONE_WHEN, {
+    now,
+    resolution: 'Google Business Profile Book Online link matches expected booking URL and UTMs',
+  })) || 0;
+}
+
 async function runWeeklyGbpPlaceActionsAudit(options = {}) {
   const report = await auditAllBookOnlineLinks(options);
   const now = options.now || new Date();
-  const db = options.db || require('../models/db');
-  const { raiseAdminAlert } = options.raiseAdminAlert
-    ? { raiseAdminAlert: options.raiseAdminAlert }
-    : require('./admin-alert-compose');
-  const episodes = options.episodes || require('./admin-alert-episodes');
-
   let alerted = 0;
   let closed = 0;
 
   for (const loc of report.locations) {
-    const key = alertKey(loc.locationId);
     if (loc.status === 'missing' || loc.status === 'drift') {
-      const actualUri = resolveActualUri(loc);
-      const expectedUri = loc.expectedUrl || null;
-      const { action, why, detail } = buildLocationAlertContent(loc, actualUri, expectedUri);
-      const dedupeVersion = `${loc.status}:${[...(loc.issues || [])].sort().join(',')}:${actualUri || ''}`;
-      const raised = await raiseAdminAlert('system', {
-        area: ALERT_AREA,
-        action,
-        why,
-        severity: 'needs-you',
-        link: ALERT_LINK,
-        subject: { type: 'check', id: key },
-        doneWhen: ALERT_DONE_WHEN,
-        who: 'person',
-      }, {
-        detail,
-        bellDefault: true,
-        dedupeKey: key,
-        dedupeVersion,
-        dedupeOpenOnly: true,
-        refreshOnDedupe: true,
-        metadata: {
-          source: 'gbp-place-actions-audit',
-          locationId: loc.locationId,
-          status: loc.status,
-          issues: loc.issues || [],
-          actualUri,
-          expectedUri,
-        },
-      });
-      if (!raised) {
-        logger.warn(`[gbp-place-actions-audit] ${loc.locationId}: failed to persist alert`);
-      } else if (!raised.suppressed) {
-        alerted += 1;
-      }
+      alerted += await raiseLocationAlert(loc);
     } else if (loc.status === 'ok') {
-      const openKeys = await episodes.openAdminAlertKeys(db, key);
-      if (openKeys.includes(key)) {
-        closed += Number(await episodes.closeAdminAlertKeys(db, [key], ALERT_DONE_WHEN, {
-          now,
-          resolution: 'Google Business Profile Book Online link matches expected booking URL and UTMs',
-        })) || 0;
-      }
+      closed += await closeLocationAlertIfOpen(loc, now);
     } else if (loc.status === 'error' || loc.status === 'unconfigured') {
-      logger.warn(`[gbp-place-actions-audit] ${loc.locationId}: audit ${loc.status}${loc.errorCode ? ` (${loc.errorCode})` : ''}; leaving alerts unchanged`);
+      const code = loc.errorCode ? ` (${loc.errorCode})` : '';
+      logger.warn(`[gbp-place-actions-audit] ${loc.locationId}: audit ${loc.status}${code}; leaving alerts unchanged`);
     }
   }
 
