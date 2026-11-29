@@ -140,7 +140,9 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
     defects: defects.map((d) => ({ ...d })),
     technicians: [{ id: TECH_ID, first_name: 'Jordan', last_name: 'Vega', active: true }],
     vehicles: [{ id: VEHICLE_ID, name: 'Ford Transit', asset_tag: 'T-02' }],
+    claims: [],
   };
+  const tableRows = (baseTable) => (baseTable === 'tech_truck_photo_claims' ? state.claims : state.checks);
 
   function makeQuery(tableName) {
     const baseTable = String(tableName).split(/\s+as\s+/i)[0];
@@ -154,7 +156,8 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
       for (const f of filters) {
         const val = row[f.col];
         if (f.op === '=' && val !== f.val) return false;
-        if (f.op === '<' && !(String(val) < String(f.val))) return false;
+        if (f.op === '<' && f.val instanceof Date && !(new Date(val).getTime() < f.val.getTime())) return false;
+        if (f.op === '<' && !(f.val instanceof Date) && !(String(val) < String(f.val))) return false;
         if (f.op === '>=' && !(String(val) >= String(f.val))) return false;
         if (f.op === '<=' && !(String(val) <= String(f.val))) return false;
         if (f.op === 'isNull' && val != null) return false;
@@ -168,6 +171,7 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
     const getSource = () => {
       if (baseTable === 'technicians') return state.technicians;
       if (baseTable === 'maintenance_alerts') return state.defects;
+      if (baseTable === 'tech_truck_photo_claims') return state.claims;
       if (baseTable === 'tech_truck_photo_checks') {
         return state.checks.map((c) => {
           const tech = state.technicians.find((t) => t.id === c.technician_id) || {};
@@ -238,10 +242,24 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
           }
           state.checks.push(stored);
         }
+        if (baseTable === 'tech_truck_photo_claims') {
+          const taken = state.claims.some((c) => c.claim_key === stored.claim_key);
+          if (!taken) state.claims.push(stored);
+          const out = taken ? [] : [{ claim_key: stored.claim_key }];
+          return { onConflict: () => ({ ignore: () => ({ returning: () => Promise.resolve(out) }) }) };
+        }
         return { returning: () => Promise.resolve([stored]) };
       },
+      del() {
+        const rows = tableRows(baseTable);
+        const matched = new Set(applyFilters(rows));
+        const keep = rows.filter((r) => !matched.has(r));
+        rows.length = 0;
+        rows.push(...keep);
+        return Promise.resolve(matched.size);
+      },
       update(patch) {
-        const matched = applyFilters(state.checks);
+        const matched = applyFilters(tableRows(baseTable));
         const updated = [];
         for (const row of matched) {
           Object.assign(row, patch);
@@ -545,6 +563,97 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
       'truck_photo_reviewed',
       expect.any(Object),
     );
+  });
+
+  test('overlapping submissions and retakes claim first: one vision call, the other gets CHECK_IN_PROGRESS, claim released after', async () => {
+    const conn = makeFakeDb();
+    let releaseVision;
+    mockDispatchWithFallback.mockImplementationOnce(() => new Promise((resolve) => { releaseVision = () => resolve(makeModelPass(svc.PHOTO_SLOTS, {
+      cargo: { result: 'retake', severity: null, reason: 'Cargo bay is too dark to inspect.' },
+    })); }));
+    const photos = await buildSevenPhotos(4, NOW);
+    const first = svc.submitPaydayTruckPhotos(TECH_ID, { photos }, { now: NOW }, conn);
+    await new Promise((r) => setImmediate(r));
+    await expect(svc.submitPaydayTruckPhotos(TECH_ID, { photos }, { now: NOW }, conn))
+      .rejects.toMatchObject({ statusCode: 409, code: 'CHECK_IN_PROGRESS' });
+    for (let i = 0; i < 500 && !releaseVision; i += 1) await new Promise((r) => setTimeout(r, 10));
+    releaseVision();
+    const check = await first;
+    expect(mockDispatchWithFallback).toHaveBeenCalledTimes(1);
+    expect(conn.state.claims).toHaveLength(0);
+
+    const retakeTime = new Date(NOW.getTime() + 60 * 60 * 1000);
+    const retakeBody = async (seed) => ({ photos: [{
+      label: 'cargo', data: await makeDistinctJpeg(seed), mimeType: 'image/jpeg',
+      captureSource: 'in_app_camera', capturedAt: new Date(retakeTime.getTime() - 30 * 1000).toISOString(),
+    }] });
+    let releaseRetake;
+    mockDispatchWithFallback.mockImplementationOnce(() => new Promise((resolve) => { releaseRetake = () => resolve(makeModelPass(['cargo'])); }));
+    const r1 = svc.submitTruckPhotoRetake(TECH_ID, check.id, await retakeBody(70), { now: retakeTime }, conn);
+    await new Promise((r) => setImmediate(r));
+    await expect(svc.submitTruckPhotoRetake(TECH_ID, check.id, await retakeBody(71), { now: retakeTime }, conn))
+      .rejects.toMatchObject({ statusCode: 409, code: 'CHECK_IN_PROGRESS' });
+    for (let i = 0; i < 500 && !releaseRetake; i += 1) await new Promise((r) => setTimeout(r, 10));
+    releaseRetake();
+    expect((await r1).effectiveResult).toBe('pass');
+    expect(mockDispatchWithFallback).toHaveBeenCalledTimes(2);
+    expect(conn.state.claims).toHaveLength(0);
+  });
+
+  test('a failed attempt releases its claim so the tech can retry; a stale claim is taken over', async () => {
+    const conn = makeFakeDb();
+    mockUploadFunnelPhotoToS3.mockResolvedValueOnce(null);
+    const photos = await buildSevenPhotos(5, NOW);
+    await expect(svc.submitPaydayTruckPhotos(TECH_ID, { photos }, { now: NOW }, conn))
+      .rejects.toMatchObject({ code: 'PHOTO_STORAGE_FAILED' });
+    expect(conn.state.claims).toHaveLength(0);
+
+    conn.state.claims.push({ claim_key: `submit:${TECH_ID}:2027-02-12`, claimed_at: new Date(NOW.getTime() - 11 * 60 * 1000) });
+    mockDispatchWithFallback.mockResolvedValueOnce(makeModelPass());
+    const ok = await svc.submitPaydayTruckPhotos(TECH_ID, { photos }, { now: NOW }, conn);
+    expect(ok.effectiveResult).toBe('pass');
+    expect(conn.state.claims).toHaveLength(0);
+  });
+
+  test('retake is refused (no vision call) when the tech was moved to another truck', async () => {
+    const conn = makeFakeDb();
+    mockDispatchWithFallback.mockResolvedValueOnce(makeModelPass(svc.PHOTO_SLOTS, {
+      cargo: { result: 'retake', severity: null, reason: 'Cargo bay is too dark to inspect.' },
+    }));
+    const check = await svc.submitPaydayTruckPhotos(TECH_ID, { photos: await buildSevenPhotos(6, NOW) }, { now: NOW }, conn);
+    const OTHER_VEHICLE = '99999999-9999-4999-8999-999999999999';
+    mockTruckForTechnician.mockResolvedValue({ id: OTHER_VEHICLE, name: 'Ford F-150', asset_tag: 'T-03' });
+    const retakeTime = new Date(NOW.getTime() + 60 * 60 * 1000);
+    await expect(svc.submitTruckPhotoRetake(TECH_ID, check.id, { photos: [{
+      label: 'cargo', data: await makeDistinctJpeg(72), mimeType: 'image/jpeg',
+      captureSource: 'in_app_camera', capturedAt: new Date(retakeTime.getTime() - 30 * 1000).toISOString(),
+    }] }, { now: retakeTime }, conn)).rejects.toMatchObject({ statusCode: 409, code: 'VEHICLE_CHANGED' });
+    expect(mockDispatchWithFallback).toHaveBeenCalledTimes(1);
+  });
+
+  test('a missed 24h retake (scored as fail) can be appealed on its retake angles and resolved by the owner', async () => {
+    const conn = makeFakeDb();
+    mockDispatchWithFallback.mockResolvedValueOnce(makeModelPass(svc.PHOTO_SLOTS, {
+      cargo: { result: 'retake', severity: null, reason: 'Cargo bay is too dark to inspect.' },
+    }));
+    const check = await svc.submitPaydayTruckPhotos(TECH_ID, { photos: await buildSevenPhotos(7, NOW) }, { now: NOW }, conn);
+    const late = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
+    const disagreed = await svc.disagreeWithTruckPhotoCheck(TECH_ID, check.id, { note: 'Was on a callback all day.' }, { now: late }, conn);
+    expect(disagreed.effectiveResult).toBe('fail');
+    expect(disagreed.disagreedSlots).toEqual(['cargo']);
+    expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    expect(await svc.listTruckPhotoReviewQueue(conn)).toHaveLength(1);
+    const resolved = await svc.resolveTruckPhotoReview(check.id, { decision: 'overridden_pass' }, { actorId: ADMIN_ID, now: late }, conn);
+    expect(resolved.effectiveResult).toBe('pass');
+
+    // Inside the window it still asks for the retake instead of an appeal
+    const conn2 = makeFakeDb();
+    mockDispatchWithFallback.mockResolvedValueOnce(makeModelPass(svc.PHOTO_SLOTS, {
+      cargo: { result: 'retake', severity: null, reason: 'Too dark.' },
+    }));
+    const open = await svc.submitPaydayTruckPhotos(TECH_ID, { photos: await buildSevenPhotos(8, NOW) }, { now: NOW }, conn2);
+    await expect(svc.disagreeWithTruckPhotoCheck(TECH_ID, open.id, {}, { now: NOW }, conn2))
+      .rejects.toMatchObject({ statusCode: 409, code: 'NOT_FAILED' });
   });
 
   test('readTruckPhotoMonthlyScore returns owner_missing when gate is dark, and scores passed/finalized when live', async () => {

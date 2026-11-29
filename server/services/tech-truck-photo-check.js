@@ -615,10 +615,52 @@ async function getTruckPhotoCheckStatus(rawTechnicianId, opts = {}, conn = db) {
   };
 }
 
+const CLAIM_STALE_MS = 10 * 60 * 1000;
+
+// Claim one payday submission or retake BEFORE uploads and the paid vision call, so
+// overlapping taps never spend two vision calls for one saved result (Codex r3 P2 #8917).
+// A claim older than CLAIM_STALE_MS counts as abandoned and is taken over.
+async function claimTruckPhotoWork(claimKey, now, conn) {
+  const inserted = await conn('tech_truck_photo_claims')
+    .insert({ claim_key: claimKey, claimed_at: now })
+    .onConflict('claim_key')
+    .ignore()
+    .returning('claim_key');
+  if (inserted && inserted.length) return;
+  const takenOver = await conn('tech_truck_photo_claims')
+    .where('claim_key', claimKey)
+    .andWhere('claimed_at', '<', new Date(now.getTime() - CLAIM_STALE_MS))
+    .update({ claimed_at: now });
+  if (!takenOver) fail(409, 'CHECK_IN_PROGRESS', 'Your truck photos are still being checked. Please wait a moment.');
+}
+
+// Released on success AND failure so a storage or provider failure can be retried.
+async function releaseTruckPhotoWork(claimKey, conn) {
+  try {
+    await conn('tech_truck_photo_claims').where('claim_key', claimKey).del();
+  } catch (err) {
+    logger.warn(`[truck-photo-check] claim release skipped (${err?.code || err?.name || 'error'})`);
+  }
+}
+
+async function withTruckPhotoClaim(claimKey, now, conn, work) {
+  await claimTruckPhotoWork(claimKey, now, conn);
+  try {
+    return await work();
+  } finally {
+    await releaseTruckPhotoWork(claimKey, conn);
+  }
+}
+
 async function submitPaydayTruckPhotos(rawTechnicianId, body = {}, opts = {}, conn = db) {
   const technicianId = requireUuid(rawTechnicianId, 'INVALID_TECHNICIAN', 'technicianId');
   const now = opts.now instanceof Date ? opts.now : new Date();
   const paydayDate = normalizePaydayDate(body.paydayDate, now);
+  return withTruckPhotoClaim(`submit:${technicianId}:${paydayDate}`, now, conn,
+    () => submitPaydayTruckPhotosClaimed(technicianId, paydayDate, body, now, conn));
+}
+
+async function submitPaydayTruckPhotosClaimed(technicianId, paydayDate, body, now, conn) {
   const { tech, vehicle } = await resolveTechAndVehicle(technicianId, conn);
 
   const existing = await conn('tech_truck_photo_checks')
@@ -747,7 +789,11 @@ async function submitTruckPhotoRetake(rawTechnicianId, rawCheckId, body = {}, op
   const technicianId = requireUuid(rawTechnicianId, 'INVALID_TECHNICIAN', 'technicianId');
   const checkId = requireUuid(rawCheckId, 'INVALID_CHECK_ID', 'checkId');
   const now = opts.now instanceof Date ? opts.now : new Date();
+  return withTruckPhotoClaim(`retake:${checkId}`, now, conn,
+    () => submitTruckPhotoRetakeClaimed(technicianId, checkId, body, now, conn));
+}
 
+async function submitTruckPhotoRetakeClaimed(technicianId, checkId, body, now, conn) {
   const check = await loadRetakeEligibleCheck(technicianId, checkId, now, conn);
 
   const existingPhotos = parseJsonArray(check.photos_json);
@@ -757,6 +803,10 @@ async function submitTruckPhotoRetake(rawTechnicianId, rawCheckId, body = {}, op
   const validated = validatePhotoList(body.photos, neededSlots, now.getTime());
   const normalized = await normalizeAndHashPhotos(validated);
   const { tech, vehicle } = await resolveTechAndVehicle(technicianId, conn);
+  // Never judge or merge a retake against a different truck (Codex r3 P2 #8917).
+  if (String(vehicle.id) !== String(check.vehicle_id)) {
+    fail(409, 'VEHICLE_CHANGED', 'Your truck assignment changed after this check. Ask the office to review it.');
+  }
 
   const previousCheck = check.previous_check_id
     ? await conn('tech_truck_photo_checks').where('id', check.previous_check_id).first()
@@ -830,6 +880,13 @@ async function submitTruckPhotoRetake(rawTechnicianId, rawCheckId, body = {}, op
   return serializeCheckRow(updated, now);
 }
 
+function appealableSlots(check) {
+  const expiredRetake = check.effective_result === 'retake_needed';
+  return parseJsonArray(check.photos_json)
+    .filter((p) => p.result === 'fail' || (expiredRetake && p.result === 'retake'))
+    .map((p) => p.label);
+}
+
 async function disagreeWithTruckPhotoCheck(rawTechnicianId, rawCheckId, body = {}, opts = {}, conn = db) {
   const technicianId = requireUuid(rawTechnicianId, 'INVALID_TECHNICIAN', 'technicianId');
   const checkId = requireUuid(rawCheckId, 'INVALID_CHECK_ID', 'checkId');
@@ -842,19 +899,15 @@ async function disagreeWithTruckPhotoCheck(rawTechnicianId, rawCheckId, body = {
   if (check.owner_reviewed_at) {
     fail(409, 'ALREADY_REVIEWED', 'The owner has already reviewed this truck photo check.');
   }
-  if (check.effective_result === 'retake_needed') {
-    const expired = check.retake_deadline && new Date(check.retake_deadline).getTime() <= now.getTime();
-    fail(409, expired ? 'RETAKE_EXPIRED' : 'NOT_FAILED', expired
-      ? 'The 24-hour retake window expired. Contact the office to review.'
-      : 'Submit your retake photo instead of appealing a retake request.');
-  }
   const effective = effectiveResultForRead(check, now);
   if (effective !== 'fail') {
-    fail(409, 'NOT_FAILED', 'You can only disagree with a failed truck photo check.');
+    fail(409, 'NOT_FAILED', check.effective_result === 'retake_needed'
+      ? 'Submit your retake photo instead of appealing a retake request.'
+      : 'You can only disagree with a failed truck photo check.');
   }
 
-  const photos = parseJsonArray(check.photos_json);
-  const failedSlots = photos.filter((p) => p.result === 'fail').map((p) => p.label);
+  // A missed 24-hour retake scores as a fail, so its retake angles can be appealed too (Codex r3 P2 #8917).
+  const failedSlots = appealableSlots(check);
   const requestedSlots = Array.isArray(body.slots) && body.slots.length
     ? [...new Set(body.slots.map((s) => String(s || '').trim().toLowerCase()))]
     : failedSlots;
