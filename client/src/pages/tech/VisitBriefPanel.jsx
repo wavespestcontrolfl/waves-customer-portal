@@ -388,6 +388,21 @@ function firstLabelWarnings(memberBits) {
   return memberBits.map((m) => m.facts?.labelAnimalWarnings).find((w) => Array.isArray(w) && w.length) || null;
 }
 
+function firstGrassWarnings(memberBits) {
+  return memberBits.map((m) => m.facts?.labelGrassWarnings).find((w) => w && typeof w.heading === 'string' && Array.isArray(w.lines) && w.lines.length) || null;
+}
+
+function GrassWarningsSection({ warning }) {
+  if (!warning || typeof warning.heading !== 'string' || !Array.isArray(warning.lines) || !warning.lines.length) return null;
+  return (
+    <div data-testid="visit-brief-grass-warnings">
+      <SectionLabel>Grass &amp; product warnings</SectionLabel>
+      <p style={{ ...factRowStyle, fontWeight: 500 }}>{warning.heading}</p>
+      {warning.lines.map((line) => <p key={line} style={factRowStyle}>{line}</p>)}
+    </div>
+  );
+}
+
 function LabelWarningsSection({ warnings }) {
   const rows = (Array.isArray(warnings) ? warnings : []).filter((w) => w && typeof w.label === 'string' && Array.isArray(w.lines) && w.lines.length);
   if (!rows.length) return null;
@@ -1404,6 +1419,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const access = memberBits.map((m) => m.facts?.access || m.visitBrief?.access).find(Boolean) || null;
   // Label warnings ride the lawn member's own facts (a grouped stop's other members carry none): the first that has them.
   const labelWarnings = firstLabelWarnings(memberBits);
+  const grassWarnings = firstGrassWarnings(memberBits);
   // Customer-sent photos before the visit — same "first member that
   // answered carries it" dedup as access (deterministicVisitFacts resolves
   // ONE stop-level list, identical on every member's own facts). Keep the
@@ -1464,6 +1480,8 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       />
 
       <LabelWarningsSection warnings={labelWarnings} />
+
+      <GrassWarningsSection warning={grassWarnings} />
 
       {awayWatchLines && (
         <div data-testid="visit-brief-away-watch">
