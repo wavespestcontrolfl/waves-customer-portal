@@ -4314,6 +4314,429 @@ async function resolveVisitRound(knex, service) {
   return roundStepForVisit(row)?.round || null;
 }
 
+// Starts an async operation early while suppressing unhandled-rejection warnings
+// if an earlier await exits buildReportV1Data (e.g. PinnedAssessmentUnavailable);
+// awaiting the returned promise still propagates the original rejection.
+function startSafe(fn) {
+  const promise = Promise.resolve().then(fn);
+  promise.catch(() => {});
+  return promise;
+}
+
+async function loadLawnMowingHeightContext(service, knex, { lawnEligibleVisitIds, readFailures }) {
+  const turfFailed = () => readFailures.add('turf_height_readings');
+  const turfReading = await getTurfHeightForVisit(service.id, knex, { onFailure: turfFailed });
+  const turfTrend = turfReading
+    ? await getTurfHeightTrend(service.customer_id, 12, knex, turfReading.measured_at, { eligibleVisitIds: lawnEligibleVisitIds, onFailure: turfFailed })
+    : [];
+  const mowingHeight = buildMowingHeightContext(turfReading, turfTrend);
+  let mowingTrendFallback = null;
+  // No gauge reading THIS visit → the trends grid can still show the mowing
+  // history, capped at this visit's completion time (same later-visit guard).
+  if (!mowingHeight) {
+    const historyCap = validTimestamp(service.completed_at) || validTimestamp(service.updated_at) || null;
+    const priorTrend = historyCap
+      ? await getTurfHeightTrend(service.customer_id, 12, knex, historyCap, { eligibleVisitIds: lawnEligibleVisitIds, onFailure: turfFailed })
+      : [];
+    const withHeights = priorTrend.filter((r) => r && r.manual_height_in != null
+      && Number.isFinite(Number(r.manual_height_in)));
+    if (withHeights.length >= 2) {
+      const latest = withHeights[0]; // getTurfHeightTrend returns newest-first
+      mowingTrendFallback = {
+        band: { min: Number(latest.target_min_in), max: Number(latest.target_max_in) },
+        trend: withHeights.map((r) => ({ heightIn: Number(r.manual_height_in), measuredAt: r.measured_at })),
+      };
+    }
+  }
+  return { mowingHeight, mowingTrendFallback };
+}
+
+function tracedZoneRenderMeta(tracedRow, traceEligibilityGateOn, satelliteVerdict) {
+  if (!traceEligibilityGateOn() || !satelliteVerdict) return { variant: null, captionKey: null };
+  const mode = tracedRow.capture_mode;
+  const isLawnCapture = mode === 'lawn' || mode === 'lawn_highlight';
+  const isYardCapture = mode === 'yard';
+  const variant = (isLawnCapture || isYardCapture) ? 'outline' : satelliteVerdict.variant;
+  const captionKey = isLawnCapture
+    ? 'lawnCoverage'
+    : (isYardCapture ? 'yardCoverage' : satelliteVerdict.captionKey);
+  return { variant, captionKey };
+}
+
+function buildTracedTreatmentZonePayload(tracedRow, { tracedSnapshotUrl, tracedMaskUrl, traceEligibilityGateOn, satelliteVerdict }) {
+  const { variant, captionKey } = tracedZoneRenderMeta(tracedRow, traceEligibilityGateOn, satelliteVerdict);
+  return {
+    snapshotUrl: tracedSnapshotUrl,
+    maskUrl: tracedMaskUrl,
+    linearFt: numberOrNull(tracedRow.linear_ft),
+    closedLoop: Boolean(tracedRow.closed_loop),
+    capturedAt: tracedRow.updated_at || tracedRow.created_at || null,
+    captureMode: tracedRow.capture_mode || null,
+    label: tracedRow.capture_mode === 'interior'
+      ? 'Interior and perimeter treatment traced on-site by your technician.'
+      : 'Treated perimeter traced on-site by your technician.',
+    pathPoints: parseJsonArray(tracedRow.path_points)
+      .map((p) => ({ x: numberOrNull(p?.px?.x), y: numberOrNull(p?.px?.y) }))
+      .filter((p) => p.x != null && p.y != null),
+    variant,
+    captionKey,
+  };
+}
+
+async function loadTracedTreatmentZoneContext({
+  service, structured, knex, traceEligibilityGateOn, traceSuppressed,
+  interiorOnlyLane, trapLaneNoSprayMap, photoLaneSuppressed, satelliteVerdict,
+}) {
+  const eligible = featureGates.isEnabled('treatmentZoneMap')
+    && Boolean(service.scheduled_service_id)
+    && (traceEligibilityGateOn()
+      ? !traceSuppressed
+      : (!interiorOnlyLane && !trapLaneNoSprayMap && !photoLaneSuppressed));
+  if (!eligible) return { tracedTreatmentZone: null, imageResolutionFailures: 0 };
+  try {
+    const tracedRow = await knex('treatment_zone_maps')
+      .where({ scheduled_service_id: service.scheduled_service_id })
+      .first()
+      .catch(() => null);
+    if (!tracedRow?.snapshot_s3_key || !PhotoService
+      || !require('../treatment-zone-maps').traceJudgedAllows(structured, tracedRow)) {
+      return { tracedTreatmentZone: null, imageResolutionFailures: 0 };
+    }
+    const needsMask = tracedRow.capture_mode === 'lawn_highlight' && tracedRow.mask_s3_key;
+    const [tracedSnapshotUrl, tracedMaskUrl] = await Promise.all([
+      PhotoService.getViewUrl(tracedRow.snapshot_s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS).catch(() => null),
+      needsMask
+        ? PhotoService.getViewUrl(tracedRow.mask_s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (!tracedSnapshotUrl) return { tracedTreatmentZone: null, imageResolutionFailures: 1 };
+    return {
+      tracedTreatmentZone: buildTracedTreatmentZonePayload(tracedRow, {
+        tracedSnapshotUrl, tracedMaskUrl, traceEligibilityGateOn, satelliteVerdict,
+      }),
+      imageResolutionFailures: 0,
+    };
+  } catch {
+    return { tracedTreatmentZone: null, imageResolutionFailures: 0 };
+  }
+}
+
+async function loadGaugePhotoContext({ service, serviceLine, mowingHeight, photos, knex }) {
+  if (serviceLine !== 'lawn' || !mowingHeight) {
+    return { gaugePhotoId: null, gaugeUrl: null, imageResolutionFailures: 0 };
+  }
+  let gaugePhotoId = null;
+  try {
+    const gaugeRow = await knex('turf_height_readings')
+      .where({ service_record_id: service.id })
+      .whereNotNull('gauge_photo_id')
+      .first('gauge_photo_id');
+    gaugePhotoId = gaugeRow?.gauge_photo_id || null;
+  } catch { gaugePhotoId = null; }
+  let gaugeUrl = null;
+  let imageResolutionFailures = 0;
+  if (gaugePhotoId) {
+    try {
+      const gaugePhoto = photos.find((p) => String(p.id) === String(gaugePhotoId));
+      gaugeUrl = gaugePhoto ? await photoUrl(gaugePhoto) : null;
+      if (gaugePhoto && !gaugeUrl) imageResolutionFailures += 1;
+    } catch { /* fail-soft: report still renders the reading without the photo */ }
+  }
+  return { gaugePhotoId, gaugeUrl, imageResolutionFailures };
+}
+
+async function loadPhotoPayloadContext({
+  service, serviceLine, photos, photoMarksByKey, tsCopyFindings,
+  lawnAssessment, opts, propertyHistoryEnabled, knex,
+}) {
+  let imageResolutionFailures = 0;
+  const servicePhotosPromise = Promise.all(photos.map(async (photo) => ({
+    id: photo.id,
+    url: await photoUrl(photo),
+    caption: tsCopyFindings
+      ? (filterCaptionsForCustomer([photo.caption || ''], tsCopyFindings)[0] || '')
+      : (photo.caption || ''),
+    stateBadge: photo.state_badge || null,
+    zoneId: photo.zone_id || null,
+    capturedAt: photo.captured_at || photo.created_at,
+    hashSha256: photo.hash_sha256 || null,
+    prevHashSha256: photo.prev_hash_sha256 || null,
+    aiTags: parseJsonArray(photo.ai_tags),
+    marks: photoMarksByKey.get(photo.s3_key) || [],
+  })));
+  const turfGalleryPromise = (async () => {
+    if (serviceLine !== 'lawn') return [];
+    const linkedAssessment = opts.pinnedLawnAssessmentId === PIN_NO_ASSESSMENT
+      ? null
+      : (lawnAssessment?.assessmentId
+        ? { id: lawnAssessment.assessmentId }
+        : await loadLinkedLawnAssessment(service, knex, { propertyHistoryEnabled }));
+    if (!linkedAssessment?.id) return [];
+    const turfPhotos = await require('./report-photo-set').resolveLawnReportPhotos(linkedAssessment.id, knex);
+    return (await Promise.all(turfPhotos.map(async (photo) => {
+      const url = await lawnPhotoUrl(photo);
+      if (!url) { imageResolutionFailures += 1; return null; }
+      return {
+        id: `lawn-${photo.id}`,
+        url,
+        caption: photo.caption || photo.observations || '',
+        stateBadge: null,
+        zoneId: photo.zone_id || null,
+        capturedAt: photo.taken_at || photo.created_at,
+        hashSha256: null,
+        prevHashSha256: null,
+        aiTags: [],
+      };
+    }))).filter(Boolean);
+  })();
+  const [photoPayload, turfGalleryItems] = await Promise.all([servicePhotosPromise, turfGalleryPromise]);
+  imageResolutionFailures += photoPayload.filter((p) => !p.url).length;
+  if (turfGalleryItems.length) photoPayload.push(...turfGalleryItems);
+  return { photoPayload, imageResolutionFailures };
+}
+
+async function loadPlanSummaryContext({ service, knex, reportTodayIso }) {
+  try {
+    const yearEt = Number(reportTodayIso.slice(0, 4));
+    const member = await isActivePlanCustomer(knex, service.customer_id);
+    const recordRows = member
+      ? await knex('service_records')
+        .leftJoin('scheduled_services', 'scheduled_services.id', 'service_records.scheduled_service_id')
+        .where('service_records.customer_id', service.customer_id)
+        .where('service_records.status', 'completed')
+        .andWhere('service_records.service_date', '>=', `${yearEt}-01-01`)
+        .andWhere('service_records.service_date', '<', `${yearEt + 1}-01-01`)
+        .select(
+          'service_records.id',
+          'service_records.scheduled_service_id',
+          'service_records.service_line',
+          'service_records.service_type',
+          'service_records.structured_notes',
+          'service_records.service_data',
+          { record_is_callback: 'service_records.is_callback' },
+          'scheduled_services.visit_id',
+        )
+        .catch(() => null)
+      : null;
+    const performedRows = Array.isArray(recordRows)
+      ? recordRows.filter((row) => !serviceRecordSuppressesCustomerArtifacts(row)
+        && isPerformedVisitOutcome(parseJsonObject(row.structured_notes).visitOutcome))
+      : [];
+    if (!performedRows.length) return null;
+    const visitIdentity = (row) => {
+      if (row.visit_id) return `visit:${row.visit_id}`;
+      if (row.scheduled_service_id) return `booking:${row.scheduled_service_id}`;
+      return `record:${row.id}`;
+    };
+    const visitsThisYear = new Set(performedRows.map(visitIdentity)).size;
+    const reservicesThisYear = new Set(performedRows
+      .filter((row) => {
+        const frozenKey = parseJsonObject(row.service_data).completedServiceKey || null;
+        if (frozenKey === 'rodent_trapping_followup'
+          || (row.service_line || detectServiceLine(row.service_type)) === 'rodent') return false;
+        return row.record_is_callback === true || PLAN_CALLBACK_RESERVICE_KEYS.has(frozenKey);
+      })
+      .map(visitIdentity)).size;
+    const currentTier = ['Bronze', 'Silver', 'Gold', 'Platinum'].includes(service.waveguard_tier)
+      ? service.waveguard_tier
+      : null;
+    return { year: yearEt, visitsThisYear, reservicesThisYear, tier: currentTier };
+  } catch {
+    return null;
+  }
+}
+
+async function loadTermiteBondsContext({ service, knex }) {
+  try {
+    const { activeTermiteBondsForCustomer } = require('../termite-bonds');
+    const bonds = await activeTermiteBondsForCustomer(service.customer_id, knex);
+    if (!bonds.length) return null;
+    return bonds.map((bond) => ({
+      serviceType: bond.serviceType || null,
+      termYears: bond.termYears,
+      startedAt: bond.startedAt,
+      renewsAt: bond.renewsAt,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+async function loadRelatedDocumentsContext({ service, knex, preview }) {
+  if (preview) return { linked: [] };
+  try {
+    const linked = await knex('customer_documents')
+      .where({ customer_id: service.customer_id, linked_service_record_id: service.id })
+      .select('id', 'title', 'document_type')
+      .orderBy('created_at', 'desc')
+      .limit(3)
+      .catch(() => []);
+    return {
+      linked: (Array.isArray(linked) ? linked : []).map((d) => ({
+        title: d.title || d.document_type || 'Document',
+        documentType: d.document_type || null,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function indexBatchedLookupRows(map, requestedIds, rows) {
+  const foundIds = new Set();
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    map.set(row.id, row);
+    foundIds.add(row.id);
+  }
+  for (const id of requestedIds) if (!foundIds.has(id)) map.set(id, null);
+}
+
+async function warmUpcomingScopeCaches(candidates, { knex, propertyById, estimateById }) {
+  const newPropertyIds = [...new Set(candidates.map((row) => row.property_id).filter(Boolean))]
+    .filter((id) => !propertyById.has(id));
+  const newEstimateIds = [...new Set(candidates.map((row) => row.source_estimate_id).filter(Boolean))]
+    .filter((id) => !estimateById.has(id));
+  const [propertyRows, estimateRows] = await Promise.all([
+    newPropertyIds.length
+      ? knex('customer_properties').whereIn('id', newPropertyIds).select('id', 'address_line1', 'address_line2', 'city', 'zip').catch(() => [])
+      : Promise.resolve([]),
+    newEstimateIds.length
+      ? knex('estimates').whereIn('id', newEstimateIds).select('id', 'address').catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  if (newPropertyIds.length) indexBatchedLookupRows(propertyById, newPropertyIds, propertyRows);
+  if (newEstimateIds.length) indexBatchedLookupRows(estimateById, newEstimateIds, estimateRows);
+}
+
+async function formatUpcomingCardVisit(row, { service, isDayOnly, planReschedule, buildRescheduleLink, preview }) {
+  let rescheduleUrl = null;
+  let reschedulePreview = false;
+  if (planReschedule) {
+    try {
+      const verdict = require('../reschedule-eligibility').eligibility(row);
+      if (verdict && verdict.ok && preview) {
+        reschedulePreview = true;
+      } else if (verdict && verdict.ok) {
+        const link = await buildRescheduleLink(row.id, { customerId: service.customer_id || null, reuseExisting: true });
+        if (link && link.url && !link.tooSoonToMove) rescheduleUrl = link.url;
+      }
+    } catch { /* best-effort: no link, no button */ }
+  }
+  return {
+    serviceType: row.service_type || null,
+    scheduledDate: row.scheduled_date instanceof Date
+      ? row.scheduled_date.toISOString().slice(0, 10)
+      : String(row.scheduled_date).slice(0, 10),
+    windowStart: isDayOnly ? null : (row.window_start || null),
+    ...dayOnlyFields(isDayOnly),
+    ...(planReschedule ? { rescheduleUrl } : {}),
+    ...(reschedulePreview ? { reschedulePreview: true } : {}),
+  };
+}
+
+async function resolveUpcomingReportPropertyKey(service, knex, ensureSinglePremisesProven, mirrorKey) {
+  if (!service.scheduled_service_id) {
+    return (await ensureSinglePremisesProven()) ? mirrorKey : null;
+  }
+  const { resolveVisitPropertyScope } = require('./visit-property-scope');
+  const reportSs = await knex('scheduled_services')
+    .where({ id: service.scheduled_service_id })
+    .first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')
+    .catch(() => null);
+  if (!reportSs) return null;
+  const reportScope = await resolveVisitPropertyScope(reportSs, knex);
+  if (reportScope && reportScope.hasEvidence) return reportScope.key;
+  return (await ensureSinglePremisesProven()) ? mirrorKey : null;
+}
+
+async function collectMatchingUpcomingVisits({
+  service, knex, reportPropertyKey, mirrorKey, ensureSinglePremisesProven, lawnOnly, visitCap,
+}) {
+  const { resolveVisitPropertyScope, sameResolvedProperty } = require('./visit-property-scope');
+  const todayIso = etDateString();
+  const cutoffIso = etDateString(addETDays(new Date(), 90));
+  const PAGE_SIZE = 60;
+  const MAX_PAGES = 5;
+  const matched = [];
+  const propertyById = new Map();
+  const estimateById = new Map();
+
+  for (let page = 0; page < MAX_PAGES && matched.length < visitCap; page += 1) {
+    const candidates = await knex('scheduled_services')
+      .where('customer_id', service.customer_id)
+      .andWhere('scheduled_date', '>=', todayIso)
+      .andWhere('scheduled_date', '<=', cutoffIso)
+      .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
+      .modify((qb) => {
+        if (service.scheduled_service_id) qb.whereNot('id', service.scheduled_service_id);
+      })
+      .orderBy('scheduled_date', 'asc')
+      .orderBy('window_start', 'asc')
+      .orderBy('id', 'asc')
+      .limit(PAGE_SIZE)
+      .offset(page * PAGE_SIZE)
+      .select('id', 'service_type', 'scheduled_date', 'window_start', 'window_end', 'status', 'source_action', 'customer_confirmed', 'property_id', 'source_estimate_id',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')
+      .catch(() => null);
+    if (!Array.isArray(candidates) || !candidates.length) break;
+
+    await warmUpcomingScopeCaches(candidates, { knex, propertyById, estimateById });
+    for (const row of candidates) {
+      if (matched.length >= visitCap) break;
+      if (lawnOnly && !isSameLineVisit(row, { serviceLine: 'lawn' })) continue;
+      const scope = await resolveVisitPropertyScope(row, knex, { propertyById, estimateById });
+      const rowKey = scope.hasEvidence ? scope.key : ((await ensureSinglePremisesProven()) ? mirrorKey : null);
+      if (sameResolvedProperty(rowKey, reportPropertyKey)) matched.push(row);
+    }
+    if (candidates.length < PAGE_SIZE) break;
+  }
+  return matched;
+}
+
+async function loadUpcomingVisitsCardContext({ service, serviceLine, knex, preview }) {
+  const lawnOnly = serviceLine === 'lawn' && lawnReportClarityLive();
+  const visitCap = lawnOnly ? 1 : 6;
+  const fallback = lawnOnly
+    ? (reportPlanRescheduleLive() ? { visits: [], merged: true } : { visits: [] })
+    : null;
+  try {
+    const linkage = require('../estimate-property-linkage');
+    const { customerHasOnlyPrimaryPremises } = require('./visit-property-scope');
+    const mirrorKey = linkage.normalizedStampedStreet(
+      service.address_line1, service.address_line2, service.city, service.zip,
+    ) || null;
+    let singlePremisesProof = null;
+    const ensureSinglePremisesProven = async () => {
+      if (singlePremisesProof !== null) return singlePremisesProof;
+      if (!mirrorKey) { singlePremisesProof = false; return singlePremisesProof; }
+      try {
+        const customerRow = await knex('customers').where({ id: service.customer_id }).first('has_multi_home');
+        singlePremisesProof = await customerHasOnlyPrimaryPremises(knex, service.customer_id, customerRow, mirrorKey, { unresolvedFails: true });
+      } catch {
+        singlePremisesProof = false;
+      }
+      return singlePremisesProof;
+    };
+    const reportPropertyKey = await resolveUpcomingReportPropertyKey(service, knex, ensureSinglePremisesProven, mirrorKey);
+    if (!reportPropertyKey) return fallback;
+
+    const matched = await collectMatchingUpcomingVisits({
+      service, knex, reportPropertyKey, mirrorKey, ensureSinglePremisesProven, lawnOnly, visitCap,
+    });
+    if (!matched.length) return fallback;
+
+    const planReschedule = reportPlanRescheduleLive();
+    const buildRescheduleLink = planReschedule ? require('../reschedule-link').buildRescheduleLink : null;
+    const hiddenIds = new Set(await dayOnlyIds(knex, matched));
+    const visits = await Promise.all(matched.map((row) => formatUpcomingCardVisit(row, {
+      service, isDayOnly: hiddenIds.has(String(row.id)), planReschedule, buildRescheduleLink, preview,
+    })));
+    return planReschedule ? { visits, merged: true } : { visits };
+  } catch {
+    return fallback;
+  }
+}
+
 async function buildReportV1Data(joinedService, token, knex = db, options = {}) {
   // Identity facts frozen at completion (report-identity-snapshot.js)
   // overlay the live customer/schedule/technician join; pre-snapshot
@@ -4348,6 +4771,190 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // counter — can refuse to cache a silently incomplete PDF (codex P2
   // #3176 r21).
   let imageResolutionFailures = 0;
+  const structured = parseJsonObject(service.structured_notes);
+  const serviceData = parseJsonObject(service.service_data);
+  const protocol = buildProtocolPayload(service);
+  // The dark four-section transform (the kill switch), shared with every
+  // other reader of the summary rule (activity-indicators.js), and on a
+  // record that carries the technician's own note the report-text transform
+  // (withoutReportTextBody): every frozen card below goes through both.
+  const { withoutDarkFourSectionBody } = require('./activity-indicators');
+  // The stored value, not `structured`: stored notes that cannot be read
+  // count as a note (carriesReportNote), and parseJsonObject reads them as {}.
+  const ownNote = carriesReportNote(service.structured_notes);
+  const reportCard = (snapshot) => {
+    const card = withoutDarkFourSectionBody(snapshot);
+    return ownNote ? withoutReportTextBody(card) : card;
+  };
+  // Typed specialty completion snapshot (persisted at completion — the
+  // immutable source for Today's Result + customer-labeled findings). Its
+  // presence suppresses Pest Pressure for this report and swaps in the
+  // activity gauge for trend types.
+  const typedSnapshot = serviceData.typedReportSnapshot
+    && typeof serviceData.typedReportSnapshot === 'object'
+    && serviceData.typedReportSnapshot.type
+    ? reportCard(serviceData.typedReportSnapshot)
+    : null;
+  // GATE_TS_TECH_FINDINGS_COPY: the technician's frozen decisions for a tree &
+  // shrub visit (null = gate off or another service line). They govern every
+  // free-text photo surface below: gallery captions, the typed photo summary
+  // and the V2 report, so the PDF and web report agree.
+  const tsCopyFindings = (serviceLine === 'tree_shrub' && techFindingsCopyLive())
+    ? normalizeTechFindings(structured?.treeShrubTechFindings)
+    : null;
+  const staffViewer = opts.staffViewer === true;
+  const companionSnapshots = Array.isArray(serviceData.companionReportSnapshots)
+    ? serviceData.companionReportSnapshots.filter((s) => s && typeof s === 'object' && s.type).map(reportCard)
+    : [];
+  const reportTodayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const { loadMarksByS3Key, buildMarkedPhotoContext, photoMarksGateOn } = require('./photo-marks');
+
+  // Wave 1: launch independent read-only DB/storage queries concurrently at T=0
+  // while trace eligibility and lawn/product chains run alongside them.
+  let scheduleRowLookupFailed = false;
+  const scheduledServiceRowPromise = service.scheduled_service_id
+    ? startSafe(() => knex('scheduled_services')
+      .where({ id: service.scheduled_service_id })
+      .first('id', 'service_id', 'service_type')
+      .catch(() => { scheduleRowLookupFailed = true; return null; }))
+    : Promise.resolve(null);
+  const scheduledServicePromise = service.scheduled_service_id
+    ? startSafe(() => knex('scheduled_services').where({ id: service.scheduled_service_id }).first().catch(() => null))
+    : Promise.resolve(null);
+  // The render-time treatment guard must know when this load FAILED versus
+  // legitimately returned no rows — an outage-empty product list would let
+  // stale recommendation copy publish unreconciled (codex P1 r25).
+  let productsLoadFailed = false;
+  // Every input read that feeds the lawn treatment-memory entry reports its
+  // failure here (see failSoft); one entry blocks the first freeze.
+  const readFailures = new Set();
+  // Feeds ONLY the write gate's freeze (opts.lawnCoverageOut): a failed zone or
+  // geometry read is not proof of default zones, so nothing is frozen. The
+  // render never reads it.
+  let coverageReadFailed = false;
+  const coreReadsPromise = startSafe(() => Promise.all([
+    knex('service_products').where({ service_record_id: service.id }).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
+    knex('property_geometries').where({ customer_id: service.customer_id }).orderBy('version', 'desc').first().catch(() => { coverageReadFailed = true; return null; }),
+    knex('property_zones').where({ customer_id: service.customer_id, is_active: true }).orderBy('letter').catch(() => { coverageReadFailed = true; return []; }),
+    knex('service_findings').where({ service_record_id: service.id }).orderBy('created_at').catch(() => []),
+    knex('service_photos').where({ service_record_id: service.id }).orderBy('sort_order').orderBy('created_at').catch(() => []),
+    scheduledServicePromise,
+    loadApprovedVisualServiceMomentsForReport(service, knex).catch(() => []),
+    knex('termite_stations').where({ customer_id: service.customer_id }).orderBy('station_number').catch(() => []),
+    knex('termite_station_checks').where({ service_record_id: service.id }).catch(() => []),
+  ]));
+  const pressureAndConfigPromise = startSafe(() => Promise.all([
+    preloadedPestPressureConfig === undefined
+      ? loadActiveConfig(knex).catch(() => null)
+      : Promise.resolve(preloadedPestPressureConfig),
+    loadScoreForServiceRecord(knex, service.id).catch(() => null),
+    service.customer_id
+      ? loadHistoryForCustomer(knex, service.customer_id, {
+        serviceLine: serviceLine || null,
+        limit: 8,
+        beforeOrOnServiceDate: service.service_date || null,
+        currentServiceRecordId: service.id || null,
+        excludeCallbacks: reserviceReportCopyGateOn(),
+      }).catch(() => [])
+      : Promise.resolve([]),
+    preloadedServiceCoverageConfig === undefined
+      ? loadServiceCoverageConfig(knex).catch(() => null)
+      : Promise.resolve(preloadedServiceCoverageConfig),
+    preloadedVisitTimelineConfig === undefined
+      ? loadVisitTimelineConfig(knex).catch(() => null)
+      : Promise.resolve(preloadedVisitTimelineConfig),
+    typedSnapshot ? Promise.resolve(false) : isOneTimePressureExcludedRecord(service, knex),
+  ]));
+  const activityAndTimelinePromise = typedSnapshot
+    ? startSafe(async () => {
+      const activityView = await loadActivityCustomerView(knex, { snapshot: typedSnapshot, service }).catch(() => null);
+      const timeline = activityView
+        ? await buildTypedVisitTimeline(knex, { activityView, snapshot: typedSnapshot, service }).catch(() => null)
+        : null;
+      return { activity: activityView, typedVisitTimeline: timeline };
+    })
+    : Promise.resolve({ activity: null, typedVisitTimeline: null });
+  const companionReportsPromise = startSafe(() => Promise.all(
+    companionSnapshots
+      .filter((snapshot) => staffViewer || snapshot.delivery === 'auto_send')
+      .map(async (snapshot) => {
+        const companionActivity = await loadActivityCustomerView(knex, { snapshot, service }).catch(() => null);
+        return {
+          type: snapshot.type,
+          typeLabel: snapshot.typeLabel || null,
+          reportTypeLabel: snapshot.reportTypeLabel || null,
+          visitSequence: snapshot.visitSequence || 1,
+          isProgressVisit: (snapshot.visitSequence || 1) > 1,
+          todaysResult: snapshot.todaysResult || null,
+          findings: Array.isArray(snapshot.findings) ? snapshot.findings : [],
+          nextStepChips: Array.isArray(snapshot.nextStepChips) ? snapshot.nextStepChips : [],
+          photoSummary: snapshot.photoSummary || null,
+          schemaVersion: snapshot.schemaVersion || null,
+          internalOnly: snapshot.delivery !== 'auto_send',
+          activity: companionActivity,
+          visitTimeline: companionActivity
+            ? await buildTypedVisitTimeline(knex, { activityView: companionActivity, snapshot, service }).catch(() => null)
+            : null,
+        };
+      }),
+  ));
+  const linearFtPromise = startSafe(() => computeLinearFt(service.id, knex).catch(() => null));
+  const photoMarksByKeyPromise = startSafe(() => loadMarksByS3Key({
+    scheduledServiceId: service.scheduled_service_id,
+    knex,
+  }).catch(() => new Map()));
+  const technicianPhotoUrlPromise = startSafe(() => resolveTechPhotoUrl(
+    service.technician_photo_s3_key,
+    service.technician_avatar_url || service.technician_photo_url,
+    PhotoService?.CUSTOMER_DWELL_TTL_SECONDS ?? undefined,
+  ).catch(() => service.technician_avatar_url || service.technician_photo_url || null));
+  const reserviceEligiblePromise = startSafe(async () => {
+    try {
+      const { reserviceStreamlineAccess } = require('../reservice-link');
+      return !!(await reserviceStreamlineAccess(service.customer_id));
+    } catch { return false; }
+  });
+  const reserviceReportBlockPromise = startSafe(() => buildReserviceReport(
+    service,
+    { serviceLine, knex, visitOutcome: protocol.visitOutcome || null },
+  ));
+  const canPrefetchTailReads = !opts.pinnedLawnHistoryIdentity;
+  const startUpcomingRows = () => startSafe(() => knex('scheduled_services')
+    .where('customer_id', service.customer_id)
+    .andWhere('scheduled_date', '>=', reportTodayIso)
+    .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
+    .modify((qb) => {
+      if (service.scheduled_service_id) qb.whereNot('id', service.scheduled_service_id);
+    })
+    .orderBy('scheduled_date', 'asc')
+    .orderBy('window_start', 'asc')
+    .limit(200)
+    .catch(() => null));
+  const upcomingRowsPromise = canPrefetchTailReads ? startUpcomingRows() : null;
+  const startPlanSummary = () => ((opts.mode === 'live' && opts.planSummary === true
+    && featureGates.isEnabled('reportPlanSummary') && service.customer_id)
+    ? startSafe(() => loadPlanSummaryContext({ service, knex, reportTodayIso }))
+    : Promise.resolve(null));
+  const planSummaryPromise = canPrefetchTailReads ? startPlanSummary() : null;
+  const startNearYou = () => ((opts.mode === 'live' && opts.nearYou === true
+    && featureGates.isEnabled('reportNearYou') && serviceLine === 'lawn')
+    ? startSafe(() => loadNearYouLawnPest(knex, { customerId: service.customer_id, city: service.city }).catch(() => null))
+    : Promise.resolve(null));
+  const nearYouPromise = canPrefetchTailReads ? startNearYou() : null;
+  const startTermiteBonds = () => ((opts.mode === 'live' && (serviceLine === 'termite' || termiteBaitSnapshotOf(service)))
+    ? startSafe(() => loadTermiteBondsContext({ service, knex }))
+    : Promise.resolve(null));
+  const termiteBondsPromise = canPrefetchTailReads ? startTermiteBonds() : null;
+  const startRelatedDocuments = () => (opts.mode === 'live'
+    ? startSafe(() => loadRelatedDocumentsContext({ service, knex, preview }))
+    : Promise.resolve(null));
+  const relatedDocumentsPromise = canPrefetchTailReads ? startRelatedDocuments() : null;
+  const startUpcomingVisitsCard = () => ((opts.mode === 'live' && opts.upcomingVisitsCard === true
+    && process.env.GATE_REPORT_UPCOMING_VISITS === 'true')
+    ? startSafe(() => loadUpcomingVisitsCardContext({ service, serviceLine, knex, preview }))
+    : Promise.resolve(null));
+  const upcomingVisitsCardPromise = canPrefetchTailReads ? startUpcomingVisitsCard() : null;
+
   // Owner ruling 2026-07-16: the report kicker mirrors the customer's LINKED
   // service on the schedule ("Monthly Lawn Care Service"), so the scheduled
   // row's service_type (the catalog name) wins over the record's snapshot
@@ -4355,13 +4962,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // A REJECTED row lookup is not the same as "unlinked" (codex P2 r22):
   // the flag routes the record into the unresolved-linked-identity
   // sentinel below instead of the editable label fallback.
-  let scheduleRowLookupFailed = false;
-  const scheduledServiceRow = service.scheduled_service_id
-    ? await knex('scheduled_services')
-      .where({ id: service.scheduled_service_id })
-      .first('id', 'service_id', 'service_type')
-      .catch(() => { scheduleRowLookupFailed = true; return null; })
-    : null;
+  const scheduledServiceRow = await scheduledServiceRowPromise;
   // The linked name is FROZEN at completion (reportIdentitySnapshot
   // .serviceTitle = the locked row's service_type at that moment — the same
   // value the ruling above selects) so an update-details service_type edit
@@ -4393,7 +4994,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // it exists to remove. The immutable snapshot is the authority; the live
   // profile only widens it. Seeded before the try/catch so a throw leaves
   // the snapshot verdict standing.
-  const snapshotForTrace = parseJsonObject(service.service_data)?.typedReportSnapshot || null;
+  const snapshotForTrace = serviceData.typedReportSnapshot || null;
   const snapshotFindingsType = snapshotForTrace?.type || null;
   let trapLaneNoSprayMap = snapshotFindingsType === 'rodent_trapping';
   let laneProfile = null;
@@ -4418,11 +5019,10 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     resolveTraceEligibility, combineLineVerdicts, resolveAddonVerdicts,
     addonVerdictsFromLines, renderAreasFromRecord, traceEligibilityGateOn,
   } = require('./trace-eligibility');
-  const { loadMarksByS3Key, buildMarkedPhotoContext, photoMarksGateOn } = require('./photo-marks');
   // Completion-frozen primary identity wins over the live profile —
   // update-details can repoint the schedule row after completion (codex
   // P2 r15); legacy records (field absent) keep the live resolution.
-  const frozenTraceData = parseJsonObject(service.service_data) || {};
+  const frozenTraceData = serviceData;
   const hasFrozenPrimary = Object.prototype.hasOwnProperty.call(frozenTraceData, 'completedServiceKey');
   let traceEligibility = resolveTraceEligibility({
     // A LINKED row whose profile lookup failed must not fall to the
@@ -4442,88 +5042,32 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     typedValues: snapshotForTrace?.values ?? null,
     renderAreas: renderAreasFromRecord(service),
   });
+  let cachedAddonVerdicts;
+  const loadAddonVerdictsOnce = async () => {
+    if (cachedAddonVerdicts !== undefined) return cachedAddonVerdicts;
+    const frozenAddonLines = serviceData.completedAddonLines;
+    cachedAddonVerdicts = Array.isArray(frozenAddonLines)
+      ? await addonVerdictsFromLines(frozenAddonLines, knex, { renderSide: true })
+      : await resolveAddonVerdicts(service.scheduled_service_id, knex, { renderSide: true });
+    return cachedAddonVerdicts;
+  };
   // The customer report must reach the same multi-line verdict the PDF
   // signature and re-entry resolver reach through the shared helper — an
   // eligible ADD-ON line rescues an ineligible primary here too (codex
   // P2 r12). Fail-soft: an addon lookup error leaves the primary verdict.
   if (traceEligibilityGateOn() && !traceEligibility.eligible) {
     try {
-      // Completion-frozen add-on identities win over the mutable schedule
-      // rows; legacy records fall back to the live rows (codex P2 r14).
-      const frozenAddonLines = parseJsonObject(service.service_data)?.completedAddonLines;
-      traceEligibility = combineLineVerdicts(
-        traceEligibility,
-        Array.isArray(frozenAddonLines)
-          ? await addonVerdictsFromLines(frozenAddonLines, knex, { renderSide: true })
-          : await resolveAddonVerdicts(service.scheduled_service_id, knex, { renderSide: true }),
-      );
+      traceEligibility = combineLineVerdicts(traceEligibility, await loadAddonVerdictsOnce());
     } catch { /* primary verdict stands */ }
   }
-  // The 'photo' variant is eligible for a MARKED-PHOTO card, never for the
-  // satellite trace: foam is a point application into wall voids with no
-  // perimeter and no area. A trace row saved on such a visit (captured before
-  // the lane was classified, or through the admin capture path) must not
-  // publish a spray band — the client's traced map treats anything that is
-  // not 'outline' as spray, so an unsuppressed 'photo' would render as a
-  // perimeter claim. Suppress the trace for every non-satellite variant.
-  //
-  // The photo-lane clause hangs off THIS feature's own gate, not the
-  // eligibility gate (codex P1): the rollout explicitly allows
-  // GATE_PHOTO_MARKS on while GATE_TRACE_ELIGIBILITY is still off, and in
-  // that order an eligibility-gated clause is inert — a foam visit would
-  // publish a saved trace under legacy perimeter copy right beside its
-  // marked photo, which is the exact false claim this change exists to stop.
-  // Hoisted so BOTH consumers below can honour it. Setting traceSuppressed
-  // alone was not enough (codex P1 r2): the map loader and the re-entry
-  // resolver each branch on traceEligibilityGateOn() and fall back to the
-  // legacy lane booleans when it is off, so with only GATE_PHOTO_MARKS on
-  // they never read traceSuppressed at all and a pre-existing foam trace
-  // still published as a perimeter map with an exterior advisory.
-  // Photo decisions must consider EVERY line, not just the primary (codex
-  // P1 r3). The add-on combine above is gated on traceEligibilityGateOn(), so
-  // with only GATE_PHOTO_MARKS on a foam ADD-ON on an ineligible primary
-  // (termite bait + foam) never reached the verdict — and its saved trace
-  // published with legacy perimeter copy. Resolved separately rather than by
-  // widening the combine above, so a spray/outline add-on cannot start
-  // rescuing primaries in a configuration where the registry is otherwise
-  // dark; only a PHOTO verdict is adopted here.
-  // Scans EVERY line independently rather than reusing combineLineVerdicts
-  // (codex P1 r4): that helper returns the primary when it is eligible, or
-  // the FIRST eligible add-on, so a foam line sitting behind an eligible
-  // trenching primary — or behind an earlier spray/outline add-on — was never
-  // seen. markLaneForService meanwhile offered marks for that same line, so a
-  // technician could place points the report then silently dropped.
-  //
-  // Runs under BOTH gate configurations: the combined verdict can be 'spray'
-  // from an eligible primary even with the eligibility gate on, so gating this
-  // scan on the gate state would leave the same hole. Only the marks gate
-  // guards it, and only a 'photo' verdict is ever adopted — the satellite
-  // lane's combined verdict above is left untouched.
   let photoLaneVerdict = traceEligibility.variant === 'photo' ? traceEligibility : null;
-  // Tracked alongside, because a photo lane must NOT suppress a satellite
-  // trace some OTHER line legitimately earned (codex P1 r5). On a mixed
-  // trenching+foam visit the tech can save a trenching trace — the capture
-  // path and the field feed both use the combined satellite verdict — so
-  // suppressing on "a photo lane exists" silently dropped a trace the tech
-  // had successfully recorded. The two artifacts coexist: the marked photo
-  // shows the drill points, the trace shows the trenched perimeter.
-  // The VERDICT, not a boolean (codex P1 r11): the artifact's variant and
-  // caption are read off the satellite line, so reducing it to "some line
-  // qualifies" left the serializer below with nothing to describe the trace
-  // and it fell back to the primary — which on a mixed visit is the FOAM
-  // verdict. That published variant:'photo' on a satellite bitmap, a value
-  // the client has no branch for, so an outline lane's legacy perimeter
-  // capture wore full spray copy instead of the neutral mismatch wording.
   let satelliteVerdict = (traceEligibility.eligible && traceEligibility.variant !== 'photo')
     ? traceEligibility
     : null;
   if ((photoMarksGateOn() || traceEligibilityGateOn())
     && (!photoLaneVerdict || !satelliteVerdict)) {
     try {
-      const frozenPhotoLines = parseJsonObject(service.service_data)?.completedAddonLines;
-      const lineVerdicts = Array.isArray(frozenPhotoLines)
-        ? await addonVerdictsFromLines(frozenPhotoLines, knex, { renderSide: true })
-        : await resolveAddonVerdicts(service.scheduled_service_id, knex, { renderSide: true });
+      const lineVerdicts = await loadAddonVerdictsOnce();
       if (!photoLaneVerdict) {
         photoLaneVerdict = (lineVerdicts || [])
           .find((v) => v?.eligible && v.variant === 'photo') || null;
@@ -4547,72 +5091,20 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // but left standing on this branch.
   const traceSuppressed = (traceEligibilityGateOn() && !satelliteLineEligible)
     || photoLaneSuppressed;
-  const structured = parseJsonObject(service.structured_notes);
-  const serviceData = parseJsonObject(service.service_data);
-  const protocol = buildProtocolPayload(service);
-  // The dark four-section transform (the kill switch), shared with every
-  // other reader of the summary rule (activity-indicators.js), and on a
-  // record that carries the technician's own note the report-text transform
-  // (withoutReportTextBody): every frozen card below goes through both.
-  const { withoutDarkFourSectionBody } = require('./activity-indicators');
-  // The stored value, not `structured`: stored notes that cannot be read
-  // count as a note (carriesReportNote), and parseJsonObject reads them as {}.
-  const ownNote = carriesReportNote(service.structured_notes);
-  const reportCard = (snapshot) => {
-    const card = withoutDarkFourSectionBody(snapshot);
-    return ownNote ? withoutReportTextBody(card) : card;
-  };
-  // Typed specialty completion snapshot (persisted at completion — the
-  // immutable source for Today's Result + customer-labeled findings). Its
-  // presence suppresses Pest Pressure for this report and swaps in the
-  // activity gauge for trend types.
-  const typedSnapshot = serviceData.typedReportSnapshot
-    && typeof serviceData.typedReportSnapshot === 'object'
-    && serviceData.typedReportSnapshot.type
-    ? reportCard(serviceData.typedReportSnapshot)
-    : null;
 
-  // GATE_TS_TECH_FINDINGS_COPY: the technician's frozen decisions for a tree &
-  // shrub visit (null = gate off or another service line). They govern every
-  // free-text photo surface below: gallery captions, the typed photo summary
-  // and the V2 report, so the PDF and web report agree.
-  const tsCopyFindings = (serviceLine === 'tree_shrub' && techFindingsCopyLive())
-    ? normalizeTechFindings(structured?.treeShrubTechFindings)
-    : null;
-
-  const scheduledServicePromise = service.scheduled_service_id
-    ? knex('scheduled_services').where({ id: service.scheduled_service_id }).first().catch(() => null)
-    : Promise.resolve(null);
-  // The render-time treatment guard must know when this load FAILED versus
-  // legitimately returned no rows — an outage-empty product list would let
-  // stale recommendation copy publish unreconciled (codex P1 r25).
-  let productsLoadFailed = false;
-  // Every input read that feeds the lawn treatment-memory entry reports its
-  // failure here (see failSoft); one entry blocks the first freeze.
-  const readFailures = new Set();
-  // Feeds ONLY the write gate's freeze (opts.lawnCoverageOut): a failed zone or
-  // geometry read is not proof of default zones, so nothing is frozen. The
-  // render never reads it.
-  let coverageReadFailed = false;
-  const [rawProducts, geometryRow, dbZones, dbFindings, photos, scheduledService, approvedVisualMoments, stationRows, stationCheckRows] = await Promise.all([
-    knex('service_products').where({ service_record_id: service.id }).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
-    knex('property_geometries').where({ customer_id: service.customer_id }).orderBy('version', 'desc').first().catch(() => { coverageReadFailed = true; return null; }),
-    knex('property_zones').where({ customer_id: service.customer_id, is_active: true }).orderBy('letter').catch(() => { coverageReadFailed = true; return []; }),
-    knex('service_findings').where({ service_record_id: service.id }).orderBy('created_at').catch(() => []),
-    knex('service_photos').where({ service_record_id: service.id }).orderBy('sort_order').orderBy('created_at').catch(() => []),
-    scheduledServicePromise,
-    loadApprovedVisualServiceMomentsForReport(service, knex).catch(() => []),
-    // Bait station map (station-map-v1) — fail-soft to [] so a missing table
-    // (pre-migration) or a load error never takes down the report. Retired
-    // rows load on purpose: report tokens are long-lived and the builder
-    // scopes rows to THE VISIT (a station retired after this visit must keep
-    // rendering on this report).
-    knex('termite_stations').where({ customer_id: service.customer_id }).orderBy('station_number').catch(() => []),
-    knex('termite_station_checks').where({ service_record_id: service.id }).catch(() => []),
-  ]);
-  const products = await attachApprovedReportProductFacts(knex, rawProducts, {
+  const [rawProducts, geometryRow, dbZones, dbFindings, photos, scheduledService, approvedVisualMoments, stationRows, stationCheckRows] = await coreReadsPromise;
+  const productsPromise = startSafe(() => attachApprovedReportProductFacts(knex, rawProducts, {
     frozenFacts: frozenIdentity?.productFacts || null,
-  });
+  }));
+  const lawnHistoryPromise = (propertyHistoryEnabled && serviceLine === 'lawn' && !opts.lawnHistory)
+    ? startSafe(async () => {
+      const selected = opts.pinnedLawnAssessmentId === PIN_NO_ASSESSMENT ? null
+        : opts.pinnedLawnAssessmentId ? await loadPinnedLawnAssessment(service, opts.pinnedLawnAssessmentId, knex)
+          : await loadLinkedLawnAssessment(service, knex, { propertyHistoryEnabled });
+      return require('../lawn-assessment-history').historyForReport(service, { assessment: selected, pinned: !!opts.pinnedLawnAssessmentId }, knex);
+    })
+    : Promise.resolve(opts.lawnHistory || null);
+  const [products, lawnHistory] = await Promise.all([productsPromise, lawnHistoryPromise]);
   // A failed catalog enrichment degrades class identity the same way a
   // failed base load does (codex P2 r41): rows with product_id but null
   // product_category can no longer be recognized as fungicide/herbicide,
@@ -4738,13 +5230,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // the screen, as in every other findings reader (finding-provenance.js).
   if (ownNote) findings = provenFindingRows(findings.filter(findingHasOwnText), service.structured_notes);
 
-  let lawnHistory = opts.lawnHistory || null;
-  if (propertyHistoryEnabled && serviceLine === 'lawn' && !lawnHistory) {
-    const selected = opts.pinnedLawnAssessmentId === PIN_NO_ASSESSMENT ? null
-      : opts.pinnedLawnAssessmentId ? await loadPinnedLawnAssessment(service, opts.pinnedLawnAssessmentId, knex)
-        : await loadLinkedLawnAssessment(service, knex, { propertyHistoryEnabled });
-    lawnHistory = await require('../lawn-assessment-history').historyForReport(service, { assessment: selected, pinned: !!opts.pinnedLawnAssessmentId }, knex);
-  }
   if (opts.pinnedLawnHistoryIdentity && (!propertyHistoryEnabled || lawnHistory?.identity !== opts.pinnedLawnHistoryIdentity)) {
     throw new PinnedAssessmentUnavailable(opts.pinnedLawnAssessmentId);
   }
@@ -4754,19 +5239,28 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const visitMemoryLive = serviceLine === 'lawn' && typeof featureGates.lawnVisitMemoryLive === 'function' && featureGates.lawnVisitMemoryLive();
   const visitMemoryOut = {};
   const trendOut = {};
-  const lawnAssessment = await buildLawnAssessmentReportData(service, serviceLine, knex, {
-    propertyHistoryEnabled, lawnHistory,
-    pinnedAssessmentId: opts.pinnedLawnAssessmentId || null,
-    // undefined = unpinned (live snapshot); null = the signature saw none.
-    pinnedWeekPlanAvailableAt: opts.pinnedWeekPlanAvailableAt,
-    ...(visitMemoryLive ? { visitMemoryOut } : {}),
-    trendOut,
-    readFailures,
-    // Opt-in: only the renders that print the block read the run (never /ask).
-    photoFindings: opts.lawnPhotoFindings === true,
-    // Admin preview: the week-weather freeze is skipped (see `preview` above).
-    preview,
-  });
+  const [lawnAssessment, mowingContext, lawnProgramOverview, formulationById] = await Promise.all([
+    buildLawnAssessmentReportData(service, serviceLine, knex, {
+      propertyHistoryEnabled, lawnHistory,
+      pinnedAssessmentId: opts.pinnedLawnAssessmentId || null,
+      // undefined = unpinned (live snapshot); null = the signature saw none.
+      pinnedWeekPlanAvailableAt: opts.pinnedWeekPlanAvailableAt,
+      ...(visitMemoryLive ? { visitMemoryOut } : {}),
+      trendOut,
+      readFailures,
+      // Opt-in: only the renders that print the block read the run (never /ask).
+      photoFindings: opts.lawnPhotoFindings === true,
+      // Admin preview: the week-weather freeze is skipped (see `preview` above).
+      preview,
+    }),
+    serviceLine === 'lawn'
+      ? loadLawnMowingHeightContext(service, knex, { lawnEligibleVisitIds, readFailures })
+      : Promise.resolve({ mowingHeight: null, mowingTrendFallback: null }),
+    loadLawnProgramOverviewContext(knex, service, serviceLine, scheduledService),
+    reportCleanup1020.catalogFormulations(knex, products),
+  ]);
+  let { mowingHeight } = mowingContext;
+  const { mowingTrendFallback } = mowingContext;
   // A photo-set photo that would not sign (the set was withheld, all or nothing):
   // the document cannot see the photo it lost, so count it where the PDF store
   // paths already refuse to cache on image-resolution failures.
@@ -4889,38 +5383,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       console.warn(`[report-data] render-time treatment reconciliation skipped: ${guardErr.message}`);
     }
   }
-  // Mowing height-of-cut — surfaced at the top level (not inside lawnAssessment)
-  // so it shows on lawn reports even when there's no vision assessment. Null when
-  // not a lawn visit or no reading was captured. The trend is capped at THIS
-  // report's reading time so a long-lived report token can't expose later visits.
-  let mowingHeight = null;
-  let mowingTrendFallback = null;
-  if (serviceLine === 'lawn') {
-    const turfFailed = () => readFailures.add('turf_height_readings');
-    const turfReading = await getTurfHeightForVisit(service.id, knex, { onFailure: turfFailed });
-    const turfTrend = turfReading
-      ? await getTurfHeightTrend(service.customer_id, 12, knex, turfReading.measured_at, { eligibleVisitIds: lawnEligibleVisitIds, onFailure: turfFailed })
-      : [];
-    mowingHeight = buildMowingHeightContext(turfReading, turfTrend);
-    // No gauge reading THIS visit → the trends grid can still show the mowing
-    // history, capped at this visit's completion time (same later-visit guard).
-    if (!mowingHeight) {
-      const historyCap = validTimestamp(service.completed_at) || validTimestamp(service.updated_at) || null;
-      const priorTrend = historyCap
-        ? await getTurfHeightTrend(service.customer_id, 12, knex, historyCap, { eligibleVisitIds: lawnEligibleVisitIds, onFailure: turfFailed })
-        : [];
-      const withHeights = priorTrend.filter((r) => r && r.manual_height_in != null
-        && Number.isFinite(Number(r.manual_height_in)));
-      if (withHeights.length >= 2) {
-        const latest = withHeights[0]; // getTurfHeightTrend returns newest-first
-        mowingTrendFallback = {
-          band: { min: Number(latest.target_min_in), max: Number(latest.target_max_in) },
-          trend: withHeights.map((r) => ({ heightIn: Number(r.manual_height_in), measuredAt: r.measured_at })),
-        };
-      }
-    }
-  }
-  const lawnProgramOverview = await loadLawnProgramOverviewContext(knex, service, serviceLine, scheduledService);
   const hasLawnAssessmentSignal = hasLawnAssessmentCustomerSignal(lawnAssessment);
 
   // Typed reports carry their real findings in the snapshot (rendered by
@@ -4972,45 +5434,15 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // Pest Pressure is computed by the pest-pressure orchestrator on report
   // completion and mirrored back to service_records.pressure_index. Legacy
   // pre-v1 reports without a stored value have no Pest Pressure score.
-  const pestPressureConfigPromise = preloadedPestPressureConfig === undefined
-    ? loadActiveConfig(knex).catch(() => null)
-    : Promise.resolve(preloadedPestPressureConfig);
-  const serviceCoverageConfigPromise = preloadedServiceCoverageConfig === undefined
-    ? loadServiceCoverageConfig(knex).catch(() => null)
-    : Promise.resolve(preloadedServiceCoverageConfig);
-  const visitTimelineConfigPromise = preloadedVisitTimelineConfig === undefined
-    ? loadVisitTimelineConfig(knex).catch(() => null)
-    : Promise.resolve(preloadedVisitTimelineConfig);
-  const [pestPressureConfig, pestPressureRow, pestPressureHistory, serviceCoverageConfig, visitTimelineConfig] = await Promise.all([
-    pestPressureConfigPromise,
-    loadScoreForServiceRecord(knex, service.id).catch(() => null),
-    service.customer_id
-      ? loadHistoryForCustomer(knex, service.customer_id, {
-          serviceLine: serviceLine || null,
-          limit: 8,
-          beforeOrOnServiceDate: service.service_date || null,
-          // Trim same-day sibling rows at this report's own score row so a
-          // later visit completed the same day can't chart on this token.
-          currentServiceRecordId: service.id || null,
-          // Customer-facing chart: callbacks are not trend data points
-          // while the re-service gate is on (#3623; scoring unaffected).
-          excludeCallbacks: reserviceReportCopyGateOn(),
-        }).catch(() => [])
-      : Promise.resolve([]),
-    serviceCoverageConfigPromise,
-    visitTimelineConfigPromise,
+  const [
+    [pestPressureConfig, pestPressureRow, pestPressureHistory, serviceCoverageConfig, visitTimelineConfig, pestPressureOneTimeExcluded],
+    { activity, typedVisitTimeline },
+    companionReports,
+  ] = await Promise.all([
+    pressureAndConfigPromise,
+    activityAndTimelinePromise,
+    companionReportsPromise,
   ]);
-  // Typed specialty reports never render Pest Pressure — these service
-  // types can detect to the 'pest' line and slip past the recurring-label
-  // gates, which would leak the pressure UI (or its insufficient-data
-  // placeholder) onto e.g. a cockroach cleanout report. Explicit gate.
-  // Untyped one-time treatments get the same treatment via the resolved
-  // completion profile (codex r6): their labels carry no cadence word, so
-  // the view's label heuristic alone would render the placeholder card
-  // with a live rating picker.
-  const pestPressureOneTimeExcluded = typedSnapshot
-    ? false
-    : await isOneTimePressureExcludedRecord(service, knex);
   const pestPressure = typedSnapshot
     ? null
     : buildPestPressureCustomerView({
@@ -5020,53 +5452,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       historyRows: pestPressureHistory,
       oneTimeExcluded: pestPressureOneTimeExcluded,
     });
-  const activity = typedSnapshot
-    ? await loadActivityCustomerView(knex, { snapshot: typedSnapshot, service }).catch(() => null)
-    : null;
-  // D2: visit timeline for typed trend programs — derived from the same
-  // bounded history as the gauge, so it inherits the trend-type gate
-  // (activity exists only for ACTIVITY_INDICATORS types) and the
-  // same-day-sibling trim. Null for one-shot types and first visits.
-  const typedVisitTimeline = activity
-    ? await buildTypedVisitTimeline(knex, { activityView: activity, snapshot: typedSnapshot, service }).catch(() => null)
-    : null;
-
-  // Companion typed sections (combined-service-completions.md): each stored
-  // snapshot froze its own delivery posture at completion. Server-side
-  // filtering here is the privacy boundary — the CUSTOMER payload must not
-  // contain internal_only sections at all; staff viewers (opts.staffViewer,
-  // resolved by the route with the same staff-JWT signal the Phase-1b
-  // suppressed-report read path uses) get every section, flagged
-  // internalOnly. Per-entry activity-history failures are non-fatal — a
-  // bad history must not take down the report.
-  const staffViewer = opts.staffViewer === true;
-  const companionSnapshots = Array.isArray(serviceData.companionReportSnapshots)
-    ? serviceData.companionReportSnapshots.filter((s) => s && typeof s === 'object' && s.type).map(reportCard)
-    : [];
-  const companionReports = await Promise.all(
-    companionSnapshots
-      .filter((snapshot) => staffViewer || snapshot.delivery === 'auto_send')
-      .map(async (snapshot) => {
-        const companionActivity = await loadActivityCustomerView(knex, { snapshot, service }).catch(() => null);
-        return {
-          type: snapshot.type,
-          typeLabel: snapshot.typeLabel || null,
-          reportTypeLabel: snapshot.reportTypeLabel || null,
-          visitSequence: snapshot.visitSequence || 1,
-          isProgressVisit: (snapshot.visitSequence || 1) > 1,
-          todaysResult: snapshot.todaysResult || null,
-          findings: Array.isArray(snapshot.findings) ? snapshot.findings : [],
-          nextStepChips: Array.isArray(snapshot.nextStepChips) ? snapshot.nextStepChips : [],
-          photoSummary: snapshot.photoSummary || null,
-          schemaVersion: snapshot.schemaVersion || null,
-          internalOnly: snapshot.delivery !== 'auto_send',
-          activity: companionActivity,
-          visitTimeline: companionActivity
-            ? await buildTypedVisitTimeline(knex, { activityView: companionActivity, snapshot, service }).catch(() => null)
-            : null,
-        };
-      }),
-  );
 
   // buildPestPressureCustomerView returns null ONLY when Pest Pressure is
   // hidden from the customer (feature off, showOnCustomerReport off, scope
@@ -5084,8 +5469,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const frozenUseTexts = reportFacts.frozenUseTextsFor(serviceLine, service.structured_notes);
   // GATE_LAWN_REPORT_POLISH: the one-label-line decision frozen at completion ({} when the record carries none).
   const frozenLabelDrops = reportFacts.frozenLabelDropsFor(serviceLine, service.structured_notes);
-  // The formulation a frozen row lacks, for the granular method check below.
-  const formulationById = await reportCleanup1020.catalogFormulations(knex, products);
   const applications = products.map((product, index) => {
     // A granular product never prints a broadcast spray method (a record made before the fix).
     const method = reportCleanup1020.correctedMethod(methodFromProduct(product, serviceLine), { name: product.product_name, formulation: product.catalog_formulation || formulationById.get(String(product.product_id)) });
@@ -5284,149 +5667,64 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     applications,
     flags: flagFindings,
   });
-  const satelliteMap = await buildSatelliteTreatmentMapContext({
-    service,
-    zones,
-    applications,
-    flags: flagFindings,
-    geometryRow,
-    mode: 'live',
-  }).catch(() => ({ available: false, fallbackReason: 'build_failed' }));
-
-  // Technician-traced treatment perimeter (Treatment Zone Mapper): the traced
-  // path + composited satellite snapshot saved from the tech portal. When
-  // present it replaces the generic schematic as the report's coverage map.
-  // Fail-soft everywhere — a missing table, row, or S3 signature must never
-  // break report rendering. Gated by GATE_TREATMENT_ZONE_MAP.
-  let tracedTreatmentZone = null;
-  try {
-    // Interior-only treatments (bed bug) never render a satellite spray
-    // outline — a trace saved before the tracer was hidden for this lane
-    // is stale exterior evidence on an interior treatment's report
-    // (codex P2 r6; stable-key classification r9).
-    // Gate ON: the centralized combined verdict (frozen identity,
-    // add-on aware) is the ONLY decider — the legacy lane booleans read
-    // the MUTABLE row/label and would both hide a frozen-eligible map
-    // after a repoint and override an add-on rescue (codex P2 r16). Gate
-    // OFF: the legacy belts, bit-for-bit.
-    // photoLaneSuppressed rides the LEGACY belt too: it hangs off
-    // GATE_PHOTO_MARKS, so a foam lane's saved trace stays suppressed even
-    // when the eligibility gate is off (codex P1 r2).
-    if (featureGates.isEnabled('treatmentZoneMap') && service.scheduled_service_id
-      && (traceEligibilityGateOn()
-        ? !traceSuppressed
-        : (!interiorOnlyLane && !trapLaneNoSprayMap && !photoLaneSuppressed))) {
-      const tracedRow = await knex('treatment_zone_maps')
-        .where({ scheduled_service_id: service.scheduled_service_id })
-        .first()
-        .catch(() => null);
-      // A report-flow record shows only the trace it was judged against.
-      if (tracedRow?.snapshot_s3_key && PhotoService
-        && require('../treatment-zone-maps').traceJudgedAllows(structured, tracedRow)) {
-        const tracedSnapshotUrl = await PhotoService.getViewUrl(
-          tracedRow.snapshot_s3_key,
-          PhotoService.CUSTOMER_DWELL_TTL_SECONDS
-        ).catch(() => null);
-        // A traced row whose snapshot would not presign is an EXPECTED image
-        // silently omitted from the artifact (codex P2 #3176 r21) — the
-        // cacheability gate must know.
-        if (!tracedSnapshotUrl) imageResolutionFailures += 1;
-        if (tracedSnapshotUrl) {
-          // lawn_highlight rows may carry the transparent highlight layer —
-          // the report pulses it over the snapshot (owner 2026-07-30).
-          // Fail-soft: no mask (legacy rows, spray/outline saves, presign
-          // hiccup) just means a static image.
-          let tracedMaskUrl = null;
-          if (tracedRow.capture_mode === 'lawn_highlight' && tracedRow.mask_s3_key) {
-            tracedMaskUrl = await PhotoService.getViewUrl(
-              tracedRow.mask_s3_key,
-              PhotoService.CUSTOMER_DWELL_TTL_SECONDS
-            ).catch(() => null);
+  const photoMarksByKey = await photoMarksByKeyPromise;
+  const [
+    satelliteMap,
+    tracedResult,
+    gaugeResult,
+    photoPayloadResult,
+    payloadTracedExteriorZone,
+    linearFt,
+    technicianPhotoUrl,
+    reserviceEligible,
+  ] = await Promise.all([
+    buildSatelliteTreatmentMapContext({
+      service,
+      zones,
+      applications,
+      flags: flagFindings,
+      geometryRow,
+      mode: 'live',
+    }).catch(() => ({ available: false, fallbackReason: 'build_failed' })),
+    loadTracedTreatmentZoneContext({
+      service, structured, knex, traceEligibilityGateOn, traceSuppressed,
+      interiorOnlyLane, trapLaneNoSprayMap, photoLaneSuppressed, satelliteVerdict,
+    }),
+    loadGaugePhotoContext({ service, serviceLine, mowingHeight, photos, knex }),
+    loadPhotoPayloadContext({
+      service, serviceLine, photos, photoMarksByKey, tsCopyFindings,
+      lawnAssessment, opts, propertyHistoryEnabled, knex,
+    }),
+    (traceEligibilityGateOn() ? traceSuppressed : (interiorOnlyLane || photoLaneSuppressed))
+      ? Promise.resolve(false)
+      : resolveTracedExteriorZone({ ...service, interior_only_lane: false }, knex, {
+        ...(traceEligibilityGateOn()
+          ? {
+            precomputedTraceVerdict: {
+              suppressed: traceSuppressed,
+              eligibility: satelliteVerdict || traceEligibility,
+            },
           }
-          tracedTreatmentZone = {
-            snapshotUrl: tracedSnapshotUrl,
-            maskUrl: tracedMaskUrl,
-            linearFt: numberOrNull(tracedRow.linear_ft),
-            closedLoop: Boolean(tracedRow.closed_loop),
-            capturedAt: tracedRow.updated_at || tracedRow.created_at || null,
-            // 'lawn' | 'lawn_highlight' | 'yard' | 'perimeter' | 'interior'
-            // | null (legacy rows predate the column) — the client only
-            // claims "highlighted"/"treated lawn area"/yard/interior
-            // coverage for rows actually captured by those workflows (codex
-            // P1 #3038; interior owner 2026-07-29; lawn_highlight codex P1
-            // #3075; yard = mosquito outline, owner 2026-08-11).
-            captureMode: tracedRow.capture_mode || null,
-            label: tracedRow.capture_mode === 'interior'
-              ? 'Interior and perimeter treatment traced on-site by your technician.'
-              : 'Treated perimeter traced on-site by your technician.',
-            // Traced path in snapshot pixel space (1280x960) so the report
-            // can REPLAY the spray application the tech saw (owner
-            // 2026-07-21) — px only, the customer surface never needs the
-            // lat/lng the row also stores.
-            pathPoints: parseJsonArray(tracedRow.path_points)
-              .map((p) => ({ x: numberOrNull(p?.px?.x), y: numberOrNull(p?.px?.y) }))
-              .filter((p) => p.x != null && p.y != null),
-            // Server-decided render variant/caption from the eligibility
-            // registry — GATE-SCOPED (codex P1 r11): with the gate off the
-            // fields stay null so gate-off payloads render exactly as
-            // today (the client's legacy serviceLine switch), matching the
-            // legacy capture mode those visits were traced with. The
-            // variant goes live with the same flip that changes capture.
-            // The PRESENTATION must match the captured bitmap (codex P1
-            // r18): a lawn-family capture renders as outline even when the
-            // winning verdict came from a spray add-on line — the saved
-            // lawn geometry cannot honestly wear spray copy/animation.
-            // Read off the SATELLITE line (codex P1 r11), never the primary:
-            // on a foam-primary visit whose add-on earned the trace, the
-            // primary verdict is 'photo' — not a value this field can carry,
-            // and the client falls through it to the spray heading and blue
-            // band. The satellite verdict is the one that describes this
-            // bitmap's lane.
-            variant: (traceEligibilityGateOn() && satelliteVerdict)
-              ? ((tracedRow.capture_mode === 'lawn' || tracedRow.capture_mode === 'lawn_highlight'
-                || tracedRow.capture_mode === 'yard')
-                ? 'outline' : satelliteVerdict.variant)
-              : null,
-            captionKey: (traceEligibilityGateOn() && satelliteVerdict)
-              ? ((tracedRow.capture_mode === 'lawn' || tracedRow.capture_mode === 'lawn_highlight')
-                ? 'lawnCoverage'
-                : (tracedRow.capture_mode === 'yard' ? 'yardCoverage' : satelliteVerdict.captionKey))
-              : null,
-          };
-        }
-      }
-    }
-  } catch {
-    tracedTreatmentZone = null;
+          : {}),
+      }),
+    linearFtPromise,
+    technicianPhotoUrlPromise,
+    reserviceEligiblePromise,
+  ]);
+  const { tracedTreatmentZone } = tracedResult;
+  const { gaugePhotoId, gaugeUrl } = gaugeResult;
+  const { photoPayload } = photoPayloadResult;
+  imageResolutionFailures += tracedResult.imageResolutionFailures
+    + gaugeResult.imageResolutionFailures
+    + photoPayloadResult.imageResolutionFailures;
+  if (gaugePhotoId && mowingHeight && gaugeUrl) {
+    mowingHeight = { ...mowingHeight, photoUrl: gaugeUrl };
   }
 
-  // Bait station map (station-map-v1): numbered pins + this visit's statuses
-  // over the same live satellite image. Gated to termite-bait-typed reports —
-  // the VIEWER-VISIBLE snapshot types, so an internal_only companion's
-  // station data never reaches the customer copy and pins never leak onto
-  // unrelated (lawn / pest-only) reports for the same property.
-  // Resolved ONCE for every consumer of the trap stage. The station map and
-  // the narrative both describe the same traps, so deriving this separately
-  // in each place is how they came to disagree: the map read the companion
-  // snapshots while the narrative saw only the primary, leaving `visitStage`
-  // null on a trapping companion — so the deterministic fallback said the
-  // mapped traps "were inspected" and the model's copy was never screened by
-  // the setup guards, beside a companion finding reading "Traps set" (codex
-  // P1 round 10).
   const trapSetupSnapshot = [typedSnapshot, ...companionSnapshots]
     .find((snap) => require('./activity-indicators')
       .isInitialRodentTrapSetup(snap?.type, snap?.visitSequence, snap?.values)) || null;
 
-  // The narrative lanes below TELL THE CUSTOMER the traps went out today, so
-  // their stage resolves only from snapshots this viewer is allowed to see.
-  // The raw lookup above stays raw for the shared map's wording (round-8
-  // ruling: whether traps went out is a fact about the visit) — but an
-  // internal_only trapping companion on an auto-sent primary must not leak
-  // "your traps were placed" into a summary whose own section is suppressed
-  // for this viewer (codex P1 round 12). Staff viewers see internal
-  // sections, so their narrative may still name the stage. The primary is
-  // always visible here: an internal_only PRIMARY never mints a report
-  // token in the first place.
   const narrativeTrapSetupSnapshot = [
     typedSnapshot,
     ...companionSnapshots.filter((snap) => staffViewer || snap.delivery === 'auto_send'),
@@ -5445,32 +5743,8 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     },
     typedTypes: [typedSnapshot?.type, ...companionReports.map((companion) => companion.type)].filter(Boolean),
     serviceDate: service.service_date || null,
-    // Freezes the station denominator at the visit itself (codex P2 #3600
-    // r32) — same completion fields the visit-timing cells read.
-    // The public report query selects service_records.* without the
-    // scheduled-service completion columns, so use the already-resolved
-    // completionTime (record + scheduled row + timing evidence) first
-    // (codex P2 #3600 r34).
     visitCompletedAt: completionTime || service.completed_at || service.actual_end_time || service.check_out_time || null,
-    // Read off the FROZEN snapshot that actually OWNS the trapping program —
-    // which may be a COMPANION, since typedTypes deliberately lets a
-    // non-station primary carry a rodent_trapping companion and that
-    // companion selects the map. Deriving this from the primary alone left
-    // the companion's "Traps set" finding beside a map still saying
-    // "inspected" (codex P2 on #3159). Scoped require matches this file's
-    // pattern for report-time helpers.
-    // Read off the RAW companion snapshots, not the projected
-    // `companionReports` view: that projection is built above from a fixed
-    // field list that has no `values`, so the companion arm of this lookup
-    // was structurally dead — it could only ever read `undefined` and the
-    // primary alone decided the map's wording (codex P2 round 8). The raw
-    // array is also unfiltered by delivery, which is correct here: whether
-    // the traps went out today is a fact about the visit, not about which
-    // companion sections this viewer is allowed to see.
     initialSetup: trapSetupSnapshot != null,
-    // The trapping snapshot's own count, so the map can confirm it agrees
-    // before restating it (the tech may have hand-edited it away from the
-    // autofilled pin count). Same sourcing fix as above.
     typedTrapCount: (() => {
       const trapSnap = [typedSnapshot, ...companionSnapshots]
         .find((snap) => snap?.type === 'rodent_trapping');
@@ -5479,21 +5753,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     })(),
   });
 
-  // Does the narrative's own count disagree with the map it sits beside?
-  //
-  // The map's `setupCountVerified` cannot be the only source (codex P1
-  // round 15). It is only emitted when at least one pin carries a per-visit
-  // status, and the post-completion station sync is deliberately fail-soft
-  // — so a declared setup whose check rows never landed produces a standing
-  // registry map with NO dispute flag, and a typed count of 6 beside an
-  // 8-pin fallback map licensed the model to say 8 traps were set. For an
-  // auto-sent trapping COMPANION nothing else could catch it either: the
-  // facts carry the PRIMARY's findings, so the typed 6 never reaches the
-  // grounded number set.
-  //
-  // So the comparison is made here, from the same viewer-visible snapshot
-  // the stage came from. `checked` and `total` are both acceptable matches:
-  // a synced setup agrees with checked, an unsynced one agrees with total.
   const narrativeTrapCount = (() => {
     const snap = [
       typedSnapshot,
@@ -5514,23 +5773,12 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
 
   const onSiteMin = computeOnSiteMin({
     ...service,
-    // arrivalTime is the SANITIZED anchor (stale pre-reschedule stamps
-    // filtered; raw started_at was already one of its candidates) — falling
-    // back to raw service.started_at here would reintroduce the rejected
-    // timestamp and book a multi-day on_site_min. Null = honest unknown.
     started_at: arrivalTime,
     ended_at: completionTime || service.ended_at,
     timeOnSite: structured.timeOnSite,
     visitDurationAllocation: structured.visitDurationAllocation,
   });
-  const linearFt = await computeLinearFt(service.id, knex).catch(() => null);
   const treatedZoneIds = new Set(applications.flatMap((app) => app.zone_ids || []));
-  // Rendered verbatim on the customer report, so: structured sources only
-  // (never raw technician_notes lines — AGENTS.md report egress), AND
-  // screened at the PAYLOAD boundary, not just at completion intake —
-  // legacy structured_notes values predate the completion-time validators
-  // (codex P1 on this branch). A line with banned wording or an access
-  // code is dropped, never rewritten; the rest of the list still renders.
   const recommendationScreen = (() => {
     try {
       const { customerCopyViolations } = require('./technician-report-copy');
@@ -5541,139 +5789,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     ...(protocol.structuredRecommendations || []),
     ...findings.map((finding) => finding.recommendation).filter(Boolean),
   ]).filter(recommendationScreen);
-  // The turf-height gauge image is the on-site lawn-length documentation photo.
-  // Surface it in the Mowing Height report module (next to the reading it
-  // documents) instead of the generic gallery, so it appears exactly once. We
-  // resolve its URL onto `mowingHeight.photoUrl` and exclude it from the gallery
-  // payload below. It stays in `photos` so the tamper-evident hash chain
-  // (validated below) remains intact. Fail-soft on every step.
-  let gaugePhotoId = null;
-  try {
-    const gaugeRow = await knex('turf_height_readings')
-      .where({ service_record_id: service.id })
-      .whereNotNull('gauge_photo_id')
-      .first('gauge_photo_id');
-    gaugePhotoId = gaugeRow?.gauge_photo_id || null;
-  } catch { gaugePhotoId = null; }
-  if (gaugePhotoId && mowingHeight) {
-    try {
-      const gaugePhoto = photos.find((p) => String(p.id) === String(gaugePhotoId));
-      const gaugeUrl = gaugePhoto ? await photoUrl(gaugePhoto) : null;
-      if (gaugePhoto && !gaugeUrl) imageResolutionFailures += 1;
-      if (gaugeUrl) mowingHeight = { ...mowingHeight, photoUrl: gaugeUrl };
-    } catch { /* fail-soft: report still renders the reading without the photo */ }
-  }
-  // Build the gallery with ALL photos. The gauge/lawn-length photo is dropped from
-  // the gallery LATER (at the return) and only when Lawn Report V2 actually built and
-  // surfaced it in the mowing module — so a failed/absent V2 build (legacy path,
-  // flag off, no assessment, or a build error) keeps the photo in the gallery instead
-  // of losing it (Codex P1).
-  // Treated-point marks (GATE_PHOTO_MARKS, dark). Keyed on the photo's S3 key
-  // rather than its id because marks placed before completion belong to a
-  // staging row that promotion deletes and re-inserts under a new id; the S3
-  // key survives that verbatim. Fail-soft to an empty map.
-  const photoMarksByKey = await loadMarksByS3Key({
-    scheduledServiceId: service.scheduled_service_id,
-    knex,
-  }).catch(() => new Map());
-  const photoPayload = await Promise.all(photos
-    .map(async (photo) => ({
-      id: photo.id,
-      url: await photoUrl(photo),
-      caption: tsCopyFindings
-        ? (filterCaptionsForCustomer([photo.caption || ''], tsCopyFindings)[0] || '')
-        : (photo.caption || ''),
-      stateBadge: photo.state_badge || null,
-      zoneId: photo.zone_id || null,
-      capturedAt: photo.captured_at || photo.created_at,
-      hashSha256: photo.hash_sha256 || null,
-      prevHashSha256: photo.prev_hash_sha256 || null,
-      aiTags: parseJsonArray(photo.ai_tags),
-      marks: photoMarksByKey.get(photo.s3_key) || [],
-    })));
-  // Photos that EXIST on the record but whose URL would not resolve are
-  // silent omissions the page's onError counter can never see (codex P2
-  // #3176 r21) — count them for the cacheability gate.
-  imageResolutionFailures += photoPayload.filter((p) => !p.url).length;
-  // Lawn visits capture turf photos in the tech's Lawn Assessment block instead
-  // of a separate Service Photos upload. Surface those turf photos in the
-  // customer gallery so the single capture point feeds both the lawn scorecard
-  // and the report's photo gallery. Appended AFTER the service_photos hash chain
-  // is validated below so the tamper-evident chain stays over service_photos only.
-  if (serviceLine === 'lawn') {
-    // Reuse the assessment the SCORECARD resolved rather than resolving again
-    // (#3168). A second independent lookup can land on a different row mid-
-    // render, producing a report whose copy and photos come from different
-    // assessments — and a fence comparing only the selection would still pass
-    // it. The scorecard already honoured any pin, so this inherits it.
-    // Pinned ABSENCE means the render must carry no assessment content at all —
-    // including its turf photos. Falling through to the unpinned resolver here
-    // would append photos from whatever assessment is current and put unfenced
-    // content in a PDF that is supposed to have none.
-    const linkedAssessment = opts.pinnedLawnAssessmentId === PIN_NO_ASSESSMENT
-      ? null
-      : (lawnAssessment?.assessmentId
-        ? { id: lawnAssessment.assessmentId }
-        : await loadLinkedLawnAssessment(service, knex, { propertyHistoryEnabled }));
-    if (linkedAssessment?.id) {
-      // customer_visible: true == passed the quality gate. Failed-quality
-      // photos are stored only for audit (customer_visible: false) and must
-      // never reach the customer's permanent report token. Shared with the
-      // cache-signature side (photo-set-signature.js) through
-      // resolveLawnReportPhotos — see report-photo-set.js — so the two never
-      // drift on which rows a report can show (pre-push P1).
-      const turfPhotos = await require('./report-photo-set').resolveLawnReportPhotos(linkedAssessment.id, knex);
-      const turfGalleryItems = (await Promise.all(turfPhotos.map(async (photo) => {
-        const url = await lawnPhotoUrl(photo);
-        // Dropped-but-expected turf photo — same silent-omission class.
-        if (!url) { imageResolutionFailures += 1; return null; }
-        return {
-          id: `lawn-${photo.id}`,
-          url,
-          caption: photo.caption || photo.observations || '',
-          stateBadge: null,
-          zoneId: photo.zone_id || null,
-          capturedAt: photo.taken_at || photo.created_at,
-          hashSha256: null,
-          prevHashSha256: null,
-          aiTags: [],
-        };
-      }))).filter(Boolean);
-      if (turfGalleryItems.length) photoPayload.push(...turfGalleryItems);
-    }
-  }
   const photoChain = photos.some((photo) => photo.hash_sha256)
     ? validatePhotoChainRows(photos)
     : { valid: null, photo_count: photos.length, broken_at: null };
-  // Pass the already-resolved classification so the resolver does not
-  // re-resolve the profile for the report payload path.
-  // An ineligible lane's trace must not assert an exterior re-entry window
-  // either — a trace on an inspection would otherwise emit a false
-  // advisory (scope RC3).
-  // Same gate-off gap as the map loader (codex P1 r2): a foam trace must not
-  // contribute an exterior re-entry advisory beside the marked photo just
-  // because the eligibility gate has not been flipped yet.
-  const payloadTracedExteriorZone = (traceEligibilityGateOn()
-    ? traceSuppressed
-    : (interiorOnlyLane || photoLaneSuppressed))
-    ? false
-    : await resolveTracedExteriorZone({ ...service, interior_only_lane: false }, knex, {
-      // Reuse the payload's combined verdict — ONE verdict per report
-      // (codex P2 r24); the resolver only re-checks the zone row.
-      ...(traceEligibilityGateOn()
-        // The SATELLITE verdict, matching what resolveTraceRenderVerdict
-        // itself returns (`renderCapabilities.satellite || eligibility`) —
-        // the re-entry scope hangs off the traced exterior artifact, so
-        // handing it a foam primary would scope the advisory off the wrong
-        // lane on exactly the mixed visits this branch exists for.
-        ? {
-          precomputedTraceVerdict: {
-            suppressed: traceSuppressed,
-            eligibility: satelliteVerdict || traceEligibility,
-          },
-        }
-        : {}),
-    });
   // Spray evidence at read time: a spray-class application row, or a
   // treatment-applied protocol action scope persisted at completion
   // (products are optional on inspection/bait lanes — codex inline r4).
@@ -5817,13 +5935,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     service.technician_license_expiry,
     service.service_date,
   );
-  const technicianPhotoUrl = await resolveTechPhotoUrl(
-    service.technician_photo_s3_key,
-    service.technician_avatar_url || service.technician_photo_url,
-    // PhotoService is guard-loaded above — fall back to the helper's default
-    // TTL rather than throwing when it's unavailable.
-    PhotoService?.CUSTOMER_DWELL_TTL_SECONDS ?? undefined,
-  ).catch(() => service.technician_avatar_url || service.technician_photo_url || null);
   const publicZones = zones.map((zone) => ({
     id: zone.id,
     letter: zone.letter,
@@ -5870,24 +5981,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     ? reportWaveGuardTier
     : null;
 
-  // Self-serve re-service eligibility for the report footer. The footer
-  // already TELLS members "WaveGuard members receive free re-service…" with
-  // no way to act on it — this lets the live view pair the sentence with a
-  // "book it" link. ELIGIBILITY BOOLEAN ONLY, never the reservice_token: the
-  // report is a forwardable public bearer link, and embedding the standing
-  // token would escalate report-view into unauthenticated booking capability
-  // (pre-push audit P0, 2026-08-08) — the client links to the AUTHENTICATED
-  // portal Schedule tab (?tab=schedule), where the picker card already
-  // renders behind login. Gated (GATE_RESERVICE_STREAMLINE +
-  // GATE_RESERVICE_SELF_SERVE) and lane-checked through the same shared
-  // eligibility helper the SMS clause uses; false renders the footer exactly
-  // as it reads today. Best-effort — never blocks the report.
-  let reserviceEligible = false;
-  try {
-    const { reserviceStreamlineAccess } = require('../reservice-link');
-    reserviceEligible = !!(await reserviceStreamlineAccess(service.customer_id));
-  } catch { /* footer link is optional */ }
-
   // Lawn Report V2 — THE lawn report (owner ruling 2026-07-09; the
   // LAWN_REPORT_V2 env flag is retired). Deterministic structure
   // (diagnosis / water / mowing / treatment / trends) from the data already
@@ -5902,153 +5995,125 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   let treatmentNarrativeRenderedSignature = null;
   if (serviceLine === 'lawn' && lawnAssessment) {
     try {
-      // Phase 2: prefer the stored area water-intake snapshot (computed at
-      // completion); compute + persist on the fly if absent so a permanent report
-      // token self-heals. Also pull the area's 7-day rainfall for the rain chart.
-      let waterSnapshot = null;
-      try {
-        const { computeLawnWaterIntakeSnapshot } = require('../lawn-water-area');
-        const snapDate = lawnAssessment.assessmentDate || service.service_date || null;
-        // Preview: no record to key on (service_record_id is NULLABLE here, so a null id would
-        // read as IS NULL and return another row), and the compute below must not upsert.
-        waterSnapshot = preview
-          ? null
-          : await knex('lawn_water_intake_snapshots').where({ service_record_id: service.id }).first().catch(failSoft(readFailures, 'water_snapshot', null));
-        if (!waterSnapshot) {
-          waterSnapshot = await computeLawnWaterIntakeSnapshot({
-            customerId: service.customer_id,
-            serviceId: service.service_id || null,
-            // computeLawnWaterIntakeSnapshot persists only when it is handed a record id.
-            serviceRecordId: preview ? null : service.id,
-            serviceDate: snapDate,
-            irrigationInchesPerWeek: lawnAssessment.waterContext?.irrigationInchesPerWeek,
-            targetWaterInchesPerWeek: lawnAssessment.waterContext?.targetInchesPerWeek,
-            signals: { overwatering: !!lawnAssessment.overwateringSignal },
-          }, knex).catch(failSoft(readFailures, 'water_snapshot', null));
-        }
-      } catch { readFailures.add('water_snapshot'); /* area calibration optional (tables may be unmigrated/unseeded) */ }
+      const snapDate = lawnAssessment.assessmentDate || service.service_date || null;
+      const expectationsLive = typeof featureGates.lawnExpectationsLive === 'function' && featureGates.lawnExpectationsLive();
+      const programVisitOut = opts.programVisitOut && typeof opts.programVisitOut === 'object' ? opts.programVisitOut : null;
+      const svcRaw = service.service_date;
+      const svcIso = svcRaw ? (svcRaw instanceof Date ? svcRaw.toISOString().slice(0, 10) : String(svcRaw).slice(0, 10)) : '';
+      const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const afterIso = svcIso && svcIso > todayIso ? svcIso : todayIso;
 
-      // Water-gap trend — every persisted per-visit snapshot up to and including
-      // this visit (capped so a permanent report token can't expose later visits).
-      let waterGapHistory = [];
-      try {
-        const gapCap = lawnAssessment.assessmentDate || service.service_date || null;
-        if (gapCap) {
-          const gapRows = await knex('lawn_water_intake_snapshots')
-            .where({ customer_id: service.customer_id })
-            .modify((q) => {
-              if (lawnEligibleVisitIds !== undefined) {
-                require('../lawn-assessment-history').restrictVisitHistory(q, 'lawn_water_intake_snapshots', lawnEligibleVisitIds, knex);
-              }
-            })
-            .whereNotNull('water_gap_inches')
-            .whereNotNull('service_date')
-            .where('service_date', '<=', gapCap)
-            .orderBy('service_date', 'asc')
-            .select('service_date', 'water_gap_inches');
-          waterGapHistory = gapRows.map((r) => ({
-            serviceDate: r.service_date,
-            waterGapInches: r.water_gap_inches,
-          }));
-        }
-      } catch { readFailures.add('water_gap_history'); /* snapshots table optional — trend simply doesn't render */ }
+      const [waterSnapshot, waterGapHistory, wateringResult, nitrogenApplied, resolvedProgramVisit, propertyNextResult] = await Promise.all([
+        (async () => {
+          try {
+            const { computeLawnWaterIntakeSnapshot } = require('../lawn-water-area');
+            let snap = preview
+              ? null
+              : await knex('lawn_water_intake_snapshots').where({ service_record_id: service.id }).first().catch(failSoft(readFailures, 'water_snapshot', null));
+            if (!snap) {
+              snap = await computeLawnWaterIntakeSnapshot({
+                customerId: service.customer_id,
+                serviceId: service.service_id || null,
+                serviceRecordId: preview ? null : service.id,
+                serviceDate: snapDate,
+                irrigationInchesPerWeek: lawnAssessment.waterContext?.irrigationInchesPerWeek,
+                targetWaterInchesPerWeek: lawnAssessment.waterContext?.targetInchesPerWeek,
+                signals: { overwatering: !!lawnAssessment.overwateringSignal },
+              }, knex).catch(failSoft(readFailures, 'water_snapshot', null));
+            }
+            return snap;
+          } catch {
+            readFailures.add('water_snapshot');
+            return null;
+          }
+        })(),
+        (async () => {
+          try {
+            if (!snapDate) return [];
+            const gapRows = await knex('lawn_water_intake_snapshots')
+              .where({ customer_id: service.customer_id })
+              .modify((q) => {
+                if (lawnEligibleVisitIds !== undefined) {
+                  require('../lawn-assessment-history').restrictVisitHistory(q, 'lawn_water_intake_snapshots', lawnEligibleVisitIds, knex);
+                }
+              })
+              .whereNotNull('water_gap_inches')
+              .whereNotNull('service_date')
+              .where('service_date', '<=', snapDate)
+              .orderBy('service_date', 'asc')
+              .select('service_date', 'water_gap_inches');
+            return gapRows.map((r) => ({
+              serviceDate: r.service_date,
+              waterGapInches: r.water_gap_inches,
+            }));
+          } catch {
+            readFailures.add('water_gap_history');
+            return [];
+          }
+        })(),
+        (async () => {
+          let instruction = null;
+          let inputsFailed = false;
+          if (!featureGates.lawnWateringRuleLive()) return { instruction, inputsFailed, rulesUnknown: false, active: false };
+          const rulesUnknown = !!(products.wateringRuleLookupFailed || products.catalogEnrichmentFailed);
+          const frozen = readFrozenWateringInstruction(structured);
+          try {
+            instruction = frozen
+              || (rulesUnknown ? null
+                : await buildReportWateringInstruction({ products, service, completionTime, lawnAssessment, knex, forCompletion: !!opts.wateringInstructionOut, lateClose: lawnClosedLate }));
+          } catch { instruction = null; inputsFailed = true; readFailures.add('watering_inputs'); }
+          if (instruction && !opts.wateringInstructionOut && opts.lawnWaterInRain === true && typeof featureGates.lawnWaterInRainLive === 'function' && featureGates.lawnWaterInRainLive() && frozen) {
+            instruction = await waterInRainInstruction(instruction, { products, service });
+          }
+          return { instruction, inputsFailed, rulesUnknown, frozen, active: true };
+        })(),
+        expectationsLive
+          ? resolveNitrogenApplied({
+            applications,
+            productsLoadFailed,
+            loadCatalogRows: (ids) => knex('products_catalog').whereIn('id', ids).select('id', 'analysis_n', 'category', 'product_type', 'subcategory'),
+          })
+          : Promise.resolve(null),
+        (expectationsLive || programVisitOut)
+          ? resolveProgramVisit({
+            serviceData,
+            scheduledService: scheduledServiceRow,
+            isCallback: !!service.is_callback,
+            loadProfile: (row) => require('../service-completion-profiles').resolveCompletionProfileForScheduledService(row, knex, { strict: true }),
+          })
+          : Promise.resolve(false),
+        lawnNextVisitAtProperty(service, afterIso, knex, readFailures)
+          .then((res) => ({ ok: true, res }))
+          .catch(() => ({ ok: false, res: null })),
+      ]);
 
-      // GATE_LAWN_WATERING_RULE. Off = none of this runs and the payload is
-      // byte-identical to before.
-      let wateringInstruction = null;
-      let wateringInputsFailed = false;
-      if (featureGates.lawnWateringRuleLive()) {
-        // Rules are UNKNOWN (not absent) when either catalog read failed: the
-        // live rule lookup, or the base enrichment (which a product that
-        // already carries its category does not surface as productsLoadFailed).
-        const rulesUnknown = !!(products.wateringRuleLookupFailed || products.catalogEnrichmentFailed);
-        try {
-          // Replay the frozen instruction; regenerate only when none exists (and
-          // only from a complete rule set: a failed catalog read builds none).
-          wateringInstruction = readFrozenWateringInstruction(structured)
-            || (rulesUnknown ? null
-              : await buildReportWateringInstruction({ products, service, completionTime, lawnAssessment, knex, forCompletion: !!opts.wateringInstructionOut, lateClose: lawnClosedLate }));
-        } catch { wateringInstruction = null; wateringInputsFailed = true; readFailures.add('watering_inputs'); }
-        // An UNFROZEN render whose inputs could not be read omits the customer's
-        // watering direction: serve it, never cache it, and let a pinned delivery
-        // defer (the week-weather / prefs-read flags pdf-queue and reports-public
-        // already gate on). A frozen render read nothing and is unaffected.
-        if (!readFrozenWateringInstruction(structured)
-          && (wateringInputsFailed || rulesUnknown || productsLoadFailed)) {
+      const wateringInstruction = wateringResult.instruction;
+      if (wateringResult.active) {
+        if (!wateringResult.frozen && (wateringResult.inputsFailed || wateringResult.rulesUnknown || productsLoadFailed)) {
           readFailures.add('watering_inputs');
           lawnAssessment.wateringInputsUnavailable = true;
           lawnAssessment.weekWeatherUncacheable = true;
           lawnAssessment.weekWeatherPendingReason = lawnAssessment.weekWeatherPendingReason || 'unfrozen';
           lawnAssessment.portalPrefsReadFailed = true;
         }
-        // Out-param for the write gate, which freezes the complete instruction.
         if (opts.wateringInstructionOut && typeof opts.wateringInstructionOut === 'object') {
           opts.wateringInstructionOut.instruction = wateringInstruction;
-          // A failed product read means the rules were unknown, not absent.
-          opts.wateringInstructionOut.productsLoadFailed = productsLoadFailed || rulesUnknown;
-          // The build itself threw (a settings read): no instruction, and the office must hear of it.
-          opts.wateringInstructionOut.inputsFailed = wateringInputsFailed;
+          opts.wateringInstructionOut.productsLoadFailed = productsLoadFailed || wateringResult.rulesUnknown;
+          opts.wateringInstructionOut.inputsFailed = wateringResult.inputsFailed;
         }
-        // GATE_LAWN_WATER_IN_RAIN: the frozen instruction as it reads now (after the write gate's copy above, so the
-        // freeze and the completion text never see it). A replay only.
-        if (wateringInstruction && !opts.wateringInstructionOut && opts.lawnWaterInRain === true && typeof featureGates.lawnWaterInRainLive === 'function' && featureGates.lawnWaterInRainLive() && readFrozenWateringInstruction(structured)) {
-          wateringInstruction = await waterInRainInstruction(wateringInstruction, { products, service });
-        }
-        // In place, so the lawnAssessment the payload returns never carries
-        // the raw {holdUntil} token either (a null instruction drops it).
         lawnAssessment.waterContext = applyAfterHoldOverlay(lawnAssessment.waterContext, wateringInstruction);
       }
-      // GATE_LAWN_EXPECTATIONS (P9): the program line steps aside in Jun-Sep
-      // when the visit applied a nitrogen product, which the public
-      // applications[] shape does not carry, so read analysis_n from the
-      // catalog here. Gate off = no query, byte-identical. Only positive
-      // evidence clears nitrogen: a catalog hit OR the name-based check for
-      // products the catalog cannot resolve (no catalogId, no analysis_n row)
-      // both count, and a failed product load or catalog read counts as
-      // nitrogen applied (no line beats a wrong line; codex P1 pre-push).
-      let nitrogenApplied = null;
-      let programVisit = false;
-      const expectationsLive = typeof featureGates.lawnExpectationsLive === 'function' && featureGates.lawnExpectationsLive();
-      if (expectationsLive) {
-        nitrogenApplied = await resolveNitrogenApplied({
-          applications,
-          productsLoadFailed,
-          loadCatalogRows: (ids) => knex('products_catalog').whereIn('id', ids).select('id', 'analysis_n', 'category', 'product_type', 'subcategory'),
-        });
-      }
-      // Only a recurring lawn plan visit gets the program line: the visit's
-      // catalog service identity must be a recurring lawn plan (never the
-      // WaveGuard tier, which is a bundle discount, not a lawn program).
-      // One-time lawn jobs, callbacks and unresolved identities get null.
-      // The Visit Summary's write gate (programVisitOut) asks for the same answer
-      // with the program-line gate off, so it never invents its own.
-      const programVisitOut = opts.programVisitOut && typeof opts.programVisitOut === 'object' ? opts.programVisitOut : null;
-      if (expectationsLive || programVisitOut) {
-        programVisit = await resolveProgramVisit({
-          // Frozen completion identity first (a later repoint of the scheduled
-          // row cannot change a permanent report); live resolution only for
-          // legacy records with no completedServiceKey.
-          serviceData: parseJsonObject(service.service_data),
-          scheduledService: scheduledServiceRow,
-          isCallback: !!service.is_callback,
-          loadProfile: (row) => require('../service-completion-profiles').resolveCompletionProfileForScheduledService(row, knex, { strict: true }),
-        });
-        if (programVisitOut) programVisitOut.programVisit = programVisit;
-      }
-      // GATE_LAWN_V13: the program line's v13 sentences are for a visit whose plan
-      // resolved the staged v13 version only. The version the closeout recorded
-      // (completion ledger row, else the scheduled visit's pin) rides in; a visit
-      // with neither (completed before protocol assignment existed, or never
-      // attributed) passes none and keeps the legacy sentences. An unreadable
-      // record means no line.
+      let programVisit = resolvedProgramVisit;
+      if (programVisitOut) programVisitOut.programVisit = programVisit;
+
       let pinnedProtocolVersion = null;
       let visitRound = null;
       if (expectationsLive && programVisit && typeof featureGates.lawnV13Live === 'function' && featureGates.lawnV13Live()) {
         try {
-          pinnedProtocolVersion = await resolveRecordedProtocolVersion(knex, service);
-          // A 9-visit rounds visit (recurring_pattern 'lawn_rounds_9') gets its round's sentence; every other visit has no round.
-          visitRound = await resolveVisitRound(knex, service);
-        // read-failure-exempt: only the program line depends on the pin and the round; an unreadable one drops it (old season note), no treatment-memory input.
+          [pinnedProtocolVersion, visitRound] = await Promise.all([
+            resolveRecordedProtocolVersion(knex, service),
+            resolveVisitRound(knex, service),
+          ]);
         } catch { programVisit = false; }
       }
       reportV2 = buildLawnReportV2({
@@ -6282,18 +6347,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       };
       if (reportV2) {
         try {
-          const svcRaw = service.service_date;
-          const svcIso = svcRaw ? (svcRaw instanceof Date ? svcRaw.toISOString().slice(0, 10) : String(svcRaw).slice(0, 10)) : '';
-          const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-          const afterIso = svcIso && svcIso > todayIso ? svcIso : todayIso;
-          // scheduled_date comes back from pg as a Date object; normalize it the
-          // same way svcIso does above before slicing, or String(Date) yields
-          // "Wed Jul 08 2026 …" and the label renders as "Invalid Date".
           const fmtDate = (val) => formatNextVisitLabel(val, todayIso);
-          // The next lawn visit at THIS property (lawnNextVisitAtProperty); the same
-          // visit times the v6 copy's by-next-visit sentence.
-          const propertyNext = await lawnNextVisitAtProperty(service, afterIso, knex, readFailures);
-          // The Visit Summary's write gate (programVisitOut) needs the PROPERTY-scoped answer.
+          if (!propertyNextResult.ok) throw new Error('property_next_failed');
+          const propertyNext = propertyNextResult.res;
           const visitSummaryOut = opts.programVisitOut && typeof opts.programVisitOut === 'object' ? opts.programVisitOut : null;
           if (visitSummaryOut) visitSummaryOut.nextVisitBooked = propertyNext.state === 'scheduled';
           const nextRow = propertyNext.state === 'scheduled' ? propertyNext.row : null;
@@ -6304,19 +6360,12 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
             lawnCopyNextVisitIso = raw instanceof Date ? raw.toISOString().slice(0, 10) : String(raw).slice(0, 10);
             lawnCopyGapDays = daysFromVisit(lawnCopyNextVisitIso);
           } else if (svcIso && propertyNext.state !== 'unknown') {
-            // An unknown property match shows nothing: a cadence estimate beside
-            // a real booking we could not place would be a second, wrong date.
             const weeks = lawnCadenceWeeks(service.service_type);
             if (weeks) {
               const est = new Date(`${svcIso}T12:00:00Z`);
               est.setUTCDate(est.getUTCDate() + weeks * 7);
-              // Report tokens are permanent — only surface an ESTIMATED next visit when
-              // it's still in the future; reopening an old report must not show a past
-              // date as the "next visit".
               if (est.getTime() > Date.now()) {
                 nextVisit = { label: fmtDate(est.toISOString()), source: 'estimated', cadenceWeeks: weeks };
-                // No booking at this property: the SHOWN estimate times the
-                // copy, counted from the selected assessment's date.
                 lawnCopyNextVisitIso = est.toISOString().slice(0, 10);
                 lawnCopyGapDays = daysFromVisit(lawnCopyNextVisitIso);
               }
@@ -6324,8 +6373,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           }
           if (nextVisit && reportV2.snapshot) reportV2.snapshot.nextVisit = nextVisit;
         } catch {
-          // Best-effort for the label; it is also an input the v6 copy must not
-          // freeze without.
           readFailures.add('next_visit');
         }
       }
@@ -6620,32 +6667,8 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // nextAppointment.
   let planSummary = null;
   try {
-    const reportTodayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-    // Same disclosable statuses as findReportFollowupAppointment: pending /
-    // confirmed / en_route / on_site — an in-progress visit IS the customer's
-    // next appointment when they open an older report on the service day.
-    // NO 'rescheduled': those are phantom placeholders holding the OLD
-    // date/window until the office rebooks (see report-followup-appointment.js
-    // — publishing one presents a stale time as if it were still real).
-    // The service-line match happens in JS (detectServiceLine's rules are
-    // regex-heavy and live in one place), so the candidate window must be
-    // wide enough that nearer OTHER-line visits can't crowd out the next
-    // same-line row — 200 covers ~4 years of weekly visits.
-    const upcomingRows = await knex('scheduled_services')
-      .where('customer_id', service.customer_id)
-      .andWhere('scheduled_date', '>=', reportTodayIso)
-      .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
-      .modify((qb) => {
-        if (service.scheduled_service_id) qb.whereNot('id', service.scheduled_service_id);
-      })
-      .orderBy('scheduled_date', 'asc')
-      .orderBy('window_start', 'asc')
-      .limit(200)
-      .catch(() => null); // null = the query FAILED (not "no visits") — consumers that need the distinction check Array.isArray
+    const upcomingRows = await (upcomingRowsPromise || startUpcomingRows());
     upcomingVisitRows = Array.isArray(upcomingRows) ? upcomingRows : null;
-    // The next visit on this report's own line: one rule, shared with the
-    // report writer's NEXT VISIT record (same-line-visit.js), including the
-    // rodent program's catalog-aware match under GATE_RODENT_REPORT_REFRESH.
     const { serviceCategoryById, rodentCatalogNames } = rodentReportRefresh
       ? await loadRodentCatalogIndex(knex)
       : { serviceCategoryById: null, rodentCatalogNames: null };
@@ -6653,44 +6676,12 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       .find((row) => isSameLineVisit(row, {
         serviceLine, rodentReportRefresh, serviceCategoryById, rodentCatalogNames,
       })) || null;
-    // No upcoming visit on THIS report's service line → fall back to the
-    // customer's next visit of any line (owner 2026-08-27). The rendered
-    // label always carries the service name, so a pest visit on a termite
-    // report reads unambiguously ("Quarterly Pest Control · Wed, Nov 18").
-    // Same disclosable-status pool; the strict same-line pick above still
-    // wins whenever it exists.
     await checkDayOnly(dayOnlyCandidates(nextApptRow, upcomingRows));
     const toNextAppointment = (row) => nextAppointmentFields(row, dayOnlyRow(row));
-    // The narrative builders below were written under the same-line
-    // invariant (they keep only the date/window), so they receive the
-    // strict same-line pick ONLY; the hero cell gets the cross-line
-    // fallback, whose label carries the service name (codex inline r4).
     sameLineNextAppointment = toNextAppointment(nextApptRow);
     nextAppointment = sameLineNextAppointment
       || toNextAppointment(Array.isArray(upcomingRows) ? upcomingRows[0] : null);
 
-    // Termite bait-station reports (typed identity): the "next monitoring visit" is the first
-    // upcoming BAIT-STATION appointment, selected here while the candidate
-    // rows are still in hand — the collapsed same-line pick above may be an
-    // earlier liquid/trench/inspection visit, which is termite work but not
-    // monitoring (codex P1 #3600 r3). Identity comes from the CANONICAL
-    // completion-profile resolver (service-completion-profiles.js — the
-    // same one the completion flow and the trace lane use), which already
-    // handles service_id links, service_key_snapshot, exact catalog names,
-    // and unique short names ("Bait Annual"); a typed profile decides in
-    // both directions, name tokens judge only rows with no typed profile
-    // (codex P1 #3600 r7). Scanned in date order, stopping at the first
-    // hit; best-effort — a resolver failure skips the row, never throws.
-    // Runs ONLY where the value can render: live view (pdf/static strip
-    // it), gate on, bait-station typed visit — each resolution is a few
-    // catalog reads, so gated-off and PDF builds must not pay for it
-    // (codex P2 #3600 r8).
-    // Keyed on the frozen typed identity, not the name-derived serviceLine:
-    // a "Bait Annual" short name detects as 'pest' while its snapshot is
-    // termite_bait_station (codex P1 #3600 r12) — same predicate as
-    // attachTermiteReportV2 and the PDF signature.
-    // Primary OR auto_send companion bait snapshot (combined visits) —
-    // the same resolver attachTermiteReportV2 and the PDF signature use.
     if (
       opts.mode === 'live'
       && process.env.TERMITE_REPORT_V2 === 'true'
@@ -6699,11 +6690,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       const rows = Array.isArray(upcomingRows) ? upcomingRows : [];
       const { resolveCompletionProfileForScheduledService } = require('../service-completion-profiles');
       let baitRow = null;
-      // The WHOLE candidate window (a customer on weekly service can have
-      // dozens of non-bait rows ahead of the annual check — codex P2 #3600
-      // r9). Resolution is memoized per identity (service_id ·
-      // service_key_snapshot · label): repeated weekly rows resolve once,
-      // so the cost is one resolution per DISTINCT service, not per row.
       const verdictByIdentity = new Map();
       for (const row of rows) {
         const identity = `${row?.service_id || ''}|${row?.service_key_snapshot || ''}|${String(row?.service_type || '').trim().toLowerCase()}`;
@@ -6711,18 +6697,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         if (isBait === undefined) {
           let profile = null;
           let resolutionFailed = false;
-          // strict: a swallowed profile-table / identity-reload failure would
-          // surface as a default (typeless) profile and fall to the label
-          // (codex P2 #3600 r26) — make it throw, then skip the row.
           try { profile = await resolveCompletionProfileForScheduledService(row, knex, { strict: true }); } catch { resolutionFailed = true; }
-          // A typed bait profile decides — except the installation profile,
-          // which freezes the same type but is not a monitoring check
-          // (codex P2 #3600 r19). A FAILED resolution is not an unlinked
-          // legacy row: fail closed, never fall to the label (codex P2 r23).
           if (resolutionFailed) isBait = false;
           else if (profile?.findingsType) {
-            // …and neither the installation profile nor the detection-only
-            // termite_monitoring program (codex P2 #3600 r19 / r21).
             isBait = profile.findingsType === TERMITE_BAIT_TYPED_TYPE
               && isMonitoringServiceKey(profile.serviceKey);
           } else if (profile?.projectType) isBait = false;
@@ -6735,24 +6712,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       termiteNextMonitoringVisit = toNextAppointment(baitRow);
     }
 
-    // Cockroach treatment program (owner 2026-08-29: the first treatment
-    // ALWAYS references the next treatment date). Same identity discipline
-    // as the termite pick: the canonical completion-profile resolver decides
-    // roach-family rows (typed `cockroach` pointer, or a roach service key),
-    // name tokens judge only rows with no resolvable profile; a failed
-    // resolution skips the row. Runs only where the value can render
-    // (live view, gate on, cockroach typed primary).
-    // Cockroach treatment program (cockroach-report-v2.js resolveCockroachProgram
-    // — the ONE resolver shared with the PDF cache-key component): package
-    // position, same-program visits still ahead, and the next one. The
-    // DATE is live-only (stripped for pdf/static); the position and the
-    // upcoming COUNT ride every mode because the permanent record carries
-    // the program's completion state, keyed into the PDF cache. A failed
-    // resolution → position null → the dashboard makes no program claims.
     if (process.env.COCKROACH_REPORT_V2 === 'true' && cockroachSnapshotOf(service)) {
-      // A FAILED upcoming query (null) is not an empty calendar (codex P1
-      // #3613): the resolver re-queries itself, and if that fails too the
-      // program falls closed (no claims) instead of reading "complete".
       const program = await resolveCockroachProgram(service, knex, { upcomingRows: Array.isArray(upcomingRows) ? upcomingRows : null });
       if (program && !program.failed) {
         cockroachProgramPosition = program.treatmentNumber != null
@@ -6766,479 +6726,18 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       } else if (program && program.failed) {
         cockroachProgramPosition = null;
       }
-      // The signature of the program state THIS payload carries — the PDF
-      // store key reads it from the render, never from a second lookup.
       cockroachRenderedSignature = cockroachProgramSignature(program);
     }
 
-    // Placed last in this try so a failure here can never disturb the
-    // next-appointment picks already resolved above — this whole block is
-    // best-effort under the shared outer catch.
-    // OPT-IN, live builds only: the /data render path is the one caller that
-    // shows the card (opts.planSummary, set by reports-public.js). The Q&A
-    // endpoint's live build and the PDF, email, recap and map builders would
-    // never read the field, so they skip these reads entirely.
-    if (opts.mode === 'live' && opts.planSummary === true
-      && featureGates.isEnabled('reportPlanSummary') && service.customer_id) {
-      const yearEt = Number(reportTodayIso.slice(0, 4));
-      // Active plan members only, by the canonical membership read, which
-      // fails closed to non-member: "Your plan" describes a plan a one-time
-      // customer does not have. The plan is account-level (the customers
-      // row), so the counts cover the account's visits, not one property's.
-      // Counts only, never "at no charge": a member's callback can still be
-      // billed, and that money claim needs per-visit proof (reservice-report.js).
-      const member = await isActivePlanCustomer(knex, service.customer_id);
-      // A visit counts only when it was PERFORMED — the same rule Pest
-      // Pressure uses for prior visits (pest-pressure/first-visit.js): a
-      // completed, customer-visible service record whose outcome is not
-      // inspection-only, customer-declined or incomplete. The schedule row's
-      // status alone is not proof: an incomplete or declined closeout still
-      // leaves it 'completed'. The booking joins in only for its visit_id
-      // (grouped stops); it never decides "re-service" — an admin can repoint
-      // or rename it after closeout.
-      const recordRows = member
-        ? await knex('service_records')
-          .leftJoin('scheduled_services', 'scheduled_services.id', 'service_records.scheduled_service_id')
-          .where('service_records.customer_id', service.customer_id)
-          .where('service_records.status', 'completed')
-          .andWhere('service_records.service_date', '>=', `${yearEt}-01-01`)
-          .andWhere('service_records.service_date', '<', `${yearEt + 1}-01-01`)
-          .select(
-            'service_records.id',
-            'service_records.scheduled_service_id',
-            'service_records.service_line',
-            'service_records.service_type',
-            'service_records.structured_notes',
-            'service_records.service_data',
-            { record_is_callback: 'service_records.is_callback' },
-            'scheduled_services.visit_id',
-          )
-          .catch(() => null)
-        : null;
-      const performedRows = Array.isArray(recordRows)
-        ? recordRows.filter((row) => !serviceRecordSuppressesCustomerArtifacts(row)
-          && isPerformedVisitOutcome(parseJsonObject(row.structured_notes).visitOutcome))
-        : [];
-      if (performedRows.length) {
-        // One physical stop is one visit: grouped services completed at one
-        // stop share the booking's visit_id (the service_visits parent), and
-        // one booking can own several completion records (the detailed form,
-        // the pest-recap rail, a project close — completion-record-invariants
-        // documents the sibling model), so the booking id comes next. Only a
-        // legacy record with no booking link is its own visit.
-        const visitIdentity = (row) => {
-          if (row.visit_id) return `visit:${row.visit_id}`;
-          if (row.scheduled_service_id) return `booking:${row.scheduled_service_id}`;
-          return `record:${row.id}`;
-        };
-        const visitsThisYear = new Set(performedRows.map(visitIdentity)).size;
-        const reservicesThisYear = new Set(performedRows
-          // Decided by the record's FROZEN completion-time evidence only, the
-          // rule reservice-report.js and 20260830000051_repair_recap_callback_
-          // flags.js set: its is_callback, or its service_data.
-          // completedServiceKey of pest_re_service / lawn_re_service. Never
-          // the booking row (repointable after closeout) or a "Re-Service"
-          // display name (a name can belong to a non-callback). A rodent-
-          // program visit (the included trapping follow-up, a trap check) is
-          // a program step, never a re-service, whatever its flags say. A
-          // stop counts once however many of its services were re-services.
-          .filter((row) => {
-            const frozenKey = parseJsonObject(row.service_data).completedServiceKey || null;
-            if (frozenKey === 'rodent_trapping_followup'
-              || (row.service_line || detectServiceLine(row.service_type)) === 'rodent') return false;
-            return row.record_is_callback === true || PLAN_CALLBACK_RESERVICE_KEYS.has(frozenKey);
-          })
-          .map(visitIdentity)).size;
-        // The member's CURRENT tier, not the tier frozen on this visit
-        // (waveGuardTier): the card describes the plan as it stands when
-        // the report is opened (Codex P2 #5888).
-        const currentTier = ['Bronze', 'Silver', 'Gold', 'Platinum'].includes(service.waveguard_tier)
-          ? service.waveguard_tier
-          : null;
-        planSummary = { year: yearEt, visitsThisYear, reservicesThisYear, tier: currentTier };
-      }
-    }
+    planSummary = await (planSummaryPromise || startPlanSummary());
   } catch { /* best-effort */ }
 
-  // "Near you" line on the LIVE lawn report (owner ask 2026-09-28, "lawn
-  // only", GATE_REPORT_NEAR_YOU): see loadNearYouLawnPest. Same page-only
-  // opt-in as the plan card (the /ask build never pays for it).
-  let nearYou = null;
-  if (opts.mode === 'live' && opts.nearYou === true && featureGates.isEnabled('reportNearYou')
-    && serviceLine === 'lawn') {
-    try {
-      nearYou = await loadNearYouLawnPest(knex, { customerId: service.customer_id, city: service.city });
-    } catch { /* best-effort */ }
-  }
-
-  // Termite warranty line (owner ask 2026-08-27): a termite-line report
-  // links the customer to their active bond on the portal My Plan tab with
-  // its renewal date. Rides the SAME gate as the portal card
-  // (GATE_PORTAL_TERMITE_BOND) so the report never links to a surface that
-  // won't render, and LIVE VIEWS ONLY — a renewal date frozen into a
-  // cached PDF goes stale across a renewal (same rule as nextAppointment).
-  // Fail-soft like the portal endpoint: any error just omits the line.
-  let termiteBonds = null;
-  // Termite line, OR any live report carrying a customer-visible bait-
-  // station snapshot (combined pest + termite visits keep serviceLine
-  // 'pest' while the companion dashboard renders the warranty card —
-  // codex P2 #3600 r14).
-  if (opts.mode === 'live' && (serviceLine === 'termite' || termiteBaitSnapshotOf(service))) {
-    try {
-      // Shared with /api/property/termite-bond so the hero cell and the
-      // My Plan card it links to can never disagree (codex inline). EVERY
-      // active bond is carried — the My Plan card renders each one, and
-      // collapsing to the farthest renewal would misrepresent the warranty
-      // this report belongs to (codex inline r4).
-      const { activeTermiteBondsForCustomer } = require('../termite-bonds');
-      const bonds = await activeTermiteBondsForCustomer(service.customer_id, knex);
-      if (bonds.length) {
-        termiteBonds = bonds.map((bond) => ({
-          serviceType: bond.serviceType || null,
-          termYears: bond.termYears,
-          startedAt: bond.startedAt,
-          renewsAt: bond.renewsAt,
-        }));
-      }
-    } catch { /* best-effort */ }
-  }
-
-  // Related documents (owner ask 2026-08-27): every LIVE report links the
-  // customer's portal Documents tab, listing the documents tied to THIS
-  // visit (linked_service_record_id) by title. Live-only for the same
-  // staleness reason as nextAppointment; fail-soft — errors omit the cell.
-  let relatedDocuments = null;
-  // Preview: a null record id would match customer_documents rows with NO linked visit
-  // (linked_service_record_id is nullable), so the lookup is skipped, not run with a null.
-  if (opts.mode === 'live' && preview) {
-    relatedDocuments = { linked: [] };
-  } else if (opts.mode === 'live') {
-    try {
-      // Only THIS visit's linked rows are read — filtered in the query, not
-      // after a history cap, so an old report's linked document can never
-      // fall outside a newest-first window (codex inline r3).
-      const linked = await knex('customer_documents')
-        .where({ customer_id: service.customer_id, linked_service_record_id: service.id })
-        .select('id', 'title', 'document_type')
-        .orderBy('created_at', 'desc')
-        .limit(3)
-        .catch(() => []);
-      // Always present on a live report: the Documents tab synthesizes a
-      // row for THIS completed report (and project reports), so the link
-      // never dead-ends even with no stored customer_documents. Stored
-      // rows only supply the linked titles; no count is ever computed here
-      // (it would disagree with the tab's synthesized rows — codex P1 r1/r2).
-      relatedDocuments = {
-        linked: (Array.isArray(linked) ? linked : []).map((d) => ({
-          title: d.title || d.document_type || 'Document',
-          documentType: d.document_type || null,
-        })),
-      };
-    } catch { /* best-effort */ }
-  }
-
-  // "Your upcoming visits" card (owner-approved 2026-09-27,
-  // GATE_REPORT_UPCOMING_VISITS): every LIVE report can list ALL of the
-  // customer's upcoming scheduled visits across EVERY program (pest, lawn,
-  // tree & shrub, mosquito, termite, rodent, …) for THIS report's property,
-  // for the next 90 days — cap ~6. Distinct from nextAppointment above,
-  // which stays scoped to the report's OWN service line and is left
-  // unchanged. Live-view-only for the same staleness reason as
-  // nextAppointment (a reschedule after render must not fossilize into a
-  // cached PDF — see stripLiveOnlyScheduleFields). Ships dark: unset or
-  // anything other than exactly 'true' keeps the payload absent. Read
-  // directly at call time (same same-file convention as
-  // GATE_RODENT_REPORT_REFRESH / COCKROACH_REPORT_V2 above). Best-effort:
-  // never blocks the report.
-  // OPT-IN on the same terms as composeOffers/planSummary (codex round-5
-  // P2): only the /data render path shows the card, so only it pays for
-  // the scheduled_services scan (paged, up to MAX_PAGES * PAGE_SIZE rows,
-  // plus the property/estimate/single-premises reads it can trigger). The
-  // Q&A endpoint (/api/reports/:token/ask) calls this builder purely for
-  // report CONTEXT and reads report-assistant.js never touches the field —
-  // every customer question was paying for this scan nobody reads, under
-  // the general report limiter, repeatedly.
-  let upcomingVisitsCard = null;
-  if (opts.mode === 'live' && opts.upcomingVisitsCard === true
-    && process.env.GATE_REPORT_UPCOMING_VISITS === 'true') {
-    // GATE_LAWN_REPORT_CLARITY (owner 2026-10-08): a LAWN report's card shows one
-    // visit, the next upcoming LAWN visit at this property (never another
-    // line's). The card then starts EMPTY and stays empty when there is none (or
-    // a read fails), so the plan section falls back to no visit line rather than
-    // naming another line's visit in its place. Other lines are untouched.
-    const lawnOnly = serviceLine === 'lawn' && lawnReportClarityLive();
-    const visitCap = lawnOnly ? 1 : 6;
-    if (lawnOnly) upcomingVisitsCard = reportPlanRescheduleLive() ? { visits: [], merged: true } : { visits: [] };
-    try {
-      // Shared stamp → property_id → source_estimate_id resolver (codex
-      // round-4 P1 — a FOURTH consecutive parallel reimplementation of
-      // this exact chain missed the source_estimate_id leg, so a
-      // secondary-property visit that is unstamped and carries no
-      // property_id — but WAS created from an estimate for that secondary
-      // property — was silently classified as the customer's primary
-      // property). server/services/service-report/visit-property-scope.js
-      // is the ONE implementation cross-sell.js's report-identity proof
-      // and this card both call — no more per-caller re-derivation to
-      // miss a leg on again. Key format is estimate-property-linkage.js's
-      // own `street|city|zip` scope key (not customer-properties.js's
-      // opaque addressKey hash) — only that format can be produced from
-      // an estimate's free-text address and carries the locality-lacks /
-      // locality-shares proofs a real property-equality compare needs.
-      const linkage = require('../estimate-property-linkage');
-      const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./visit-property-scope');
-
-      // THIS report's property identity. A linked visit's own stamp /
-      // property_id / source_estimate_id is the truth (a phone-booked
-      // rental's report must never list another property's visits) — a
-      // linked row with NONE of the three (hasEvidence false), or a
-      // genuinely unlinked/legacy report, falls back to the route's
-      // already-COALESCEd mirror address (service.address_line1/city/zip),
-      // the SAME premise every other live-only field on this report (map,
-      // cross-sell) is anchored to.
-      //
-      // A link was EXPECTED (scheduled_service_id present) but the row
-      // could not be resolved — a transient read error is indistinguishable
-      // here from a genuinely missing/deleted row, and EITHER must fail
-      // closed (codex round-2 P1): treating it as "genuinely unlinked"
-      // below would fall back to the customer mirror, which can name a
-      // DIFFERENT (e.g. primary) property than the one this report was
-      // actually linked to — exposing that other property's visits on a
-      // secondary-property report's token.
-      let reportLinkUnresolved = false;
-      let reportScope = null;
-      if (service.scheduled_service_id) {
-        const reportSs = await knex('scheduled_services')
-          .where({ id: service.scheduled_service_id })
-          .first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')
-          .catch(() => null);
-        if (reportSs) {
-          reportScope = await resolveVisitPropertyScope(reportSs, knex);
-        } else {
-          reportLinkUnresolved = true;
-        }
-      }
-      const mirrorKey = linkage.normalizedStampedStreet(
-        service.address_line1, service.address_line2, service.city, service.zip
-      ) || null;
-
-      // The mirror fallback (used below, and again per candidate) is only
-      // safe when this account can be PROVEN to have a single premises, the
-      // primary one (codex round-5 P1): a multi-property account's legacy
-      // no-evidence row — no stamp, no property_id, no source_estimate_id —
-      // could easily be the OTHER property, and without this proof it would
-      // pass sameResolvedProperty against a primary-property report on the
-      // mirror address alone. Reuses cross-sell.js's own single-premises
-      // proof (moved to visit-property-scope.js so both callers share it)
-      // anchored to the SAME mirrorKey the fallback itself uses — one
-      // customer read, and the proof can never disagree with the value it
-      // is guarding. Memoized: computed at most once per report, only the
-      // first time a no-evidence row actually needs the mirror. Fails
-      // CLOSED on any read failure (the proof throws on an unreadable
-      // witness by design) — a failed proof is "not proven single-premises",
-      // never "assume yes".
-      let singlePremisesProof = null;
-      const ensureSinglePremisesProven = async () => {
-        if (singlePremisesProof !== null) return singlePremisesProof;
-        if (!mirrorKey) { singlePremisesProof = false; return singlePremisesProof; }
-        try {
-          const customerRow = await knex('customers')
-            .where({ id: service.customer_id })
-            .first('has_multi_home');
-          // unresolvedFails: true (codex round-6 P1) — an unstamped witness
-          // row whose property_id/source_estimate_id cannot be resolved is
-          // NOT "no evidence either way" for this card's purposes: it might
-          // be the primary, or it might be the very secondary premises the
-          // mirror fallback would otherwise wrongly disclose. cross-sell.js
-          // keeps the default (unresolvedFails omitted) so its own
-          // behavior and tests stay byte-identical.
-          singlePremisesProof = await customerHasOnlyPrimaryPremises(knex, service.customer_id, customerRow, mirrorKey, { unresolvedFails: true });
-        } catch {
-          singlePremisesProof = false;
-        }
-        return singlePremisesProof;
-      };
-
-      // PRIVACY (P1 2026-09-28, extended round-5): a linked row whose
-      // stamp/property_id/source_estimate_id was present but UNRESOLVABLE
-      // (e.g. a deleted property row) fails CLOSED — never falls back to
-      // the customer mirror, which names a DIFFERENT property for a
-      // multi-property account. Only a report with NO identity evidence at
-      // all — linked or not — may use the mirror fallback, and even then
-      // only once the single-premises proof above clears it.
-      const reportPropertyKey = reportLinkUnresolved
-        ? null
-        : (reportScope && reportScope.hasEvidence ? reportScope.key : ((await ensureSinglePremisesProven()) ? mirrorKey : null));
-
-      if (reportPropertyKey) {
-        // ET CALENDAR days, not elapsed 24h periods (codex round-1 P1): a
-        // fixed 90 * 24h window built off Date.now() crosses a DST change
-        // at a different wall-clock instant than the ET calendar does, so
-        // it can admit day 91 or drop day 90 depending which side of
-        // midnight ET the run lands on. addETDays/etDateString are the
-        // shared ET-calendar helpers (datetime-et.js) — no ad hoc math.
-        const todayIso = etDateString();
-        const cutoffIso = etDateString(addETDays(new Date(), 90));
-        // Disclosable statuses only (same allow-list as nextAppointment
-        // above): pending/confirmed/en_route/on_site excludes
-        // cancelled/completed/rescheduled by construction.
-        //
-        // Property scoping runs in JS (address-key comparison, not a SQL
-        // predicate), so the visit cap can only apply AFTER it — a flat
-        // LIMIT 60 ahead of that filter truncates candidates before
-        // scoping ever runs, and a multi-property customer with >60
-        // visits elsewhere can lose this property's own visits entirely
-        // (codex round-1 P2). Paged instead: PAGE_SIZE rows at a time,
-        // oldest-first (matching the eventual 6-visit ordering), until 6
-        // property-scoped matches are found, the rows run out, or the
-        // hard MAX_PAGES bound is hit — bounded so a customer with an
-        // enormous schedule can never turn this into an unbounded scan.
-        const PAGE_SIZE = 60;
-        const MAX_PAGES = 5;
-        const matched = [];
-        // Batched per-page caches for resolveVisitPropertyScope — one
-        // `.whereIn()` read per distinct property_id/source_estimate_id
-        // per page instead of a query per candidate row (the same
-        // optimization the previous property_id-only implementation used,
-        // now covering the estimate leg too).
-        const propertyById = new Map();
-        const estimateById = new Map();
-
-        for (let page = 0; page < MAX_PAGES && matched.length < visitCap; page += 1) {
-          const candidates = await knex('scheduled_services')
-            .where('customer_id', service.customer_id)
-            .andWhere('scheduled_date', '>=', todayIso)
-            .andWhere('scheduled_date', '<=', cutoffIso)
-            .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
-            .modify((qb) => {
-              if (service.scheduled_service_id) qb.whereNot('id', service.scheduled_service_id);
-            })
-            .orderBy('scheduled_date', 'asc')
-            .orderBy('window_start', 'asc')
-            // `id` breaks ties (codex round-2 P2): scheduled_date +
-            // window_start alone is not a TOTAL order (same-day/same-window
-            // rows tie), so paging by LIMIT/OFFSET over it can duplicate or
-            // skip a row across pages once ties exist. A unique tie-breaker
-            // key gives every page a stable, non-overlapping slice.
-            .orderBy('id', 'asc')
-            .limit(PAGE_SIZE)
-            .offset(page * PAGE_SIZE)
-            .select('id', 'service_type', 'scheduled_date', 'window_start', 'window_end', 'status', 'source_action', 'customer_confirmed', 'property_id', 'source_estimate_id',
-              'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')
-            .catch(() => null);
-
-          if (!Array.isArray(candidates) || !candidates.length) break;
-
-          // Batch-resolve every CANDIDATE property_id / source_estimate_id
-          // in one read apiece per page (the report's own property, if
-          // linked, was already resolved above — fail-closed, never
-          // re-attempted here); ids already cached by an earlier page are
-          // skipped, and an id the batched read didn't return is cached as
-          // null (unresolvable) so resolveVisitPropertyScope's per-row
-          // cache lookup never re-queries it.
-          const newPropertyIds = [...new Set(candidates.map((row) => row.property_id).filter(Boolean))]
-            .filter((id) => !propertyById.has(id));
-          if (newPropertyIds.length) {
-            const propertyRows = await knex('customer_properties')
-              .whereIn('id', newPropertyIds)
-              .select('id', 'address_line1', 'address_line2', 'city', 'zip')
-              .catch(() => []);
-            const foundIds = new Set();
-            for (const row of (Array.isArray(propertyRows) ? propertyRows : [])) {
-              propertyById.set(row.id, row);
-              foundIds.add(row.id);
-            }
-            for (const id of newPropertyIds) if (!foundIds.has(id)) propertyById.set(id, null);
-          }
-
-          const newEstimateIds = [...new Set(candidates.map((row) => row.source_estimate_id).filter(Boolean))]
-            .filter((id) => !estimateById.has(id));
-          if (newEstimateIds.length) {
-            const estimateRows = await knex('estimates')
-              .whereIn('id', newEstimateIds)
-              .select('id', 'address')
-              .catch(() => []);
-            const foundIds = new Set();
-            for (const row of (Array.isArray(estimateRows) ? estimateRows : [])) {
-              estimateById.set(row.id, row);
-              foundIds.add(row.id);
-            }
-            for (const id of newEstimateIds) if (!foundIds.has(id)) estimateById.set(id, null);
-          }
-
-          for (const row of candidates) {
-            if (matched.length >= visitCap) break;
-            if (lawnOnly && !isSameLineVisit(row, { serviceLine: 'lawn' })) continue;
-            // Bounded (PAGE_SIZE rows/page, MAX_PAGES pages), and the
-            // property_id/source_estimate_id lookups below are cache hits
-            // after the batched reads above.
-            const scope = await resolveVisitPropertyScope(row, knex, { propertyById, estimateById });
-            // The customer mirror is the ONLY fallback for a candidate with
-            // NO stamp, property_id, or source_estimate_id at all (an
-            // unstamped legacy row) — and, same as the report's own
-            // resolution, only once the single-premises proof clears it
-            // (codex round-5 P1): an unscoped row on a MULTI-property
-            // account is excluded, never waved through on the mirror alone.
-            const rowKey = scope.hasEvidence ? scope.key : ((await ensureSinglePremisesProven()) ? mirrorKey : null);
-            if (sameResolvedProperty(rowKey, reportPropertyKey)) matched.push(row);
-          }
-
-          if (candidates.length < PAGE_SIZE) break;
-        }
-
-        if (matched.length) {
-          // GATE_REPORT_PLAN_RESCHEDULE (owner 2026-10-06, dark): "Your plan"
-          // and "Your upcoming visits" become one section with a per-visit
-          // Reschedule button. Off = the card is byte-identical to before
-          // (no rescheduleUrl, no `merged`). On, each visit carries the
-          // self-serve reschedule link. The reschedule token is a BEARER
-          // credential, same as the report token this payload already rides
-          // on (live view only, no-store, stripped from pdf/static).
-          // reuseExisting keeps a repeat report view from minting a new
-          // short-link row each time. null when no link applies (too close
-          // to the visit, dispatch-owned pending, grouped visit, ...) and on
-          // ANY failure: the report never breaks.
-          const planReschedule = reportPlanRescheduleLive();
-          const buildRescheduleLink = planReschedule ? require('../reschedule-link').buildRescheduleLink : null;
-          await checkDayOnly(matched);
-          const visits = await Promise.all(matched.map(async (row) => {
-            let rescheduleUrl = null;
-            let reschedulePreview = false;
-            if (planReschedule) {
-              try {
-                // The public reschedule page's own verdict first (codex #6088 r1/r2):
-                // an en_route / on_site visit (in progress) or an unreviewed
-                // dispatch-owned booking (source_action + customer_confirmed)
-                // would show a dead button.
-                const verdict = require('../reschedule-eligibility').eligibility(row);
-                if (verdict && verdict.ok && preview) {
-                  // Preview: no URL leaves the server at all. An existing short link is the customer's
-                  // LIVE reschedule flow, so the admin preview would step into it (pre-push P1); the
-                  // page renders a disabled Reschedule button from this marker instead.
-                  reschedulePreview = true;
-                } else if (verdict && verdict.ok) {
-                  const link = await buildRescheduleLink(row.id, { customerId: service.customer_id || null, reuseExisting: true });
-                  if (link && link.url && !link.tooSoonToMove) rescheduleUrl = link.url;
-                }
-              } catch { /* best-effort: no link, no button */ }
-            }
-            return {
-              serviceType: row.service_type || null,
-              scheduledDate: row.scheduled_date instanceof Date
-                ? row.scheduled_date.toISOString().slice(0, 10)
-                : String(row.scheduled_date).slice(0, 10),
-              windowStart: dayOnlyRow(row) ? null : (row.window_start || null),
-              ...dayOnlyFields(dayOnlyRow(row)),
-              ...(planReschedule ? { rescheduleUrl } : {}),
-              ...(reschedulePreview ? { reschedulePreview: true } : {}),
-            };
-          }));
-          // `merged: true` tells the client to fold the visits into the
-          // "Your plan" section instead of the standalone card.
-          upcomingVisitsCard = planReschedule ? { visits, merged: true } : { visits };
-        }
-      }
-    } catch { /* best-effort */ }
-  }
+  const [nearYou, termiteBonds, relatedDocuments, upcomingVisitsCard] = await Promise.all([
+    nearYouPromise || startNearYou(),
+    termiteBondsPromise || startTermiteBonds(),
+    relatedDocumentsPromise || startRelatedDocuments(),
+    upcomingVisitsCardPromise || startUpcomingVisitsCard(),
+  ]);
 
   // Pest Visit Summary narrative (env-gated, additive): reweave the frozen
   // completion recap through the same grounded-narrative pattern the lawn
@@ -7532,10 +7031,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // sprayed" on web, hero, and PDF. 'incomplete' keeps its trace — partial
   // treatment is still treatment (#3617 r11). The rs2 signature already
   // carries the outcome key, so cached PDFs re-render once.
-  const reserviceReportBlock = await buildReserviceReport(
-    service,
-    { serviceLine, knex, visitOutcome: protocol.visitOutcome || null },
-  );
+  const reserviceReportBlock = await reserviceReportBlockPromise;
   const callbackNonPerformed = Boolean(reserviceReportBlock)
     && ['inspection_only', 'customer_declined'].includes(reserviceReportBlock.outcome);
   // Re-service report card (GATE_RESERVICE_REPORT_CARD, reservice-report-card.js):
