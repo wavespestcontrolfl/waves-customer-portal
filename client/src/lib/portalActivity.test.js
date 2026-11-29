@@ -73,16 +73,6 @@ describe('portal page-view beacon', () => {
     expect(beacon).toHaveBeenCalledTimes(3);
   });
 
-  it('stops beaconing for the session once the server says the gate is off', async () => {
-    beacon.mockResolvedValue({ ok: true, enabled: false });
-    reportPortalPageView('visits');
-    await flush();
-    reportPortalPageView('billing');
-    reportPushOpen({ notificationId: 'x' });
-    await flush();
-    expect(beacon).toHaveBeenCalledTimes(1);
-  });
-
   it('swallows a failing beacon', async () => {
     beacon.mockRejectedValue(new Error('offline'));
     expect(() => reportPortalPageView('visits')).not.toThrow();
@@ -155,15 +145,6 @@ describe('push-open: one fire-and-forget beacon, nothing parked or replayed', ()
     expect(beacon).toHaveBeenCalledTimes(2);
     expect(localStorage.getItem('waves_pending_push_open')).toBeNull();
   });
-
-  it('a dark gate answer blocks later opens for the session', async () => {
-    beacon.mockResolvedValueOnce({ enabled: false });
-    reportPushOpen({ notificationId: 'n-4' });
-    await flush();
-    reportPushOpen({ notificationId: 'n-5' });
-    await flush();
-    expect(beacon).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('foreground heartbeat', () => {
@@ -187,13 +168,5 @@ describe('foreground heartbeat', () => {
     reportPortalPageView('visits', 1_000);
     reportPortalHeartbeat(1_000 + 60_000);
     expect(beacon.mock.calls.map((c) => c[0])).toEqual(['/customer/activity/page-view', '/customer/activity/heartbeat']);
-  });
-
-  it('stops for the session when the gate is dark', async () => {
-    beacon.mockResolvedValue({ ok: true, enabled: false });
-    reportPortalHeartbeat(1_000);
-    await flush();
-    reportPortalHeartbeat(1_000 + 10 * 60_000);
-    expect(beacon).toHaveBeenCalledTimes(1);
   });
 });

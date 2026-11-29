@@ -1141,3 +1141,24 @@ describe('price check against the price on file', () => {
     expect(adapter._internals.PRICE_JUMP_LIMIT_PERCENT).toBe(15);
   });
 });
+
+describe('live SiteOne DOM selectors (walked 2026-11-29)', () => {
+  test('Hybris country-suffixed unit UID (5550123_US) passes account verification while sub-account suffixes still refuse', async () => {
+    const ok = await run({ accountText: '5550123_US' });
+    expect(ok.result.externalOrderNumber).toBe('7700123');
+    const sub = await run({ accountText: '5550123-01_US' });
+    expect(sub.error.refuse).toBe('account_mismatch');
+    expect(sub.w.placed).toBe(0);
+  });
+
+  test('decimal unit-of-measure multiplier "1.0" passes while "2.0" and "1.5" refuse uom_mismatch', async () => {
+    const ok = await run({ uomRows: [{ label: 'Each', mult: '1.0', selected: true }] });
+    expect(ok.result.externalOrderNumber).toBe('7700123');
+    expect(ok.result.evidence.uom).toBe('multiplier_1.0');
+    for (const bad of ['2.0', '1.5']) {
+      const r = await run({ uomRows: [{ label: 'Case', mult: bad, selected: true }] });
+      expect(r.error.refuse).toBe('uom_mismatch');
+      expect(r.w.placed).toBe(0);
+    }
+  });
+});

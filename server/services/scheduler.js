@@ -11306,6 +11306,22 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // WEEKLY Tuesday 7:42 AM ET — Google Business Profile "Book Online" link & UTM
+  // audit (strictly read-only GET, $0 Google Place Actions API). Raises a
+  // needs-you bell per location on missing/drift and auto-closes on recovery.
+  // See server/services/gbp-place-actions-audit.js.
+  cron.schedule('42 7 * * 2', async () => {
+    try {
+      const result = await runExclusive('gbp-place-actions-weekly', () =>
+        require('./gbp-place-actions-audit').runWeeklyGbpPlaceActionsAudit());
+      if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+        logger.info(`[gbp-place-actions-audit] weekly check: total=${result.summary?.total || 0} alerted=${result.alerted} closed=${result.closed}`);
+      }
+    } catch (err) {
+      logger.error(`[gbp-place-actions-audit] weekly check tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // =========================================================================
   // DAILY 5:15 AM ET — Renew Gmail Pub/Sub watch (expires every 7 days)
   // Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default). Outside all
@@ -11321,6 +11337,30 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[google-pubsub] Daily Gmail watch renewal failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 6:20 AM ET — Google Ads offline conversion adjustments (retractions
+  // for void/refunded invoices or disqualified leads; restatements for
+  // invoice value changes >= $0.50). Gated behind
+  // GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS (dark by default).
+  // =========================================================================
+  cron.schedule('20 6 * * *', async () => {
+    const { isGoogleAdsConversionAdjustmentsLive } = require('../config/feature-gates');
+    if (typeof isGoogleAdsConversionAdjustmentsLive !== 'function' || !isGoogleAdsConversionAdjustmentsLive()) {
+      return;
+    }
+    try {
+      const result = await runExclusive(
+        'google-ads-conversion-adjustments-daily',
+        () => require('./ads/conversion-adjustments-sync').runDailyConversionAdjustmentsSync(),
+      );
+      if (result && !result.skipped && result.count > 0) {
+        logger.info(`[google-conversion-adjustments] daily sync: count=${result.count} applied=${result.appliedCount} failed=${result.failedCount} stamped=${result.stampedCount}`);
+      }
+    } catch (err) {
+      logger.error(`[google-conversion-adjustments] daily sync tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
