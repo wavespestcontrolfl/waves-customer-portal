@@ -77,10 +77,13 @@ function walkAst(node, visit) {
   }
 }
 
-function propKeyName(prop) {
+function propKeyName(prop, stringConsts = null) {
   if (!prop || !prop.key) return null;
   if (!prop.computed && prop.key.type === 'Identifier') return prop.key.name;
   if (prop.key.type === 'StringLiteral') return prop.key.value;
+  if (prop.computed && stringConsts && prop.key.type === 'Identifier' && stringConsts.has(prop.key.name)) {
+    return stringConsts.get(prop.key.name);
+  }
   return null;
 }
 
@@ -121,7 +124,7 @@ function isFilterCall(node) {
     && FILTER_METHODS.has(node.callee.property.name);
 }
 
-function subtreeHasHoldPatch(node) {
+function subtreeHasHoldPatch(node, stringConsts = null) {
   let found = false;
   const walkPatch = (n) => {
     if (found || !n || typeof n !== 'object') return;
@@ -129,7 +132,7 @@ function subtreeHasHoldPatch(node) {
       walkPatch(n.callee.object);
       return;
     }
-    if (n.type === 'ObjectProperty' && HOLD_COLS.has(propKeyName(n))) {
+    if (n.type === 'ObjectProperty' && HOLD_COLS.has(propKeyName(n, stringConsts))) {
       found = true;
       return;
     }
@@ -207,18 +210,25 @@ function collectContext(ast) {
   const patchIdents = new Set();
   const tableVars = new Map();
 
+  // First pass: collect string constants so computed keys / table vars resolve reliably.
+  walkAst(ast.program, (node) => {
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init && node.init.type === 'StringLiteral') {
+      if (!stringConsts.has(node.id.name)) stringConsts.set(node.id.name, node.init.value);
+    }
+  });
+
   walkAst(ast.program, (node) => {
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init) {
-      if (node.init.type === 'StringLiteral' && !stringConsts.has(node.id.name)) {
-        stringConsts.set(node.id.name, node.init.value);
-      }
-      if (subtreeHasHoldPatch(node.init)) patchIdents.add(node.id.name);
+      if (subtreeHasHoldPatch(node.init, stringConsts)) patchIdents.add(node.id.name);
       const tbl = tableNameFromKnexExpr(node.init, stringConsts);
-      if (tbl) tableVars.set(node.id.name, tbl);
-    } else if (node.type === 'FunctionDeclaration' && node.id && subtreeHasHoldPatch(node.body)) {
+      if (tbl) {
+        if (!tableVars.has(node.id.name)) tableVars.set(node.id.name, new Set());
+        tableVars.get(node.id.name).add(tbl);
+      }
+    } else if (node.type === 'FunctionDeclaration' && node.id && subtreeHasHoldPatch(node.body, stringConsts)) {
       patchIdents.add(node.id.name);
     } else if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression' && node.left.object.type === 'Identifier') {
-      const key = propKeyName({ key: node.left.property, computed: node.left.computed });
+      const key = propKeyName({ key: node.left.property, computed: node.left.computed }, stringConsts);
       if (HOLD_COLS.has(key)) patchIdents.add(node.left.object.name);
     } else if (
       node.type === 'CallExpression'
@@ -226,7 +236,7 @@ function collectContext(ast) {
       && node.callee.object.type === 'Identifier' && node.callee.object.name === 'Object'
       && node.callee.property.type === 'Identifier' && node.callee.property.name === 'assign'
       && node.arguments[0] && node.arguments[0].type === 'Identifier'
-      && node.arguments.slice(1).some((arg) => subtreeHasHoldPatch(arg))
+      && node.arguments.slice(1).some((arg) => subtreeHasHoldPatch(arg, stringConsts))
     ) {
       patchIdents.add(node.arguments[0].name);
     }
@@ -235,20 +245,21 @@ function collectContext(ast) {
   return { stringConsts, patchIdents, tableVars };
 }
 
-function resolvedTargetTable(knexObj, stringConsts, tableVars) {
+function isProvenNonScheduledTable(knexObj, stringConsts, tableVars) {
   const direct = tableNameFromKnexExpr(knexObj, stringConsts);
-  if (direct) return direct;
+  if (direct) return direct !== SCHEDULED_SERVICES_TABLE;
   if (knexObj && knexObj.type === 'Identifier' && tableVars.has(knexObj.name)) {
-    return tableVars.get(knexObj.name);
+    const tables = tableVars.get(knexObj.name);
+    return tables.size > 0 && !tables.has(SCHEDULED_SERVICES_TABLE);
   }
-  return null;
+  return false;
 }
 
 function isHoldMutationArgs(args, patchIdents, stringConsts) {
   if (!args.length) return false;
   const firstCol = stringFromNode(args[0], stringConsts);
   if (firstCol && HOLD_COLS.has(firstCol)) return true;
-  return args.some((arg) => subtreeHasHoldPatch(arg) || subtreeMentionsAny(arg, patchIdents));
+  return args.some((arg) => subtreeHasHoldPatch(arg, stringConsts) || subtreeMentionsAny(arg, patchIdents));
 }
 
 // Detect mutations to scheduled_services.held_at or hold_released_at while
@@ -274,9 +285,7 @@ function hasScheduledServiceHoldWrite(source) {
     }
 
     if (method !== 'update' && method !== 'insert' && method !== 'merge') return;
-    const targetTable = resolvedTargetTable(node.callee.object, stringConsts, tableVars);
-    // Skip proven non-scheduled_services tables (e.g., estimate_card_holds); fail closed on unknown.
-    if (targetTable && targetTable !== SCHEDULED_SERVICES_TABLE) return;
+    if (isProvenNonScheduledTable(node.callee.object, stringConsts, tableVars)) return;
     if (method === 'merge' && !node.arguments.length) return;
     if (isHoldMutationArgs(node.arguments, patchIdents, stringConsts)) writesHold = true;
   });
@@ -346,6 +355,8 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     // Direct, shorthand, conditional, helper, and SQL writes to scheduled_services -> true
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update('held_at', now);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const col = 'held_at'; db('scheduled_services').where({ id }).update(col, now);")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const col = 'held_at'; db('scheduled_services').where({ id }).update({ [col]: null });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("function a() { const q = db('scheduled_services'); return q.update({ held_at: now }); } function b() { const q = db('customers'); return q.select('id'); }")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ hold_released_at });")).toBe(true);

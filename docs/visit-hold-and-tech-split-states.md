@@ -90,6 +90,7 @@ flowchart LR
 
 - **Adam (`exclusion`):** `rodent_exclusion`, `rodent_exclusion_only`, `rodent_trapping_exclusion`, `rodent_trapping_exclusion_sanitation`, `rodent_trapping_sanitation`, `rodent_wire_mesh`, `rodent_bird_box`, `rodent_sanitation_light`, `rodent_sanitation_standard`, `rodent_sanitation_heavy`, `rodent_inspection`, `rodent_general_one_time`, `rodent_dead_animal_removal`.
 - **Tech #2 (`rodent`):** `rodent_trapping`, `rodent_trapping_followup`, `rodent_trap_check_additional`, `rodent_bait_quarterly`, `rodent_bait_setup`, `rodent_monitoring`, `trap_only_retainer_monthly`, `trap_only_retainer_plus`, `trap_only_retainer_standard`.
+- **Unlisted `rodent` key fallback (`lineForCatalogRow`):** If a `rodent`-category catalog row is not listed in `CATALOG_KEY_LINES`, `lineForCatalogRow` falls back to its display name via `classifyServiceCategory`: trap/bait/retainer/monitoring names (e.g., "Bait Station Refill") route to Tech #2 (`rodent`), while any exclusion/sealing/sanitation/inspection/dead-animal/wildlife wording overrides to Adam (`exclusion`).
 
 ### Shadow & Live Booking Sources (`SOURCES`)
 
