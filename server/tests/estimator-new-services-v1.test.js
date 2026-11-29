@@ -56,6 +56,12 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(row?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
     expect(row?.total).toBeUndefined();
 
+    // Mapped specialty row preserves catalogServiceKey for booking
+    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+    const legacy = mapV1ToLegacyShape(est);
+    const mappedFa = (legacy.specItems || legacy.oneTime?.specItems || []).find((l) => l.service === 'area_addon_fire_ant_yard');
+    expect(mappedFa?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
+
     // Enforces TopChoice annual 1x/yr limit when property history already has an application
     const blocked = priceStandaloneFireAnt({}, {
       areaSqFt: 5000,
@@ -99,6 +105,10 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
         },
       };
       expect(soldAddOnKeys(proposalData)).toContain('fire_ant_yard');
+      // Normalized proposal preserves fire-ant identity for annual limit rechecks
+      const { normalizeProposal } = require('../services/estimate-proposal');
+      const normalizedProposal = normalizeProposal({ estimate_data: proposalData });
+      expect(soldAddOnKeys({ proposal: normalizedProposal })).toContain('fire_ant_yard');
       // Unitemized enabled proposal falls back to authoritative engine container
       const unitemizedProposal = {
         proposal: { enabled: true },

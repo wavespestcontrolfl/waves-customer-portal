@@ -1266,6 +1266,10 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // below): a browser-posted copy of either field is never honored.
   delete v1Input.savedEstimateReplay;
   delete v1Input.addedServiceKeys;
+  delete v1Input.verifiedActiveMonthlyCommercialPestPlan;
+  if (deps.verifiedActiveMonthlyCommercialPestPlan === true) {
+    v1Input.verifiedActiveMonthlyCommercialPestPlan = true;
+  }
   v1Input.priorQualifyingServices = priorQualifyingServices;
   // Account-wide rodent setup-waiver evidence, server-derived by the caller
   // alongside the property-scoped tier list (codex #3591 r34 P1); set
@@ -2728,6 +2732,9 @@ async function resolveEstimateWritePayload({
     fleaRecord,
     // The add-ons' yearly-limit history, read here from the verified customer (never from the posted data).
     areaAddOnHistory: await require('./area-addon-limits').quoteAreaAddOnHistoryForSave(database, trustedEstimateData, body, { technicianId }),
+    verifiedActiveMonthlyCommercialPestPlan: body?.customerId
+      ? await require('./waveguard-existing-services').hasActiveMonthlyCommercialPestPlan(database, body.customerId)
+      : false,
     returningVisitHistory,
     returningAnswerHeld,
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty

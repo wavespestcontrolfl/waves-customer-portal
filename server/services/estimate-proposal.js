@@ -83,12 +83,18 @@ function normalizeLineItem(raw = {}) {
   const visitsPerYear = frequency === 'per_application'
     ? Math.max(0, Math.round(num(raw.visitsPerYear ?? raw.visits_per_year, 0)))
     : 0;
+  const isFireAntLine = raw.service === 'area_addon_fire_ant_yard'
+    || raw.serviceKey === 'area_addon_fire_ant_yard'
+    || raw.addOnKey === 'fire_ant_yard'
+    || raw.catalogServiceKey === 'area_addon_fire_ant_yard';
   return {
     ...(typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(raw.id) ? { id: raw.id } : {}),
     description: String(raw.description || raw.name || '').slice(0, 300),
     // The mosquito misting SYSTEM keeps a canonical identity (GATE_MOSQUITO_MISTING) so an authored proposal, whose lines
     // otherwise carry no service, is still seen by the gated-estimate and acceptance-pending refusals. Other lines are unchanged.
     ...(mistingIdentity ? { service: mistingIdentity, ...(raw.originalRequestedService === 'mosquito_misting' ? { originalRequestedService: 'mosquito_misting' } : {}), ...(raw.quoteRequired === true ? { quoteRequired: true } : {}) } : {}),
+    // Standalone Fire Ant Yard Treatment preserves its catalog/add-on identity so TopChoice 1x/yr limit rechecks survive proposal normalization.
+    ...(isFireAntLine ? { service: 'area_addon_fire_ant_yard', addOnKey: 'fire_ant_yard', catalogServiceKey: 'area_addon_fire_ant_yard' } : {}),
     quantity,
     ...(Object.hasOwn(PROPOSAL_UNITS, raw.unit) ? { unit: raw.unit } : {}),
     unitPrice,

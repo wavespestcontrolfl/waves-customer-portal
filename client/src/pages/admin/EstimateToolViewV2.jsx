@@ -2332,6 +2332,8 @@ export default function EstimateToolViewV2({
       "svcFlea",
       "svcWasp",
       "svcRoach",
+      "svcFireAnt",
+      "svcTickControl",
       "svcBedbug",
       "svcExclusion",
       "svcRodentGuarantee",

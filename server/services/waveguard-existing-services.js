@@ -740,6 +740,27 @@ function isLiveObligationRow(row, today) {
   return !isCallbackRow(row) && !isOneTimeBookingSource(row.source);
 }
 
+async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
+  if (!database || !customerId) return false;
+  try {
+    const cols = await database('scheduled_services').columnInfo();
+    let q = database('scheduled_services')
+      .where({ customer_id: customerId })
+      .whereNotIn('status', TERMINAL_STATUSES);
+    if (cols.is_recurring) q = q.where({ is_recurring: true });
+    const freqCol = cols.recurrence_pattern ? 'recurrence_pattern' : (cols.frequency ? 'frequency' : null);
+    if (!freqCol) return false;
+    const rows = await q.select('service_type', freqCol);
+    return rows.some((r) => {
+      const svc = String(r.service_type || '').toLowerCase();
+      const freq = String(r[freqCol] || '').toLowerCase();
+      return svc.includes('pest') && (freq === 'monthly' || freq === 'every_month' || freq === '12');
+    });
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   TERMINAL_STATUSES,
   loadLiveRecurringObligationRows,
@@ -758,6 +779,7 @@ module.exports = {
   ownershipKeysForRow,
   isMembershipCustomerRow,
   isActivePlanCustomer,
+  hasActiveMonthlyCommercialPestPlan,
   NON_MEMBERSHIP_TIER_KEYS,
   notMembershipCustomerSql,
 };

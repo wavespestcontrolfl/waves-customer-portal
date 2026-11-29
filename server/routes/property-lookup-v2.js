@@ -6506,6 +6506,13 @@ router.post('/calculate-estimate', async (req, res) => {
       evidence = await resolveCalculateQualifyingEvidence(options || {});
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+      if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
+        const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');
+        v1Input.verifiedActiveMonthlyCommercialPestPlan = await hasActiveMonthlyCommercialPestPlan(
+          require('../models/db'),
+          String(options.existingCustomerId),
+        );
+      }
     } catch (lookupErr) {
       return res.status(503).json({
         error: 'Account service lookup is temporarily unavailable — please retry in a moment.',

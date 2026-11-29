@@ -21081,6 +21081,8 @@ function oneTimeItemsForRender(estResult, estData) {
     // purchased scope (exterior flea, wasp removal, guarantees).
     offerKey: row.offerKey || null,
     visits: row.visits || null,
+    ...(row.isCommercial === true ? { isCommercial: true } : {}),
+    ...(row.commercialPricingMode ? { commercialPricingMode: row.commercialPricingMode } : {}),
     warrantyType: row.warrantyType || null,
     guaranteeWindowDaysAfterFollowUp: Number(row.guaranteeWindowDaysAfterFollowUp) > 0 ? Number(row.guaranteeWindowDaysAfterFollowUp) : null,
     maxIncludedRetreats: Number(row.maxIncludedRetreats) > 0 ? Number(row.maxIncludedRetreats) : null,
