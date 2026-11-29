@@ -16,6 +16,10 @@ const logger = require('../logger');
 const { loadOccupancy, conflictsForTarget } = require('../rain-out');
 const { checkArrivalPlacement } = require('./arrival-route');
 const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS } = require('./find-time');
+const {
+  BLOCK_METRICS, BLOCK_RANK_SCORE, BLOCK_RANK_POS, DAY_STOP_CONTEXT,
+  blockMetricsFromStops, rankSlotsWithBlockSteering,
+} = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
 const { etParts } = require('../../utils/datetime-et');
 
@@ -107,9 +111,25 @@ function markUnknownDetours(slots) {
  * an unchecked gap is never an answer. Only a walked gap reads the snapshot;
  * an arrival-search slot was checked by its own simulation.
  */
+function restartHintSlot(s, m, spanMin) {
+  if (m === toMin(s.start_time)) return s;
+  const ctx = s[DAY_STOP_CONTEXT];
+  const metrics = ctx && (s.stops_that_day || 0) > 0
+    ? blockMetricsFromStops(ctx.stops, {
+      startMin: m, endMin: m + spanMin, openMin: ctx.openMin, closeMin: ctx.closeMin, newStop: ctx.newStop,
+    })
+    : s[BLOCK_METRICS];
+  return {
+    ...s,
+    start_time: toHHMM(m),
+    end_time: toHHMM(m + spanMin),
+    ...(metrics ? { [BLOCK_METRICS]: metrics } : {}),
+  };
+}
+
 async function guardHintStarts(slots, { today, sameDayFloorMin, step, spanMin, excluded, topN, every = false, perTech = false, strict = false }) {
   const floorFor = (date) => (date === today && Number.isInteger(sameDayFloorMin) ? sameDayFloorMin : 0);
-  const restart = (s, m) => (m === toMin(s.start_time) ? s : { ...s, start_time: toHHMM(m), end_time: toHHMM(m + spanMin) });
+  const restart = (s, m) => restartHintSlot(s, m, spanMin);
   // A gap's starts at the request's step, from the picker's floor through
   // the last start whose end still clears the drive out. The full arrival
   // simulation already checked every actual work span against unassigned/
@@ -500,6 +520,7 @@ function summarizeHintDays(slots, { from, to, rejectionsByDate, closedDates, off
       ...(slot.drive_source ? { drive_source: slot.drive_source } : {}),
       // The day's existing stops already arrive late; this hour adds no new late stop.
       ...(slot.day_already_late === true ? { day_already_late: true } : {}),
+      ...(slot[BLOCK_METRICS] ? { [BLOCK_METRICS]: slot[BLOCK_METRICS] } : {}),
       [GAP_LEGS]: slot[GAP_LEGS],
     });
   }
@@ -529,11 +550,37 @@ const BEST_ROW_SIZE = 4;
 const WEEK_DAYS = 7;
 
 const finiteOr = (v) => (Number.isFinite(v) ? v : Infinity);
+function compareNum(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 function byBest(a, b) {
-  return finiteOr(a.detour_minutes) - finiteOr(b.detour_minutes)
-    || finiteOr(a.drive_in_minutes) - finiteOr(b.drive_in_minutes)
+  return compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
+    || compareNum(finiteOr(a.drive_in_minutes), finiteOr(b.drive_in_minutes))
     || a.date.localeCompare(b.date)
     || a.start_time.localeCompare(b.start_time);
+}
+
+// S1 block-aware ranking for staff best-times chips: rain tier still comes
+// first, then within S1_DRIVE_ALLOWANCE_MIN (5 min) of a tech-day's least
+// added drive on days with stops, prefer more sellable 80-min job blocks and
+// less dead wait between stops. Chips without BLOCK_METRICS keep byBest.
+function sortBestChips(chips, { tierOf = null } = {}) {
+  if (chips.length <= 1) return [...chips];
+  const tierVal = (c) => (tierOf ? tierOf(c) : 0);
+  const detourOf = (c) => finiteOr(c.detour_minutes);
+  const ranked = rankSlotsWithBlockSteering(chips, {
+    scoreOf: detourOf,
+    detourOf,
+    groupKey: (c) => `${tierVal(c)}|${c.date}|${c.technician?.id ?? ''}`,
+    tieBreak: byBest,
+  });
+  if (!tierOf) return ranked;
+  return ranked.sort((a, b) => compareNum(tierVal(a), tierVal(b))
+    || compareNum(a[BLOCK_RANK_SCORE], b[BLOCK_RANK_SCORE])
+    || compareNum(a[BLOCK_RANK_POS], b[BLOCK_RANK_POS])
+    || byBest(a, b));
 }
 
 // `tierOf` ranks by rain fit BEFORE drive: an
@@ -544,11 +591,14 @@ function pickBestRows(days, { pickedDate, today, tierOf = null }) {
   for (let i = 1; i < WEEK_DAYS; i++) weekEnd = nextYmd(weekEnd);
   const withDate = (day) => day.hours.map((h) => ({ ...h, date: day.date }));
   const order = tierOf ? (a, b) => tierOf(a) - tierOf(b) || byBest(a, b) : byBest;
-  const dayRow = days.filter((day) => day.date === pickedDate).flatMap(withDate).sort(order).slice(0, BEST_ROW_SIZE);
-  const weekRow = days
-    .filter((day) => day.date >= today && day.date <= weekEnd && day.date !== pickedDate
-      && !day.closed && !day.last_resort && day.status !== 'off')
-    .flatMap(withDate).sort(order).slice(0, BEST_ROW_SIZE);
+  const dayRow = sortBestChips(days.filter((day) => day.date === pickedDate).flatMap(withDate), { tierOf }).slice(0, BEST_ROW_SIZE);
+  const weekRow = sortBestChips(
+    days
+      .filter((day) => day.date >= today && day.date <= weekEnd && day.date !== pickedDate
+        && !day.closed && !day.last_resort && day.status !== 'off')
+      .flatMap(withDate),
+    { tierOf },
+  ).slice(0, BEST_ROW_SIZE);
   // A picked date more than two weeks out searches only the days around it,
   // so the week row has nothing to say rather than "nothing fits".
   const weekCovered = days.some((day) => day.date === today);
@@ -605,7 +655,6 @@ async function buildBestRows(days, {
     ? rainLookup(lat, lng, ranking).catch(() => null) : Promise.resolve(null);
   const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan);
   const rows = pickBestRows(days, { pickedDate, today, tierOf });
-  const { order } = rows;
   // The picked hour's verdict gets the same treatment, so its sentence and
   // its own chip never disagree. Its window is the one scorePickedHour
   // scored: max(the form's end, start + duration) (Codex #6045 r1).
@@ -633,8 +682,8 @@ async function buildBestRows(days, {
     // The forecast, so every listed hour gets its rain, not only the chips.
     hourly,
     rows: {
-      day: priced.slice(0, nDay).sort(order).map(decorate),
-      week: priced.slice(nDay, nDay + nWeek).sort(order).map(decorate),
+      day: sortBestChips(priced.slice(0, nDay), { tierOf }).map(decorate),
+      week: sortBestChips(priced.slice(nDay, nDay + nWeek), { tierOf }).map(decorate),
       week_from: rows.week_from,
       week_to: rows.week_to,
       week_covered: rows.week_covered,

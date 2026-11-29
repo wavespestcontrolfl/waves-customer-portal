@@ -9,11 +9,12 @@
  *   now / packed  The open time of the day as booked, and of the night's best plan, from the app's own simulation:
  *                 the open start before the first stop (from the day's first hour), each wait between stops, the open
  *                 tail to the day's close, the biggest open block, the sellable minutes (blocks of SELLABLE_MIN or
- *                 more), the job slots (room for a new job: SLOT_MIN) and whether a lunch-length break is left.
+ *                 more) and the job slots (room for a new job: SLOT_MIN).
  *   p1            "Accept a packed day": the drive rule on the drive-best plan first; when it does not take the day,
  *                 the plan that ends earliest with no more drive (the planner's pack objective, ./index.js packPlan),
- *                 accepted when it keeps every promise, ends no later and makes the biggest open block P1_MIN_GAIN
- *                 minutes bigger, and the app's own simulation without the schedule blocks agrees (app_sim_rejects
+ *                 accepted when it keeps every promise, ends no later and either makes the biggest open block
+ *                 P1_MIN_GAIN minutes bigger (bigger_block) or finishes at least P1_MIN_GAIN minutes earlier
+ *                 (ends_earlier), and the app's own simulation without the schedule blocks agrees (app_sim_rejects
  *                 otherwise). p1.packed is that plan's open time; on a packed day the top-level `packed` is the same plan.
  *   s1            "Book into a block": each stop booked in the last 24 hours, replayed over the whole hours of its day
  *                 with the rest of the day as booked (see replayBooking).
@@ -32,7 +33,6 @@ const SLOT_MIN = 80;
 const NOTE_MIN = 15;
 const P1_MIN_GAIN = 30;
 const S1_DRIVE_ALLOWANCE_MIN = 5;
-const LUNCH = Object.freeze({ startMin: 11 * 60, endMin: 14 * 60, needMin: 30 });
 const MAX_BLOCKS = 8;
 const RECENT_HOURS = 24;
 
@@ -102,8 +102,6 @@ function openBlocks(sim, { departureMin, openMin, closeMin, unavailable, driveBl
   return minusUnavailable(blocks, unavailable);
 }
 
-const lunchOverlap = (b) => Math.min(b.startMin + b.min, LUNCH.endMin) - Math.max(b.startMin, LUNCH.startMin);
-
 /** Open-time figures of one simulated day, or null with no simulation. */
 function openTime(sim, bounds) {
   if (!sim) return null;
@@ -116,7 +114,6 @@ function openTime(sim, bounds) {
     biggestMin: round(blocks.reduce((max, b) => Math.max(max, b.min), 0)),
     sellableMin: round(sum(blocks.filter((b) => b.min >= SELLABLE_MIN), (b) => b.min)),
     slots: sum(blocks, (b) => Math.floor(b.min / SLOT_MIN)),
-    lunch: blocks.some((b) => lunchOverlap(b) >= LUNCH.needMin),
     blocks: blocks.filter((b) => b.min >= NOTE_MIN).slice(0, MAX_BLOCKS)
       .map((b) => ({ kind: b.kind, start: round(b.startMin), min: round(b.min), before: b.before })),
   };
@@ -142,18 +139,20 @@ function planSims({ groups, currentOrder, best, origin, departureMin, blocks = [
 
 /**
  * P1. `driveRuleAccepts`: the live drive rule already takes this plan, so P1 adds nothing for the day.
- * @returns {{ wouldAccept: boolean, reason: string, gainMin: number|null }}
+ * @returns {{ wouldAccept: boolean, reason: string, gainMin: number|null, endSavedMin: number|null }}
  */
 function packVerdict({ now, packed, kept, driveRuleAccepts }) {
   const gainMin = now && packed ? packed.biggestMin - now.biggestMin : null;
-  const no = (reason) => ({ wouldAccept: false, reason, gainMin });
+  const endSavedMin = now && packed ? now.endMin - packed.endMin : null;
+  const no = (reason) => ({ wouldAccept: false, reason, gainMin, endSavedMin });
   if (driveRuleAccepts) return no('drive_rule_accepts');
   if (!now || !packed) return no('no_plan');
   if (!kept) return no('promise_missed');
   if (packed.driveMin > now.driveMin) return no('more_drive');
   if (packed.endMin > now.endMin) return no('ends_later');
-  if (gainMin < P1_MIN_GAIN) return no('small_gain');
-  return { wouldAccept: true, reason: 'bigger_block', gainMin };
+  if (gainMin >= P1_MIN_GAIN) return { wouldAccept: true, reason: 'bigger_block', gainMin, endSavedMin };
+  if (endSavedMin >= P1_MIN_GAIN) return { wouldAccept: true, reason: 'ends_earlier', gainMin, endSavedMin };
+  return no('small_gain');
 }
 
 const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
