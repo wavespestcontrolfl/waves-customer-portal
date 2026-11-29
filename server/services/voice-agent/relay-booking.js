@@ -979,7 +979,7 @@ async function requestBookingText(input = {}, ctx = {}) {
     // above is the other half, and a reconnect can clear it). NOTHING was
     // written — the transaction rolled back. Re-arm the latch so a third
     // attempt is refused in memory instead of rolling back another write.
-    if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(callLogId);
+    if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(callLogId, { thirdParty });
     return 'A booking request has already been placed on this call — NOTHING new was booked. '
       + 'Tell the caller the Waves team member who calls to confirm can move the time if they need '
       + 'a different one. Do not say anything is booked or guaranteed.';
@@ -993,7 +993,7 @@ async function requestBookingText(input = {}, ctx = {}) {
       + 'member will call to schedule, and capture the lead with their preferred time.';
   }
 
-  if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(commit.callLogId || callLogId);
+  if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(commit.callLogId || callLogId, { thirdParty });
   // Service-line map shadow (GATE_SERVICE_LINE_MAP=shadow): the booking is committed;
   // log the technician the map would pick beside the one saved. Never awaited, never throws.
   void require('../scheduling/line-technician').recordLinePickShadow({
