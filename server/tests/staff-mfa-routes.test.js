@@ -492,7 +492,7 @@ describe('adminAuthenticate and verifyStaffBearer', () => {
 
 describe('staff /logout, /logout-all, and Google-only MFA', () => {
   test('POST /logout clears HttpOnly waves_staff_device cookie with matching options and disconnects sockets', async () => {
-    const res = await invoke(logout, { technician: staffRow(), technicianId: 'tech-1' });
+    const res = await invoke(logout, { technician: staffRow(), technicianId: 'tech-1', staffToken: { iat: 100, exp: 200 } });
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ ok: true });
     expect(res.clearCookie).toHaveBeenCalledWith('waves_staff_device', expect.objectContaining({
@@ -505,7 +505,7 @@ describe('staff /logout, /logout-all, and Google-only MFA', () => {
       sameSite: 'lax',
       path: '/',
     }));
-    expect(require('../sockets').disconnectStaffSockets).toHaveBeenCalledWith('tech-1', 'staff_logout');
+    expect(require('../sockets').disconnectStaffSockets).toHaveBeenCalledWith('tech-1', 'staff_logout', { issuedAt: 100000, expiresAt: 200000 });
   });
 
   test('POST /logout-all increments auth_token_version, deactivates push subscriptions, clears cookies, and disconnects sockets', async () => {

@@ -450,8 +450,18 @@ export default function AdminTwoStepPage() {
         return;
       }
       if (data.token) {
+        // Google's account picker can return a different linked staff account.
+        // Switching accounts clears the previous login's device data (Ask
+        // recents, offline pass, push) and the flag cache, as sign-in does.
+        let previousId = null;
+        try { previousId = JSON.parse(localStorage.getItem('waves_admin_user') || 'null')?.id ?? null; } catch { /* unreadable stored user */ }
+        const switchedAccount = !data.user?.id || String(previousId) !== String(data.user.id);
+        if (switchedAccount) clearStaffDeviceData();
         localStorage.setItem('waves_admin_token', data.token);
         if (data.user) localStorage.setItem('waves_admin_user', JSON.stringify(data.user));
+        if (switchedAccount) {
+          try { await refetchFlags(); } catch { /* flags fail closed */ }
+        }
         setToken(data.token);
         await loadStatus(data.token);
       }

@@ -660,12 +660,13 @@ function canonicalStaffEmailQuery(connection, email) {
     .whereRaw('LOWER(BTRIM(email)) = ?', [email]);
 }
 
-function disconnectRevokedStaffSessions(technicianId, reason) {
+function disconnectRevokedStaffSessions(technicianId, reason, session = null) {
   try {
     // Lazy require avoids coupling route module initialization to Socket.io's
     // server bootstrap. The helper is a no-op before sockets attach.
     const { disconnectStaffSockets } = require('../sockets');
-    disconnectStaffSockets(technicianId, reason);
+    if (session) disconnectStaffSockets(technicianId, reason, session);
+    else disconnectStaffSockets(technicianId, reason);
   } catch (error) {
     logger.error(`[staff-auth] Live-session disconnect failed for technician id=${technicianId} (${error.message})`);
   }
@@ -995,7 +996,13 @@ async function register(req, res, next) {
 async function logout(req, res) {
   clearDeviceCookie(res);
   clearAdminMarkerCookie(res);
-  disconnectRevokedStaffSessions(req.technicianId || req.technician?.id, 'staff_logout');
+  // Ordinary sign-out ends only this device's live channel; the account's other
+  // sessions stay valid, so their sockets stay up (logout-all sweeps them all).
+  const token = req.staffToken || {};
+  disconnectRevokedStaffSessions(req.technicianId || req.technician?.id, 'staff_logout', {
+    issuedAt: Number.isInteger(token.iat) ? token.iat * 1000 : null,
+    expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
+  });
   return res.json({ ok: true });
 }
 
