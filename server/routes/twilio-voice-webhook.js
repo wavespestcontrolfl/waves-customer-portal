@@ -1691,6 +1691,7 @@ router.post('/voice', async (req, res) => {
                 routingConfig,
                 language: 'es',
                 playSpanishWelcome: true,
+                reuseUnadmitted: langReentry,
                 timeoutRestore: () => db('call_log').where('twilio_call_sid', CallSid)
                   .where('answered_by', 'ai_agent').whereNull('call_outcome')
                   .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() }),
@@ -1744,6 +1745,7 @@ router.post('/voice', async (req, res) => {
               routingConfig,
               greetingUrl,
               vestibule,
+              reuseUnadmitted: langReentry,
               timeoutRestore: () => db('call_log').where('twilio_call_sid', CallSid)
                 .where('answered_by', 'ai_agent').whereNull('call_outcome')
                 .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() }),
@@ -3052,36 +3054,61 @@ async function reserveGptLiveCall(callSid, { cell, voice, token }) {
   });
 }
 
+async function claimOrReuseProductionLedgerRow(trx, { callSid, maxUsd, reserveUsd, reuseUnadmitted }) {
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [GPT_LIVE_PROD_BUDGET_LOCK]);
+  await trx(GPT_LIVE_LEDGER)
+    .where({ mode: 'production' })
+    .whereNull('admitted_at')
+    .whereNull('cost_usd')
+    .whereRaw("created_at < now() - (? * interval '1 second')", [GPT_LIVE_ADMIT_WINDOW_S])
+    .update({ cost_usd: 0, settled_at: trx.fn.now() });
+
+  if (reuseUnadmitted) {
+    const existing = await trx(GPT_LIVE_LEDGER)
+      .where({ call_sid: callSid, mode: 'production' })
+      .first('admitted_at', 'cost_usd');
+    if (existing) {
+      if (existing.admitted_at != null || existing.cost_usd != null) {
+        throw new Error('call already used or settled its GPT-Live reservation');
+      }
+      return { ok: true, reused: true };
+    }
+  }
+
+  const row = await trx(GPT_LIVE_LEDGER)
+    .where({ mode: 'production' })
+    .whereRaw("created_at >= (date_trunc('month', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')")
+    .first(trx.raw(GPT_LIVE_SPENT_SQL));
+  const units = (usd) => Math.round(Number(usd) * 10000);
+  if (units(row && row.usd) + units(reserveUsd) > units(maxUsd)) return { ok: false, reused: false };
+  const claimed = await trx(GPT_LIVE_LEDGER)
+    .insert({ call_sid: callSid, mode: 'production', reserved_usd: reserveUsd })
+    .onConflict('call_sid').ignore()
+    .returning('call_sid');
+  if (!claimed || !claimed.length) throw new Error('call already claimed a GPT-Live reservation');
+  return { ok: true, reused: false };
+}
+
 // Production monthly GPT-Live budget reservation (mode = 'production', ET
 // calendar month boundary, separate advisory lock so sandbox testing and
 // production calls never consume each other's budget). Returns true when
 // reserved + stamped on an eligible non-internal call_log row, false when the
 // monthly cap is full, or throws on config/DB error (callers fail open to
-// Waves voicemail).
-async function reserveGptLiveProductionCall(callSid, { voice = 'marin', token, language = null, resetStatus = false }) {
+// Waves voicemail). When reuseUnadmitted=true (/voice?lang=menu reentry after
+// the initial <Gather> already reserved this CallSid), reuses an existing
+// unadmitted/unsettled reservation and rotates its stream token atomically.
+async function reserveGptLiveProductionCall(callSid, {
+  voice = 'marin', token, language = null, resetStatus = false, reuseUnadmitted = false,
+}) {
   const { callTokenDigest, INTERNAL_CALL_SOURCES } = require('../services/voice-agent/relay-protocol');
   const { PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
   return db.transaction(async (trx) => {
     const maxUsd = gptLiveProdMonthlyMaxUsd();
     if (maxUsd === null) throw new Error('VOICE_GPT_LIVE_MONTHLY_BUDGET_USD is not a plain non-negative number');
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [GPT_LIVE_PROD_BUDGET_LOCK]);
-    await trx(GPT_LIVE_LEDGER)
-      .where({ mode: 'production' })
-      .whereNull('admitted_at')
-      .whereNull('cost_usd')
-      .whereRaw("created_at < now() - (? * interval '1 second')", [GPT_LIVE_ADMIT_WINDOW_S])
-      .update({ cost_usd: 0, settled_at: trx.fn.now() });
-    const row = await trx(GPT_LIVE_LEDGER)
-      .where({ mode: 'production' })
-      .whereRaw("created_at >= (date_trunc('month', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')")
-      .first(trx.raw(GPT_LIVE_SPENT_SQL));
-    const units = (usd) => Math.round(Number(usd) * 10000);
-    if (units(row && row.usd) + units(PER_CALL_RESERVE_USD) > units(maxUsd)) return false;
-    const claimed = await trx(GPT_LIVE_LEDGER)
-      .insert({ call_sid: callSid, mode: 'production', reserved_usd: PER_CALL_RESERVE_USD })
-      .onConflict('call_sid').ignore()
-      .returning('call_sid');
-    if (!claimed || !claimed.length) throw new Error('call already claimed a GPT-Live reservation');
+    const claim = await claimOrReuseProductionLedgerRow(trx, {
+      callSid, maxUsd, reserveUsd: PER_CALL_RESERVE_USD, reuseUnadmitted,
+    });
+    if (!claim.ok) return false;
     const stamp = {
       gpt_live: {
         mode: 'production',
@@ -3094,9 +3121,10 @@ async function reserveGptLiveProductionCall(callSid, { voice = 'marin', token, l
       ...(language === 'es' ? { caller_language: 'es' } : {}),
     };
     const excludedSources = [...INTERNAL_CALL_SOURCES, 'collections_voice'];
+    const rowStampPredicate = claim.reused ? "(metadata->'gpt_live'->>'mode') = 'production'" : GPT_LIVE_UNCLAIMED_SQL;
     const updated = await trx('call_log')
       .where({ twilio_call_sid: callSid })
-      .whereRaw(GPT_LIVE_UNCLAIMED_SQL)
+      .whereRaw(rowStampPredicate)
       .where((q) => q.whereNull('source').orWhereNotIn('source', excludedSources))
       .update({
         answered_by: 'ai_agent',
@@ -3123,12 +3151,12 @@ function buildProductionGptLiveTwiML({ routingConfig, callSid, token, greetingUr
 
 async function tryStartProductionGptLive({
   callSid, routingConfig, greetingUrl = null, vestibule = null, language = null,
-  playSpanishWelcome = false, resetStatus = false, timeoutRestore = null,
+  playSpanishWelcome = false, resetStatus = false, reuseUnadmitted = false, timeoutRestore = null,
 }) {
   const { mintCallToken, LIVE_PROD_TOKEN_AUDIENCE } = require('../services/voice-agent/relay-protocol');
   const token = mintCallToken(callSid, { audience: LIVE_PROD_TOKEN_AUDIENCE });
   if (!token) return { ok: false, reason: 'no_token' };
-  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', token, language, resetStatus })
+  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', token, language, resetStatus, reuseUnadmitted })
     .catch((err) => {
       logger.warn(`[gpt-live-prod] reservation failed for ${maskSid(callSid)} code=${String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32)}`);
       return false;

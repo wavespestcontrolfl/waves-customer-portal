@@ -377,6 +377,36 @@ describe('monthly production budget ledger (reserveGptLiveProductionCall)', () =
     expect(fullDb.ledgerInsert).not.toHaveBeenCalled();
     expect(fullDb.callLogUpdate).not.toHaveBeenCalled();
   });
+
+  test('reuseUnadmitted rotates stream token on existing unadmitted row, refuses admitted/settled rows, and reserves when absent', async () => {
+    const token2 = mintCallToken('CA-lang-1', { audience: LIVE_PROD_TOKEN_AUDIENCE });
+
+    // 1. Existing unadmitted row -> skips duplicate insert and updates existing gpt_live stamp
+    const reuseDb = setupProdReserveDb({ usd: 49.9 }); // even near monthly cap, existing reservation already holds its reserve
+    reuseDb.ledger.first.mockImplementationOnce(async () => ({ admitted_at: null, cost_usd: null }));
+    const reused = await reserveGptLiveProductionCall('CA-lang-1', { voice: 'marin', token: token2, language: 'es', reuseUnadmitted: true });
+    expect(reused).toBe(true);
+    expect(reuseDb.ledgerInsert).not.toHaveBeenCalled();
+    expect(reuseDb.callLogUpdate).toHaveBeenCalledTimes(1);
+    const rotatedMeta = JSON.parse(reuseDb.callLogUpdate.mock.calls[0][0].metadata.bindings[0]);
+    expect(rotatedMeta.caller_language).toBe('es');
+    expect(rotatedMeta.gpt_live.stream_token_sha256).toBe(callTokenDigest(token2));
+
+    // 2. Existing already-admitted row -> throws even with reuseUnadmitted: true
+    const admittedDb = setupProdReserveDb({ usd: 0 });
+    admittedDb.ledger.first.mockImplementationOnce(async () => ({ admitted_at: '2026-11-29T09:00:00Z', cost_usd: null }));
+    await expect(reserveGptLiveProductionCall('CA-lang-1', { voice: 'marin', token: token2, reuseUnadmitted: true }))
+      .rejects.toThrow(/already used or settled/);
+
+    // 3. No ledger row yet (e.g. daytime staff-ring press-2 Spanish) -> inserts fresh reservation
+    const freshDb = setupProdReserveDb({ usd: 0 });
+    freshDb.ledger.first
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => ({ usd: 0 }));
+    const fresh = await reserveGptLiveProductionCall('CA-lang-1', { voice: 'marin', token: token2, language: 'es', reuseUnadmitted: true });
+    expect(fresh).toBe(true);
+    expect(freshDb.ledgerInsert).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('/voice answers-first & /call-complete backstop routing', () => {
@@ -486,6 +516,48 @@ describe('/voice answers-first & /call-complete backstop routing', () => {
     await completeHandler(req, resFull);
     expect(resFull.body).not.toContain('<Connect');
     expect(resFull.body).toContain('<Record');
+  });
+
+  test('/voice?lang=menu reuses unadmitted reservation for both press-2 Spanish and non-2 English continuation', async () => {
+    process.env.GATE_VOICE_SPANISH_MENU = 'true';
+    getCallRoutingConfig.mockResolvedValue({
+      agentEndpoint: 'wss://portal.example.com/ws/voice-live',
+      noAnswerBackstopEnabled: true,
+      ringTimeoutSec: 20,
+      spanishMenuEnabled: true,
+    });
+    decideVoiceRoute.mockReturnValue({ action: 'agent', reason: 'after_hours' });
+    const voiceHandler = handlerFor('/voice');
+
+    // Press 2 -> Spanish GPT-Live Connect without dropping to voicemail
+    const esDb = setupWebhookDb({ budgetUsd: 5 });
+    esDb.ledger.first.mockImplementationOnce(async () => ({ admitted_at: null, cost_usd: null }));
+    const esRes = mockRes();
+    await voiceHandler({
+      query: { lang: 'menu' },
+      headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+      body: { CallSid: 'CA-menu-1', From: '+19415550100', To: '+19415550001', CallStatus: 'in-progress', Direction: 'inbound', Digits: '2' },
+    }, esRes);
+    expect(esRes.body).toContain('<Connect action="/api/webhooks/twilio/live-complete?lang=es">');
+    expect(esRes.body).toContain('wss://portal.example.com/ws/voice-live/CA-menu-1/');
+    expect(esRes.body).not.toContain('<Record');
+    expect(esDb.ledger.insert).not.toHaveBeenCalled();
+
+    // Non-2 key -> continues to English GPT-Live Connect (replaying disclosure)
+    const enDb = setupWebhookDb({ budgetUsd: 5 });
+    enDb.ledger.first.mockImplementationOnce(async () => ({ admitted_at: null, cost_usd: null }));
+    const enRes = mockRes();
+    await voiceHandler({
+      query: { lang: 'menu' },
+      headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+      body: { CallSid: 'CA-menu-1', From: '+19415550100', To: '+19415550001', CallStatus: 'in-progress', Direction: 'inbound', Digits: '1' },
+    }, enRes);
+    expect(enRes.body).toContain('<Play>');
+    expect(enRes.body).toContain('<Connect action="/api/webhooks/twilio/live-complete">');
+    expect(enRes.body).not.toContain('<Record');
+    expect(enDb.ledger.insert).not.toHaveBeenCalled();
+
+    delete process.env.GATE_VOICE_SPANISH_MENU;
   });
 });
 
