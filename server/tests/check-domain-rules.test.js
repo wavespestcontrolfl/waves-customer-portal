@@ -3967,6 +3967,82 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-freeze-seal-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const frozenObj = Object.freeze({ response: raw });
+          const sealedArr = Object.seal([raw]);
+          const safeBox = Object.preventExtensions({ response: stripThinkingBlocks(await client.messages.create({ model: 'x', messages: [] })) });
+          return [
+            frozenObj.response.content[0].text,
+            sealedArr[0].content[0].text,
+            safeBox.response.content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
+
+      expect(ruleIds('server/services/getter-origin-raw-and-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const directGetter = { get response() { return raw; }, set response(v) {} };
+          const thisGetter = { get response() { return this.inner; }, inner: raw };
+          let late = null;
+          const postMutate = { get response() { return late; } };
+          late = raw;
+          let cleared = raw;
+          const clearedBox = { get response() { return cleared; } };
+          cleared = safe;
+          const overwritten = { get response() { return raw; }, response: safe };
+          const spreaded = { ...directGetter };
+          const { response: destructured } = directGetter;
+          return [
+            directGetter.response.content[0].text,
+            thisGetter.response.content[0].text,
+            postMutate.response.content[0].text,
+            spreaded.response.content[0].text,
+            destructured.content[0].text,
+            clearedBox.response.content[0].text,
+            overwritten.response.content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
+
+      expect(ruleIds('server/services/apply-array-like-raw-and-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function readInline(resp) { return resp.content[0].text; }
+          function readBound(resp) { return resp.content[0].text; }
+          function readZero(resp) { return resp.content[0].text; }
+          function readNoLen(resp) { return resp.content[0].text; }
+          const boundArgs = Object.freeze({ 0: raw, length: 1 });
+          readInline.apply(null, { 0: raw, length: 1 });
+          readBound.apply(null, boundArgs);
+          readZero.apply(null, { 0: raw, length: 0 });
+          readNoLen.apply(null, { 0: raw });
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
     });
   });
 
@@ -5207,6 +5283,37 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const cron = require('node-cron');
         Array.from({ 0: cron.schedule, length: 1 })[0]('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-freeze-getter-and-apply-array-like.js', `
+        const cron = require('node-cron');
+        const frozen = Object.freeze({ register: cron.schedule });
+        frozen.register('0 8 * * *', () => {});
+        const safeFrozen = Object.preventExtensions({ register: cron.schedule });
+        safeFrozen.register('0 8 * * *', () => {}, { timezone: 'America/New_York' });
+
+        let targetFn = null;
+        const box = { get register() { return this.inner; }, inner: cron.schedule, get lazy() { return targetFn; } };
+        targetFn = cron.schedule;
+        box.register('0 8 * * *', () => {});
+        box.lazy('0 8 * * *', () => {});
+        const cleared = { get register() { return targetFn; } };
+        targetFn = () => {};
+        cleared.register('0 8 * * *', () => {});
+
+        function schedInline(fn) { fn('0 8 * * *', () => {}); }
+        function schedBound(fn) { fn('0 8 * * *', () => {}); }
+        function schedZero(fn) { fn('0 8 * * *', () => {}); }
+        const args = { 0: cron.schedule, length: 1 };
+        schedInline.apply(null, { 0: cron.schedule, length: 1 });
+        schedBound.apply(null, args);
+        schedZero.apply(null, { 0: cron.schedule, length: 0 });
+      `)).toEqual([
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+      ]);
     });
   });
 
@@ -5254,6 +5361,41 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         jest.mock('../utils/date-only', () => ({}), { ...{ virtual: true }, virtual: false });
       `);
       expect(hits).toEqual([]);
+    });
+
+    test('resolves constant and lexical mock-option bindings including Object.freeze, spread, property mutation, and overrides', () => {
+      const hits = checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        jest.doMock('../utils/date-only', () => ({}), options);
+        jest.mock('../utils/date-only', () => ({}), Object.freeze({ virtual: true }));
+        jest.mock('../utils/date-only', () => ({}), { ...options });
+        const flag = true;
+        jest.mock('../utils/date-only', () => ({}), { virtual: flag });
+        const mutable = {};
+        mutable.virtual = true;
+        jest.doMock('../utils/date-only', () => ({}), mutable);
+        const cfg = { nested: { virtual: true } };
+        jest.doMock('../utils/date-only', () => ({}), cfg.nested);
+
+        let cleared = { virtual: true };
+        cleared = { virtual: false };
+        jest.doMock('../utils/date-only', () => ({}), cleared);
+        const turnedOff = { virtual: true };
+        turnedOff.virtual = false;
+        jest.doMock('../utils/date-only', () => ({}), turnedOff);
+        {
+          const options = { virtual: false };
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+      `);
+      expect(hits.map((h) => h.spec)).toEqual([
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+      ]);
     });
   });
 });
