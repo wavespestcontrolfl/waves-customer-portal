@@ -29,6 +29,7 @@ jest.mock('../services/audit-log', () => ({
 const migration = require('../models/migrations/20261129010000_refresh_cost_models_and_recipes');
 const crosscheckTankMigration = require('../models/migrations/20261126220000_pest_crosscheck_tank_amount');
 const quarterlyFollowupMigration = require('../models/migrations/20261129020000_refresh_quarterly_pest_recipe');
+const lawnFollowupMigration = require('../models/migrations/20261129030000_refresh_lawn_care_recipe');
 
 function createFakeKnex(initial) {
   const tables = JSON.parse(JSON.stringify(initial));
@@ -308,5 +309,56 @@ describe('20261129020000_refresh_quarterly_pest_recipe follow-up migration', () 
     const rows = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Quarterly Pest Control');
     expect(rows).toHaveLength(4);
     expect(rows.find((r) => r.product_id === ID.cross).usage_amount).toBe(2.5);
+  });
+});
+
+describe('20261129030000_refresh_lawn_care_recipe follow-up migration', () => {
+  beforeEach(() => { auditEvents.length = 0; });
+
+  test('audit_log.action strings fit varchar(96)', () => {
+    expect(lawnFollowupMigration.ACTION.length).toBeLessThanOrEqual(96);
+    expect(lawnFollowupMigration.ROLLBACK_ACTION.length).toBeLessThanOrEqual(96);
+  });
+
+  test('handles post-20260802000002 SpeedZone >85°F note, is idempotent, and down() restores cleanly', async () => {
+    const state = seedState();
+    // Simulate 20260802000002_speedzone_heat_gate_to_label_limit.js having already updated >90°F -> >85°F
+    const speedRow = state.service_product_usage.find((r) => r.product_id === ID.speed);
+    speedRow.notes = 'Broadleaf weed killer — weather gate >85°F';
+    const knex = createFakeKnex(state);
+
+    // Frozen 20261129010000 skips Lawn Care because SpeedZone carries >85°F
+    await migration.up(knex);
+    expect(knex.__tables.service_product_usage.filter((r) => r.service_type === 'Lawn Care')).toHaveLength(2);
+
+    // Follow-up 20261129030000 recognizes >85°F and refreshes Lawn Care to V13 (6 rows)
+    await lawnFollowupMigration.up(knex);
+    const afterUp = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Lawn Care');
+    expect(afterUp).toHaveLength(6);
+    expect(afterUp.some((r) => r.product_id === ID.fert24011)).toBe(true);
+
+    // Idempotent second run writes no new audit rows
+    const auditCount = knex.__tables.audit_log.length;
+    await lawnFollowupMigration.up(knex);
+    expect(knex.__tables.audit_log.length).toBe(auditCount);
+
+    // Lossless down() restores the exact >85°F SpeedZone + Medallion rows with UUID resource_ids
+    await lawnFollowupMigration.down(knex);
+    const afterDown = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Lawn Care');
+    expect(afterDown).toHaveLength(2);
+    expect(afterDown.find((r) => r.product_id === ID.speed).notes).toBe('Broadleaf weed killer — weather gate >85°F');
+    for (const evt of knex.__tables.audit_log) {
+      expect(evt.resource_id).toMatch(UUID_RE);
+    }
+  });
+
+  test('skips Lawn Care when an admin edited a note or added a custom product', async () => {
+    const state = seedState();
+    state.service_product_usage.find((r) => r.product_id === ID.speed).notes = 'Admin custom note';
+    const knex = createFakeKnex(state);
+    await lawnFollowupMigration.up(knex);
+    const lawn = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Lawn Care');
+    expect(lawn).toHaveLength(2);
+    expect(lawn.find((r) => r.product_id === ID.speed).notes).toBe('Admin custom note');
   });
 });
