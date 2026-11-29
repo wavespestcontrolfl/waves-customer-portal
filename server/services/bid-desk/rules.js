@@ -131,7 +131,7 @@ const UPKEEP_WORDS = new RegExp(`\\b(?:${[
   'mow(?:s|ing|ed|ers?)?', 'edg(?:e|es|ing)', 'trim(?:s|ming|med|mers?)?', 'weed[\\s-]*eat(?:ing|er|ers)?', 'blow(?:ing)?',
   'litter(?:\\s+(?:pick[\\s-]*up|removal))?', 'debris\\s+removal', 'pressure[\\s-]*wash(?:ing)?', 'prun(?:e|es|ing)', 'mulch(?:ing)?',
   'sod', 'planting', 'hedges?', 'tree\\s+(?:trim\\w*|removal|work|services?)', 'grounds[\\s-]*maintenance', 'grounds[\\s-]*keeping',
-  'groundskeeping', 'landscap(?:e|ing)\\s+maintenance', 'lawn\\s+maintenance', 'lot\\s+(?:maintenance|clearing)',
+  'groundskeeping', 'landscap(?:e|ing)\\s+(?:maintenance|management)', 'lawn\\s+maintenance', 'lot\\s+(?:maintenance|clearing)',
   'right[\\s-]*of[\\s-]*way\\s+maintenance', 'row\\s+maintenance', 'janitorial', 'irrigation\\s+(?:repair|maintenance)',
 ].join('|')})\\b`, 'i');
 // Two-word names allow a space or a hyphen ("Weed-Control", "Fire-Ant"): a hyphenated name of our work must keep the bid.

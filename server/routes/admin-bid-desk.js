@@ -277,6 +277,21 @@ async function bidDocuments(conn, bidId) {
   }));
 }
 
+async function loadEstimateForBid(bid) {
+  if (!bid?.estimate_id) return null;
+  return db('estimates')
+    .where({ id: bid.estimate_id })
+    .first('id', 'estimate_slug', 'customer_name', 'status', 'archived_at', 'estimate_data', 'expires_at', 'monthly_total', 'onetime_total', 'address');
+}
+
+async function loadReadinessForBid(bid) {
+  const items = await checklist.listItems(db, bid.id);
+  const archivedTemplateKeys = items.length ? [] : await checklist.archivedTemplateKeys(db, bid.id);
+  const estimate = await loadEstimateForBid(bid);
+  const readiness = await loadBidPacketReadiness({ bid, checklistItems: items, archivedTemplateKeys, estimate });
+  return { items, estimate, readiness };
+}
+
 router.get('/:id', async (req, res, next) => {
   try {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Not found' });
@@ -287,14 +302,7 @@ router.get('/:id', async (req, res, next) => {
       .where('l.bid_id', bid.id)
       .orderBy('l.received_at')
       .select('l.email_id', 'l.kind', 'l.received_at', 'e.subject', 'e.from_name', 'e.from_address');
-    const items = await checklist.listItems(db, bid.id);
-    const archivedTemplateKeys = items.length ? [] : await checklist.archivedTemplateKeys(db, bid.id);
-    const estimate = bid.estimate_id
-      ? await db('estimates')
-        .where({ id: bid.estimate_id })
-        .first('id', 'estimate_slug', 'customer_name', 'status', 'archived_at', 'estimate_data', 'expires_at', 'monthly_total', 'onetime_total', 'address')
-      : null;
-    const readiness = await loadBidPacketReadiness({ bid, checklistItems: items, archivedTemplateKeys, estimate });
+    const { items, estimate, readiness } = await loadReadinessForBid(bid);
     return res.json({
       bid: present(bid),
       emails,
@@ -369,6 +377,16 @@ router.patch('/:id', async (req, res, next) => {
     if (error) return res.status(400).json({ error: 'Invalid bid update' });
     const value = withDateAliases(raw);
     const outcome = await db.transaction((trx) => saveBidUpdate(trx, req.params.id, value));
+    if (outcome.status === 200 && outcome.body?.bid) {
+      try {
+        const { readiness } = await loadReadinessForBid(outcome.body.bid);
+        outcome.body.readiness = readiness;
+      } catch (err) {
+        logger.warn(`[bid-desk] readiness reload after PATCH for ${req.params.id} failed: ${err?.name || 'Error'}`);
+        outcome.body.readiness = null;
+        outcome.body.readiness_unavailable = true;
+      }
+    }
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     next(err);

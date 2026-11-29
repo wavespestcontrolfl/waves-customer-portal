@@ -1,9 +1,8 @@
-// The bell's No bid / Bid buttons on a new bid invite's row (services/bid-desk/alert-buttons.js, kind bid_decision,
-// GATE_BID_ALERT_BUTTONS): what the row stores, which buttons the bell serves for the bid as it stands, and how a tap
+// The bell's No bid / Bid buttons on a new bid invite's row (services/bid-desk/alert-buttons.js, kind bid_decision):
+// what the row stores, which buttons the bell serves for the bid as it stands, and how a tap
 // runs the Bid desk's own save step. The save step itself and a real tap run through PostgreSQL in
 // bid-desk.db.test.js; the runner (claim, record, close) is admin-alert-buttons.test.js.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({ bidAlertButtonsLive: jest.fn(() => true) }));
 jest.mock('../routes/admin-bid-desk', () => ({ saveBidUpdate: jest.fn() }));
 
 let mockBids = [];
@@ -21,7 +20,6 @@ jest.mock('../models/db', () => {
   return db;
 });
 
-const gates = require('../config/feature-gates');
 const { saveBidUpdate } = require('../routes/admin-bid-desk');
 const { buttonViolations, composeAdminAlert } = require('../services/admin-alert-compose');
 const { bidButtons, buttonHandler, _private: { allowedFor } } = require('../services/bid-desk/alert-buttons');
@@ -38,7 +36,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockBids = [];
   mockQueries.length = 0;
-  gates.bidAlertButtonsLive.mockReturnValue(true);
 });
 
 test('a new bid invite\'s row stores both buttons, within the button rules', () => {
@@ -137,7 +134,6 @@ describe('a tap (run)', () => {
   });
 });
 
-test.each([[true], [false]])('buttons gate %s: live %s', (buttonsOn) => {
-  gates.bidAlertButtonsLive.mockReturnValue(buttonsOn);
-  expect(buttonHandler.live()).toBe(buttonsOn);
+test('bid invite bell buttons are always live', () => {
+  expect(buttonHandler.live()).toBe(true);
 });

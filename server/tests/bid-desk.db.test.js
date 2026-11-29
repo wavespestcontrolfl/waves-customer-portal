@@ -1226,18 +1226,16 @@ describeDb('Bid Desk (PostgreSQL)', () => {
     });
   });
 
-  // The bell's No bid / Bid buttons (GATE_BID_ALERT_BUTTONS, services/bid-desk/alert-buttons.js): served for the bid as
+  // The bell's No bid / Bid buttons (services/bid-desk/alert-buttons.js): served for the bid as
   // it stands, and a tap runs the same save step as the page, under its lock.
   describe('bell buttons', () => {
     let buttons;
     let NotificationService;
     const TECH = randomUUID();
     beforeAll(() => {
-      process.env.GATE_BID_ALERT_BUTTONS = 'true';
       buttons = require('../services/admin-alert-buttons');
       NotificationService = require('../services/notification-service');
     });
-    afterAll(() => { delete process.env.GATE_BID_ALERT_BUTTONS; });
 
     // The new-bid row as raise() stores it (the emitter itself: bid-alert-buttons.test.js).
     async function bellFor(bidId) {
