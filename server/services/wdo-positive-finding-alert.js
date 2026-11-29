@@ -173,6 +173,53 @@ function isTermiteTreatmentEstimate(estimate) {
   return inputsHaveTermiteTreatment(data);
 }
 
+// True when a delivered sendSnapshot scope line (from triage-auto-resolve
+// deliveredEstimateScope) represents priced termite/WDO treatment work.
+function deliveredScopeLineIsTermiteTreatment(line) {
+  if (!line || typeof line !== 'object') return false;
+  if (!line.recurring && !line.oneTime) return false;
+  const identity = String(line.identity || '').trim();
+  if (RODENT_KEY_RE.test(identity) || WDO_INSPECTION_KEY_RE.test(identity)) return false;
+  if (isExplicitTreatmentKey(identity)) return true;
+  const names = Array.isArray(line.names) ? line.names.filter((n) => typeof n === 'string' && n.trim()) : [];
+  const text = names.join(' ');
+  if (WDO_INSPECTION_TEXT_RE.test(text) && !TERMITE_TREATMENT_TEXT_RE.test(text)) return false;
+  if (TERMITE_TREATMENT_TEXT_RE.test(text)) return true;
+  return line.authored === true
+    && line.recurring === true
+    && names.some((n) => n.trim().toLowerCase() === 'termite');
+}
+
+function strictlyAfterBoundary(stamp, after) {
+  if (!after) return true;
+  const a = new Date(stamp).getTime();
+  const b = new Date(after).getTime();
+  return Number.isFinite(a) && Number.isFinite(b) && a > b;
+}
+
+// Binds alert retirement to the revision actually delivered to the customer
+// (sendSnapshot.scopeHistory / sendSnapshot.scope, matching triage-auto-resolve),
+// never the row's current editable draft/proposal contents. Fails closed when
+// no delivered scope stamp exists.
+function deliveredTermiteTreatmentEstimate(estimate, after = null) {
+  if (!estimate) return false;
+  const data = parseEstimateData(estimate.estimate_data ?? estimate.estimateData);
+  const snap = data?.sendSnapshot;
+  if (!snap || typeof snap !== 'object') return false;
+  const validScope = (scope) => Boolean(scope && typeof scope === 'object' && Array.isArray(scope.lines));
+  const history = Array.isArray(snap.scopeHistory) ? snap.scopeHistory : [];
+  const revisions = history
+    .filter((h) => h && typeof h === 'object' && validScope(h.scope) && strictlyAfterBoundary(h.deliveredAt, after))
+    .map((h) => h.scope);
+  if (revisions.length) {
+    return revisions.some((scope) => scope.lines.some(deliveredScopeLineIsTermiteTreatment));
+  }
+  if (validScope(snap.scope)) {
+    return snap.scope.lines.some(deliveredScopeLineIsTermiteTreatment);
+  }
+  return false;
+}
+
 async function hasRecentTermiteEstimate(knex, customerId, now = new Date()) {
   if (!customerId) return false;
   const cutoff = new Date(now.getTime() - RECENT_ESTIMATE_DAYS * 24 * 3600 * 1000);
@@ -244,6 +291,7 @@ module.exports = {
   ALERT_DONE_WHEN,
   isPositiveWdoProject,
   isTermiteTreatmentEstimate,
+  deliveredTermiteTreatmentEstimate,
   hasRecentTermiteEstimate,
   buildPositiveWdoAction,
   notifyPositiveWdoFindingIfNeeded,

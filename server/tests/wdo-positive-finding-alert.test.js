@@ -21,6 +21,7 @@ const NotificationService = require('../services/notification-service');
 const {
   isPositiveWdoProject,
   isTermiteTreatmentEstimate,
+  deliveredTermiteTreatmentEstimate,
   buildPositiveWdoAction,
   notifyPositiveWdoFindingIfNeeded,
   DEDUPE_PREFIX,
@@ -263,5 +264,61 @@ describe('admin-alert-relevance wdo_positive_finding class', () => {
     expect(cls?.key).toBe('wdo_positive_finding');
     expect(cls.rule({ meta: row.metadata, quoteHandedOff: false })).toBeNull();
     expect(cls.rule({ meta: row.metadata, quoteHandedOff: true })).toBe('Termite estimate was sent');
+  });
+
+  test('deliveredTermiteTreatmentEstimate checks sendSnapshot scope/scopeHistory and ignores unsent proposal edits', () => {
+    const bellAt = '2026-11-28T12:00:00Z';
+    // Non-treatment estimate delivered after bell, then proposal edited in place to add termite WITHOUT resending -> false
+    expect(deliveredTermiteTreatmentEstimate({
+      estimate_data: {
+        proposal: {
+          enabled: true,
+          correctiveWork: [{ description: 'Termite Liquid Barrier Treatment', price: 1850 }],
+        },
+        sendSnapshot: {
+          scope: { lines: [{ identity: 'pest_control', names: ['Pest Control'], recurring: true, oneTime: false }] },
+          scopeHistory: [{
+            deliveredAt: '2026-11-28T13:00:00Z',
+            scope: { lines: [{ identity: 'pest_control', names: ['Pest Control'], recurring: true, oneTime: false }] },
+          }],
+        },
+      },
+    }, bellAt)).toBe(false);
+
+    // Delivered scope actually carried priced termite trenching after bell -> true
+    expect(deliveredTermiteTreatmentEstimate({
+      estimate_data: {
+        sendSnapshot: {
+          scopeHistory: [{
+            deliveredAt: '2026-11-28T14:00:00Z',
+            scope: { lines: [{ identity: 'trenching', names: ['Trenching'], recurring: false, oneTime: true }] },
+          }],
+        },
+      },
+    }, bellAt)).toBe(true);
+
+    // Authored commercial termite program with custom label delivered after bell -> true
+    expect(deliveredTermiteTreatmentEstimate({
+      estimate_data: {
+        sendSnapshot: {
+          scopeHistory: [{
+            deliveredAt: '2026-11-28T14:00:00Z',
+            scope: { lines: [{ authored: true, names: ['Quarterly station checks', 'termite', 'Termite'], recurring: true, oneTime: false }] },
+          }],
+        },
+      },
+    }, bellAt)).toBe(true);
+
+    // WDO-only delivered scope or missing sendSnapshot -> false
+    expect(deliveredTermiteTreatmentEstimate({
+      estimate_data: {
+        sendSnapshot: {
+          scope: { lines: [{ identity: 'wdo_inspection', names: ['WDO Inspection'], recurring: false, oneTime: true }] },
+        },
+      },
+    }, bellAt)).toBe(false);
+    expect(deliveredTermiteTreatmentEstimate({
+      estimate_data: { result: { oneTime: { items: [{ name: 'Trenching', price: 1450 }] } } },
+    }, bellAt)).toBe(false);
   });
 });

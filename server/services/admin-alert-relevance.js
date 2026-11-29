@@ -504,9 +504,9 @@ async function quoteAnswered(conn, { meta, customerId, bellAt }) {
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const handedOff = () => whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId);
   if (isWdoPositiveFindingBell(meta)) {
-    const { isTermiteTreatmentEstimate } = require('./wdo-positive-finding-alert');
+    const { deliveredTermiteTreatmentEstimate } = require('./wdo-positive-finding-alert');
     const estimates = await handedOff().select('estimates.id', 'estimates.estimate_data', 'estimates.pricing_authority');
-    return estimates.some(isTermiteTreatmentEstimate);
+    return estimates.some((estimate) => deliveredTermiteTreatmentEstimate(estimate, bellAt));
   }
   if (!isBundleRequestBell(meta)) return Boolean(await handedOff().first('estimates.id'));
   const request = await conn('service_requests').where({ id: meta.requestId, customer_id: customerId })
