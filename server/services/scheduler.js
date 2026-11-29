@@ -7889,6 +7889,27 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY AT 10:15 AM ET — Auto-send exact-match completed-visit draft
+  // invoices (owner 2026-11-28 "ok go", Wave 2A). Dark by default behind
+  // GATE_DRAFT_INVOICE_AUTO_SEND; off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('15 10 * * *', async () => {
+    if (!require('../config/feature-gates').draftInvoiceAutoSendLive()) return;
+    await runExclusive('draft_invoice_auto_send', async () => {
+      const {
+        draftInvoiceAutoSendConfigFromEnv,
+        processDraftInvoiceAutoSendBatch,
+      } = require('./draft-invoice-auto-send');
+      const result = await processDraftInvoiceAutoSendBatch({
+        config: draftInvoiceAutoSendConfigFromEnv(),
+      });
+      if (result.scanned || result.sent || result.failed || result.pausedByDailyCap) {
+        logger.info(`[draft-invoice-auto-send] scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} failed=${result.failed} pausedByDailyCap=${result.pausedByDailyCap}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled invoices whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
