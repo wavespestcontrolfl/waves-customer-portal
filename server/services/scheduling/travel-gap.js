@@ -66,12 +66,36 @@
  *     legacy probe stays byte-identical.
  */
 const { driveMin } = require('../auto-dispatch/geo');
-const { gateEnvValue } = require('../../config/feature-gates');
+const { gateEnvValue, bookArrivalGraceLive, customerRouteCheckMode } = require('../../config/feature-gates');
+const { capacityEnabled } = require('./policy');
 
 const DEFAULT_TRAVEL_BUFFER_MINUTES = 15;
+const MAX_ARRIVAL_GRACE_MINUTES = 120;
 
 function travelGapEnabled() {
   return gateEnvValue('GATE_SLOT_TRAVEL_GAP');
+}
+
+/**
+ * Customer arrival-window grace (owner ruling 2026-11-29) for hour / `plan`
+ * mode when the route-check safety net (`customerRouteCheckMode() === 'on'`) and
+ * `bookArrivalGraceLive()` are both live. Capacity mode (`GATE_SCHEDULING_CAPACITY=true`)
+ * uses its own arrival-route grace (policy.js / book-arrival-grace.js) and keeps
+ * 0 here so the two modes stay isolated. Clamped to the 2-hour arrival promise.
+ */
+function travelGapArrivalGraceMinutes() {
+  if (!travelGapEnabled() || capacityEnabled()) return 0;
+  if (!bookArrivalGraceLive?.() || customerRouteCheckMode?.() !== 'on') return 0;
+  try {
+    if (!require('./arrival-route').arrivalWindowRoutingEnabled()) return 0;
+  } catch {
+    return 0;
+  }
+  const raw = process.env.SELF_SERVE_ARRIVAL_GRACE_MINUTES;
+  if (raw == null || String(raw).trim() === '') return 0;
+  const configured = Number(raw);
+  if (!Number.isFinite(configured) || configured <= 0) return 0;
+  return Math.min(Math.round(configured), MAX_ARRIVAL_GRACE_MINUTES);
 }
 
 function travelBufferMinutes() {
@@ -147,6 +171,15 @@ function effectiveEndMinutes(entity) {
   return entity.startMin + expected;
 }
 
+function stopAllowsGrace(stop, opts) {
+  if (!stop || isHoldStop(stop)) return false;
+  if (opts?.requireAssignedTech !== true && opts?.technicianId == null) return true;
+  const stopTech = stop.technicianId ?? stop.technician_id ?? stop.row?.technician_id ?? null;
+  if (stopTech == null) return false;
+  if (opts?.technicianId != null && String(stopTech) !== String(opts.technicianId)) return false;
+  return true;
+}
+
 /**
  * candidate / stop: { startMin, endMin, lat?, lng?, windowMinutes?,
  * expectedMinutes? } (minutes from midnight). Returns null when the pair is
@@ -154,12 +187,12 @@ function effectiveEndMinutes(entity) {
  * two windows (negative on overlap). Gate-agnostic: callers decide via
  * travelGapEnabled()/violatesTravelGap.
  */
-function travelGapViolation(candidate, stop) {
+function travelGapViolation(candidate, stop, opts = {}) {
   if (!candidate || !stop) return null;
   if (![candidate.startMin, candidate.endMin, stop.startMin, stop.endMin].every(Number.isFinite)) return null;
   const requiredMin = requiredGapMinutes(candidate, stop);
-  // Real overlap (raw windows, never adjusted by expected minutes) — the
-  // exact legacy ternary, unconditionally a violation.
+  // Real overlap (raw windows, never adjusted by expected minutes or grace) —
+  // the exact legacy ternary, unconditionally a violation.
   const realOverlap = candidate.startMin < stop.endMin && stop.startMin < candidate.endMin;
   if (realOverlap) {
     const gapMin = stop.startMin >= candidate.endMin
@@ -169,12 +202,16 @@ function travelGapViolation(candidate, stop) {
   }
   // No overlap: measure from the EARLIER side's effective (expected-minutes)
   // end to the LATER side's real start — its window_start is a promise to
-  // whoever holds it and is never adjusted.
+  // whoever holds it and is never adjusted beyond any same-tech non-hold arrival grace.
   const candidateEarly = candidate.endMin <= stop.startMin;
   const early = candidateEarly ? candidate : stop;
   const late = candidateEarly ? stop : candidate;
   const gapMin = late.startMin - effectiveEndMinutes(early);
-  return gapMin < requiredMin ? { gapMin, requiredMin } : null;
+  const rawGrace = Number(opts?.arrivalGraceMinutes);
+  const grace = !isHoldStop(candidate) && stopAllowsGrace(stop, opts) && Number.isFinite(rawGrace) && rawGrace > 0
+    ? Math.min(rawGrace, MAX_ARRIVAL_GRACE_MINUTES)
+    : 0;
+  return gapMin + grace < requiredMin ? { gapMin, requiredMin } : null;
 }
 
 function windowsOverlap(a, b) {
@@ -203,7 +240,7 @@ function isHoldStop(stop) {
  * Gate-agnostic like travelGapViolation; malformed stops are skipped.
  * Returns [{ stop, reason }].
  */
-function travelGapConflicts(candidate, stops) {
+function travelGapConflicts(candidate, stops, opts = {}) {
   if (!candidate || ![candidate.startMin, candidate.endMin].every(Number.isFinite)) return [];
   if (!Array.isArray(stops) || stops.length === 0) return [];
   const overlaps = [];
@@ -236,15 +273,16 @@ function travelGapConflicts(candidate, stops) {
     : !after.length || hold.startMin < after[0].startMin));
   const neighbours = [];
   for (const stop of [...before, ...after, ...liveNeighbourHolds]) {
-    if (travelGapViolation(candidate, stop)) neighbours.push({ stop, reason: 'travel_gap' });
+    if (travelGapViolation(candidate, stop, opts)) neighbours.push({ stop, reason: 'travel_gap' });
   }
   return overlaps.concat(neighbours);
 }
 
-/** True when the gate is on and a stop overlaps or a route neighbour sits closer than the required gap. */
-function violatesTravelGap(candidate, stops) {
+/** True when the gate is on and a stop overlaps or a route neighbour sits closer than the required gap.
+ * Stays strict (0 arrival grace) unless the route-checked caller explicitly passes `{ arrivalGraceMinutes }`. */
+function violatesTravelGap(candidate, stops, opts = null) {
   if (!travelGapEnabled()) return false;
-  return travelGapConflicts(candidate, stops).length > 0;
+  return travelGapConflicts(candidate, stops, opts || { arrivalGraceMinutes: 0 }).length > 0;
 }
 
 /**
@@ -304,6 +342,7 @@ module.exports = {
   travelGapEnabled,
   travelBufferMinutes,
   customerFacingBufferMinutes,
+  travelGapArrivalGraceMinutes,
   requiredGapMinutes,
   travelGapViolation,
   travelGapConflicts,

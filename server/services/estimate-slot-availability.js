@@ -35,7 +35,7 @@ const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { guardedCoordSelects } = require('./scheduling/day-stops');
 const {
-  violatesTravelGap, travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes,
+  violatesTravelGap, travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes, travelGapArrivalGraceMinutes,
 } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedServiceMinutes, stopExpectedMinutesSync, expectedMinutesForServices } = require('./scheduling/expected-service-minutes');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
@@ -1941,6 +1941,11 @@ async function filterCollidingSlots(slots, {
           : candidateWindow,
       },
       dayRows,
+      {
+        arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
+        technicianId: s.techId || null,
+        requireAssignedTech: true,
+      },
     );
   });
 }
@@ -2442,6 +2447,10 @@ function cachePolicyDimensions(makeRoomOffer) {
     featureGates.visitHoldLive?.() ? 'visit_hold:on' : 'visit_hold:off',
   ];
   if (capacityEnabled()) dims.push(`grace:${selfServeArrivalGraceMinutes()}`);
+  else {
+    const gapGrace = travelGapArrivalGraceMinutes();
+    if (gapGrace > 0) dims.push(`gap_grace:${gapGrace}`);
+  }
   if (makeRoomOffer) {
     dims.push(
       featureGates.makeRoomEmptyHourLive?.() ? 'mr_empty:on' : 'mr_empty:off',

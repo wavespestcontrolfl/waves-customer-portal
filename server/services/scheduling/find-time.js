@@ -27,7 +27,7 @@ const { SHIFT, capacityEnabled, placementFitsShift, customerMaxDetourMinutes, se
 const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
-const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop } = require('./travel-gap');
+const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
 const { occupiedRows } = require('./visit-capacity');
@@ -1053,6 +1053,7 @@ function buildDayStops(services, {
       const rowRamp = s.technician_id === tech.id ? techRamp : 0;
       return {
         id: s.id,
+        technician_id: s.technician_id ?? null,
         lat: s.svc_lat || s.cust_lat,
         lng: s.svc_lng || s.cust_lng,
         startMin,
@@ -1060,6 +1061,7 @@ function buildDayStops(services, {
         customer: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Unknown',
         city: s.city,
         service_type: s.service_type,
+        ...(isHoldStop(s) ? { hold: true } : {}),
         // Expected-minutes padding credit (owner ruling 2026-09-23) — only
         // resolved for a customer-facing caller; a plain endMin-startMin
         // window with no catalog match degrades to the legacy endMin/zero
@@ -1082,7 +1084,13 @@ function buildDayStops(services, {
 function toPackingBoundAnchor(stop) {
   const windowMinutes = stop.endMin - stop.startMin;
   const expected = Number.isFinite(stop.expectedMinutes) ? Math.min(stop.expectedMinutes, windowMinutes) : windowMinutes;
-  return { rawStartMin: stop.startMin, rawEndMin: stop.endMin, expectedEndMin: stop.startMin + expected };
+  return {
+    rawStartMin: stop.startMin,
+    rawEndMin: stop.endMin,
+    expectedEndMin: stop.startMin + expected,
+    ...(stop.hold ? { hold: true } : {}),
+    ...(stop.hold || stop.technician_id == null ? { strict: true } : {}),
+  };
 }
 
 // A capacity placement's drive in, as its own route simulation drove it
@@ -1114,6 +1122,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   const {
     newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
     durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
+    arrivalGraceMinutes = 0,
   } = geo;
   const techRamp = normalizeRampMinutes(tech?.ramp_extra_minutes);
   const techCandidateExpectedMinutes = techRamp > 0 && Number.isFinite(candidateExpectedMinutes)
@@ -1139,7 +1148,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
     prev: prevIsStop ? toPackingBoundAnchor(prev) : null,
     next: nextIsStop ? toPackingBoundAnchor(next) : null,
     durationMinutes, expectedMinutes: techCandidateExpectedMinutes,
-    driveIn, driveOut, buffer: stopBuffer,
+    driveIn, driveOut, buffer: stopBuffer, arrivalGraceMinutes,
   });
 
   // Earliest the new job could start: after the previous anchor's
@@ -1534,6 +1543,8 @@ const FIND_TIME_SERVICE_COLUMNS = [
   'scheduled_services.id',
   'scheduled_services.scheduled_date',
   'scheduled_services.technician_id',
+  'scheduled_services.customer_id',
+  'scheduled_services.reservation_expires_at',
   'scheduled_services.window_start',
   'scheduled_services.window_end',
   'scheduled_services.service_type',
@@ -1700,6 +1711,7 @@ async function findAvailableSlots(opts) {
   const geo = {
     newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
     durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
+    arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
   };
 
   const dayParams = {
