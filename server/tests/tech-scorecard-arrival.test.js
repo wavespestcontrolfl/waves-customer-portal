@@ -111,6 +111,31 @@ describe('tech-scorecard-arrival', () => {
       expect(res.shortStopCount).toBe(1);
     });
 
+    test('parses ET window_start fallback correctly and enforces lower bound on all-stops compliance', () => {
+      // Stop 1: fallback to scheduled_date + window_start ('08:00:00' EST = 13:00Z), arrived 8:30 AM EST (13:30Z) -> on time
+      const fallbackStop = makeStop({
+        day: '2027-03-01',
+        routeOrder: 1,
+        arrivedIso: '2027-03-01T13:30:00.000Z',
+        extra: { rendered_slot_ms: null, window_start: '08:00:00' },
+      });
+      const fallbackRes = evaluateArrivalStops([fallbackStop]);
+      expect(fallbackRes.status).toBe('scored');
+      expect(fallbackRes.score).toBe(100);
+
+      // Stop 2: arrives 2 hours EARLY (11:00Z for 13:00Z-15:00Z window) -> first stop passes, all-stops fails lower bound
+      const earlyStop = makeStop({
+        day: '2027-03-02',
+        routeOrder: 1,
+        toldIso: '2027-03-02T13:00:00.000Z',
+        arrivedIso: '2027-03-02T11:00:00.000Z',
+      });
+      const earlyRes = evaluateArrivalStops([earlyStop]);
+      expect(earlyRes.firstStopScore).toBe(100);
+      expect(earlyRes.allStopsScore).toBe(0);
+      expect(earlyRes.score).toBe(50);
+    });
+
     test('returns low_volume when no measurable stops exist', () => {
       const res = evaluateArrivalStops([]);
       expect(res.status).toBe('low_volume');

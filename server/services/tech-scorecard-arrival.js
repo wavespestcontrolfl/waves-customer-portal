@@ -89,7 +89,7 @@ function toldStartMsForStop(stop) {
   const dateStr = dateOnlyString(stop.scheduled_date);
   const winStart = stop.window_start ? String(stop.window_start).trim() : '';
   if (!dateStr || !winStart) return null;
-  const parsed = parseETDateTime(dateStr, winStart);
+  const parsed = parseETDateTime(`${dateStr}T${winStart}`);
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed.getTime() : null;
 }
 
@@ -107,9 +107,22 @@ function exclusionReason(stop, rainDaysSet) {
   return null;
 }
 
+function isEarlierInDay(candidate, current) {
+  if (!current) return true;
+  if (candidate.routeOrder !== current.routeOrder) return candidate.routeOrder < current.routeOrder;
+  if (candidate.toldStartMs !== current.toldStartMs) return candidate.toldStartMs < current.toldStartMs;
+  return candidate.arrivalMs < current.arrivalMs;
+}
+
+function isShortStop(stop, shortStopMin) {
+  const onSite = stop.gps_on_site_minutes == null ? null : Number(stop.gps_on_site_minutes);
+  return onSite != null && Number.isFinite(onSite) && onSite > 0 && onSite < shortStopMin;
+}
+
 /**
  * Pure scorer: evaluates completed stops for arrival on time (0..100, 2 decimals).
- * First stop on time = 50% of score; all stops in 2-hour told window (full at >= 95%) = 50%.
+ * First stop on time (<= toldStart + 2h) = 50% of score;
+ * all stops inside [toldStart, toldStart + 2h] (full at >= 95%) = 50%.
  */
 function evaluateArrivalStops(stops, opts = {}) {
   if (!Array.isArray(stops)) fail('INVALID_STOPS', 'stops must be an array');
@@ -122,10 +135,7 @@ function evaluateArrivalStops(stops, opts = {}) {
   let shortStopCount = 0;
 
   for (const stop of stops) {
-    const onSite = stop.gps_on_site_minutes == null ? null : Number(stop.gps_on_site_minutes);
-    if (onSite != null && Number.isFinite(onSite) && onSite > 0 && onSite < shortStopMin) {
-      shortStopCount += 1;
-    }
+    if (isShortStop(stop, shortStopMin)) shortStopCount += 1;
     const reason = exclusionReason(stop, rainDaysSet);
     if (reason) {
       excluded[reason] += 1;
@@ -133,13 +143,14 @@ function evaluateArrivalStops(stops, opts = {}) {
     }
     const toldStartMs = toldStartMsForStop(stop);
     const arrivalMs = toTimestampMs(stop.gps_arrived_at) ?? toTimestampMs(stop.arrived_at);
-    const onTime = arrivalMs <= toldStartMs + TOLD_WINDOW_MS;
+    const windowEndMs = toldStartMs + TOLD_WINDOW_MS;
     measured.push({
       day: dateOnlyString(stop.scheduled_date),
       routeOrder: stop.route_order == null ? Number.MAX_SAFE_INTEGER : Number(stop.route_order),
       toldStartMs,
       arrivalMs,
-      onTime,
+      firstStopOnTime: arrivalMs <= windowEndMs,
+      insideWindow: arrivalMs >= toldStartMs && arrivalMs <= windowEndMs,
     });
   }
 
@@ -158,28 +169,16 @@ function evaluateArrivalStops(stops, opts = {}) {
     };
   }
 
-  // Group measured stops by ET calendar day; earliest route_order (tie-break toldStartMs, arrivalMs) is first stop
   const byDay = new Map();
   for (const m of measured) {
-    const existing = byDay.get(m.day);
-    if (!existing || m.routeOrder < existing.routeOrder
-      || (m.routeOrder === existing.routeOrder && m.toldStartMs < existing.toldStartMs)
-      || (m.routeOrder === existing.routeOrder && m.toldStartMs === existing.toldStartMs && m.arrivalMs < existing.arrivalMs)) {
-      byDay.set(m.day, m);
-    }
+    if (isEarlierInDay(m, byDay.get(m.day))) byDay.set(m.day, m);
   }
 
   const workedDays = byDay.size;
-  let firstStopOnTimeDays = 0;
-  for (const first of byDay.values()) {
-    if (first.onTime) firstStopOnTimeDays += 1;
-  }
-  const onTimeStops = measured.filter((m) => m.onTime).length;
+  const firstStopOnTimeDays = Array.from(byDay.values()).filter((f) => f.firstStopOnTime).length;
+  const onTimeStops = measured.filter((m) => m.insideWindow).length;
 
-  // First-stop half (0..5000 hundredths): 5000 * firstStopOnTimeDays / workedDays
   const firstHundredths = divideRoundHalfUp(5000n * BigInt(firstStopOnTimeDays), BigInt(workedDays));
-
-  // All-stops half (0..5000 hundredths): full 5000 at >= 95%, else 5000 * (onTime / measured) / 0.95
   const totalStopsBig = BigInt(measured.length);
   const onTimeBig = BigInt(onTimeStops);
   const allHundredths = onTimeBig * 100n >= BigInt(ALL_STOPS_FULL_PCT) * totalStopsBig
@@ -218,15 +217,23 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
         GROUP BY scheduled_service_id
      ),
      told AS (
-       SELECT DISTINCT ON (appointment_id)
-              appointment_id,
-              metadata->>'rendered_slot_ms' AS rendered_slot_ms,
-              COALESCE(sent_at, created_at) AS told_sent_at
-         FROM messaging_audit_log
-        WHERE appointment_id IS NOT NULL
-          AND metadata->>'rendered_slot_ms' IS NOT NULL
-          AND blocked_code IS NULL
-        ORDER BY appointment_id, COALESCE(sent_at, created_at) DESC
+       SELECT DISTINCT ON (a.appointment_id)
+              a.appointment_id,
+              a.metadata->>'rendered_slot_ms' AS rendered_slot_ms,
+              a.sent_at AS told_sent_at
+         FROM messaging_audit_log a
+         LEFT JOIN sms_log s ON s.twilio_sid = a.provider_message_id
+        WHERE a.appointment_id IS NOT NULL
+          AND a.metadata->>'rendered_slot_ms' IS NOT NULL
+          AND a.blocked_code IS NULL
+          AND a.sent_at IS NOT NULL
+          AND a.provider_error IS NULL
+          AND (
+            a.provider = 'push'
+            OR s.status IN ('sent', 'delivered', 'read')
+            OR (s.id IS NULL AND a.provider_message_id ~* '^(SM|MM)[a-f0-9]{32}$')
+          )
+        ORDER BY a.appointment_id, a.sent_at DESC
      )
      SELECT ss.id,
             ss.scheduled_date,
