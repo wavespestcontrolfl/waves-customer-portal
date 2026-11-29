@@ -73,9 +73,9 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     key: 'speedzone_southern',
     shortName: 'SpeedZone Southern',
     pattern: 'speed\\s*zone\\s+southern',
-    restrictOn: Object.freeze([]),
+    restrictOn: Object.freeze(['carpetgrass']),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
-    restrictedMessage: '',
+    restrictedMessage: 'SpeedZone Southern / EW: NOT labeled for carpetgrass (severe turf injury). Do not spray on carpetgrass patches.',
     cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
     cautionByGrass: Object.freeze({
       st_augustine: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
@@ -83,7 +83,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
       zoysia: 'SpeedZone Southern / EW: verify cultivar, apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
       bahia: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     }),
-    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam or Bitterblue St. Augustine, requires 50–85°F only, no <40°F within 10 days, and no green-up/fall transition sprays.',
+    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam or Bitterblue St. Augustine or carpetgrass, requires 50–85°F only, no <40°F within 10 days, and no green-up/fall transition sprays.',
   }),
   Object.freeze({
     key: 'recognition',
@@ -91,9 +91,9 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     pattern: '\\brecognition\\b',
     restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia']),
-    restrictedMessage: 'Recognition (Waves policy): do not use on Bahiagrass (not in Waves Bahia program).',
+    restrictedMessage: 'Recognition: NOT labeled for Bahiagrass (not in labeled warm-season turf or Waves Bahia program). Do not use on Bahia.',
     restrictedByGrass: Object.freeze({
-      bahia: 'Recognition (Waves policy): do not use on Bahiagrass (not in Waves Bahia program).',
+      bahia: 'Recognition: NOT labeled for Bahiagrass (not in labeled warm-season turf or Waves Bahia program). Do not use on Bahia.',
       carpetgrass: 'Recognition: NOT labeled for carpetgrass. Do not spray on carpetgrass patches.',
     }),
     cautionByGrass: Object.freeze({
@@ -288,14 +288,9 @@ function patchGrassesOf(known, otherGrasses) {
 
 function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {}) {
   const known = normalizedKnownGrass(grassType);
-  if (!known) {
-    return rule.unknownGrassMessage
-      ? { key: rule.key, pattern: rule.pattern, message: rule.unknownGrassMessage, severity: 'warning' }
-      : null;
-  }
   const messages = [];
   const pushUnique = (msg) => { if (msg && !messages.includes(msg)) messages.push(msg); };
-  pushUnique(messageForGrass(rule, known));
+  pushUnique(known ? messageForGrass(rule, known) : rule.unknownGrassMessage);
   for (const patch of patchGrassesOf(known, otherGrasses)) {
     pushUnique(messageForGrass(rule, patch));
   }
@@ -360,18 +355,38 @@ function normalizeProfileObject(found) {
   return found && !Array.isArray(found) && typeof found === 'object' ? found : null;
 }
 
+function extraLegacyPatchGrasses(legacyText, grassKey) {
+  const text = String(legacyText || '');
+  if (!text) return [];
+  const extras = [];
+  if (grassKey !== 'bermuda' && /\b(bermuda|celebration|tifway|tifgrand|latitude\s*36)\b/i.test(text)) extras.push('bermudagrass');
+  if (/carpet\s*grass/i.test(text)) extras.push('carpetgrass');
+  if (grassKey !== 'bahia' && /\b(bahia|argentine|pensacola)\b/i.test(text)) extras.push('bahiagrass');
+  return extras;
+}
+
+function mergeOtherGrasses(baseList, extras) {
+  const merged = [...baseList];
+  for (const item of extras) {
+    if (!merged.includes(item)) merged.push(item);
+  }
+  return merged;
+}
+
 function buildResolvedProfile(profile, legacyText) {
-  const otherGrasses = normalizeOtherGrasses(profile?.other_grasses);
+  const baseOther = normalizeOtherGrasses(profile?.other_grasses);
   const profileGrass = normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key);
   const grassKey = profileGrass || normalizeGrassType(legacyText) || null;
   const legacySource = profile?.grass_type || profile?.track_key ? null : legacyText;
+  const legacyExtras = extraLegacyPatchGrasses(legacySource, grassKey);
+  const withLegacyExtras = mergeOtherGrasses(baseOther, legacyExtras);
   if (!recordedGrassNamesBahia(profile, legacySource) || grassKey === 'bahia') {
-    return { grassType: grassKey, otherGrasses };
+    return { grassType: grassKey, otherGrasses: withLegacyExtras };
   }
-  const nextOther = grassKey && !otherGrasses.includes('bahiagrass')
-    ? [...otherGrasses, 'bahiagrass']
-    : otherGrasses;
-  return { grassType: grassKey || 'bahia', otherGrasses: nextOther };
+  return {
+    grassType: grassKey || 'bahia',
+    otherGrasses: grassKey ? mergeOtherGrasses(withLegacyExtras, ['bahiagrass']) : withLegacyExtras,
+  };
 }
 
 async function loadVisitGrassProfile(svc, knex) {

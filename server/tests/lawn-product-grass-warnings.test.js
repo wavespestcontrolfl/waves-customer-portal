@@ -57,7 +57,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     }
     expect(matchMessages(ctx.rules, 'Certainty Turf Herbicide')[0]).toMatch(/Waves policy/i);
     expect(matchMessages(ctx.rules, 'Certainty Turf Herbicide')[0]).not.toMatch(/NOT labeled for Bahiagrass/i);
-    expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/Waves policy.*do not use on Bahiagrass/i);
+    expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/NOT labeled for Bahiagrass/i);
   });
 
   test('Bermuda lawns warn on Waves-policy Atrazine, Recognition + Fusilade tank mix, Fusilade II, Segment II, and liquid Headway 30-day cap without flagging Headway G or Monument/Tribute Total', () => {
@@ -98,6 +98,10 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(carpetgrass.rules, 'Blindside Herbicide')[0]).toMatch(/carpetgrass/i);
     expect(matchMessages(carpetgrass.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/carpetgrass/i);
     expect(matchMessages(carpetgrass.rules, 'Atrazine 4L')[0]).toMatch(/carpetgrass/i);
+    expect(matchMessages(carpetgrass.rules, 'SpeedZone Southern')[0]).toMatch(/carpetgrass/i);
+
+    const unknownCarpet = activeGrassProductRules({ grassType: null, otherGrasses: ['carpetgrass'] });
+    expect(matchMessages(unknownCarpet.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/Check grass first.*NOT labeled for carpetgrass/i);
 
     const bermudaPatch = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: ['bermudagrass'] });
     expect(matchMessages(bermudaPatch.rules, 'Atrazine 4L')[0]).toMatch(/Waves policy.*Bermuda/i);
@@ -155,6 +159,7 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(carpetLine).toMatch(/Drive XLR8/i);
     expect(carpetLine).toMatch(/Monument/i);
     expect(carpetLine).toMatch(/Tribute Total/i);
+    expect(carpetLine).toMatch(/SpeedZone Southern/i);
     expect(bahiaLine).toMatch(/Drive XLR8/i);
     expect(bahiaLine).toMatch(/Monument/i);
     expect(bahiaLine).toMatch(/Celsius WG/i);
@@ -242,5 +247,16 @@ describe('grassBriefWarnings & DB loaders', () => {
     const failedProfileCtx = await buildGrassProductWarningContext({ id: 'v-err', customer_id: 'c1' }, profileErrorDb);
     expect(failedProfileCtx.grassLabel).toBe('Unknown');
     expect(matchMessages(failedProfileCtx.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
+
+    const mixedLegacyDb = fakeKnex({
+      customer_properties: [],
+      customer_turf_profiles: null,
+      customers: { lawn_type: 'St. Augustine and Bermuda' },
+    });
+    const mixedLegacyCtx = await buildGrassProductWarningContext({ id: 'v-legacy-mix', customer_id: 'c1' }, mixedLegacyDb);
+    expect(mixedLegacyCtx.grassType).toBe('st_augustine');
+    expect(mixedLegacyCtx.otherGrasses).toContain('bermudagrass');
+    expect(matchMessages(mixedLegacyCtx.rules, 'Headway Fungicide')[0]).toMatch(/Bermudagrass patches noted.*3 fl oz/i);
+    expect(matchMessages(mixedLegacyCtx.rules, 'Atrazine 4L')[0]).toMatch(/Waves policy.*Bermuda/i);
   });
 });
