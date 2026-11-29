@@ -2559,6 +2559,100 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/bound-local-helper-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read(r) {
+            return r.content[0].text;
+          }
+          const bound = read.bind(null, raw);
+          return bound();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/bound-local-helper-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read(r) {
+            return r.content[0].text;
+          }
+          const bound = read.bind(null, stripThinkingBlocks(raw));
+          return bound();
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/nested-array-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [[raw]];
+          return responses[0][0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/nested-array-destructure-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const [[first]] = [[raw]];
+          return first.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/nested-array-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [[stripThinkingBlocks(raw)]];
+          return responses[0][0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/finally-override-return-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function get() {
+            try {
+              return raw;
+            } finally {
+              return stripThinkingBlocks(raw);
+            }
+          }
+          const response = get();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/finally-conditional-override-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client, flag) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function get(f) {
+            try {
+              return raw;
+            } finally {
+              if (f) return stripThinkingBlocks(raw);
+            }
+          }
+          const response = get(flag);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -3280,6 +3374,33 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const cron = require('node-cron');
         const schedule = cron.schedule.bind(cron, '0 8 * * *').bind(null, () => {});
         schedule({ timezone: 'America/New_York' });
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-bound-local-helper.js', `
+        const cron = require('node-cron');
+        function reg(fn) {
+          fn('0 8 * * *', () => {});
+        }
+        const bound = reg.bind(null, cron.schedule);
+        bound();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-nested-array.js', `
+        const cron = require('node-cron');
+        const schedules = [[cron.schedule]];
+        schedules[0][0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-finally-override-safe.js', `
+        const cron = require('node-cron');
+        function get() {
+          try {
+            return cron.schedule;
+          } finally {
+            return () => {};
+          }
+        }
+        get()('0 8 * * *', () => {});
       `)).toEqual([]);
     });
   });

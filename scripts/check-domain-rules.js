@@ -533,12 +533,13 @@ function isSameFnEntry(a, b) {
     && a.node === b.node
     && a.depth === b.depth
     && (a.envSig || '') === (b.envSig || '')
+    && (a.boundSig || '') === (b.boundSig || '')
     && (a.outerDepth ?? -1) === (b.outerDepth ?? -1),
   );
 }
 
 function fnEntryTag(e) {
-  return `${e.node.start}@${e.depth}${e.envSig ? `(${e.envSig})` : ''}`;
+  return `${e.node.start}@${e.depth}${e.envSig ? `(${e.envSig})` : ''}${e.boundSig ? `[${e.boundSig}]` : ''}`;
 }
 
 function lookupLocalFnEntries(scopes, name) {
@@ -558,8 +559,19 @@ function sameFnKey(a, b) {
   return Boolean(a && b && a.node === b.node && a.depth === b.depth && (a.outerDepth ?? -1) === (b.outerDepth ?? -1));
 }
 
+function widenIndexedItem(item) {
+  if (!item) return item;
+  const fns = item.fns?.length ? widenFnList(item.fns) : item.fns;
+  const indexed = item.indexed?.length ? item.indexed.map(widenIndexedItem) : item.indexed;
+  return { ...item, fns, indexed };
+}
+
 function widenFnEntry(e) {
-  return e && e.envScopes ? { node: e.node, depth: e.depth } : e;
+  if (!e) return e;
+  const base = e.envScopes ? { node: e.node, depth: e.depth } : { node: e.node, depth: e.depth, outerDepth: e.outerDepth };
+  if (!e.boundArgs?.length) return e.envScopes || e.outerDepth !== undefined ? base : e;
+  const boundArgs = e.boundArgs.map(widenIndexedItem);
+  return { ...base, boundArgs, boundSig: boundArgs.map(snapCacheTag).join(';') };
 }
 
 function widenFnList(entries) {
@@ -577,7 +589,7 @@ function stripClosureEnvsFromScopes(stack) {
       localFns: new Map(Array.from(s.localFns.entries(), ([k, entries]) => [k, widenFnList(entries)])),
       indexedOrigins: new Map(Array.from(s.indexedOrigins.entries(), ([k, list]) => [
         k,
-        list.map((item) => (item?.fns?.length ? { ...item, fns: widenFnList(item.fns) } : item)),
+        list.map(widenIndexedItem),
       ])),
       isFnScope: Boolean(s.isFnScope),
     };
@@ -596,15 +608,31 @@ function joinCapturedEnv(a, b) {
   return { envScopes: joined, envSig };
 }
 
+function mergeEqualLengthEntryPair(cur, e) {
+  let next = cur;
+  if (cur.envScopes && e.envScopes && cur.envScopes.length === e.envScopes.length) {
+    const merged = joinCapturedEnv(cur.envScopes, e.envScopes);
+    next = { ...next, envScopes: merged.envScopes, envSig: merged.envSig };
+  }
+  if ((cur.boundArgs?.length || 0) === (e.boundArgs?.length || 0) && cur.boundArgs?.length) {
+    const boundArgs = mergeSnapListsByIndex(cur.boundArgs, e.boundArgs);
+    next = { ...next, boundArgs, boundSig: boundArgs.map(snapCacheTag).join(';') };
+  }
+  return next;
+}
+
 function insertFnEntry(out, e) {
   if (!e) return;
-  const idx = out.findIndex((u) => sameFnKey(u, e));
+  const idx = out.findIndex(
+    (u) => sameFnKey(u, e) && (u.boundArgs?.length || 0) === (e.boundArgs?.length || 0),
+  );
   if (idx < 0) { out.push(e); return; }
   if (isSameFnEntry(out[idx], e)) return;
   const cur = out[idx];
-  if (cur.envScopes && e.envScopes && cur.envScopes.length === e.envScopes.length) {
-    const merged = joinCapturedEnv(cur.envScopes, e.envScopes);
-    out[idx] = { ...cur, envScopes: merged.envScopes, envSig: merged.envSig };
+  const sameEnvShape = Boolean(cur.envScopes) === Boolean(e.envScopes)
+    && (!cur.envScopes || cur.envScopes.length === e.envScopes.length);
+  if (sameEnvShape) {
+    out[idx] = mergeEqualLengthEntryPair(cur, e);
     return;
   }
   if (!out.some((u) => isSameFnEntry(u, e))) out.push(e);
@@ -673,6 +701,8 @@ function lookupIndexedOrigin(scopes, expr, callIndexedSource = null) {
     const cached = callIndexedSource?.arraySnaps?.get(obj);
     if (cached) return getIndexedSnapAt(cached, idx);
   }
+  const nested = lookupIndexedOrigin(scopes, obj, callIndexedSource);
+  if (nested?.indexed?.length) return getIndexedSnapAt(nested.indexed, idx);
   const callList = lookupCallIndexed(callIndexedSource, obj);
   return callList ? getIndexedSnapAt(callList, idx) : null;
 }
@@ -719,27 +749,40 @@ function recordCallReturnFns(callReturnFns, callNode, entries) {
   callReturnFns.set(callNode, mergeUniqueFnLists(callReturnFns.get(callNode) || [], entries));
 }
 
+function bindLocalFnEntries(entries, boundArgSnaps) {
+  const cleanBound = (boundArgSnaps || []).map((s) => toCleanIndexedSnap(s));
+  return (entries || []).map((e) => {
+    const merged = boundIndexedOrigins([...(e.boundArgs || []), ...cleanBound]);
+    return { ...e, boundArgs: merged, boundSig: merged.map(snapCacheTag).join(';') };
+  });
+}
+
 function captureReturnFns(entries, scopes, captureDepth, cloneScopesFn, sigFn) {
   return (entries || []).map((e) => {
+    const boundArgs = e.boundArgs?.length
+      ? captureReturnIndexed(e.boundArgs, scopes, captureDepth, cloneScopesFn, sigFn)
+      : e.boundArgs;
+    const boundPatch = boundArgs?.length ? { boundArgs, boundSig: boundArgs.map(snapCacheTag).join(';') } : {};
     if (e.envScopes) {
-      if (e.outerDepth <= captureDepth) return e;
+      if (e.outerDepth <= captureDepth) return { ...e, ...boundPatch };
       const rawEnv = [...cloneScopesFn(scopes.slice(captureDepth, e.outerDepth)), ...cloneScopesFn(e.envScopes)];
       const envScopes = stripClosureEnvsFromScopes(rawEnv);
-      return { ...e, outerDepth: captureDepth, envScopes, envSig: sigFn(envScopes) };
+      return { ...e, ...boundPatch, outerDepth: captureDepth, envScopes, envSig: sigFn(envScopes) };
     }
-    if (e.depth <= captureDepth) return e;
+    if (e.depth <= captureDepth) return { ...e, ...boundPatch };
     const envScopes = stripClosureEnvsFromScopes(cloneScopesFn(scopes.slice(captureDepth, e.depth)));
-    return { node: e.node, depth: e.depth, outerDepth: captureDepth, envScopes, envSig: sigFn(envScopes) };
+    return { ...e, ...boundPatch, outerDepth: captureDepth, envScopes, envSig: sigFn(envScopes) };
   });
 }
 
 function captureReturnIndexed(list, scopes, captureDepth, cloneScopesFn, sigFn) {
   if (!list?.length) return null;
-  return list.map((s) => (
-    s?.fns?.length
-      ? { ...s, fns: captureReturnFns(s.fns, scopes, captureDepth, cloneScopesFn, sigFn) }
-      : s
-  ));
+  return list.map((s) => {
+    if (!s) return s;
+    const fns = s.fns?.length ? captureReturnFns(s.fns, scopes, captureDepth, cloneScopesFn, sigFn) : s.fns;
+    const indexed = s.indexed?.length ? captureReturnIndexed(s.indexed, scopes, captureDepth, cloneScopesFn, sigFn) : s.indexed;
+    return fns !== s.fns || indexed !== s.indexed ? { ...s, fns, indexed } : s;
+  });
 }
 
 function recordCallReturnIndexed(callReturnIndexed, callNode, list) {
@@ -838,7 +881,8 @@ function runMultiTargetCall(entries, cloneFn, joinFn, getState, setState, runOne
 
 function snapCacheTag(s) {
   const f = (s.fns || []).map(fnEntryTag).join('+');
-  return `${s.isRawResp ? 'R' : ''}${s.isRawContent ? 'C' : ''}${s.isTailSummary ? 'T' : ''}${s.maybeUndefined ? 'U' : ''}${s.canInsertBefore ? 'O' : ''}${s.kind || 0}:${f}`;
+  const sub = s.indexed?.length ? `[${s.indexed.map(snapCacheTag).join(';')}]` : '';
+  return `${s.isRawResp ? 'R' : ''}${s.isRawContent ? 'C' : ''}${s.isTailSummary ? 'T' : ''}${s.maybeUndefined ? 'U' : ''}${s.canInsertBefore ? 'O' : ''}${s.kind || 0}:${f}${sub}`;
 }
 
 function capturedRawSignature(capturedScopes) {
@@ -1033,7 +1077,32 @@ function walkAndCollectArgSnaps(args, walkFn, makeSnap, lookupList, callIndexedS
   return out.some((s) => s?.isTailSummary) ? boundIndexedOrigins(out) : out;
 }
 
-function mergeTwoSnaps(ai, bi) {
+const MAX_INDEXED_ORIGINS = 8;
+const MAX_INDEXED_DEPTH = 4;
+
+function cloneNestedIndexed(list, depth = 0) {
+  if (!list?.length || depth >= MAX_INDEXED_DEPTH) return null;
+  return boundIndexedOrigins(list.map((s) => toCleanIndexedSnap(s, false, depth + 1)), depth + 1);
+}
+
+function mergeOptionalIndexed(a, b, depth = 0) {
+  if (depth >= MAX_INDEXED_DEPTH) return null;
+  if (a?.length && b?.length) return mergeSnapListsByIndex(a, b, depth + 1);
+  const only = a?.length ? a : (b?.length ? b : null);
+  return only ? cloneNestedIndexed(only, depth) : null;
+}
+
+function mergeNestedIndexedList(snaps, depth = 0) {
+  if (depth >= MAX_INDEXED_DEPTH) return null;
+  let merged = null;
+  for (const s of snaps) {
+    if (!s?.indexed?.length) continue;
+    merged = merged ? mergeSnapListsByIndex(merged, s.indexed, depth + 1) : cloneNestedIndexed(s.indexed, depth);
+  }
+  return merged;
+}
+
+function mergeTwoSnaps(ai, bi, depth = 0) {
   return {
     isRawResp: Boolean(ai.isRawResp || bi.isRawResp),
     isRawContent: Boolean(ai.isRawContent || bi.isRawContent),
@@ -1042,20 +1111,21 @@ function mergeTwoSnaps(ai, bi) {
     canInsertBefore: Boolean(ai.canInsertBefore || bi.canInsertBefore),
     kind: (ai.kind || 0) | (bi.kind || 0),
     fns: mergeUniqueFnLists(ai.fns || [], bi.fns || []),
+    indexed: mergeOptionalIndexed(ai.indexed, bi.indexed, depth),
   };
 }
 
-function mergeSnapListsByIndex(a, b) {
+function mergeSnapListsByIndex(a, b, depth = 0) {
   const len = Math.max(a.length, b.length);
   const out = [];
   for (let i = 0; i < len; i += 1) {
     const ai = getIndexedSnapAt(a, i);
     const bi = getIndexedSnapAt(b, i);
-    const merged = mergeTwoSnaps(ai || {}, bi || {});
+    const merged = mergeTwoSnaps(ai || {}, bi || {}, depth);
     if (!ai || !bi) merged.canInsertBefore = true;
     out.push(merged);
   }
-  return boundIndexedOrigins(out);
+  return boundIndexedOrigins(out, depth);
 }
 
 function collectBranchArrayElementSnaps(expr, makeSnap, lookupList, recurse, callIndexedSource) {
@@ -1102,10 +1172,16 @@ function collectArrayElementSnaps(expr, makeSnap, lookupList, callIndexedSource 
   if (cur.type === 'Identifier') return (lookupList(cur.name) || []).slice();
   const callList = lookupCallIndexed(callIndexedSource, cur);
   if (callList) return callList.slice();
+  const elemIdx = staticArrayIndex(cur);
+  if (elemIdx >= 0) {
+    const parentList = collectArrayElementSnaps(cur.object, makeSnap, lookupList, callIndexedSource);
+    const elemSnap = getIndexedSnapAt(parentList, elemIdx);
+    return elemSnap?.indexed ? elemSnap.indexed.slice() : [];
+  }
   return collectBranchArrayElementSnaps(cur, makeSnap, lookupList, collectArrayElementSnaps, callIndexedSource);
 }
 
-function mergeIterableElementSnaps(snaps) {
+function mergeIterableElementSnaps(snaps, depth = 0) {
   return {
     isRawResp: snaps.some((s) => Boolean(s && s.isRawResp)),
     isRawContent: snaps.some((s) => Boolean(s && s.isRawContent)),
@@ -1113,26 +1189,26 @@ function mergeIterableElementSnaps(snaps) {
     canInsertBefore: snaps.some((s) => Boolean(s && s.canInsertBefore)),
     kind: snaps.reduce((acc, s) => acc | (s ? (s.kind || 0) : 0), 0),
     fns: snaps.reduce((acc, s) => mergeUniqueFnLists(acc, (s && s.fns) || []), []),
+    indexed: mergeNestedIndexedList(snaps, depth),
   };
 }
 
 function hasInterestingSnap(snaps) {
   return Boolean(
     snaps && snaps.some((s) => s && (
-      s.isRawResp || s.isRawContent || s.maybeUndefined || s.canInsertBefore || s.kind || (s.fns && s.fns.length)
+      s.isRawResp || s.isRawContent || s.maybeUndefined || s.canInsertBefore || s.kind
+      || (s.fns && s.fns.length) || (s.indexed && s.indexed.length)
     )),
   );
 }
 
-const MAX_INDEXED_ORIGINS = 8;
-
-function boundIndexedOrigins(snaps) {
+function boundIndexedOrigins(snaps, depth = 0) {
   if (!snaps) return [];
   const tailIdx = snaps.findIndex((s) => s?.isTailSummary);
   if (tailIdx < 0 && snaps.length <= MAX_INDEXED_ORIGINS) return snaps.slice();
   const cut = tailIdx >= 0 ? Math.min(tailIdx, MAX_INDEXED_ORIGINS - 1) : MAX_INDEXED_ORIGINS - 1;
   const head = snaps.slice(0, cut);
-  head.push({ ...mergeIterableElementSnaps(snaps.slice(cut)), isTailSummary: true });
+  head.push({ ...mergeIterableElementSnaps(snaps.slice(cut), depth), isTailSummary: true });
   return head;
 }
 
@@ -1141,15 +1217,17 @@ function resolveIndexedListExpr(init, makeSnap, lookupList, callIndexedSource = 
   return snaps.length ? boundIndexedOrigins(snaps) : null;
 }
 
-function toCleanIndexedSnap(rawSnap, forceTail = false) {
+function toCleanIndexedSnap(rawSnap, forceTail = false, depth = 0) {
+  const s = rawSnap || {};
   return {
-    isRawResp: Boolean(rawSnap?.isRawResp),
-    isRawContent: Boolean(rawSnap?.isRawContent),
-    isTailSummary: Boolean(forceTail || rawSnap?.isTailSummary),
-    maybeUndefined: Boolean(rawSnap?.maybeUndefined),
+    isRawResp: Boolean(s.isRawResp),
+    isRawContent: Boolean(s.isRawContent),
+    isTailSummary: Boolean(forceTail || s.isTailSummary),
+    maybeUndefined: Boolean(s.maybeUndefined),
     canInsertBefore: false,
-    kind: rawSnap?.kind || 0,
-    fns: rawSnap?.fns || [],
+    kind: s.kind || 0,
+    fns: s.fns || [],
+    indexed: s.indexed?.length ? cloneNestedIndexed(s.indexed, depth) : null,
   };
 }
 
@@ -1559,6 +1637,12 @@ function applyHelperParamTaint(t, fnScope, recordHit) {
   else if (t.kind === 'arrFromRaw' && t.pattern.elements?.[0]) recordHit(t.pattern);
 }
 
+function applyNestedIndexedToTarget(target, snap, scope, bindRecurse) {
+  if (!snap.indexed?.length || !target) return;
+  if (target.type === 'Identifier') scope.indexedOrigins.set(target.name, snap.indexed.slice());
+  else if (target.type === 'ArrayPattern') bindRecurse(target, snap.indexed, scope);
+}
+
 // Origin-tracked lexical rule: tracks raw Anthropic SDK responses
 // (messages.create, messages.stream, finalMessage, createIbMessage, and
 // ledgerCall wrappers around them) and flags blind `content[0]` indexing or
@@ -1704,6 +1788,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       const t = taintFromOrigins(target, idx, snap.isRawResp, snap.isRawContent);
       if (t) applyHelperParamTaint(t, targetScope, recordHit);
       if (target?.type === 'Identifier' && snap.fns?.length) addLocalFns(targetScope, target.name, snap.fns);
+      applyNestedIndexedToTarget(target, snap, targetScope, bindArrayElementsFromIndexed);
       if (el.type === 'Identifier' && snap.maybeUndefined) targetScope.maybeUndefined.set(el.name, true);
     });
   };
@@ -1726,6 +1811,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     isRawContent: isRawContentExpr(arg, targetScopes, hasAnthropicSignal, callReturnOrigins),
     maybeUndefined: isAnthropicMaybeUndefined(arg, targetScopes),
     fns: resolveFnNodes(arg, targetScopes, callReturnFns, callReturnOrigins),
+    indexed: resolveIndexedListExpr(
+      arg,
+      (el) => makeAnthropicSnapIn(el, targetScopes),
+      (n) => lookupIndexedList(targetScopes, n),
+      callReturnOrigins,
+    ),
   });
 
   const makeAnthropicSnap = (arg) => makeAnthropicSnapIn(arg, scopes);
@@ -1737,10 +1828,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     callReturnOrigins,
   );
 
-  const makeAnthropicCallArgSnap = (arg) => ({
-    ...makeAnthropicSnap(arg),
-    indexed: resolveAnthropicInitIndexed(arg),
-  });
+  const makeAnthropicCallArgSnap = (arg) => makeAnthropicSnap(arg);
 
   const assignArrayRest = (arg, tail, assignRecurse) => {
     if (!tail.length) return;
@@ -1748,18 +1836,20 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     else if (arg?.type === 'ArrayPattern') assignRecurse(arg, tail);
   };
 
-  const assignArrayTarget = (target, snap) => {
+  const assignArrayTarget = (target, snap, assignRecurse) => {
     if (target?.type === 'Identifier') {
       const owner = findBindingScope(scopes, target.name);
       if (snap.isRawResp) owner.rawResponses.set(target.name, true);
       if (snap.isRawContent) owner.rawContentArrays.set(target.name, true);
       if (snap.fns?.length) addLocalFns(owner, target.name, snap.fns);
+      if (snap.indexed?.length) owner.indexedOrigins.set(target.name, snap.indexed.slice());
       return;
     }
     if (target?.type === 'ObjectPattern' && snap.isRawResp) {
       recordObjectPatternContent(target, scopes, true, recordHit, target);
-    } else if (target?.type === 'ArrayPattern' && target.elements?.[0] && snap.isRawContent) {
-      recordHit(target);
+    } else if (target?.type === 'ArrayPattern') {
+      if (target.elements?.[0] && snap.isRawContent) recordHit(target);
+      if (snap.indexed?.length) assignRecurse(target, snap.indexed);
     }
   };
 
@@ -1772,7 +1862,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       }
       const snap = getIndexedSnapAt(rightIndexed, idx);
       if (!snap) return;
-      assignArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap);
+      assignArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap, assignArrayElementsFromIndexed);
     });
   };
 
@@ -1920,9 +2010,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const fnNode = entry.node;
     if (activeHelpers.has(fnNode)) return;
     const params = fnNode.params || [];
+    const fullArgSnaps = entry.boundArgs?.length ? [...entry.boundArgs, ...argSnaps] : argSnaps;
     const paramsState = collectCallParamsState(
       params,
-      argSnaps,
+      fullArgSnaps,
       (target, snap, idx) => taintFromOrigins(target, idx, snap.isRawResp, snap.isRawContent),
     );
     const {
@@ -2323,13 +2414,34 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
+  const newAnthropicReturnCollector = (baseLen) => ({
+    baseLen,
+    state: null,
+    returnsRawResp: false,
+    returnsRawContent: false,
+    returnFns: [],
+    returnIndexed: null,
+  });
+
+  const mergeAnthropicReturnCollector = (dst, src, postRet) => {
+    dst.state = joinOptionalScopes(dst.state, postRet);
+    if (src.returnsRawResp) dst.returnsRawResp = true;
+    if (src.returnsRawContent) dst.returnsRawContent = true;
+    dst.returnFns = mergeUniqueFnLists(dst.returnFns, src.returnFns);
+    if (src.returnIndexed) {
+      dst.returnIndexed = dst.returnIndexed
+        ? mergeSnapListsByIndex(dst.returnIndexed, src.returnIndexed)
+        : src.returnIndexed;
+    }
+  };
+
   const applyFinalizerToReturns = (savedRet, finalizer, before) => {
-    if (!returnCollector) return;
-    const tryRet = returnCollector.state;
-    returnCollector.state = savedRet;
-    if (tryRet) {
-      const postRet = runFinalizerOnJump(tryRet, returnCollector.baseLen, finalizer, before);
-      returnCollector.state = joinOptionalScopes(returnCollector.state, postRet);
+    if (!savedRet) return;
+    const tryRet = returnCollector;
+    returnCollector = savedRet;
+    if (tryRet?.state) {
+      const postRet = runFinalizerOnJump(tryRet.state, savedRet.baseLen, finalizer, before);
+      if (postRet) mergeAnthropicReturnCollector(savedRet, tryRet, postRet);
     }
   };
 
@@ -2337,8 +2449,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const before = cloneScopes(scopes);
     const outerJumps = node.finalizer ? detachOuterJumps() : null;
     const hasRetFin = Boolean(node.finalizer && returnCollector);
-    const savedRet = hasRetFin ? returnCollector.state : null;
-    if (hasRetFin) returnCollector.state = null;
+    const savedRet = hasRetFin ? returnCollector : null;
+    if (hasRetFin) returnCollector = newAnthropicReturnCollector(savedRet.baseLen);
     const throwEntry = { baseLen: before.length, state: cloneScopes(before) };
     tryThrowStack.push(throwEntry);
     let tryRes;
@@ -2413,6 +2525,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const t = taintFromOrigins(decl.id, 0, elemSnap.isRawResp, elemSnap.isRawContent);
     if (t) applyHelperParamTaint(t, targetScope, recordHit);
     if (decl.id?.type === 'Identifier' && elemSnap.fns.length) setLocalFns(targetScope, decl.id.name, elemSnap.fns);
+    if (decl.id?.type === 'Identifier' && elemSnap.indexed?.length) targetScope.indexedOrigins.set(decl.id.name, elemSnap.indexed.slice());
+    else if (decl.id?.type === 'ArrayPattern' && elemSnap.indexed?.length) bindArrayElementsFromIndexed(decl.id, elemSnap.indexed, targetScope);
     applyAnthropicPatternDefaults(decl.id, targetScopeIdx, false);
     recordPossibleThrow();
   };
@@ -2424,8 +2538,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       if (elemSnap.isRawResp) owner.rawResponses.set(left.name, true);
       if (elemSnap.isRawContent) owner.rawContentArrays.set(left.name, true);
       if (elemSnap.fns.length) setLocalFns(owner, left.name, elemSnap.fns);
-    } else if (left.type === 'ArrayPattern' && left.elements?.[0] && elemSnap.isRawContent) {
-      recordHit(left);
+      if (elemSnap.indexed?.length) owner.indexedOrigins.set(left.name, elemSnap.indexed.slice());
+    } else if (left.type === 'ArrayPattern') {
+      if (left.elements?.[0] && elemSnap.isRawContent) recordHit(left);
+      if (elemSnap.indexed?.length) assignArrayElementsFromIndexed(left, elemSnap.indexed);
     } else if (left.type === 'ObjectPattern' && elemSnap.isRawResp) {
       recordObjectPatternContent(left, scopes, true, recordHit, left);
     }
@@ -2591,6 +2707,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     recordPossibleThrow();
   };
 
+  const applyLocalFnBind = (callNode, argSnaps) => {
+    if (!isNamedProp(callNode.callee, 'bind')) return;
+    const targetEntries = resolveFnNodes(callNode.callee.object, scopes, callReturnFns, callReturnOrigins);
+    if (targetEntries.length) recordCallReturnFns(callReturnFns, callNode, bindLocalFnEntries(targetEntries, argSnaps.slice(1)));
+  };
+
   const walkCall = (node) => {
     walk(node.callee);
     const indirectKind = indirectCallKind(node.callee);
@@ -2608,6 +2730,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     );
     applyObjectAssignMutation(node, rawArgSnaps);
     applyArrayPushMutation(node, rawArgSnaps);
+    applyLocalFnBind(node, rawArgSnaps);
     walkHelperCall(node, calleeEntries, effectiveArgSnaps);
     walkPromiseThen(node, receiverSnap);
     if (beforeOpt) {
@@ -3167,6 +3290,12 @@ function checkCronTimezone(file, src, ast) {
     kind: evalCronKind(arg, targetScopes, callReturnKinds),
     maybeUndefined: isCronMaybeUndefined(arg, targetScopes),
     fns: resolveFnNodes(arg, targetScopes, callReturnFns, callReturnIndexed),
+    indexed: resolveIndexedListExpr(
+      arg,
+      (el) => makeCronSnapIn(el, targetScopes),
+      (n) => lookupIndexedList(targetScopes, n),
+      callReturnIndexed,
+    ),
   });
 
   const makeCronSnap = (arg) => makeCronSnapIn(arg, scopes);
@@ -3178,10 +3307,7 @@ function checkCronTimezone(file, src, ast) {
     callReturnIndexed,
   );
 
-  const makeCronCallArgSnap = (arg) => ({
-    ...makeCronSnap(arg),
-    indexed: resolveCronInitIndexed(arg),
-  });
+  const makeCronCallArgSnap = (arg) => makeCronSnap(arg);
 
   const bindCronArrayFromIndexed = (pattern, initIndexed, targetScope) => {
     pattern.elements?.forEach((el, idx) => {
@@ -3198,6 +3324,7 @@ function checkCronTimezone(file, src, ast) {
       const t = cronTaintFromKind(target, idx, snap.kind);
       if (t) recordCronBinding(t.pattern, t.kind, targetScope, false);
       if (target?.type === 'Identifier' && snap.fns?.length) addLocalFns(targetScope, target.name, snap.fns);
+      applyNestedIndexedToTarget(target, snap, targetScope, bindCronArrayFromIndexed);
       if (el.type === 'Identifier' && snap.maybeUndefined) targetScope.maybeUndefined.set(el.name, true);
     });
   };
@@ -3208,15 +3335,18 @@ function checkCronTimezone(file, src, ast) {
     else if (arg?.type === 'ArrayPattern') assignRecurse(arg, tail);
   };
 
-  const assignCronArrayTarget = (target, snap) => {
+  const assignCronArrayTarget = (target, snap, assignRecurse) => {
     if (target?.type === 'Identifier') {
       const owner = findCronOwnerScope(scopes, target.name);
       if (snap.kind) owner.bindings.set(target.name, snap.kind);
       if (snap.fns?.length) addLocalFns(owner, target.name, snap.fns);
+      if (snap.indexed?.length) owner.indexedOrigins.set(target.name, snap.indexed.slice());
       return;
     }
     if (target?.type === 'ObjectPattern' && (snap.kind & CRON_OBJ)) {
       recordCronObjectPattern(target, (name) => findCronOwnerScope(scopes, name));
+    } else if (target?.type === 'ArrayPattern' && snap.indexed?.length) {
+      assignRecurse(target, snap.indexed);
     }
   };
 
@@ -3229,7 +3359,7 @@ function checkCronTimezone(file, src, ast) {
       }
       const snap = getIndexedSnapAt(rightIndexed, idx);
       if (!snap) return;
-      assignCronArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap);
+      assignCronArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap, assignCronArrayFromIndexed);
     });
   };
 
@@ -3426,13 +3556,32 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
+  const newCronReturnCollector = (baseLen) => ({
+    baseLen,
+    state: null,
+    returnKind: CRON_NONE,
+    returnFns: [],
+    returnIndexed: null,
+  });
+
+  const mergeCronReturnCollector = (dst, src, postRet) => {
+    dst.state = joinOptionalScopes(dst.state, postRet, joinCronScopes);
+    dst.returnKind |= src.returnKind;
+    dst.returnFns = mergeUniqueFnLists(dst.returnFns, src.returnFns);
+    if (src.returnIndexed) {
+      dst.returnIndexed = dst.returnIndexed
+        ? mergeSnapListsByIndex(dst.returnIndexed, src.returnIndexed)
+        : src.returnIndexed;
+    }
+  };
+
   const applyCronFinalizerToReturns = (savedRet, finalizer, before) => {
-    if (!returnCollector) return;
-    const tryRet = returnCollector.state;
-    returnCollector.state = savedRet;
-    if (tryRet) {
-      const postRet = runCronFinalizerOnJump(tryRet, returnCollector.baseLen, finalizer, before);
-      returnCollector.state = joinOptionalScopes(returnCollector.state, postRet, joinCronScopes);
+    if (!savedRet) return;
+    const tryRet = returnCollector;
+    returnCollector = savedRet;
+    if (tryRet?.state) {
+      const postRet = runCronFinalizerOnJump(tryRet.state, savedRet.baseLen, finalizer, before);
+      if (postRet) mergeCronReturnCollector(savedRet, tryRet, postRet);
     }
   };
 
@@ -3464,8 +3613,8 @@ function checkCronTimezone(file, src, ast) {
     const before = cloneCronScopes(scopes);
     const outerJumps = node.finalizer ? detachCronOuterJumps() : null;
     const hasRetFin = Boolean(node.finalizer && returnCollector);
-    const savedRet = hasRetFin ? returnCollector.state : null;
-    if (hasRetFin) returnCollector.state = null;
+    const savedRet = hasRetFin ? returnCollector : null;
+    if (hasRetFin) returnCollector = newCronReturnCollector(savedRet.baseLen);
     const throwEntry = { baseLen: before.length, state: cloneCronScopes(before) };
     tryThrowStack.push(throwEntry);
     let tryRes;
@@ -3568,25 +3717,37 @@ function checkCronTimezone(file, src, ast) {
     return exitState;
   };
 
+  const bindCronForOfVarDecl = (decl, targetScopeIdx, elemSnap) => {
+    const targetScope = scopes[targetScopeIdx];
+    recordCronBinding(decl.id, elemSnap.kind, targetScope, false);
+    if (decl.id?.type === 'Identifier' && elemSnap.fns.length) setLocalFns(targetScope, decl.id.name, elemSnap.fns);
+    applyNestedIndexedToTarget(decl.id, elemSnap, targetScope, bindCronArrayFromIndexed);
+    applyCronPatternDefaults(decl.id, targetScopeIdx, false);
+    recordPossibleThrow();
+  };
+
+  const bindCronForOfExprLeft = (left, elemSnap) => {
+    recordCronBinding(left, elemSnap.kind, scopes, true);
+    if (left.type === 'Identifier') {
+      const owner = findCronOwnerScope(scopes, left.name);
+      if (elemSnap.fns.length) setLocalFns(owner, left.name, elemSnap.fns);
+      if (elemSnap.indexed?.length) owner.indexedOrigins.set(left.name, elemSnap.indexed.slice());
+    } else if (left.type === 'ArrayPattern' && elemSnap.indexed?.length) {
+      assignCronArrayFromIndexed(left, elemSnap.indexed);
+    }
+    applyCronPatternDefaults(left, -1, true);
+    recordPossibleThrow();
+  };
+
   const bindCronForOfLeft = (left, elemSnap) => {
     if (!left) return;
     if (left.type === 'VariableDeclaration') {
       const decl = left.declarations?.[0];
       if (!decl) return;
-      const targetScopeIdx = left.kind === 'var' ? findFunctionScopeIdx(scopes) : scopes.length - 1;
-      const targetScope = scopes[targetScopeIdx];
-      recordCronBinding(decl.id, elemSnap.kind, targetScope, false);
-      if (decl.id?.type === 'Identifier' && elemSnap.fns.length) setLocalFns(targetScope, decl.id.name, elemSnap.fns);
-      applyCronPatternDefaults(decl.id, targetScopeIdx, false);
-      recordPossibleThrow();
+      bindCronForOfVarDecl(decl, left.kind === 'var' ? findFunctionScopeIdx(scopes) : scopes.length - 1, elemSnap);
       return;
     }
-    recordCronBinding(left, elemSnap.kind, scopes, true);
-    if (left.type === 'Identifier' && elemSnap.fns.length) {
-      setLocalFns(findCronOwnerScope(scopes, left.name), left.name, elemSnap.fns);
-    }
-    applyCronPatternDefaults(left, -1, true);
-    recordPossibleThrow();
+    bindCronForOfExprLeft(left, elemSnap);
   };
 
   const walkCronLoop = (node) => {
@@ -3763,11 +3924,12 @@ function checkCronTimezone(file, src, ast) {
     const fnNode = entry.node;
     if (activeHelpers.has(fnNode)) return;
     const params = fnNode.params || [];
+    const fullArgSnaps = entry.boundArgs?.length ? [...entry.boundArgs, ...argSnaps] : argSnaps;
     const {
       slots, explicitTaints, explicitFns, explicitIndexed, explicitUndefs, restSnaps, defaultIdxs,
     } = collectCallParamsState(
       params,
-      argSnaps,
+      fullArgSnaps,
       (target, snap, idx) => cronTaintFromKind(target, idx, snap.kind),
     );
     const { captured, effectDepth } = buildHelperCapturedScopes(entry, scopes, cloneCronScopes);
@@ -3913,9 +4075,11 @@ function checkCronTimezone(file, src, ast) {
 
   const applyCronBindCall = (callNode, rawArgSnaps) => {
     if (!isNamedProp(callNode.callee, 'bind')) return;
+    const boundArgs = rawArgSnaps.slice(1);
+    const targetEntries = resolveFnNodes(callNode.callee.object, scopes, callReturnFns, callReturnIndexed);
+    if (targetEntries.length) recordCallReturnFns(callReturnFns, callNode, bindLocalFnEntries(targetEntries, boundArgs));
     const baseKind = evalCronKind(callNode.callee.object, scopes, callReturnKinds);
     if (!(baseKind & CRON_FN_ANY)) return;
-    const boundArgs = rawArgSnaps.slice(1);
     const nextKind = applyCronBindArgs(baseKind, boundArgs, hasUnknownBindSpread(callNode.arguments, boundArgs));
     if (nextKind) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | nextKind);
   };
