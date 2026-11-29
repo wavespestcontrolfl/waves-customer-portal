@@ -608,5 +608,47 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       jest.dontMock('../services/scheduling/departure-time');
       jest.dontMock('../services/technician-eligibility');
     });
+
+    it('marks every booked hour of a multi-start grouped visit as exclusive in routeFitsSharedHour', () => {
+      const g1 = makeStop('g1', '13:00', { lat: 27.4989, lng: -82.5748, est: 45, visitId: 'visit-group-1', routeOrder: 1 });
+      const g2 = makeStop('g2', '14:00', { lat: 27.4989, lng: -82.5748, est: 45, visitId: 'visit-group-1', routeOrder: 2 });
+      const overlapHour14 = makeStop('s14', '14:00', { lat: 27.5005, lng: -82.5730, est: 30, routeOrder: 3 });
+
+      expect(routeFitsSharedHour({ stops: [g1, g2, overlapHour14], origin: HQ, departureMin: 8 * 60 })).toMatchObject({
+        fits: false,
+        reason: 'exclusive_stop_overlap',
+        hour: 14,
+      });
+    });
+
+    it('suppresses a verified morning shared pair in day-quality even when an unrelated grouped afternoon visit exists', () => {
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      const a = makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 });
+      const b = makeStop('b', '09:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2 });
+      const g1 = makeStop('g1', '14:00', { lat: 27.5020, lng: -82.5710, est: 35, visitId: 'v-afternoon', routeOrder: 3 });
+      const g2 = makeStop('g2', '14:00', { lat: 27.5020, lng: -82.5710, est: 35, visitId: 'v-afternoon', routeOrder: 4 });
+
+      const quality = measureDayQuality(RouteOptimizer, [a, b, g1, g2], { home: HQ, modeledDepartureMinutes: 8 * 60 });
+      expect(quality.uncertaintyReasons).toContain('grouped_work_requires_review');
+      expect(quality.doubleBookedVisits).toEqual([]);
+    });
+
+    it('enforces the return cutoff for non-overlapping 17:00-18:00 candidate placements for hired techs while keeping admin flexible', () => {
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      const farSouth = makeStop('late-south', '17:00', { lat: 27.2500, lng: -82.5000, est: 40 });
+      const placement = { windows: [{ start: '17:00', end: '18:00' }] };
+      const baseCtx = {
+        service: farSouth,
+        geo: { lat: farSouth.lat, lng: farSouth.lng },
+        cand: { technician_id: 'tech-1', date: '2026-12-05', start_time: '17:00', end_time: '18:00' },
+        dayStopList: [],
+        home: HQ,
+        departureMin: 8 * 60,
+        shift: null,
+      };
+      // Non-overlapping 17:00-18:00 far south returns ~18:10 -> taken (blocked) for hired tech, allowed for admin!
+      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, role: 'technician' })).toBe(true);
+      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, role: 'admin' })).toBe(false);
+    });
   });
 });

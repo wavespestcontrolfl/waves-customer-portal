@@ -16,10 +16,10 @@ const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
 const { sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs } = require('./shared-arrival-windows');
 
-function resolveDoubleBookedVisits(stops, simulation) {
+function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin } = {}) {
   const pairs = doubleBookedPairs(stops);
   if (!sharedArrivalWindowsLive()) return pairs;
-  return filterVerifiedDoubleBookedPairs({ pairs, stops, simulation });
+  return filterVerifiedDoubleBookedPairs({ pairs, stops, simulation, origin, departureMin });
 }
 
 // Two customers promised the same technician at the same time. Staff and
@@ -272,7 +272,7 @@ function measureDayQuality(RouteOptimizer, stops, {
   // simulation; an overloaded route still needs measurable lateness here.
   const simulation = !missingCoordinates.length && !grouped
     ? simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: modeledDeparture, reportLate: true, origin: home, end: home }) : null;
-  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation);
+  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { origin: home || RouteOptimizer.HQ, departureMin: modeledDeparture });
   const budget = !unknown.length && simulation
     ? targetReturnMinutes - departureMinutes - serviceMinutes - simulation.travelMin - breakMinutes : null;
   return {

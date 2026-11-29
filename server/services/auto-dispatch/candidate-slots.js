@@ -590,6 +590,41 @@ function sharedSlotFits(placement, overlaps, sharedCtx) {
   return verdict.fits === true;
 }
 
+function placementEndMin(placement) {
+  return Math.max(0, ...placement.windows.map((w) => hhmmToMin(w.end) || 0));
+}
+
+function latePlacementWithinReturnCutoff(placement, sharedCtx) {
+  if (!sharedCtx || !sharedArrivalWindowsLive()) return true;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  const policy = packingPolicyForTech({ role, shift });
+  if (policy.returnByMin == null) return true;
+  const endMin = placementEndMin(placement);
+  const cutoffGateStart = shift ? Math.min(DAY_CLOSE, policy.returnByMin - 60) : DAY_CLOSE;
+  if (endMin <= cutoffGateStart) return true;
+  if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
+  const w = placement.windows[0];
+  const candidateStop = {
+    ...service,
+    lat: geo.lat,
+    lng: geo.lng,
+    technician_id: cand.technician_id,
+    window_start: w.start,
+    window_end: w.end,
+    route_order: null,
+  };
+  const techStops = (dayStopList || []).filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id));
+  const verdict = routeFitsSharedHour({
+    stops: [...techStops, candidateStop],
+    origin: home,
+    departureMin,
+    returnByMin: policy.returnByMin,
+    allowEqualHourPermutations: true,
+    candidateId: candidateStop.id,
+  });
+  return verdict.fits === true;
+}
+
 function slotTaken(placement, occupied, sharedCtx = null) {
   if (!placement) return true;
   const overlaps = [];
@@ -600,7 +635,7 @@ function slotTaken(placement, occupied, sharedCtx = null) {
       if (windowsOverlap(s, e, o.startMin, o.endMin)) overlaps.push(o);
     }
   }
-  if (!overlaps.length) return false;
+  if (!overlaps.length) return !latePlacementWithinReturnCutoff(placement, sharedCtx);
   return !sharedSlotFits(placement, overlaps, sharedCtx);
 }
 
@@ -1086,7 +1121,7 @@ const slotTechId = (slot) => slot.technician && slot.technician.id;
 const isTerritoryHolder = (techId, h) => String(techId) === String(h.territoryTechId)
   || (!!h.territoryCoverId && String(techId) === String(h.territoryCoverId));
 const HARD_FILTERS = [
-  ['after_hours', (slot) => hhmmToMin(slot.end_time) > (sharedArrivalWindowsLive() ? PACK_CLOSE_MIN : DAY_CLOSE)],
+  ['after_hours', (slot, h) => hhmmToMin(slot.end_time) > (sharedArrivalWindowsLive() && !h.service?.visit_id ? PACK_CLOSE_MIN : DAY_CLOSE)],
   ['blackout', (slot, h) => inBlackout(slot.date, h.prefs.blackout)],
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
   ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],

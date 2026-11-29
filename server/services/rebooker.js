@@ -283,29 +283,48 @@ function isScopedProbeInEffect({ keptTechId, updates, occupancyGateEnd, options,
   return sharedHourAllowed || (options.occupancyTechBlind !== true && techScopedConfirmActive());
 }
 
+const SHARED_LATE_HOUR_START_MIN = 17 * 60;
+
 async function resolveSharedArrivalRebookerClash({
   trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed,
 }) {
-  if (!sharedHourAllowed || !occupancyClash || !occupancyClash.length) return { cleared: false, routeOrder: null };
+  if (!sharedHourAllowed) return { blocked: false, cleared: false, routeOrder: null };
+  const hasClash = Array.isArray(occupancyClash) && occupancyClash.length > 0;
+  const { parseHHMM } = require('./scheduling/window-rules');
+  const endMin = parseHHMM(occupancyGateEnd);
+  const needsLateReturnCheck = !hasClash && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
+  if (!hasClash && !needsLateReturnCheck) return { blocked: false, cleared: false, routeOrder: null };
   const {
-    isHardConflictRow, canShareHour, hasUsableCoords, loadServiceCoordsForSharedCheck, verifyTechDaySharedHours,
+    isHardConflictRow, canShareHour, hasUsableCoords, loadServiceCoordsForSharedCheck,
+    verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
   } = require('./scheduling/shared-arrival-windows');
-  if (occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return { cleared: false, routeOrder: null };
+  if (hasClash && occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) {
+    return { blocked: false, cleared: false, routeOrder: null };
+  }
   const coords = hasUsableCoords(service)
     ? { lat: Number(service.lat), lng: Number(service.lng) }
     : await loadServiceCoordsForSharedCheck(trx, serviceId);
-  if (!coords) return { cleared: false, routeOrder: null };
   const candidateStop = {
     ...service,
     id: serviceId,
     technician_id: keptTechId,
     window_start: updates.window_start,
     window_end: occupancyGateEnd,
-    lat: coords.lat,
-    lng: coords.lng,
+    lat: coords ? coords.lat : null,
+    lng: coords ? coords.lng : null,
     route_order: null,
   };
-  if (!canShareHour(candidateStop)) return { cleared: false, routeOrder: null };
+  if (!hasClash) {
+    const verdict = await verifyNonOverlappingReturnCutoff(trx, {
+      dateStr: newDateStr,
+      techId: keptTechId,
+      candidateStop,
+      serviceId,
+      excludeServiceIds,
+    });
+    return { blocked: verdict.fits !== true, cleared: false, routeOrder: null };
+  }
+  if (!coords || !canShareHour(candidateStop)) return { blocked: false, cleared: false, routeOrder: null };
   const verdict = await verifyTechDaySharedHours(trx, {
     dateStr: newDateStr,
     techId: keptTechId,
@@ -316,7 +335,15 @@ async function resolveSharedArrivalRebookerClash({
     enforceReturnBySix: true,
     allowEqualHourPermutations: true,
   });
-  return { cleared: verdict.fits === true, routeOrder: verdict.fits ? verdict.order : null };
+  return {
+    blocked: false,
+    cleared: verdict.fits === true,
+    routeOrder: verdict.fits ? verdict.order : null,
+  };
+}
+
+function shouldRejectOccupancy(occupancyClash, sharedCheck) {
+  return (occupancyClash.length > 0 && !sharedCheck.cleared) || sharedCheck.blocked === true;
 }
 
 async function persistSharedArrivalRouteOrder(trx, routeOrder) {
@@ -2660,8 +2687,8 @@ class SmartRebooker {
           excludeServiceIds: probeExcludeIds, occupancyClash, sharedHourAllowed,
         });
         sharedRouteOrder = sharedCheck.routeOrder;
-        if (occupancyClash.length && !sharedCheck.cleared) {
-          arrivalWarning = occupancyClash[0].warning || null;
+        if (shouldRejectOccupancy(occupancyClash, sharedCheck)) {
+          arrivalWarning = occupancyClash[0]?.warning || null;
           if (!overlapAdvisory) {
             // Same failure mode as the kept-tech check so every caller's
             // 409/SLOT_TAKEN handling works unchanged.

@@ -186,6 +186,24 @@ function collapsePhysicalStops(orderedRows) {
   return groups.map(summarizePhysicalStop);
 }
 
+function groupOccupiedHours(rows, startMin, grouped) {
+  const hourSet = new Set();
+  let summedSpan = 0;
+  for (const r of rows) {
+    const start = parseHHMM(r.window_start);
+    const width = rowSlotWidthMin(r);
+    summedSpan += width;
+    if (start == null) continue;
+    for (const h of coveredHours(start, width)) hourSet.add(h);
+  }
+  // A grouped/combined visit (visit_id or v2 allocation) also occupies the summed
+  // span of its members from its anchor, so stacked-start groups stay exclusive too.
+  if (grouped && startMin != null && summedSpan > 0) {
+    for (const h of coveredHours(startMin, summedSpan)) hourSet.add(h);
+  }
+  return [...hourSet].sort((a, b) => a - b);
+}
+
 function summarizePhysicalStop(group) {
   const lead = group.rows[0];
   const starts = group.rows.map((r) => parseHHMM(r.window_start)).filter((v) => v != null);
@@ -211,7 +229,7 @@ function summarizePhysicalStop(group) {
     startMin,
     widthMin,
     workMin,
-    hours: startMin != null ? coveredHours(startMin, widthMin) : [],
+    hours: groupOccupiedHours(group.rows, startMin, group.grouped),
     shareable,
   };
 }
@@ -372,22 +390,36 @@ function precheckStopsForSharedRoute(stops) {
 
 /**
  * Filter day-quality.js doubleBookedPairs: suppress a pair ONLY when the day's
- * already-computed simulation proves zero lateness with ARRIVAL_MARGIN_MIN
- * cushion AND that pair's hour is a valid shared arrival window (<=2 shareable
- * physical stops, aligned on the hour). Any infeasible/3-stop/exclusive overlap
- * stays reported as a real double-booking.
+ * route simulation proves zero lateness with ARRIVAL_MARGIN_MIN cushion AND
+ * that pair's hour is a valid shared arrival window (<=2 shareable physical
+ * stops, aligned on the hour). When `simulation` is null solely because an
+ * unrelated `visit_id` grouped stop exists on the day (and every stop has
+ * usable coordinates), run a local group-aware route simulation so an
+ * unrelated afternoon group does not trigger false morning double-booking alerts.
  */
+function resolveDayQualitySimulation(ordered, simulation, { origin, departureMin }) {
+  if (simulation) return simulation;
+  if (!origin || !Number.isFinite(departureMin)) return null;
+  if (precheckStopsForSharedRoute(ordered)) return null;
+  return simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, {
+    startMin: departureMin, origin, end: origin, reportLate: true,
+  });
+}
+
 function filterVerifiedDoubleBookedPairs({
   pairs,
   stops,
   simulation,
+  origin = null,
+  departureMin = null,
   marginMin = ARRIVAL_MARGIN_MIN,
   maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
 } = {}) {
   if (!Array.isArray(pairs) || pairs.length === 0) return pairs || [];
-  if (!simulation) return pairs;
   const ordered = currentOrder(stops || []);
-  if (!arrivalsKeepMargin(simulation, ordered, marginMin)) return pairs;
+  const sim = resolveDayQualitySimulation(ordered, simulation, { origin, departureMin });
+  if (!sim) return pairs;
+  if (!arrivalsKeepMargin(sim, ordered, marginMin)) return pairs;
   const physical = collapsePhysicalStops(ordered);
   const occ = checkSharedHourOccupancy(physical, { maxPerHour });
   const verifiedHours = new Set(occ.sharedHours);
@@ -528,6 +560,50 @@ async function loadServiceCoordsForSharedCheck(conn, serviceId) {
   }
 }
 
+/**
+ * Verify a non-overlapping automatic placement obeys the technician's role/shift
+ * return-by cutoff (`home 6` or earlier shift end). Admin with no explicit shift
+ * has no return cutoff and passes immediately; hired technicians and shifted
+ * technicians must prove simulated `returnAtMin <= returnByMin` (fail closed).
+ */
+async function verifyNonOverlappingReturnCutoff(conn, {
+  dateStr,
+  techId,
+  candidateStop,
+  serviceId,
+  excludeServiceIds = [],
+  shift = undefined,
+} = {}) {
+  if (!conn || !dateStr || !techId || !candidateStop) return { fits: false, reason: 'missing_context' };
+  try {
+    const day = await loadTechDayForSharedCheck(conn, {
+      dateStr, techId, shift, loadShift: true,
+    });
+    const policy = packingPolicyForTech({ role: day.role, shift: day.shift });
+    if (policy.returnByMin == null) return { fits: true, reason: null };
+    const endMin = parseHHMM(candidateStop.window_end)
+      ?? ((parseHHMM(candidateStop.window_start) ?? 0) + rowSlotWidthMin(candidateStop));
+    // Only gate placements that enter the newly unlocked >17:00 window or the final hour of an explicit shift.
+    const cutoffGateStart = day.shift ? Math.min(17 * 60, policy.returnByMin - 60) : 17 * 60;
+    if (endMin <= cutoffGateStart) return { fits: true, reason: null };
+    const excluded = new Set((excludeServiceIds || []).map(String));
+    if (serviceId != null) excluded.add(String(serviceId));
+    const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
+    combined.push(candidateStop);
+    return routeFitsSharedHour({
+      stops: combined,
+      origin: day.origin,
+      departureMin: day.departureMin,
+      blockedIntervals: day.blockedIntervals,
+      returnByMin: policy.returnByMin,
+      allowEqualHourPermutations: true,
+      candidateId: candidateStop.id,
+    });
+  } catch {
+    return { fits: false, reason: 'verification_error' };
+  }
+}
+
 module.exports = {
   MAX_STOPS_PER_SHARED_HOUR,
   ARRIVAL_MARGIN_MIN,
@@ -551,4 +627,5 @@ module.exports = {
   loadTechDayForSharedCheck,
   loadServiceCoordsForSharedCheck,
   verifyTechDaySharedHours,
+  verifyNonOverlappingReturnCutoff,
 };
