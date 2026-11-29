@@ -25,6 +25,7 @@ const { _internals: twoStopClearInternals } = require('../services/auto-dispatch
 const { _internals: twoWaySwapInternals } = require('../services/auto-dispatch/two-way-swap');
 const { attachDriveLegs } = require('../services/scheduling/stop-drive-legs');
 const { attachPlannedBlocks } = require('../services/scheduling/planned-blocks');
+const { coVisitOnSiteMinutes } = require('../services/scheduling/day-quality');
 
 describe('tech-ramp helpers', () => {
   test('normalizeRampMinutes clamps out-of-range and non-integer inputs safely to 0', () => {
@@ -468,5 +469,25 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
     const expectedLate75 = (10 * 60 + 75 + drive12) - (9 * 60 + 120);
     expect(expectedLate75).toBeGreaterThan(15);
     expect(partial[2].driveLateMin).toBe(expectedLate75);
+  });
+
+  test('day-replan buildPlannerStops and day-quality coVisitOnSiteMinutes charge one ramp buffer across visit_id members', () => {
+    const pin = { lat: 27.4, lng: -82.5 };
+    const vRows = [
+      {
+        id: 'vp1', customer_id: 1, technician_id: 't1', visit_id: 'vg-plan',
+        window_start: '09:00:00', window_end: '09:30:00', estimated_duration_minutes: 30,
+        ramp_extra_minutes: 15, ...pin,
+      },
+      {
+        id: 'vp2', customer_id: 1, technician_id: 't1', visit_id: 'vg-plan',
+        window_start: '09:00:00', window_end: '09:30:00', estimated_duration_minutes: 30,
+        ramp_extra_minutes: 15, ...pin,
+      },
+    ];
+    const stops = dayReplanInternals.buildPlannerStops(vRows.map((row) => [{ row, why: null, pref: null }]));
+    expect(stops.map((s) => s.workMin)).toEqual([45, 30]);
+    expect(stops.reduce((sum, s) => sum + s.workMin, 0)).toBe(75);
+    expect(coVisitOnSiteMinutes(vRows)).toBe(75);
   });
 });

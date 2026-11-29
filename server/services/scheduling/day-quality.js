@@ -1,6 +1,6 @@
 /** Planned route measurements. No writes, geocoding, traffic calls or invented
  * stop capacity. Gross calendar gaps are not automatically bookable time. */
-const { currentOrder, effectiveWindowRange, simulateArrivalRoute, workDuration, isCoVisitPair,
+const { currentOrder, effectiveWindowRange, simulateArrivalRoute, baseWorkDuration, workDuration, isCoVisitPair,
   startCoVisitChain, advanceCoVisit } = require('../route-reorder-window-fit');
 const { allocationKey, occupiedRows } = require('./visit-capacity');
 const { isHoldStop } = require('./travel-gap');
@@ -140,6 +140,7 @@ function coVisitOnSiteMinutes(stops, { sumAllocations = true } = {}) {
   const ordered = currentOrder(stops);
   const allocations = sumAllocations ? allocationTotals(ordered) : new Map();
   let total = [...allocations.values()].reduce((sum, minutes) => sum + minutes, 0);
+  const seenVisitIds = new Set();
   let chain = null;
   let chainTail = null;
   for (const stop of ordered) {
@@ -148,6 +149,17 @@ function coVisitOnSiteMinutes(stops, { sumAllocations = true } = {}) {
       chain = null;
       chainTail = null;
       continue;
+    }
+    if (stop.visit_id != null) {
+      const vid = String(stop.visit_id);
+      if (seenVisitIds.has(vid)) {
+        if (chain) total += chain.coMerged;
+        total += baseWorkDuration(stop);
+        chain = null;
+        chainTail = stop;
+        continue;
+      }
+      seenVisitIds.add(vid);
     }
     if (chainTail && isCoVisitPair(effectiveWindowRange, chainTail, stop)) {
       chain = advanceCoVisit(chain, stop);

@@ -65,7 +65,7 @@ const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy')
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { annotateRowRamps, normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('../scheduling/departure-time');
-const { workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
+const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
@@ -529,7 +529,7 @@ function mergeGroupPrefs(group) {
  * One planner stop for a group of entries: a lone row, or a co-visit group (same customer, property and window)
  * merged into ONE stop charged the co-visit helpers' on-site minutes, so the search can never separate it.
  */
-function plannerStop(group) {
+function plannerStop(group, { omitRamp = false } = {}) {
   const lead = group[0].row;
   const start = hhmmToMin(lead.window_start);
   // A booked end is the window; with none, the visit holds its estimated duration (as rowHours and the app's occupancy do), else 60.
@@ -543,12 +543,23 @@ function plannerStop(group) {
     slotWidthMin: Math.max(...group.map((e) => widthOf(e.row))),
     // No booked end: a move keeps it open (the writer clears the end instead of persisting one) and a rollback restores NULL.
     openEnd: group.length === 1 && !lead.window_end,
-    workMin: group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : workDuration(lead),
+    workMin: group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : (omitRamp ? baseWorkDuration(lead) : workDuration(lead)),
     // The longest stored length of its rows: with the window, the block a shift must hold (planner closeByWork).
     storedMin: Math.max(0, ...group.map((e) => Number(e.row.estimated_duration_minutes) || 0)),
     movable: !conflict && group.every((e) => !e.why),
     pref,
   };
+}
+
+/** Charge a single Month-1 ramp buffer across all members of a multi-member visit_id group. */
+function buildPlannerStops(groups) {
+  const seenVisits = new Set();
+  return groups.map((group) => {
+    const vid = group.length === 1 && group[0].row.visit_id != null ? String(group[0].row.visit_id) : null;
+    const omitRamp = vid != null && seenVisits.has(vid);
+    if (vid != null) seenVisits.add(vid);
+    return plannerStop(group, { omitRamp });
+  });
 }
 
 /** Every stop that keeps its hour and why; a fixed stop that already overlapped a block as booked carries a note. */
@@ -664,7 +675,7 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   syncCoVisitReasons(groups);
   const leaderOf = new Map(rowGroups.flatMap((g) => g.map((r) => [String(r.id), g[0].id])));
   const { staleReasons, baselines } = baselinesFor(rows);
-  const stops = groups.map(plannerStop);
+  const stops = buildPlannerStops(groups);
   const result = planDay({
     stops,
     origin,
@@ -1108,7 +1119,7 @@ function applyDeps() {
   };
 }
 
-module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
+module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
   limitToldShift, toldStartsOnDate, toldFactsOf, TOLD_SHIFT_MIN,
   // The booking-time make-room check (scheduling/booking-make-room.js) reads a day, a preference and a leg the same way.
   loadDayStops, loadPref, legMin,
