@@ -1227,6 +1227,73 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
     });
+
+    test('distinguishes unawaited async helper effects from awaited ones and propagates helper return origins', () => {
+      expect(ruleIds('server/services/unawaited-async-helper.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          async function normalizeLater() {
+            await Promise.resolve();
+            response = stripThinkingBlocks(response);
+          }
+          normalizeLater();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/awaited-async-helper.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          async function normalizeLater() {
+            await Promise.resolve();
+            response = stripThinkingBlocks(response);
+          }
+          await normalizeLater();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/helper-return-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          async function load() {
+            return client.messages.create({ model: 'x', messages: [] });
+          }
+          const response = await load();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-arrow-return-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        function run(client) {
+          const load = () => client.messages.create({ model: 'x', messages: [] });
+          return load().content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-return-sanitized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          async function loadSafe() {
+            const raw = await client.messages.create({ model: 'x', messages: [] });
+            return stripThinkingBlocks(raw);
+          }
+          const response = await loadSafe();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+    });
   });
 
   describe('node-cron-requires-et-timezone', () => {
@@ -1498,6 +1565,49 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const nodeCron = require('node-cron');
         function schedule(expr, fn, opts) { return nodeCron.schedule(expr, fn, opts); }
         module.exports = { schedule };
+      `)).toEqual([]);
+    });
+
+    test('preserves cron across unawaited async helpers and propagates helper return origins', () => {
+      expect(ruleIds('server/services/cron-unawaited-clear.js', `
+        let { schedule } = require('node-cron');
+        async function clearLater() {
+          await Promise.resolve();
+          schedule = () => {};
+        }
+        async function run() {
+          clearLater();
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-awaited-clear.js', `
+        let { schedule } = require('node-cron');
+        async function clearLater() {
+          await Promise.resolve();
+          schedule = () => {};
+        }
+        async function run() {
+          await clearLater();
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-helper-return.js', `
+        function getScheduler() {
+          return require('node-cron').schedule;
+        }
+        const sched = getScheduler();
+        sched('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-helper-return-safe.js', `
+        function getScheduler() {
+          return require('node-cron').schedule;
+        }
+        getScheduler()('0 8 * * *', () => {}, { timezone: 'America/New_York' });
       `)).toEqual([]);
     });
   });
