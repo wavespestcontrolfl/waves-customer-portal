@@ -20,6 +20,7 @@ const { currentOrder, effectiveWindowRange, simulateArrivalRoute, workDuration,
 const { SHIFT, capacityEnabled, placementFitsShift } = require('./policy');
 const { placedVisitMinutes } = require('./planning-minutes');
 const { allocationKey, occupiedRows } = require('./visit-capacity');
+const { SIM_META } = require('./block-rank');
 const warningDetail = require('./route-warning-detail');
 const { timeFallbackOrder } = require('./route-order-time-fallback');
 
@@ -646,6 +647,29 @@ function rowIsFixedBlock(row, target, capacity) {
  *  before its window closes (tooTight), and, with `shiftEndMin`, any order
  *  in which the placed visit keeps the technician on a stop after that
  *  minute (overrunsShiftEnd; pastShiftEnd: the order passed every other check). */
+function fixedBlockerRows(rows, target, capacity) {
+  const fixedRows = (rows || []).filter(row => row.status !== 'completed' && rowIsFixedBlock(row, target, capacity));
+  if (!capacity) return fixedRows;
+  return occupiedRows(fixedRows).map(row => {
+    const range = effectiveWindowRange(row);
+    // Unassigned work can start anywhere in its arrival promise. Add that
+    // promise once to the complete allocation, not once per member.
+    const duration = Math.max(workDuration(row), row.endMin - (row.startMin ?? 0));
+    return range ? { ...row, window_start: hhmm(range.startMin), endMin: range.endMin + duration } : row;
+  });
+}
+
+function fixedBlockerIntervals(rows, target, capacity) {
+  const intervals = [];
+  for (const row of fixedBlockerRows(rows, target, capacity)) {
+    const start = minuteOfDay(row.window_start);
+    if (start == null) continue;
+    const end = Math.max(start + workDuration(row), row.endMin ?? minuteOfDay(row.window_end) ?? 0);
+    if (end > start) intervals.push({ startMin: start, endMin: end });
+  }
+  return intervals;
+}
+
 function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, capacity, target, startMin,
   marginMinutes = 0, rangeForStop, marginSkipIds = null, shiftEndMin, endsWithout }) {
   let winner = null;
@@ -664,15 +688,7 @@ function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, 
     // Capacity models the selected technician's route; unassigned work still
     // blocks it, including the drive home. Legacy placement keeps its shared
     // occupancy rule for other technicians and live holds.
-    const fixedRows = rows.filter(row => row.status !== 'completed' && rowIsFixedBlock(row, target, capacity));
-    const fixed = capacity ? occupiedRows(fixedRows).map(row => {
-      const range = effectiveWindowRange(row);
-      // Unassigned work can start anywhere in its arrival promise. Add that
-      // promise once to the complete allocation, not once per member.
-      const duration = Math.max(workDuration(row), row.endMin - (row.startMin ?? 0));
-      return range ? { ...row, window_start: hhmm(range.startMin),
-        endMin: range.endMin + duration } : row;
-    }) : fixedRows;
+    const fixed = fixedBlockerRows(rows, target, capacity);
     const hitsFixed = simulation.arrivals.some((arrival, index) => fixed.some(row => {
       if (row.id === arrival.id) return false;
       const start = minuteOfDay(row.window_start);
@@ -982,7 +998,7 @@ function describeTightness({ date, candidates, simulate, target, own, rangeForSt
 
 /** Shape the certified winner into evaluateArrivalPlacement's public
  *  feasible result. */
-function buildFeasibleResult({ target, capacity, staffInsert = false, startMin, own, windowStart, winner, origin, home = RouteOptimizer.HQ, roadTravel = false }) {
+function buildFeasibleResult({ target, capacity, staffInsert = false, startMin, own, rows = [], windowStart, winner, origin, home = RouteOptimizer.HQ, roadTravel = false }) {
   const { simulation, order, usedLegs, baselineDrive } = winner;
   // Fixed blockers remain immovable; selected-technician holds are included
   // in the capacity route alongside that technician's appointments.
@@ -1014,6 +1030,7 @@ function buildFeasibleResult({ target, capacity, staffInsert = false, startMin, 
     ...(!capacity && roadTravel ? { travelSource: pickerTravelSource(usedLegs) } : {}),
     arrivalDelayMinutes: arrival.arrivalMin + (target.arrivalOffsetMinutes || 0) - minuteOfDay(windowStart),
     arrivals: simulation.arrivals.map(row => ({ id: row.id, arrival: hhmm(row.arrivalMin), departure: hhmm(row.departureMin), drive: row.driveMin })),
+    [SIM_META]: { startMin, fixedIntervals: fixedBlockerIntervals(rows, target, capacity) },
   };
 }
 
@@ -1193,7 +1210,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
     const lateWinner = lateDayWinner(orders, { sequencers, groupedPending, simulate, baselineDrive: lateBaselineDrive, collectLegs, returnByMin,
       rows, capacity, target, startMin, marginMinutes: staffInsert ? INSERTION_MARGIN_MINUTES : 0, rangeForStop, shiftEndMin, endsWithout });
     if (lateWinner) {
-      return { ...buildFeasibleResult({ target, capacity, staffInsert, startMin, own, windowStart, winner: lateWinner, origin,
+      return { ...buildFeasibleResult({ target, capacity, staffInsert, startMin, own, rows, windowStart, winner: lateWinner, origin,
         home: context.home || RouteOptimizer.HQ, roadTravel: !!context.travel }), dayAlreadyLate: true };
     }
   }
@@ -1211,7 +1228,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
     return detailed(result,
       words(() => describeLateness({ date, candidates: candidateOrders(), baselines: baselineOrders(), simulate, target, own, dayEndMin })));
   }
-  return buildFeasibleResult({ target, capacity, staffInsert, startMin, own, windowStart, winner, origin, home: context.home || RouteOptimizer.HQ,
+  return buildFeasibleResult({ target, capacity, staffInsert, startMin, own, rows, windowStart, winner, origin, home: context.home || RouteOptimizer.HQ,
     roadTravel: !!context.travel });
 }
 

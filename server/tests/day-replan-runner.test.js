@@ -262,17 +262,55 @@ describe('shadow run', () => {
       row('o2', 0.02, 11),
     ];
 
-    test('a co-visit pair is ONE fixed planner stop charged one stay, and both rows are listed as fixed', async () => {
-      const { conn, inserts } = fakeConn({ stopsByDate: { [TOMORROW]: pairRows() } });
+    test('a movable co-visit pair is ONE movable planner stop charged one stay, and shifts both rows together', async () => {
+      const rows = [
+        row('o1', 0.02, 8),
+        row('x1', 0.021, 13, { customer_id: 'cust-pair', estimated_duration_minutes: null, service_address_line1: '9 Pair Ln', customer_address_line1: '9 Pair Ln' }),
+        row('x2', 0.021, 13, { customer_id: 'cust-pair', estimated_duration_minutes: null, service_address_line1: '9 Pair Ln', customer_address_line1: '9 Pair Ln' }),
+      ];
+      const { conn, inserts } = fakeConn({ stopsByDate: { [TOMORROW]: rows } });
       await runDayReplanIfEnabled({ now: NOW, conn });
       const { stops, options } = planDay.mock.calls[0][0];
-      expect(stops.map((st) => st.id).sort()).toEqual(['o1', 'o2', 'x1']);
+      expect(stops.map((st) => st.id).sort()).toEqual(['o1', 'x1']);
+      const merged = stops.find((st) => st.id === 'x1');
+      expect(merged).toMatchObject({ movable: true, workMin: 60, slotStartMin: 13 * 60 });
+      // Baselines name the group by its first row.
+      for (const b of options.baselines) expect(b.order.sort()).toEqual(['o1', 'x1']);
+      expect(JSON.parse(inserts[0].row.fixed)).toEqual([]);
+      // Both rows of the co-visit pair move together to the same earlier hour.
+      const changes = JSON.parse(inserts[0].row.changes);
+      expect(changes.map((c) => c.id).sort()).toEqual(['x1', 'x2']);
+      expect(changes[0].to).toBe(changes[1].to);
+      expect(changes[0].to < '13:00').toBe(true);
+    });
+
+    test('a co-visit pair stays fixed as ONE stop when either member is individually locked', async () => {
+      const rows = pairRows();
+      rows[1].auto_dispatch_locked = true;
+      const { conn, inserts } = fakeConn({ stopsByDate: { [TOMORROW]: rows } });
+      await runDayReplanIfEnabled({ now: NOW, conn });
+      const { stops } = planDay.mock.calls[0][0];
       const merged = stops.find((st) => st.id === 'x1');
       expect(merged).toMatchObject({ movable: false, workMin: 60, slotStartMin: 9 * 60 });
-      // Baselines name the group by its first row.
-      for (const b of options.baselines) expect(b.order.sort()).toEqual(['o1', 'o2', 'x1']);
-      const fixed = JSON.parse(inserts[0].row.fixed).filter((f) => f.why === 'same_customer').map((f) => f.id).sort();
-      expect(fixed).toEqual(['x1', 'x2']);
+      expect(JSON.parse(inserts[0].row.fixed)).toEqual([
+        { id: 'x1', why: 'staff_lock' },
+        { id: 'x2', why: 'staff_lock' },
+      ]);
+    });
+
+    test('a co-visit pair intersects member preferences and freezes when they conflict', () => {
+      const lead = row('x1', 0.05, 9, { customer_id: 'cust-pair' });
+      const sib = row('x2', 0.05, 9, { customer_id: 'cust-pair' });
+      const overlap = _internals.plannerStop([
+        { row: lead, why: null, pref: { startMin: 540, endMin: 720 } },
+        { row: sib, why: null, pref: { startMin: 600, endMin: 780 } },
+      ]);
+      expect(overlap).toMatchObject({ movable: true, pref: { startMin: 600, endMin: 720 } });
+      const conflict = _internals.plannerStop([
+        { row: lead, why: null, pref: { startMin: 480, endMin: 600 } },
+        { row: sib, why: null, pref: { startMin: 660, endMin: 780 } },
+      ]);
+      expect(conflict).toMatchObject({ movable: false, pref: null });
     });
 
     test('the row stores the app simulation numbers, and the summary has both sets', async () => {
@@ -426,7 +464,7 @@ describe('shadow run', () => {
     const moved = JSON.parse(inserts[0].row.changes).map((c) => c.id);
     for (const id of Object.keys(fixed)) expect(moved).not.toContain(id);
     expect(fixed).toEqual({
-      a: 'staff_lock', b: 'grouped', c: 'grouped', d: 'same_customer', e: 'reminder_24h_sent', f: 'same_customer',
+      a: 'staff_lock', b: 'grouped', c: 'grouped', e: 'reminder_24h_sent',
     });
   });
 
@@ -511,14 +549,26 @@ describe('movable or fixed', () => {
     expect(_internals.fixedReason(stop(), { ...base(), sent24: new Set(['s1']) })).toBe('reminder_24h_sent');
   });
 
-  test('a staff lock, an exclusion, a hold, another status, a grouped visit and a co-visit are all fixed', () => {
+  test('a staff lock, an exclusion, a hold, another status and a grouped visit are all fixed; non-grouped same-customer stops are not', () => {
     expect(_internals.fixedReason(stop({ auto_dispatch_locked: true }), base())).toBe('staff_lock');
     expect(_internals.fixedReason(stop({ auto_dispatch_excluded: true }), base())).toBe('staff_lock');
     expect(_internals.fixedReason(stop({ reservation_expires_at: new Date() }), base())).toBe('hold');
     expect(_internals.fixedReason(stop({ status: 'dispatched' }), base())).toBe('status');
     expect(_internals.fixedReason(stop({ visit_id: 'v1' }), { ...base(), visitCounts: new Map([['v1', 2]]) })).toBe('grouped');
     expect(_internals.fixedReason(stop({ visit_id: 'v1' }), { ...base(), visitCounts: new Map([['v1', 1]]) })).toBeNull();
+    // Default (e.g. booking-make-room) preserves same_customer; day-replan opts in via allowSameTechSameCustomer.
     expect(_internals.fixedReason(stop(), { ...base(), customerCounts: new Map([['c1', 2]]) })).toBe('same_customer');
+    expect(_internals.fixedReason(stop({ technician_id: 't1' }), {
+      ...base(),
+      allowSameTechSameCustomer: true,
+      customerCounts: new Map([['c1', 2]]),
+      allRows: [stop({ id: 's1', technician_id: 't1', customer_id: 'c1' }), stop({ id: 's2', technician_id: 't1', customer_id: 'c1' })],
+    })).toBeNull();
+    expect(_internals.fixedReason(stop({ technician_id: 't1' }), {
+      ...base(),
+      allowSameTechSameCustomer: true,
+      allRows: [stop({ id: 's1', technician_id: 't1', customer_id: 'c1' }), stop({ id: 's2', technician_id: 't2', customer_id: 'c1' })],
+    })).toBe('same_customer');
   });
 
   test('a booking still waiting for the office review keeps its time; once confirmed it may move', () => {
@@ -550,7 +600,9 @@ describe('close-gaps measurement (owner 2026-11-18): measured on every plan row,
     const rec = record(inserts[0]);
     expect(rec.v).toBe(2);
     // The plan is the pack plan (ends earliest at no extra drive), not the drive-best one.
-    expect(rec.p1).toMatchObject({ plan: 'pack', wouldAccept: true, reason: 'bigger_block', lunchLost: false });
+    expect(rec.p1).toMatchObject({ plan: 'pack', wouldAccept: true, reason: 'bigger_block' });
+    expect(rec.p1.lunchLost).toBeUndefined();
+    expect(rec.p1.endSavedMin).toBeGreaterThanOrEqual(30);
     expect(rec.p1.packed.driveMin).toBeLessThanOrEqual(rec.now.driveMin);
     expect(rec.p1.packed.endMin).toBeLessThan(rec.now.endMin);
     expect(rec.p1.packed.biggestMin).toBeGreaterThanOrEqual(rec.now.biggestMin + 30);
@@ -573,6 +625,33 @@ describe('close-gaps measurement (owner 2026-11-18): measured on every plan row,
     expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('packed=1'));
     // Shadow: the run never wrote a visit.
     expect(calls.filter(([table, op]) => table === 'scheduled_services' && ['update', 'insert', 'del'].includes(op))).toEqual([]);
+  });
+
+  test('P1 accepts a pack plan that finishes at least 30 min earlier with zero extra drive even when biggest open block grows under 30 min', async () => {
+    // 10:00 (fixed), 11:00 (fixed), and 14:00 (movable) side-by-side:
+    // As booked: start 08:00-10:00 (120m), wait 12:00-14:00 (~120m), tail 15:00-17:00 (120m) -> biggest ~120m.
+    // Wait: pulling 14:00 -> 12:00 makes tail 13:00-17:00 (240m, bigger_block).
+    // To keep biggest block unchanged while finishing 60 min earlier:
+    // 11:00 (fixed) and 13:00 (movable), with a 15:00-17:00 schedule block!
+    // As booked: start 08:00-11:00 (180m), wait 12:00-13:00 (~60m), tail 14:00-15:00 (60m) -> biggest 180m.
+    // Packed (13:00 -> 12:00): start 08:00-11:00 (180m), tail 13:00-15:00 (120m) -> biggest STILL 180m (gainMin = 0),
+    // while endMin drops by 60 min (endSavedMin = 60 >= 30) with zero extra drive -> accepted as ends_earlier!
+    const rows = [
+      row('a', 0.020, 11, { auto_dispatch_locked: true }),
+      row('b', 0.021, 13),
+    ];
+    const blocks = [{ id: 'blk-pm', technician_id: TECH, start_time: '15:00:00', end_time: '17:00:00', block_type: 'blocked' }];
+    const { conn, inserts } = fakeConn({ stopsByDate: { [TOMORROW]: rows }, blocks });
+    const out = await runDayReplanIfEnabled({ now: NOW, conn });
+    expect(inserts).toHaveLength(1);
+    const plan = inserts[0].row;
+    expect(plan).toMatchObject({ accepted: true, reason: 'packed' });
+    const rec = record(inserts[0]);
+    expect(rec.p1).toMatchObject({ plan: 'pack', wouldAccept: true, reason: 'ends_earlier' });
+    expect(rec.p1.gainMin).toBeLessThan(30);
+    expect(rec.p1.endSavedMin).toBeGreaterThanOrEqual(30);
+    expect(JSON.parse(plan.changes)).toEqual([{ id: 'b', from: '13:00', to: '08:00' }]);
+    expect(out).toMatchObject({ days: 1, accepted: 1, packed: 1, changedVisits: 1 });
   });
 
   test('a booking replay that fails does not take the packed day\'s record with it: the plan, its P1 and its figures stay, s1 is null', async () => {
