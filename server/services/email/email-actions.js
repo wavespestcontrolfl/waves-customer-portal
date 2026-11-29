@@ -1275,7 +1275,9 @@ const EMAIL_EXEMPLAR_LIMIT = 3;
 const EMAIL_EXEMPLAR_QUERY_MAX_CHARS = 600;
 const RETIRED_BRAND_RE = /\b(?:Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Waves\s+Lawn\s*(?:&|and)\s*Pest)\b/gi;
 const RETIRED_BRAND_TEST_RE = /\b(?:Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Waves\s+Lawn\s*(?:&|and)\s*Pest)\b/i;
-const EXEMPLAR_CONCRETE_COMMITMENT_RE = /\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:tomorrow|tonight|this\s+(?:morning|afternoon|evening)|next\s+week)\b|\b(?:all\s+set\s+for|confirmed\s+for|scheduled\s+for|booked\s+for|set\s+for|moved\s+to|rescheduled\s+(?:to|for))\b|\b(?:free|no[\s-]charge|complimentary|waiv\w*|refund\w*|credit\w*|discount\w*|guarant\w*|warrant\w*|re-?serv\w*|re-?treat\w*|inspect\w*|estimat\w*|contract\w*|cancel\w*|call\s+you\s+back|callback|on\s+the\s+way|minutes?\s+away)\b|\$\s*\d|\b\d+\s*%/i;
+const EXEMPLAR_SENSITIVE_TOPIC_RE = /\b(?:cvv2?|cvc|security\s+code|card\s+code|ssn|social\s+security|routing\s+number|account\s+number)\b/i;
+const EXEMPLAR_LINK_PLACEHOLDER_RE = /\[(?:url|link|pay|portal|website)\]/i;
+const EXEMPLAR_CONCRETE_COMMITMENT_RE = /\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:tomorrow|tonight|this\s+(?:morning|afternoon|evening)|next\s+week)\b|\b(?:all\s+set\s+for|confirmed\s+for|scheduled\s+for|booked\s+for|set\s+for|moved\s+to|rescheduled\s+(?:to|for))\b|\b(?:free|no[\s-]charge|complimentary|waiv\w*|refund\w*|credit\w*|discount\w*|guarant\w*|warrant\w*|re-?serv\w*|re-?treat\w*|inspect\w*|estimat\w*|contract\w*|cancel\w*|call\s+you\s+back|callback|on\s+the\s+way|minutes?\s+away)\b|\$\s*\d|\b\d+\s*%/i;
 const REPLY_EXPLICIT_LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+/gi;
 const REPLY_PHONE_URI_RE = /\b(?:tel|sms):(?:\/\/)?(?:\+?\d|\(\d)[\d()+.,;*#?=&%-]*/gi;
 const REPLY_BARE_HOST_RE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi;
@@ -1366,6 +1368,7 @@ function formatEmailVoiceProfileBlock(profileText) {
       !PROFILE_INJECTION_LINE_RE.test(line)
       && !PROFILE_FACTUAL_LINE_RE.test(line)
       && !containsReportAccessCode(line)
+      && !EXEMPLAR_SENSITIVE_TOPIC_RE.test(line)
       && redactAccessCodes(line) === line
       && !reentrySafetyClaimFinding(line)
     ))
@@ -1409,8 +1412,10 @@ function isSafeEmailExemplarPair(pair) {
   const inbound = String(pair.inbound_text);
   const reply = String(pair.reply_text);
   if (!isCleanExemplar(inbound, reply)) return false;
-  // Reject any pair carrying sensitive identifiers (access codes, CVV/CVC, PANs, SSNs)
+  // Reject any pair carrying sensitive identifiers (access codes, CVV/CVC regardless of word order, PANs, SSNs)
+  if (EXEMPLAR_SENSITIVE_TOPIC_RE.test(inbound) || EXEMPLAR_SENSITIVE_TOPIC_RE.test(reply)) return false;
   if (redactAccessCodes(inbound) !== inbound || redactAccessCodes(reply) !== reply) return false;
+  if (EXEMPLAR_LINK_PLACEHOLDER_RE.test(inbound) || EXEMPLAR_LINK_PLACEHOLDER_RE.test(reply)) return false;
   if (extractReplyLinkTokens(inbound).length > 0 || extractReplyLinkTokens(reply).length > 0) return false;
   // Check BOTH sides for concrete dates, times, schedule confirmations, prices, or policy/promise claims
   // so no other customer's commitment or unsupported offer can bleed into an email draft.

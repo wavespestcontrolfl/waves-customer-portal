@@ -386,6 +386,10 @@ describe('draftReplyForEmail unified context + verifier (GATE_EMAIL_UNIFIED_REPL
     const { _internals } = jest.requireActual('../services/voice-exemplar-retriever');
     const candidates = [
       { inbound_text: 'My card security code CVV is 742.', reply_text: 'Thanks, we noted your request.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T13:00:00Z' },
+      { inbound_text: '742 is my CVV', reply_text: 'Thanks, got it.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:55:00Z' },
+      { inbound_text: 'What is the CVC?', reply_text: 'It is 742 on the back.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:50:00Z' },
+      { inbound_text: 'How do I pay online?', reply_text: 'You can pay here: [url].', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:45:00Z' },
+      { inbound_text: 'Can you come 12/04 at 14:30?', reply_text: 'Yes, we will be there 12/04 at 14:30.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:40:00Z' },
       { inbound_text: 'Can someone check my yard?', reply_text: 'Sure, we can do a free inspection for you.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:30:00Z' },
       { inbound_text: 'Are we still on for Friday at 10 AM?', reply_text: 'Yes, that still works for us.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:00:00Z' },
       { inbound_text: 'Where do I pay my invoice?', reply_text: 'Use portal.example.com?token=abc anytime.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T11:00:00Z' },
