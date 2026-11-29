@@ -1301,7 +1301,7 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     // never reached, and an open rejected PR must not stay human-mergeable.
     const preserveLive = post.astro_status === 'live' || post.astro_status === 'merged';
     const stampTopicFailure = (message, { retire = false } = {}) => db('blog_posts').where({ id: postId, astro_status: post.astro_status ?? null }).update({
-      astro_status: (preserveLive && !retire) ? post.astro_status : 'publish_failed',
+      ...(preserveLive && !retire ? {} : { astro_status: 'publish_failed' }),
       astro_publish_error: String(message).slice(0, 1000),
       ...(retire && post.astro_pr_number ? { astro_retire_pr_number: post.astro_pr_number } : {}),
     });
@@ -1761,17 +1761,19 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     const preserveLiveStatus = (post.astro_status === 'live' || post.astro_status === 'merged')
       && !openedPr && !survivingBranch;
     await db('blog_posts').where({ id: postId }).update({
-      astro_status: preserveLiveStatus ? post.astro_status : 'publish_failed',
       astro_publish_error: err.message.slice(0, 1000),
       // Markers record THIS attempt's true external state. When a pre-PR
-      // validation fails on an already-live/merged post, keep its live state
-      // intact while surfacing the error message. Otherwise record any opened
-      // PR / surviving branch, or NULL both on a provably-clean failure.
+      // validation fails on an already-live/merged post, omit astro_status and
+      // PR markers completely so a concurrent merged->live flip is never
+      // regressed while still surfacing the error message.
       ...(preserveLiveStatus
         ? {}
-        : openedPr
-          ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
-          : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+        : {
+            astro_status: 'publish_failed',
+            ...(openedPr
+              ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
+              : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+          }),
       updated_at: new Date(),
     });
     throw err;

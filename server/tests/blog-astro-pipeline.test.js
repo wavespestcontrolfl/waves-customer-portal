@@ -5641,8 +5641,10 @@ describe('autonomous body images (owner rule 2026-08-27: ≥3 images per post)',
     expect(gh.createBranch).not.toHaveBeenCalled();
     expect(gh.createPr).not.toHaveBeenCalled();
     expect(read.update).toHaveBeenCalledWith(expect.objectContaining({
-      astro_status: 'live',
       astro_publish_error: expect.stringMatching(/interactive MDX/),
+    }));
+    expect(read.update).toHaveBeenCalledWith(expect.not.objectContaining({
+      astro_status: expect.anything(),
     }));
   });
 

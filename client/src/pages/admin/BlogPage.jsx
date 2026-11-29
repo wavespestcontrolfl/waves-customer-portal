@@ -1901,7 +1901,7 @@ function AstroPublishPanel({
             </button>{" "}
             <button
               onClick={onPublish}
-              disabled={publishing}
+              disabled={publishing || unpublishing}
               style={{
                 padding: "10px 18px",
                 borderRadius: 8,
@@ -1911,14 +1911,14 @@ function AstroPublishPanel({
                 fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
-                opacity: publishing ? 0.5 : 1,
+                opacity: publishing || unpublishing ? 0.5 : 1,
               }}
             >
               {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
             </button>{" "}
             <button
               onClick={onUnpublish}
-              disabled={unpublishing}
+              disabled={publishing || unpublishing}
               style={{
                 padding: "8px 14px",
                 borderRadius: 8,
@@ -1928,7 +1928,7 @@ function AstroPublishPanel({
                 fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
-                opacity: unpublishing ? 0.5 : 1,
+                opacity: publishing || unpublishing ? 0.5 : 1,
               }}
             >
               {unpublishing ? "Opening revert PR…" : "Unpublish"}
@@ -1957,7 +1957,7 @@ function AstroPublishPanel({
             )}
             <button
               onClick={onPublish}
-              disabled={publishing}
+              disabled={publishing || unpublishing}
               style={{
                 padding: "10px 18px",
                 borderRadius: 8,
@@ -1967,14 +1967,14 @@ function AstroPublishPanel({
                 fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
-                opacity: publishing ? 0.5 : 1,
+                opacity: publishing || unpublishing ? 0.5 : 1,
               }}
             >
               {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
             </button>{" "}
             <button
               onClick={onUnpublish}
-              disabled={unpublishing}
+              disabled={publishing || unpublishing}
               style={{
                 padding: "8px 14px",
                 borderRadius: 8,
@@ -1984,7 +1984,7 @@ function AstroPublishPanel({
                 fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
-                opacity: unpublishing ? 0.5 : 1,
+                opacity: publishing || unpublishing ? 0.5 : 1,
               }}
             >
               {unpublishing ? "Opening revert PR…" : "Unpublish"}

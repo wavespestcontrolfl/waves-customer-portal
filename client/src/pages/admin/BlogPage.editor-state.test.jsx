@@ -168,6 +168,35 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
     expect(saved).toBe(true);
     expect(published).toBe(true);
   });
+
+  it("disables Unpublish while Publish Update is in flight so they cannot race", async () => {
+    const live = {
+      ...basePost,
+      status: "published",
+      astro_status: "live",
+      astro_live_url: "https://www.wavespestcontrol.invalid/pest-control/synthetic/",
+    };
+    let finishPublish;
+    routes["PUT /api/admin/content/blog/post-17"] = () => json({ post: live });
+    routes["POST /api/admin/content/blog/post-17/publish-astro"] = () =>
+      new Promise((resolve) => {
+        finishPublish = () =>
+          resolve(
+            json({
+              pr_number: 43,
+              branch: "content/blog-update-2",
+              preview_url: "https://preview.invalid/update-2",
+            }),
+          );
+      });
+    await openEditor(live);
+    fireEvent.click(screen.getByRole("button", { name: "Publish Update (preview)" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Unpublish" })).toBeDisabled(),
+    );
+    await act(async () => finishPublish());
+    await screen.findByRole("link", { name: /open preview/i });
+  });
 });
 
 describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
