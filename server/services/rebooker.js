@@ -271,7 +271,7 @@ function conflictsChanged() {
 function isSharedArrivalMoveAllowed({ initiatedBy, options, service, keptTechId, overlapAdvisory }) {
   const { sharedArrivalWindowsLive } = require('./scheduling/shared-arrival-windows');
   if (!sharedArrivalWindowsLive() || overlapAdvisory || !keptTechId || service?.visit_id != null) return false;
-  return initiatedBy === 'auto_dispatch' || options?.allowSharedArrivalWindow === true;
+  return isNightWriter(initiatedBy) || options?.allowSharedArrivalWindow === true;
 }
 
 function shouldRunKeptTechOverlap({ keptTechId, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed }) {
