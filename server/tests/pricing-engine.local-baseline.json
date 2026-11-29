@@ -86,8 +86,8 @@
         "monthly": 34.33
       },
       "lawn_care": {
-        "annual": 550,
-        "monthly": 45.83
+        "annual": 516,
+        "monthly": 43
       }
     }
   },
@@ -192,8 +192,8 @@
         "monthly": 37.33
       },
       "lawn_care": {
-        "annual": 618.75,
-        "monthly": 51.56
+        "annual": 588,
+        "monthly": 49
       },
       "tree_shrub": {
         "annual": 482,
