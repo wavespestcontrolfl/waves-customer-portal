@@ -19,6 +19,7 @@ jest.mock('../config/feature-gates', () => ({
   reviewYearlyAskLive: () => mockGates.reviewYearlyAsk === true,
   // GATE_REVIEW_ASK_RESULTS_VISIT: the call-time reader, driven by the same flags object.
   reviewAskResultsVisitLive: () => mockGates.reviewAskResultsVisit === true,
+  reviewAskDay0CommsLive: () => mockGates.reviewAskDay0Comms === true,
   gates: mockGates,
 }));
 // Personalized-ask drafter (own suite: review-ask-drafter.test.js). Default
@@ -7936,6 +7937,25 @@ describe('review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, build plan PR 2)', () =>
     expect(decisionOf(mock)).toMatchObject({
       reason: 'ask_held_repeat',
       detail: { step: 1, heldBody: 'How are the ants? {review_url}', sentence: 'How are the ants?', earlierQuote: 'How are the ants doing', earlierStep: 0 },
+    });
+  });
+
+  test('a recent friction hold on Day 0 records ask_held_friction, sends nothing, and advances the cadence', async () => {
+    mockGates.reviewAskTechVoice = true;
+    mockGates.reviewAskDay0Comms = true;
+    const mock = book({ current_step: 0, service_record_id: 'sr-hold' });
+    mock.__state.rows.service_records = [{ id: 'sr-hold', customer_id: 'hold-1', service_type: 'pest control', status: 'completed', service_date: new Date() }];
+    db.mockImplementation(mock);
+    mockDraftTechVoice.mockRejectedValueOnce(Object.assign(new Error('friction'), {
+      heldTouch: { step: 0, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'billing_dispute' },
+    }));
+    const out = await ReviewService._runSequenceStep('seq-hold');
+    expect(out).toMatchObject({ stepSkipped: true, reason: 'ask_held_friction', step: 0 });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_requests || []).toHaveLength(0);
+    expect(decisionOf(mock)).toMatchObject({
+      reason: 'ask_held_friction',
+      detail: { step: 0, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'billing_dispute' },
     });
   });
 });

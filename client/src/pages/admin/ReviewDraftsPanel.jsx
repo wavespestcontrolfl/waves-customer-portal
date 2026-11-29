@@ -29,6 +29,8 @@ const FALLBACK_REASONS = {
   off_limits_topic: "it touched an off-limits topic",
   draft_error: "drafting hit an error",
   no_draft: "no draft passed",
+  no_comms_detail: "no specific customer detail to mention",
+  record_readback: "it echoed how the customer contacted us",
 };
 const LONG_LINK = "long_link";
 
@@ -49,24 +51,44 @@ const stepLabel = (step, channel) =>
   `${channel === "email" ? "Email" : "Text"} ${Number(step) + 1}`;
 
 const PAYMENT_DROP = "payment_hold_dropped";
+const FRICTION_HOLD = "recent_friction";
 const holdText = (hold) => HOLD_TEXT[hold] || String(hold || "payment hold").replace(/_/g, " ");
 
 function outcomeBadge(d) {
   if (d.outcome === "drafted") return <Badge tone="strong">Drafted</Badge>;
   if (d.reason === PAYMENT_DROP) return <Badge tone="warn">Dropped: payment hold</Badge>;
+  if (d.reason === FRICTION_HOLD) return <Badge tone="warn">Held: recent complaint/billing</Badge>;
   if (d.outcome === "held") return <Badge tone="warn">Held: repeat</Badge>;
   return <Badge tone="neutral">Fixed text</Badge>;
 }
 
 // What the card's time is the time of: only a draft (sent or held as a
-// repeat) was drafted; a fallback has no draft.
+// repeat) was drafted; a fallback or friction hold has no draft.
 function whenLabel(d) {
   if (d.reason === PAYMENT_DROP) return "Dropped";
+  if (d.reason === FRICTION_HOLD) return "Held";
   if (d.outcome === "fallback") return "Fixed text chosen";
   return "Drafted";
 }
 
+function statusReasonText(d) {
+  if (d.reason === LONG_LINK) {
+    return "The review link could not be shortened and the draft would not fit with the full link, so this step uses the fixed text.";
+  }
+  if (d.outcome === "fallback") {
+    return `No draft passed, so this step uses the fixed text: ${FALLBACK_REASONS[d.reason] || String(d.reason || "no reason recorded").replace(/_/g, " ")}.`;
+  }
+  if (d.reason === PAYMENT_DROP) {
+    return `Not sent: the payment hold (${holdText(d.hold?.hold)}) outlasted its 3-day window${d.hold?.heldSince ? `, held since ${fmtET(d.hold.heldSince)}` : ""}.`;
+  }
+  if (d.reason === FRICTION_HOLD) {
+    return "Not sent: recent billing dispute or complaint in the last 72 hours.";
+  }
+  return null;
+}
+
 function DraftCard({ d }) {
+  const reasonLine = statusReasonText(d);
   return (
     <Card className="p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-ui-body text-zinc-900">
@@ -84,22 +106,7 @@ function DraftCard({ d }) {
           {withLink(d.body)}
         </p>
       )}
-      {d.reason === LONG_LINK && (
-        <p className="text-ui-body text-zinc-700">
-          The review link could not be shortened and the draft would not fit with the full link, so this step uses the fixed text.
-        </p>
-      )}
-      {d.outcome === "fallback" && d.reason !== LONG_LINK && (
-        <p className="text-ui-body text-zinc-700">
-          No draft passed, so this step uses the fixed text: {FALLBACK_REASONS[d.reason] || String(d.reason || "no reason recorded").replace(/_/g, " ")}.
-        </p>
-      )}
-      {d.reason === PAYMENT_DROP && (
-        <p className="text-ui-body text-zinc-700">
-          Not sent: the payment hold ({holdText(d.hold?.hold)}) outlasted its 3-day window
-          {d.hold?.heldSince ? `, held since ${fmtET(d.hold.heldSince)}` : ""}.
-        </p>
-      )}
+      {reasonLine && <p className="text-ui-body text-zinc-700">{reasonLine}</p>}
       {d.outcome === "held" && d.repeat && (
         <p className="text-ui-body text-zinc-700">
           Not sent: &ldquo;{withLink(d.repeat.sentence)}&rdquo; repeats text {Number(d.repeat.earlierStep) + 1}: &ldquo;{d.repeat.earlierQuote}&rdquo;

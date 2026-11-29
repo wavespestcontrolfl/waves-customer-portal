@@ -111,6 +111,7 @@ const SELECTORS = [
   // deep: true — its only call site (report-ask-ai.js, TEXT_POLICIES.reportAsk)
   // goes through llm/call.js, same as NEWSLETTER above.
   { key: 'REPORT_ASK', env: 'MODEL_REPORT_ASK', description: 'Service report Ask Waves answers (owner 2026-10-05: Sonnet 5.5; dark behind GATE_REPORT_ASK_AI)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
+  { key: 'REVIEW_ASK_COMMS', env: 'MODEL_REVIEW_ASK_COMMS', description: 'Customer-comms personalized review text drafting (owner 2026-11-29: Sonnet 5.5; dark behind GATE_REVIEW_ASK_DAY0_COMMS)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // deep: true — its only call site (sms-operational-extractor.js, TEXT_POLICIES.smsOperationalActions)
   // goes through llm/call.js.
   { key: 'SMS_OPERATIONAL_ACTIONS', env: 'MODEL_SMS_OPERATIONAL_ACTIONS', description: 'SMS operational extraction, text channel (2026-11-27 replay test: Sonnet 5.5; before that Opus 5.5)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
@@ -187,6 +188,7 @@ const POLICY_SELECTOR = {
   routineAnswer: { primary: 'ROUTINE', fallback: 'OPENAI_REPORT_WRITER' },
   adsAdvisor: { primary: 'ADS_ADVISOR', fallback: 'OPENAI_REPORT_WRITER' },
   reportAsk: { primary: 'REPORT_ASK', fallback: 'OPENAI_REPORT_WRITER' },
+  reviewAskComms: { primary: 'REVIEW_ASK_COMMS', fallback: 'OPENAI_BALANCED' },
   smsOperationalActions: { primary: 'SMS_OPERATIONAL_ACTIONS', fallback: 'OPENAI_REPORT_WRITER' },
   fastStructured: { primary: 'OPENAI_FAST', fallback: 'FAST' },
   emailClassify: { primary: 'EMAIL_CLASSIFY', fallback: 'OPENAI_FAST' },
@@ -531,6 +533,7 @@ const LANES = [
   L('social_copy', 'Social post copy', 'social-media.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('tech_caption_copy', 'Tech social caption · copy', 'tech-social-caption.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask', 'Review-ask drafting', 'review-ask-drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
+  L('review_ask_comms', 'Review-ask drafting (customer-comms Day 0 & follow-up)', 'review-ask-drafter.js', 'voice', P('reviewAskComms', 'primary'), P('reviewAskComms', 'fallback'), { note: 'GATE_REVIEW_ASK_DAY0_COMMS, dark; Sonnet 5.5 default' }),
   L('review_reply', 'GBP review replies', 'review-reply/drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('email_reply', 'Email reply drafting', 'email/email-actions.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('invoice_summary', 'Invoice AI summary', 'invoice-ai-summary.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
@@ -797,6 +800,7 @@ const LANE_AREA = {
   social_judge: 'content',
   tech_caption_copy: 'content',
   review_ask: 'content',
+  review_ask_comms: 'content',
   review_reply: 'content',
   review_ask_fact_check: 'content',
   review_ask_repeat_check: 'content',
@@ -974,6 +978,7 @@ const LANE_DESCRIBE = {
   social_judge: 'Checks social posts for compliance',
   tech_caption_copy: 'Writes the caption for a tech photo',
   review_ask: 'Writes the review request',
+  review_ask_comms: 'Writes personalized review texts from customer communications (GATE_REVIEW_ASK_DAY0_COMMS)',
   review_reply: 'Replies to Google reviews',
   review_ask_fact_check: 'Checks every sentence of a tech-voice review text against the customer record (GATE_REVIEW_ASK_TECH_VOICE)',
   review_ask_repeat_check: 'Holds a later tech-voice review text that repeats an earlier one (GATE_REVIEW_ASK_TECH_VOICE)',

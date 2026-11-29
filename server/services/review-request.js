@@ -27,6 +27,14 @@ const { firstNameFrom, isServiceContactRole } = require("./customer-contact");
 function reviewSmsTrust(contact) {
   return isServiceContactRole(contact?.role) ? "service_contact_authorized" : "phone_matches_customer";
 }
+
+function isFixedDay0CadenceStep(techVoice, sequenceStep) {
+  return techVoice && !(Number(sequenceStep) > 0) && !require("../config/feature-gates").reviewAskDay0CommsLive?.();
+}
+
+function heldTouchSkipReason(heldTouch) {
+  return heldTouch?.kind === "friction" ? "ask_held_friction" : "ask_held_repeat";
+}
 const TWILIO_NUMBERS = require("../config/twilio-numbers");
 const {
   reserveForRequest,
@@ -5213,8 +5221,8 @@ const ReviewService = {
       // Retry reuse: a deferred/transiently-failed step re-enters here with no
       // customBody — reuse the draft already persisted for this exact step so
       // one touch can never send two different drafts (Codex P2, r1).
-      // Step 0 is always the fixed line, so a saved draft is never reused for it.
-      const fixedDay0 = techVoice && !(Number(sequenceStep) > 0);
+      // Step 0 is the fixed line (never reused) unless GATE_REVIEW_ASK_DAY0_COMMS is on.
+      const fixedDay0 = isFixedDay0CadenceStep(techVoice, sequenceStep);
       if (recipientIsAccountHolder && !fixedDay0) {
         try {
           const prior = await db("review_requests")
@@ -5269,7 +5277,7 @@ const ReviewService = {
           serviceDate,
         };
         const drafted = techVoice
-          ? await (voiceVisit ? Drafter.draftTechVoice({ ...draftInput, recipientName: contact.name, techName: voiceTechName, serviceRecordId: voiceVisit.serviceRecordId, serviceDate: await draftServiceDate({ recordDate: voiceVisit.serviceDate, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId }), serviceType: voiceVisit.serviceType, sequenceId, channel: "sms" }) : null)
+          ? await (voiceVisit ? Drafter.draftTechVoice({ ...draftInput, recipientName: contact.name, techName: voiceTechName, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId, serviceDate: await draftServiceDate({ recordDate: voiceVisit.serviceDate, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId }), serviceType: voiceVisit.serviceType, sequenceId, channel: "sms" }) : null)
           : await Drafter.draftAskBody({ ...draftInput, serviceDate: await draftServiceDate({ recordDate: serviceDate, serviceRecordId, scheduledServiceId }) });
         // A draft that repeats an earlier touch throws HeldTouch: nothing is
         // sent for this step (the sequence runner records the hold).
@@ -7609,9 +7617,9 @@ const ReviewService = {
         smsOnly: seq.started_by === "yearly",
       });
     } catch (err) {
-      // The drafted touch repeats an earlier one: held, never reworded (owner
-      // ruling 2026-10-01). Nothing was sent; the cadence moves to its next step.
-      if (err?.heldTouch) return skipStep("ask_held_repeat", err.heldTouch);
+      // The drafted touch repeats an earlier one or hit recent customer friction:
+      // held, never reworded. Nothing was sent; the cadence moves to its next step.
+      if (err?.heldTouch) return skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
       // The claim above cleared next_run_at; if the touch throws BEFORE handling
       // its own outcome (e.g. the review_requests insert or short-link fails),
       // restore a retry time so the cron picks the sequence up again instead of

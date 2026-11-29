@@ -308,6 +308,11 @@ const DEFAULTS = Object.freeze({
   // TEXT_POLICIES.reportAsk (this model first, OpenAI backup). Dark behind
   // GATE_REPORT_ASK_AI; override with MODEL_REPORT_ASK.
   REPORT_ASK: 'claude-sonnet-5-5',
+  // Customer-comms personalized Day-0 & Day-4 review texts (owner 2026-11-29,
+  // "build both"): grounded only in customer communications (SMS, calls,
+  // emails, portal messages/requests/chat), cross-checked by fastStructured.
+  // Dark behind GATE_REVIEW_ASK_DAY0_COMMS; override with MODEL_REVIEW_ASK_COMMS.
+  REVIEW_ASK_COMMS: 'claude-sonnet-5-5',
   // SMS operational extraction (sms-operational-extractor.js, the text
   // channel only): office asks, promises and profile facts read from a
   // customer's text. Moved off the FLAGSHIP (highStakes) leg after two replay
@@ -495,6 +500,7 @@ const SMS_SCHEDULING_DECIDE = process.env.MODEL_SMS_SCHEDULING_DECIDE || DEFAULT
 const AUTO_DISPATCH_PROOFREADER = process.env.MODEL_AUTO_DISPATCH_PROOFREADER || DEFAULTS.AUTO_DISPATCH_PROOFREADER;
 // Service report Ask Waves answer writer (owner 2026-10-05) — its own selector.
 const REPORT_ASK           = process.env.MODEL_REPORT_ASK          || DEFAULTS.REPORT_ASK;
+const REVIEW_ASK_COMMS     = process.env.MODEL_REVIEW_ASK_COMMS    || DEFAULTS.REVIEW_ASK_COMMS;
 const SMS_OPERATIONAL_ACTIONS = process.env.MODEL_SMS_OPERATIONAL_ACTIONS || DEFAULTS.SMS_OPERATIONAL_ACTIONS;
 const GEMINI_VISION_BEST   = process.env.MODEL_GEMINI_VISION        || DEFAULTS.GEMINI_VISION_BEST;
 const GEMINI_PHOTO_ID_PLANT = process.env.MODEL_GEMINI_PHOTO_ID_PLANT || DEFAULTS.GEMINI_PHOTO_ID_PLANT;
@@ -755,6 +761,11 @@ const TEXT_POLICIES = Object.freeze({
     name: 'reportAsk',
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: REPORT_ASK, effort: 'low' }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_REPORT_WRITER }),
+  }),
+  reviewAskComms: Object.freeze({
+    name: 'reviewAskComms',
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: REVIEW_ASK_COMMS }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
   adsAdvisor: Object.freeze({
     name: 'adsAdvisor',
@@ -1028,6 +1039,7 @@ module.exports = {
   SMS_SCHEDULING_DECIDE,
   AUTO_DISPATCH_PROOFREADER,
   REPORT_ASK,
+  REVIEW_ASK_COMMS,
   SMS_OPERATIONAL_ACTIONS,
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,
