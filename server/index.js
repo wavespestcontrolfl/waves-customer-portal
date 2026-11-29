@@ -613,6 +613,10 @@ app.use('/api/visit-summary', require('./middleware/no-store').noStore);
 // Google Cloud Pub/Sub push webhook: stamp privacy headers before the global
 // /api limiter (429) and body parser (400/413) per docs/public-route-contracts.md.
 app.use('/api/webhooks/google-pubsub', require('./middleware/no-store').noStore);
+// Token-keyed public review routes: stamp privacy headers before the global
+// /api limiter (429) and rejectUndecodablePath (404) so bearer tokens are never cached.
+app.use('/api/rate', require('./middleware/no-store').noStore);
+app.use('/api/review', require('./middleware/no-store').noStore);
 // Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
 // SetupIntent client secret, a terminal bearer token, a customer name or the
 // saved card's details. Privacy headers land BEFORE the mint's dark-gate 404,
@@ -667,7 +671,7 @@ app.use('/api/public/moving', (req, res, next) => {
 // instead of Express's param-decode error (the error handler logs the raw segment and answers 500). After the estimate header
 // guards above (they match the raw path and never decode), so that 404 carries their headers; the secure-card and moving privacy
 // headers are stamped by their mounts just above.
-app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/careers/interview', '/api/public/careers/offer', '/api/public/moving', '/api/public/estimates', '/api/public/reschedule', '/api/public/reservice'], require('./middleware/reject-undecodable-path').rejectUndecodablePath);
+app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/careers/interview', '/api/public/careers/offer', '/api/public/moving', '/api/public/estimates', '/api/public/reschedule', '/api/public/reservice', '/api/rate', '/api/review'], require('./middleware/reject-undecodable-path').rejectUndecodablePath);
 
 // Invoice pay page promo code (GATE_PAY_PROMO_CODE) and plan choice (GATE_PAY_PLAN_CHOICE): the dark 404 lands before the global limiter.
 app.use('/api/pay', require('./routes/pay-v2').darkRoutePreGuard);
