@@ -1272,12 +1272,10 @@ const HARD_VERIFIER_VIOLATIONS = new Set(['access_code', 'untrusted_instruction'
 const VERIFIED_OWNERSHIP_FALLBACK_REASONS = new Set(['context_unavailable', 'context_too_large']);
 const UNIFIED_EMAIL_WORD_BUDGET = 120;
 const EMAIL_EXEMPLAR_LIMIT = 3;
-const EMAIL_EXEMPLAR_SMS_CANDIDATE_LIMIT = 200;
-const EMAIL_EXEMPLAR_CALL_CANDIDATE_LIMIT = 40;
 const EMAIL_EXEMPLAR_QUERY_MAX_CHARS = 600;
 const RETIRED_BRAND_RE = /\b(?:Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Waves\s+Lawn\s*(?:&|and)\s*Pest)\b/gi;
 const RETIRED_BRAND_TEST_RE = /\b(?:Waves\s+Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Waves\s+Lawn\s*(?:&|and)\s*Pest)\b/i;
-const EXEMPLAR_CONCRETE_COMMITMENT_RE = /\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:tomorrow|tonight|this\s+(?:morning|afternoon|evening)|next\s+week)\b|\b(?:all\s+set\s+for|confirmed\s+for|scheduled\s+for|booked\s+for|set\s+for|moved\s+to|rescheduled\s+(?:to|for))\b|\$\s*\d/i;
+const EXEMPLAR_CONCRETE_COMMITMENT_RE = /\b(?:mon|tues?|wednes|thurs?|fri|satur|sun)days?\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:tomorrow|tonight|this\s+(?:morning|afternoon|evening)|next\s+week)\b|\b(?:all\s+set\s+for|confirmed\s+for|scheduled\s+for|booked\s+for|set\s+for|moved\s+to|rescheduled\s+(?:to|for))\b|\b(?:free|no[\s-]charge|complimentary|waiv\w*|refund\w*|credit\w*|discount\w*|guarant\w*|warrant\w*|re-?serv\w*|re-?treat\w*|inspect\w*|estimat\w*|contract\w*|cancel\w*|call\s+you\s+back|callback|on\s+the\s+way|minutes?\s+away)\b|\$\s*\d|\b\d+\s*%/i;
 const REPLY_EXPLICIT_LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+/gi;
 const REPLY_PHONE_URI_RE = /\b(?:tel|sms):(?:\/\/)?(?:\+?\d|\(\d)[\d()+.,;*#?=&%-]*/gi;
 const REPLY_BARE_HOST_RE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi;
@@ -1359,6 +1357,7 @@ function senderStrictlyAuthenticatedForReply(email, customer) {
 function formatEmailVoiceProfileBlock(profileText) {
   const { PROFILE_INJECTION_LINE_RE, PROFILE_FACTUAL_LINE_RE } = require('../voice-agent/relay-context');
   const { MAX_PROFILE_CHARS } = require('../voice-profile-distiller');
+  const { redactAccessCodes } = require('../context-aggregator');
   const { containsReportAccessCode } = require('../service-report/technician-report-copy');
   const { reentrySafetyClaimFinding } = require('../content/content-guardrails');
   const cleaned = String(profileText || '')
@@ -1367,6 +1366,7 @@ function formatEmailVoiceProfileBlock(profileText) {
       !PROFILE_INJECTION_LINE_RE.test(line)
       && !PROFILE_FACTUAL_LINE_RE.test(line)
       && !containsReportAccessCode(line)
+      && redactAccessCodes(line) === line
       && !reentrySafetyClaimFinding(line)
     ))
     .join('\n')
@@ -1405,12 +1405,15 @@ function isSafeEmailExemplarPair(pair) {
   if (!pair || !pair.inbound_text || !pair.reply_text) return false;
   const { isCleanExemplar } = require('../voice-exemplar-retriever');
   const { PROFILE_FACTUAL_LINE_RE } = require('../voice-agent/relay-context');
+  const { redactAccessCodes } = require('../context-aggregator');
   const inbound = String(pair.inbound_text);
   const reply = String(pair.reply_text);
   if (!isCleanExemplar(inbound, reply)) return false;
+  // Reject any pair carrying sensitive identifiers (access codes, CVV/CVC, PANs, SSNs)
+  if (redactAccessCodes(inbound) !== inbound || redactAccessCodes(reply) !== reply) return false;
   if (extractReplyLinkTokens(inbound).length > 0 || extractReplyLinkTokens(reply).length > 0) return false;
-  // Check BOTH sides for concrete dates, times, schedule confirmations, prices, or policy claims
-  // so a pair like "Are we on for Friday at 10 AM?" / "Yes, that still works" can never bleed in.
+  // Check BOTH sides for concrete dates, times, schedule confirmations, prices, or policy/promise claims
+  // so no other customer's commitment or unsupported offer can bleed into an email draft.
   if (EXEMPLAR_CONCRETE_COMMITMENT_RE.test(inbound) || EXEMPLAR_CONCRETE_COMMITMENT_RE.test(reply)) return false;
   if (PROFILE_FACTUAL_LINE_RE.test(inbound) || PROFILE_FACTUAL_LINE_RE.test(reply)) return false;
   return true;
@@ -1435,12 +1438,13 @@ async function loadEmailVoiceStyle({ email, excludeCustomerIds = [] }) {
       logger.warn(`[email-actions] voice profile fetch failed (email ${email?.id || 'unknown'}): ${err.message}`);
       return null;
     }),
+    // Email drafts mirror written house voice (SMS human replies) via existing retriever
+    // pagination; spoken call transcripts are omitted to avoid full-transcript scans and spoken filler.
     retrieveStyleExemplars({
       queryText,
       channel: 'email',
       limit: EMAIL_EXEMPLAR_LIMIT,
-      smsCandidateLimit: EMAIL_EXEMPLAR_SMS_CANDIDATE_LIMIT,
-      callCandidateLimit: EMAIL_EXEMPLAR_CALL_CANDIDATE_LIMIT,
+      includeCallTranscripts: false,
       candidateFilter: emailExemplarCandidateFilter,
       excludeCustomerIds,
     }).catch((err) => {

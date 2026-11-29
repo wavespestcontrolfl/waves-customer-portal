@@ -312,8 +312,7 @@ describe('draftReplyForEmail unified context + verifier (GATE_EMAIL_UNIFIED_REPL
     expect(retrieveStyleExemplars).toHaveBeenCalledWith(expect.objectContaining({
       channel: 'email',
       limit: 3,
-      smsCandidateLimit: 200,
-      callCandidateLimit: 40,
+      includeCallTranscripts: false,
       candidateFilter: expect.any(Function),
       excludeCustomerIds: ['cust-u-1'],
     }));
@@ -383,9 +382,11 @@ describe('draftReplyForEmail unified context + verifier (GATE_EMAIL_UNIFIED_REPL
     expect(emailActionsTest.formatEmailVoiceProfileBlock('')).toBe('');
   });
 
-  test('emailExemplarCandidateFilter rejects inbound-only appointment questions and lets lower-ranked safe candidates survive selection', () => {
+  test('emailExemplarCandidateFilter rejects sensitive identifiers (CVV), free/policy promises, and inbound-only appointment questions while letting lower-ranked safe candidates survive', () => {
     const { _internals } = jest.requireActual('../services/voice-exemplar-retriever');
     const candidates = [
+      { inbound_text: 'My card security code CVV is 742.', reply_text: 'Thanks, we noted your request.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T13:00:00Z' },
+      { inbound_text: 'Can someone check my yard?', reply_text: 'Sure, we can do a free inspection for you.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:30:00Z' },
       { inbound_text: 'Are we still on for Friday at 10 AM?', reply_text: 'Yes, that still works for us.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T12:00:00Z' },
       { inbound_text: 'Where do I pay my invoice?', reply_text: 'Use portal.example.com?token=abc anytime.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T11:00:00Z' },
       { inbound_text: 'Can you confirm the $99 rate?', reply_text: 'Yes, that is right.', source: 'sms_human_reply', priority_tier: 0, occurred_at: '2026-11-27T10:00:00Z' },
@@ -399,5 +400,8 @@ describe('draftReplyForEmail unified context + verifier (GATE_EMAIL_UNIFIED_REPL
     });
     expect(selected).toHaveLength(1);
     expect(selected[0].reply_text).toBe('Happy to help, we noted your request for the team.');
+    // Unclipped call transcript turns past 280 chars carrying a date are also filtered before clipping
+    const longCall = `Caller: ${'we appreciate your help with our lawn service and '.repeat(7)}are we set for Friday?\nAgent: Happy to help, we have noted everything for our team right away.`;
+    expect(_internals.extractCallTranscriptPairs(longCall, { candidateFilter: emailActionsTest.emailExemplarCandidateFilter })).toEqual([]);
   });
 });

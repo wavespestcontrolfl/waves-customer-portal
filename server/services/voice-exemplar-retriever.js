@@ -190,7 +190,7 @@ function parseDiarizedTurns(transcriptText) {
 /**
  * Extract all clean Caller -> Agent turn pairs from a redacted diarized call transcript.
  */
-function extractCallTranscriptPairs(transcriptText) {
+function extractCallTranscriptPairs(transcriptText, { candidateFilter } = {}) {
   const normalizedFull = String(transcriptText || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!normalizedFull) return [];
   // Drop any call transcript that mentions a property access credential
@@ -208,11 +208,15 @@ function extractCallTranscriptPairs(transcriptText) {
     if (rawCaller.length < 15 || rawAgent.length < 25) continue;
     if (TRIVIAL_AGENT_TURN_RE.test(rawAgent)) continue;
     // Screen full unclipped turns together BEFORE clipping so truncation can
-    // never strip an access-code cue or compliance phrase while keeping digits.
+    // never strip an access-code cue, compliance phrase, or filtered commitment.
     if (!isCleanExemplar(rawCaller, rawAgent)) continue;
     const callerText = sanitizeExemplarLine(rawCaller, MAX_EXEMPLAR_FIELD_CHARS);
     const agentText = sanitizeExemplarLine(rawAgent, MAX_EXEMPLAR_FIELD_CHARS);
     if (!isCleanExemplar(callerText, agentText)) continue;
+    if (typeof candidateFilter === 'function'
+      && !candidateFilter({ inbound_text: rawCaller, reply_text: rawAgent }, { inbound_text: callerText, reply_text: agentText })) {
+      continue;
+    }
     pairs.push({ inbound_text: callerText, reply_text: agentText });
   }
   return pairs;
@@ -335,7 +339,7 @@ async function streamSmsCandidates(top, {
   channel,
   limit,
   nowMs,
-  candidateFilter = null,
+  candidateFilter,
   pageSize = CORPUS_PAGE_SIZE,
 }) {
   if (candidateLimit === 0) return;
@@ -382,7 +386,7 @@ async function streamCallCandidates(top, {
   channel,
   limit,
   nowMs,
-  candidateFilter = null,
+  candidateFilter,
   pageSize = CORPUS_PAGE_SIZE,
 }) {
   if (candidateLimit === 0) return;
@@ -401,7 +405,7 @@ async function streamCallCandidates(top, {
     const rows = await query.select('transcript_text', 'source', 'occurred_at');
     if (!Array.isArray(rows) || !rows.length) break;
     for (const row of rows) {
-      for (const pair of extractCallTranscriptPairs(row.transcript_text)) {
+      for (const pair of extractCallTranscriptPairs(row.transcript_text, { candidateFilter })) {
         considerCandidate(top, {
           inbound_text: pair.inbound_text,
           reply_text: pair.reply_text,
@@ -429,7 +433,7 @@ async function retrieveStyleExemplars({
   smsCandidateLimit = null,
   callCandidateLimit = null,
   includeCallTranscripts = true,
-  candidateFilter = null,
+  candidateFilter,
   dbi = db,
   excludeCustomerIds = [],
   throwOnError = false,
