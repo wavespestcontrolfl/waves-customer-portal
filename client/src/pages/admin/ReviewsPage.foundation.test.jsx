@@ -772,4 +772,64 @@ describe("Reviews workspace foundation", () => {
       window.history.pushState({}, "", "/");
     }
   });
+
+  it("preserves seeded expectedReply, expectedDraft, and expectedReview conflict tokens across a refresh while dirty", async () => {
+    window.history.pushState({}, "", "/admin/reviews?responded=all");
+    let replyVersion = null;
+    let draftVersion = "Draft v1";
+    let reviewTokenVersion = "review-tok-v1";
+    const urls = [];
+    const replyBodies = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.includes("/reply")) {
+        replyBodies.push(JSON.parse(options.body));
+        return response({ success: true });
+      }
+      urls.push(path);
+      return response({
+        reviews: [{
+          id: "rev-conflict",
+          reviewerName: "Jordan Conflict",
+          reviewText: "Original review text",
+          starRating: 5,
+          locationId: "sarasota",
+          reply: replyVersion,
+          draftReply: draftVersion,
+          reviewToken: reviewTokenVersion,
+        }],
+        locations: [],
+        stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+      });
+    }));
+
+    try {
+      render(<ReviewsPage />);
+      await screen.findByText("Jordan Conflict");
+
+      const box = screen.getByPlaceholderText("Write your reply...");
+      fireEvent.change(box, { target: { value: "Operator manual reply" } });
+
+      // Simulate concurrent server-side reply + review edit arriving on refresh.
+      replyVersion = "Concurrent operator reply";
+      draftVersion = "Draft v2";
+      reviewTokenVersion = "review-tok-v2";
+      fireEvent.change(screen.getByPlaceholderText("Search reviews..."), { target: { value: "Jordan" } });
+      await waitFor(() => expect(urls.some((u) => u.includes("search=Jordan"))).toBe(true));
+
+      // Editor keeps the unsaved text AND submits the original seeded conflict tokens.
+      expect(screen.getByPlaceholderText("Write your reply...")).toHaveValue("Operator manual reply");
+      fireEvent.click(screen.getByRole("button", { name: "Update Reply" }));
+      await waitFor(() => expect(replyBodies).toHaveLength(1));
+      expect(replyBodies[0]).toMatchObject({
+        replyText: "Operator manual reply",
+        expectedReply: null,
+        expectedDraft: "Draft v1",
+        expectedReview: "review-tok-v1",
+      });
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
 });

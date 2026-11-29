@@ -540,8 +540,12 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   // Set by "Use Draft" on a machine-authored draft (Agent Ops, or a restored
   // attempt from an AI draft): the server checks its app name strictly.
   const [fromAgentDraft, setFromAgentDraft] = useState(false);
-  // The draft slot this editor session observed (sent as expectedDraft).
+  // The draft, reply, and review identities this editor session was seeded
+  // from (sent as expectedDraft / expectedReply / expectedReview so a refresh
+  // while the editor is dirty never hides a server-side reply or review edit).
   const [observedDraft, setObservedDraft] = useState(review.draftReply || null);
+  const [observedReply, setObservedReply] = useState(review.reply || null);
+  const [observedReview, setObservedReview] = useState(review.reviewToken || null);
   const prevSyncRef = useRef({
     id: review.id,
     reply: review.reply,
@@ -554,7 +558,8 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   // The card keeps its key across reloads; when the live reply or saved draft
   // changes underneath it (retract, sync, Google-side edit) a clean editor
   // follows. Never wipe unsaved manual edits during a mount or background
-  // refresh for the same review.
+  // refresh for the same review (keep observed conflict tokens pinned to the
+  // seeded review/reply until the operator cancels or submits).
   useEffect(() => {
     const prev = prevSyncRef.current;
     const idChanged = prev.id !== review.id;
@@ -577,6 +582,8 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
     setGroundingToken(null);
     setFromAgentDraft(false);
     setObservedDraft(review.draftReply || null);
+    setObservedReply(review.reply || null);
+    setObservedReview(review.reviewToken || null);
   }, [review.id, review.reply, review.draftReply, review.reviewToken]);
 
   const runAuto = async (action) => {
@@ -599,6 +606,9 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         dirtyRef.current = false;
         setReplyText("");
         setEditing(false);
+        setObservedReply(null);
+        setObservedReview(review.reviewToken || null);
+        setObservedDraft(review.draftReply || null);
       }
       if (action === "post-now") setConfirmPostOpen(false);
     } catch (e) {
@@ -647,12 +657,15 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         draftToken,
         groundingToken,
         fromAgentDraft,
-        expectedReply: review.reply || null,
+        expectedReply: observedReply,
         expectedDraft: observedDraft,
-        expectedReview: review.reviewToken || null,
+        expectedReview: observedReview,
       });
       dirtyRef.current = false;
       setEditing(false);
+      setObservedReply(replyText.trim());
+      setObservedReview(review.reviewToken || null);
+      setObservedDraft(review.draftReply || null);
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
     } catch (e) {
@@ -671,6 +684,9 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       if (data.reply) {
         dirtyRef.current = true;
         setReplyText(data.reply);
+        setObservedReply(review.reply || null);
+        setObservedReview(review.reviewToken || null);
+        setObservedDraft(review.draftReply || null);
         setGroundingToken(data.groundingToken || null);
         setDraftToken(null);
         setFromAgentDraft(false);
@@ -796,6 +812,9 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
           onUseDraft={() => {
             dirtyRef.current = true;
             setReplyText(review.draftReply);
+            setObservedReply(review.reply || null);
+            setObservedReview(review.reviewToken || null);
+            setObservedDraft(review.draftReply || null);
             setDraftToken(review.draftToken || null);
             setGroundingToken(null);
             setFromAgentDraft(Boolean(review.draftFromAgent));
@@ -833,6 +852,9 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                   onClick={() => {
                     // An ordinary manual edit carries no draft identity (codex r55).
                     dirtyRef.current = true;
+                    setObservedReply(review.reply || null);
+                    setObservedReview(review.reviewToken || null);
+                    setObservedDraft(review.draftReply || null);
                     setDraftToken(null);
                     setGroundingToken(null);
                     setFromAgentDraft(false);
@@ -871,6 +893,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               value={replyText}
               onChange={(e) => {
                 dirtyRef.current = true;
+                setEditing(true);
                 setReplyText(e.target.value);
               }}
               placeholder="Write your reply..."
@@ -912,6 +935,8 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     setEditing(false);
                     setReplyText(review.reply || "");
                     setObservedDraft(review.draftReply || null);
+                    setObservedReply(review.reply || null);
+                    setObservedReview(review.reviewToken || null);
                     setDraftToken(null);
                     setGroundingToken(null);
                     setFromAgentDraft(false);
