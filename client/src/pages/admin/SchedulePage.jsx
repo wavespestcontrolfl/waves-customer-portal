@@ -59,6 +59,7 @@ import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 
@@ -795,6 +796,10 @@ function adminFetch(path, options = {}) {
       try { body = await r.json(); } catch { /* non-JSON error */ }
       const err = new Error(body?.error || `HTTP ${r.status}`);
       err.status = r.status;
+      if (body) {
+        err.body = body;
+        err.details = body;
+      }
       if (body?.code) err.code = body.code;
       if (body?.violations) err.violations = body.violations;
       // Collective series moves: a refused ack hands back the refreshed
@@ -7657,6 +7662,15 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
+      {card.serviceId && (
+        <HomeNoteSection
+          key={card.serviceId}
+          request={adminFetch}
+          path={`/admin/schedule/${card.serviceId}/home-note`}
+          serviceId={card.serviceId}
+          framed
+        />
+      )}
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}

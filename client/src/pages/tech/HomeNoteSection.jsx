@@ -5,11 +5,16 @@
 // visit-brief answer (first stop member that carried it), so the panel adds no request; the office page gives `path` and the
 // section reads it itself. The time a save is checked against is pinned when editing STARTS, so a brief that refreshes
 // under an open editor can never make a save overwrite a newer note. Tech portal style rule: inline styles, no Tailwind.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatETDate } from '../../lib/timezone';
 import { DEAD_ASSIGNMENT_STATUSES } from './routeStops';
+import useSpeechDictation from '../../hooks/useSpeechDictation';
+import { setDictationPending } from '../../hooks/dictationPending';
+import { formatElapsed } from '../../hooks/useMicMeter';
+import { LiveWordsBubble } from '../../components/tech/DictationButton';
 
 const MAX = 1000;
+const PLACEHOLDER = 'Gate quirks, dogs, picky spots, personal details for the next tech…';
 const C = {
   bg: 'var(--tfx-bg, #fafaf9)',
   card: 'var(--tfx-card, #ffffff)',
@@ -21,11 +26,73 @@ const C = {
   muted: 'var(--tfx-muted, #57534e)',
   onAccent: 'var(--tfx-on-accent, #ffffff)',
 };
+const MIC_PALETTE = { accent: C.accent, muted: C.muted, red: C.red, card: C.card };
 const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.text, margin: '16px 0 6px' };
+const framedBoxStyle = { border: `1px solid ${C.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', background: C.bg };
 const lineStyle = { fontSize: 14, color: C.muted, margin: '3px 0 0' };
-const btnStyle = { minHeight: 48, padding: '8px 14px', borderRadius: 4, fontSize: 14, cursor: 'pointer' };
+const btnStyle = { minHeight: 44, padding: '8px 14px', borderRadius: 4, fontSize: 14, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 };
 const primaryBtn = { ...btnStyle, border: 'none', background: C.accent, color: C.onAccent, fontWeight: 500 };
-const quietBtn = { ...btnStyle, border: `1px solid ${C.border}`, background: 'transparent', color: C.text };
+const quietBtn = { ...btnStyle, border: `1px solid ${C.border}`, background: C.card, color: C.text };
+const recordingBtn = { ...btnStyle, border: `1px solid ${C.red}`, background: C.red, color: C.onAccent, fontWeight: 500 };
+
+export function appendHomeNoteText(current, spoken) {
+  const chunk = String(spoken || '').trim();
+  if (!chunk) return current || '';
+  const base = String(current || '');
+  if (!base.trim()) return chunk;
+  const sep = /\s$/.test(base) ? '' : ' ';
+  return `${base}${sep}${chunk}`;
+}
+
+function MicGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </svg>
+  );
+}
+
+function useEscapeCancelRecording(active, abandon) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      abandon();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [active, abandon]);
+}
+
+function InlineRecordingStatus({ elapsedSeconds, onCancel }) {
+  return (
+    <span
+      data-testid="home-note-recording-status"
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px',
+        borderRadius: 999, border: `1px solid ${C.border}`, background: C.card, color: C.text,
+        fontSize: 14, fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: C.red, display: 'inline-block' }} />
+      <span>{formatElapsed(elapsedSeconds)}</span>
+      {typeof onCancel === 'function' && (
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="Cancel dictation"
+          style={{ border: 'none', background: 'transparent', color: C.muted, cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: '0 2px', minWidth: 24, minHeight: 24 }}
+        >
+          ×
+        </button>
+      )}
+    </span>
+  );
+}
 
 const refusalNote = (err) => (err?.details || err?.body || {}).note;
 
@@ -78,21 +145,44 @@ function byline(note) {
   return `Updated ${when}${note.updatedByFirstName ? ` by ${note.updatedByFirstName}` : ''}`;
 }
 
-function NoteEditor({ draft, setDraft, state, onSave, onCancel }) {
+function NoteEditor({ draft, setDraft, state, onSave, onCancel, dictation, dictationPending }) {
   const over = draft.length > MAX;
+  const saveBlocked = state.busy || over || dictationPending;
+  const micBusy = dictation.uploading;
+  const micLabel = micBusy ? 'Transcribing…' : dictation.listening ? 'Stop dictation' : 'Speak note';
+  const canCancelRecording = Boolean(dictation.recording && typeof dictation.abandon === 'function');
   return (
     <div data-testid="home-note-editor" style={{ marginTop: 8 }}>
       <textarea
+        data-own-mic="true"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         disabled={state.busy}
         rows={5}
+        placeholder={PLACEHOLDER}
         aria-label="About this home"
         style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 16, resize: 'vertical' }}
       />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={onSave} disabled={state.busy || over} style={{ ...primaryBtn, opacity: state.busy || over ? 0.6 : 1 }}>{state.busy ? 'Saving…' : 'Save'}</button>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 6 }}>
+        <button type="button" onClick={onSave} disabled={saveBlocked} style={{ ...primaryBtn, opacity: saveBlocked ? 0.6 : 1 }}>
+          {state.busy ? 'Saving…' : dictationPending ? 'Waiting for words…' : 'Save'}
+        </button>
+        {dictation.supported && (
+          <button
+            type="button"
+            onClick={dictation.toggle}
+            disabled={state.busy || micBusy}
+            aria-pressed={dictation.listening}
+            aria-busy={micBusy || undefined}
+            style={dictation.listening ? recordingBtn : quietBtn}
+          >
+            <MicGlyph />
+            <span>{micLabel}</span>
+          </button>
+        )}
         <button type="button" onClick={onCancel} disabled={state.busy} style={quietBtn}>Cancel</button>
+        {canCancelRecording && <InlineRecordingStatus elapsedSeconds={dictation.elapsedSeconds} onCancel={dictation.abandon} />}
+        {dictation.liveText && <LiveWordsBubble text={dictation.liveText} migrated={false} palette={MIC_PALETTE} />}
         <span style={{ ...lineStyle, margin: 0, marginLeft: 'auto', color: over ? C.red : C.muted }}>{draft.length}/{MAX}</span>
       </div>
       {over && <p role="status" style={{ ...lineStyle, color: C.red }}>Shorten the note to {MAX} characters to save it.</p>}
@@ -113,7 +203,7 @@ function Conflict({ note, onKeep, onCancel }) {
   );
 }
 
-function NoteReadView({ note, onEdit }) {
+function NoteReadView({ note, onEdit, onSpeak, canSpeak }) {
   return (
     <>
       {note ? (
@@ -122,7 +212,13 @@ function NoteReadView({ note, onEdit }) {
           <p style={lineStyle}>{byline(note)}</p>
         </>
       ) : <p style={lineStyle}>No note yet.</p>}
-      <div style={{ marginTop: 6 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+        {canSpeak && (
+          <button type="button" onClick={onSpeak} style={primaryBtn}>
+            <MicGlyph />
+            <span>Speak note</span>
+          </button>
+        )}
         <button type="button" onClick={onEdit} style={quietBtn}>{note ? 'Edit' : 'Add note'}</button>
       </div>
     </>
@@ -161,81 +257,150 @@ const noteRoute = (picked, pin, path) => {
   return picked ? visitNotePath(picked.id) : (pin && pin.route) || null;
 };
 
-export default function HomeNoteSection({ request, path, stopKey, services, byService, onSaved }) {
-  const { picked, wrongCustomer } = briefView(services, byService);
-  const fed = Boolean(services);
-  const [load, setLoad] = useState(initialLoad(picked));
-  const [draft, setDraft] = useState(null);
-  // What editing started from: the route, the customer and the note's revision. Every save is checked against these, never
-  // against what the panel shows now, so a refreshed brief or a stop switched under an open editor cannot redirect it.
-  const [pin, setPin] = useState(null);
-  const [state, setState] = useState(IDLE);
-  // The draft belongs to ONE stop: a different stopKey ends it at once (nothing of it renders or can be saved), while the same
-  // stopKey keeps it across a refresh that omits the note or a grouped stop switching the member that supplies it.
-  const pinMoved = pinnedMemberMoved(services, pin);
-  const livePin = livePinOf(pin, stopKey, wrongCustomer || pinMoved);
-  const shownDraft = livePin ? draft : null;
-  const route = noteRoute(picked, livePin, fed ? null : path);
-  // The pin an in-flight save belongs to: an answer arriving after the draft ended (Cancel, another customer) is ignored.
-  const pinRef = useRef(null);
-  pinRef.current = livePin;
-  const read = useCallback(() => {
-    setLoad({ status: 'loading', note: null, customerId: null });
-    request(route)
-      .then((data) => setLoad(loadedFrom(data)))
-      .catch((err) => setLoad(failedLoad(err)));
-  }, [request, route]);
-  useEffect(() => { if (!fed && request && route) read(); }, [fed, request, route, read]);
-  // The brief read again (after a save, or a refresh) brings the newest note down; an open editor keeps its pin.
-  const { note: pickedNote, customerId: pickedCustomer = null, answer } = picked || {};
-  // Every fresh brief answer is reconciled (a new answer object per read, even one that repeats a null), so a note someone else
-  // deleted disappears; an answer that omits the note changes nothing.
-  useEffect(() => { if (answer !== undefined) setLoad({ status: 'ready', note: pickedNote, customerId: pickedCustomer }); }, [answer]);
-  // The draft belongs to the customer it was typed for: it ends only on Cancel, a successful Save, or the panel moving to
-  // a different customer (the office page: another path). A brief that omits the note, or a grouped stop that switches
-  // which member supplies it, leaves the draft exactly as typed.
-  const dropDraft = () => { setDraft(null); setPin(null); setState(IDLE); };
-  useEffect(() => { if (movedToOtherCustomer(livePin, pickedCustomer)) dropDraft(); }, [pickedCustomer]);
-  useEffect(() => { if (pin && !livePin) dropDraft(); }, [stopKey, wrongCustomer, pinMoved]);
-  useEffect(() => { if (!fed) dropDraft(); }, [fed, path]);
+function useHomeNoteDictation({ customerId, serviceId, pinRef, onSpoken }) {
+  const dictationContext = useMemo(() => {
+    if (!customerId && !serviceId) return undefined;
+    return { ...(customerId ? { customerId } : {}), ...(serviceId ? { serviceId } : {}) };
+  }, [customerId, serviceId]);
+  const appendDictated = useCallback((spoken) => {
+    if (!pinRef.current) return;
+    onSpoken(spoken);
+  }, [pinRef, onSpoken]);
+  const dictation = useSpeechDictation(appendDictated, {
+    uploadServiceId: serviceId || undefined,
+    dictationContext,
+    resendWanted: () => Boolean(pinRef.current),
+  });
+  const pending = Boolean(dictation.starting || dictation.uploading || (dictation.mode === 'upload' && dictation.listening));
+  const pendingId = useId();
+  useEffect(() => {
+    setDictationPending(pendingId, pending);
+    return () => setDictationPending(pendingId, false);
+  }, [pending, pendingId]);
+  useEscapeCancelRecording(Boolean(dictation.recording && typeof dictation.abandon === 'function'), dictation.abandon);
+  const stopRef = useRef(() => {});
+  stopRef.current = () => {
+    if (dictation.recording && typeof dictation.abandon === 'function') dictation.abandon();
+    else if (dictation.listening || dictation.starting) dictation.cancel();
+  };
+  return { dictation, pending, stopRef };
+}
 
-  async function save() {
-    if (state.busy || !livePin) return;
-    const pin = livePin;
-    setState({ ...IDLE, busy: true });
-    try {
-      const out = await request(saveRouteFor(services, pin), { method: 'PUT', body: JSON.stringify({ body: draft, expectedNoteId: pin.noteId, expectedRevision: pin.revision, expectedCustomerId: pin.customerId }) });
-      if (pinRef.current !== pin) return;
-      setLoad({ status: 'ready', note: confirmedNote(out), customerId: pin.customerId });
-      setDraft(null);
-      setPin(null);
-      setState({ ...IDLE, saved: true });
-      onSaved?.();
-    } catch (err) {
-      if (pinRef.current !== pin) return;
-      setState(saveFailure(err));
-    }
-  }
-  const startEdit = () => { setPin(pinFor(route, stopKey, load, picked && picked.id)); setDraft(load.note?.body || ''); setState(IDLE); };
-  // Keep editing: the draft stays, and the next save is checked against the newer note it just saw.
-  const keepMine = () => { setPin(repinned(livePin, state.conflict.note)); setLoad({ ...load, note: state.conflict.note }); setState(IDLE); };
-  const cancelEdit = () => { if (state.conflict) setLoad({ ...load, note: state.conflict.note }); setDraft(null); setPin(null); setState(IDLE); };
-
-  if (!request || !route || load.status === 'none') return load.message ? <p style={lineStyle}>{load.message}</p> : null;
+function HomeNoteBody({ load, shownDraft, setDraft, state, read, startEdit, startSpeak, save, cancelEdit, keepMine, dictation, dictationPending }) {
   return (
-    <div data-testid="home-note-section">
-      <div style={labelStyle}>About this home</div>
+    <>
       {load.status === 'loading' && <p style={lineStyle}>Loading…</p>}
       {load.status === 'error' && (
         <p role="alert" style={{ ...lineStyle, color: C.amber }}>
           Couldn&apos;t load the note. <button type="button" onClick={read} style={{ ...quietBtn, minHeight: 40, marginLeft: 8 }}>Retry</button>
         </p>
       )}
-      {load.status === 'ready' && shownDraft === null && <NoteReadView note={load.note} onEdit={startEdit} />}
-      {shownDraft !== null && <NoteEditor draft={shownDraft} setDraft={setDraft} state={state} onSave={save} onCancel={cancelEdit} />}
+      {load.status === 'ready' && shownDraft === null && (
+        <NoteReadView note={load.note} onEdit={startEdit} onSpeak={startSpeak} canSpeak={Boolean(dictation.supported)} />
+      )}
+      {shownDraft !== null && (
+        <NoteEditor
+          draft={shownDraft}
+          setDraft={setDraft}
+          state={state}
+          onSave={save}
+          onCancel={cancelEdit}
+          dictation={dictation}
+          dictationPending={dictationPending}
+        />
+      )}
       {state.conflict && <Conflict note={state.conflict.note} onKeep={keepMine} onCancel={cancelEdit} />}
       {state.saved && <p role="status" style={lineStyle}>Saved.</p>}
       {state.error && <p role="alert" style={{ ...lineStyle, color: C.red }}>{state.error}</p>}
+    </>
+  );
+}
+
+export default function HomeNoteSection({ request, path, stopKey, services, byService, onSaved, serviceId = null, framed = false }) {
+  const { picked, wrongCustomer } = briefView(services, byService);
+  const fed = Boolean(services);
+  const [load, setLoad] = useState(initialLoad(picked));
+  const [draft, setDraft] = useState(null);
+  const [pin, setPin] = useState(null);
+  const [state, setState] = useState(IDLE);
+  const pinMoved = pinnedMemberMoved(services, pin);
+  const livePin = livePinOf(pin, stopKey, wrongCustomer || pinMoved);
+  const shownDraft = livePin ? draft : null;
+  const route = noteRoute(picked, livePin, fed ? null : path);
+  const pinRef = useRef(null);
+  pinRef.current = livePin;
+  const onSpoken = useCallback((spoken) => setDraft((prev) => appendHomeNoteText(prev, spoken)), []);
+  const { dictation, pending: dictationPending, stopRef: stopDictationRef } = useHomeNoteDictation({
+    customerId: livePin?.customerId || load.customerId || null,
+    serviceId: serviceId || picked?.id || null,
+    pinRef,
+    onSpoken,
+  });
+  const read = useCallback(() => {
+    setLoad({ status: 'loading', note: null, customerId: null });
+    request(route).then((data) => setLoad(loadedFrom(data))).catch((err) => setLoad(failedLoad(err)));
+  }, [request, route]);
+  useEffect(() => { if (!fed && request && route) read(); }, [fed, request, route, read]);
+  const { note: pickedNote, customerId: pickedCustomer = null, answer } = picked || {};
+  useEffect(() => { if (answer !== undefined) setLoad({ status: 'ready', note: pickedNote, customerId: pickedCustomer }); }, [answer]);
+  const dropDraft = useCallback(() => {
+    if (pinRef.current) stopDictationRef.current();
+    setDraft(null);
+    setPin(null);
+    setState(IDLE);
+  }, [stopDictationRef]);
+  useEffect(() => { if (movedToOtherCustomer(livePin, pickedCustomer)) dropDraft(); }, [pickedCustomer, livePin, dropDraft]);
+  useEffect(() => { if (pin && !livePin) dropDraft(); }, [pin, livePin, stopKey, wrongCustomer, pinMoved, dropDraft]);
+  useEffect(() => { if (!fed) dropDraft(); }, [fed, path, dropDraft]);
+
+  async function save() {
+    if (state.busy || !livePin || dictationPending) return;
+    stopDictationRef.current();
+    const currentPin = livePin;
+    setState({ ...IDLE, busy: true });
+    try {
+      const out = await request(saveRouteFor(services, currentPin), { method: 'PUT', body: JSON.stringify({ body: draft, expectedNoteId: currentPin.noteId, expectedRevision: currentPin.revision, expectedCustomerId: currentPin.customerId }) });
+      if (pinRef.current !== currentPin) return;
+      setLoad({ status: 'ready', note: confirmedNote(out), customerId: currentPin.customerId });
+      setDraft(null);
+      setPin(null);
+      setState({ ...IDLE, saved: true });
+      onSaved?.();
+    } catch (err) {
+      if (pinRef.current !== currentPin) return;
+      setState(saveFailure(err));
+    }
+  }
+  const startEdit = () => {
+    const nextPin = pinFor(route, stopKey, load, picked && picked.id);
+    pinRef.current = nextPin;
+    setPin(nextPin);
+    setDraft(load.note?.body || '');
+    setState(IDLE);
+  };
+  const startSpeak = () => { startEdit(); dictation.toggle(); };
+  const keepMine = () => { setPin(repinned(livePin, state.conflict.note)); setLoad({ ...load, note: state.conflict.note }); setState(IDLE); };
+  const cancelEdit = () => { stopDictationRef.current(); if (state.conflict) setLoad({ ...load, note: state.conflict.note }); setDraft(null); setPin(null); setState(IDLE); };
+
+  if (!request || !route || load.status === 'none') return load.message ? <p style={lineStyle}>{load.message}</p> : null;
+  const headingStyle = framed ? { ...labelStyle, margin: '0 0 6px' } : labelStyle;
+  return (
+    <div data-testid="home-note-section" style={framed ? framedBoxStyle : undefined}>
+      <div style={headingStyle}>About this home</div>
+      <HomeNoteBody
+        load={load}
+        shownDraft={shownDraft}
+        setDraft={setDraft}
+        state={state}
+        read={read}
+        startEdit={startEdit}
+        startSpeak={startSpeak}
+        save={save}
+        cancelEdit={cancelEdit}
+        keepMine={keepMine}
+        dictation={dictation}
+        dictationPending={dictationPending}
+      />
     </div>
   );
 }
