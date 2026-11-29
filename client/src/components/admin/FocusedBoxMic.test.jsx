@@ -85,10 +85,15 @@ beforeEach(() => {
     value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })) },
   });
   vi.stubGlobal("alert", vi.fn());
-  // jsdom has no layout: give every textarea a real-looking box.
+  // jsdom has no layout: give every textarea and text input a real-looking box.
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
-    const big = this.tagName === "TEXTAREA";
-    return { top: 100, left: 40, right: big ? 440 : 40, bottom: big ? 220 : 100, width: big ? 400 : 0, height: big ? 120 : 0, x: 40, y: 100, toJSON() {} };
+    if (this.tagName === "TEXTAREA") {
+      return { top: 100, left: 40, right: 440, bottom: 220, width: 400, height: 120, x: 40, y: 100, toJSON() {} };
+    }
+    if (this.tagName === "INPUT") {
+      return { top: 100, left: 40, right: 300, bottom: 138, width: 260, height: 38, x: 40, y: 100, toJSON() {} };
+    }
+    return { top: 100, left: 40, right: 40, bottom: 100, width: 0, height: 0, x: 40, y: 100, toJSON() {} };
   });
 });
 
@@ -137,10 +142,20 @@ describe("FocusedBoxMic", () => {
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
-  it("never shows on a single-line input", async () => {
+  it("shows on a wide single-line text input, never on password/email/number inputs", async () => {
     stubServer({ available: true, everyBox: true });
-    await mount(<input aria-label="one line" />);
-    await act(async () => { screen.getByLabelText("one line").focus(); });
+    await mount(
+      <>
+        <input type="text" aria-label="subject" />
+        <input type="password" aria-label="secret" />
+        <input type="email" aria-label="email" />
+      </>,
+    );
+    await act(async () => { screen.getByLabelText("subject").focus(); });
+    expect(await screen.findByRole("button", { name: MIC })).toBeInTheDocument();
+    await act(async () => { screen.getByLabelText("secret").focus(); });
+    expect(screen.queryByRole("button", { name: MIC })).toBeNull();
+    await act(async () => { screen.getByLabelText("email").focus(); });
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
@@ -192,7 +207,7 @@ describe("FocusedBoxMic", () => {
     expect(document.body.textContent).not.toContain("lost words");
   });
 
-  it("a send with no answer shows the error and asks nothing: this mic does not offer a resend", async () => {
+  it("offers to resend a dropped recording when the box is still open and editable", async () => {
     stubServer({ available: true, everyBox: true });
     const confirm = vi.fn(() => true);
     vi.stubGlobal("confirm", confirm);
@@ -203,9 +218,30 @@ describe("FocusedBoxMic", () => {
     await act(async () => { fireEvent.click(stop); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     await act(async () => { rejectClip(new TypeError("Load failed")); });
-    await waitFor(() => expect(alert).toHaveBeenCalledWith("Dictation error: The words did not come back."));
-    expect(confirm).not.toHaveBeenCalled();
-    expect(clipRequests).toHaveLength(1);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(clipRequests).toHaveLength(2));
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "Resent note" }) }); });
+    await waitFor(() => expect(screen.getByLabelText("notes")).toHaveValue("Resent note"));
+  });
+
+  it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
+    stubServer({ available: true, everyBox: true });
+    await mount(<textarea aria-label="notes" defaultValue="Keep me" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
+    expect(screen.getByTestId("dictation-mic-level")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
+    expect(clipRequests).toHaveLength(0);
+    expect(screen.getByLabelText("notes")).toHaveValue("Keep me");
+    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+
+    // Option+Shift+D toggles recording on; Escape cancels without uploading.
+    await act(async () => { fireEvent.keyDown(document, { altKey: true, shiftKey: true, code: "KeyD", key: "Î" }); });
+    expect(await screen.findByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(document, { key: "Escape" }); });
+    expect(clipRequests).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
   });
 
   it("holds a Send button in the box's own dialog until the words land, but not Cancel", async () => {

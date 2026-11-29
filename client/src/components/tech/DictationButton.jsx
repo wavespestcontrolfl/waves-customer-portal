@@ -2,6 +2,7 @@ import { useEffect, useId } from "react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
+import { formatElapsed } from "../../hooks/useMicMeter";
 
 /**
  * DictationButton — small mic that transcribes speech to text.
@@ -54,6 +55,55 @@ const BUBBLE_LINE_PX = 20;
 function bubbleText(text) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   return clean.length > BUBBLE_MAX_CHARS ? `…${clean.slice(clean.length - BUBBLE_MAX_CHARS).replace(/^\S*\s/, "")}` : clean;
+}
+
+export function MicLevelBars({ level = 0, dark = false }) {
+  const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+  const heights = [
+    Math.round(4 + clamped * 10),
+    Math.round(6 + clamped * 12),
+    Math.round(4 + clamped * 9),
+  ];
+  const color = dark ? "bg-white" : "bg-red-500";
+  return (
+    <span className="inline-flex items-end gap-0.5 h-4" aria-hidden="true" data-testid="dictation-mic-level">
+      {heights.map((h, i) => (
+        <span key={i} className={`w-0.5 rounded-full transition-all duration-75 ${color}`} style={{ height: `${h}px` }} />
+      ))}
+    </span>
+  );
+}
+
+export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCancel, migrated = false }) {
+  return (
+    <span
+      data-testid="dictation-recording-status"
+      data-focused-box-mic="true"
+      className={
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-mono tabular-nums shadow-sm " +
+        (migrated ? "border-zinc-300 bg-white text-zinc-800" : "border-red-200 bg-white text-zinc-800")
+      }
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      <MicLevelBars level={audioLevel} />
+      <span>{formatElapsed(elapsedSeconds)}</span>
+      {typeof onCancel === "function" ? (
+        <button
+          type="button"
+          data-focused-box-mic="true"
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onCancel}
+          aria-label="Cancel dictation"
+          title="Cancel dictation (Esc)"
+          className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+        >
+          ×
+        </button>
+      ) : null}
+    </span>
+  );
 }
 
 // column-reverse pins the text to the bottom of the box, so when it runs past two lines the oldest words scroll off the top.
@@ -125,7 +175,7 @@ export default function DictationButton({
 }) {
   const migrated = presentation === "admin";
   const Control = migrated ? Button : "button";
-  const { listening, supported, toggle, cancel, mode, starting, uploading, liveText } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
+  const { listening, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
 
   // A recorded clip has no transcript until it is stopped and transcribed;
   // a save in that window would go out without it. The window opens at the
@@ -189,6 +239,9 @@ export default function DictationButton({
         <line x1="12" y1="19" x2="12" y2="22" />
       </svg>
     </Control>
+    {listening && mode === "upload" && typeof abandon === "function" ? (
+      <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
+    ) : null}
     {liveText ? <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} /> : null}
     </>
   );

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { boxFits, insertDictatedText, isEligibleBox, readSelection } from "./dictationInsert";
+import { boxFits, canAcceptDictatedText, insertDictatedText, isEligibleBox, readSelection } from "./dictationInsert";
 
 // FocusedBoxMic (GATE_DICTATION_EVERY_BOX): which boxes get the shared mic, and
 // how dictated words land in a box the mic does not own.
@@ -31,16 +31,58 @@ describe("isEligibleBox", () => {
     expect(isEligibleBox(box(html))).toBe(false);
   });
 
-  it("rejects single-line inputs and nothing at all", () => {
-    document.body.innerHTML = "<input type='text' />";
-    expect(isEligibleBox(document.querySelector("input"))).toBe(false);
+  it("accepts single-line text and search inputs, rejects sensitive/typed inputs and null", () => {
+    document.body.innerHTML = `
+      <input type="text" id="t" />
+      <input type="search" id="s" />
+      <input id="plain" />
+      <input type="password" id="p" />
+      <input type="email" id="e" />
+      <input type="number" id="n" />
+      <input type="date" id="d" />
+    `;
+    expect(isEligibleBox(document.getElementById("t"))).toBe(true);
+    expect(isEligibleBox(document.getElementById("s"))).toBe(true);
+    expect(isEligibleBox(document.getElementById("plain"))).toBe(true);
+    expect(isEligibleBox(document.getElementById("p"))).toBe(false);
+    expect(isEligibleBox(document.getElementById("e"))).toBe(false);
+    expect(isEligibleBox(document.getElementById("n"))).toBe(false);
+    expect(isEligibleBox(document.getElementById("d"))).toBe(false);
     expect(isEligibleBox(null)).toBe(false);
   });
 
-  it("keeps the mic off a box that reads as one line", () => {
+  it("checks size limits for textareas and single-line inputs", () => {
     expect(boxFits({ width: 300, height: 58 })).toBe(true);
     expect(boxFits({ width: 300, height: 36 })).toBe(false);
     expect(boxFits({ width: 60, height: 90 })).toBe(false);
+    document.body.innerHTML = '<input type="text" />';
+    const input = document.querySelector("input");
+    expect(boxFits({ width: 240, height: 36 }, input)).toBe(true);
+    expect(boxFits({ width: 120, height: 36 }, input)).toBe(false);
+    expect(boxFits({ width: 240, height: 24 }, input)).toBe(false);
+  });
+
+  it("inserts dictated text into a single-line input via HTMLInputElement setter", () => {
+    document.body.innerHTML = '<input type="text" value="Follow up" />';
+    const input = document.querySelector("input");
+    const seen = vi.fn();
+    input.addEventListener("input", (e) => seen(e.target.value));
+    expect(insertDictatedText(input, "tomorrow", { start: 9, end: 9 })).toEqual({ ok: true });
+    expect(input.value).toBe("Follow up tomorrow");
+    expect(seen).toHaveBeenCalledWith("Follow up tomorrow");
+  });
+
+  it("canAcceptDictatedText checks connected, unlocked, and remaining capacity", () => {
+    const el = box('<textarea maxlength="5">Hi</textarea>');
+    expect(canAcceptDictatedText(el)).toBe(true);
+    el.value = "Hello";
+    expect(canAcceptDictatedText(el)).toBe(false);
+    el.value = "Hi";
+    el.disabled = true;
+    expect(canAcceptDictatedText(el)).toBe(false);
+    el.disabled = false;
+    el.remove();
+    expect(canAcceptDictatedText(el)).toBe(false);
   });
 });
 

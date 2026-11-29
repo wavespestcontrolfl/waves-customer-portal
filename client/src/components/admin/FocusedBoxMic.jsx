@@ -5,9 +5,9 @@ import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { checkEveryBoxDictation, refreshEveryBoxDictation } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
-import { LiveWordsBubble } from "../tech/DictationButton";
+import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
-import { boxFits, insertDictatedText, isEligibleBox, readSelection } from "../../lib/dictationInsert";
+import { boxFits, canAcceptDictatedText, insertDictatedText, isEligibleBox, isSingleLineInput, readSelection } from "../../lib/dictationInsert";
 
 // One Waves mic for every staff multi-line text box that has none of its own
 // (GATE_DICTATION_EVERY_BOX). AdminLayoutV2 mounts it once. While an eligible
@@ -79,14 +79,24 @@ function hostFor(el) {
 /** The mic's fixed position for a box, or null when the box is off screen or too small. */
 function placeFor(el) {
   const rect = el.getBoundingClientRect();
-  if (!boxFits(rect)) return null;
+  if (!boxFits(rect, el)) return null;
   const viewport = window.visualViewport;
   const viewBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  if (isSingleLineInput(el)) {
+    const size = 28;
+    const top = rect.top + (rect.height - size) / 2;
+    if (top < 0 || top + size > viewBottom || rect.right < 0 || rect.left > window.innerWidth) return null;
+    return { top, left: rect.right - size - 6, size, room: rect.width - size - 22 };
+  }
   const size = rect.height >= 96 ? 40 : 32;
   const bottom = Math.min(rect.bottom, viewBottom);
   const top = bottom - size - 6;
   if (top < rect.top || top < 0 || rect.right < 0 || rect.left > window.innerWidth) return null;
   return { top, left: rect.right - size - HANDLE_CLEARANCE, size, room: rect.width - size - HANDLE_CLEARANCE - 16 };
+}
+
+function isMicNode(node, micRef) {
+  return Boolean(node && (micRef.current?.contains(node) || (node instanceof Element && node.closest("[data-focused-box-mic]"))));
 }
 
 // The focused box, tracked by focusin / focusout. Focus landing on the mic
@@ -95,13 +105,13 @@ function useFocusedBox(micRef) {
   const [box, setBox] = useState(null);
   useEffect(() => {
     const onIn = (event) => {
-      if (micRef.current?.contains(event.target)) return;
+      if (isMicNode(event.target, micRef)) return;
       setBox(isEligibleBox(event.target) ? event.target : null);
     };
     const onOut = (event) => {
-      if (micRef.current?.contains(event.relatedTarget)) return;
+      if (isMicNode(event.relatedTarget, micRef)) return;
       // Focus leaving the mic (Tab, Shift+Tab, a click) ends the box too, unless it goes back to the box.
-      if (micRef.current?.contains(event.target)) {
+      if (isMicNode(event.target, micRef)) {
         setBox((current) => (event.relatedTarget === current ? current : null));
         return;
       }
@@ -235,7 +245,28 @@ function Notice({ message, host }) {
   );
 }
 
-function MicButton({ micRef, host, place, listening, uploading, liveText, onTap }) {
+function useDictationShortcuts({ focused, listening, busy, onTap, onCancel }) {
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape" && listening) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        onCancel();
+        return;
+      }
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.code === "KeyD") {
+        if (!listening && (busy || !focused)) return;
+        event.preventDefault();
+        onTap();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [focused, listening, busy, onTap, onCancel]);
+}
+
+function MicButton({ micRef, host, place, listening, uploading, liveText, audioLevel, elapsedSeconds, onTap, onCancel }) {
   const label = uploading ? "Transcribing" : listening ? "Stop dictation" : "Dictate into this box";
   const size = place?.size || 40;
   // Pinned to a box that left the screen: the mic stays reachable so a recording can be stopped.
@@ -257,15 +288,24 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, onTap 
   const style = place
     ? { top: place.top + shift.y, left: place.left + shift.x, width: size, height: size }
     : { bottom: 16, right: 16, width: 40, height: 40 };
-  // The live preview sits to the left of the mic, in the box's corner area, so it never covers the mic.
+  // The recording pill (level bars + timer + Cancel) sits just to the left of the mic.
+  const pillStyle = place
+    ? { top: place.top + shift.y + Math.max(0, (size - 26) / 2), left: place.left + shift.x - 6, transform: "translateX(-100%)" }
+    : { bottom: 22, right: 64 };
+  // The live preview sits above the mic when recording so it never overlaps the recording pill.
   const bubbleStyle = place
-    ? { top: place.top + shift.y, left: place.left + shift.x - 8, maxWidth: Math.max(96, Math.min(224, place.room)), transform: "translateX(-100%)" }
-    : { bottom: 16, right: 64, maxWidth: 224 };
+    ? { top: Math.max(8, place.top + shift.y - 54), left: place.left + shift.x + size, maxWidth: Math.max(120, Math.min(260, place.room + size)), transform: "translateX(-100%)" }
+    : { bottom: 64, right: 16, maxWidth: 224 };
   return createPortal(
     <>
     {liveText && listening ? (
       <div className="fixed pointer-events-none" style={{ ...bubbleStyle, zIndex: Z_INDEX }}>
         <LiveWordsBubble text={liveText} migrated />
+      </div>
+    ) : null}
+    {listening ? (
+      <div className="fixed" style={{ ...pillStyle, zIndex: Z_INDEX }}>
+        <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={onCancel} migrated />
       </div>
     ) : null}
     <button
@@ -280,7 +320,7 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, onTap 
       aria-busy={uploading || undefined}
       aria-pressed={listening}
       aria-label={label}
-      title={label}
+      title={listening ? `${label} (Option+Shift+D)` : `${label} (Option+Shift+D)`}
       className={
         "fixed inline-flex items-center justify-center rounded-full border border-zinc-300 p-0 shadow-sm " +
         (listening ? "bg-zinc-900 text-white" : "bg-white text-zinc-900 hover:bg-zinc-50") +
@@ -288,7 +328,7 @@ function MicButton({ micRef, host, place, listening, uploading, liveText, onTap 
       }
       style={{ ...style, zIndex: Z_INDEX }}
     >
-      {listening ? <MicOff size={16} strokeWidth={2.2} aria-hidden="true" /> : <Mic size={16} strokeWidth={2.2} aria-hidden="true" />}
+      {listening ? <MicOff size={size <= 28 ? 14 : 16} strokeWidth={2.2} aria-hidden="true" /> : <Mic size={size <= 28 ? 14 : 16} strokeWidth={2.2} aria-hidden="true" />}
     </button>
     </>,
     host,
@@ -344,7 +384,8 @@ function FocusedBoxMicInner() {
     const result = insertDictatedText(session.el, text, session.selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
   }, []);
-  const { listening, starting, uploading, toggle, abandon, mode, supported, liveText } = useSpeechDictation(onTranscript, { dictationContext });
+  const resendWanted = useCallback(() => canAcceptDictatedText(sessionRef.current?.el), []);
+  const { listening, starting, uploading, toggle, abandon, mode, supported, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onTranscript, { dictationContext, resendWanted });
   const busy = mode === "upload" && (starting || listening || uploading);
 
   // Send / Ask buttons wait for words still in flight (dictationPending.js).
@@ -398,10 +439,25 @@ function FocusedBoxMicInner() {
     toggle();
   }, [focused, toggle]);
 
+  useDictationShortcuts({ focused, listening, busy, onTap, onCancel: abandon });
+
   if (!supported || mode !== "upload") return <Notice message={notice} host={host} />;
   return (
     <>
-      {show && micHost ? <MicButton micRef={micRef} host={micHost} place={place} listening={listening} uploading={uploading} liveText={liveText} onTap={onTap} /> : null}
+      {show && micHost ? (
+        <MicButton
+          micRef={micRef}
+          host={micHost}
+          place={place}
+          listening={listening}
+          uploading={uploading}
+          liveText={liveText}
+          audioLevel={audioLevel}
+          elapsedSeconds={elapsedSeconds}
+          onTap={onTap}
+          onCancel={abandon}
+        />
+      ) : null}
       <Notice message={notice} host={host} />
     </>
   );

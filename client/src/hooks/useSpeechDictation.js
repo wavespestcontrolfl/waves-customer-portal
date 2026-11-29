@@ -5,6 +5,7 @@ import {
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import { startLiveWords } from "./liveDictation";
+import useMicMeter from "./useMicMeter";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -103,6 +104,8 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   const [listening, setListening] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadAvailable, setUploadAvailable] = useState(false);
+  const [activeStream, setActiveStream] = useState(null);
+  const { elapsedSeconds, audioLevel } = useMicMeter(activeStream, listening);
   // The words so far while a server-mode recording runs (live words); "" otherwise.
   const [liveText, setLiveText] = useState("");
   const liveRef = useRef(null);
@@ -420,6 +423,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       finish();
       stream.getTracks().forEach((t) => t.stop());
       recorderRef.current = null;
+      setActiveStream(null);
       setListening(false);
       stopLive();
       if (recordingFailed) {
@@ -434,6 +438,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       finish();
       stream.getTracks().forEach((t) => t.stop());
       recorderRef.current = null;
+      setActiveStream(null);
       setListening(false);
       clearLive();
       alert("Dictation error: recording failed");
@@ -454,6 +459,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     // Both updates land in one render, so a caller watching
     // `starting || listening` never sees a gap between them.
     doneStarting();
+    setActiveStream(stream);
     setListening(true);
   }, [uploadClip, uploading, clipMode, serverMode, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
 
@@ -718,8 +724,11 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     clearLive();
     if (!recorderRef.current) return;
     dropRecorder();
-    if (mountedRef.current) setListening(false);
+    if (mountedRef.current) {
+      setActiveStream(null);
+      setListening(false);
+    }
   }, [clearLive, dropRecorder]);
 
-  return { listening, supported, toggle, cancel, abandon, mode, starting, uploading, liveText };
+  return { listening, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
 }
