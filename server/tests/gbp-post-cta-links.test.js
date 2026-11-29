@@ -24,6 +24,7 @@ describe('gbpLocationIdFromUrl', () => {
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/termite-control-port-charlotte-fl/')).toBe('venice');
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/venice-pest-control/')).toBe('venice');
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/sarasota-lawn-aeration/')).toBe('sarasota');
+    expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pest-control/ghost-ant-control-sarasota/')).toBe('sarasota');
   });
 
   test('returns null for city-agnostic or invalid URLs', () => {
@@ -126,11 +127,14 @@ describe('resolveGbpCtaUrl', () => {
     expect(pickGbpServicePath('bradenton', 'Fall fertilizer tips for Southwest Florida', fixedDate)).toBe('/lawn-care-lakewood-ranch-fl/');
 
     const rotated = new Set();
-    for (let day = 1; day <= 10; day += 1) {
-      const d = new Date(`2026-11-${String(day).padStart(2, '0')}T15:00:00Z`);
+    // Simulate Bradenton getting every 4th day (matching the 4-office rotation)
+    // and verify all 6 Bradenton service slots are visited.
+    const startMs = Date.UTC(2026, 10, 1, 15, 0, 0);
+    for (let turn = 0; turn < 6; turn += 1) {
+      const d = new Date(startMs + turn * 4 * 86400000);
       rotated.add(pickGbpServicePath('bradenton', 'Seasonal home tip for Florida homeowners', d));
     }
-    expect(rotated.size).toBeGreaterThanOrEqual(5);
+    expect(rotated.size).toBe(6);
   });
 
   test('generated UTM parameters attribute cleanly to the office in lead-source-classify', () => {

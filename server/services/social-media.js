@@ -2154,7 +2154,7 @@ const GBP_URL_CITY_LOCATION_RULES = Object.entries(REVIEW_CITY_TO_LOCATION)
     const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return [
       locId,
-      new RegExp(`(?:(?:^|[-/])${escaped}-fl(?:/|$)|^/${escaped}-${GBP_CITY_FIRST_SERVICES})`, 'i'),
+      new RegExp(`(?:(?:^|[-/])${escaped}(?:-fl)?/?$|(?:^|[-/])${escaped}-fl(?:/|$)|^/${escaped}-${GBP_CITY_FIRST_SERVICES})`, 'i'),
     ];
   });
 
@@ -2197,7 +2197,10 @@ function pickGbpServicePath(locationId, summary, now = new Date()) {
   const rotation = GBP_ROTATION_KEYS.map((key) => catalog[key]).filter(Boolean);
   const { year, month, day } = etParts(now);
   const etDayIndex = Math.floor(Date.UTC(year, month - 1, day) / 86400000);
-  return rotation[etDayIndex % rotation.length] || catalog.pest;
+  // Divide by office count so a 4-office daily rotation still visits every
+  // service slot (e.g. stepping by 4 across 6 services would otherwise hit only 3).
+  const officeTurn = Math.floor(etDayIndex / Math.max(WAVES_LOCATIONS.length, 1));
+  return rotation[officeTurn % rotation.length] || catalog.pest;
 }
 
 function appendGbpPostUtm(rawUrl, locationId) {
