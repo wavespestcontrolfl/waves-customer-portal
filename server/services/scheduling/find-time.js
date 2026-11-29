@@ -33,6 +33,9 @@ const { occupiedRows } = require('./visit-capacity');
 const { stopCreditResolver } = require('./occupancy');
 const { packedBounds } = require('./packing-geometry');
 const { customerWindowAdmits } = require('./customer-windows');
+const {
+  BLOCK_METRICS, DAY_STOP_CONTEXT, blockMetricsFromArrivals, blockMetricsFromStops, rankSlotsWithBlockSteering,
+} = require('./block-rank');
 
 // customerWindowAdmits (scheduling/customer-windows.js) is the ONE grid /
 // day-end admission rule for customer-facing callers — the
@@ -166,8 +169,12 @@ async function preloadBandLegs(travel, routes) {
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
 
-function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }) {
+function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, blocks }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
+  const stopsThatDay = fit.arrivals.length - 1;
+  const blockMetrics = stopsThatDay > 0 && day
+    ? blockMetricsFromArrivals(fit.arrivals, { openMin: day.openMin, closeMin: day.closeMin, unavailable: blocks })
+    : null;
   return {
     date, technician: { id: tech.id, name: tech.name },
     start_time: windowStart, end_time: windowEnd,
@@ -175,11 +182,12 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }) {
     score: fit.detourMinutes + daysOut * 0.5,
     waiting_minutes: fit.waitingMinutes, arrival_delay_minutes: fit.arrivalDelayMinutes,
     estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
-    route_mode: 'arrival_windows', stops_that_day: fit.arrivals.length - 1,
+    route_mode: 'arrival_windows', stops_that_day: stopsThatDay,
     latest_start_min: timeToMinutes(windowStart),
     ...(fit.travelSource ? { drive_source: GOOGLE_SOURCES.has(fit.travelSource) ? 'google' : 'estimate' } : {}),
     // This day's existing stops already arrive late; the hour adds no new late stop.
     ...(fit.dayAlreadyLate ? { day_already_late: true } : {}),
+    ...(blockMetrics ? { [BLOCK_METRICS]: blockMetrics } : {}),
   };
 }
 
@@ -323,7 +331,7 @@ async function findArrivalWindowSlots(opts) {
       const shift = shiftOf(tech.id, date);
       const day = shiftBounds(shift, DAY_START_HOUR * 60, ADMIN_DAY_END_MINUTES);
       const floor = Math.max(day.openMin, date === today ? parts.hour * 60 + parts.minute + 30 : 0);
-      routes.push({ date, tech, context,
+      routes.push({ date, tech, context, day,
         limits: { durationMinutes, earliestStartMin: floor, latestServiceEndMin: day.closeMin, lateDays: true, ...shiftEndOf(shift) } });
     }
   }
@@ -333,20 +341,24 @@ async function findArrivalWindowSlots(opts) {
   onRoads.forEach((route) => { route.context.travel = roadTravel; });
   if (onRoads.length) await preloadBandLegs(roadTravel, onRoads);
   for (const route of routes) {
-    const { date, tech, context, limits } = route;
+    const { date, tech, context, limits, day } = route;
     const candidates = enumerateArrivalPlacements(context, limits);
     evaluated += candidates.evaluated;
     for (const [reason, count] of Object.entries(candidates.rejections)) {
       if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
       rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + count;
     }
-    route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }));
+    route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({
+      date, tech, dateFrom, windowStart, windowEnd, fit, day, blocks: context.blocks,
+    }));
     slots.push(...route.slots);
   }
-  slots.sort((a, b) => a.score - b.score || a.waiting_minutes - b.waiting_minutes
-    || a.arrival_delay_minutes - b.arrival_delay_minutes || a.start_time.localeCompare(b.start_time));
+  const ranked = rankSlotsWithBlockSteering(slots, {
+    tieBreak: (a, b) => a.waiting_minutes - b.waiting_minutes
+      || a.arrival_delay_minutes - b.arrival_delay_minutes || a.start_time.localeCompare(b.start_time),
+  });
   return {
-    slots: slots.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })), evaluated, total_feasible: slots.length,
+    slots: ranked.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })), evaluated, total_feasible: ranked.length,
     rejections_by_date: rejectionsByDate,
   };
 }
@@ -378,6 +390,26 @@ async function preloadCandidateTravel(candidates, travel, opts) {
     for (const candidate of candidates) evaluateArrivalPlacement(candidate.context, { ...candidate.options, collectLegs: legs });
     await travel.preload(legs);
   }
+}
+
+function arrivalBlockFields(arrivals, day, blocks) {
+  if (!day || !Array.isArray(arrivals) || arrivals.length <= 1) return {};
+  const metrics = blockMetricsFromArrivals(arrivals, { openMin: day.openMin, closeMin: day.closeMin, unavailable: blocks });
+  return metrics ? { [BLOCK_METRICS]: metrics } : {};
+}
+
+function legacyBlockFields(dayStops, startMin, endMin, openMin, closeMin) {
+  if (!Array.isArray(dayStops) || !dayStops.length) return {};
+  const metrics = blockMetricsFromStops(dayStops, { startMin, endMin, openMin, closeMin });
+  if (!metrics) return {};
+  return {
+    [BLOCK_METRICS]: metrics,
+    [DAY_STOP_CONTEXT]: {
+      stops: dayStops.map((s) => ({ startMin: s.startMin, endMin: s.endMin })),
+      openMin,
+      closeMin,
+    },
+  };
 }
 
 function candidateRouteOrderIds(opts, fit, targetId, options, context) {
@@ -503,7 +535,7 @@ async function findCapacitySlots(opts) {
         // the shared shift whatever the job's length is: a stored length that is not positive
         // is refused hour by hour by placementFitsShift, as before.
         if (start + durationMinutes > day.closeMin || !placementFitsShift(start, start + durationMinutes)) continue;
-        candidates.push({ context, date, tech, start, options: {
+        candidates.push({ context, date, tech, start, day, options: {
           windowStart: minutesToTime(start), windowEnd: minutesToTime(start + durationMinutes),
           // Owner policy: ordinary setup/closeout is already in the on-site allowance.
           // Standalone auto-dispatch arrival searches (opts.arrivalInsert) insert the
@@ -534,7 +566,7 @@ async function findCapacitySlots(opts) {
     ? customerMaxDetourMinutes(zoneRouteDays ? { date, technicianId, zoneSlug: opts.zoneSlug, zoneRouteDays } : undefined)
     : Infinity);
   for (const candidate of candidates) {
-    const { context, date, tech, start, options } = candidate;
+    const { context, date, tech, start, day, options } = candidate;
     const fit = evaluateArrivalPlacement(context, options);
     if (!fit.feasible) { reject(fit.reason, date); continue; }
     // Existing save probes have no traffic preload; their fallback must fit too.
@@ -566,6 +598,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
+      ...arrivalBlockFields(fit.arrivals, day, context.blocks),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
       // capacityGapNeighbours).
@@ -586,13 +619,15 @@ async function findCapacitySlots(opts) {
     bookArrivalGrace: opts.bookArrivalGrace === true,
   }) : slots;
   for (const slot of packed) delete slot._gap;
-  packed.sort((a, b) => a.score - b.score || a.waiting_minutes - b.waiting_minutes || a.start_time.localeCompare(b.start_time));
+  const ranked = rankSlotsWithBlockSteering(packed, {
+    tieBreak: (a, b) => a.waiting_minutes - b.waiting_minutes || a.start_time.localeCompare(b.start_time),
+  });
   // The days actually searched (open, someone working) — the loop's own skips — as findAvailableSlots reports them.
   const searchedDates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })
     .filter((date) => date >= today && !blackout.has(date)
       && techs.some((tech) => !inactiveTechs.has(tech.id) && !absentDays.has(`${tech.id}:${date}`)));
-  return { slots: packed.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })),
-    evaluated: candidates.length, total_feasible: packed.length, rejections, rejections_by_date: rejectionsByDate,
+  return { slots: ranked.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })),
+    evaluated: candidates.length, total_feasible: ranked.length, rejections, rejections_by_date: rejectionsByDate,
     searched_dates: searchedDates, travel: travel.diagnostics() };
 }
 
@@ -1158,6 +1193,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
         before_stop_id: next.id === 'HQ_START' || next.id === 'HQ_END' ? null : next.id,
       },
       stops_that_day: dayStops.length,
+      ...legacyBlockFields(dayStops, candidateStartMin, candidateEndMin, dayOpen, dayClose),
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,
         next: hasCoords(next) ? { lat: Number(next.lat), lng: Number(next.lng) } : null,
@@ -1651,13 +1687,13 @@ async function findAvailableSlots(opts) {
     if (searched) searchedDates.push(date);
   }
 
-  // Sort by score ascending (lower = better)
-  candidates.sort((a, b) => a.score - b.score);
+  // Sort by score ascending with S1 block-aware steering within 5 min on days with stops
+  const ranked = rankSlotsWithBlockSteering(candidates, { tieBreak: () => 0 });
 
   return {
-    slots: candidates.slice(0, topN).map((c, i) => ({ rank: i + 1, ...c })),
+    slots: ranked.slice(0, topN).map((c, i) => ({ rank: i + 1, ...c })),
     evaluated,
-    total_feasible: candidates.length,
+    total_feasible: ranked.length,
     searched_dates: searchedDates,
     rejections_by_date: rejectionsByDate,
   };

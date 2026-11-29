@@ -1,0 +1,258 @@
+/**
+ * Booking-time S1 block-aware slot steering tests.
+ *
+ * Verifies that:
+ *  1. On days that already have stops (e.g. 08:00 and 09:00), within the 5-min
+ *     drive allowance (S1_DRIVE_ALLOWANCE_MIN), a gap-closing front-loaded slot
+ *     (10:00) outranks later hole-making slots (15:00 / 16:00).
+ *  2. A slot that saves > 5 min of real drive time still wins over a
+ *     worse-drive front-loaded slot (drive allowance cap respected).
+ *  3. Staff phone picker best-times rows (find-time-hints.js pickBestRows /
+ *     guardHintStarts) and online booking's curated "Our best times for you"
+ *     (booking.js curateSlots / compareRankedSlots) both inherit S1 ordering
+ *     without breaking rain ranking, empty-day behavior, or JSON payloads.
+ */
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const {
+  SLOT_MIN,
+  S1_DRIVE_ALLOWANCE_MIN,
+  BLOCK_METRICS,
+  DAY_STOP_CONTEXT,
+  blockMetricsFromArrivals,
+  blockMetricsFromStops,
+  rankSlotsWithBlockSteering,
+} = require('../services/scheduling/block-rank');
+const {
+  guardHintStarts,
+  summarizeHintDays,
+  pickBestRows,
+} = require('../services/scheduling/find-time-hints');
+const { _internals: bookingInternals } = require('../routes/booking');
+
+const OPEN_MIN = 8 * 60;
+const CLOSE_MIN = 17 * 60;
+
+function makeArrivals(times) {
+  return times.map(([id, arrival, departure, drive = 0]) => ({ id, arrival, departure, drive }));
+}
+
+describe('block-rank open-block math', () => {
+  test('8 AM + 9 AM stops: 10 AM leaves 4 sellable 80-min slots and 0 wait, beating 15:00 and 16:00', () => {
+    const m10 = blockMetricsFromArrivals(
+      makeArrivals([['a', '08:00', '09:00'], ['b', '09:00', '10:00'], ['new', '10:00', '11:00']]),
+      { openMin: OPEN_MIN, closeMin: CLOSE_MIN },
+    );
+    const m15 = blockMetricsFromArrivals(
+      makeArrivals([['a', '08:00', '09:00'], ['b', '09:00', '10:00'], ['new', '15:00', '16:00']]),
+      { openMin: OPEN_MIN, closeMin: CLOSE_MIN },
+    );
+    const m16 = blockMetricsFromArrivals(
+      makeArrivals([['a', '08:00', '09:00'], ['b', '09:00', '10:00'], ['new', '16:00', '17:00']]),
+      { openMin: OPEN_MIN, closeMin: CLOSE_MIN },
+    );
+
+    expect(SLOT_MIN).toBe(80);
+    expect(S1_DRIVE_ALLOWANCE_MIN).toBe(5);
+    expect(m10).toEqual({ slots: 4, waitMin: 0, biggestMin: 360 });
+    expect(m15).toEqual({ slots: 3, waitMin: 300, biggestMin: 300 });
+    expect(m16).toEqual({ slots: 4, waitMin: 360, biggestMin: 360 });
+  });
+
+  test('schedule blocks are cut out of open blocks', () => {
+    const m = blockMetricsFromArrivals(
+      makeArrivals([['a', '08:00', '09:00'], ['new', '09:00', '10:00']]),
+      {
+        openMin: OPEN_MIN,
+        closeMin: CLOSE_MIN,
+        unavailable: [{ start_time: '12:00', end_time: '14:00' }],
+      },
+    );
+    // Open tail [10:00, 17:00] split by [12:00, 14:00] -> [10:00, 12:00] (120m = 1 slot) + [14:00, 17:00] (180m = 2 slots)
+    expect(m).toEqual({ slots: 3, waitMin: 0, biggestMin: 180 });
+  });
+
+  test('legacy blockMetricsFromStops matches arrival math for 8 AM + 9 AM stops', () => {
+    const stops = [
+      { startMin: 8 * 60, endMin: 9 * 60 },
+      { startMin: 9 * 60, endMin: 10 * 60 },
+    ];
+    expect(blockMetricsFromStops(stops, { startMin: 10 * 60, endMin: 11 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }))
+      .toEqual({ slots: 4, waitMin: 0, biggestMin: 360 });
+    expect(blockMetricsFromStops(stops, { startMin: 15 * 60, endMin: 16 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }))
+      .toEqual({ slots: 3, waitMin: 300, biggestMin: 300 });
+    expect(blockMetricsFromStops(stops, { startMin: 16 * 60, endMin: 17 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }))
+      .toEqual({ slots: 4, waitMin: 360, biggestMin: 360 });
+  });
+});
+
+describe('rankSlotsWithBlockSteering', () => {
+  const existingStops = [
+    { startMin: 8 * 60, endMin: 9 * 60 },
+    { startMin: 9 * 60, endMin: 10 * 60 },
+  ];
+
+  function slot(start, detour, extra = {}) {
+    const h = Number(start.slice(0, 2));
+    const startMin = h * 60;
+    const endMin = (h + 1) * 60;
+    const stopsThatDay = extra.stops_that_day ?? 2;
+    return {
+      date: '2026-12-01',
+      technician: { id: 't1', name: 'Tech One' },
+      start_time: start,
+      end_time: `${String(h + 1).padStart(2, '0')}:00`,
+      detour_minutes: detour,
+      score: detour,
+      stops_that_day: stopsThatDay,
+      ...(stopsThatDay > 0 ? {
+        [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin, endMin, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+      } : {}),
+      ...extra,
+    };
+  }
+
+  test('10:00 outranks 15:00 and 16:00 when within 5 min of least added drive', () => {
+    const input = [
+      slot('16:00', 8),  // least drive, but 360 min wait
+      slot('15:00', 9),  // 1 min more drive, only 3 sellable slots
+      slot('10:00', 12), // 4 min more drive (within 5-min allowance), 4 slots + 0 wait
+    ];
+    const ranked = rankSlotsWithBlockSteering(input);
+    expect(ranked.map((s) => s.start_time)).toEqual(['10:00', '16:00', '15:00']);
+    // Public score and detour_minutes are never mutated; Symbol metadata never serializes.
+    expect(ranked[0].detour_minutes).toBe(12);
+    expect(ranked[0].score).toBe(12);
+    expect(JSON.parse(JSON.stringify(ranked[0]))).not.toHaveProperty('blockMetrics');
+  });
+
+  test('a slot saving > 5 min of real drive time still wins over a front-loaded slot', () => {
+    const input = [
+      slot('10:00', 16), // front-loaded, but 6 min worse drive (> 5-min cap)
+      slot('16:00', 10), // saves 6 min real drive
+      slot('15:00', 14), // within 5 min of 10 (14 <= 15), 3 slots
+    ];
+    const ranked = rankSlotsWithBlockSteering(input);
+    // 16:00 (4 slots, detour 10) beats 15:00 (3 slots, detour 14), and 10:00 is out of band (detour 16 > 15)
+    expect(ranked.map((s) => s.start_time)).toEqual(['16:00', '15:00', '10:00']);
+  });
+
+  test('empty days (stops_that_day === 0) keep pure drive-score order', () => {
+    const input = [
+      slot('16:00', 8, { stops_that_day: 0 }),
+      slot('10:00', 10, { stops_that_day: 0 }),
+    ];
+    const ranked = rankSlotsWithBlockSteering(input);
+    expect(ranked.map((s) => s.start_time)).toEqual(['16:00', '10:00']);
+  });
+});
+
+describe('staff phone picker (find-time-hints.js) integration', () => {
+  test('guardHintStarts recomputes block metrics across walked trailing gap and pickBestRows puts 10:00 first', async () => {
+    const existingStops = [
+      { startMin: 8 * 60, endMin: 9 * 60 },
+      { startMin: 9 * 60, endMin: 10 * 60 },
+    ];
+    const trailingGap = {
+      date: '2026-12-01',
+      technician: { id: 't1', name: 'Tech One' },
+      start_time: '10:00',
+      end_time: '11:00',
+      latest_start_min: 16 * 60,
+      day_close_min: 17 * 60,
+      detour_minutes: 10,
+      drive_in_minutes: 10,
+      stops_that_day: 2,
+      [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 10 * 60, endMin: 11 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+      [DAY_STOP_CONTEXT]: { stops: existingStops, openMin: OPEN_MIN, closeMin: CLOSE_MIN },
+    };
+
+    // Simulate fail-open (no DB needed) by passing a slot that walks all hours 10:00..16:00
+    const { every } = await guardHintStarts([trailingGap], {
+      today: '2026-11-30',
+      step: 60,
+      spanMin: 60,
+      excluded: [],
+      topN: 10,
+      every: true,
+    });
+    expect(every.map((s) => s.start_time)).toEqual(['10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00']);
+    // 10:00 has 4 slots / 0 wait; 15:00 has 3 slots / 300 wait; 16:00 has 4 slots / 360 wait
+    expect(every[0][BLOCK_METRICS]).toEqual({ slots: 4, waitMin: 0, biggestMin: 360 });
+    expect(every[5][BLOCK_METRICS]).toEqual({ slots: 3, waitMin: 300, biggestMin: 300 });
+    expect(every[6][BLOCK_METRICS]).toEqual({ slots: 4, waitMin: 360, biggestMin: 360 });
+
+    // Give 16:00 a 3-min better detour (7 vs 10 — still within 5-min allowance)
+    every[6].detour_minutes = 7;
+    every[5].detour_minutes = 8;
+
+    const days = summarizeHintDays(every, { from: '2026-12-01', to: '2026-12-01' });
+    const best = pickBestRows(days, { pickedDate: '2026-12-01', today: '2026-11-30' });
+    expect(best.day[0].start_time).toBe('10:00');
+  });
+
+  test('rain tier still takes strict priority over S1 block steering in pickBestRows', () => {
+    const existingStops = [
+      { startMin: 8 * 60, endMin: 9 * 60 },
+      { startMin: 9 * 60, endMin: 10 * 60 },
+    ];
+    const h10 = {
+      start_time: '10:00', end_time: '11:00', detour_minutes: 10, drive_in_minutes: 10,
+      stops_that_day: 2, technician: { id: 't1', name: 'Tech One' },
+      [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 10 * 60, endMin: 11 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+    };
+    const h16 = {
+      start_time: '16:00', end_time: '17:00', detour_minutes: 10, drive_in_minutes: 10,
+      stops_that_day: 2, technician: { id: 't1', name: 'Tech One' },
+      [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 16 * 60, endMin: 17 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+    };
+    const days = [{ date: '2026-12-01', status: 'open', hours: [h10, h16] }];
+    // 10:00 is rainy (tier 1), 16:00 is dry (tier 0) -> dry 16:00 MUST win
+    const tierOf = (h) => (h.start_time === '10:00' ? 1 : 0);
+    const best = pickBestRows(days, { pickedDate: '2026-12-01', today: '2026-11-30', tierOf });
+    expect(best.day.map((h) => h.start_time)).toEqual(['16:00', '10:00']);
+  });
+});
+
+describe('online booking curation (booking.js curateSlots) integration', () => {
+  const existingStops = [
+    { startMin: 8 * 60, endMin: 9 * 60 },
+    { startMin: 9 * 60, endMin: 10 * 60 },
+  ];
+
+  test('curateSlots picks front-loaded 10:00 over slightly lower-detour 16:00 within 5-min allowance', () => {
+    const ranked = rankSlotsWithBlockSteering([
+      {
+        date: '2026-12-01', technician: { id: 't1', name: 'Tech One' },
+        start_time: '16:00', end_time: '17:00', detour_minutes: 8, score: 8, stops_that_day: 2,
+        [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 16 * 60, endMin: 17 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+      },
+      {
+        date: '2026-12-01', technician: { id: 't1', name: 'Tech One' },
+        start_time: '10:00', end_time: '11:00', detour_minutes: 12, score: 12, stops_that_day: 2,
+        [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 10 * 60, endMin: 11 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+      },
+    ]);
+    const picks = bookingInternals.curateSlots(ranked, new Date('2026-11-30T12:00:00Z'), 4);
+    expect(picks).toHaveLength(1);
+    expect(picks[0].start_time).toBe('10:00');
+  });
+
+  test('curateSlots picks 16:00 when it saves > 5 min of real drive time', () => {
+    const ranked = rankSlotsWithBlockSteering([
+      {
+        date: '2026-12-01', technician: { id: 't1', name: 'Tech One' },
+        start_time: '16:00', end_time: '17:00', detour_minutes: 6, score: 6, stops_that_day: 2,
+        [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 16 * 60, endMin: 17 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+      },
+      {
+        date: '2026-12-01', technician: { id: 't1', name: 'Tech One' },
+        start_time: '10:00', end_time: '11:00', detour_minutes: 12, score: 12, stops_that_day: 2,
+        [BLOCK_METRICS]: blockMetricsFromStops(existingStops, { startMin: 10 * 60, endMin: 11 * 60, openMin: OPEN_MIN, closeMin: CLOSE_MIN }),
+      },
+    ]);
+    const picks = bookingInternals.curateSlots(ranked, new Date('2026-11-30T12:00:00Z'), 4);
+    expect(picks).toHaveLength(1);
+    expect(picks[0].start_time).toBe('16:00');
+  });
+});
