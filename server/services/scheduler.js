@@ -11306,6 +11306,22 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // WEEKLY Tuesday 7:42 AM ET — Google Business Profile "Book Online" link & UTM
+  // audit (strictly read-only GET, $0 Google Place Actions API). Raises a
+  // needs-you bell per location on missing/drift and auto-closes on recovery.
+  // See server/services/gbp-place-actions-audit.js.
+  cron.schedule('42 7 * * 2', async () => {
+    try {
+      const result = await runExclusive('gbp-place-actions-weekly', () =>
+        require('./gbp-place-actions-audit').runWeeklyGbpPlaceActionsAudit());
+      if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+        logger.info(`[gbp-place-actions-audit] weekly check: total=${result.summary?.total || 0} alerted=${result.alerted} closed=${result.closed}`);
+      }
+    } catch (err) {
+      logger.error(`[gbp-place-actions-audit] weekly check tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // =========================================================================
   // DAILY 5:15 AM ET — Renew Gmail Pub/Sub watch (expires every 7 days)
   // Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default). Outside all
