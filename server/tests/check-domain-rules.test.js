@@ -1294,6 +1294,111 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual([]);
     });
+
+    test('tracks returned origins through .then() callbacks, helper parameter defaults, and branch-merged helper bindings', () => {
+      expect(ruleIds('server/services/then-passthrough-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] }).then(r => r);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/then-chained-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        function run(client) {
+          return client.messages.create({ model: 'x', messages: [] }).then(r => r).then(x => x.content[0].text);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/then-null-passthrough.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] }).then(null, err => { throw err; });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/then-sanitized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] }).then(r => stripThinkingBlocks(r));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/then-named-helper.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          function identity(r) { return r; }
+          const response = await client.messages.create({ model: 'x', messages: [] }).then(identity);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-default-param-omitted.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(r = response) { return r.content[0].text; }
+          return read();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-default-param-undefined.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(r = response) { return r.content[0].text; }
+          return read(undefined);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-default-param-explicit-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(r = response) { return r.content[0].text; }
+          return read(stripThinkingBlocks(response));
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/helper-branch-merge-unsafe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText } = require('./llm/deep');
+        async function run(client, flag) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          let read;
+          if (flag) read = r => anthropicText(r);
+          else read = r => r.content[0].text;
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-branch-merge-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText, stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, flag) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          let read;
+          if (flag) read = r => anthropicText(r);
+          else read = r => stripThinkingBlocks(r).content[0].text;
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual([]);
+    });
   });
 
   describe('node-cron-requires-et-timezone', () => {
@@ -1609,6 +1714,31 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         getScheduler()('0 8 * * *', () => {}, { timezone: 'America/New_York' });
       `)).toEqual([]);
+    });
+
+    test('evaluates cron helper parameter defaults and preserves branch-merged cron helper bindings', () => {
+      expect(ruleIds('server/services/cron-default-param-omitted.js', `
+        const { schedule } = require('node-cron');
+        function run(s = schedule) { s('0 8 * * *', () => {}); }
+        run();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-default-param-safe.js', `
+        const { schedule } = require('node-cron');
+        function run(s = schedule) { s('0 8 * * *', () => {}); }
+        run(() => {});
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-branch-merge-unsafe.js', `
+        const { schedule } = require('node-cron');
+        function dispatch(flag) {
+          let run;
+          if (flag) run = fn => fn('0 8 * * *', () => {}, { timezone: 'America/New_York' });
+          else run = fn => fn('0 8 * * *', () => {});
+          run(schedule);
+        }
+        module.exports = dispatch;
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
