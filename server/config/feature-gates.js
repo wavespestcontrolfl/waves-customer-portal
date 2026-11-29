@@ -11,6 +11,7 @@
  *   GATE_CALL_ESTIMATE_AUTO_SEND=true (owner 2026-11-28 "ok go", Wave 1B: auto-sends call-promised estimator_engine quote drafts via email only [$0, no SMS] whose estimatorEngine.lane is 'green' with zero laneReasons/fallback measurements, ungrouped [estimate_group_id IS NULL], autoSendShadow verdict is 'would_send', SERVER pricing authority, active open waves:send_estimate promise or valid V2 quote_promised without closed commitment, no termite/WDO or commercial hold, and no conflicting sent quote on the call, after a 4-hour staff edit/stop grace window [CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, default 240], requiring strict ISO-with-zone CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER. Has a gate because it emails quotes to prospective customers. Read at call time via callEstimateAutoSendLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_GOOGLE_PUBSUB_ALERTS=true (Google Cloud Pub/Sub instant push alerts for Gmail and Google Business Profile reviews: enables POST /api/webhooks/google-pubsub push processing, daily 5:15 AM ET Gmail users.watch renewal, and GBP notificationSetting subscription helper. Strict 'true', read at call time via isGooglePubsubAlertsLive(); dark by default. Off = webhook verifies auth then returns 200 {ok:true,skipped:'gate_off'} with no sync triggered, and watch/subscription helpers no-op. Kill = unset.)
  *   GATE_DRAFT_INVOICE_AUTO_SEND=true (owner 2026-11-28 "ok go", Wave 2A: auto-sends completed-visit residential draft invoices unsent for 3+ days [DRAFT_INVOICE_AUTO_SEND_MIN_AGE_HOURS, default 72] ONLY when the visit and service record are completed, the invoice total matches the visit's estimated_price to the exact cent, no unrecorded chemical add-on / tax / commercial / payer / billing-lane / dispute hold applies, and today's cumulative sent invoice total stays under 2x the trailing 30-day daily average. Requires strict ISO-with-zone DRAFT_INVOICE_AUTO_SEND_CREATED_AFTER. Sends via canonical InvoiceService.sendViaSMSAndEmail in email-only mode [$0, no billing SMS] with skipAccountCreditAutoApply:true and firstDeliveryOnly:true. Has a gate because it emails invoices to customers. Read at call time via draftInvoiceAutoSendLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
+ *   GATE_FAILED_CARD_SMART_RETRY=true (owner 2026-11-28 "ok go", Wave 2B: retries soft-declined invoice saved-card failures on Day +2 / +5 / +9 via canonical StripeService.chargeInvoiceWithSavedCard with skipAccountCreditAutoApply:true [Sept 29/30 D9] and requireCardMethod:true, superseding prior failed rows once paid, and sends ONE email-only [$0, no billing SMS] pay-link fallback via canonical InvoiceService.sendViaSMSAndEmail on exhaustion or hard decline, requiring strict ISO-with-zone FAILED_CARD_SMART_RETRY_CREATED_AFTER. Has a gate because it initiates saved-card charges and emails pay links. Read at call time via failedCardSmartRetryLive(), strict 'true', dark by default. Off = zero DB queries, zero charges, zero sends. Kill = unset.)
  *   GATE_BORACARE_ATTIC_V2=true (owner 2026-11-28 "yes": enables Bora-Care attic v2 pricing — treatment type [Curative 1:1 vs Preventative 5:1], attic peak height [<=6 ft 3.5x wood surface vs >6 ft 4.5x], attic access/insulation difficulty [+40% labor], 1x flat wall/surface coverage, and gallon-aware FlowZone refill labor. Has a gate because it changes prices on new Bora-Care estimates. Off = legacy flat 275 sq ft/gal formula; pre-gate estimates replay unchanged via stamped pricingKnobs. Read at call time via boraCareAtticV2Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_SMS_POST_VISIT_REDRAFT=true (owner 2026-11-27, Decision 4D: when a visit completes and the customer sent an unanswered inbound SMS earlier that same ET day whose original house_voice draft predated closeout, generates ONE linked post_visit_closeout revision draft with fresh visit findings — never alters the original draft, never auto-sends, never enters the nightly judge baseline. Paid Anthropic draft+verify call on Railway [est. 1-2/day x ~$0.02 = ~$0.02-0.04/day, ~$0.60-1.20/mo; findPostVisitRedraftCandidates is a read-only discovery helper for a future Mac runner], so ships 100% DARK. Requires smsPromptB1Live() [GATE_SMS_PROMPT_B1 + GATE_SMS_REAL_ANSWERS] so visit findings actually load. Strict `=== 'true'`, read at call time via smsPostVisitRedraftLive(). Off = zero DB queries, zero API cost. Kill: unset.)
  *   GATE_NEW_LEAD_DRIP_EXTENDED=true (owner 2026-11-27 "ok go", Decision 2: extends the residential new-lead drip with Email Steps 3 [Day 10] and 4 [Day 21] in automation_steps [stored enabled=false, checked by all 7 stops in new-lead-drip-stops.js] plus Day 2 and Day 5 SMS follow-ups for phone-only residential unquoted leads [new-lead-phone-sms-drip.js, 8 AM-8 PM ET, fail-closed suppression check, canonical sendCustomerMessage]. Emails and texts leads and carries small SMS cost (~$0.34/mo), so it ships 100% DARK and requires explicit owner flip. Strict `=== 'true'`, read at call time via newLeadDripExtendedLive(). Off = Steps 3 & 4 never load and phone-only SMS drip returns immediately with zero queries. Kill: unset.)
@@ -5684,12 +5685,6 @@ function duplicatesSameNameLive() {
   return process.env.GATE_DUPLICATES_SAME_NAME === 'true';
 }
 
-// GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL — ships DARK, off unless exactly
-// 'true'. Same switch the text-back service reads through isEnabled().
-function missedCallTextBackEmptyVoicemailLive() {
-  return process.env.GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL === 'true';
-}
-
 // GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT read at CALL time — strict `=== 'true'`,
 // dark. On, the ten-minute sweep (assessment-estimate-closeout.js) completes
 // an open Waves Assessment visit once an estimate has been sent to its
@@ -8391,8 +8386,6 @@ module.exports.lawnRainfastWatchLive = lawnRainfastWatchLive;
 module.exports.lawnReportPhotoSetLive = lawnReportPhotoSetLive;
 // GATE_LAWN_REPORT_PHOTO_FINDINGS reader, on its own line so gate PRs never conflict.
 module.exports.lawnReportPhotoFindingsLive = lawnReportPhotoFindingsLive;
-// GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL reader, on its own line so gate PRs never conflict.
-module.exports.missedCallTextBackEmptyVoicemailLive = missedCallTextBackEmptyVoicemailLive;
 // GATE_RELAY_UNBOOKED_HANDOFF reader, on its own line so gate PRs never conflict.
 module.exports.relayUnbookedHandoffLive = relayUnbookedHandoffLive;
 // GATE_LAWN_TECH_PARAGRAPH reader, on its own line so gate PRs never conflict.
@@ -9476,3 +9469,14 @@ function draftInvoiceAutoSendLive() {
 }
 // GATE_DRAFT_INVOICE_AUTO_SEND reader, on its own line so gate PRs never conflict.
 module.exports.draftInvoiceAutoSendLive = draftInvoiceAutoSendLive;
+
+// GATE_FAILED_CARD_SMART_RETRY read at CALL time (owner 2026-11-28 "ok go", Wave 2B): strict 'true', dark by default.
+// Gates automated Day +2/+5/+9 soft-decline saved-card retries (without account-credit auto-apply) and one
+// email-only ($0) pay-link fallback on hard decline or exhaustion, requiring strict ISO-with-zone
+// FAILED_CARD_SMART_RETRY_CREATED_AFTER. Has a gate because it initiates saved-card charges and emails pay links.
+// Off = zero DB queries, zero charges, zero sends. Kill = unset (no redeploy).
+function failedCardSmartRetryLive() {
+  return process.env.GATE_FAILED_CARD_SMART_RETRY === 'true';
+}
+// GATE_FAILED_CARD_SMART_RETRY reader, on its own line so gate PRs never conflict.
+module.exports.failedCardSmartRetryLive = failedCardSmartRetryLive;

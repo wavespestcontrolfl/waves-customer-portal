@@ -1060,6 +1060,21 @@ async function confirmStatementPaymentUnderLock(stripe, statementId, piId, isPay
   });
 }
 
+async function maybeSupersedeFailedCardAttemptsAfterPaid({ invoiceId, customerId, paymentId }) {
+  const gatesMod = require('../config/feature-gates');
+  if (!paymentId || typeof gatesMod.failedCardSmartRetryLive !== 'function' || !gatesMod.failedCardSmartRetryLive()) return;
+  try {
+    await require('./invoice-card-smart-retry').supersedePaidInvoiceFailedCardAttempts({
+      database: db,
+      invoiceId,
+      customerId,
+      paidPaymentId: paymentId,
+    });
+  } catch (err) {
+    logger.warn(`[stripe] supersede failed card attempts after payment failed for invoice ${invoiceId}: ${err.message}`);
+  }
+}
+
 const StripeService = {
   // =========================================================================
   // AVAILABILITY
@@ -2521,7 +2536,7 @@ const StripeService = {
   // 2026-08-29). Default false = machine ('admin_card_on_file' rails:
   // completion/balance sweeps, admin card-on-file, no-show, recurring) —
   // fenced to the 8AM-8PM window like every other schedule-driven send.
-  async chargeInvoiceWithSavedCard(invoiceId, paymentMethodId, { customerInitiated = false, deferReceiptDelivery = false, expectedTotal = null, maxAuthorizedSubtotal = null, maxAuthorizedChargeCents = null, maxAuthorizedTotalCents = null, requireAutopayForCustomerId = null, requireSelfPayScheduledServiceId = null, requireSelfPayCustomerId = null, requireOneTimeLane = false, requireInvoiceScheduledServiceBinding = false, requireCompletedOneTimeVisit = false, requireCompletedVisit = false, requirePerformedVisit = false, requireHeldTermId = null, requireNoOtherVisitInvoice = false, requireSignedContractId = null, selfPayAccountScope = false, maxAuthorizedInvoiceTotalCents = null, requireNoAppointmentCardLane = false, requireExtendedCompletionAnchor = false, allowIssuedInvoiceCloseoutFor = null, requireNoUnappliedVisitPrepayment = false, requireBankDebitDue = false, refuseWhenDunningStopped = false, operatorOverride = false, overrideTrail = null, requireVisitCompletionPacketId = null, assertBeforeMoneyMoves = null, requireTechnicianCardOnFileFor = null, requireCardMethod = false, requireBookedVisitLinesOnly = false, requireGeneralChargeConsent = false, refuseWhenActivePaymentPlan = false, refuseWhenAutopayOptedOut = false } = {}) {
+  async chargeInvoiceWithSavedCard(invoiceId, paymentMethodId, { customerInitiated = false, deferReceiptDelivery = false, expectedTotal = null, maxAuthorizedSubtotal = null, maxAuthorizedChargeCents = null, maxAuthorizedTotalCents = null, requireAutopayForCustomerId = null, requireSelfPayScheduledServiceId = null, requireSelfPayCustomerId = null, requireOneTimeLane = false, requireInvoiceScheduledServiceBinding = false, requireCompletedOneTimeVisit = false, requireCompletedVisit = false, requirePerformedVisit = false, requireHeldTermId = null, requireNoOtherVisitInvoice = false, requireSignedContractId = null, selfPayAccountScope = false, maxAuthorizedInvoiceTotalCents = null, requireNoAppointmentCardLane = false, requireExtendedCompletionAnchor = false, allowIssuedInvoiceCloseoutFor = null, requireNoUnappliedVisitPrepayment = false, requireBankDebitDue = false, refuseWhenDunningStopped = false, operatorOverride = false, overrideTrail = null, requireVisitCompletionPacketId = null, assertBeforeMoneyMoves = null, requireTechnicianCardOnFileFor = null, requireCardMethod = false, requireBookedVisitLinesOnly = false, requireGeneralChargeConsent = false, refuseWhenActivePaymentPlan = false, refuseWhenAutopayOptedOut = false, skipAccountCreditAutoApply = false } = {}) {
     // The performed-visit gate runs under the visit lock; asking for it
     // without naming the visit would silently skip it.
     if (requireCompletedVisit && requireSelfPayScheduledServiceId == null) {
@@ -3092,7 +3107,8 @@ const StripeService = {
         // Customer opt-in (customers.auto_apply_account_credit, owner ruling
         // 2026-08-28) checked before the PI column is touched — an opted-out
         // customer's charge-now path runs exactly as before this seam existed.
-        if (require('../config/feature-gates').gates.autoApplyAccountCredit
+        if (!skipAccountCreditAutoApply
+          && require('../config/feature-gates').gates.autoApplyAccountCredit
           && await require('./customer-credit').customerAutoApplyEnabled(lockedInvoice.customer_id, trx)) {
           if (lockedInvoice.stripe_payment_intent_id) {
             await trx('invoices').where({ id: invoiceId }).update({ stripe_payment_intent_id: null });
@@ -3102,7 +3118,7 @@ const StripeService = {
           // charge (the termite renewal) re-asserts it immediately before
           // each money-moving step inside this flow — here the credit
           // apply (a throw rolls this transaction back, nothing applied).
-          if (typeof assertBeforeMoneyMoves === 'function') assertBeforeMoneyMoves();
+          if (typeof assertBeforeMoneyMoves === 'function') await assertBeforeMoneyMoves(trx);
           const { applyAccountCreditToInvoice } = require('./customer-credit');
           await applyAccountCreditToInvoice({ invoiceId }, trx).catch((e) =>
             logger.warn(`[stripe] charge-time account-credit apply skipped for invoice ${invoiceId}: ${e.message}`));
@@ -3224,7 +3240,7 @@ const StripeService = {
         // Codex #4971 r29 P1: ...and again right before the submission
         // boundary — a throw here lands BEFORE the durable submission marker,
         // so the claim stays releasable and nothing reached Stripe.
-        if (typeof assertBeforeMoneyMoves === 'function') assertBeforeMoneyMoves();
+        if (typeof assertBeforeMoneyMoves === 'function') await assertBeforeMoneyMoves(trx);
         // This durable marker is the fail-closed submission boundary. It is
         // written immediately before the synchronous SDK invocation: claims
         // abandoned earlier remain releasable, while any process death from
@@ -3422,6 +3438,9 @@ const StripeService = {
           }
           throw ambiguousErr;
         }
+        const customerDecline = err.type === 'StripeCardError' || err.code === 'card_declined' || Boolean(err.decline_code);
+        const rawCode = err.decline_code || err.raw?.decline_code || err.code || null;
+        const declineCode = customerDecline ? rawCode : null;
         try {
           // Stamp the invoice link: the obligation this attempt was collecting
           // lives on the invoice row, which stays 'sent' — an unlinked failed
@@ -3441,6 +3460,7 @@ const StripeService = {
             processor: 'stripe',
             payment_date: etDateString(),
             amount: total,
+            base_amount_cents: Number.isFinite(base) ? Math.round(base * 100) : null,
             status: 'failed',
             description: `Invoice ${invoice.invoice_number} — card on file (FAILED)`,
             failure_reason: err.message,
@@ -3449,6 +3469,11 @@ const StripeService = {
               source: 'card_on_file_failed_attempt',
               ambiguous_outcome: false,
               idempotency_key: idempotencyKey || null,
+              saved_card_attempt_id: chargeAttempt.id,
+              payment_method_type: card.method_type || null,
+              base_amount_cents: Number.isFinite(base) ? Math.round(base * 100) : null,
+              customer_decline: customerDecline,
+              decline_code: declineCode,
             }),
           });
         } catch (recordErr) {
@@ -3471,9 +3496,6 @@ const StripeService = {
         // code (an InvalidRequestError's resource_missing, say) persisted
         // there would recover as a false "your payment method was declined"
         // notice. A non-decline keeps its raw code in the message instead.
-        const customerDecline = err.type === 'StripeCardError' || err.code === 'card_declined' || Boolean(err.decline_code);
-        const rawCode = err.decline_code || err.raw?.decline_code || err.code || null;
-        const declineCode = customerDecline ? rawCode : null;
         await resolveNoFundsSavedCardChargeAttempt({
           attemptId: chargeAttempt.id,
           invoiceId,
@@ -3618,6 +3640,11 @@ const StripeService = {
 
     logger.info(`[stripe] Card-on-file charge succeeded: $${total} for invoice ${invoice.invoice_number}, PI ${paymentIntent.id}`);
     if (status === 'paid') {
+      await maybeSupersedeFailedCardAttemptsAfterPaid({
+        invoiceId,
+        customerId: invoice.customer_id,
+        paymentId: paymentRecord?.id || null,
+      });
       try {
         await require('./invoice-followups').stopOnPayment(invoiceId);
       } catch (err) {

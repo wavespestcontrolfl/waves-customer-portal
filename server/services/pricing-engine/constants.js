@@ -1090,8 +1090,7 @@ const MOSQUITO = {
   priceStepSqFt: 500,
   productCosts: {
     bifenthrinOz: 30.90 / 128,      // LESCO Crosscheck Plus 1 gal (128 fl oz) @ $30.90 (owner 2026-11-18; was Atticus Talak 96 fl oz @ $41.57).
-    tekkoProOz: 52.97 / 16,         // Tekko Pro IGR 16 oz @ $52.97.
-    scionOz: 161.30 / 32,           // Scion 32 oz @ $161.30.
+    tekkoProOz: 53.50 / 16,         // Tekko Pro IGR 16 oz @ $53.50 (updated 2026-11-28 audit; was $52.97).
     in2CareStation: 13.14,
     summitDunkTablet: 26.88 / 20,   // Summit Mosquito Dunks 20 @ $26.88 (Amazon; SiteOne is by request only).
   },
@@ -1106,8 +1105,6 @@ const MOSQUITO = {
     bifenthrinBaseOz: 3,
     bifenthrinOzPer1000: 0.5,
     tekkoProOz: 1,
-    scionBaseOz: 0.75,
-    scionOzPer1000: 0.125,
   },
   addOns: {
     in2CareStation: { price: r(39), cost: 13.14, label: 'Mosquito Station' },

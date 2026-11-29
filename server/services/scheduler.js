@@ -10174,6 +10174,32 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // =========================================================================
+  // DAILY AT 10:25 AM ET — Smart retry for soft-declined invoice saved-card
+  // failures + single free email pay-link fallback (owner 2026-11-28 "ok go",
+  // Wave 2B). Dark by default behind GATE_FAILED_CARD_SMART_RETRY; off = zero
+  // DB queries, zero charges, zero sends.
+  // =========================================================================
+  cron.schedule('25 10 * * *', async () => {
+    if (!require('../config/feature-gates').failedCardSmartRetryLive()) return;
+    try {
+      await runExclusive('invoice_card_smart_retry', async () => {
+        const {
+          failedCardSmartRetryConfigFromEnv,
+          processFailedCardSmartRetryBatch,
+        } = require('./invoice-card-smart-retry');
+        const result = await processFailedCardSmartRetryBatch({
+          config: failedCardSmartRetryConfigFromEnv(),
+        });
+        if (result.reconciled || result.scanned || result.retried || result.payLinksSent || result.failed) {
+          logger.info(`[invoice-card-smart-retry] reconciled=${result.reconciled} scanned=${result.scanned} retried=${result.retried} succeeded=${result.succeeded} declined=${result.declined} payLinksSent=${result.payLinksSent} skipped=${result.skipped} failed=${result.failed}`);
+        }
+      });
+    } catch (err) {
+      logger.error(`Invoice card smart retry cron failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // Payment retry timing stays on the billing cron. This bounded sweep only
   // materializes Email decisions that were committed with that retry state
   // but could not be queued during the originating process.
