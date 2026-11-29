@@ -68,10 +68,18 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     const portalOk = inspectBookOnlineUri(
       'https://portal.wavespestcontrol.com/book?utm_source=gbp&utm_medium=organic&utm_campaign=book_online&utm_content=sarasota',
       sarasota,
-      { bookingCustomersOnly: false },
+      { bookingCustomersOnly: false, selfBooking: true },
     );
     expect(portalOk.ok).toBe(true);
     expect(portalOk.issues).toEqual([]);
+
+    const portalSelfBookingOff = inspectBookOnlineUri(
+      'https://portal.wavespestcontrol.com/book?utm_source=gbp&utm_medium=organic&utm_campaign=book_online&utm_content=sarasota',
+      sarasota,
+      { bookingCustomersOnly: false, selfBooking: false },
+    );
+    expect(portalSelfBookingOff.ok).toBe(false);
+    expect(portalSelfBookingOff.issues).toContain('portal_self_booking_disabled');
 
     const portalCustomersOnly = inspectBookOnlineUri(
       'https://portal.wavespestcontrol.com/book?utm_source=gbp&utm_medium=organic&utm_campaign=book_online&utm_content=sarasota',
@@ -312,6 +320,13 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     });
     expect(malformed.status).toBe('error');
     expect(malformed.errorCode).toBe('invalid_payload');
+
+    const malformedRecord = await auditLocationBookOnlineLinks(WAVES_LOCATIONS[0], {
+      gbpService: fakeGbp,
+      fetchImpl: jest.fn(async () => jsonResponse({ placeActionLinks: [null] })),
+    });
+    expect(malformedRecord.status).toBe('error');
+    expect(malformedRecord.errorCode).toBe('invalid_payload');
 
     const dbErrGbp = {
       _tokenLookupErrors: { [WAVES_LOCATIONS[0].id]: 'connection reset' },

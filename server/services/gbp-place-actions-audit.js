@@ -92,11 +92,22 @@ async function readPlaceActionsPage(res) {
       { googleStatus: res.status, code: 'invalid_payload' },
     );
   }
-  if (parsed.placeActionLinks !== undefined && !Array.isArray(parsed.placeActionLinks)) {
-    throw Object.assign(
-      new Error(`GBP listPlaceActionLinks returned non-array placeActionLinks (status ${res.status})`),
-      { googleStatus: res.status, code: 'invalid_payload' },
+  if (parsed.placeActionLinks !== undefined) {
+    if (!Array.isArray(parsed.placeActionLinks)) {
+      throw Object.assign(
+        new Error(`GBP listPlaceActionLinks returned non-array placeActionLinks (status ${res.status})`),
+        { googleStatus: res.status, code: 'invalid_payload' },
+      );
+    }
+    const hasInvalidRecord = parsed.placeActionLinks.some(
+      (item) => !item || typeof item !== 'object' || Array.isArray(item) || typeof item.placeActionType !== 'string' || !item.placeActionType.trim(),
     );
+    if (hasInvalidRecord) {
+      throw Object.assign(
+        new Error(`GBP listPlaceActionLinks returned malformed link record (status ${res.status})`),
+        { googleStatus: res.status, code: 'invalid_payload' },
+      );
+    }
   }
   return parsed;
 }
@@ -194,12 +205,17 @@ function checkUtmParams(searchParams, loc) {
   return { issues, utm: { source: source || null, medium: medium || null, campaign: campaign || null, content: content || null } };
 }
 
-function isBookingCustomersOnlyActive(override) {
-  if (typeof override === 'boolean') return override;
-  return Boolean(featureGates.isEnabled('bookingCustomersOnly'));
+function isPortalBookingOpenToProspects({ bookingCustomersOnly, selfBooking } = {}) {
+  const selfBookingEnabled = typeof selfBooking === 'boolean'
+    ? selfBooking
+    : Boolean(featureGates.isEnabled('selfBooking'));
+  const customersOnly = typeof bookingCustomersOnly === 'boolean'
+    ? bookingCustomersOnly
+    : Boolean(featureGates.isEnabled('bookingCustomersOnly'));
+  return { selfBookingEnabled, customersOnly };
 }
 
-function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly } = {}) {
+function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly, selfBooking } = {}) {
   if (!uri || typeof uri !== 'string') {
     return { ok: false, issues: ['missing_uri'], parsed: null };
   }
@@ -215,8 +231,10 @@ function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly } = {}) {
   const origin = parsedUrl.origin.toLowerCase();
   if (!ALLOWED_BOOKING_ORIGINS.has(origin)) {
     issues.push('unexpected_host');
-  } else if (origin === PORTAL_BOOKING_ORIGIN && isBookingCustomersOnlyActive(bookingCustomersOnly)) {
-    issues.push('portal_host_customers_only');
+  } else if (origin === PORTAL_BOOKING_ORIGIN) {
+    const { selfBookingEnabled, customersOnly } = isPortalBookingOpenToProspects({ bookingCustomersOnly, selfBooking });
+    if (!selfBookingEnabled) issues.push('portal_self_booking_disabled');
+    else if (customersOnly) issues.push('portal_host_customers_only');
   }
   if (!isBookingPath(parsedUrl.pathname)) issues.push('unexpected_path');
 
@@ -371,6 +389,7 @@ async function auditAllBookOnlineLinks({
   fetchImpl = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   bookingCustomersOnly,
+  selfBooking,
 } = {}) {
   const targetLocations = locationId
     ? WAVES_LOCATIONS.filter((loc) => loc.id === locationId)
@@ -382,6 +401,7 @@ async function auditAllBookOnlineLinks({
       fetchImpl,
       timeoutMs,
       bookingCustomersOnly,
+      selfBooking,
     })),
   );
 
