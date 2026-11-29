@@ -26,6 +26,7 @@ const CLASSIFIED = {
   'services/collections/outbound-voice/collections-conversation.js': 'customer',
   // AUTOMATED: default-on hold check; each handles COLLECTION_HOLD_DEFER as a wait
   'services/draft-invoice-auto-send.js': 'gated',
+  'services/invoice-card-smart-retry.js': 'gated',
   'services/recurring-card-on-file.js': 'gated',
   'services/termite-annual-renewal-charge.js': 'gated',
   'services/termite-annual-activation.js': 'gated',
@@ -90,5 +91,6 @@ describe('direct invoice sender callers are all classified for the dispute-hold 
     expect(read('services/termite-annual-renewal-charge.js')).toMatch(/COLLECTION_HOLD_DEFER/);
     expect(read('services/recurring-card-on-file.js')).toMatch(/result\?\.code === 'COLLECTION_HOLD_DEFER'[\s\S]{0,400}continue;/);
     expect(read('services/draft-invoice-auto-send.js')).toMatch(/COLLECTION_HOLD_DEFER[\s\S]{0,200}results\.skipped \+= 1/);
+    expect(read('services/invoice-card-smart-retry.js')).toMatch(/COLLECTION_HOLD_DEFER[\s\S]{0,200}results\.skipped \+= 1/);
   });
 });
