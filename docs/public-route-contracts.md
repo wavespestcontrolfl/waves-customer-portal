@@ -9592,7 +9592,8 @@ What the $5 ledger covers: GPT-Live voice minutes only (the session cap plus clo
 usage OpenAI reports). It does NOT count the brain's model requests. Those are separate spend (the text model the brain calls,
 billed by that model's own provider), outside the dollar ledger and not stopped by it: they are bounded only by count, at
 most 15 asks a call and 45 provider requests a call (3 model rounds an ask), and the 20 s hard deadline of each ask. The $5 ledger
-therefore is not a cap on total spend with `GATE_VOICE_GPT_LIVE_TOOLS` on; the brain's requests add on top of it.
+Therefore is not a cap on total spend with `GATE_VOICE_GPT_LIVE_TOOLS` on; the brain's requests add on top of it.
+**Production GPT-Live Marin (`/ws/voice-live/{CallSid}/{token}` with `LIVE_PROD_TOKEN_AUDIENCE`, behind `GATE_VOICE_GPT_LIVE_PRODUCTION` === `'true'`):** Partitioned from the sandbox by token audience (`LIVE_PROD_TOKEN_AUDIENCE` vs `LIVE_TOKEN_AUDIENCE`), `call_log` source (production rejects internal sources `INTERNAL_CALL_SOURCES`), `metadata.gpt_live.mode === 'production'`, and `voice_gpt_live_ledger.mode = 'production'` (migration `20261129040000_voice_gpt_live_ledger_mode`, ET calendar-month cap `VOICE_GPT_LIVE_MONTHLY_BUDGET_USD`, default `$50` under advisory lock `voice_gpt_live_prod_budget`). Upgrade also requires `VOICE_RELAY_ENABLED=true`, `GATE_VOICE_AI_AGENT=true`, `GATE_VOICE_GPT_LIVE_PRODUCTION=true`, and `OPENAI_API_KEY`, then starts `runLiveBridge` with `mode: 'production'` (`sessionKey`/`sessionGeneration` from `parseCallTokenMeta(token)`).
 Reply delay and cost land on `call_log.metadata.gpt_live`; the call's words are never stored.)
 `/api/webhooks/twilio/tech-voice` (POST; machine-to-machine TwiML webhook —
 the voice URL of the staff-only "Waves Tech" voice line, `TECH_VOICE_NUMBER`,
@@ -9736,6 +9737,24 @@ at most ONE SMS through `sendCustomerMessage` (`purpose: 'missed_call_followup'`
 `customerInitiated: true`); off ⇒ zero DB queries and zero sends.
 Any change to the claim, the owner fence, the reconnect fence, the sandbox
 branch, the wrap-up generation/eligibility fence, or what the whisper may speak is security-critical).
+`/api/webhooks/twilio/live-complete` (POST; machine-to-machine TwiML webhook —
+the `<Connect action>` Twilio calls when a production GPT-Live `<Stream>`
+session ends, routed from `/voice` or `/call-complete` under
+`GATE_VOICE_GPT_LIVE_PRODUCTION`). Twilio-signature validated at the
+`/api/webhooks/twilio` mount. Payload: standard Twilio voice-webhook form fields
+(`CallSid`, `ErrorCode`, `SessionStatus`/`StreamStatus`, `CallStatus`).
+Reads the call's persisted `metadata.gpt_live` and `metadata.gpt_live_handoff`
+under a 1.5s deadline (`CallSid` alone controls lookup), and refuses
+`INTERNAL_CALL_SOURCES` / `collections_voice` rows with bare `<Hangup/>`: (1) when
+`gpt_live_handoff.reason === 'transfer'`, hands off cleanly to staff once via
+`appendRelayTransfer` (atomic one-ring claim + owner fence, failing open to
+voicemail when unconfirmed or no staff numbers exist); (2) on Twilio
+stream/error failure, `gpt_live.failed === true`, an unadmitted `in-progress`
+stream, or an unconfirmed row read mid-call, stamps `voicemail` (bounded, never
+clobbering terminal AI outcomes), queues inbox sync, and returns Waves
+voicemail `<Record>` (`?lang=es` preserved); (3) on normal completion, queues
+inbox sync and answers bare `<Response/>` — never invokes
+`confirmRelayCompleteForWrapup` (owner 2026-11-29 ruling).
 `/api/public/secure-card/:token` (+ `/:token/complete`, `/:token/select-plan`, `/:token/replace-intent`) (GET + POST;
 "secure your appointment" card-on-file capture page for the
 appointment-card-request funnel — ALSO serves the standalone "set up
