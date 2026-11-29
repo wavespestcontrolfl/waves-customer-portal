@@ -21711,6 +21711,7 @@ function normalizeOneTimeBreakdown(estData) {
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
         catalogServiceKey: item.catalogServiceKey || null,
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
+        ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
         ...(item.commercialPricingMode ? { commercialPricingMode: item.commercialPricingMode } : {}),
         treatments: Number.isInteger(item.treatments) && item.treatments > 0 ? item.treatments : null,

@@ -8388,7 +8388,8 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
   const k = area / 1000;
   const materialCost = k * Number(addonCfg.materialPer1000 ?? 3.66);
   const driveMin = Number(GLOBAL.DRIVE_TIME ?? 25);
-  const laborMin = Number(addonCfg.setupMin ?? 6) + driveMin + 15 + k * Number(addonCfg.minPer1000 ?? 2.5);
+  const onSiteMinutes = Math.ceil(Number(addonCfg.setupMin ?? 6) + 15 + k * Number(addonCfg.minPer1000 ?? 2.5));
+  const laborMin = onSiteMinutes + driveMin;
   const laborCostVal = (laborMin / 60) * GLOBAL.LABOR_RATE;
   const rawPrice = Math.round((materialCost + laborCostVal + 12) / 0.45);
   const price = Math.max(199, rawPrice);
@@ -8398,6 +8399,7 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
     catalogServiceKey,
     label: 'Fire Ant Yard Treatment (Annual Broadcast)',
     areaSqFt: area,
+    onSiteMinutes,
     price,
     detail: `~${area.toLocaleString()} sf yard | Annual TopChoice broadcast (1x/yr label max)`,
     quoteRequired: false,

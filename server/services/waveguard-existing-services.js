@@ -744,16 +744,22 @@ async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
   if (!database || !customerId) return false;
   try {
     const cols = await database('scheduled_services').columnInfo();
-    let q = database('scheduled_services')
-      .where({ customer_id: customerId })
-      .whereNotIn('status', TERMINAL_STATUSES);
-    if (cols.is_recurring) q = q.where({ is_recurring: true });
     const freqCol = cols.recurring_pattern
       ? 'recurring_pattern'
       : (cols.recurrence_pattern ? 'recurrence_pattern' : (cols.frequency ? 'frequency' : null));
     if (!freqCol) return false;
-    const rows = await q.select('service_type', freqCol);
+    const selectCols = ['service_type', 'status', 'scheduled_date', freqCol];
+    if (cols.source) selectCols.push('source');
+    if (cols.followup_included) selectCols.push('followup_included');
+    if (cols.is_callback) selectCols.push('is_callback');
+    let q = database('scheduled_services')
+      .where({ customer_id: customerId })
+      .whereNotIn('status', TERMINAL_STATUSES);
+    if (cols.is_recurring) q = q.where({ is_recurring: true });
+    const rows = await q.select(selectCols);
+    const today = require('../utils/datetime-et').etDateString();
     return rows.some((r) => {
+      if (!isLiveObligationRow(r, today)) return false;
       const svc = String(r.service_type || '').toLowerCase();
       const freq = String(r[freqCol] || '').toLowerCase();
       return svc.includes('commercial') && svc.includes('pest') && (freq === 'monthly' || freq === 'every_month' || freq === '12');
