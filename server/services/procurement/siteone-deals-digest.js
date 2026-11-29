@@ -175,7 +175,7 @@ const dayNumber = (iso) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86400000)
  */
 const END_MARKER_BEFORE = /(?:through|thru|ends?(?:\s+on)?|ending|expires?(?:\s+on)?|until|before|valid\s+(?:through|thru|until)|[-–—])\s*$/i;
 
-function collectDeadlineCandidates(text, receivedAt) {
+function collectDeadlineCandidates(text, receivedAt, { includePastExplicit = false } = {}) {
   const received = receivedAt instanceof Date ? receivedAt : new Date(receivedAt);
   if (!text || Number.isNaN(received.getTime())) return [];
   const today = etDateString(received);
@@ -199,7 +199,8 @@ function collectDeadlineCandidates(text, receivedAt) {
     }
     const iso = isoOf(year, month, day);
     const away = dayNumber(iso) - todayNum;
-    if (away >= 0 && away <= DEADLINE_MAX_DAYS) {
+    const minAway = includePastExplicit && yearText ? -DEADLINE_MAX_DAYS : 0;
+    if (away >= minAway && away <= DEADLINE_MAX_DAYS) {
       const prefix = body.slice(Math.max(0, index - 24), index);
       candidates.push({ iso, isEnd: END_MARKER_BEFORE.test(prefix) });
     }
@@ -217,10 +218,10 @@ function extractDeadline(text, receivedAt) {
 
 /**
  * Promotion end date for expiration filtering: prefers explicit end-marker
- * dates (through/until/ends/range dash), falling back to the latest offer date.
+ * dates (including explicit past years before receipt), else latest offer date.
  */
 function extractOfferEndDate(text, receivedAt) {
-  const candidates = collectDeadlineCandidates(text, receivedAt);
+  const candidates = collectDeadlineCandidates(text, receivedAt, { includePastExplicit: true });
   if (!candidates.length) return null;
   const ended = candidates.filter((c) => c.isEnd).map((c) => c.iso).sort();
   if (ended.length) return ended.at(-1);

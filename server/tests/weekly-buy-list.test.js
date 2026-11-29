@@ -1015,6 +1015,19 @@ describe('buildWeeklyBuyList read wiring', () => {
 
     const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
     expect(out.get('Synthetic Liquid')).toMatchObject({ vendorName: 'SiteOne', endsAt: '2026-12-15' });
+
+    const receivedAfterExpiry = {
+      id: 'em-past-explicit',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Late promo arrival',
+      body_text: 'Synthetic Liquid sale ends Nov 22, 2026',
+      received_at: '2026-11-23T12:00:00Z',
+    };
+    qSpy.mockResolvedValueOnce([receivedAfterExpiry]);
+    const pastOut = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
+    expect(pastOut.has('Synthetic Liquid')).toBe(false);
+
     qSpy.mockRestore();
     dealSpy.mockRestore();
   });
