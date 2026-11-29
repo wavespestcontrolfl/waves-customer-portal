@@ -24,6 +24,7 @@ const { PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-cre
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
 const { convertInventoryQuantity, baseQuantityUnit } = require('./inventory-units');
 const { usageAmountForArea } = require('./product-costing');
+const { SERVICE_MAP, keyFromName } = require('./estimate-pricing-audit');
 
 const DEFAULT_FULL_BAND_PCT = 15;
 const DEFAULT_ZERO_BAND_PCT = 40;
@@ -267,6 +268,43 @@ function evaluateProductUse(products, opts = {}) {
   };
 }
 
+function indexUsageRows(usageRows) {
+  const byLabel = new Map();
+  for (const row of usageRows) {
+    const key = String(row.service_type || '').trim().toLowerCase();
+    if (!key) continue;
+    const list = byLabel.get(key) || [];
+    list.push(row);
+    byLabel.set(key, list);
+  }
+  return byLabel;
+}
+
+/**
+ * Resolve a visit's catalog service name / service key to its service_product_usage rows:
+ * 1) exact lowercase match, 2) trailing " Service" stripped, 3) SERVICE_MAP[key].serviceTypes.
+ */
+function resolveUsageRowsForVisit(visit, usageByLabel) {
+  const rawName = String(visit.service_type || '').trim();
+  const exact = usageByLabel.get(rawName.toLowerCase());
+  if (exact) return exact;
+
+  const stripped = rawName.replace(/\s+service$/i, '').trim().toLowerCase();
+  if (stripped && stripped !== rawName.toLowerCase()) {
+    const strippedMatch = usageByLabel.get(stripped);
+    if (strippedMatch) return strippedMatch;
+  }
+
+  const serviceKey = visit.service_key_snapshot || keyFromName(rawName);
+  const mapEntry = serviceKey ? SERVICE_MAP[serviceKey] : null;
+  if (!mapEntry) return [];
+  for (const label of mapEntry.serviceTypes) {
+    const found = usageByLabel.get(String(label).toLowerCase());
+    if (found) return found;
+  }
+  return [];
+}
+
 /**
  * Read-only DB query: computes expected protocol use from completed non-callback visits
  * and compares it against SiteOne restock movements attributed to `technicianId`
@@ -276,32 +314,45 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   const technicianId = requireTechnician(rawTechnicianId);
   const { from, to } = requireWindow(window);
 
-  // 1. Completed non-callback visits with property treatment area for area-scaled protocols
-  const expectedRows = (await conn.raw(
-    `WITH tech_visits AS (
-       SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
-              COALESCE(sr.scheduled_service_id::text, sr.id::text) AS visit_key,
-              COALESCE(ss.service_type, sr.service_type) AS service_type,
-              CASE
-                WHEN COALESCE(ss.service_type, sr.service_type) ILIKE '%lawn%'
-                  OR COALESCE(ss.service_type, sr.service_type) ILIKE '%fertiliz%'
-                  OR COALESCE(ss.service_type, sr.service_type) ILIKE '%weed%'
-                THEN COALESCE(ctp.lawn_sqft, cp.property_sqft, 0)
+  // 1. Completed non-callback visits with primary-scoped turf area and primary-property fallback
+  const visitRows = (await conn.raw(
+    `SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
+            COALESCE(sr.scheduled_service_id::text, sr.id::text) AS visit_key,
+            COALESCE(ss.service_type, sr.service_type) AS service_type,
+            ss.service_key_snapshot,
+            CASE
+              WHEN COALESCE(ss.service_type, sr.service_type) ILIKE '%lawn%'
+                OR COALESCE(ss.service_type, sr.service_type) ILIKE '%fertiliz%'
+                OR COALESCE(ss.service_type, sr.service_type) ILIKE '%weed%'
+              THEN CASE
+                WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE
+                  THEN COALESCE(ctp.lawn_sqft, cp.property_sqft, cp_prim.property_sqft, 0)
                 ELSE COALESCE(cp.property_sqft, 0)
-              END AS treatment_area_sqft
-         FROM service_records sr
-         LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
-         LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = ss.customer_id
-         LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = sr.customer_id
-        WHERE sr.technician_id = ?
-          AND sr.status = 'completed'
-          AND NOT ${VISIT_IS_CALLBACK_SQL('sr')}
-          AND ${PERFORMED_OUTCOME_SQL('sr')}
-          AND NOT (${internalTestVisitSql('sr')})
-          AND sr.service_date >= ?::date AND sr.service_date <= ?::date
-        ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC
-     )
-     SELECT tv.visit_key,
+              END
+              ELSE COALESCE(cp.property_sqft, cp_prim.property_sqft, 0)
+            END AS treatment_area_sqft
+       FROM service_records sr
+       LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+       LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = sr.customer_id
+       LEFT JOIN customer_properties cp_prim
+         ON ss.property_id IS NULL
+        AND cp_prim.customer_id = sr.customer_id
+        AND cp_prim.is_primary IS TRUE
+        AND cp_prim.active IS TRUE
+       LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = sr.customer_id
+      WHERE sr.technician_id = ?
+        AND sr.status = 'completed'
+        AND NOT ${VISIT_IS_CALLBACK_SQL('sr')}
+        AND ${PERFORMED_OUTCOME_SQL('sr')}
+        AND NOT (${internalTestVisitSql('sr')})
+        AND sr.service_date >= ?::date AND sr.service_date <= ?::date
+      ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC`,
+    [technicianId, from, to],
+  )).rows;
+
+  // 2. Service-to-product protocol mappings
+  const usageRows = (await conn.raw(
+    `SELECT spu.service_type,
             spu.product_id,
             pc.name AS product_name,
             pc.inventory_unit,
@@ -310,17 +361,14 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
             spu.usage_amount,
             spu.usage_unit,
             spu.usage_per_1000sf,
-            spu.notes,
-            tv.treatment_area_sqft
-       FROM tech_visits tv
-       JOIN service_product_usage spu ON LOWER(spu.service_type) = LOWER(tv.service_type)
+            spu.notes
+       FROM service_product_usage spu
        JOIN products_catalog pc ON pc.id = spu.product_id
       WHERE (spu.usage_amount IS NOT NULL AND spu.usage_amount > 0)
          OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
-    [technicianId, from, to],
   )).rows;
 
-  // 2. SiteOne restock movements attributed to this technician in the same ET window
+  // 3. SiteOne restock movements attributed to this technician in the same ET window
   const buyRows = (await conn.raw(
     `SELECT m.product_id,
             m.unit,
@@ -341,31 +389,37 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
     [technicianId, from, to],
   )).rows;
 
+  const usageByLabel = indexUsageRows(usageRows);
   const byProduct = new Map();
   const distinctVisits = new Set();
-  for (const row of expectedRows) {
-    const pid = String(row.product_id);
-    const existing = byProduct.get(pid);
-    const canonicalUnit = existing?.unit || row.inventory_unit || row.usage_unit;
-    const visitUsage = usageAmountForArea(row, Number(row.treatment_area_sqft || 0));
-    if (!(visitUsage > 0)) continue;
-    const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(row.usage_unit), baseQuantityUnit(canonicalUnit));
-    if (converted == null) continue;
-    if (row.visit_key) distinctVisits.add(String(row.visit_key));
-    const entry = existing || {
-      productId: pid,
-      name: row.product_name,
-      unit: canonicalUnit,
-      costPerUnit: row.cost_per_unit,
-      costUnit: row.cost_unit,
-      expectedQty: 0,
-      actualQty: 0,
-      serviceCount: 0,
-      buyCount: 0,
-    };
-    entry.expectedQty += converted;
-    entry.serviceCount += 1;
-    byProduct.set(pid, entry);
+
+  for (const visit of visitRows) {
+    const matchedMappings = resolveUsageRowsForVisit(visit, usageByLabel);
+    const areaSqFt = Number(visit.treatment_area_sqft || 0);
+    for (const row of matchedMappings) {
+      const pid = String(row.product_id);
+      const existing = byProduct.get(pid);
+      const canonicalUnit = existing?.unit || row.inventory_unit || row.usage_unit;
+      const visitUsage = usageAmountForArea(row, areaSqFt);
+      if (!(visitUsage > 0)) continue;
+      const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(row.usage_unit), baseQuantityUnit(canonicalUnit));
+      if (converted == null) continue;
+      if (visit.visit_key) distinctVisits.add(String(visit.visit_key));
+      const entry = existing || {
+        productId: pid,
+        name: row.product_name,
+        unit: canonicalUnit,
+        costPerUnit: row.cost_per_unit,
+        costUnit: row.cost_unit,
+        expectedQty: 0,
+        actualQty: 0,
+        serviceCount: 0,
+        buyCount: 0,
+      };
+      entry.expectedQty += converted;
+      entry.serviceCount += 1;
+      byProduct.set(pid, entry);
+    }
   }
 
   for (const row of buyRows) {
@@ -394,5 +448,6 @@ module.exports = {
   DEFAULT_ZERO_BAND_PCT,
   scoreDeviation,
   evaluateProductUse,
+  resolveUsageRowsForVisit,
   readSiteOneProductUse,
 };

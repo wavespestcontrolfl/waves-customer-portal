@@ -127,12 +127,29 @@ describe('tech-scorecard-siteone-use', () => {
   });
 
   describe('readSiteOneProductUse', () => {
-    test('scales area-based protocols via usageAmountForArea and converts gallons to fl_oz', async () => {
+    test('resolves catalog service labels, scales area via usageAmountForArea, and converts gallons to fl_oz', async () => {
       const mockConn = {
         raw: jest.fn()
           .mockResolvedValueOnce({
             rows: [
               {
+                visit_key: 'visit-1',
+                service_type: 'Bora-Care Treatment Service',
+                service_key_snapshot: 'bora_care',
+                treatment_area_sqft: 2000,
+              },
+              {
+                visit_key: 'visit-2',
+                service_type: 'Cockroach Treatment Service',
+                service_key_snapshot: null,
+                treatment_area_sqft: 1800,
+              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            rows: [
+              {
+                service_type: 'Bora-Care Treatment',
                 product_id: 'prod-1',
                 product_name: 'Bora-Care',
                 inventory_unit: 'fl_oz',
@@ -142,7 +159,18 @@ describe('tech-scorecard-siteone-use', () => {
                 usage_unit: 'gal',
                 usage_per_1000sf: '3.64',
                 notes: null,
-                treatment_area_sqft: 2000, // 7.28 gal = 931.84 fl_oz
+              },
+              {
+                service_type: 'Cockroach Treatment',
+                product_id: 'prod-2',
+                product_name: 'Tekko Pro',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '2.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '2',
+                usage_unit: 'fl_oz',
+                usage_per_1000sf: null,
+                notes: null,
               },
             ],
           })
@@ -154,6 +182,12 @@ describe('tech-scorecard-siteone-use', () => {
                 bought_qty: '7.28',
                 buy_count: 2,
               },
+              {
+                product_id: 'prod-2',
+                unit: 'fl_oz',
+                bought_qty: '2',
+                buy_count: 1,
+              },
             ],
           }),
       };
@@ -161,8 +195,18 @@ describe('tech-scorecard-siteone-use', () => {
       const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
       expect(res.status).toBe('scored');
       expect(res.score).toBe(100);
-      expect(res.products[0].expectedQty).toBe(931.84);
-      expect(res.products[0].actualQty).toBe(931.84);
+      expect(res.totals.serviceCount).toBe(2);
+      const bora = res.products.find((p) => p.productId === 'prod-1');
+      const tekko = res.products.find((p) => p.productId === 'prod-2');
+      expect(bora.expectedQty).toBe(931.84);
+      expect(bora.actualQty).toBe(931.84);
+      expect(tekko.expectedQty).toBe(2);
+      expect(tekko.actualQty).toBe(2);
+
+      // Verify visit SQL uses primary-property fallback and scopes ctp.lawn_sqft to primary property
+      const visitSql = mockConn.raw.mock.calls[0][0];
+      expect(visitSql).toContain('customer_properties cp_prim');
+      expect(visitSql).toContain('WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE');
     });
 
     test('rejects invalid technicianId or inverted window', async () => {
