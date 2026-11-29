@@ -2086,6 +2086,11 @@ export default function EstimateToolViewV2({
     svcRodentSanitation: false,
     svcRodentDeadAnimal: false,
     svcFlea: false,
+    svcFireAnt: false,
+    fireAntAreaSqFt: "",
+    svcTickControl: false,
+    tickAreaSqFt: "",
+    tickVisits: "1",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
     fleaExteriorSourceSuspected: false,
@@ -3789,6 +3794,7 @@ export default function EstimateToolViewV2({
   // Bora-Care attic v2 availability (GATE_BORACARE_ATTIC_V2, owner 2026-11-28).
   // Read from the same lawn_pricing_v2 startup fetch; explicit true only.
   const [boraCareAtticV2Available, setBoraCareAtticV2Available] = useState(false);
+  const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -3821,6 +3827,7 @@ export default function EstimateToolViewV2({
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
           if (row?.boraCareAtticV2 === true) setBoraCareAtticV2Available(true);
+          if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4590,6 +4597,8 @@ export default function EstimateToolViewV2({
       if (form.svcRodentSanitation) selectedServices.push("RODENT_SANITATION");
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
+      if (estimatorNewServicesV1Available && form.svcFireAnt) selectedServices.push("FIRE_ANT");
+      if (estimatorNewServicesV1Available && form.svcTickControl) selectedServices.push("TICK_CONTROL");
       if (form.svcWasp) selectedServices.push("STING");
       if (form.svcRoach) selectedServices.push("ROACH");
       if (form.svcBedbug) selectedServices.push("BEDBUG");
@@ -4864,6 +4873,8 @@ export default function EstimateToolViewV2({
           boracareAtticHeight: form.boracareAtticHeight || "standard",
           boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
         } : {}),
+        ...(estimatorNewServicesV1Available && form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
+        ...(estimatorNewServicesV1Available && form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined, tickVisits: parseInt(form.tickVisits, 10) || 1 } : {}),
         preslabSqft,
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -8066,6 +8077,25 @@ export default function EstimateToolViewV2({
                   )}
                   {form.svcBoracare && (
                     <>
+                      {estimatorNewServicesV1Available && (
+                        <div className="mb-3">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setForm((f) => ({
+                              ...f,
+                              boracareSqft: "",
+                              _boracareSqftAuto: false,
+                              boracareSurfaceLinearFt: String(f.boracareSurfaceLinearFt || "").trim() || String(f.termitePerimeterLF || "").trim(),
+                              boracareSurfaceHeightFt: "2",
+                              boracareTreatmentType: "curative",
+                            }))}
+                          >
+                            Apply New Construction 2-ft Band Preset
+                          </Button>
+                        </div>
+                      )}
                       {boraCareAtticV2Available && (
                         <>
                           <Field label="Treatment Type" id="estimate-boracareTreatmentType" className="mb-4">
@@ -8233,6 +8263,35 @@ export default function EstimateToolViewV2({
               )}
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
+              {estimatorNewServicesV1Available && (
+                <>
+                  <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
+                  {form.svcFireAnt && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+                      <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
+                        <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+                      </Field>
+                    </div>
+                  )}
+                  <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
+                  {form.svcTickControl && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
+                        <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+                      </Field>
+                      <Field label="Visits" id="estimate-tickVisits" className="mb-0">
+                        <SelectV2
+                          k="tickVisits"
+                          options={[
+                            { value: "1", label: "1 Visit (Knockdown)" },
+                            { value: "2", label: "2 Visits (Initial + 14-day)" },
+                          ]}
+                        />
+                      </Field>
+                    </div>
+                  )}
+                </>
+              )}
               <CheckboxV2 k="svcOnetimeMosquito" label="One-Time Mosquito Control Service" />{" "}
               <CheckboxV2 k="svcFlea" label="Flea Control Service" />{" "}
               {form.svcFlea && (

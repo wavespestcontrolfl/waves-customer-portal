@@ -271,7 +271,8 @@ const {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor, normalizePreSlabTermiticideProduct,
-  priceGermanRoach, priceGermanRoachInitial, priceBedBugTreatment, priceWDO, priceFlea,
+  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceStandaloneFireAnt, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
   priceTopDressing, priceDethatching, priceAreaAddOnList, assertAreaAddOnHostVisit,
   pricePlugging, pluggingAreaRequiredLine, priceFoamDrill, priceRecurringFoam, priceStingingInsect, priceExclusion, priceRodentExclusionV2, priceRodentGuarantee, barrelMeasurementHold,
   calculatePluggingPrice, calculateFoamPrice, calculateStingingPrice,
@@ -2346,7 +2347,10 @@ function generateEstimate(input) {
     const result = priceTrenching(property, serviceOptions(services.trenching), input.trenchingTermiticidePricingKnobs);
     lineItems.push(result);
   }
-  if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
+  const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
+  if (services.germanRoach && property.isCommercial && newServicesV1Live) {
+    lineItems.push(priceCommercialGermanRoach(property, serviceOptions(services.germanRoach)));
+  } else if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
     const result = priceGermanRoach(property, {
       ...serviceOptions(services.germanRoach),
       source: 'german_roach_cleanout_selected',
@@ -2409,6 +2413,12 @@ function generateEstimate(input) {
       isRecurringCustomer,
     });
     lineItems.push(result);
+  }
+  if (services.fireAnt && newServicesV1Live && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
+    lineItems.push(priceStandaloneFireAnt(property, serviceOptions(services.fireAnt)));
+  }
+  if (services.tickControl && newServicesV1Live && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
+    lineItems.push(priceTickControl(property, serviceOptions(services.tickControl)));
   }
   const boraCareService = services.boraCare || services.bora_care;
   if (boraCareService && !useCommercialManualQuote(boraCareService, 'pest_control', { scopedOneTime: true })) {

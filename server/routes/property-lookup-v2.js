@@ -5930,6 +5930,12 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       measurements: boraCareMeasurements,
     };
   }
+  if (sel.has('FIRE_ANT')) {
+    services.fireAnt = { areaSqFt: o.fireAntAreaSqFt };
+  }
+  if (sel.has('TICK_CONTROL')) {
+    services.tickControl = { areaSqFt: o.tickAreaSqFt, visits: o.tickVisits };
+  }
   if (sel.has('PRESLAB')) {
     services.preSlabTermiticide = {
       productKey: o.preslabProductKey || o.preSlabProductKey || o.productKey || 'termidor_sc',
@@ -6590,6 +6596,7 @@ router.post('/calculate-estimate', async (req, res) => {
     // GATE_BORACARE_ATTIC_V2: separate live gate flag so the estimator knows the
     // server gate state independently of whether a reopened quote replayed legacy.
     if (require('../config/feature-gates').boraCareAtticV2Live?.() === true) mapped.boraCareAtticV2 = true;
+    if (require('../config/feature-gates').estimatorNewServicesV1Live?.() === true) mapped.estimatorNewServicesV1 = true;
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.
