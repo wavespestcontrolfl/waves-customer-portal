@@ -18,7 +18,7 @@ const cases = [
   ["content-engine", "blog", "autopilot"],
   ["content-registry", "blog", "registry"],
   ["data-hygiene", "agents", "hygiene"],
-  ["agent-decisions", "agents", "decisions"],
+  ["agent-decisions", "agents", "overview"],
   ["drafts", "agents", "drafts"],
   ["health", "customers", "health", "view"],
   ["documents", "contracts", "templates"],
