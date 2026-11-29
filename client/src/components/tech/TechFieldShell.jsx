@@ -1,17 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, matchPath, Outlet, useLocation } from 'react-router-dom';
 import AddToHomeScreenHint from './AddToHomeScreenHint';
 import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
+import TechEmergencySosDrawer from './TechEmergencySosDrawer';
+import TechMixCalcDrawer from './TechMixCalcDrawer';
 import './tech-field.css';
 
 // Mounted only after the admin shell verifies the staff profile. Child routes
 // consume the outlet context. The workspace sits inside Waves Admin: the admin
 // top bar and tab bar are the chrome, and a page-level tab row (Today, Tools,
-// More) switches between the workspace's own sections (owner 2026-10-05).
+// More) switches between the workspace's own sections (owner 2026-10-05) alongside
+// persistent 1-tap Mix and Emergency SOS field pills (owner 2026-11-28).
 export default function TechFieldShell({ staffProfile = null, techRole, documentsAvailable }) {
   const base = useTechBasePath();
   const { pathname, search } = useLocation();
+  const [mixOpen, setMixOpen] = useState(false);
+  const [sosOpen, setSosOpen] = useState(false);
   // The page scrolls in the admin main area (.admin-main), which stays mounted
   // across child routes. AdminLayoutV2 snaps it to the top when the path
   // changes; opening or closing a visit changes only ?visit=, so reset then
@@ -30,17 +35,23 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
     : todayRoute ? 'today' : 'tools';
   return (
     <div className="tech-field" ref={rootRef}>
-      <nav className="tf-tabs" aria-label="Field sections">
-        {[
-          { id: 'today', to: base, label: 'Today' },
-          { id: 'tools', to: `${base}/tools`, label: 'Tools' },
-          { id: 'more', to: `${base}/more`, label: 'More' },
-        ].map(({ id, to, label }) => (
-          <Link key={id} to={`${to}${visitSearch}`} aria-current={section === id ? 'page' : undefined} aria-disabled={navigationBusy} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>
-            {label}
-          </Link>
-        ))}
-      </nav>
+      <div className="tf-top-strip">
+        <nav className="tf-tabs" aria-label="Field sections">
+          {[
+            { id: 'today', to: base, label: 'Today' },
+            { id: 'tools', to: `${base}/tools`, label: 'Tools' },
+            { id: 'more', to: `${base}/more`, label: 'More' },
+          ].map(({ id, to, label }) => (
+            <Link key={id} to={`${to}${visitSearch}`} aria-current={section === id ? 'page' : undefined} aria-disabled={navigationBusy} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <div className="tf-quick-pills" aria-label="Field quick tools">
+          <button type="button" className="tf-pill-btn" onClick={() => setMixOpen(true)}>Mix</button>
+          <button type="button" className="tf-pill-btn tf-pill-sos" onClick={() => setSosOpen(true)}>SOS</button>
+        </div>
+      </div>
       <div className="tf-main">
         <AddToHomeScreenHint />
         {visit && !todayRoute && <Link className="tf-button" to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
@@ -50,6 +61,8 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
             : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
         </div>
       </div>
+      <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} />
+      <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} />
     </div>
   );
 }

@@ -1,0 +1,282 @@
+import { useEffect, useState } from 'react';
+import { getAdminAuthToken } from '../../lib/adminAuth';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const MIX_CACHE_KEY = 'waves_tech_mix_plan_cache_v1';
+
+function readCachedPlan() {
+  try {
+    const raw = window.localStorage.getItem(MIX_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedPlan(plan) {
+  try {
+    window.localStorage.setItem(MIX_CACHE_KEY, JSON.stringify(plan));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function floorTenth(n) {
+  return Math.floor(Number(n) * 10 + 1e-9) / 10;
+}
+
+function computeTopOffLocal(currentGal, targetGal, ratePer1000, carrierGalPer1000, oldFactor) {
+  const cur = Number(currentGal);
+  const tgt = Number(targetGal);
+  const rate = Number(ratePer1000);
+  const carrier = Number(carrierGalPer1000);
+  const factor = Number(oldFactor);
+  if (!Number.isFinite(cur) || !Number.isFinite(tgt) || !Number.isFinite(rate) || !(carrier > 0) || !Number.isFinite(factor) || factor < 0) {
+    return { error: 'Enter valid numbers.' };
+  }
+  if (tgt <= cur) return { error: 'Target gallons must be greater than current gallons.' };
+  const effectiveExisting = factor * cur;
+  const deficitGal = Math.max(0, tgt - effectiveExisting);
+  const targetUnreachable = effectiveExisting > tgt + 1e-6;
+  return {
+    waterToAdd: Math.round((tgt - cur) * 100) / 100,
+    productToAdd: Math.round(((rate / carrier) * deficitGal) * 100) / 100,
+    targetUnreachable,
+    belowFloor: cur > 0 && cur < 10,
+  };
+}
+
+function RouteTab({ plan, loading }) {
+  if (loading && !plan) return <p role="status">Loading morning route mix…</p>;
+  if (!plan) return <p className="tf-muted">Connect once to cache today&apos;s morning route mix.</p>;
+  const loads = plan.estimatedRigLoads || {};
+  const tank1 = loads.tank_110_1 || {};
+  const tank2 = loads.tank_110_2 || {};
+  const flowzone = loads.flowzone_4_gal || {};
+  const bg = loads.bg_1_gal || {};
+  const lawnSqft = Number(plan.totalLawnSqft || 0).toLocaleString();
+  const warnings = plan.routeWarnings || [];
+  const wales = plan.walesOrder || [];
+  const rinsate = plan.rinsateRules || [];
+  return (
+    <div className="tf-stack">
+      <div className="tf-card tf-card-main">
+        <h3>Today&apos;s Route Loads ({plan.date})</h3>
+        <p className="tf-muted">{plan.stopCount} stops · {lawnSqft} measured lawn sq ft</p>
+        <ul className="tf-bullet-list">
+          <li><strong>110-gal Tank #1 (Lawn, 2 gal/1k):</strong> {tank1.gallons ?? 0} gal</li>
+          <li><strong>110-gal Tank #2 (T&amp;S, 4 gal/1k):</strong> {tank2.treeShrubStops || 0} T&amp;S stop(s) (size from job cards)</li>
+          <li><strong>4-gal FlowZone (Pest):</strong> {flowzone.gallons ?? 0} gal ({flowzone.fills ?? 0} fills)</li>
+          <li><strong>1-gal B&amp;G (Interior):</strong> {bg.gallons ?? 0} gal</li>
+        </ul>
+        {warnings.map((w, i) => <div key={i} className="tf-alert">{w}</div>)}
+      </div>
+
+      <div className="tf-card tf-card-main">
+        <h3>W-A-L-E-S Mixing Order</h3>
+        <ol className="tf-step-list">
+          {wales.map((s) => <li key={s.step}><strong>{s.code}:</strong> {s.label}</li>)}
+        </ol>
+      </div>
+
+      <div className="tf-card tf-card-main">
+        <h3>Leftover &amp; Rinsate Rules</h3>
+        <ul className="tf-bullet-list">
+          {rinsate.map((r, i) => <li key={i}>{r}</li>)}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function TopOffTab() {
+  const [cur, setCur] = useState('20');
+  const [tgt, setTgt] = useState('80');
+  const [rate, setRate] = useState('1.5');
+  const [carrier, setCarrier] = useState('2');
+  const [factor, setFactor] = useState('1');
+  const result = computeTopOffLocal(cur, tgt, rate, carrier, factor);
+
+  return (
+    <div className="tf-card tf-card-main">
+      <h3>Partial-Tank Top-Off Guard</h3>
+      <p className="tf-muted">Doses only fresh water added (never double-doses).</p>
+      <div className="tf-calc-grid">
+        <label>Current gal<input type="number" className="tf-input" value={cur} onChange={(e) => setCur(e.target.value)} /></label>
+        <label>Target gal<input type="number" className="tf-input" value={tgt} onChange={(e) => setTgt(e.target.value)} /></label>
+        <label>Rate / 1,000 sq ft<input type="number" step="0.1" className="tf-input" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+        <label>Carrier gal / 1,000<input type="number" step="0.5" className="tf-input" value={carrier} onChange={(e) => setCarrier(e.target.value)} /></label>
+        <label>Old mix strength (1=normal, 0=water)<input type="number" step="0.1" className="tf-input" value={factor} onChange={(e) => setFactor(e.target.value)} /></label>
+      </div>
+      {result.error
+        ? <p className="tf-alert tf-error">{result.error}</p>
+        : (
+          <div className="tf-alert">
+            <strong>Add {result.waterToAdd} gal water + {result.productToAdd} units product.</strong>
+            {result.targetUnreachable && <div>Existing mix is hotter than target — add clean water to a higher volume or spray out first.</div>}
+            {result.belowFloor && <div>Below 10-gal floor on 110-gal rig — spray out on labeled border first.</div>}
+          </div>
+        )}
+    </div>
+  );
+}
+
+function SpreaderAndTsTab() {
+  const [lawnSqft, setLawnSqft] = useState('30000');
+  const [rateLb, setRateLb] = useState('4.5');
+  const [canopyFt, setCanopyFt] = useState('12');
+  const [bedSqft, setBedSqft] = useState('400');
+
+  const totalLb = Math.round(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0) * 100) / 100;
+  const bags = Math.ceil(totalLb / 50) || 0;
+  const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
+  const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
+  const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
+
+  return (
+    <div className="tf-stack">
+      <div className="tf-card tf-card-main">
+        <h3>Lawn Spreader (50-lb Bags)</h3>
+        <div className="tf-calc-grid">
+          <label>Total sq ft<input type="number" className="tf-input" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} /></label>
+          <label>Rate (lb / 1,000)<input type="number" step="0.1" className="tf-input" value={rateLb} onChange={(e) => setRateLb(e.target.value)} /></label>
+        </div>
+        <p className="tf-alert"><strong>{totalLb} lb total → {bags} whole 50-lb bag(s).</strong> LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.</p>
+      </div>
+
+      <div className="tf-card tf-card-main">
+        <h3>Tree &amp; Shrub: Palm Canopy &amp; Beds</h3>
+        <div className="tf-calc-grid">
+          <label>Palm canopy width (ft)<input type="number" className="tf-input" value={canopyFt} onChange={(e) => setCanopyFt(e.target.value)} /></label>
+          <label>Bed area (sq ft)<input type="number" className="tf-input" value={bedSqft} onChange={(e) => setBedSqft(e.target.value)} /></label>
+        </div>
+        <ul className="tf-bullet-list">
+          <li><strong>Palm dose (width² ÷ 105, floor 0.1):</strong> {palmLb} lb (8-0-12 non-blackout; 0-0-16 summer)</li>
+          <li><strong>Bed 13-0-13 (0.75 lb/100):</strong> {bed13013} lb · <strong>Bed 8-0-12 cap (1.25 lb/100):</strong> {bed8012} lb</li>
+          <li><strong>Soil drench bands:</strong> Merit 2F 0.1–0.2 fl oz/in DBH or ft height; Zylam single shrubs/sagos ONLY 0.18–0.4 fl oz/ft height (never DBH); Sequestar up to 2 oz/100 sq ft or 2 oz/in DBH.</li>
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function FlagTipTab({ serviceId }) {
+  const [kind, setKind] = useState('missing_rate');
+  const [note, setNote] = useState('');
+  const [status, setStatus] = useState('');
+  const [sending, setSending] = useState(false);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    if (!note.trim()) return;
+    setSending(true);
+    setStatus('');
+    try {
+      const token = getAdminAuthToken();
+      const res = await fetch(`${API_BASE}/tech/sos/field-flag`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, note: note.trim(), serviceId }),
+      });
+      if (!res.ok) throw new Error('Failed to save');
+      setNote('');
+      setStatus('Sent to Adam so every future tech gets the fix.');
+    } catch {
+      setStatus('Could not send right now — try again when signal returns.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <form className="tf-card tf-card-main" onSubmit={handleSubmit}>
+      <h3>Flag Missing Rate or Field Tip</h3>
+      <div className="tf-pill-grid">
+        {[
+          ['missing_rate', 'Missing label rate'],
+          ['wrong_match', 'Wrong match'],
+          ['gate_tip', 'Gate tip'],
+          ['low_stock', 'Low stock'],
+        ].map(([id, label]) => (
+          <button key={id} type="button" className={`tf-chip ${kind === id ? 'tf-chip-active' : ''}`} onClick={() => setKind(id)}>{label}</button>
+        ))}
+      </div>
+      <input
+        type="text"
+        className="tf-input"
+        placeholder="What is missing or needs updating?"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+      />
+      <div className="tf-actions">
+        <button type="submit" className="tf-button tf-primary" disabled={sending || !note.trim()}>
+          {sending ? 'Sending…' : 'Send Tip to Adam'}
+        </button>
+      </div>
+      {status && <p role="status" className="tf-alert">{status}</p>}
+    </form>
+  );
+}
+
+export default function TechMixCalcDrawer({ open, onClose, serviceId = null }) {
+  const [tab, setTab] = useState('route');
+  const [plan, setPlan] = useState(() => readCachedPlan());
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    setLoading(true);
+    const token = getAdminAuthToken();
+    fetch(`${API_BASE}/tech/mix-plan`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setPlan(data);
+        saveCachedPlan(data);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Mix and Calculators">
+      <div className="tf-drawer">
+        <div className="tf-drawer-head">
+          <strong>Mix, Top-Off &amp; Spreader</strong>
+          <button type="button" className="tf-button" onClick={onClose}>Close</button>
+        </div>
+        <div className="tf-drawer-body">
+          <div className="tf-pill-grid" role="tablist" aria-label="Mix tools">
+            {[
+              ['route', 'Morning Mix'],
+              ['topoff', 'Top-Off'],
+              ['spreader', 'Spreader & T&S'],
+              ['flag', 'Flag Rate / Tip'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                className={`tf-chip ${tab === id ? 'tf-chip-active' : ''}`}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
+          {tab === 'topoff' && <TopOffTab />}
+          {tab === 'spreader' && <SpreaderAndTsTab />}
+          {tab === 'flag' && <FlagTipTab serviceId={serviceId} />}
+        </div>
+      </div>
+    </div>
+  );
+}
