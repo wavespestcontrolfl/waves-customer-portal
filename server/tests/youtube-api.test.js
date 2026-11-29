@@ -23,10 +23,15 @@ function makeResponse({ ok = true, status = 200, json = {}, text = '', headers =
   };
 }
 
-function makeClaimKnex({ claimedRows = [], existingRow = null } = {}) {
+function makeClaimKnex({ claimedRows = [], existingRow = null, stillApprovedBeforePut = true } = {}) {
   const updateFn = jest.fn();
   const returningFn = jest.fn().mockResolvedValue(claimedRows);
-  const firstFn = jest.fn().mockResolvedValue(existingRow);
+  const firstFn = jest.fn().mockImplementation((...cols) => {
+    if (cols.length === 1 && cols[0] === 'id') {
+      return Promise.resolve(stillApprovedBeforePut ? { id: claimedRows[0]?.id || 42 } : null);
+    }
+    return Promise.resolve(existingRow);
+  });
 
   const chain = {
     where: jest.fn().mockReturnThis(),
@@ -97,7 +102,7 @@ describe('youtube-api service', () => {
       expect(() => validateClipMetadata({ title: 'Valid', description: 'b'.repeat(5001) })).toThrow(/5000 characters/i);
     });
 
-    test('rejects raw phone numbers and emails in title, description, or tags', () => {
+    test('rejects raw phone numbers, emails, and street addresses in title, description, or tags', () => {
       expect(() => validateClipMetadata({
         title: 'Call (941) 555-0199 today',
         description: 'Clean',
@@ -113,6 +118,11 @@ describe('youtube-api service', () => {
         description: 'Clean desc',
         tags: ['941-555-1234'],
       })).toThrow(/phone numbers or email/i);
+
+      expect(() => validateClipMetadata({
+        title: 'Ant treatment at 4867 Maple Street',
+        description: 'Backyard perimeter check.',
+      })).toThrow(/customer PII/i);
     });
 
     test('rejects banned brand names and enforces Waves Pest Control', () => {
@@ -347,6 +357,48 @@ describe('youtube-api service', () => {
       expect(putUrl).toBe(uploadLocation);
       expect(putOpts.method).toBe('PUT');
       expect(putOpts.body).toEqual(videoBytes);
+    });
+
+    test('aborts before PUT if technician approval is revoked during S3 load / upload init', async () => {
+      process.env.GATE_YOUTUBE_AUTO_POST = 'true';
+      const uploadLocation = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=revoked123';
+      const { knex } = makeClaimKnex({
+        claimedRows: [{
+          id: 42,
+          media_storage_key: 'visual-service-notes/1001/clip.mp4',
+          youtube_ok_at: '2026-11-28T14:05:00.000Z',
+        }],
+        stillApprovedBeforePut: false,
+      });
+      const loadClipBuffer = jest.fn().mockResolvedValue(Buffer.from('mp4-bytes'));
+      const fetchFn = jest.fn()
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: { access_token: 'ya29.test-token', expires_in: 3600 },
+        }))
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          headers: { Location: uploadLocation },
+        }));
+
+      await expect(uploadShortClip({
+        momentId: 42,
+        title: 'Revoked Mid-Flight — Waves Pest Control',
+        description: 'Backyard clip.',
+        knex,
+        loadClipBuffer,
+        env: {
+          YOUTUBE_CLIENT_ID: 'yt-cid',
+          YOUTUBE_CLIENT_SECRET: 'yt-csec',
+          YOUTUBE_REFRESH_TOKEN: 'yt-rtok',
+        },
+        fetchFn,
+      })).rejects.toThrow(/approval was revoked/i);
+
+      // Token + init ran, PUT never ran!
+      expect(fetchFn).toHaveBeenCalledTimes(2);
     });
 
     test('redacts secrets and tokens from errors on upload failure', async () => {
@@ -635,9 +687,49 @@ describe('youtube-api service', () => {
       });
 
       expect(res.configured).toBe(true);
+      expect(res.videosStatus).toBe('ok');
+      expect(res.videosError).toBeNull();
       const videosReqUrl = fetchFn.mock.calls[2][0];
       expect(videosReqUrl).toContain('id=vidA');
       expect(videosReqUrl).not.toContain('vidB');
+    });
+
+    test('distinguishes unavailable video stats (HTTP 500) from an empty channel while preserving totals', async () => {
+      const fetchFn = jest.fn()
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: { access_token: 'ya29.stats-token', expires_in: 3600 },
+        }))
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: {
+            columnHeaders: [{ name: 'day' }, { name: 'views' }],
+            rows: [['2026-11-28', 50]],
+          },
+        }))
+        .mockResolvedValueOnce(makeResponse({
+          ok: false,
+          status: 500,
+          json: { error: { message: 'Backend Error' } },
+        }));
+
+      const res = await fetchYouTubeChannelStats({
+        days: 7,
+        env: {
+          YOUTUBE_CLIENT_ID: 'yt-cid',
+          YOUTUBE_CLIENT_SECRET: 'yt-csec',
+          YOUTUBE_REFRESH_TOKEN: 'yt-rtok',
+        },
+        fetchFn,
+      });
+
+      expect(res.configured).toBe(true);
+      expect(res.totals.views).toBe(50);
+      expect(res.videos).toEqual([]);
+      expect(res.videosStatus).toBe('unavailable');
+      expect(res.videosError).toMatch(/500/);
     });
 
     test('degrades gracefully on 403 Forbidden from YouTube Analytics without throwing', async () => {

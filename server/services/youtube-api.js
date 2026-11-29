@@ -23,6 +23,7 @@ const config = require('../config');
 const logger = require('./logger');
 const { isYouTubeAutoPostLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
+const { redact: detectContentPii } = require('./content/pii-redactor');
 
 const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const YOUTUBE_UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status';
@@ -43,6 +44,8 @@ const DEFAULT_CATEGORY_ID = '26'; // Howto & Style
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const PHONE_RE = /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/;
+const TITLE_NAME_SIGNAL_RE = /\b(?:customer|homeowner|resident|client|mr\.|mrs\.|ms\.)\s+[A-Z][a-z]{1,20}\b/i;
+const STRUCTURED_PII_TYPES = new Set(['phone', 'email', 'address', 'ssn', 'card', 'zip', 'url']);
 const BANNED_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?|pest\s*(?:&|and)\s*lawn(?:\s+care)?)\b/i;
 
 // Safe non-PII columns from visual_service_moments (excludes customer_id,
@@ -128,16 +131,27 @@ function createValidationError(message, code, statusCode = 400) {
 
 function assertNoPiiOrBadBrand(text, fieldName) {
   if (!text) return;
+  if (BANNED_BRAND_RE.test(text)) {
+    throw createValidationError(
+      `YouTube ${fieldName} must use company name "Waves Pest Control"`,
+      'METADATA_BRAND_REJECTED'
+    );
+  }
   if (EMAIL_RE.test(text) || PHONE_RE.test(text)) {
     throw createValidationError(
       `YouTube ${fieldName} must not contain phone numbers or email addresses`,
       'METADATA_PII_REJECTED'
     );
   }
-  if (BANNED_BRAND_RE.test(text)) {
+  const pii = detectContentPii(text);
+  const blocked = (pii.findings || []).filter((f) => (
+    fieldName === 'description' ? true : STRUCTURED_PII_TYPES.has(f.type)
+  ));
+  if (blocked.length > 0 || (fieldName !== 'description' && TITLE_NAME_SIGNAL_RE.test(text))) {
+    const types = blocked.length > 0 ? blocked.map((f) => f.type).join(', ') : 'name';
     throw createValidationError(
-      `YouTube ${fieldName} must use company name "Waves Pest Control"`,
-      'METADATA_BRAND_REJECTED'
+      `YouTube ${fieldName} must not contain customer PII (${types})`,
+      'METADATA_PII_REJECTED'
     );
   }
 }
@@ -438,7 +452,25 @@ async function uploadVideoBytes({ uploadUrl, accessToken, buffer, mimeType, fetc
   return body.id;
 }
 
-async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn }) {
+async function recheckApprovedBeforePut(momentId, knex) {
+  const stillApproved = await knex('visual_service_moments')
+    .where({ id: momentId, media_type: 'video' })
+    .whereNull('deleted_at')
+    .whereNotNull('youtube_ok_at')
+    .whereRaw("metadata->>'youtube_upload_status' = 'uploading'")
+    .first('id');
+
+  if (!stillApproved) {
+    await releaseUploadClaimOnPreUploadFailure(momentId, knex);
+    throw createValidationError(
+      `Clip ${momentId} approval was revoked or deleted before video upload`,
+      'CLIP_APPROVAL_REVOKED',
+      403
+    );
+  }
+}
+
+async function executeResumableUpload({ momentId, knex, metadata, buffer, mimeType, env, fetchFn }) {
   let accessToken = '';
   let uploadStarted = false;
   try {
@@ -451,6 +483,8 @@ async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn
       fetchFn,
       env,
     });
+    // Recheck technician approval & deletion immediately before sending bytes.
+    await recheckApprovedBeforePut(momentId, knex);
     uploadStarted = true;
     return await uploadVideoBytes({
       uploadUrl,
@@ -534,6 +568,8 @@ async function uploadShortClip({
   let videoId;
   try {
     videoId = await executeResumableUpload({
+      momentId,
+      knex,
       metadata,
       buffer,
       mimeType: cleanMimeType,
@@ -670,15 +706,15 @@ async function fetchRecentVideoStats({ accessToken, videoIds, maxVideos, fetchFn
 
     const searchRes = await fetchJsonWithAuth(searchUrl.toString(), accessToken, fetchFn);
     if (searchRes.status === 401 || searchRes.status === 403) {
-      return { authRejected: true, videos: [] };
+      return { authRejected: true, videos: [], videosStatus: 'unauthorized', videosError: `HTTP ${searchRes.status}` };
     }
     if (!searchRes.ok) {
-      return { authRejected: false, videos: [] };
+      return { authRejected: false, videos: [], videosStatus: 'unavailable', videosError: `YouTube search HTTP ${searchRes.status}` };
     }
     ids = [...new Set((searchRes.body.items || []).map((item) => item?.id?.videoId).filter(Boolean))].slice(0, maxVideos);
   }
 
-  if (!ids.length) return { authRejected: false, videos: [] };
+  if (!ids.length) return { authRejected: false, videos: [], videosStatus: 'ok', videosError: null };
 
   const videosUrl = new URL(`${YOUTUBE_DATA_BASE}/videos`);
   videosUrl.searchParams.set('part', 'statistics,snippet');
@@ -686,10 +722,10 @@ async function fetchRecentVideoStats({ accessToken, videoIds, maxVideos, fetchFn
 
   const videosRes = await fetchJsonWithAuth(videosUrl.toString(), accessToken, fetchFn);
   if (videosRes.status === 401 || videosRes.status === 403) {
-    return { authRejected: true, videos: [] };
+    return { authRejected: true, videos: [], videosStatus: 'unauthorized', videosError: `HTTP ${videosRes.status}` };
   }
   if (!videosRes.ok) {
-    return { authRejected: false, videos: [] };
+    return { authRejected: false, videos: [], videosStatus: 'unavailable', videosError: `YouTube videos HTTP ${videosRes.status}` };
   }
 
   const videos = (videosRes.body.items || []).map((item) => ({
@@ -703,7 +739,7 @@ async function fetchRecentVideoStats({ accessToken, videoIds, maxVideos, fetchFn
     comments: Number(item.statistics?.commentCount) || 0,
   }));
 
-  return { authRejected: false, videos };
+  return { authRejected: false, videos, videosStatus: 'ok', videosError: null };
 }
 
 /**
@@ -756,7 +792,7 @@ async function fetchYouTubeChannelStats({
     }
 
     const { totals, daily } = parseAnalyticsReport(analyticsRes.body);
-    const { authRejected, videos } = await fetchRecentVideoStats({
+    const { authRejected, videos, videosStatus, videosError } = await fetchRecentVideoStats({
       accessToken,
       videoIds,
       maxVideos: safeMaxVideos,
@@ -774,6 +810,8 @@ async function fetchYouTubeChannelStats({
       totals,
       daily,
       videos,
+      videosStatus,
+      videosError,
     };
   } catch (err) {
     logger.warn(`[youtube-api] fetchYouTubeChannelStats failed: ${redactSecrets(err.message, { env, extraSecrets: [accessToken] })}`);
