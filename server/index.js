@@ -284,6 +284,7 @@ app.use(['/api/public/pest-forecast', '/api/public/yard-calendar', '/api/public/
   res.set('Access-Control-Allow-Headers', 'Content-Type');
   res.set('Access-Control-Max-Age', '86400');
   res.set('Vary', 'Origin');
+  res.set('X-Robots-Tag', 'noindex, nofollow');
   if (req.method === 'OPTIONS') return res.status(204).end();
   next();
 });
