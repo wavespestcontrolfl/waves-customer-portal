@@ -660,14 +660,14 @@ export default function AutopayCard({
           )}
           {modal === 'pause' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <label style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Pause until</label>
-              <input type="date" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)}
+              <label htmlFor="autopay-pause-until" style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Pause until</label>
+              <input id="autopay-pause-until" type="date" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)}
                 min={etDateString(addETDays(new Date(), 1))}
-                style={{ padding: 10, fontSize: 14, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8 }} />
-              <label style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Reason (optional)</label>
-              <textarea value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} rows={2}
+                style={{ padding: 10, fontSize: 16, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8 }} />
+              <label htmlFor="autopay-pause-reason" style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Reason (optional)</label>
+              <textarea id="autopay-pause-reason" value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} rows={2}
                 placeholder="e.g. Out of town for the month"
-                style={{ padding: 10, fontSize: 14, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8, fontFamily: FONTS.body }} />
+                style={{ padding: 10, fontSize: 16, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8, fontFamily: FONTS.body }} />
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 <button type="button" {...btnGlass('secondary')} style={btn('secondary')} disabled={saving} onClick={() => setModal(null)}>Cancel</button>
                 <button type="button" {...btnGlass('primary')} style={btn('primary')} disabled={saving || !pauseUntil} onClick={submitPause}>
@@ -753,10 +753,10 @@ export default function AutopayCard({
 
           {modal === 'day' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <label style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Charge day of month (1-28)</label>
-              <input type="number" inputMode="numeric" min={1} max={28} value={selectedDay}
+              <label htmlFor="autopay-billing-day" style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Charge day of month (1-28)</label>
+              <input id="autopay-billing-day" type="number" inputMode="numeric" min={1} max={28} value={selectedDay}
                 onChange={(e) => setSelectedDay(parseInt(e.target.value) || 1)}
-                style={{ padding: 10, fontSize: 14, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8 }} />
+                style={{ padding: 10, fontSize: 16, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8 }} />
               <div style={{ fontSize: 14, color: PORTAL_BILLING.muted }}>
                 Auto Pay runs on this day each month. Max is the 28th so every month is covered.
               </div>
@@ -846,8 +846,8 @@ function Modal({ title, children, onClose, dismissible = true }) {
             cursor: dismissible ? 'pointer' : 'not-allowed',
             opacity: dismissible ? 1 : 0.5,
             color: PORTAL_BILLING.muted,
-            width: 36,
-            height: 36,
+            width: 44,
+            height: 44,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',

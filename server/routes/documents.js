@@ -16,11 +16,13 @@ const { renderAnnualPlanPdf } = require('../services/pdf/annual-plan-pdf');
 router.use(noStore);
 const db = require('../models/db');
 const { projectReportPathForProject } = require('../services/project-report-links');
+const { isServiceRecordProjectReportHeld } = require('../services/project-report-hold');
 const {
   getProjectType,
   redactInspectionFeeCuesForType,
   redactSpecificAmounts,
   projectRecordedFeeValues,
+  resolveProjectRecordedFeeValues,
   projectTypeHasInternalFindingKeys,
 } = require('../services/project-types');
 const { authenticate } = require('../middleware/auth');
@@ -59,9 +61,12 @@ function sectionHeader(doc, title, x, y, w) {
 }
 
 function infoRow(doc, label, value, x, y, labelW, valW) {
+  const valStr = String(value || '—');
   doc.fontSize(9).font('Helvetica-Bold').fillColor(MUTED).text(label, x, y, { width: labelW });
-  doc.font('Helvetica').fillColor(BODY).text(value || '—', x + labelW, y, { width: valW });
-  return y + 14;
+  doc.font('Helvetica').fillColor(BODY);
+  const valH = Math.max(14, Math.ceil(doc.heightOfString(valStr, { width: valW })) + 3);
+  doc.text(valStr, x + labelW, y, { width: valW });
+  return y + valH;
 }
 
 async function getServiceReportCredentialText() {
@@ -103,6 +108,114 @@ function getVisitDuration(service) {
     if (diffMs > 0) return Math.round(diffMs / 60000);
   }
   return null;
+}
+
+function buildProductRowLeftLines(p, comp) {
+  const epa = p.epa_reg_number || comp.epa_registration_number || '';
+  const formulation = p.catalog_formulation || '';
+  const lines = [{ text: p.product_name || '', size: 9, font: 'Helvetica-Bold', color: BODY }];
+  if (p.active_ingredient) {
+    lines.push({ text: `Active: ${p.active_ingredient}${formulation ? ` (${formulation})` : ''}`, size: 7, font: 'Helvetica', color: '#888' });
+  }
+  if (epa) lines.push({ text: `EPA Reg. #${epa}`, size: 7, font: 'Helvetica', color: '#888' });
+  return lines;
+}
+
+function buildProductRowRightRows(p, comp) {
+  const dilution = p.catalog_dilution_rate || comp.dilution_rate || '';
+  const targetArea = p.application_area || comp.application_site || p.application_method || '';
+  const rateText = p.application_rate ? `${p.application_rate} ${p.rate_unit || ''}`.trim() : '—';
+  const rows = [['Method:', targetArea || '—'], ['Rate:', rateText]];
+  if (dilution) rows.push(['Dilution:', dilution]);
+  if (p.total_amount) rows.push(['Applied:', `${p.total_amount} ${p.amount_unit || ''}`.trim()]);
+  return rows;
+}
+
+function measureProductRowLayout(doc, leftLines, rightRows, { detailValW, targetPest, W }) {
+  let leftH = 4;
+  for (const ln of leftLines) {
+    doc.fontSize(ln.size).font(ln.font);
+    leftH += Math.ceil(doc.heightOfString(ln.text, { width: 196 })) + 2;
+  }
+  doc.fontSize(7.5).font('Helvetica');
+  let rightH = 4;
+  const measuredRight = rightRows.map(([lbl, val]) => {
+    const h = Math.max(11, Math.ceil(doc.heightOfString(String(val), { width: detailValW })) + 2);
+    const item = { lbl, val: String(val), offset: rightH, h };
+    rightH += h;
+    return item;
+  });
+  const bodyH = Math.max(leftH, rightH, 36);
+  const targetH = targetPest ? Math.ceil(doc.fontSize(7.5).font('Helvetica').heightOfString(`Target: ${targetPest}`, { width: W - 16 })) + 6 : 0;
+  return { measuredRight, bodyH, rowH: bodyH + targetH + 4 };
+}
+
+function drawServiceReportProductRow(doc, p, index, compliance, { L, R, W, y, addContinuationPage }) {
+  const comp = compliance.find(c => c.product_id === p.product_id) || {};
+  const targetPest = comp.target_pest || '';
+  const signalWord = p.catalog_signal_word || '';
+  const detailX = L + 276;
+  const detailValX = detailX + 44;
+  const detailValW = R - detailValX - 6;
+
+  const leftLines = buildProductRowLeftLines(p, comp);
+  const rightRows = buildProductRowRightRows(p, comp);
+  const { measuredRight, bodyH, rowH } = measureProductRowLayout(doc, leftLines, rightRows, { detailValW, targetPest, W });
+  const curY = (y + rowH > 710) ? addContinuationPage() : y;
+
+  doc.save();
+  doc.rect(L, curY, W, rowH).fill(index % 2 === 0 ? '#fff' : LIGHT_BG);
+  let ly = curY + 4;
+  for (const ln of leftLines) {
+    doc.fontSize(ln.size).font(ln.font).fillColor(ln.color).text(ln.text, L + 8, ly, { width: 196 });
+    ly += Math.ceil(doc.heightOfString(ln.text, { width: 196 })) + 2;
+  }
+  if (signalWord) {
+    doc.fontSize(7).font('Helvetica-Bold').fillColor(signalWord === 'Danger' ? RED : '#B8860B').text(signalWord.toUpperCase(), L + 208, curY + 4, { width: 62 });
+  }
+  for (const r of measuredRight) {
+    doc.fontSize(7.5).font('Helvetica').fillColor('#555').text(r.lbl, detailX, curY + r.offset, { width: 42 });
+    doc.fillColor(BODY).text(r.val, detailValX, curY + r.offset, { width: detailValW });
+  }
+  if (targetPest) {
+    doc.fontSize(7.5).font('Helvetica').fillColor(TEAL).text(`Target: ${targetPest}`, L + 8, curY + bodyH + 2, { width: W - 16 });
+  }
+  doc.restore();
+  return curY + rowH + 2;
+}
+
+function drawServiceReportRecommendations(doc, recommendations, { L, W, y, addContinuationPage }) {
+  if (!recommendations || !recommendations.length) return y;
+  doc.fontSize(8.5).font('Helvetica');
+  const measuredRecs = recommendations.map((rec) => {
+    const text = `  \u2022  ${rec}`;
+    const h = Math.max(14, Math.ceil(doc.heightOfString(text, { width: W - 28, lineGap: 2 })) + 4);
+    return { text, h };
+  });
+  const recBoxH = 10 + measuredRecs.reduce((sum, item) => sum + item.h, 0);
+  const fitsSinglePage = recBoxH + 28 <= 710 - 64;
+  let curY = y;
+  if (fitsSinglePage && curY + recBoxH + 28 > 710) curY = addContinuationPage();
+  else if (!fitsSinglePage && curY + 28 + measuredRecs[0].h > 710) curY = addContinuationPage();
+  curY = sectionHeader(doc, 'What We Recommend', L, curY);
+  if (curY + recBoxH <= 710) {
+    doc.save();
+    doc.roundedRect(L, curY, W, recBoxH, 3).fill(LIGHT_BG);
+    doc.roundedRect(L, curY, 4, recBoxH, 2).fill(TEAL);
+    let ry = curY + 6;
+    measuredRecs.forEach((item) => {
+      doc.fontSize(8.5).font('Helvetica').fillColor(BODY).text(item.text, L + 14, ry, { width: W - 28, lineGap: 2 });
+      ry += item.h;
+    });
+    doc.restore();
+    return curY + recBoxH + 8;
+  }
+  measuredRecs.forEach((item) => {
+    if (curY + item.h > 710) curY = addContinuationPage();
+    doc.fontSize(8.5).font('Helvetica').fillColor(BODY).text(item.text, L + 14, curY, { width: W - 28, lineGap: 2 });
+    curY += item.h;
+  });
+  return curY + 6;
 }
 
 function generateServiceReportPDF(customer, service, products, res, extra = {}) {
@@ -186,37 +299,41 @@ function generateServiceReportPDF(customer, service, products, res, extra = {}) 
   const colMid = L + W / 2 + 10;
 
   // Left column — Customer
-  y = sectionHeader(doc, 'Customer Information', L, y);
-  y = infoRow(doc, 'Name:', customerName, L + 8, y, 70, 180);
-  y = infoRow(doc, 'Address:', customer.address_line1 || '', L + 8, y, 70, 180);
-  y = infoRow(doc, 'City:', formatAddress({ city: customer.city, state: customer.state || 'FL', zip: customer.zip }), L + 8, y, 70, 180);
-  y = infoRow(doc, 'Phone:', customer.phone || '', L + 8, y, 70, 180);
-  if (customer.email) y = infoRow(doc, 'Email:', customer.email, L + 8, y, 70, 180);
+  const leftColW = colMid - 12 - L;
+  const rightColW = R - colMid;
+  const leftValW = leftColW - 8 - 70;
+  const rightValW = rightColW - 8 - 80;
+  y = sectionHeader(doc, 'Customer Information', L, y, leftColW);
+  y = infoRow(doc, 'Name:', customerName, L + 8, y, 70, leftValW);
+  y = infoRow(doc, 'Address:', customer.address_line1 || '', L + 8, y, 70, leftValW);
+  y = infoRow(doc, 'City:', formatAddress({ city: customer.city, state: customer.state || 'FL', zip: customer.zip }), L + 8, y, 70, leftValW);
+  y = infoRow(doc, 'Phone:', customer.phone || '', L + 8, y, 70, leftValW);
+  if (customer.email) y = infoRow(doc, 'Email:', customer.email, L + 8, y, 70, leftValW);
 
   // Right column — Service
   let y2 = 150;
-  y2 = sectionHeader(doc, 'Service Information', colMid, y2);
-  y2 = infoRow(doc, 'Date:', formatDate(service.service_date), colMid + 8, y2, 80, 170);
-  y2 = infoRow(doc, 'Service:', service.service_type, colMid + 8, y2, 80, 170);
-  y2 = infoRow(doc, 'Technician:', service.technician_name || 'Waves Team', colMid + 8, y2, 80, 170);
+  y2 = sectionHeader(doc, 'Service Information', colMid, y2, rightColW);
+  y2 = infoRow(doc, 'Date:', formatDate(service.service_date), colMid + 8, y2, 80, rightValW);
+  y2 = infoRow(doc, 'Service:', service.service_type, colMid + 8, y2, 80, rightValW);
+  y2 = infoRow(doc, 'Technician:', service.technician_name || 'Waves Team', colMid + 8, y2, 80, rightValW);
   if (service.technician_license) {
-    y2 = infoRow(doc, 'License #:', service.technician_license, colMid + 8, y2, 80, 170);
+    y2 = infoRow(doc, 'License #:', service.technician_license, colMid + 8, y2, 80, rightValW);
   }
   // Time in / time out
   if (service.check_in_time) {
     const inTime = new Date(service.check_in_time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
     const outTime = service.check_out_time ? new Date(service.check_out_time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : '—';
-    y2 = infoRow(doc, 'Time In/Out:', `${inTime} — ${outTime}`, colMid + 8, y2, 80, 170);
+    y2 = infoRow(doc, 'Time In/Out:', `${inTime} — ${outTime}`, colMid + 8, y2, 80, rightValW);
   }
   if (visitDuration) {
-    y2 = infoRow(doc, 'Time on site:', `${visitDuration} minutes`, colMid + 8, y2, 80, 170);
+    y2 = infoRow(doc, 'Time on site:', `${visitDuration} minutes`, colMid + 8, y2, 80, rightValW);
   }
   if (customer.waveguard_tier) {
-    y2 = infoRow(doc, 'Plan:', `WaveGuard ${customer.waveguard_tier}`, colMid + 8, y2, 80, 170);
+    y2 = infoRow(doc, 'Plan:', `WaveGuard ${customer.waveguard_tier}`, colMid + 8, y2, 80, rightValW);
   }
   // Interior / Exterior flag
   const serviceScope = interiorServiced ? 'Interior & Exterior' : 'Exterior Only';
-  y2 = infoRow(doc, 'Serviced:', serviceScope, colMid + 8, y2, 80, 170);
+  y2 = infoRow(doc, 'Serviced:', serviceScope, colMid + 8, y2, 80, rightValW);
 
   y = Math.max(y, y2) + 12;
 
@@ -315,59 +432,8 @@ function generateServiceReportPDF(customer, service, products, res, extra = {}) 
   // ══════════════════════════════════════════════════════
   if (products.length) {
     y = sectionHeader(doc, 'Products Applied', L, y);
-
     products.forEach((p, i) => {
-      if (y > 650) y = addContinuationPage();
-
-      // Find matching compliance record for this product
-      const comp = compliance.find(c => c.product_id === p.product_id) || {};
-      const epa = p.epa_reg_number || comp.epa_registration_number || '';
-      const dilution = p.catalog_dilution_rate || comp.dilution_rate || '';
-      const targetPest = comp.target_pest || '';
-      const targetArea = p.application_area || comp.application_site || p.application_method || '';
-      const signalWord = p.catalog_signal_word || '';
-      const formulation = p.catalog_formulation || '';
-
-      const bg = i % 2 === 0 ? '#fff' : LIGHT_BG;
-      const rowH = 42 + (targetPest ? 12 : 0);
-
-      doc.save();
-      doc.rect(L, y, W, rowH).fill(bg);
-
-      // Row 1: Product name + Active ingredient + EPA
-      doc.fontSize(9).font('Helvetica-Bold').fillColor(BODY).text(p.product_name || '', L + 8, y + 4, { width: 200 });
-      if (p.active_ingredient) {
-        doc.fontSize(7).font('Helvetica').fillColor('#888').text(`Active: ${p.active_ingredient}${formulation ? ` (${formulation})` : ''}`, L + 8, y + 16, { width: 200 });
-      }
-      if (epa) {
-        doc.fontSize(7).font('Helvetica').fillColor('#888').text(`EPA Reg. #${epa}`, L + 8, y + 26, { width: 200 });
-      }
-      if (signalWord) {
-        doc.fontSize(7).font('Helvetica-Bold').fillColor(signalWord === 'Danger' ? RED : '#B8860B').text(signalWord.toUpperCase(), L + 210, y + 4, { width: 60 });
-      }
-
-      // Row 1 right side: Application details
-      const detailX = L + 280;
-      doc.fontSize(7.5).font('Helvetica').fillColor('#555').text('Method:', detailX, y + 4, { width: 40 });
-      doc.font('Helvetica').fillColor(BODY).text(targetArea || '—', detailX + 42, y + 4, { width: 200 });
-      doc.fontSize(7.5).fillColor('#555').text('Rate:', detailX, y + 16, { width: 40 });
-      doc.fillColor(BODY).text(p.application_rate ? `${p.application_rate} ${p.rate_unit || ''}`.trim() : '—', detailX + 42, y + 16, { width: 200 });
-      if (dilution) {
-        doc.fontSize(7.5).fillColor('#555').text('Dilution:', detailX, y + 28, { width: 42 });
-        doc.fillColor(BODY).text(dilution, detailX + 42, y + 28, { width: 200 });
-      }
-      if (p.total_amount) {
-        doc.fontSize(7.5).fillColor('#555').text('Applied:', detailX + 160, y + 28, { width: 38 });
-        doc.fillColor(BODY).text(`${p.total_amount} ${p.amount_unit || ''}`.trim(), detailX + 200, y + 28, { width: 80 });
-      }
-
-      // Target pests row
-      if (targetPest) {
-        doc.fontSize(7.5).font('Helvetica').fillColor(TEAL).text(`Target: ${targetPest}`, L + 8, y + 36, { width: W - 16 });
-      }
-
-      doc.restore();
-      y += rowH + 2;
+      y = drawServiceReportProductRow(doc, p, i, compliance, { L, R, W, y, addContinuationPage });
     });
     y += 8;
   }
@@ -446,33 +512,26 @@ function generateServiceReportPDF(customer, service, products, res, extra = {}) 
   const recommendations = printable(recommendationLines);
 
   if (recommendations.length) {
-    if (y > 620) y = addContinuationPage();
-    y = sectionHeader(doc, 'What We Recommend', L, y);
-    doc.save();
-    doc.roundedRect(L, y, W, 4 + recommendations.length * 16, 3).fill(LIGHT_BG);
-    doc.roundedRect(L, y, 4, 4 + recommendations.length * 16, 2).fill(TEAL);
-    recommendations.forEach((rec, i) => {
-      doc.fontSize(8.5).font('Helvetica').fillColor(BODY);
-      doc.text(`  \u2022  ${rec}`, L + 14, y + 6 + i * 16, { width: W - 28, lineGap: 2 });
-    });
-    doc.restore();
-    y += 10 + recommendations.length * 16;
+    y = drawServiceReportRecommendations(doc, recommendations, { L, W, y, addContinuationPage });
   }
 
   // ══════════════════════════════════════════════════════
   // WHAT'S NEXT — aftercare tips
   // ══════════════════════════════════════════════════════
-  if (y > 640) y = addContinuationPage();
+  const aftercareText = getAftercareTips(service.service_type);
+  doc.fontSize(9).font('Helvetica');
+  const aftercareBoxH = Math.max(36, Math.ceil(doc.heightOfString(aftercareText, { width: W - 28, lineGap: 3 })) + 14);
+  if (y + aftercareBoxH + 28 > 710) y = addContinuationPage();
   y = sectionHeader(doc, "What's Next", L, y);
   doc.save();
-  doc.roundedRect(L, y, W, 36, 3).fill('#F0FAF0');
-  doc.roundedRect(L, y, 4, 36, 2).fill(GREEN);
+  doc.roundedRect(L, y, W, aftercareBoxH, 3).fill('#F0FAF0');
+  doc.roundedRect(L, y, 4, aftercareBoxH, 2).fill(GREEN);
   doc.fontSize(9).font('Helvetica').fillColor(BODY).text(
-    getAftercareTips(service.service_type),
+    aftercareText,
     L + 14, y + 6, { width: W - 28, lineGap: 3 }
   );
   doc.restore();
-  y += 46;
+  y += aftercareBoxH + 10;
 
   // ══════════════════════════════════════════════════════
   // SERVICE VALUE (if invoice exists)
@@ -637,7 +696,7 @@ async function signedContractCount(customerId) {
 // neither consumes a page slot nor counts toward the total (codex #6363 r33
 // P2). `scope` (a contact session): the primary property's visits only
 // (codex r16 P1) — the holder's other saved homes are not theirs to read.
-function completedServiceReportsQuery(customerId, serviceRecordCols, scope = null) {
+function completedServiceReportsQuery(customerId, serviceRecordCols, scope = null, projectCols = {}) {
   let query = applyCustomerVisibleServiceRecordFilter(db('service_records')
     .where({ 'service_records.customer_id': customerId, 'service_records.status': 'completed' }));
   if (scope) {
@@ -651,6 +710,46 @@ function completedServiceReportsQuery(customerId, serviceRecordCols, scope = nul
       this.whereNull('service_records.completion_source')
         .orWhereNot('service_records.completion_source', 'project_completion');
     });
+  }
+  if (serviceRecordCols.structured_notes) {
+    query = query.whereRaw("COALESCE(service_records.structured_notes->>'reportHeld', 'false') <> 'true'");
+  }
+  if (projectCols.report_hold_status) {
+    const clauses = ['p.service_record_id = service_records.id'];
+    if (serviceRecordCols.scheduled_service_id) {
+      clauses.push('(service_records.scheduled_service_id IS NOT NULL AND p.scheduled_service_id = service_records.scheduled_service_id)');
+    }
+    if (serviceRecordCols.structured_notes) {
+      clauses.push("(NULLIF(service_records.structured_notes->>'projectId', '') IS NOT NULL AND p.id::text = service_records.structured_notes->>'projectId')");
+    }
+    query = query.whereRaw(
+      `NOT EXISTS (SELECT 1 FROM projects p WHERE p.report_hold_status IN ('held', 'releasing') AND (${clauses.join(' OR ')}))`,
+    );
+  }
+  return query;
+}
+
+function visibleStoredDocumentsQuery(customerId, serviceRecordCols = {}, projectCols = {}) {
+  let query = db('customer_documents').where({ 'customer_documents.customer_id': customerId });
+  if (serviceRecordCols.structured_notes && projectCols.report_hold_status) {
+    const holdClauses = ['p.service_record_id = sr.id'];
+    if (serviceRecordCols.scheduled_service_id) {
+      holdClauses.push('(sr.scheduled_service_id IS NOT NULL AND p.scheduled_service_id = sr.scheduled_service_id)');
+    }
+    holdClauses.push("(NULLIF(sr.structured_notes->>'projectId', '') IS NOT NULL AND p.id::text = sr.structured_notes->>'projectId')");
+    query = query.whereRaw(
+      `(customer_documents.document_type <> 'service_report'
+        OR customer_documents.linked_service_record_id IS NULL
+        OR NOT EXISTS (
+          SELECT 1 FROM service_records sr
+          WHERE sr.id = customer_documents.linked_service_record_id
+            AND (
+              COALESCE(sr.structured_notes->>'typedReportDelivery', 'auto_send') <> 'auto_send'
+              OR COALESCE(sr.structured_notes->>'reportHeld', 'false') = 'true'
+              OR EXISTS (SELECT 1 FROM projects p WHERE p.report_hold_status IN ('held', 'releasing') AND (${holdClauses.join(' OR ')}))
+            )
+        ))`,
+    );
   }
   return query;
 }
@@ -787,15 +886,35 @@ function groupDocumentsByType(allDocs) {
 // — and nothing at all when the report rule withholds from this contact. The
 // total counts the same scoped reports (codex r18 P2): the holder's other
 // homes' reports are neither listed nor counted.
+async function unsuppressedServiceReports(services) {
+  const visible = [];
+  for (const svc of services) {
+    if (!(await serviceRecordReportSuppressed(svc, db))) visible.push(svc);
+  }
+  return visible;
+}
+
+async function unsuppressedStoredDocs(docs) {
+  const visible = [];
+  for (const doc of docs) {
+    if (!(await storedDocReportSuppressed(doc, db))) visible.push(doc);
+  }
+  return visible;
+}
+
 async function listContactServiceReports(req, res) {
   if (await contactReportsWithheld(req)) return res.json({ documents: {}, total: 0 });
   const page = documentPageBounds(req.query);
-  const serviceRecordCols = await db('service_records').columnInfo().catch(() => ({}));
+  const [serviceRecordCols, projectCols] = await Promise.all([
+    db('service_records').columnInfo().catch(() => ({})),
+    db('projects').columnInfo().catch(() => ({})),
+  ]);
   const scope = await contactRecordScope(req);
-  const services = await selectServiceReportPage(completedServiceReportsQuery(req.customerId, serviceRecordCols, scope), page);
-  const reports = await serviceReportEntries(services, { contactOnly: true });
-  const [{ count }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols, scope).count('service_records.id as count');
-  return res.json({ documents: groupDocumentsByType(reports), total: parseInt(count, 10) });
+  const services = await selectServiceReportPage(completedServiceReportsQuery(req.customerId, serviceRecordCols, scope, projectCols), page);
+  const visibleServices = await unsuppressedServiceReports(services);
+  const reports = await serviceReportEntries(visibleServices, { contactOnly: true });
+  const [{ count }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols, scope, projectCols).count('service_records.id as count');
+  return res.json({ documents: groupDocumentsByType(reports), total: Math.max(0, parseInt(count, 10) || 0) });
 }
 
 // =========================================================================
@@ -806,21 +925,22 @@ router.get('/', authenticate, async (req, res, next) => {
     if (req.contactSession) return await listContactServiceReports(req, res);
     const page = documentPageBounds(req.query);
 
-    // Get uploaded/static documents
-    const docs = await db('customer_documents')
-      .where({ customer_id: req.customerId })
-      .orderBy('created_at', 'desc')
-      .limit(page.limit)
-      .offset(page.offset);
-
     const [serviceRecordCols, projectCols] = await Promise.all([
       db('service_records').columnInfo().catch(() => ({})),
       db('projects').columnInfo().catch(() => ({})),
     ]);
 
+    // Get uploaded/static documents (excluding held/suppressed linked visit reports)
+    const rawDocs = await visibleStoredDocumentsQuery(req.customerId, serviceRecordCols, projectCols)
+      .orderBy('created_at', 'desc')
+      .limit(page.limit)
+      .offset(page.offset);
+    const docs = await unsuppressedStoredDocs(rawDocs);
+
     // Auto-generated service_report entries for completed services
-    const services = await selectServiceReportPage(completedServiceReportsQuery(req.customerId, serviceRecordCols), page);
-    const autoGenDocs = await serviceReportEntries(services, { docs });
+    const services = await selectServiceReportPage(completedServiceReportsQuery(req.customerId, serviceRecordCols, null, projectCols), page);
+    const visibleServices = await unsuppressedServiceReports(services);
+    const autoGenDocs = await serviceReportEntries(visibleServices, { docs });
 
     // Signed agreements, authorizations and forms (customer_contracts).
     const contractDocs = await signedContractDocuments(req.customerId, page);
@@ -892,6 +1012,9 @@ router.get('/', authenticate, async (req, res, next) => {
       };
       const label = typeLabels[p.project_type] || getProjectType(p.project_type)?.label || 'Project';
       const viewUrl = await projectReportPathForProject(db, p, p);
+      const pFeeValues = projectTypeHasInternalFindingKeys(p.project_type)
+        ? await resolveProjectRecordedFeeValues(p)
+        : [];
       // Compliance certificates belong in the Compliance category, not
       // Service Reports — they live in the permit folder and are referenced
       // by lenders, building inspectors, and the property owner long after
@@ -912,7 +1035,7 @@ router.get('/', authenticate, async (req, res, next) => {
           ? (() => {
             const safe = redactInspectionFeeCuesForType(p.title, p.project_type);
             return projectTypeHasInternalFindingKeys(p.project_type)
-              ? redactSpecificAmounts(safe, projectRecordedFeeValues(p))
+              ? redactSpecificAmounts(safe, pFeeValues)
               : safe;
           })()
           : null)
@@ -936,10 +1059,9 @@ router.get('/', authenticate, async (req, res, next) => {
     // docs + completed-service reports + project reports); the handful of
     // page-level skips (internal-only typed reports, linked-doc dedup) make
     // this a slight upper bound, which the label tolerates.
-    const [{ count: storedDocCount }] = await db('customer_documents')
-      .where({ customer_id: req.customerId })
-      .count('id as count');
-    const [{ count: serviceReportCount }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols)
+    const [{ count: storedDocCount }] = await visibleStoredDocumentsQuery(req.customerId, serviceRecordCols, projectCols)
+      .count('customer_documents.id as count');
+    const [{ count: serviceReportCount }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols, null, projectCols)
       .count('service_records.id as count');
     const contractCount = await signedContractCount(req.customerId);
 
@@ -955,7 +1077,7 @@ router.get('/', authenticate, async (req, res, next) => {
       }
     }
     const allDocs = [...formattedDocs, ...autoGenDocs, ...projectDocs, ...annualPlanDocs, ...contractDocs];
-    const totalOnFile = parseInt(storedDocCount, 10) + parseInt(serviceReportCount, 10) + projectDocs.length + annualPlanDocs.length + contractCount;
+    const totalOnFile = (parseInt(storedDocCount, 10) || 0) + (parseInt(serviceReportCount, 10) || 0) + projectDocs.length + annualPlanDocs.length + contractCount;
 
     res.json({ documents: groupDocumentsByType(allDocs), total: totalOnFile });
   } catch (err) {
@@ -985,6 +1107,35 @@ router.get('/annual-plan/:id', authenticate, async (req, res, next) => {
     next(err);
   }
 });
+
+// Shared report-suppression predicate for legacy PDF generation, share-link
+// minting, and public /shared/:token rendering: blocks both non-auto_send
+// typed reports (internal_only / disabled) and WDO projects whose report
+// payment hold is still active (B-58).
+async function serviceRecordReportSuppressed(service, database = db) {
+  let notes = {};
+  try {
+    notes = typeof service?.structured_notes === 'string'
+      ? JSON.parse(service.structured_notes)
+      : (service?.structured_notes || {});
+  } catch { notes = {}; }
+  if (notes.typedReportDelivery && notes.typedReportDelivery !== 'auto_send') return true;
+  return isServiceRecordProjectReportHeld(notes, database, {
+    serviceRecordId: service?.id || null,
+    scheduledServiceId: service?.scheduled_service_id || null,
+    serviceType: service?.service_type || null,
+    reportTemplateVersion: service?.report_template_version || null,
+  });
+}
+
+async function storedDocReportSuppressed(doc, database = db) {
+  if (!doc || doc.document_type !== 'service_report' || !doc.linked_service_record_id) return false;
+  const linked = await database('service_records')
+    .where({ id: doc.linked_service_record_id })
+    .first('id', 'scheduled_service_id', 'report_template_version', 'structured_notes');
+  if (!linked) return false;
+  return serviceRecordReportSuppressed(linked, database);
+}
 
 // =========================================================================
 // GET /api/documents/service-report/:serviceRecordId — auto-generate PDF
@@ -1016,17 +1167,11 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
 
     if (!service) return res.status(404).json({ error: 'Service record not found' });
 
-    // internal_only typed completions (Phase-1b shadow) are admin-review
-    // only — this authenticated fallback generator must refuse them too,
-    // since the portal client falls back here exactly when reportUrl is
-    // suppressed. 404 (not 403) so the record's existence isn't signposted.
-    let reportNotes = {};
-    try {
-      reportNotes = typeof service.structured_notes === 'string'
-        ? JSON.parse(service.structured_notes)
-        : (service.structured_notes || {});
-    } catch { reportNotes = {}; }
-    if (reportNotes.typedReportDelivery && reportNotes.typedReportDelivery !== 'auto_send') {
+    // internal_only typed completions (Phase-1b shadow) and payment-held WDO
+    // project records (B-58) are withheld — this authenticated fallback
+    // generator must refuse them too. 404 (not 403) so the record's existence
+    // isn't signposted.
+    if (await serviceRecordReportSuppressed(service, db)) {
       return res.status(404).json({ error: 'Service record not found' });
     }
 
@@ -1126,7 +1271,9 @@ router.get('/:id/download', authenticate, async (req, res, next) => {
       .where({ id: req.params.id, customer_id: req.customerId })
       .first();
 
-    if (!doc) return res.status(404).json({ error: 'Document not found' });
+    if (!doc || await storedDocReportSuppressed(doc, db)) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
 
     return redirectToStoredDocument(doc, res);
   } catch (err) {
@@ -1158,24 +1305,20 @@ router.post('/share/:id', authenticate, async (req, res, next) => {
         .first()
         .catch(() => null);
       if (!svc) return res.status(404).json({ error: 'Document not found' });
-      // Suppressed typed reports (internal_only shadow / disabled kill
-      // switch) are not shareable either — ownership alone isn't enough,
-      // or a crafted share request mints a public PDF link for a record
-      // every other customer surface hides.
-      let shareNotes = {};
-      try {
-        shareNotes = typeof svc.structured_notes === 'string'
-          ? JSON.parse(svc.structured_notes)
-          : (svc.structured_notes || {});
-      } catch { shareNotes = {}; }
-      if (shareNotes.typedReportDelivery && shareNotes.typedReportDelivery !== 'auto_send') {
+      // Suppressed typed reports (internal_only / disabled) and payment-held
+      // WDO project records (B-58) are not shareable either — ownership alone
+      // isn't enough, or a crafted share request mints a public PDF link for
+      // a record every other customer surface hides.
+      if (await serviceRecordReportSuppressed(svc, db)) {
         return res.status(404).json({ error: 'Document not found' });
       }
     } else {
       const doc = await db('customer_documents')
         .where({ id: docId, customer_id: req.customerId })
         .first();
-      if (!doc) return res.status(404).json({ error: 'Document not found' });
+      if (!doc || await storedDocReportSuppressed(doc, db)) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
       if (!storedDocumentHasFile(doc)) {
         return res.status(409).json({ error: 'This document does not have a downloadable file yet.' });
       }
@@ -1262,15 +1405,9 @@ router.get('/shared/:token', sharedDocLimiter, async (req, res, next) => {
         .first();
       if (!service) return res.status(404).json({ error: 'Document not found' });
 
-      // Defense in depth: even a previously-minted share link must not
-      // render a suppressed typed report (internal_only / disabled).
-      let sharedNotes = {};
-      try {
-        sharedNotes = typeof service.structured_notes === 'string'
-          ? JSON.parse(service.structured_notes)
-          : (service.structured_notes || {});
-      } catch { sharedNotes = {}; }
-      if (sharedNotes.typedReportDelivery && sharedNotes.typedReportDelivery !== 'auto_send') {
+      // Defense in depth: even a previously-minted share link must not render
+      // a suppressed typed report or a payment-held WDO project record (B-58).
+      if (await serviceRecordReportSuppressed(service, db)) {
         return res.status(404).json({ error: 'Document not found' });
       }
 
@@ -1307,7 +1444,9 @@ router.get('/shared/:token', sharedDocLimiter, async (req, res, next) => {
       const doc = await db('customer_documents')
         .where({ id: link.document_id, customer_id: link.customer_id })
         .first();
-      if (!doc) return res.status(404).json({ error: 'Document not found' });
+      if (!doc || await storedDocReportSuppressed(doc, db)) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
       return redirectToStoredDocument(doc, res);
     }
 

@@ -70,6 +70,15 @@ export function dismissVisibleDialog() {
   return true;
 }
 
+function isPortalHomeLocation() {
+  if (typeof window === 'undefined') return false;
+  const { pathname, search } = window.location;
+  if (pathname !== '/' && pathname !== '') return false;
+  if (!search) return true;
+  const entries = Array.from(new URLSearchParams(search).entries());
+  return entries.length === 1 && entries[0][0] === 'tab' && entries[0][1] === 'dashboard';
+}
+
 /**
  * Dispatch an Android back-button event through the registered handler stack,
  * then fallback to browser history, then minimize the app.
@@ -87,9 +96,7 @@ export async function handleAndroidBackButton(event = {}, AppPlugin = null) {
   if (dismissVisibleDialog()) return 'dialog-escape';
 
   const canGoBack = Boolean(event?.canGoBack);
-  const atPortalHomeRoot = typeof window !== 'undefined'
-    && (window.location.pathname === '/' || window.location.pathname === '')
-    && !window.location.search;
+  const atPortalHomeRoot = isPortalHomeLocation();
 
   if (canGoBack && !atPortalHomeRoot && typeof window !== 'undefined' && typeof window.history?.back === 'function') {
     window.history.back();

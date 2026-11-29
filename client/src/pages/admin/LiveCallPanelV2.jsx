@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -39,38 +39,46 @@ export function elapsedLabel(startedAt, now) {
 // answer when a poll fails.
 function useLiveCalls() {
   const [calls, setCalls] = useState([]);
+  const [lastPollOkAt, setLastPollOkAt] = useState(0);
+  const pollRef = useRef(null);
   useEffect(() => {
     let stopped = false;
     let inFlight = false;
     let controller = null;
     let nextAt = 0;
     const visible = () => document.visibilityState !== "hidden";
-    const poll = async () => {
-      if (stopped || inFlight || !visible() || Date.now() < nextAt) return;
+    const poll = async (force = false) => {
+      if (stopped || inFlight || !visible() || (!force && Date.now() < nextAt)) return;
       inFlight = true;
       controller = new AbortController();
       try {
         const next = await fetchLiveCalls(controller.signal);
         nextAt = next.enabled ? 0 : Date.now() + IDLE_POLL_MS;
-        if (!stopped) setCalls(next.calls);
+        if (!stopped) {
+          setCalls(next.calls);
+          setLastPollOkAt(Date.now());
+        }
       } catch {
         /* keep the last good calls */
       } finally {
         inFlight = false;
       }
     };
+    pollRef.current = poll;
     const onVisibility = () => { if (visible()) poll(); };
     document.addEventListener("visibilitychange", onVisibility);
     const timer = setInterval(poll, POLL_MS);
     poll();
     return () => {
       stopped = true;
+      pollRef.current = null;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       controller?.abort();
     };
   }, []);
-  return calls;
+  const refresh = useCallback(() => { void pollRef.current?.(true); }, []);
+  return { calls, lastPollOkAt, refresh };
 }
 
 function useNow(active) {
@@ -111,12 +119,23 @@ function AssistRows({ assist }) {
 // conference ring). A press does what a star press does: the caller hears the hold script, the recording pauses, and
 // the staff press 1 on the phone to go back. The next polls show the hold; a press that shows nothing within
 // HOLD_WAIT_MS gives the button back.
-function HoldControl({ call, now }) {
+function HoldControl({ call, now, lastPollOkAt, onHoldRequested }) {
   const [pressedAt, setPressedAt] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [errorMessage, setErrorMessage] = useState(null);
   const hold = call.hold;
   const onHold = Boolean(hold?.on_hold);
-  useEffect(() => { if (onHold) setPressedAt(null); }, [onHold]);
+  useEffect(() => { if (onHold) { setPressedAt(null); setErrorMessage(null); } }, [onHold]);
+  useEffect(() => {
+    if (pressedAt !== null && !onHold && now - pressedAt >= HOLD_WAIT_MS) {
+      const confirmedByPoll = lastPollOkAt >= pressedAt;
+      setPressedAt(null);
+      setErrorMessage(
+        confirmedByPoll
+          ? "The hold did not start. Press star on the phone."
+          : "Could not confirm the hold. Check your connection or press star on the phone.",
+      );
+    }
+  }, [pressedAt, onHold, now, lastPollOkAt]);
   if (onHold) {
     const time = hold.since ? ` ${elapsedLabel(hold.since, now)}` : "";
     return (
@@ -128,7 +147,7 @@ function HoldControl({ call, now }) {
   if (!hold?.can_hold) return null;
   const waiting = pressedAt !== null && now - pressedAt < HOLD_WAIT_MS;
   const press = async () => {
-    setFailed(false);
+    setErrorMessage(null);
     setPressedAt(Date.now());
     let ok = false;
     try {
@@ -138,7 +157,9 @@ function HoldControl({ call, now }) {
     }
     if (!ok) {
       setPressedAt(null);
-      setFailed(true);
+      setErrorMessage("The hold did not start. Press star on the phone.");
+    } else {
+      onHoldRequested?.();
     }
   };
   return (
@@ -146,14 +167,117 @@ function HoldControl({ call, now }) {
       <Button variant="secondary" size="sm" onClick={press} disabled={waiting}>
         {waiting ? "Putting on hold…" : "Hold"}
       </Button>
-      {failed && <span className="text-14 text-zinc-600">The hold did not start. Press star on the phone.</span>}
+      {errorMessage && <span className="text-14 text-zinc-600">{errorMessage}</span>}
+    </div>
+  );
+}
+
+function formatBriefStage(stage, tier) {
+  const parts = [];
+  if (stage) parts.push(String(stage).replace(/_/g, " "));
+  if (tier) parts.push(`WaveGuard ${tier}`);
+  return parts.join(" · ");
+}
+
+function formatCatalogPrice(item) {
+  if (item.pricing_type === "variable") return `${item.name}: Variable (use engine)`;
+  if (item.price == null) return item.name;
+  const num = Number(item.price);
+  if (!Number.isFinite(num)) return item.name;
+  if (num === 0) return `${item.name}: Free`;
+  const amount = Number.isInteger(num) ? num.toFixed(0) : num.toFixed(2);
+  const unit = item.billing_type === "recurring" ? "/visit" : "";
+  return `${item.name}: $${amount}${unit}`;
+}
+
+function formatTouchLabel(recent) {
+  if (!recent || (!recent.calls && !recent.texts)) return "";
+  const callWord = recent.calls === 1 ? "call" : "calls";
+  const textWord = recent.texts === 1 ? "text" : "texts";
+  return `48h: ${recent.calls} ${callWord}, ${recent.texts} ${textWord}`;
+}
+
+function CallerBriefBlock({ brief }) {
+  if (!brief) return null;
+  const stageLabel = formatBriefStage(brief.stage, brief.tier);
+  const touchLabel = formatTouchLabel(brief.recent_48h);
+  const estimates = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
+  const notes = Array.isArray(brief.property_notes) ? brief.property_notes : [];
+  return (
+    <div className="space-y-1" data-testid="live-call-caller-brief">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {stageLabel && <span className="font-medium capitalize text-zinc-900">{stageLabel}</span>}
+        {brief.address && <span className="text-zinc-700">{brief.address}</span>}
+        {brief.lawn_sqft && <span className="text-zinc-500">{`${brief.lawn_sqft.toLocaleString()} sq ft lawn`}</span>}
+        {brief.lot_sqft && <span className="text-zinc-500">{`${brief.lot_sqft.toLocaleString()} sq ft lot`}</span>}
+        {touchLabel && <span className="text-zinc-500">{touchLabel}</span>}
+      </div>
+      {brief.next_visit && (
+        <div className="text-zinc-700">
+          {`Next visit: ${brief.next_visit.date || ""} ${brief.next_visit.service || ""}${brief.next_visit.window ? ` (${brief.next_visit.window})` : ""}`.trim()}
+        </div>
+      )}
+      {estimates.length > 0 && (
+        <div className="text-zinc-700">
+          {`Open estimate: ${estimates.map((e) => `${e.service}${e.price_summary ? ` (${e.price_summary})` : ""} [${e.status}]`).join(" · ")}`}
+        </div>
+      )}
+      {notes.length > 0 && <div className="text-zinc-600">{notes.join(" · ")}</div>}
+    </div>
+  );
+}
+
+// Co-Pilot 2.0 (free /live-only path): instant Caller Brief, full-catalog matching prices,
+// 2 tightest open route slots, and 7-item missing-info checklist. Uses div (not ul/li)
+// so transcript list semantics remain cleanly isolated.
+function CopilotSection({ copilot, hasAssistTimes }) {
+  if (!copilot) return null;
+  const prices = Array.isArray(copilot.catalog_prices) ? copilot.catalog_prices : [];
+  const slots = !hasAssistTimes && Array.isArray(copilot.route_slots) ? copilot.route_slots : [];
+  const checklist = Array.isArray(copilot.checklist) ? copilot.checklist : [];
+  if (!copilot.brief && !prices.length && !slots.length && !checklist.length) return null;
+
+  return (
+    <div className="mt-3 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-13 text-zinc-900" data-testid="live-call-copilot">
+      <CallerBriefBlock brief={copilot.brief} />
+      {prices.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" data-testid="live-call-catalog-prices">
+          <span className="text-zinc-500 mr-1">Catalog:</span>
+          {prices.map((item, idx) => (
+            <span key={`${item.name}-${idx}`} className="rounded bg-white px-2 py-0.5 border border-zinc-200 font-medium text-zinc-800">
+              {formatCatalogPrice(item)}
+            </span>
+          ))}
+        </div>
+      )}
+      {slots.length > 0 && (
+        <div className="text-zinc-800" data-testid="live-call-route-slots">
+          <span className="text-zinc-500 mr-2">Best route slots:</span>
+          <span>{slots.join(" · ")}</span>
+        </div>
+      )}
+      {checklist.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1" data-testid="live-call-checklist">
+          {checklist.map((item) => (
+            <span
+              key={item.key}
+              data-status={item.ok ? "ok" : "missing"}
+              className={item.ok
+                ? "rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-12 text-emerald-800"
+                : "rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-12 text-amber-800"}
+            >
+              {`${item.ok ? "✓" : "○"} ${item.label}`}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 // Tailwind preflight is off in this app, so the links and the list set their own color, margin and padding.
 export default function LiveCallPanelV2() {
-  const calls = useLiveCalls();
+  const { calls, lastPollOkAt, refresh } = useLiveCalls();
   const now = useNow(calls.length > 0);
   if (!calls.length) return null;
   return (
@@ -178,7 +302,8 @@ export default function LiveCallPanelV2() {
             {call.answered_by && <span className="text-zinc-600">Answered by {call.answered_by}</span>}
             <span className="text-zinc-600 tabular-nums ml-auto">{elapsedLabel(call.started_at, now)}</span>
           </div>
-          <HoldControl call={call} now={now} />
+          <HoldControl call={call} now={now} lastPollOkAt={lastPollOkAt} onHoldRequested={refresh} />
+          <CopilotSection copilot={call.copilot} hasAssistTimes={Boolean(call.assist?.times)} />
           <AssistRows assist={call.assist} />
           <ul className="mt-3 mb-0 list-none space-y-1 pl-0 text-14 text-zinc-900">
             {(call.lines || []).slice(-SHOWN_LINES).map((line, i) => (

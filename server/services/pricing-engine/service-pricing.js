@@ -1331,11 +1331,10 @@ function calculatePestProductionDiagnostics(property) {
   const lowConfidenceReasons = [];
 
   if (!homeSqFt || !footprint) lowConfidenceReasons.push('missing_home_sqft');
-  if (!lotSqFt) lowConfidenceReasons.push('missing_lot_size');
   if (storiesSource === 'default' || storiesSource === 'estimated') manualReviewReasons.push('stories_estimated');
   if (poolCageSizeInferred) manualReviewReasons.push('pool_cage_size_inferred');
-  if (lotSqFt > (cfg.lowConfidenceLotSqFt || 40000)) lowConfidenceReasons.push('very_large_lot');
-  else if (lotSqFt > (cfg.manualReviewLotSqFt || 20000)) manualReviewReasons.push('large_lot');
+  // Owner ruling 2026-11-27: lot size and estimated service minutes (45+/60+ min) are
+  // informational production diagnostics only — never force manualReview or lowConfidence.
   if (poolCageSize === 'oversized') lowConfidenceReasons.push('oversized_pool_cage');
   else if (poolCageSize === 'large') manualReviewReasons.push('large_pool_cage');
   // GATE_CAGE_TWO_SIZES website hold: the public quote sets f.poolCageReview
@@ -1347,8 +1346,6 @@ function calculatePestProductionDiagnostics(property) {
   // only shrubs trigger the heavy-vegetation review flag now.
   if (f.complexity === 'complex' && f.shrubs === 'heavy') manualReviewReasons.push('complex_heavy_vegetation');
   if (outbuildingCount >= 2) manualReviewReasons.push('multiple_outbuildings');
-  if (estimatedMinutes >= (cfg.lowConfidenceMinutes || 60)) lowConfidenceReasons.push('estimated_service_time_60_plus');
-  else if (estimatedMinutes >= (cfg.manualReviewMinutes || 45)) manualReviewReasons.push('estimated_service_time_45_plus');
 
   const reviewReasons = [...new Set([...lowConfidenceReasons, ...manualReviewReasons])];
   const pricingConfidence = lowConfidenceReasons.length ? 'low' : manualReviewReasons.length ? 'medium' : 'high';
@@ -5225,10 +5222,23 @@ function resolveMistingBasis({ tier, solution }, knobs) {
     && (!knobs.tier || knobs.tier === tier)
     && (!knobs.refillSolution || knobs.refillSolution === solution);
   const knob = mistingKnobReader(matches ? knobs : null);
+  // Smart-never-below-Essential floor (owner 2026-11-27): on fresh smart quotes,
+  // carry the comparable Essential tier basis so Smart never undercuts Essential
+  // at 29+ nozzles. On a legacy replay (matching knobs without essentialTierPrice),
+  // keep both null so already-sent quotes replay verbatim at their stamped price.
+  const essentialCfg = M.tiers.essential;
+  const essentialTierPrice = tier === 'smart'
+    ? (matches ? knob('essentialTierPrice', null) : (essentialCfg ? essentialCfg.price : null))
+    : null;
+  const essentialIncludedNozzles = tier === 'smart'
+    ? (matches ? knob('essentialIncludedNozzles', null, { positive: true, whole: true }) : (essentialCfg ? essentialCfg.includedNozzles : null))
+    : null;
   return {
     tierPrice: knob('tierPrice', tierCfg.price),
     hardwareCost: knob('hardwareCost', tierCfg.hardwareCost),
     includedNozzles: knob('includedNozzles', tierCfg.includedNozzles, { positive: true, whole: true }),
+    essentialTierPrice,
+    essentialIncludedNozzles,
     extraNozzlePrice: knob('extraNozzlePrice', M.extraNozzlePrice),
     extraNozzleCost: knob('extraNozzleCost', M.extraNozzleCost),
     includedRisers: knob('includedRisers', M.includedRisers, { whole: true }),
@@ -5294,6 +5304,12 @@ function mistingPricingKnobs(choice, basis) {
     tierPrice: basis.tierPrice,
     hardwareCost: basis.hardwareCost,
     includedNozzles: basis.includedNozzles,
+    ...(choice.tier === 'smart' && basis.essentialTierPrice != null && basis.essentialIncludedNozzles != null
+      ? {
+        essentialTierPrice: basis.essentialTierPrice,
+        essentialIncludedNozzles: basis.essentialIncludedNozzles,
+      }
+      : {}),
     extraNozzlePrice: basis.extraNozzlePrice,
     extraNozzleCost: basis.extraNozzleCost,
     includedRisers: basis.includedRisers,
@@ -5334,7 +5350,17 @@ function mistingOversizeResult(base, reasons) {
 function buildMistingPricedResult(base, basis, reasons) {
   const { extraNozzles, extraRisers } = base;
   // Cents are kept: the DB-authoritative row may hold fractional tier or overage prices (Codex #6503 r11).
-  const price = Math.round((basis.tierPrice + extraNozzles * basis.extraNozzlePrice + extraRisers * basis.extraRiserPrice) * 100) / 100;
+  const rawPrice = Math.round((basis.tierPrice + extraNozzles * basis.extraNozzlePrice + extraRisers * basis.extraRiserPrice) * 100) / 100;
+  const essentialComparablePrice = base.tier === 'smart'
+    && basis.essentialTierPrice != null
+    && basis.essentialIncludedNozzles != null
+    ? Math.round((
+      basis.essentialTierPrice
+      + Math.max(0, base.nozzles - basis.essentialIncludedNozzles) * basis.extraNozzlePrice
+      + extraRisers * basis.extraRiserPrice
+    ) * 100) / 100
+    : null;
+  const price = essentialComparablePrice != null ? Math.max(rawPrice, essentialComparablePrice) : rawPrice;
   const materialCost = Math.round((basis.hardwareCost + extraNozzles * basis.extraNozzleCost + extraRisers * basis.extraRiserCost) * 100) / 100;
   const laborCost = Math.round(basis.installTechs * basis.installHours * basis.laborRate * 100) / 100;
   const totalCost = Math.round((materialCost + laborCost) * 100) / 100;
@@ -7301,7 +7327,10 @@ const namesCrosscheckPlus = (product = {}) => namesBottle(product, CROSSCHECK_PL
 // the same Volume Adjustment Chart as Crosscheck Plus, so the trench half volume holds for it too (priceTrenching).
 const TALAK_79F_NAMES = new Set(['talak79f', 'talak79fbifenthrin', 'atticustalak79f', 'atticustalak79fbifenthrin']);
 // A bottle whose label was read for the trench half volume: a product an admin renamed to any other bottle keeps the full volume.
-const namesHalfVolumeLabel = (product = {}) => namesCrosscheckPlus(product) || namesBottle(product, TALAK_79F_NAMES);
+// Both Crosscheck Plus and the earlier Atticus Talak 7.9 F carry the same chart, so a partial overlay mixing Crosscheck's
+// catalog link with a Talak label still qualifies while any third bottle (e.g. Bifen I/T, Crosscheck G) stays full volume.
+const HALF_VOLUME_LABEL_NAMES = new Set([...CROSSCHECK_PLUS_NAMES, ...TALAK_79F_NAMES]);
+const namesHalfVolumeLabel = (product = {}) => namesBottle(product, HALF_VOLUME_LABEL_NAMES);
 function labelCheckCounts(options, productKey, product) {
   if (!optionBooleanTrue(options.labelConfirmed)) return false;
   return !BIFENTHRIN_TERMITICIDE_KEYS.has(productKey)
@@ -7340,6 +7369,16 @@ const TRENCH_CHART_VERDICTS = new Map([
     warning: (chartPairs, oz, gallons) => `The configured dilution and finished volume, ${roundMoney(oz)} fl oz a finished gallon at ${roundMoney(gallons)} gal per 10 linear feet per foot of depth, are not a pair on the label's volume adjustment chart (${chartPairs.map(([pairOz, pairGallons]) => `${roundMoney(pairOz)} fl oz at ${roundMoney(pairGallons)} gal`).join(', or ')}). Requires review before sending.`,
   }],
 ]);
+
+function trenchingIncludedProductCostPerOz(includedProduct) {
+  const configuredCost = Number(includedProduct?.configuredContainerCost);
+  const configuredOz = Number(includedProduct?.configuredContainerOz);
+  const hasConfigured = Number.isFinite(configuredCost) && configuredCost > 0
+    && Number.isFinite(configuredOz) && configuredOz > 0;
+  const cost = hasConfigured ? configuredCost : includedProduct.containerCost;
+  const oz = hasConfigured ? configuredOz : includedProduct.containerOz;
+  return cost / oz;
+}
 
 function priceTrenching(property = {}, options = {}, replay) {
   const measurements = resolveTrenchingMeasurements(property || {}, options || {});
@@ -7581,10 +7620,13 @@ function priceTrenching(property = {}, options = {}, replay) {
   const chemicalCostPerOz = containerCost / containerOz;
   const allocatedChemicalCost = productOz * chemicalCostPerOz;
   const includedProduct = cfg.products?.[cfg.defaultIncludedProductKey] || cfg.products?.[cfg.defaultProductKey] || product;
-  // The install price includes the included product at its standard rate over the labeled volume, a reduced volume or not.
+  // The install price includes the included product at its configured baseline
+  // rate over the labeled volume — kept separate from catalog cost ratchets so
+  // a wholesale increase on the included product raises standard retail instead
+  // of widening the allowance subtracted from premium products.
   const includedChemicalCost = labeledGallons *
     includedProduct.productOzPerFinishedGallonAtStandardRate *
-    (includedProduct.containerCost / includedProduct.containerOz);
+    trenchingIncludedProductCostPerOz(includedProduct);
   const chemicalPremiumCost = Math.max(0, allocatedChemicalCost - includedChemicalCost);
   const surchargePinned = trenchReplayPinApplies(replay, {
     productKey: productResolution.productKey,
@@ -7649,9 +7691,184 @@ function priceTrenching(property = {}, options = {}, replay) {
   };
 }
 
+const BORACARE_TREATMENT_TYPES = new Set(['curative', 'preventative']);
+const BORACARE_ATTIC_HEIGHTS = new Set(['standard', 'tall']);
+const BORACARE_ATTIC_DIFFICULTIES = new Set(['standard', 'difficult']);
+
+function normalizeBoraCareEnum(raw, allowed, fallback, warningCode, warnings, manualReviewReasons) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const norm = String(raw).trim().toLowerCase();
+  if (allowed.has(norm)) return norm;
+  warnings.push(warningCode);
+  manualReviewReasons.push(warningCode);
+  return fallback;
+}
+
+function normalizeBoraCareAtticV2Options(options = {}) {
+  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const warnings = [];
+  const manualReviewReasons = [];
+  const treatmentType = normalizeBoraCareEnum(
+    options.treatmentType ?? k?.treatmentType,
+    BORACARE_TREATMENT_TYPES,
+    'curative',
+    'invalid_boracare_treatment_type_defaulted',
+    warnings,
+    manualReviewReasons,
+  );
+  const atticHeight = normalizeBoraCareEnum(
+    options.atticHeight ?? k?.atticHeight,
+    BORACARE_ATTIC_HEIGHTS,
+    'standard',
+    'invalid_boracare_attic_height_defaulted',
+    warnings,
+    manualReviewReasons,
+  );
+  const atticDifficulty = normalizeBoraCareEnum(
+    options.atticDifficulty ?? k?.atticDifficulty,
+    BORACARE_ATTIC_DIFFICULTIES,
+    'standard',
+    'invalid_boracare_attic_difficulty_defaulted',
+    warnings,
+    manualReviewReasons,
+  );
+  return { treatmentType, atticHeight, atticDifficulty, warnings, manualReviewReasons };
+}
+
+function resolveBoraCareBasis(options) {
+  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const pick = (key, live, allowZero = false) => {
+    const v = k ? Number(k[key]) : NaN;
+    return Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : live;
+  };
+  const v2Defaults = SPECIALTY.boraCare.atticV2;
+  // Replay knobs win over the live gate: a pre-gate quote stamped without atticV2
+  // replays on the legacy formula even after GATE_BORACARE_ATTIC_V2 is flipped on,
+  // and a V2 quote replays on V2 even if the gate is flipped off. Direct callers
+  // (including public-ranges.js) resolve the live gate when atticV2 is not explicit.
+  const atticV2 = k
+    ? k.atticV2 === true
+    : (typeof options?.atticV2 === 'boolean'
+      ? options.atticV2
+      : require('../../config/feature-gates').boraCareAtticV2Live?.() === true);
+  const base = {
+    galCost: pick('galCost', SPECIALTY.boraCare.galCost),
+    coverage: pick('coverage', SPECIALTY.boraCare.coverage),
+    equipCost: pick('equipCost', SPECIALTY.boraCare.equipCost, true),
+    marginDivisor: pick('marginDivisor', SPECIALTY.boraCare.marginDivisor),
+    minJobPrice: pick('minJobPrice', SPECIALTY.boraCare.minJobPrice, true),
+    surfaceLaborSqFtPerHour: pick('surfaceLaborSqFtPerHour', SPECIALTY.boraCare.surfaceLaborSqFtPerHour),
+    laborRate: pick('laborRate', GLOBAL.LABOR_RATE),
+  };
+  if (!atticV2) return base;
+  return {
+    ...base,
+    atticV2: true,
+    finishedSqFtPerGal: pick('finishedSqFtPerGal', v2Defaults.finishedSqFtPerGal),
+    woodMultiplierStandard: pick('woodMultiplierStandard', v2Defaults.woodMultiplierStandard),
+    woodMultiplierTall: pick('woodMultiplierTall', v2Defaults.woodMultiplierTall),
+    solutionPartsCurative: pick('solutionPartsCurative', v2Defaults.solutionPartsCurative),
+    solutionPartsPreventative: pick('solutionPartsPreventative', v2Defaults.solutionPartsPreventative),
+    difficultyLaborMultiplier: pick('difficultyLaborMultiplier', v2Defaults.difficultyLaborMultiplier),
+    tankSizeGal: pick('tankSizeGal', v2Defaults.tankSizeGal),
+    baseTankCount: pick('baseTankCount', v2Defaults.baseTankCount, true),
+    refillHrsPerTank: pick('refillHrsPerTank', v2Defaults.refillHrsPerTank, true),
+    maxLaborHrsStandard: pick('maxLaborHrsStandard', v2Defaults.maxLaborHrsStandard),
+    maxLaborHrsMultiDay: pick('maxLaborHrsMultiDay', v2Defaults.maxLaborHrsMultiDay),
+  };
+}
+
+function isDirectRawWoodInput(input, options, measurement) {
+  if (measurement?.source === 'property_alias') return true;
+  if (options && typeof options === 'object') {
+    const m = options.measurements && typeof options.measurements === 'object' ? options.measurements : null;
+    const hasFloorOpt = hasValue(options.atticSqFt) || hasValue(options.atticAreaSqFt)
+      || hasValue(m?.atticSqFt) || hasValue(m?.atticAreaSqFt);
+    const hasRawWoodOpt = hasValue(options.rawWoodSqFt) || hasValue(options.woodTreatmentSqFt)
+      || hasValue(m?.rawWoodSqFt) || hasValue(m?.woodTreatmentSqFt);
+    if (!hasFloorOpt && hasRawWoodOpt) return true;
+  }
+  return false;
+}
+
+function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOnly, directWoodSurface, basis, v2Opts }) {
+  const woodMultiplier = directWoodSurface
+    ? 1
+    : (v2Opts.atticHeight === 'tall'
+      ? basis.woodMultiplierTall
+      : basis.woodMultiplierStandard);
+  const solutionParts = v2Opts.treatmentType === 'preventative'
+    ? basis.solutionPartsPreventative
+    : basis.solutionPartsCurative;
+  const difficultyMultiplier = !surfaceOnly && v2Opts.atticDifficulty === 'difficult'
+    ? basis.difficultyLaborMultiplier
+    : 1;
+  const atticWoodSqFt = atticSqFt > 0 ? atticSqFt * woodMultiplier : 0;
+  const surfaceWoodSqFt = surfaceSqFt > 0 ? surfaceSqFt : 0;
+  const rawWoodSurfaceSqFt = atticWoodSqFt + surfaceWoodSqFt;
+  const woodSurfaceSqFt = Math.round(rawWoodSurfaceSqFt);
+  const rawFinishedGallons = rawWoodSurfaceSqFt / basis.finishedSqFtPerGal;
+  const finishedGallons = Math.round(rawFinishedGallons * 100) / 100;
+  const gallonsFloor = surfaceOnly ? 1 : 3;
+  const gallons = Math.max(gallonsFloor, Math.ceil(rawFinishedGallons / solutionParts));
+  const isMultiDay = totalSqFt > 4500;
+  let laborHrs;
+  if (surfaceOnly) {
+    laborHrs = Math.min(6, totalSqFt / basis.surfaceLaborSqFtPerHour);
+  } else {
+    const baseAtticHrs = isMultiDay
+      ? Math.max(6, 1.5 + totalSqFt / 800)
+      : Math.max(2, 1.5 + totalSqFt / 1000);
+    const extraTankRefills = Math.max(0, Math.ceil(rawFinishedGallons / basis.tankSizeGal) - basis.baseTankCount);
+    const refillHrs = extraTankRefills * basis.refillHrsPerTank;
+    const cap = isMultiDay ? basis.maxLaborHrsMultiDay : basis.maxLaborHrsStandard;
+    laborHrs = Math.min(cap, (baseAtticHrs + refillHrs) * difficultyMultiplier);
+  }
+  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const rawPrice = Math.round(cost / basis.marginDivisor);
+  return {
+    gallons,
+    laborHrs,
+    isMultiDay,
+    cost,
+    rawPrice,
+    woodSurfaceSqFt,
+    finishedGallons,
+    stampedKnobs: {
+      ...basis,
+      treatmentType: v2Opts.treatmentType,
+      atticHeight: v2Opts.atticHeight,
+      atticDifficulty: v2Opts.atticDifficulty,
+    },
+  };
+}
+
+function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice }) {
+  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const pinned = k ? Number(k.pinnedPrice) : NaN;
+  const hasScope = k && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
+  if (Number.isFinite(pinned) && pinned > 0 && hasScope) {
+    const atticMatch = (k.pinnedAtticSqFt ?? 0) === (atticSqFt ?? 0);
+    const surfaceMatch = (k.pinnedSurfaceSqFt ?? 0) === (surfaceSqFt ?? 0);
+    if (atticMatch && surfaceMatch) {
+      const price = Math.round(pinned * 100) / 100;
+      return {
+        price,
+        pricingKnobs: { ...basis, pinnedPrice: price, pinnedAtticSqFt: atticSqFt, pinnedSurfaceSqFt: surfaceSqFt },
+      };
+    }
+  }
+  return {
+    price: surfaceOnly ? Math.max(basis.minJobPrice, rawPrice) : rawPrice,
+    pricingKnobs: basis,
+  };
+}
+
 function priceBoraCare(input, options = {}) {
   const measurement = resolveBoraCareSqFt(input, options);
   const surface = resolveBoraCareSurfaceSqFt(input, options);
+  const basis = resolveBoraCareBasis(options);
+  const v2Opts = basis.atticV2 ? normalizeBoraCareAtticV2Options(options) : null;
 
   const hasAttic = measurement.value !== null;
   const hasSurface = surface.surfaceSqFt > 0;
@@ -7667,8 +7884,8 @@ function priceBoraCare(input, options = {}) {
   // still needs review.
   const suppressAtticGaps = hasSurface && atticTrulyMissing;
 
-  const warnings = [...surface.warnings];
-  const manualReviewReasons = [];
+  const warnings = [...surface.warnings, ...(v2Opts ? v2Opts.warnings : [])];
+  const manualReviewReasons = [...(v2Opts ? v2Opts.manualReviewReasons : [])];
   if (!suppressAtticGaps) {
     warnings.push(...measurement.warnings);
     manualReviewReasons.push(...measurement.manualReviewReasons);
@@ -7679,6 +7896,7 @@ function priceBoraCare(input, options = {}) {
   const requiresMeasurement = !hasAttic && !hasSurface;
   const requiresManualReview = surface.invalid
     || surface.heightInvalid
+    || (v2Opts ? v2Opts.manualReviewReasons.length > 0 : false)
     || (!suppressAtticGaps && measurement.requiresManualReview);
 
   const atticSqFt = hasAttic ? measurement.value : null;
@@ -7694,6 +7912,11 @@ function priceBoraCare(input, options = {}) {
     surfaceHeightFt: surface.surfaceHeightFt,
     surfaceSqFt,
     totalSqFt: requiresMeasurement ? null : totalSqFt,
+    ...(v2Opts ? {
+      treatmentType: v2Opts.treatmentType,
+      atticHeight: v2Opts.atticHeight,
+      atticDifficulty: v2Opts.atticDifficulty,
+    } : {}),
     measurements: {
       atticSqFt: measurementObject(atticSqFt, measurement.source),
       surfaceLinearFt: measurementObject(surface.surfaceLinearFt, surface.source),
@@ -7727,17 +7950,35 @@ function priceBoraCare(input, options = {}) {
   // gallons + actual labor and is floored at minJobPrice instead. Attic jobs
   // (attic-only or attic+surface) keep the proven 3-gallon / 2-hour floors.
   const surfaceOnly = !hasAttic;
+  if (basis.atticV2) {
+    const directWoodSurface = isDirectRawWoodInput(input, options, measurement);
+    const v2 = computeBoraCareV2Metrics({ atticSqFt: atticSqFt || 0, surfaceSqFt: surfaceSqFt || 0, totalSqFt, surfaceOnly, directWoodSurface, basis, v2Opts });
+    const { price, pricingKnobs } = finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis: v2.stampedKnobs, rawPrice: v2.rawPrice });
+    return {
+      ...baseResult,
+      woodSurfaceSqFt: v2.woodSurfaceSqFt,
+      finishedGallons: v2.finishedGallons,
+      gallons: v2.gallons,
+      laborHrs: Math.round(v2.laborHrs * 10) / 10,
+      isMultiDay: v2.isMultiDay,
+      cost: Math.round(v2.cost),
+      price,
+      quoteRequired: false,
+      pricingKnobs,
+    };
+  }
+
   const gallonsFloor = surfaceOnly ? 1 : 3;
-  const gallons = Math.max(gallonsFloor, Math.ceil(totalSqFt / SPECIALTY.boraCare.coverage));
+  const gallons = Math.max(gallonsFloor, Math.ceil(totalSqFt / basis.coverage));
   const isMultiDay = totalSqFt > 4500;
   const laborHrs = isMultiDay
     ? Math.min(10, Math.max(6, 1.5 + totalSqFt / 800))
     : surfaceOnly
-      ? Math.min(6, totalSqFt / SPECIALTY.boraCare.surfaceLaborSqFtPerHour)
+      ? Math.min(6, totalSqFt / basis.surfaceLaborSqFtPerHour)
       : Math.min(6, Math.max(2, 1.5 + totalSqFt / 1000));
-  const cost = gallons * SPECIALTY.boraCare.galCost + laborHrs * GLOBAL.LABOR_RATE + SPECIALTY.boraCare.equipCost;
-  const rawPrice = Math.round(cost / SPECIALTY.boraCare.marginDivisor);
-  const price = surfaceOnly ? Math.max(SPECIALTY.boraCare.minJobPrice, rawPrice) : rawPrice;
+  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const rawPrice = Math.round(cost / basis.marginDivisor);
+  const { price, pricingKnobs } = finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice });
 
   return {
     ...baseResult,
@@ -7747,6 +7988,7 @@ function priceBoraCare(input, options = {}) {
     cost: Math.round(cost),
     price,
     quoteRequired: false,
+    pricingKnobs,
   };
 }
 
@@ -11177,6 +11419,7 @@ module.exports = {
   // The migration 20261119020000 reads a Crosscheck Plus name by this same rule (pre-push audit at the sixteenth push).
   namesCrosscheckPlus,
   resolveBoraCareSqFt,
+  resolveBoraCareSurfaceSqFt,
   resolvePreSlabSqFt,
   normalizePreSlabTermiticideProduct,
   BIFENTHRIN_LABEL_BOTTLE,

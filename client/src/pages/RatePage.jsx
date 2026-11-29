@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import PublicLoadError from '../components/PublicLoadError';
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PAGE_BG = '#FAF8F3';
@@ -40,22 +41,27 @@ export default function RatePage() {
   const [searchParams] = useSearchParams();
   const showRetry = searchParams.get('retry') === '1';
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Share Feedback | Waves Pest Control');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null); // null | notfound | temporary
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
+    setData(null);
     setLoading(true);
     setError(null);
-    fetch(`${API_BASE}/rate/${token}`)
+    fetch(`${API_BASE}/rate/${encodeURIComponent(token || '')}`)
       .then(r => {
         if (r.status === 404 || r.status === 410) { const err = new Error('notfound'); err.notFound = true; throw err; }
         if (!r.ok) throw new Error('temporary');
         return r.json();
       })
-      .then(d => { setData(d); setLoading(false); })
-      .catch(e => { setError(e.notFound ? 'notfound' : 'temporary'); setLoading(false); });
+      .then(d => { if (!cancelled) { setData(d); setLoading(false); } })
+      .catch(e => { if (!cancelled) { setError(e.notFound ? 'notfound' : 'temporary'); setLoading(false); } });
+    return () => { cancelled = true; };
   }, [token, loadAttempt]);
 
   const techName = data?.techName || 'your technician';

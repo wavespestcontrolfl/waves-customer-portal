@@ -1,10 +1,11 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { COLORS, FONTS } from '../theme-brand';
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader from '../components/report/CustomerReportHeader';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import GuaranteeStrip from '../components/estimate/GuaranteeStrip';
 import QuestionsEscapeHatch from '../components/estimate/QuestionsEscapeHatch';
 
@@ -160,33 +161,43 @@ function tierPerApplication(tier = {}) {
 
 export default function PestReportViewPage() {
   const { token } = useParams();
+  const reqSeqRef = useRef(0);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Pest Report | Waves Pest Control');
 
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     // Token changes reuse this mounted component (React Router param nav) —
-    // a stale notFound from the previous token must not mask a good report.
+    // stale report/error state from the previous token must not leak.
+    setReport(null);
     setNotFound(false);
     setLoadError(false);
     try {
-      const res = await fetch(`${API_BASE}/public/pest-identifier/${token}`);
+      const res = await fetch(`${API_BASE}/public/pest-identifier/${encodeURIComponent(token || '')}`);
+      if (seq !== reqSeqRef.current) return;
       if (res.status === 404 || res.status === 410) { setNotFound(true); setLoading(false); return; }
       if (!res.ok) throw new Error(`pest report fetch failed: ${res.status}`);
       const body = await res.json();
+      if (seq !== reqSeqRef.current) return;
       setReport(body.report || null);
     } catch {
-      setLoadError(true);
+      if (seq === reqSeqRef.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, [token]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    return () => { reqSeqRef.current += 1; };
+  }, [load]);
 
   if (loading) {
     return (

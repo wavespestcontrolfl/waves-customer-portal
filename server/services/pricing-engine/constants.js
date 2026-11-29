@@ -1972,9 +1972,16 @@ const SPECIALTY = {
     trenchDepthPremiumPerHalfFt: 0.15,
     // High/problem-soil (0.125%) application rate install premium (+12%).
     highRatePriceMultiplier: 1.12,
+    // Config-floor catalog cost link (owner 2026-11-27): db-bridge uses
+    // max(configured $/oz, approved products_catalog $/oz) within the 2x sanity
+    // band — protecting margin on vendor price spikes while never auto-cutting
+    // below the configured basis when cheaper generic swaps appear.
+    // Kill switch: link_container_costs_to_catalog = false on onetime_trenching.
+    linkContainerCostsToCatalog: true,
     products: {
       termidor_sc: {
         label: 'Termidor SC - Fipronil',
+        catalogProductName: 'Termidor SC',
         activeIngredient: 'fipronil',
         chemistryType: 'non_repellent',
         positioning: 'premium_non_repellent',
@@ -1995,6 +2002,7 @@ const SPECIALTY = {
       },
       taurus_sc: {
         label: 'Taurus SC - Fipronil',
+        catalogProductName: 'Taurus SC',
         activeIngredient: 'fipronil',
         chemistryType: 'non_repellent',
         positioning: 'standard_non_repellent',
@@ -2018,6 +2026,7 @@ const SPECIALTY = {
       // the bottle once (talstar_p).
       bifen_it: {
         label: 'Crosscheck Plus - Bifenthrin',
+        catalogProductName: 'LESCO Crosscheck Plus',
         activeIngredient: 'bifenthrin',
         chemistryType: 'repellent_pyrethroid',
         positioning: 'standard_repellent',
@@ -2047,6 +2056,7 @@ const SPECIALTY = {
       // out atticus talak for lesco crosscheck"). The talstar_p key stays so saved estimates replay.
       talstar_p: {
         label: 'Crosscheck Plus - Bifenthrin',
+        catalogProductName: 'LESCO Crosscheck Plus',
         activeIngredient: 'bifenthrin',
         chemistryType: 'repellent_pyrethroid',
         positioning: 'standard_repellent',
@@ -2129,6 +2139,24 @@ const SPECIALTY = {
     // 0.25 hr); that job lands ~$263 instead of the attic-floored $808.
     minJobPrice: 150,
     surfaceLaborSqFtPerHour: 640,
+    // Bora-Care attic v2 constants (GATE_BORACARE_ATTIC_V2, owner 2026-11-28):
+    // Nisus label: 400 sq ft bare wood surface per finished gal of solution.
+    // Attic floor-to-wood surface multipliers: <=6 ft peak = 3.5x, >6 ft peak = 4.5x.
+    // Curative spray (1:1) = 2 parts finished per gal concentrate (800 wood sq ft/gal).
+    // Preventative spray (5:1) = 6 parts finished per gal concentrate (2,400 wood sq ft/gal).
+    atticV2: {
+      finishedSqFtPerGal: 400,
+      woodMultiplierStandard: 3.5,
+      woodMultiplierTall: 4.5,
+      solutionPartsCurative: 2,
+      solutionPartsPreventative: 6,
+      difficultyLaborMultiplier: 1.4,
+      tankSizeGal: 4,
+      baseTankCount: 3,
+      refillHrsPerTank: 0.25,
+      maxLaborHrsStandard: 8,
+      maxLaborHrsMultiDay: 12,
+    },
   },
   preSlabTermidor: {
     bottleCost: 152.10,

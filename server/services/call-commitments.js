@@ -41,7 +41,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
-const { askedLinesForPromise, estimateMatchesAsk, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
+const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
 const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
@@ -2029,7 +2029,7 @@ async function estimateSentTo(conn, { after, until, phone, customerId }, accept 
   }
   if (accept) {
     const rows = await estQ.orderByRaw(handoffOrder(conn, after, until)).limit(ASSOCIATION_CANDIDATE_LIMIT).select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
-    const est = rows.find(accept);
+    const est = typeof accept === "function" ? rows.find(accept) : accept.selectCovering(rows);
     return est ? { id: est.id, at: witnessAt(est, after) } : null;
   }
   const est = await estQ.orderByRaw(handoffOrder(conn, after, until)).first(...HANDOFF_COLS(conn));
@@ -2534,37 +2534,48 @@ async function reusedLeadEstimate({ conn, call, commitment, leadIds, associated 
       .orderByRaw(handoffOrder(conn, after, until));
     // Same service-line vetting as estimateSentTo (audit 2026-10-19).
     const onReused = accept
-      ? (await reusedQ.limit(ASSOCIATION_CANDIDATE_LIMIT).select(...HANDOFF_COLS(conn), "service_interest", "estimate_data")).find(accept)
-      : await reusedQ.first(...HANDOFF_COLS(conn));
-    if (onReused) return { kind: "estimate_sent", record_type: "estimate", record_id: onReused.id, matched_at: witnessAt(onReused, after), strength: "association", basis: "estimate_sent_on_a_lead_reused_from_an_earlier_call", hint_only: true };
+      ? (() => {
+        const rows = reusedQ.limit(ASSOCIATION_CANDIDATE_LIMIT).select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
+        return rows.then((list) => (typeof accept === "function" ? list.find(accept) : accept.selectCovering(list)));
+      })()
+      : reusedQ.first(...HANDOFF_COLS(conn));
+    const resolvedReused = await onReused;
+    if (resolvedReused) return { kind: "estimate_sent", record_type: "estimate", record_id: resolvedReused.id, matched_at: witnessAt(resolvedReused, after), strength: "association", basis: "estimate_sent_on_a_lead_reused_from_an_earlier_call", hint_only: true };
   }
   return null;
 }
 
 async function resolveSendEstimate(ctx) {
   const { conn, call, commitment, after, phone, customerId, associated } = ctx;
+  let asked;
+  const loadAsked = async () => {
+    if (asked === undefined) {
+      const row = await conn("call_log").where({ id: call.id }).modify((b) => require("./voice-agent/relay-protocol").whereNotSandboxCall(b)).first(...ASK_CALL_COLUMNS);
+      asked = askedRequiredLinesForPromise(commitment, row);
+    }
+    return asked;
+  };
+  const requiredLines = await loadAsked();
   // Direct: the shared primitive above (estimator stamp; lead FK or
-  // public-quote mirror on a lead this call minted).
-  const probe = { key: "call", callId: call.id, twilioCallSid: call.twilio_call_sid, callStartedAt: call.created_at, customerId, phone, after };
+  // public-quote mirror on a lead this call minted). When the caller asked for
+  // multiple service lines (e.g. pest + lawn), direct proof still checks that
+  // the delivered estimate (plus delivered group siblings) covers all asked lines.
+  const probe = {
+    key: "call", callId: call.id, twilioCallSid: call.twilio_call_sid, callStartedAt: call.created_at, customerId, phone, after,
+    ...(requiredLines.length > 1 ? { covers: (row, siblings) => estimatesCoverAskedLines(requiredLines, [row, ...siblings]) } : {}),
+  };
   const direct = (await directEstimatesSentAfter(conn, [probe])).get("call");
   if (direct) return direct;
   // Association is "some estimate reached this customer", so it must be for the
   // service line the caller asked about (audit 2026-10-19, calls 5f7d3fc9 +
   // 8d1e8e2c: a LAWN quote asked, a Pest Control estimate sent 4 days later
-  // closed the promise and no follow-up alert fired). Only the association
-  // paths are vetted; the direct proofs above are exact. Fail-safe: only a clear
+  // closed the promise and no follow-up alert fired). Fail-safe: only a clear
   // conflict rejects an estimate, so an unknown line on either side keeps
   // today's behavior. A rejected estimate is skipped, not fatal: a later one
   // that matches still closes the promise.
-  // The ask comes from the extraction that FILED this promise
-  // (askedLinesForPromise); the one-hour pager applies the same check.
-  let asked;
   const vet = async () => {
-    if (asked === undefined) {
-      const row = await conn("call_log").where({ id: call.id }).modify((b) => require("./voice-agent/relay-protocol").whereNotSandboxCall(b)).first(...ASK_CALL_COLUMNS);
-      asked = askedLinesForPromise(commitment, row);
-    }
-    return asked.length ? (row) => estimateMatchesAsk(asked, row) : null;
+    const lines = await loadAsked();
+    return lines.length ? { selectCovering: (rows) => findCoveringEstimate(lines, rows) } : null;
   };
   return associationProof(ctx, [
     async () => reusedLeadEstimate(ctx, probe, await vet()),

@@ -452,16 +452,9 @@ const limiter = rateLimit({
 });
 // The disabled payer-statement-pay surface must ALWAYS look like Not Found —
 // even ahead of the global /api/ limiter — so an IP that already exhausted the
-// app-wide limit can't observe the surface via a 429 (contract: 404 when
-// GATE_PAYER_STATEMENTS is off). Runs before the limiter; the route's own
-// gate + per-route limiter still apply when the feature is enabled.
-app.use('/api/pay/statement', (req, res, next) => {
-   
-  if (!require('./config/feature-gates').isEnabled('payerStatements')) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  next();
-});
+// app-wide limit can't observe the surface via a 429 (contract: 404 + noStore/noindex
+// when GATE_PAYER_STATEMENTS is off, B-55).
+app.use('/api/pay/statement', require('./routes/pay-statement').statementDarkPreGuard);
 // Dark photo-assessment funnels carry the same unobservable-when-dark
 // contract: while the gate is off the surface must read 404 even for an IP
 // that already exhausted the global /api/ limiter (a 429 would reveal it).
@@ -525,6 +518,9 @@ app.use('/api/public/secure-card', (req, res, next) => {
 // (same reasoning as secure-card above), and POST /:token/view's malformed-
 // token 404 + body-ignore decided before the shared body parsers.
 app.use('/api/public/track', require('./middleware/track-public-preparser').trackPublicPreparser);
+// Digital business card (/api/card/:token, wallet.pkpass, contact.vcf): privacy
+// headers ahead of the global /api limiter so 404s and 429s carry them too.
+app.use('/api/card', require('./middleware/no-store').noStore);
 // Email resubscribe confirm link (GATE_PORTAL_EMAIL_RESUBSCRIBE): privacy headers on every
 // outcome, the GLOBAL /api limiter's 429s and the body parsers' 400s included, and while dark
 // the generic 404 page before either of them (same reasoning as secure-card above).
@@ -611,6 +607,8 @@ app.use('/api/public/reservice', require('./middleware/no-store').noStore, (req,
 // Re-service photo uploads (GATE_RESERVICE_PHOTOS): same pre-parser 404 as
 // the appointment route's visitPrepPreParserGuard above.
 app.use('/api/public/reservice', require('./routes/reservice-public').reservicePhotosPreParserGuard);
+app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
+app.use('/api/public/estimates', require('./middleware/no-store').noStore);
 app.use('/api/visit-summary', require('./middleware/no-store').noStore);
 // Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
 // SetupIntent client secret, a terminal bearer token, a customer name or the
@@ -651,11 +649,22 @@ app.use('/api/estimates', estimatePublicRoutes.firstVisitRequestPreGuard);
 // Dark estimate routes whose gate is read in the handler (referral-link, measurement-review, extension-request, service-opt-out,
 // change-request, promo-code, the service-details and warranty-comparison PDFs): same reason, one table in estimate-public.js.
 app.use('/api/estimates', estimatePublicRoutes.darkEstimateRoutePreGuard);
+// Public moving page (/api/public/moving/:token): privacy headers land BEFORE
+// rejectUndecodablePath (404) and the global /api/ limiter (429), matching
+// secure-card so bearer tokens are never cached or leaked via Referer.
+app.use('/api/public/moving', (req, res, next) => {
+  res.set({
+    'Cache-Control': 'private, no-store',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Referrer-Policy': 'no-referrer',
+  });
+  return next();
+});
 // A token path segment that does not percent-decode answers the mount's generic unknown-token 404 here, before the global limiter,
 // instead of Express's param-decode error (the error handler logs the raw segment and answers 500). After the estimate header
-// guards above (they match the raw path and never decode), so that 404 carries their headers; the secure-card privacy headers
-// are stamped by the secure-card mount further up.
-app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/careers/interview', '/api/public/careers/offer'], require('./middleware/reject-undecodable-path').rejectUndecodablePath);
+// guards above (they match the raw path and never decode), so that 404 carries their headers; the secure-card and moving privacy
+// headers are stamped by their mounts just above.
+app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/careers/interview', '/api/public/careers/offer', '/api/public/moving', '/api/public/estimates', '/api/public/reschedule', '/api/public/reservice'], require('./middleware/reject-undecodable-path').rejectUndecodablePath);
 
 // Invoice pay page promo code (GATE_PAY_PROMO_CODE) and plan choice (GATE_PAY_PLAN_CHOICE): the dark 404 lands before the global limiter.
 app.use('/api/pay', require('./routes/pay-v2').darkRoutePreGuard);

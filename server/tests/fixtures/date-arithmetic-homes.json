@@ -37,7 +37,6 @@
   },
   "calendar-day-mutation": {
     "routes/admin-analytics.js": 2,
-    "routes/admin-billing-health.js": 3,
     "routes/admin-customers.js": 1,
     "routes/admin-equipment.js": 1,
     "routes/admin-protocols.js": 1,
@@ -45,7 +44,6 @@
     "routes/admin-schedule.js": 6,
     "routes/admin-social-media.js": 1,
     "routes/appointment-public.js": 1,
-    "routes/booking.js": 1,
     "routes/estimate-public.js": 1,
     "routes/promotions.js": 1,
     "routes/stripe-webhook.js": 1,

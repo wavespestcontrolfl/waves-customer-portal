@@ -5651,7 +5651,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   const boraCareSurfaceLinearFt = measurementValue(o.boracareSurfaceLinearFt, o.boraCareSurfaceLinearFt, o.surfaceLinearFt, o.boracareWallLinearFt, o.boraCareWallLinearFt, o.wallLinearFt);
   const boraCareSurfaceHeightFt = measurementValue(o.boracareSurfaceHeightFt, o.boraCareSurfaceHeightFt, o.surfaceHeightFt, o.boracareWallHeightFt, o.boraCareWallHeightFt, o.wallHeightFt);
   const boraCareMeasurements = {
-    atticSqFt: measurementValue(o.boracareSqft, o.boraCareSqFt, o.atticSqFt, o.rawWoodSqFt),
+    atticSqFt: measurementValue(o.boracareSqft, o.boraCareSqFt, o.atticSqFt),
+    rawWoodSqFt: measurementValue(o.rawWoodSqFt),
     surfaceLinearFt: boraCareSurfaceLinearFt,
     surfaceHeightFt: boraCareSurfaceHeightFt,
   };
@@ -5923,6 +5924,9 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       atticSqFt: o.boracareSqft,
       surfaceLinearFt: boraCareSurfaceLinearFt,
       surfaceHeightFt: boraCareSurfaceHeightFt,
+      treatmentType: o.boracareTreatmentType || o.boraCareTreatmentType,
+      atticHeight: o.boracareAtticHeight || o.boraCareAtticHeight,
+      atticDifficulty: o.boracareAtticDifficulty || o.boraCareAtticDifficulty,
       measurements: boraCareMeasurements,
     };
   }
@@ -6515,7 +6519,10 @@ router.post('/calculate-estimate', async (req, res) => {
       const returningCustomerId = options?.existingCustomerId
         || (Returning.returningSetupFeeGapLive()
           ? await require('../services/admin-estimate-persistence').leadCustomerIdForPreview(database, lead) : null);
-      returningVisitHistory = await Returning.loadReturningVisitHistory(database, { customerId: returningCustomerId });
+      returningVisitHistory = await Returning.loadReturningVisitHistory(database, {
+        customerId: returningCustomerId,
+        ...(options?.address ? { address: options.address } : {}),
+      });
     } catch (historyErr) {
       return res.status(503).json({
         error: 'Visit history lookup is temporarily unavailable — please retry in a moment.',
@@ -6533,20 +6540,22 @@ router.post('/calculate-estimate', async (req, res) => {
     if (options?.reviseEstimateId && req.techRole === 'admin') {
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (UUID.test(String(options.reviseEstimateId))) {
-        const storedRow = await require('../models/db')('estimates').where({ id: String(options.reviseEstimateId) }).first('status', 'sent_at', 'address', 'estimate_data');
+        const storedRow = await require('../models/db')('estimates').where({ id: String(options.reviseEstimateId) }).first('status', 'sent_at', 'address', 'pricing_authority', 'estimate_data');
         const storedBlob = storedRow && (typeof storedRow.estimate_data === 'string'
           ? (() => { try { return JSON.parse(storedRow.estimate_data); } catch { return null; } })()
           : storedRow.estimate_data);
-        if (storedBlob) fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
+        if (storedBlob) {
+          fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
+          v1Input.year1PrepayNoPercent = require('../services/estimate-converter').estimateHasNoYear1PrepayPercent(storedBlob);
+          require('../services/estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedBlob, storedRow);
+        }
       }
     }
     const v1 = require('../services/estimate-flea-size-replay').generateWithFleaRecord(pricingEngine.generateEstimate, v1Input, fleaRecord);
     // The same zeroing the save-time recompute applies to a waived setup fee
-    // (initialFee is only the $99 WaveGuard setup), before the mapper sums it.
-    if (moveSetupFeeWaived && Array.isArray(v1?.lineItems)) {
-      for (const li of v1.lineItems) {
-        if (li && Number(li.initialFee) > 0) li.initialFee = 0;
-      }
+    // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
+    if (moveSetupFeeWaived) {
+      Returning.waiveSetupFeeOnEngineResult(v1);
     }
     // The same decision the save-time recompute makes, on the same server-priced plan (a move's waiver already
     // covers the fee). The tool shows the reason; the dates are for an admin only (this router admits technicians).
@@ -6578,6 +6587,9 @@ router.post('/calculate-estimate', async (req, res) => {
     // even with no property lookup on this estimate. Present only while the gate
     // is on, so gate-off shapes are unchanged. Never a price field.
     if (cageTwoSizesLive()) mapped.poolCageTwoSizes = true;
+    // GATE_BORACARE_ATTIC_V2: separate live gate flag so the estimator knows the
+    // server gate state independently of whether a reopened quote replayed legacy.
+    if (require('../config/feature-gates').boraCareAtticV2Live?.() === true) mapped.boraCareAtticV2 = true;
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

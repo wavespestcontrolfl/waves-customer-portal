@@ -86,6 +86,7 @@ export default function CustomerDialogHost() {
         padding: 'calc(20px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px))',
         background: 'rgba(15,23,42,0.48)',
         backdropFilter: 'blur(6px)',
+        WebkitBackdropFilter: 'blur(6px)',
         boxSizing: 'border-box',
         overflowY: 'auto',
       }}

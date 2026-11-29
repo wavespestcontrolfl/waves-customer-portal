@@ -56,6 +56,14 @@ const MAX_OPEN_INVOICES = 200;
 // never disagree about what "open self-pay invoice" means: presented
 // (sent/viewed/overdue — drafts were never presented), not payer-billed, not
 // on a statement, remainder > 0 (cents-checked again in JS by the caller).
+const OPEN_SELF_PAY_SQL = [
+  "invoices.status IN ('sent', 'viewed', 'overdue')",
+  'invoices.payer_id IS NULL',
+  'invoices.payer_statement_id IS NULL',
+  "COALESCE(invoices.scheduled_send_error, '') NOT LIKE 'payer_billed:%'",
+  "COALESCE(invoices.scheduled_send_error, '') NOT LIKE 'chemical_addon_review:%'",
+].join(' AND ');
+
 function applyOpenSelfPayPredicates(query) {
   return query
     .whereIn('invoices.status', ['sent', 'viewed', 'overdue'])
@@ -82,6 +90,7 @@ function openInvoiceQuery(customerId, { excludeInvoiceId = null, database = db }
       'id', 'invoice_number', 'status', 'service_type', 'service_date',
       'due_date', 'created_at', 'subtotal', 'discount_amount', 'total',
       'credit_applied', 'amount_paid', 'scheduled_service_id', 'stripe_payment_intent_id',
+      'notes',
       database.raw("? AS is_overdue", [invoiceOverdueSql(database)]),
     );
   if (excludeInvoiceId) query.whereNot('id', excludeInvoiceId);
@@ -294,6 +303,9 @@ function queryPortalPayableCandidates(customerId, eligibleDraftIds, { invoiceIds
     .where(function withdrawnExcluded() {
       this.whereNull('scheduled_send_error').orWhereNot('scheduled_send_error', 'like', 'payer_billed:%');
     })
+    .where(function chemicalHoldExcluded() {
+      this.whereNull('scheduled_send_error').orWhereNot('scheduled_send_error', 'like', 'chemical_addon_review:%');
+    })
     .whereRaw('GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0');
 
   if (invoiceIds?.length || invoiceNumbers?.length) {
@@ -309,11 +321,13 @@ function queryPortalPayableCandidates(customerId, eligibleDraftIds, { invoiceIds
   return query.select(
     'id', 'status', 'token', 'invoice_number', 'due_date',
     'total', 'credit_applied', 'amount_paid', 'scheduled_service_id', 'service_record_id',
+    'scheduled_send_error',
   );
 }
 
 function formatPayablePortalRow(row, eligibleDraftIds) {
   if (!row.token) return null;
+  if (invoiceHeldForChemicalReview(row)) return null;
   if (row.status && !OPEN_PORTAL_STATUSES.has(row.status) && !(row.status === 'draft' && eligibleDraftIds.has(String(row.id)))) {
     return null;
   }
@@ -374,4 +388,4 @@ async function listPayablePortalInvoices(customerId, {
 
 module.exports = {
   // the shared open-self-pay definition (also the cash forecast's open invoices)
-  applyOpenSelfPayPredicates, openBalanceInvoices, openBalanceSummary, openBalanceExists, openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, listPayablePortalInvoices, MAX_OPEN_INVOICES, MAX_AMOUNT_CANDIDATES };
+  OPEN_SELF_PAY_SQL, applyOpenSelfPayPredicates, openBalanceInvoices, openBalanceSummary, openBalanceExists, openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, listPayablePortalInvoices, MAX_OPEN_INVOICES, MAX_AMOUNT_CANDIDATES };

@@ -1,3 +1,4 @@
+import { useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * Customer360ProfileV2.jsx
  * client/src/components/admin/Customer360ProfileV2.jsx
@@ -87,7 +88,7 @@ import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import Customer360Summary from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
-import useUnreadConversations from "../../hooks/useUnreadConversations";
+import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
 import { etParts, formatETDateOnly } from "../../lib/timezone";
 import { useCollectionHold } from "../../hooks/useCollectionHold";
 import { CollectionHoldStatus, HOLD_UNKNOWN_MESSAGE } from "./CollectionHoldNotice";
@@ -304,15 +305,6 @@ function defaultAnnualPrepayStart(activeTerm) {
 function customerTextHref(c, isAdmin) {
   const base = `/admin/communications?phone=${encodeURIComponent(c.phone)}&action=sms`;
   return isAdmin ? base : `${base}&customerId=${encodeURIComponent(c.id)}&thread=${encodeURIComponent(c.id)}`;
-}
-function getAdminRole() {
-  try {
-    return (
-      JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role || null
-    );
-  } catch {
-    return null;
-  }
 }
 function fmtNumber(v, digits = 3) {
   const n = Number(v);
@@ -4492,6 +4484,46 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
 // invoice flow (correct commercial-tax preview, full cadence set, term dates,
 // amount inference) instead of maintaining a parallel modal. See
 // schedule/AnnualPrepayLauncher.
+function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCredit, onToggleCredit, amount, estTaxInclusiveTotal }) {
+  return (
+    <>
+      {depositCreditError && (
+        <div className="sm:col-span-2 text-14 text-alert-fg bg-red-50 border-hairline border-red-200 rounded-sm p-2.5">
+          {depositCreditError}
+        </div>
+      )}
+      {depositCredit && depositCredit.payerBilled && (
+        <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+          ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
+          {depositCredit.estimateSlug ? ` (estimate ${depositCredit.estimateSlug})` : ""} — NOT
+          applied here: this customer's invoices bill to a third party, and the homeowner's
+          deposit never credits a payer's bill. The credit stays on the ledger.
+        </div>
+      )}
+      {depositCredit && !depositCredit.payerBilled && (
+        <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={applyCredit}
+              onChange={(e) => onToggleCredit(e.target.checked)}
+              className="mt-0.5 u-focus-ring"
+            />
+            <span>
+              Apply ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
+              {depositCredit.estimateSlug ? ` from estimate ${depositCredit.estimateSlug}` : ""}.
+              Enter the full plan amount — the credit comes off the invoice automatically
+              {applyCredit && Number(amount) > 0
+                ? ` (customer pays $${Math.max(0, estTaxInclusiveTotal - Number(depositCredit.amount)).toFixed(2)})`
+                : ""}.
+            </span>
+          </label>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved, allowChargeInPerson = false, onChargeInPerson }) {
   const density = useUiDensity();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
@@ -4533,13 +4565,25 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
   // difference. Preview-only read — the authoritative ledger read re-runs
   // inside the mint transaction.
   const [depositCredit, setDepositCredit] = useState(null);
+  const [depositCreditError, setDepositCreditError] = useState("");
   const [applyCredit, setApplyCredit] = useState(true);
   useEffect(() => {
     if (!customer?.id) return undefined;
     let cancelled = false;
+    setDepositCreditError("");
     adminFetch(`/admin/customers/${customer.id}/deposit-credit`)
-      .then((r) => { if (!cancelled) setDepositCredit(r?.credit || null); })
-      .catch(() => {});
+      .then((r) => {
+        if (!cancelled) {
+          setDepositCredit(r?.credit || null);
+          setDepositCreditError("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDepositCredit(null);
+          setDepositCreditError(err?.message || "Could not check deposit credit");
+        }
+      });
     return () => { cancelled = true; };
   }, [customer?.id]);
 
@@ -4791,34 +4835,14 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               Current term ends {fmtDate(activeTermEnd)}
             </div>
           )}
-          {depositCredit && depositCredit.payerBilled && (
-            <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
-              ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
-              {depositCredit.estimateSlug ? ` (estimate ${depositCredit.estimateSlug})` : ""} — NOT
-              applied here: this customer's invoices bill to a third party, and the homeowner's
-              deposit never credits a payer's bill. The credit stays on the ledger.
-            </div>
-          )}
-          {depositCredit && !depositCredit.payerBilled && (
-            <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={applyCredit}
-                  onChange={(e) => setApplyCredit(e.target.checked)}
-                  className="mt-0.5 u-focus-ring"
-                />
-                <span>
-                  Apply ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
-                  {depositCredit.estimateSlug ? ` from estimate ${depositCredit.estimateSlug}` : ""}.
-                  Enter the full plan amount — the credit comes off the invoice automatically
-                  {applyCredit && Number(amount) > 0
-                    ? ` (customer pays $${Math.max(0, estTaxInclusiveTotal - Number(depositCredit.amount)).toFixed(2)})`
-                    : ""}.
-                </span>
-              </label>
-            </div>
-          )}
+          <AnnualPrepayDepositBanner
+            depositCreditError={depositCreditError}
+            depositCredit={depositCredit}
+            applyCredit={applyCredit}
+            onToggleCredit={setApplyCredit}
+            amount={amount}
+            estTaxInclusiveTotal={estTaxInclusiveTotal}
+          />
           <AnnualPrepayServiceFields
             serviceOptions={serviceOptions}
             serviceType={serviceType}
@@ -8132,9 +8156,17 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   // Resolves to the per-field rejections, or throws when the request failed.
   const submit = async (dirtyKeys) => {
     const body = accessPrefsSavePayload(draft, dirtyKeys);
-    // The sod record and the sprinkler timer are facts about one home: the server takes them only from a form
-    // rendered against the current home.
-    if ([...ACCESS_PREFS_SOD_KEYS, ...ACCESS_PREFS_TIMER_KEYS].some((k) => dirtyKeys.includes(k))) {
+    // The sod record, sprinkler timer, and moved-home access fields are facts
+    // about one home: send the form's render stamp whenever those fields change
+    // (for access fields, when a move stamp is on file).
+    const accessDirty = [
+      "propertyGateCode", "neighborhoodGateCode", "garageCode", "lockboxCode",
+      "sideGateAccess", "parkingNotes", "accessNotes", "specialInstructions",
+      "hoaName", "hoaCompany", "hoaPhone", "hoaEmail", "hoaRestrictions",
+      "hoaLawnHeight", "hoaSignageRules", "hoaTimingRestrictions", "hoaInspectionPeriod",
+    ].some((k) => dirtyKeys.includes(k));
+    if ([...ACCESS_PREFS_SOD_KEYS, ...ACCESS_PREFS_TIMER_KEYS].some((k) => dirtyKeys.includes(k))
+      || (accessDirty && renderStampRef.current != null)) {
       body.confirmedAsOf = renderStampRef.current;
     }
     // The timers the row may hold, as brand|model|app: the one this form opened with (or last saved), and any a failed
@@ -8156,7 +8188,9 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       // A refusal is an answer (nothing saved). Anything else (a lost response, a 5xx) leaves the timer unknown: it
       // may have landed.
       if (sendsTimer) {
-        timerTriedRef.current = Array.isArray(e?.body?.rejected) ? [] : [...new Set([...timerTriedRef.current, timerKey(draft)])];
+        const timerRejected = Array.isArray(e?.body?.rejected)
+          && e.body.rejected.some((r) => ACCESS_PREFS_TIMER_KEYS.includes(r.field));
+        timerTriedRef.current = timerRejected ? [] : [...new Set([...timerTriedRef.current, timerKey(draft)])];
       }
       throw e;
     }
@@ -9468,6 +9502,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
     payerSaving,
     handlePayerSelect,
     payers,
+    payersError,
     showNewPayer,
     newPayer,
     setNewPayer,
@@ -9483,6 +9518,9 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
       <div className="text-ui-caption ui-label text-ink-tertiary mb-1">
         Default Bill-To (third-party payer)
       </div>
+      {payersError && (
+        <div className="text-14 text-alert-fg mb-2">{payersError}</div>
+      )}
       <div className="flex items-center gap-2 flex-wrap">
         <Select
           aria-label="Default bill-to"
@@ -9611,7 +9649,7 @@ const CONTACT_CHOICE_CHANNELS = [
   { value: "sms", label: "Text" },
   { value: "email", label: "Email" },
 ];
-function CustomerContactNotificationChoices({ customerId, isAdmin }) {
+function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey }) {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [openSlot, setOpenSlot] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -9628,18 +9666,19 @@ function CustomerContactNotificationChoices({ customerId, isAdmin }) {
     adminFetch(`/admin/customers/${customerId}/contact-notification-prefs`)
       .then((data) => { if (seqRef.current === seq) setState({ loading: false, error: "", data }); })
       .catch((err) => { if (seqRef.current === seq) setState({ loading: false, error: err.message || "Could not load contact notification choices", data: null }); });
-  }, [customerId]);
+  }, [customerId, refreshKey]);
   const contacts = state.data?.contacts || [];
   if (!state.loading && !state.error && !contacts.length) return null;
-  const save = async (slot, patch) => {
+  const save = async (slot, patch, contactPhone = "") => {
     if (!isAdmin || saving) return;
     const seq = seqRef.current;
     setSaving(true);
     setSaveErr("");
     try {
+      const payload = contactPhone ? { ...patch, expectedPhoneKey: contactPhone } : patch;
       const response = await adminFetch(`/admin/customers/${customerId}/contact-notification-prefs/${slot}`, {
         method: "PUT",
-        body: JSON.stringify(patch),
+        body: JSON.stringify(payload),
       });
       if (seqRef.current === seq && response?.contacts) setState({ loading: false, error: "", data: response });
     } catch (err) {
@@ -9649,10 +9688,12 @@ function CustomerContactNotificationChoices({ customerId, isAdmin }) {
     }
   };
   const summaryFor = (contact) => {
-    const on = CONTACT_CHOICE_ROWS.filter((r) => contact.preferences?.[r.key] !== false).length;
+    const visibleRows = CONTACT_CHOICE_ROWS.filter((r) => r.key !== "serviceCompleted" || !contact.reportsWithheld);
+    const on = visibleRows.filter((r) => contact.preferences?.[r.key] !== false).length;
     const parts = [
       contact.preferences?.smsEnabled === false ? "Texts off" : "Texts on",
-      `${on} of ${CONTACT_CHOICE_ROWS.length} alerts`,
+      ...(contact.emailAvailable ? [contact.preferences?.emailEnabled === false ? "Emails off" : "Emails on"] : []),
+      `${on} of ${visibleRows.length} alerts`,
       contact.hasOwnChoices ? "Own choices" : "Account defaults",
     ];
     if (contact.consentAttestedAt) parts.push("Agreed to texts in the app");
@@ -9697,8 +9738,15 @@ function CustomerContactNotificationChoices({ customerId, isAdmin }) {
                 <div className="flex items-center justify-between py-1">
                   <span className="ui-label text-ink-secondary">Text messages</span>
                   <Switch aria-label={`Text messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.smsEnabled !== false} disabled={saving}
-                    onChange={(next) => save(contact.slot, { smsEnabled: !!next })} />
+                    onChange={(next) => save(contact.slot, { smsEnabled: !!next }, contact.phone)} />
                 </div>
+                {contact.emailAvailable && (
+                  <div className="flex items-center justify-between py-1">
+                    <span className="ui-label text-ink-secondary">Email messages</span>
+                    <Switch aria-label={`Email messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.emailEnabled !== false} disabled={saving}
+                      onChange={(next) => save(contact.slot, { emailEnabled: !!next }, contact.phone)} />
+                  </div>
+                )}
                 {CONTACT_CHOICE_ROWS.filter((row) => row.key !== "serviceCompleted" || !contact.reportsWithheld).map((row) => {
                   const holderOff = contact.accountOff?.[row.key] === true;
                   const on = !holderOff && contact.preferences?.[row.key] !== false;
@@ -9712,11 +9760,11 @@ function CustomerContactNotificationChoices({ customerId, isAdmin }) {
                       <div className="flex items-center gap-2 shrink-0">
                         <Select size="sm" className="!w-auto" aria-label={`Delivery for ${row.label} (${contact.name || `contact ${contact.slot}`})`}
                           value={contact.preferences?.[row.channelKey] || "both"} disabled={saving || holderOff || !on}
-                          onChange={(e) => save(contact.slot, { [row.channelKey]: e.target.value })}>
+                          onChange={(e) => save(contact.slot, { [row.channelKey]: e.target.value }, contact.phone)}>
                           {channels.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </Select>
                         <Switch aria-label={`${row.label} for ${contact.name || `contact ${contact.slot}`}`} checked={on} disabled={saving || holderOff}
-                          onChange={(next) => save(contact.slot, { [row.key]: !!next })} />
+                          onChange={(next) => save(contact.slot, { [row.key]: !!next }, contact.phone)} />
                       </div>
                     </div>
                   );
@@ -9737,21 +9785,23 @@ function CustomerContactNotificationChoices({ customerId, isAdmin }) {
 // People named on a call ("text my husband Bob too"): visit texts only, no app
 // login. Staff can stop or restart each one (admin only on the server). Hidden
 // when the list is empty or fails to load.
-function CustomerReminderContacts({ customerId, isAdmin }) {
+function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
   const [list, setList] = useState([]);
+  const [loadErr, setLoadErr] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [err, setErr] = useState("");
   const seqRef = useRef(0);
   useEffect(() => {
     const seq = ++seqRef.current;
     setList([]);
+    setLoadErr("");
     setErr("");
     setBusyId(null);
     adminFetch(`/admin/customers/${customerId}/reminder-contacts`)
-      .then((data) => { if (seqRef.current === seq) setList(Array.isArray(data?.reminderContacts) ? data.reminderContacts : []); })
-      .catch(() => { if (seqRef.current === seq) setList([]); });
-  }, [customerId]);
-  if (!list.length) return null;
+      .then((data) => { if (seqRef.current === seq) { setLoadErr(""); setList(Array.isArray(data?.reminderContacts) ? data.reminderContacts : []); } })
+      .catch((e) => { if (seqRef.current === seq) { setList([]); setLoadErr(e?.message || "Could not load call-named reminder contacts"); } });
+  }, [customerId, refreshKey]);
+  if (!list.length && !loadErr) return null;
   const toggle = async (person) => {
     if (!isAdmin || busyId) return;
     const seq = seqRef.current;
@@ -9780,6 +9830,7 @@ function CustomerReminderContacts({ customerId, isAdmin }) {
   return (
     <div className="mt-3" data-testid="reminder-contacts">
       <div className="text-ui-caption ui-label text-ink-tertiary mb-1.5">Named on a call (texts only)</div>
+      {loadErr && <div className="text-ui-label text-alert-fg mb-1.5">{loadErr}</div>}
       {list.map((person) => {
         const name = [person.firstName, person.lastName].filter(Boolean).join(" ") || "Contact";
         return (
@@ -9809,6 +9860,7 @@ function CustomerRecipientDetails({
   payer,
   recipientRoutesDiffer,
   isAdmin,
+  profileVersion,
   recipientPrefsDraft,
   setRecipientPrefsDraft,
   saveRecipientPrefs,
@@ -9894,8 +9946,8 @@ function CustomerRecipientDetails({
             </div>
           ))}
         </div>
-        <CustomerContactNotificationChoices customerId={c.id} isAdmin={isAdmin} />
-        <CustomerReminderContacts customerId={c.id} isAdmin={isAdmin} />
+        <CustomerContactNotificationChoices customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
+        <CustomerReminderContacts customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
           <label className="block">
             <span className="ui-label text-ink-tertiary block mb-1">
@@ -10067,6 +10119,16 @@ function CustomerConversationLoadError({ error, feedbackEnabled, embedded, comms
   );
 }
 
+function AdminOwedCommitmentsSummaries({ isAdmin, customerId, embedded }) {
+  if (!isAdmin) return null;
+  return (
+    <>
+      <OwedCommitmentsSummary customerId={customerId} />
+      {!embedded && <OwedCommitmentsSummary customerId={customerId} source="sms" />}
+    </>
+  );
+}
+
 function CustomerConversation({
   customerId,
   composerComms,
@@ -10106,10 +10168,7 @@ function CustomerConversation({
   return (
     <div className="c360-conversation flex flex-col">
       {" "}
-      <OwedCommitmentsSummary customerId={customerId} />
-      {!embedded && (
-        <OwedCommitmentsSummary customerId={customerId} source="sms" />
-      )}
+      <AdminOwedCommitmentsSummaries isAdmin={isAdmin} customerId={customerId} embedded={embedded} />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>Thread ({comms.length} loaded)</SectionTitle>
         {/* Calls are office only: a technician's thread is texts, so it gets no channel filter. */}
@@ -10149,7 +10208,7 @@ function CustomerConversation({
                 reactionBadges={likeView.badges}
               />
               {message.id === likeView.likeMessageId ? (
-                <OfficeLikeButton messageId={message.id} customerName={c?.first_name} onLiked={() => setCommsLoaded(false)} />
+                <OfficeLikeButton messageId={message.id} customerName={c?.first_name} onLiked={() => { setCommsLoaded(false); notifyUnreadChanged(); }} />
               ) : null}
             </Fragment>
           );
@@ -10669,6 +10728,7 @@ function useCustomerPayer({
   isAdmin,
 }) {
   const [payers, setPayers] = useState([]);
+  const [payersError, setPayersError] = useState("");
   const [payerSaving, setPayerSaving] = useState(false);
   // Inline "New payer" quick-add for the default Bill-To select.
   const [showNewPayer, setShowNewPayer] = useState(false);
@@ -10684,9 +10744,16 @@ function useCustomerPayer({
   useEffect(() => {
     // /admin/payers is requireAdmin: a non-admin's request is always refused.
     if (!isAdmin) return;
+    setPayersError("");
     adminFetch("/admin/payers")
-      .then((r) => setPayers(Array.isArray(r?.payers) ? r.payers : []))
-      .catch(() => setPayers([]));
+      .then((r) => {
+        setPayers(Array.isArray(r?.payers) ? r.payers : []);
+        setPayersError("");
+      })
+      .catch((err) => {
+        setPayers([]);
+        setPayersError(err?.message || "Could not load Bill-To payers");
+      });
   }, [isAdmin]);
   const savePayer = async (payerId) => {
     setPayerSaving(true);
@@ -10778,6 +10845,7 @@ function useCustomerPayer({
     payerSaving,
     handlePayerSelect,
     payers,
+    payersError,
     showNewPayer,
     newPayer,
     setNewPayer,
@@ -10939,7 +11007,7 @@ function useCustomerRecipientPreferences({
   const c = data?.customer || {};
   const notificationPrefs = data?.notificationPrefs || {};
   const recipientRoutesDiffer =
-    !!c.payerId ||
+    [c.payerId, c.serviceContactPhone, c.serviceContact2Phone, c.serviceContact3Phone].some(Boolean) ||
     [
       c.serviceContactEmail,
       c.serviceContact2Email,
@@ -11674,7 +11742,7 @@ export default function Customer360ProfileV2({
 }) {
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
-  const isAdmin = getAdminRole() === "admin";
+  const isAdmin = useIsStaffAdmin();
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
@@ -11940,6 +12008,7 @@ export default function Customer360ProfileV2({
       c={c}
       recipientRoutesDiffer={recipientRoutesDiffer}
       isAdmin={isAdmin}
+      profileVersion={profileVersion}
       recipientPrefsDraft={recipientPrefsDraft}
       setRecipientPrefsDraft={setRecipientPrefsDraft}
       saveRecipientPrefs={saveRecipientPrefs}

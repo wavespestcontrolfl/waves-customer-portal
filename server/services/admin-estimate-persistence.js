@@ -1261,6 +1261,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // (activeServiceKeys), so a bundle that itself buys a recurring service still
   // legitimately earns the perk while a one-time-only lead cannot forge it.
   v1Input = sanitizeClientIdentityFields({ ...v1Input });
+  applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
   // The replay exemption of the lawn pricer's v13 bahia review is server-declared (the replay branch
   // below): a browser-posted copy of either field is never honored.
   delete v1Input.savedEstimateReplay;
@@ -1446,20 +1447,17 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     const Returning = require('./returning-setup-fee-waiver');
     const storedReturning = Returning.returningSetupFeeWaiverOf(estimateData);
     const operatorSetupFeeWaived = !storedReturning && !!(opAdj && typeof opAdj === 'object' && opAdj.waiveSetupFee === true);
-    if (operatorSetupFeeWaived && Array.isArray(v1?.lineItems)) {
-      for (const li of v1.lineItems) {
-        if (li && Number(li.initialFee) > 0) li.initialFee = 0;
-      }
+    if (operatorSetupFeeWaived) {
+      Returning.waiveSetupFeeOnEngineResult(v1);
     }
     // A write that re-prices passes the customer's visit history (deps.returningVisitHistory; it dropped the
     // stored answer first) and the rule decides here, on the server-priced plan. A read-only replay (the public
     // page, a reconcile, an offered option) carries the stored answer instead: it marks the engine result again
     // only for the plan family it names, so the mapped totals match the save's, mosquito included, and another
     // mix never borrows it. A staff or move waiver already covers the fee, and a verified member's fee is the
-    // existing-member waiver's (membershipSnapshot), so the rule decides nothing beside either: the history is
-    // null for an active member (loadReturningVisitHistory verifies it for the save and the preview alike), and
-    // a caller that verified the member itself (deps.recurringCustomer) is held to the same answer here.
-    const ruleDecides = !operatorSetupFeeWaived && deps.recurringCustomer !== true;
+    // existing-member waiver's (membershipSnapshot), so the rule decides nothing beside either — except when a
+    // property-scoped history check explicitly verified the quoted property has no active plan of its own.
+    const ruleDecides = !operatorSetupFeeWaived && (deps.recurringCustomer !== true || deps.returningVisitHistory?.propertyScoped === true);
     const { mapped: serverResult, waiver: returningSetupFeeWaiver } = Returning.mapWithReturningWaiver(v1, mapResult, {
       history: ruleDecides ? deps.returningVisitHistory : null, stored: storedReturning,
     });
@@ -1494,7 +1492,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
 // client preview (so a broken engine never blocks Virginia's save) but LOUDLY:
 // every non-authoritative save is stamped CLIENT_FALLBACK (queryable column) and
 // an engine error is logged at error level.
-async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null }) {
+async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
   const recomputeFn = recompute || serverRecomputeFromEstimateData;
   const audit = {
     pricing_authority: null,
@@ -1504,14 +1502,16 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   };
 
   // Quote-required / manager-approval estimates carry no billable price yet —
-  // leave them exactly as today (authority null, no recompute).
+  // leave them exactly as today (authority null, no recompute), but never
+  // persist a client-forged Year-1 prepay stamp.
   if (quoteRequired) {
+    stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
 
   let result;
   try {
-    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, returningVisitHistory, fleaRecord });
+    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
   } catch (error) {
     // Fail-open is for BROKEN engines only. A failClosed policy rejection
     // (gated/invalid add-on in the replay) must block the save outright —
@@ -1525,6 +1525,9 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   if (result && result.error && result.error.failClosed === true) throw result.error;
 
   if (result.recomputed) {
+    // Strip any client-posted Year-1 prepay stamp from top-level / snapshot
+    // carriers before replacing result/engineResult with the server's output.
+    stripYear1PrepayStamp(estimateData);
     // Overwrite the embedded result so the stored blob and the persisted
     // columns agree — blob/column divergence is exactly the bug class this fixes.
     estimateData.result = result.serverResult;
@@ -1597,6 +1600,8 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
   // A rodent guarantee row is refused too: the browser cannot set its price (see the function).
   guardWholeHomeSizingOnClientFallbackSave(estimateData, { storedEstimateData });
+  // Year-1 no-5% prepay stamp is server-owned on fallback saves too (never browser-forged).
+  stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
   // A lawn care or one-time lawn row is refused the same way (one lawn price lane, see the function).
   guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData });
   // No server price, so the client's totals are stored: the returning-customer rule only confirms what those
@@ -2252,6 +2257,48 @@ function guardWholeHomeSizingOnClientFallbackSave(estimateData, { storedEstimate
   }
 }
 
+function stripYear1PrepayStamp(estimateData) {
+  if (!isPlainRecord(estimateData)) return;
+  const carriers = [
+    estimateData.pricingMetadata,
+    estimateData.routingMetadata,
+    estimateData.result?.pricingMetadata,
+    estimateData.result?.routingMetadata,
+    estimateData.engineResult?.pricingMetadata,
+    estimateData.engineResult?.routingMetadata,
+    estimateData.sendSnapshot,
+    estimateData.sendSnapshot?.pricingBundle,
+  ];
+  for (const carrier of carriers) {
+    if (isPlainRecord(carrier)) delete carrier.year1PrepayNoPercent;
+  }
+}
+
+function applyStoredYear1PrepaySignal(v1Input, storedEstimateData, replaySavedPricingKnobs = false, storedEstimateRow = null) {
+  if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return;
+  v1Input.year1PrepayNoPercent = require('./estimate-converter').estimateHasNoYear1PrepayPercent(storedEstimateData);
+  if (replaySavedPricingKnobs !== true) {
+    require('./estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedEstimateRow);
+  }
+}
+
+// Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27):
+// server-owned across every carrier on CLIENT_FALLBACK / unpriced saves too —
+// strip browser-supplied stamps, then apply the stored decision on revisions or
+// the live gate decision on creation.
+function stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  if (!isPlainRecord(estimateData)) return;
+  stripYear1PrepayStamp(estimateData);
+  const noPercent = storedEstimateData
+    ? require('./estimate-converter').estimateHasNoYear1PrepayPercent(storedEstimateData)
+    : require('../config/feature-gates').noYear1PrepayDiscountLive();
+  if (!noPercent) return;
+  const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
+  for (const container of containers.length ? containers : [estimateData]) {
+    container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), year1PrepayNoPercent: true };
+  }
+}
+
 // Lawn care and one-time lawn rows on a save the server could not price (the CLIENT_FALLBACK authority). One lawn price lane (owner
 // 2026-11-26, new quotes only): a bermuda or zoysia plan prices from the St. Augustine rows, and a one-time lawn treatment is 1.8 x
 // the St. Augustine anchor for every grass. The browser cannot prove which rule priced its row, nor that its prices match the live
@@ -2412,6 +2459,71 @@ function assertLiveTermiteBondRates(estimateData) {
   }
 }
 
+function hasNonEmptyReason(adj) {
+  return typeof adj?.internalReason === 'string' && adj.internalReason.trim().length > 0;
+}
+
+function storedEstimateHasNonReturningSetupWaiver(storedEstimateData) {
+  const storedAdj = storedEstimateData?.operatorPriceAdjustment;
+  if (!storedAdj || typeof storedAdj !== 'object' || storedAdj.waiveSetupFee !== true) return false;
+  return !require('./returning-setup-fee-waiver').returningSetupFeeWaiverOf(storedEstimateData);
+}
+
+function pricingTermsSignature(data) {
+  if (!data || typeof data !== 'object') return null;
+  return {
+    engineInputs: data.engineInputs || null,
+    inputs: data.inputs || null,
+    services: data.services || null,
+    recurring: data.result?.recurring || data.recurring || null,
+    oneTime: data.result?.oneTime || data.oneTime || null,
+    lineItems: data.result?.lineItems || data.engineResult?.lineItems || null,
+  };
+}
+
+function shouldPreserveStoredSetupFeeQuote(trustedEstimateData, { storedEstimateData, storedEstimateRow, body }) {
+  const storedQuote = storedEstimateData?.setupFeeQuote;
+  if (!storedQuote || typeof storedQuote !== 'object' || storedQuote.waived === 'returning_customer') return false;
+  if (storedEstimateRow) {
+    if (String(storedEstimateRow.customer_id || '') !== String(body?.customerId || '')) return false;
+    const oldAddr = String(storedEstimateRow.address || '').trim().toLowerCase();
+    const newAddr = String(body?.address || '').trim().toLowerCase();
+    if (oldAddr !== newAddr) return false;
+  }
+  return isDeepStrictEqual(pricingTermsSignature(trustedEstimateData), pricingTermsSignature(storedEstimateData));
+}
+
+// setupFeeQuote is exclusively server-owned (website wizard, restart, mail offers) —
+// never accept a browser-supplied copy on admin create/revise, while preserving the
+// stored server-owned setupFeeQuote on contact-only revisions where pricing/service terms
+// did not change. operatorPriceAdjustment.waiveSetupFee is admin-only (with an explicit
+// internalReason) or preserved from an already-stored non-returning staff/move waiver on
+// revise; unprivileged technicians or browser payloads cannot forge a waiver.
+function sanitizeClientSetupFeeWaivers(
+  trustedEstimateData,
+  { storedEstimateData, storedEstimateRow, body, technician, moveAllowed, waiveSetupFeeAllowed },
+) {
+  if (!trustedEstimateData || typeof trustedEstimateData !== 'object') return;
+  delete trustedEstimateData.setupFeeQuote;
+  if (shouldPreserveStoredSetupFeeQuote(trustedEstimateData, { storedEstimateData, storedEstimateRow, body })) {
+    trustedEstimateData.setupFeeQuote = structuredClone(storedEstimateData.setupFeeQuote);
+  }
+  const adj = trustedEstimateData.operatorPriceAdjustment;
+  if (!adj || typeof adj !== 'object' || adj.waiveSetupFee !== true) return;
+  const isAdmin = waiveSetupFeeAllowed === true
+    || moveAllowed === true
+    || String(technician?.role || '').toLowerCase() === 'admin';
+  if (isAdmin && hasNonEmptyReason(adj)) return;
+  if (storedEstimateHasNonReturningSetupWaiver(storedEstimateData)) {
+    const storedAdj = storedEstimateData.operatorPriceAdjustment;
+    if (!hasNonEmptyReason(adj) && hasNonEmptyReason(storedAdj)) adj.internalReason = storedAdj.internalReason;
+    return;
+  }
+  const { waiveSetupFee: _dropped, ...rest } = adj;
+  if (Number(rest.value) > 0) trustedEstimateData.operatorPriceAdjustment = rest;
+  else delete trustedEstimateData.operatorPriceAdjustment;
+}
+
 async function resolveEstimateWritePayload({
   database = db,
   body,
@@ -2426,6 +2538,7 @@ async function resolveEstimateWritePayload({
   requireLivePricing = false,
   priorPhone = null, // revise only: the ROW's customer_phone, so an unchanged echo is not re-judged
   moveAllowed = false, // create only: the saver is an admin, so body.moveId may start a new-home estimate
+  waiveSetupFeeAllowed, // explicit admin permission for operatorPriceAdjustment.waiveSetupFee
 }) {
   // A US-shaped phone that can never be texted (area code or exchange starting
   // 0/1, Twilio 21211) is refused at save, not first at Send (codex #6028 P2).
@@ -2469,6 +2582,9 @@ async function resolveEstimateWritePayload({
   const Returning = require('./returning-setup-fee-waiver');
   const returningAnswerHeld = Returning.holdsReturningSetupWaiver(storedEstimateData, trustedEstimateData);
   Returning.dropReturningSetupWaiver(trustedEstimateData);
+  sanitizeClientSetupFeeWaivers(trustedEstimateData, {
+    storedEstimateData, storedEstimateRow, body, technician, moveAllowed, waiveSetupFeeAllowed,
+  });
   // Moving PR B1 (GATE_MOVING_ESTIMATE): estimate_data.move and its setup-fee
   // waiver are server-owned. A create naming a move (body.moveId) takes them
   // from the verified move; a revise carries the stored row's; a browser copy
@@ -2580,7 +2696,12 @@ async function resolveEstimateWritePayload({
     // off). A failed read refuses the save, like the existing-services read above: pricing without it would
     // charge a $99 the estimate tool's preview showed as waived.
     try {
-      returningVisitHistory = await Returning.loadReturningVisitHistory(database, { customerId: body.customerId, now: now() });
+      returningVisitHistory = await Returning.loadReturningVisitHistory(database, {
+        customerId: body.customerId,
+        now: now(),
+        address: body.address,
+        propertyId: body.propertyId,
+      });
     } catch (err) {
       logger.warn(`[admin-estimate] visit history lookup failed — refusing save: ${err.message}`);
       throw errorWithStatus('Could not confirm this customer\'s visit history. Retry the save.', 503);
@@ -2612,6 +2733,7 @@ async function resolveEstimateWritePayload({
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty
     // prices), and is read at its size (pest above 5,500 sq ft).
     storedEstimateData,
+    storedEstimateRow,
   });
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
@@ -2851,6 +2973,7 @@ async function createOrReuseAdminEstimate({
   expectedEngineResultDigest = null,
   requireLivePricing = false,
   moveAllowed = false,
+  waiveSetupFeeAllowed,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
   // move stamp can name it (an admin's builder draft id, else a fresh one).
@@ -2875,6 +2998,7 @@ async function createOrReuseAdminEstimate({
     pricingOut,
     requireLivePricing,
     moveAllowed,
+    waiveSetupFeeAllowed,
   });
   const expiresAt = estimateExpiresAt(now);
   const memberLinkageWarning = await detectUnlinkedMemberAddress(database, body);
@@ -3687,6 +3811,7 @@ async function reviseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
+  waiveSetupFeeAllowed,
 }) {
   const estimate = await database('estimates').where({ id: estimateId }).first();
   // The clarify re-price marker this revision OBSERVES before recomputing —
@@ -3780,6 +3905,7 @@ async function reviseAdminEstimate({
     recompute,
     pricingOut,
     requireLivePricing,
+    waiveSetupFeeAllowed,
   });
   // Moving PR B1: early answer for the dry-run preflight; the LOCKED pass below repeats it.
   await assertMoveEstimateBinding(database, estimate, writeFields);
@@ -4506,5 +4632,6 @@ module.exports.assertNoFallbackRevisionOfLiveLink = assertNoFallbackRevisionOfLi
 module.exports.assertLiveRowMayJoinGroup = assertLiveRowMayJoinGroup;
 module.exports.liveGroupMoveDestinationIds = liveGroupMoveDestinationIds;
 module.exports.revisionGroupLockIds = revisionGroupLockIds;
+module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFallbackSave;
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;

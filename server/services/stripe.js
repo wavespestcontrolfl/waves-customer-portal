@@ -76,11 +76,31 @@ const {
 } = require('./stripe-invoice-state');
 const {
   assertInvoiceCollectible,
-  assertInvoiceNotWithdrawnFromCustomer,
+  assertInvoiceNotWithdrawnOrHeld,
+  invoiceWithdrawnFromCustomer,
+  invoiceHeldForChemicalReview,
   isInvoiceCollectibleStatus,
   invoiceAmountDue,
   refundedPaymentOwnsInvoice,
 } = require('./invoice-helpers');
+
+function assertLockedUpdateInvoice(lockedInvoice, effectivePaymentIntentId, baseCents) {
+  if (lockedInvoice && invoiceHeldForChemicalReview(lockedInvoice)) {
+    const err = new Error('This invoice is held for office billing review of a chemical area add-on');
+    err.statusCode = 409;
+    err.code = 'INVOICE_CHEMICAL_ADDON_HOLD';
+    throw err;
+  }
+  if (!lockedInvoice || !isInvoiceCollectibleStatus(lockedInvoice.status)
+    || invoiceWithdrawnFromCustomer(lockedInvoice)
+    || String(lockedInvoice.stripe_payment_intent_id || '') !== effectivePaymentIntentId
+    || Math.round(invoiceAmountDue(lockedInvoice) * 100) !== baseCents) {
+    const err = new Error('The invoice balance changed since this page loaded — refreshing.');
+    err.statusCode = 409;
+    err.staleBalance = true;
+    throw err;
+  }
+}
 
 // Stripe rejects a payment_method_types narrow when an incompatible
 // PaymentMethod is already attached to the PaymentIntent — e.g. a customer
@@ -100,6 +120,33 @@ function payerBilledGuardError(message) {
 function assertLockedInvoiceNotPayerBilled(lockedInvoice) {
   if (lockedInvoice.payer_id) {
     throw payerBilledGuardError('Invoice is billed to a third-party payer — collect from the payer, not a saved card on the service account');
+  }
+}
+
+// Post-settlement side effects shared by every credit-coverage path that
+// settles an invoice to `prepaid` (saved-card auto-cover, pay-page immediate
+// cover, and held-coverage settle after required-save capture): stop dunning,
+// complete active payment plans, sync any annual-prepay term, and run the
+// issued-invoice visit closeout (recording visit.report_after_pay_held under
+// GATE_REPORT_AFTER_PAY or closing an unstarted/arrived visit). Every step is
+// independent and fail-soft so an already-committed settlement stands.
+async function runCreditCoveragePostSettlement(invoiceId, { label = 'credit coverage' } = {}) {
+  try {
+    await require('./invoice-followups').stopOnPayment(invoiceId);
+  } catch (e) {
+    logger.warn(`[stripe] stopOnPayment after ${label} failed for ${invoiceId}: ${e.message}`);
+  }
+  await require('./payment-plans').completeActivePlansForPaidInvoice(invoiceId, 'credit_coverage');
+  try {
+    const fresh = await db('invoices').where({ id: invoiceId }).first();
+    if (fresh) await require('./annual-prepay-renewals').syncTermForInvoicePayment(fresh);
+  } catch (e) {
+    logger.warn(`[stripe] term sync after ${label} failed for ${invoiceId}: ${e.message}`);
+  }
+  try {
+    await require('./invoice-issued-closeout').closeOutVisitForIssuedInvoice({ invoiceId, trigger: 'paid' });
+  } catch (e) {
+    logger.warn(`[stripe] visit closeout after ${label} failed for ${invoiceId}: ${e.message}`);
   }
 }
 
@@ -431,12 +478,16 @@ async function claimInvoiceSavedCardCharge({
   invoiceId,
   paymentMethodId,
   stripePaymentMethodId,
+  invoice = null,
   database = db,
   attemptId = uuidv4(),
 }) {
   const idempotencyKey = `inv_card_on_file_${invoiceId}_${attemptId}`;
   try {
     return await database.transaction(async (claimTrx) => {
+      // Acquire the plan-choice pair lock before invoices FOR UPDATE so
+      // saved-card charges follow the same global lock order as public pay.
+      if (invoice) await lockPlanChoicePairIfPresent(claimTrx, invoice);
       // Public server-side confirm takes this same invoice lock for its final
       // fence check. Whichever path wins serializes the decision: a committed
       // claim blocks confirm, while a confirm already sent to Stripe leaves an
@@ -444,8 +495,9 @@ async function claimInvoiceSavedCardCharge({
       const lockedInvoice = await claimTrx('invoices')
         .where({ id: invoiceId })
         .forUpdate()
-        .first('id');
+        .first('*');
       if (!lockedInvoice) throw new Error('Invoice not found');
+      await assertPlanChoiceCounterpartIfPresent(claimTrx, lockedInvoice, { inspectStripe: true, retireConfirmable: true });
 
       const [attempt] = await claimTrx('stripe_invoice_charge_attempts')
         .insert({
@@ -478,6 +530,7 @@ async function claimInvoiceSavedCardCharge({
             invoiceId,
             paymentMethodId,
             stripePaymentMethodId,
+            invoice,
             database,
             attemptId,
           });
@@ -916,6 +969,96 @@ const REPLACEABLE_PI_STATUSES = new Set([
 const SETUP_RECOVERABLE_PI_STATUSES = new Set(
   [...REPLACEABLE_PI_STATUSES].filter(status => status !== 'requires_capture')
 );
+
+async function prelockPromoBeforeSetup(trx, invoice, opts) {
+  if (opts.skipAutoCredit || !invoice?.customer_id || invoice.payer_id) return;
+  const fg = require('../config/feature-gates');
+  if (!fg.isEnabled('autoApplyAccountCredit') && !fg.isEnabled('payPromoCode')) return;
+  // Step 1 of canonical order: discount -> pay.combined.customer -> customers -> invoices.
+  await require('./invoice-promo-code').prelockPendingPromoDiscount(trx, invoice);
+}
+
+async function lockCustomerBeforeAutoCreditSetup(trx, invoice, opts, resolvedOwnerId = null) {
+  if (opts.skipAutoCredit || !invoice?.customer_id || invoice.payer_id) return;
+  const fg = require('../config/feature-gates');
+  if (!fg.isEnabled('autoApplyAccountCredit') && !fg.isEnabled('payPromoCode')) return;
+  // Step 3 of canonical order (after pay.combined.customer, before invoices FOR UPDATE).
+  let ownerId = String(resolvedOwnerId || invoice.customer_id);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await trx('customers').where({ id: ownerId }).forUpdate().first('id');
+    const freshOwner = await trx('invoices').where({ id: invoice.id }).first('customer_id');
+    const freshId = freshOwner?.customer_id ? String(freshOwner.customer_id) : null;
+    if (!freshId || freshId === ownerId) return;
+    ownerId = freshId;
+  }
+  const ownerErr = new Error('The account changed while preparing this payment — refreshing.');
+  ownerErr.statusCode = 409;
+  ownerErr.staleBalance = true;
+  throw ownerErr;
+}
+
+async function lockPlanChoicePairIfPresent(trx, invoice) {
+  const mod = require('./pay-plan-choice');
+  if (typeof mod.lockPlanChoicePair === 'function') await mod.lockPlanChoicePair(trx, invoice);
+}
+
+async function loadCombinedPlanChoiceCandidates(trx, invoice, opts) {
+  const targetCustomerId = opts.ownerId || invoice?.customer_id;
+  if (!opts.includeOpenBalance || invoice?.payer_id || opts.holdCoverageForCapture || !targetCustomerId) return [];
+  if (typeof trx?.raw !== 'function') return [];
+  const q = trx('invoices').where({ customer_id: targetCustomerId });
+  if (typeof q?.whereIn !== 'function' || typeof q?.select !== 'function') return [];
+  const rows = await q
+    .whereIn('status', ['draft', 'sent', 'viewed', 'overdue'])
+    .select('customer_id', 'invoice_number', 'annual_prepay_term_id', 'notes');
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function lockPlanChoicePairsForPaymentIntent(trx, invoice, opts = {}) {
+  const mod = require('./pay-plan-choice');
+  if (typeof mod.lockPlanChoicePair !== 'function') return;
+  if (typeof mod.planChoicePairKey !== 'function') {
+    await mod.lockPlanChoicePair(trx, invoice);
+    return;
+  }
+  const extra = await loadCombinedPlanChoiceCandidates(trx, invoice, opts);
+  const byKey = new Map();
+  for (const row of [invoice, ...extra]) {
+    const key = mod.planChoicePairKey(row);
+    if (key && !byKey.has(key)) byKey.set(key, row);
+  }
+  for (const key of [...byKey.keys()].sort()) {
+    await mod.lockPlanChoicePair(trx, byKey.get(key));
+  }
+}
+
+async function assertPlanChoiceCounterpartIfPresent(conn, invoice, opts) {
+  const mod = require('./pay-plan-choice');
+  if (typeof mod.assertPlanChoiceCounterpartPayable === 'function') {
+    await mod.assertPlanChoiceCounterpartPayable(conn, invoice, opts);
+  }
+}
+
+function isPassthroughFinalizeError(err) {
+  return Boolean(err && (err.staleBalance || err.planChoiceConflict));
+}
+
+async function assertStatementChildrenPayableIfPresent(statementId, conn, opts) {
+  const Settle = require('./payer-statement-settle');
+  await Settle.assertStatementChildrenPayable(statementId, conn, opts);
+}
+
+async function confirmStatementPaymentUnderLock(stripe, statementId, piId, isPayableStatementStatus) {
+  const Settle = require('./payer-statement-settle');
+  return Settle.withStatementMoneyLock(statementId, async (trx) => {
+    const locked = await trx('payer_statements').where({ id: statementId }).forUpdate().first();
+    if (!locked || !isPayableStatementStatus(locked.status)) {
+      throw new Error('This statement is not payable');
+    }
+    await Settle.assertStatementChildrenPayable(statementId, trx, { lock: true });
+    return stripe.paymentIntents.confirm(piId, {}, { apiVersion: SURCHARGE_API_VERSION });
+  });
+}
 
 const StripeService = {
   // =========================================================================
@@ -2450,6 +2593,7 @@ const StripeService = {
         invoiceId,
         paymentMethodId,
         stripePaymentMethodId: card.stripe_payment_method_id,
+        invoice,
       });
     } catch (err) {
       if (savedCardChargeNeedsReconciliation(err)) {
@@ -3465,20 +3609,10 @@ const StripeService = {
     if (coveredByCredit) {
       // Account credit fully covered the invoice inside the committed transaction
       // above (now prepaid) — no card was charged. Run the same post-payment side
-      // effects a real payment would (stop dunning, sync any annual-prepay term).
+      // effects a real payment would (stop dunning, complete plans, sync any
+      // annual-prepay term, and run visit closeout / report-after-pay hold).
       logger.info(`[stripe] Card-on-file: account credit fully covered invoice ${invoice.invoice_number} — no card charge`);
-      try {
-        await require('./invoice-followups').stopOnPayment(invoiceId);
-      } catch (e) {
-        logger.warn(`[stripe] stopOnPayment after credit coverage failed for ${invoiceId}: ${e.message}`);
-      }
-      await require('./payment-plans').completeActivePlansForPaidInvoice(invoiceId, 'credit_coverage');
-      try {
-        const fresh = await db('invoices').where({ id: invoiceId }).first();
-        if (fresh) await require('./annual-prepay-renewals').syncTermForInvoicePayment(fresh);
-      } catch (e) {
-        logger.warn(`[stripe] term sync after credit coverage failed for ${invoiceId}: ${e.message}`);
-      }
+      await runCreditCoveragePostSettlement(invoiceId, { label: 'credit coverage' });
       return { covered_by_credit: true, status: 'prepaid', paymentId: null, paymentIntentId: null };
     }
 
@@ -4172,6 +4306,10 @@ const StripeService = {
         // gate-off single-invoice payment would still queue behind payer
         // edits and other combined-lock holders instead of being
         // byte-identical to the pre-gate behavior.
+        // Preserve canonical lock order across all billing writers:
+        // discount -> pay.combined.customer -> customers -> invoices.
+        await prelockPromoBeforeSetup(trx, invoice, opts);
+        let ownerId = invoice.customer_id ? String(invoice.customer_id) : null;
         if (opts.includeOpenBalance && require('../config/feature-gates').isEnabled('payIncludeBalance')
           && invoice.customer_id && !invoice.payer_id) {
           // Ownership revalidated AFTER each lock (codex r30 P1, same
@@ -4180,7 +4318,6 @@ const StripeService = {
           // serialize against the wrong customer while a payer edit on the
           // current owner proceeds under a different lock. Re-read and
           // re-lock under the live owner (xact locks accumulate; bounded).
-          let ownerId = String(invoice.customer_id);
           for (let attempt = 0; ; attempt++) {
             await trx.raw(
               'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
@@ -4207,12 +4344,19 @@ const StripeService = {
             stripeCustomerId = await this.ensureStripeCustomer(ownerId);
           }
         }
+        await lockCustomerBeforeAutoCreditSetup(trx, invoice, opts, ownerId);
+        await lockPlanChoicePairsForPaymentIntent(trx, invoice, {
+          includeOpenBalance: opts.includeOpenBalance,
+          holdCoverageForCapture: opts.holdCoverageForCapture,
+          ownerId,
+        });
         const lockedInvoice = await trx('invoices')
           .where({ id: invoiceId })
           .forUpdate()
           .first();
         if (!lockedInvoice) throw new Error('Invoice not found');
         assertInvoiceCollectible(lockedInvoice);
+        await assertPlanChoiceCounterpartIfPresent(trx, lockedInvoice, { inspectStripe: true, retireConfirmable: true });
         // Preserve the original collectible status and provenance. Full
         // account-credit coverage below changes lockedInvoice to prepaid,
         // which the deposit guard correctly skips for pre-existing invoices.
@@ -4825,18 +4969,7 @@ const StripeService = {
         // above — no PaymentIntent to mint. Run the same post-payment side effects
         // a real payment would, and return a covered state (no clientSecret) so
         // the pay page settles instead of charging.
-        try {
-          await require('./invoice-followups').stopOnPayment(invoiceId);
-        } catch (e) {
-          logger.warn(`[stripe] stopOnPayment after credit coverage failed for ${invoiceId}: ${e.message}`);
-        }
-        await require('./payment-plans').completeActivePlansForPaidInvoice(invoiceId, 'credit_coverage');
-        try {
-          const fresh = await db('invoices').where({ id: invoiceId }).first();
-          if (fresh) await require('./annual-prepay-renewals').syncTermForInvoicePayment(fresh);
-        } catch (e) {
-          logger.warn(`[stripe] term sync after credit coverage failed for ${invoiceId}: ${e.message}`);
-        }
+        await runCreditCoveragePostSettlement(invoiceId, { label: 'credit coverage' });
         logger.info(`[stripe] Pay-page: account credit fully covered invoice ${invoice.invoice_number} — no PaymentIntent`);
         return { covered_by_credit: true, status: 'prepaid', clientSecret: null, paymentIntentId: null, amount: 0 };
       }
@@ -4940,17 +5073,7 @@ const StripeService = {
       };
     }
     // Same post-payment side effects the immediate covered path runs.
-    try {
-      await require('./invoice-followups').stopOnPayment(invoiceId);
-    } catch (e) {
-      logger.warn(`[stripe] stopOnPayment after held-coverage settle failed for ${invoiceId}: ${e.message}`);
-    }
-    try {
-      const fresh = await db('invoices').where({ id: invoiceId }).first();
-      if (fresh) await require('./annual-prepay-renewals').syncTermForInvoicePayment(fresh);
-    } catch (e) {
-      logger.warn(`[stripe] term sync after held-coverage settle failed for ${invoiceId}: ${e.message}`);
-    }
+    await runCreditCoveragePostSettlement(invoiceId, { label: 'held-coverage settle' });
     logger.info(`[stripe] Held credit coverage settled for invoice ${invoiceId} after required-save capture`);
     return { settled: true, alreadySettled: false, reason: null };
   },
@@ -4974,6 +5097,8 @@ const StripeService = {
     const invoice = await db('invoices').where({ id: invoiceId }).first();
     if (!invoice) throw new Error('Invoice not found');
     assertInvoiceCollectible(invoice);
+    await assertPlanChoiceCounterpartIfPresent(db, invoice, { inspectStripe: true });
+    await require('./invoice-promo-code').assertNoPendingPromoCode(invoice);
     if (!invoice.stripe_payment_intent_id) {
       throw new Error('PaymentIntent does not belong to this invoice');
     }
@@ -5141,20 +5266,15 @@ const StripeService = {
             anchorInvoiceId: invoiceId,
             expectPaymentIntentId: effectivePaymentIntentId,
           });
+          await require('./invoice-promo-code').assertNoPendingPromoCode(invoice, updateTrx);
           await refuseInPlaceOnConsentStampChange();
           return stripe.paymentIntents.update(effectivePaymentIntentId, updateParams);
         });
       } else {
         paymentIntent = await db.transaction(async (updateTrx) => {
           const lockedInvoice = await updateTrx('invoices').where({ id: invoiceId }).forUpdate().first();
-          if (!lockedInvoice || !isInvoiceCollectibleStatus(lockedInvoice.status)
-            || String(lockedInvoice.stripe_payment_intent_id || '') !== effectivePaymentIntentId
-            || Math.round(invoiceAmountDue(lockedInvoice) * 100) !== baseCents) {
-            const err = new Error('The invoice balance changed since this page loaded — refreshing.');
-            err.statusCode = 409;
-            err.staleBalance = true;
-            throw err;
-          }
+          assertLockedUpdateInvoice(lockedInvoice, effectivePaymentIntentId, baseCents);
+          await require('./invoice-promo-code').assertNoPendingPromoCode(lockedInvoice, updateTrx);
           await require('./estimate-deposits').assertInvoiceDepositSettlementReady(updateTrx, lockedInvoice);
           await refuseInPlaceOnConsentStampChange();
           return stripe.paymentIntents.update(effectivePaymentIntentId, updateParams);
@@ -5254,7 +5374,8 @@ const StripeService = {
       // as-is, not wrapped as a generic update failure — and so must the
       // combined allocation's staleBalance 409 (the page reloads to live
       // amounts).
-      if (err && (err.sessionChanged || err.staleBalance || err.code === 'DEPOSIT_RECONCILIATION_REQUIRED')) throw err;
+      if (err && (err.sessionChanged || err.staleBalance
+        || ['DEPOSIT_RECONCILIATION_REQUIRED', 'INVOICE_CHEMICAL_ADDON_HOLD'].includes(err.code))) throw err;
       if (err && err.consentStampChanged) {
         logger.info(`[stripe] PI ${effectivePaymentIntentId} consent stamp changed on update-amount; replacing for method=${selectedMethodCategory}`);
         return this.replaceInvoicePaymentIntentForTender(invoiceId, effectivePaymentIntentId, replacementContext());
@@ -5377,6 +5498,7 @@ const StripeService = {
           err.staleBalance = true;
           throw err;
         }
+        await require('./invoice-promo-code').assertNoPendingPromoCode(lockedInvoice, trx);
         await require('./estimate-deposits').assertInvoiceDepositSettlementReady(trx, lockedInvoice);
       }
       // Guard against a racing setup/replace having already repointed the PI.
@@ -5489,6 +5611,7 @@ const StripeService = {
     const invoice = await db('invoices').where({ id: invoiceId }).first();
     if (!invoice) throw new Error('Invoice not found');
     assertInvoiceCollectible(invoice);
+    await require('./invoice-promo-code').assertNoPendingPromoCode(invoice);
 
     // Retrieve the PM from Stripe to get real-time funding type
     let pm;
@@ -5505,6 +5628,9 @@ const StripeService = {
     // this as invoiceTotal below, so /finalize matches (finalize re-derives
     // the same combined base and refuses on drift).
     const quoteCombinedCtx = await require('./pay-combined').combinedContextForInvoice(invoice);
+    if (quoteCombinedCtx) {
+      await assertCombinedSiblingsNoPendingPromo(quoteCombinedCtx.siblings);
+    }
     const baseAmount = quoteCombinedCtx ? quoteCombinedCtx.totalCents / 100 : invoiceAmountDue(invoice);
 
     const chargeInfo = computeChargeAmount(baseAmount, methodType, { funding });
@@ -5574,6 +5700,7 @@ const StripeService = {
     const invoice = await db('invoices').where({ id: invoiceId }).first();
     if (!invoice) throw new Error('Invoice not found');
     assertInvoiceCollectible(invoice);
+    await require('./invoice-promo-code').assertNoPendingPromoCode(invoice);
 
     if (!invoice.stripe_payment_intent_id) {
       throw new Error('Invoice has no active PaymentIntent');
@@ -5665,12 +5792,15 @@ const StripeService = {
           // Stable-owner lock (codex r37 P1) — same contract as setup.
           await require('./pay-combined').lockCombinedCustomerStable(finalizeTrx, invoiceId, invoice.customer_id);
         }
+        await lockPlanChoicePairIfPresent(finalizeTrx, invoice);
         const lockedInvoice = await finalizeTrx('invoices')
           .where({ id: invoiceId })
           .forUpdate()
           .first();
         if (!lockedInvoice) throw new Error('Invoice not found');
         assertInvoiceCollectible(lockedInvoice);
+        await assertPlanChoiceCounterpartIfPresent(finalizeTrx, lockedInvoice, { inspectStripe: true, retireConfirmable: true });
+        await require('./invoice-promo-code').assertNoPendingPromoCode(lockedInvoice, finalizeTrx);
         if (String(lockedInvoice.stripe_payment_intent_id || '')
           !== String(invoice.stripe_payment_intent_id)) {
           throw new Error('Invoice has a different active payment');
@@ -5800,9 +5930,9 @@ const StripeService = {
         err.savedCardPending = true;
         throw err;
       }
-      // The consent-stamp fence's reloadable 409 reaches the route as-is
-      // (same contract as /update-amount's staleBalance), never wrapped.
-      if (err && err.staleBalance) throw err;
+      // The consent-stamp fence and plan-choice counterpart conflict reach the
+      // route as-is (409), never wrapped as a generic finalize error.
+      if (isPassthroughFinalizeError(err)) throw err;
       logger.error(`[stripe] Finalize failed for PI ${invoice.stripe_payment_intent_id}: ${err.message}`);
       throw new Error(`Failed to finalize payment: ${err.message}`);
     }
@@ -5858,6 +5988,7 @@ const StripeService = {
         const locked = await trx('payer_statements').where({ id: statementId }).forUpdate().first();
         if (!locked) throw new Error('Statement not found');
         assertPayable(locked.status);
+        await assertStatementChildrenPayableIfPresent(statementId, trx, { lock: true });
 
         baseAmount = parseFloat(locked.total);
         const baseCents = Math.round(baseAmount * 100);
@@ -6097,6 +6228,7 @@ const StripeService = {
     if (!statement) throw new Error('Statement not found');
     if (!isPayableStatementStatus(statement.status)) throw new Error('This statement is not payable');
     if (!statement.stripe_payment_intent_id) throw new Error('Statement has no active PaymentIntent');
+    await assertStatementChildrenPayableIfPresent(statementId, db);
 
     const pm = await stripe.paymentMethods.retrieve(quote.paymentMethodId);
     const funding = pm.card?.funding || null;
@@ -6147,7 +6279,7 @@ const StripeService = {
           throw new Error('A previous card attempt left a pending card fee on this payment — please call or text us and we will clear it.');
         }
       }
-      const confirmed = await stripe.paymentIntents.confirm(statement.stripe_payment_intent_id, {}, { apiVersion: SURCHARGE_API_VERSION });
+      const confirmed = await confirmStatementPaymentUnderLock(stripe, statementId, statement.stripe_payment_intent_id, isPayableStatementStatus);
       logger.info(`[stripe] Finalized statement S-${statementId}: funding=${funding} surcharge=${surchargeCents}c total=${totalCents}c PI=${confirmed.id} status=${confirmed.status}`);
       return {
         paymentIntentId: confirmed.id,
@@ -6178,7 +6310,7 @@ const StripeService = {
    * @param {string} paymentIntentId — Stripe pi_xxx ID
    * @returns {object} payment record
    */
-  async confirmInvoicePayment(invoiceId, paymentIntentId) {
+  async confirmInvoicePayment(invoiceId, paymentIntentId, opts) {
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
 
@@ -6209,7 +6341,8 @@ const StripeService = {
     // Without this an already-issued PaymentIntent settles customer funds
     // against debt that now belongs to AP. After the paid branch so a replayed
     // PI still returns its recorded payment.
-    assertInvoiceNotWithdrawnFromCustomer(invoice);
+    assertInvoiceNotWithdrawnOrHeld(invoice, opts);
+    await assertPlanChoiceCounterpartIfPresent(db, invoice, { inspectStripe: true });
     if (invoice.status === 'processing'
       && String(invoice.stripe_payment_intent_id || '') !== String(paymentIntentId)) {
       throw new Error('Bank payment is already processing');
@@ -6433,7 +6566,7 @@ const StripeService = {
           cardBrand,
           cardLastFour: cardLastFour || bankLastFour || null,
           receiptUrl,
-        });
+        }, Object.assign({ rejectHeldInvoices: true }, opts));
         if (combinedOutcome.anchorPaymentRow) return combinedOutcome.anchorPaymentRow;
         // The anchor row can be absent only when its allocation share was
         // recorded as a residual (invoice raced terminal) — surface loudly.
@@ -6548,7 +6681,7 @@ const StripeService = {
         // Re-checked under the row lock for the same reason as the pre-lock
         // read (codex r25 P1): a Bill-To move committing between them must not
         // let this settlement through.
-        assertInvoiceNotWithdrawnFromCustomer(lockedInvoice);
+        assertInvoiceNotWithdrawnOrHeld(lockedInvoice, opts);
         if (lockedInvoice.status === 'processing'
           && String(lockedInvoice.stripe_payment_intent_id || '') !== String(paymentIntentId)) {
           throw new Error('Bank payment is already processing');
@@ -6734,13 +6867,26 @@ const StripeService = {
 
       return paymentRecord;
     } catch (err) {
-      logger.error(`[stripe] Confirm invoice payment failed: ${err.message}`, { stack: err.stack });
-      // Map Stripe decline_codes to friendly customer-facing messages.
-      const friendly = friendlyStripeError(err);
-      throw new Error(friendly);
+      rethrowOrWrapConfirmError(err);
     }
   },
 };
+
+async function assertCombinedSiblingsNoPendingPromo(siblings, conn = db) {
+  if (!Array.isArray(siblings) || !siblings.length) return;
+  const { assertNoPendingPromoCode } = require('./invoice-promo-code');
+  for (const sibling of siblings) {
+    await assertNoPendingPromoCode(sibling, conn);
+  }
+}
+
+function rethrowOrWrapConfirmError(err) {
+  if (err && err.code === 'INVOICE_CHEMICAL_ADDON_HOLD') throw err;
+  logger.error(`[stripe] Confirm invoice payment failed: ${err.message}`, { stack: err.stack });
+  // Map Stripe decline_codes to friendly customer-facing messages.
+  const friendly = friendlyStripeError(err);
+  throw new Error(friendly);
+}
 
 // Map Stripe error codes/decline_codes to friendly customer-facing messages.
 // Raw Stripe error messages are logged server-side, never returned to the customer.
@@ -6768,6 +6914,7 @@ module.exports.friendlyStripeError = friendlyStripeError;
 module.exports.isAmbiguousStripeChargeError = isAmbiguousStripeChargeError;
 module.exports.assertNoInvoiceChargeReconciliationPending = assertNoInvoiceChargeReconciliationPending;
 module.exports.claimInvoiceSavedCardCharge = claimInvoiceSavedCardCharge;
+module.exports.lockPlanChoicePairsForPaymentIntent = lockPlanChoicePairsForPaymentIntent;
 module.exports.markInvoiceSavedCardChargeAttempt = markInvoiceSavedCardChargeAttempt;
 module.exports.commitInvoiceSavedCardChargeSubmission = commitInvoiceSavedCardChargeSubmission;
 module.exports.parkInvoiceForSavedCardReconciliation = parkInvoiceForSavedCardReconciliation;
