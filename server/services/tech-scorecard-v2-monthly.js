@@ -97,8 +97,8 @@ async function readMonthlyReviewsPart(technicianId, monthWin, conn) {
        FROM review_incentive_payouts
       WHERE technician_id = ?
         AND COALESCE(status, '') NOT IN ('voided', 'cancelled', 'rejected', 'reversed')
-        AND (COALESCE(review_published_at, created_at) AT TIME ZONE 'America/New_York')::date >= ?::date
-        AND (COALESCE(review_published_at, created_at) AT TIME ZONE 'America/New_York')::date <= ?::date`,
+        AND (COALESCE(earned_at, created_at) AT TIME ZONE 'America/New_York')::date >= ?::date
+        AND (COALESCE(earned_at, created_at) AT TIME ZONE 'America/New_York')::date <= ?::date`,
     [technicianId, monthWin.from, monthWin.to],
   )).rows[0];
   const reviewCount = Number(row?.total) || 0;
@@ -185,9 +185,13 @@ async function readMonthlyScorecard(rawTechnicianId, yearMonth, opts = {}, conn 
 async function readSeasonScorecard(rawTechnicianId, year, opts = {}, conn = db) {
   const technicianId = requireTechnician(rawTechnicianId);
   requireYear(year);
+  const initialStreak = opts.consecutiveGoldPrior === undefined ? 0 : opts.consecutiveGoldPrior;
+  if (!Number.isInteger(initialStreak) || initialStreak < 0) {
+    fail('INVALID_STREAK', 'consecutiveGoldPrior must be a non-negative integer');
+  }
   const run = async (tx) => {
     const months = [];
-    let consecutiveGold = 0;
+    let consecutiveGold = initialStreak;
     for (const mm of SEASON_MONTHS) {
       const ym = `${year}-${mm}`;
       const monthly = await buildMonthlyScorecard(

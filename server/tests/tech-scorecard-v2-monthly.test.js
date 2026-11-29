@@ -106,6 +106,14 @@ describe('tech-scorecard-v2-monthly', () => {
       prizeCents: 50000,
       altPaidDaysOff: 2,
     });
+
+    // Preserving an existing Jan-Feb Gold streak (2 prior) awards $300 in March
+    const carried = await readSeasonScorecard(TECH_ID, 2027, { consecutiveGoldPrior: 2 }, mockConn);
+    expect(carried.months[0].bonusCents).toBe(30000);
+    // Verify review SQL uses earned_at (not nonexistent review_published_at)
+    const reviewSql = mockConn.raw.mock.calls.find(([sql]) => sql.includes('review_incentive_payouts'))[0];
+    expect(reviewSql).toContain('earned_at');
+    expect(reviewSql).not.toContain('review_published_at');
   });
 
   test('rejects invalid technicianId or year', async () => {
