@@ -30,6 +30,7 @@ const visitHold = require('../services/visit-hold');
 const serviceCategory = require('../services/auto-dispatch/service-category');
 const lineTech = require('../services/scheduling/line-technician');
 const territory = require('../services/territory');
+const { MOVABLE_LINES } = require('../../ops/agents/second-tech-handover');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DOC_REL = 'docs/visit-hold-and-tech-split-states.md';
@@ -110,13 +111,43 @@ function isReleasePatchCall(node) {
   return false;
 }
 
+const FILTER_METHODS = new Set(['where', 'andWhere', 'orWhere', 'whereNot', 'orWhereNot', 'having', 'orderBy', 'select', 'first']);
+
+function isFilterCall(node) {
+  return node && node.type === 'CallExpression'
+    && node.callee.type === 'MemberExpression'
+    && !node.callee.computed
+    && node.callee.property.type === 'Identifier'
+    && FILTER_METHODS.has(node.callee.property.name);
+}
+
 function subtreeHasHoldPatch(node) {
   let found = false;
-  walkAst(node, (n) => {
-    if (found) return;
-    if (n.type === 'ObjectProperty' && HOLD_COLS.has(propKeyName(n))) found = true;
-    else if (isReleasePatchCall(n)) found = true;
-  });
+  const walkPatch = (n) => {
+    if (found || !n || typeof n !== 'object') return;
+    if (isFilterCall(n)) {
+      walkPatch(n.callee.object);
+      return;
+    }
+    if (n.type === 'ObjectProperty' && HOLD_COLS.has(propKeyName(n))) {
+      found = true;
+      return;
+    }
+    if (isReleasePatchCall(n)) {
+      found = true;
+      return;
+    }
+    for (const key of Object.keys(n)) {
+      if (key === 'loc' || key === 'start' || key === 'end' || key === 'tokens' || key === 'comments') continue;
+      const val = n[key];
+      if (Array.isArray(val)) {
+        for (const child of val) if (child && typeof child.type === 'string') walkPatch(child);
+      } else if (val && typeof val.type === 'string') {
+        walkPatch(val);
+      }
+    }
+  };
+  walkPatch(node);
   return found;
 }
 
@@ -213,9 +244,10 @@ function resolvedTargetTable(knexObj, stringConsts, tableVars) {
   return null;
 }
 
-function isHoldMutationArgs(args, patchIdents) {
+function isHoldMutationArgs(args, patchIdents, stringConsts) {
   if (!args.length) return false;
-  if (args[0].type === 'StringLiteral' && HOLD_COLS.has(args[0].value)) return true;
+  const firstCol = stringFromNode(args[0], stringConsts);
+  if (firstCol && HOLD_COLS.has(firstCol)) return true;
   return args.some((arg) => subtreeHasHoldPatch(arg) || subtreeMentionsAny(arg, patchIdents));
 }
 
@@ -246,7 +278,7 @@ function hasScheduledServiceHoldWrite(source) {
     // Skip proven non-scheduled_services tables (e.g., estimate_card_holds); fail closed on unknown.
     if (targetTable && targetTable !== SCHEDULED_SERVICES_TABLE) return;
     if (method === 'merge' && !node.arguments.length) return;
-    if (isHoldMutationArgs(node.arguments, patchIdents)) writesHold = true;
+    if (isHoldMutationArgs(node.arguments, patchIdents, stringConsts)) writesHold = true;
   });
 
   return writesHold;
@@ -306,12 +338,14 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     expect(hasScheduledServiceHoldWrite("db.raw('SELECT id FROM scheduled_services ss WHERE ss.held_at = $1', [t]);")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db.raw('UPDATE scheduled_services SET status = ? WHERE held_at IS NULL', ['confirmed']);")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const p = visitHoldLive() ? { held_at: null } : {};")).toBe(false);
+    expect(hasScheduledServiceHoldWrite("async function f() { const row = await db('scheduled_services').where({ held_at: null }).first(); await db('scheduled_services').where({ id: row.id }).update({ status: row.status }); }")).toBe(false);
     // Writes to OTHER tables (not scheduled_services) -> false
     expect(hasScheduledServiceHoldWrite("db('estimate_card_holds').where({ id }).update({ held_at: now });")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const TABLE = 'disclaimed_number_holds'; db.raw(`INSERT INTO ${TABLE} (phone, held_at) VALUES ($1, now())`);")).toBe(false);
 
     // Direct, shorthand, conditional, helper, and SQL writes to scheduled_services -> true
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update('held_at', now);")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const col = 'held_at'; db('scheduled_services').where({ id }).update(col, now);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ hold_released_at });")).toBe(true);
@@ -377,14 +411,11 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     const { rows: docTableLines, catalogMap: docCatalogMap, homeTechByLine } = parseBaseServiceLineTable(doc);
     expect([...docTableLines].sort()).toEqual([...serviceCategory.CAPABILITY_CATEGORIES].sort());
     expect(docCatalogMap).toEqual(serviceCategory.CATALOG_CATEGORY_LINES);
-    expect(homeTechByLine).toEqual({
-      general: 'Tech #2',
-      mosquito: 'Tech #2',
-      rodent: 'Tech #2',
-      termite: 'Tech #2',
-      lawn: 'Adam',
-      exclusion: 'Adam',
-    });
+    const movableSet = new Set(MOVABLE_LINES);
+    const expectedHomeTech = Object.fromEntries(
+      serviceCategory.CAPABILITY_CATEGORIES.map((line) => [line, movableSet.has(line) ? 'Tech #2' : 'Adam']),
+    );
+    expect(homeTechByLine).toEqual(expectedHomeTech);
 
     const territoryLine = doc.split('\n').find((l) => l.includes('`TERRITORY_LINES`'));
     expect(territoryLine).toBeTruthy();
