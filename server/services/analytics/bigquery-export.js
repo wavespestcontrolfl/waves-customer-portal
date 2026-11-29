@@ -381,13 +381,19 @@ async function queryGscSearchData({ days = 28, domain, limit = 1000 } = {}, opti
     { name: 'limit', parameterType: { type: 'INT64' }, parameterValue: { value: String(safeLimit) } },
   ];
 
+  const siteHostExpr = `RTRIM(
+        CASE
+          WHEN STARTS_WITH(LOWER(site_url), 'sc-domain:')
+            THEN REGEXP_REPLACE(LOWER(site_url), r'^sc-domain:', '')
+          ELSE LOWER(NET.HOST(site_url))
+        END,
+        '.'
+      )`;
+
   const domainFilter = normalizedDomain
     ? `AND (
-        LOWER(COALESCE(NET.HOST(site_url), REGEXP_REPLACE(site_url, r'^sc-domain:', ''))) = @domain
-        OR ENDS_WITH(
-          LOWER(COALESCE(NET.HOST(site_url), REGEXP_REPLACE(site_url, r'^sc-domain:', ''))),
-          CONCAT('.', @domain)
-        )
+        ${siteHostExpr} = @domain
+        OR ENDS_WITH(${siteHostExpr}, CONCAT('.', @domain))
       )`
     : '';
   if (normalizedDomain) {

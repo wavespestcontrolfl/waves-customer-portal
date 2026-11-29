@@ -417,6 +417,82 @@ describe('BigQuery export read-only query helper', () => {
     });
   });
 
+  test('handles sc-domain: GSC properties before calling NET.HOST', async () => {
+    expect(bq.normalizeDomainFilter('sc-domain:WavesPestControl.com')).toBe('wavespestcontrol.com');
+
+    const fetchFn = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        jobComplete: true,
+        cacheHit: false,
+        totalBytesProcessed: '1024',
+        schema: {
+          fields: [
+            { name: 'data_date', type: 'DATE' },
+            { name: 'site_url', type: 'STRING' },
+            { name: 'url', type: 'STRING' },
+            { name: 'query', type: 'STRING' },
+            { name: 'clicks', type: 'INT64' },
+            { name: 'impressions', type: 'INT64' },
+            { name: 'ctr', type: 'FLOAT64' },
+            { name: 'avg_position', type: 'FLOAT64' },
+          ],
+        },
+        rows: [
+          {
+            f: [
+              { v: '2026-11-28' },
+              { v: 'sc-domain:wavespestcontrol.com' },
+              { v: 'https://www.wavespestcontrol.com/' },
+              { v: 'waves pest control' },
+              { v: '18' },
+              { v: '200' },
+              { v: '0.09' },
+              { v: '1.4' },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const result = await bq.queryGscSearchData(
+      { days: 7, domain: 'sc-domain:wavespestcontrol.com', limit: 10 },
+      {
+        fetchFn,
+        getAccessToken: async () => 'token',
+        now: new Date('2026-11-29T02:00:00Z'),
+        env: {
+          GOOGLE_BIGQUERY_PROJECT_ID: 'waves-analytics-prod',
+          GSC_BIGQUERY_DATASET: 'searchconsole',
+        },
+      }
+    );
+
+    const body = JSON.parse(fetchFn.mock.calls[0][1].body);
+    expect(body.query).toContain("WHEN STARTS_WITH(LOWER(site_url), 'sc-domain:')");
+    expect(body.query).toContain("THEN REGEXP_REPLACE(LOWER(site_url), r'^sc-domain:', '')");
+    expect(body.query).toContain('ELSE LOWER(NET.HOST(site_url))');
+    expect(body.query).not.toContain('COALESCE(NET.HOST(site_url)');
+    expect(body.queryParameters).toContainEqual({
+      name: 'domain',
+      parameterType: { type: 'STRING' },
+      parameterValue: { value: 'wavespestcontrol.com' },
+    });
+    expect(result.rows).toEqual([
+      {
+        data_date: '2026-11-28',
+        site_url: 'sc-domain:wavespestcontrol.com',
+        url: 'https://www.wavespestcontrol.com/',
+        query: 'waves pest control',
+        clicks: 18,
+        impressions: 200,
+        ctr: 0.09,
+        avg_position: 1.4,
+      },
+    ]);
+  });
+
   test('rejects hostile or wildcard domain filters in queryGscSearchData', async () => {
     for (const badDomain of ["wavespestcontrol.com' OR 1=1 --", '%waves%', 'not_a_domain']) {
       await expect(
