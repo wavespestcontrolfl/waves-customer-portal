@@ -13,6 +13,7 @@ import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import useAskDraftHold from '../../hooks/useAskDraftHold';
 import { renderAnswerInline } from '../admin/answerInline';
 import TechInstantAnswers from './TechInstantAnswers';
+import TechSnapId from './TechSnapId';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // Waves Admin look (DECISIONS 2026-10-03): ink and stone surfaces; `teal` is the ink accent.
@@ -280,6 +281,9 @@ export default function TechIntelligenceBar() {
 
       {/* Instant answers — deterministic chips, never the AI query route */}
       <TechInstantAnswers techFetch={techFetch} expanded={expanded} response={response} loading={loading} />
+
+      {/* Vision Snap-to-ID — gated 1-tap photo identifier (pest / weed / label / gate code) */}
+      <TechSnapId techFetch={techFetch} />
 
       {/* Loading */}
       {loading && (
