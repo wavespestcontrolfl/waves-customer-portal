@@ -21,6 +21,8 @@
 const logger = require('../logger');
 const { readCountyConstruction } = require('../pricing-engine/structural-facts');
 const MODELS = require('../../config/models');
+const { anthropicMaxTokens } = require('../llm/anthropic-wire');
+const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
 const { lookupParcelByPoint, parcelGisTimeoutMs } = require('./parcel-gis');
 const { condoUnitFolioLive, lookupBusinessIdentityLive, commercialSuiteSizingLive } = require('../../config/feature-gates');
 const { lookupCountyParcelByPoint, unitParcelFromAggregate, unitParcelFromAggregateRow, normalizeUnitId, lookupCountyParcelAttributesById, queryStreetSitusAddresses, countyUseDescToPropertyType, dorMajorCategory, normalizeCountyName } = require('./county-parcel-gis');
@@ -277,9 +279,9 @@ async function lookupStoriesEvidenceFromAI(address, hints = {}, options = {}) {
     // default 2x-3x cost/latency multiplier on transient errors (degrades to null).
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 });
 
-    const resp = await client.messages.create({
+    const resp = await ledgerCall('anthropic', MODELS.WORKHORSE, () => client.messages.create({
       model: MODELS.WORKHORSE,
-      max_tokens: 1024,
+      max_tokens: anthropicMaxTokens(MODELS.WORKHORSE, 1024),
       tools: [{
         type: 'web_search_20250305',
         name: 'web_search',
@@ -289,7 +291,7 @@ async function lookupStoriesEvidenceFromAI(address, hints = {}, options = {}) {
         role: 'user',
         content: buildPrompt(address, hints),
       }],
-    }, { timeout: timeoutMs });
+    }, { timeout: timeoutMs }), { laneId: 'property_trio' });
 
     const elapsedMs = Date.now() - t0;
 
@@ -297,6 +299,7 @@ async function lookupStoriesEvidenceFromAI(address, hints = {}, options = {}) {
     // text answer; we want the last text-type block in the content array.
     const textBlock = (resp.content || []).filter((b) => b.type === 'text').pop();
     if (!textBlock?.text) {
+      ledgerCallRejected(resp, 'empty_text');
       logger.warn('[ai-stories] no text block in response', {
         elapsedMs,
         blockTypes: (resp.content || []).map((b) => b.type),
@@ -306,6 +309,7 @@ async function lookupStoriesEvidenceFromAI(address, hints = {}, options = {}) {
 
     const parsed = parseStoriesJSON(textBlock.text);
     if (!parsed) {
+      ledgerCallRejected(resp, 'invalid_json');
       logger.warn('[ai-stories] could not parse JSON', {
         elapsedMs,
         textLength: textBlock.text.length,

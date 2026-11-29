@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
+import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import {
@@ -3256,6 +3257,7 @@ function RestockRequestsTab({
   const [, setSearchParams] = useSearchParams();
 
   const [requests, setRequests] = useState([]);
+  const [ordersRefreshId, setOrdersRefreshId] = useState(0);
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
   // unpinned render. A saved request always includes its terminal state.
@@ -3361,6 +3363,7 @@ function RestockRequestsTab({
         }[action] || "Request cancelled",
       );
       await load();
+      setOrdersRefreshId((n) => n + 1);
       onUpdate && onUpdate();
     } catch (err) {
       const said = err.details?.error || err.message;
@@ -3379,10 +3382,18 @@ function RestockRequestsTab({
     }
   }
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Restock requests</h3>
+    <>
+      {canAuthor && (
+        <StickerMuleAutoOrderCard
+          showToast={showToast}
+          refreshId={refreshId}
+          ordersRefreshId={ordersRefreshId}
+        />
+      )}
+      <Card className="p-5 mb-3">
+        <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
+          <div>
+            <h3 className="m-0 text-zinc-900">Restock requests</h3>
           <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
             Product requests for inventory needs.
           </p>
@@ -3535,11 +3546,13 @@ function RestockRequestsTab({
                 : "Vendor cancellation recorded. The request is cancelled.",
             );
             await load();
+            setOrdersRefreshId((n) => n + 1);
             onUpdate && onUpdate();
           }}
         />
       )}
-    </Card>
+      </Card>
+    </>
   );
 }
 
@@ -3843,6 +3856,7 @@ function AutoReorderEditor({
   showToast,
   onInventoryChanged,
 }) {
+  const navigate = useNavigate();
   const [autoForm, setAutoForm] = useState({
     autoReorderEnabled: !!product.autoReorderEnabled,
     autoReorderVendorId: product.autoReorderVendorId || "",
@@ -3997,6 +4011,28 @@ function AutoReorderEditor({
           );
         })}
       </div>
+      {(() => {
+        const picked = vendors.find(
+          (v) => String(v.id) === String(autoForm.autoReorderVendorId),
+        );
+        const isStickerMule =
+          Number(picked?.code) === 25 ||
+          /sticker\s*mule/i.test(String(picked?.name || ""));
+        if (!isStickerMule) return null;
+        return (
+          <div className="mt-[6px] text-ui-caption text-ink-secondary">
+            Sticker Mule auto-reorder switch and spending limits are managed on the{" "}
+            <button
+              type="button"
+              className="underline text-zinc-900 bg-transparent border-0 p-0 cursor-pointer"
+              onClick={() => navigate({ search: "?tab=restock" })}
+            >
+              Restock tab
+            </button>
+            .
+          </div>
+        );
+      })()}
     </div>
   );
 }

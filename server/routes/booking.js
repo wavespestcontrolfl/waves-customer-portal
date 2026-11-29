@@ -1218,6 +1218,32 @@ function verifyCaptureToken(token, ipKey = '', now = Date.now()) {
 // by. Drives the soft "no route near you that day yet" messaging downstream.
 const NEARBY_DETOUR_MINUTES = 15;
 
+// Voice-only proximity marker computed from confirmed occupancy assigned to the
+// offered technician (never unassigned visits, never holds, fails closed when
+// occupancy is unavailable). Non-voice callers never pass includeVoiceAreaCue
+// and stay byte-for-byte identical.
+function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
+  if (!includeVoiceAreaCue) return slot;
+  const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
+  const techId = slot && slot.technician_id != null ? String(slot.technician_id) : '';
+  const rows = occupiedByDate && typeof occupiedByDate.get === 'function'
+    ? (occupiedByDate.get(slot.date) || [])
+    : null;
+  const hasAssignedStop = Boolean(
+    rows && techId && rows.some((row) => (
+      !row.hold
+      && row.technician_id != null
+      && String(row.technician_id) === techId
+      && row.lat != null
+      && row.lng != null
+      && Number.isFinite(Number(row.lat))
+      && Number.isFinite(Number(row.lng))
+    )),
+  );
+  const inArea = hasAssignedStop && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MINUTES;
+  return { ...slot, tech_already_in_area: inArea };
+}
+
 // Whole-hour windows offered on a day with no existing stops, so a customer
 // who picks/searches an otherwise-empty day gets real choice across the open
 // block instead of just the 8 AM gap start. Shared grid
@@ -1893,7 +1919,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2413,7 +2439,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // rain_tier is internal ranking state too (customer-rain-rank.js); a
     // tier above 0 rides out as display_tier, which the picker sorts by
     // first (it re-sorts this list by nearby, then rank).
-    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withDisplayTier(slot, rain_tier)),
+    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withVoiceAreaCue(withDisplayTier(slot, rain_tier), occupiedByDate, includeVoiceAreaCue)),
     days,
     nearby: days.some(d => d.nearby),
     total_feasible: totalFeasible,
@@ -7976,6 +8002,7 @@ module.exports._internals = {
   applyReserviceProfile,
   businessDayHorizonEnd,
   NEARBY_DETOUR_MINUTES,
+  withVoiceAreaCue,
   RESERVICE_EMPTY_DAY_PENALTY_MINUTES,
   RESERVICE_IDLE_WEIGHT,
   RESERVICE_LATENCY_BUSINESS_DAYS,
