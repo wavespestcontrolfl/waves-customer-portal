@@ -764,6 +764,7 @@ module.exports = {
   CHECK_INTERVAL_DAYS,
   TOOL_ALERT_TYPES,
   TruckCheckError,
+  isConsultation,
   truckForTechnician,
   kitForTruck,
   lastCheckForTruck,

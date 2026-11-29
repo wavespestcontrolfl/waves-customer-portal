@@ -75,6 +75,7 @@ const { guardedCoordSelects } = require('./day-stops');
 const { travelGapEnabled, travelGapConflicts } = require('./travel-gap');
 const { multiTechConfirmLive } = require('../../config/feature-gates');
 const { ensureCatalogLoaded, stopExpectedMinutesSync } = require('./expected-service-minutes');
+const { loadRowRampMap, applyCandidateRampMinutes, rampFromMap } = require('./tech-ramp');
 const { occupiedRows, allocationKey } = require('./visit-capacity');
 const logger = require('../logger');
 const { etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
@@ -595,7 +596,7 @@ async function findConflictingVisits({
 
   if (travel !== undefined && travelGapEnabled()) {
     return withMakeRoomDestinations(await withInterviewConflicts(await findConflictingVisitsWithTravel({
-      db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId,
+      db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId, technicianId,
     }), { db, date, windowStart, windowEnd, includeInterviews }), destinations);
   }
 
@@ -865,7 +866,7 @@ function stopCreditResolver(rows) {
  * inert (whereNotNull).
  */
 async function findConflictingVisitsWithTravel({
-  db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId = null,
+  db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId = null, technicianId,
 }) {
   const candStart = timeToMinutes(windowStart);
   const candEnd = timeToMinutes(windowEnd);
@@ -908,6 +909,9 @@ async function findConflictingVisitsWithTravel({
     .orderBy('scheduled_services.window_start', 'asc');
   if (!Array.isArray(rows)) return [];
 
+  const rampMap = await loadRowRampMap(db, rows, travel, technicianId);
+  applyCandidateRampMinutes(candidate, travel, rampMap, candidateWindowMinutes, technicianId);
+
   const stopExpectedMinutes = stopCreditResolver(rows);
 
   const stops = [];
@@ -930,7 +934,7 @@ async function findConflictingVisitsWithTravel({
       // 2026-09-23) — service_key_snapshot first, else services.name =
       // service_type; no match falls back to the window length.
       windowMinutes: endMin - startMin,
-      expectedMinutes: stopExpectedMinutes(row, endMin - startMin),
+      expectedMinutes: stopExpectedMinutes(row, endMin - startMin) + rampFromMap(rampMap, row.technician_id),
       row,
     });
   }
@@ -1019,15 +1023,20 @@ async function listOccupiedWindows({
   // expected-minutes credit — the same one the commit probe credits — or
   // the mirror refuses a packed-after-stop start the commit would accept
   // (push-audit P1). The dark (coordless) path keeps its statement set.
-  if (withCoords) await ensureCatalogLoaded(db);
-  const stopExpectedMinutes = withCoords ? stopCreditResolver(rows) : null;
+  let rampMap = null;
+  let stopExpectedMinutes = null;
+  if (withCoords) {
+    await ensureCatalogLoaded(db);
+    rampMap = await loadRowRampMap(db, rows);
+    stopExpectedMinutes = stopCreditResolver(rows);
+  }
 
   const out = [];
   for (const row of occupiedRows(rows)) {
     const startMin = timeToMinutes(row.window_start);
     if (startMin == null) continue;
     const endMin = timeToMinutes(row.window_end);
-    const durationMin = Number(row.estimated_duration_minutes) > 0
+    const durationMin = Number.isFinite(Number(row.estimated_duration_minutes)) && Number(row.estimated_duration_minutes) > 0
       ? Number(row.estimated_duration_minutes)
       : DEFAULT_DURATION_MINUTES;
     const effectiveEnd = row.endMin ?? (endMin != null ? endMin : startMin + durationMin);
@@ -1038,7 +1047,7 @@ async function listOccupiedWindows({
       endMin: effectiveEnd,
       ...(stopExpectedMinutes ? {
         windowMinutes: effectiveEnd - startMin,
-        expectedMinutes: stopExpectedMinutes(row, effectiveEnd - startMin),
+        expectedMinutes: stopExpectedMinutes(row, effectiveEnd - startMin) + rampFromMap(rampMap, row.technician_id),
         // A live hold never shadows a committed neighbour (travel-gap.js).
         hold: row.reservation_expires_at != null && row.customer_id == null,
       } : {}),

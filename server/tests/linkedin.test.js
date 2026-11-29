@@ -324,8 +324,9 @@ describe('createPost article thumbnail (Images API)', () => {
   test('a mixed-case scheme (HTTPS://) on a failed fetch is still kept out of the warning', async () => {
     const calls = mockRoutes();
     const shouted = 'HTTPS://cdn.example.com/social-media/x.jpg?sig=s3cret';
+    const canonical = shouted.replace(/^HTTPS:/i, 'https:');
     const realFetch = global.fetch;
-    global.fetch = jest.fn(async (url, opts) => (String(url) === shouted
+    global.fetch = jest.fn(async (url, opts) => (String(url) === canonical
       ? { ok: false, status: 403, headers: { get: () => null }, text: async () => '' }
       : realFetch(url, opts)));
     const warn = jest.spyOn(require('../services/logger'), 'warn').mockImplementation(() => {});

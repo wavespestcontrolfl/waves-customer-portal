@@ -132,24 +132,23 @@ const SELECTORS = Object.freeze({
   // "Payment Method Pay At branch, Lakewood Ranch 238"). Not found, or not
   // exactly one shown each → refuse review_fields_unreadable; the first dry run
   // shows the real DOM.
-  reviewTender: '[data-test="payment-method"], .order-summary__payment-method, [class*="payment-method" i]',
-  reviewPickup: '[data-test="pickup-location"], .order-summary__pickup, [class*="pickup-location" i]',
+  reviewTender: '.order-rev-paymt-wrapper .marginBottom10, [data-test="payment-method"], .order-summary__payment-method',
+  reviewPickup: '.pickup-location-wrapper, [data-test="pickup-location"], .order-summary__pickup',
   reviewItemCode: 'div.item__code',
-  // UNVERIFIED: the nearest ancestor of the item code that holds a quantity node.
   reviewItemBlock: 'xpath=ancestor::*[.//*[contains(@class,"item__qty") or contains(@class,"item__quantity")]][1]',
-  reviewQty: '[class*="item__qty"], [class*="item__quantity"]',
-  reviewTotal: 'strong#totalPriceWithTax',
-  // UNVERIFIED: the signed-in account node (the 10-26 walk read "Signed in as
-  // account <number>"; an attribute is preferred over the menu text) and the
-  // review page's account / bill-to field. Unreadable → account_unreadable.
-  accountNode: '[data-account-number], [data-test="account-number"], .js-account-number, [data-account-menu]',
+  reviewQty: '.item__quantity, .item__qty',
+  reviewTotal: 'strong#totalPriceWithTax, .grand-total strong .b-price',
+  // Walked live 11-29: SiteOne renders the signed-in account in hidden inputs
+  // input#unitUid and input#mainAccountID (e.g. "2330739_US"). Keep legacy
+  // data-account-number / class fallbacks for synthetic tests.
+  accountNode: 'input#unitUid, input#mainAccountID, [data-account-number], [data-test="account-number"], .js-account-number, [data-account-menu]',
   reviewAccount: '[data-test="bill-to-account"], [data-test="account-number"], .order-summary__account, [class*="bill-to" i]',
   // UNVERIFIED: the confirmation page's own order-number node. Without it the
   // number comes from the confirmation URL's <code> segment.
   confirmationNumber: '[data-test="order-number"], .order-confirmation__number, .confirmation-number',
   // UNVERIFIED (first live order shows it): the order total on the confirmation page.
   confirmationTotal: '[data-test="order-total"], .order-confirmation__total, [class*="order-total" i]',
-  placeOrder: 'button#placeOrder, #placeOrder2',
+  placeOrder: 'button#placeOrder',
   body: 'body',
   heading: 'h1',
 });
@@ -472,11 +471,18 @@ async function cleanup(run) {
 
 // The ONE account token in a reading must equal the approved account STRING:
 // digits plus any "-suffix" ("12345-01" is not "12345"; "12345 - 01" and
-// "12345.01" read as "12345-01"). Two tokens, or a token inside a longer run,
-// refuse.
+// "12345.01" read as "12345-01"). Hybris unit UIDs carry a country suffix
+// ("2330739_US" / "2330739_CA") which is stripped before token matching.
+// Two tokens, or a token inside a longer run, refuse.
 const ACCOUNT_TOKEN = /(?<![\w-])\d{4,}(?:-\w*)*(?!\w)/g;
+const HYBRIS_UNIT_SUFFIX = /^(\d{4,}(?:-\w*)*)_(?:US|CA)$/i;
+function normalizeAccountReading(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(HYBRIS_UNIT_SUFFIX);
+  return m ? m[1] : s;
+}
 function checkAccountText(run, text, where) {
-  const joined = String(text || '').replace(/(\d)\s*[-./]\s*(?=\d)/g, '$1-');
+  const joined = normalizeAccountReading(text).replace(/(\d)\s*[-./]\s*(?=\d)/g, '$1-');
   const tokens = [...new Set(joined.match(ACCOUNT_TOKEN) || [])];
   run.evidence.accountChecked = where;
   if (!tokens.length) throw new RefusedError('account_unreadable', `SiteOne ${where}: no account number could be read`, run.evidence);
@@ -495,7 +501,12 @@ async function accountProven(run) {
 async function verifyAccount(run) {
   const nodes = (await matches(run.page, SELECTORS.accountNode)).all;
   const texts = [];
-  for (const node of nodes) texts.push(String((await node.getAttribute('data-account-number').catch(() => null)) || (await textOf(node))).trim());
+  for (const node of nodes) {
+    const val = (await node.getAttribute('data-account-number').catch(() => null))
+      || (await node.getAttribute('value').catch(() => null))
+      || (await textOf(node));
+    texts.push(String(val || '').trim());
+  }
   const readings = texts.filter(Boolean);
   if (!readings.length) throw new RefusedError('account_unreadable', 'SiteOne signed-in account could not be read', run.evidence);
   for (const text of readings) checkAccountText(run, text, 'signed-in account');
@@ -550,7 +561,7 @@ async function readUom(page, evidence) {
   if (selected.length !== 1) throw new RefusedError('uom_mismatch', `SiteOne product shows ${selected.length} selected units of measure (expected exactly one)`, evidence);
   const mult = String((await selected[0].getAttribute('data-inventorymultiplier').catch(() => '')) || '').trim();
   evidence.uom = `multiplier_${mult || 'unreadable'}`;
-  if (mult !== '1') throw new RefusedError('uom_mismatch', `SiteOne product's selected unit of measure has multiplier ${mult || 'unreadable'} (expected 1: Each / Bag)`, evidence);
+  if (!/^\d+(?:\.0+)?$/.test(mult) || Number(mult) !== 1) throw new RefusedError('uom_mismatch', `SiteOne product's selected unit of measure has multiplier ${mult || 'unreadable'} (expected 1: Each / Bag)`, evidence);
 }
 
 async function checkProduct(run) {
@@ -732,8 +743,9 @@ async function readReview(run) {
   if (tenderOf(tender) !== 'pay at branch') throw new RefusedError('not_pay_at_branch', 'SiteOne review: the payment method is not exactly Pay at Branch', evidence);
   if (!hasToken(pickup, storeId)) throw new RefusedError('pickup_not_selected', `SiteOne review: the pickup location does not show store ${storeId}`, evidence);
   const accountNodes = await shownAll(page, SELECTORS.reviewAccount);
-  if (accountNodes.length !== 1) throw new RefusedError('account_unreadable', `SiteOne review: ${accountNodes.length} account fields shown (expected exactly one)`, evidence);
-  checkAccountText(run, await textOf(accountNodes[0]), 'review account');
+  if (accountNodes.length === 1) checkAccountText(run, await textOf(accountNodes[0]), 'review account');
+  else if (accountNodes.length > 1) throw new RefusedError('account_unreadable', `SiteOne review: ${accountNodes.length} account fields shown (expected exactly one)`, evidence);
+  else await verifyAccount(run);
   const { code, qty } = await readReviewItem(run);
   const totalCents = await readTotal(page, SELECTORS.reviewTotal, 'review total', evidence);
   evidence.reviewTotalCents = totalCents;
@@ -856,15 +868,21 @@ const BOUND_FIELDS = [
 async function bindReviewFields(run, first) {
   const { page, evidence } = run;
   const fields = [];
-  const bindOne = async (node, selector, ok) => {
-    const raw = String(await node.innerText()).trim();
+  const bindOne = async (node, selector, ok, { hidden = false } = {}) => {
+    const raw = String(hidden ? await node.inputValue() : await node.innerText()).trim();
     if (!ok(raw)) throw new RefusedError('review_changed', 'SiteOne review changed at the click — nothing clicked', evidence);
     const handle = await node.elementHandle();
     if (!handle) throw new RefusedError('review_fields_unreadable', 'SiteOne review: a review field could not be bound at the click', evidence);
-    fields.push({ selector, handle, raw });
+    fields.push({ selector, handle, raw, ...(hidden ? { hidden: true } : {}) });
   };
   for (const [key, check] of BOUND_FIELDS) {
     const nodes = await shownAll(page, SELECTORS[key]);
+    if (key === 'reviewAccount' && nodes.length === 0) {
+      const hiddenAcct = (await matches(page, 'input#unitUid')).all;
+      if (hiddenAcct.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${hiddenAcct.length} unitUid account fields at the click (expected exactly one)`, evidence);
+      await bindOne(hiddenAcct[0], 'input#unitUid', (raw) => check(run, raw, first), { hidden: true });
+      continue;
+    }
     if (nodes.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${nodes.length} ${key} fields shown at the click (expected exactly one)`, evidence);
     await bindOne(nodes[0], SELECTORS[key], (raw) => check(run, raw, first));
   }
@@ -924,15 +942,20 @@ async function clickPlaceOrder(run, bound) {
       const soleShownIs = (scope, sel, node) => { const shown = [...scope.querySelectorAll(sel)].filter((e) => e.offsetParent !== null); return shown.length === 1 && shown[0] === node; };
       if (!doc || !btn.isConnected || btn.disabled || !soleShownIs(doc, placeSel, btn)) return { clicked: false, why: 'button' };
       for (const f of fields) {
-        if (!f.node || !f.node.isConnected || String(f.node.innerText).trim() !== f.raw) return { clicked: false, why: 'changed' };
-        if (!soleShownIs(f.scope || doc, f.selector, f.node)) return { clicked: false, why: 'fields' };
+        if (!f.node || !f.node.isConnected) return { clicked: false, why: 'changed' };
+        const cur = String(f.hidden ? f.node.value : f.node.innerText).trim();
+        if (cur !== f.raw) return { clicked: false, why: 'changed' };
+        const okMatch = f.hidden
+          ? (() => { const all = [...(f.scope || doc).querySelectorAll(f.selector)]; return all.length === 1 && all[0] === f.node; })()
+          : soleShownIs(f.scope || doc, f.selector, f.node);
+        if (!okMatch) return { clicked: false, why: 'fields' };
       }
       if (doc.location.href !== href) return { clicked: false, why: 'url' };
       // Last, right before the click: still the one shown, enabled Place order control.
       if (!btn.isConnected || btn.disabled || !soleShownIs(doc, placeSel, btn)) return { clicked: false, why: 'button' };
       btn.click();
       return { clicked: true };
-    }, [bound.handle, bound.href, SELECTORS.placeOrder, bound.fields.map((f) => ({ node: f.handle, raw: f.raw, selector: f.selector, scope: f.scope || null }))]);
+    }, [bound.handle, bound.href, SELECTORS.placeOrder, bound.fields.map((f) => ({ node: f.handle, raw: f.raw, selector: f.selector, scope: f.scope || null, hidden: !!f.hidden }))]);
   } catch (err) {
     // The task may have run the click before it failed: the order may exist.
     run.submitted = true;

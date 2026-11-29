@@ -186,9 +186,10 @@ async function buildWavesAiSummaryContext({
   sinceLastVisit,
   now = new Date(),
   knex = db,
+  preloadedRows = null,
 } = {}) {
   if (!record?.id) return undefined;
-  const { findings: rows, applications } = await loadAiSummaryRows(record.id, knex);
+  const { findings: rows, applications } = preloadedRows || await loadAiSummaryRows(record.id, knex);
   // Only the rows a customer may see (finding-provenance.js): a bare title
   // can be a line of the raw technician note.
   const findings = provenFindingRows(rows, record.structured_notes);
@@ -233,6 +234,7 @@ module.exports = {
   buildAiSummaryFacts,
   buildFallbackAiSummary,
   buildWavesAiSummaryContext,
+  loadAiSummaryRows,
   stableStringify,
   validateSummary,
 };

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// Lawn re-service Fast Complete routing (GATE_LAWN_RESERVICE_FAST_COMPLETE): an
+// Lawn re-service Fast Complete routing: an
 // open lawn_re_service visit (a typed one_time_lawn_treatment completion) opens
-// the one-screen sheet when `lawnReserviceFastCompleteEnabled` rides the
-// schedule payload as true; everything else keeps today's route, the Dispatch
+// the one-screen sheet; everything else keeps today's route, the Dispatch
 // typed-completion deep link.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -76,8 +75,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
-it('opens the lawn re-service Fast Complete sheet when the gate rides the schedule payload as true', async () => {
-  rows = [row('svc-lawn-on', { lawnReserviceFastCompleteEnabled: true })];
+it('opens the lawn re-service Fast Complete sheet for an eligible open visit', async () => {
+  rows = [row('svc-lawn-on')];
   mount();
   fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
   expect(await screen.findByText('Lawn re-service sheet for svc-lawn-on')).toBeInTheDocument();
@@ -90,24 +89,14 @@ it.each([
   [undefined, 'false'],
   ['true', 'false'],
 ])('passes reserviceAsksEnabled %s to the lawn re-service sheet as %s', async (flag, expected) => {
-  rows = [row('svc-lawn-asks', { lawnReserviceFastCompleteEnabled: true, ...(flag === undefined ? {} : { reserviceAsksEnabled: flag }) })];
+  rows = [row('svc-lawn-asks', { ...(flag === undefined ? {} : { reserviceAsksEnabled: flag }) })];
   mount();
   fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
   const sheet = (await screen.findByText('Lawn re-service sheet for svc-lawn-asks')).closest('[data-reservice-asks]');
   expect(sheet.getAttribute('data-reservice-asks')).toBe(expected);
 });
 
-it('keeps today\'s Dispatch deep link when the gate is false or absent', async () => {
-  rows = [row('svc-lawn-off', { lawnReserviceFastCompleteEnabled: false }), row('svc-lawn-absent')];
-  mount();
-  fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
-  // Two open services: the picker lists them, and the tapped row goes to the deep link.
-  fireEvent.click(await screen.findByText('Fixture svc-lawn-off'));
-  await waitFor(() => expect(assign).toHaveBeenCalledWith('/admin/dispatch?tab=schedule&date=2099-01-01&completeService=svc-lawn-off'));
-  expect(screen.queryByText(/Lawn re-service sheet/)).not.toBeInTheDocument();
-});
-
-it('keeps the deep link for a typed lawn visit that is not a re-service even with the gate on', async () => {
+it('keeps the deep link for a typed lawn visit that is not a re-service', async () => {
   rows = [row('svc-lawn-onetime', {
     lawnReserviceFastCompleteEnabled: true,
     serviceType: 'One-Time Lawn Treatment',
@@ -119,14 +108,13 @@ it('keeps the deep link for a typed lawn visit that is not a re-service even wit
   expect(screen.queryByText(/Lawn re-service sheet/)).not.toBeInTheDocument();
 });
 
-it('does not route a pest re-service or a tree & shrub visit to the lawn sheet', async () => {
+it('does not route a tree & shrub visit to the lawn sheet', async () => {
   rows = [row('svc-ts', {
-    lawnReserviceFastCompleteEnabled: true,
     completionProfile: { category: 'lawn_care', serviceKey: 'tree_shrub_program', findingsType: 'tree_shrub' },
   })];
   mount();
   fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
-  await waitFor(() => expect(assign).toHaveBeenCalledWith('/admin/dispatch?tab=schedule&date=2099-01-01&completeService=svc-ts'));
+  expect(await screen.findByText('Tree and shrub sheet for svc-ts')).toBeInTheDocument();
   expect(screen.queryByText(/Lawn re-service sheet/)).not.toBeInTheDocument();
 });
 

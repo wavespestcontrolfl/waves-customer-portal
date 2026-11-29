@@ -141,6 +141,36 @@ function captureBookingAttribution() {
   } catch { return null; }
 }
 
+const normalizeSlotHHMM = (t) => String(t || '').trim().slice(0, 5);
+
+function pickSlotFromDay(days, wantDate, wantTime) {
+  const day = (days || []).find((d) => d.date === wantDate);
+  const slots = day?.slots || [];
+  if (!day || !slots.length) return null;
+  const target = normalizeSlotHHMM(wantTime);
+  const exact = slots.find((s) => normalizeSlotHHMM(s.start_time) === target);
+  if (exact) return { day, slot: exact, exact: true };
+  const later = slots.find((s) => normalizeSlotHHMM(s.start_time) >= target) || slots[0];
+  return { day, slot: later, exact: false };
+}
+
+function buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate }) {
+  const params = new URLSearchParams({
+    ...bookingOfferAddress(address),
+    service_type: service.id,
+    duration_minutes: String(service.duration),
+    expand: 'open',
+    date_from: wantDate,
+    date_to: wantDate,
+  });
+  if (estimateIdParam) params.set('estimate_id', estimateIdParam);
+  if (coords?.lat && coords?.lng) {
+    params.set('lat', String(coords.lat));
+    params.set('lng', String(coords.lng));
+  }
+  return params;
+}
+
 export default function PublicBookingPage() {
   // Glass like every other customer surface (owner 2026-09-03 — supersedes
   // the 2026-07-21 marketing-chrome exception; the page is no longer
@@ -308,9 +338,11 @@ export default function PublicBookingPage() {
     // AI-search/browse/open-day slot sources so step 2 refetches for the
     // new scope.
     setAvailability([]);
+    setAvailabilityLoaded(false);
     setRankedSlots([]);
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     setSearchResult(null);
     setBrowseDays(null);
     // Bump the same sequence the address edit uses: any IN-FLIGHT
@@ -322,11 +354,14 @@ export default function PublicBookingPage() {
   const [address, setAddress] = useState({ line1: '', line2: '', formatted: '', city: '', state: 'FL', zip: '' });
   const [coords, setCoords] = useState(null);
   const [availability, setAvailability] = useState([]);
+  const [availabilityLoaded, setAvailabilityLoaded] = useState(false);
   // Engine-ranked picks from the same response (the shared picker's "Our
   // best times" strip); cleared with availability.
   const [rankedSlots, setRankedSlots] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const [slotMovedNotice, setSlotMovedNotice] = useState('');
+  const appliedSlotParamRef = useRef(false);
   const [contact, setContact] = useState({ firstName: '', lastName: '', phone: '', email: '' });
   const [notes, setNotes] = useState('');
   const [existingCustomerId, setExistingCustomerId] = useState(null);
@@ -400,9 +435,11 @@ export default function PublicBookingPage() {
     // invalidator, this is belt-and-suspenders for the date-race path).
     latestPickedDateRef.current = null;
     setAvailability([]);
+    setAvailabilityLoaded(false);
     setRankedSlots([]);
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     setExistingCustomerId(null);
     setAddressMayMatchCustomer(false);
     setContact({ firstName: '', lastName: '', phone: '', email: '' });
@@ -422,6 +459,7 @@ export default function PublicBookingPage() {
     if (!service || !address.line1) return;
     const seq = addressLookupSeqRef.current;
     setLoading(true);
+    setAvailabilityLoaded(false);
     setError('');
     setNoTimesOffered(false);
     try {
@@ -460,6 +498,7 @@ export default function PublicBookingPage() {
       if (data.capture_token) captureTokenRef.current = data.capture_token;
       setAvailability(data.days || []);
       setRankedSlots(data.slots || []);
+      setAvailabilityLoaded(true);
       // Fire once per resolved address: loadAvailability re-runs when the server
       // returns coords for a manually typed address (setCoords → new callback
       // identity → step-2 effect re-fetches), which would otherwise double-count
@@ -487,6 +526,7 @@ export default function PublicBookingPage() {
       if (seq !== addressLookupSeqRef.current) return;
       setError(err.message);
       setAvailability([]);
+    setAvailabilityLoaded(false);
     setRankedSlots([]);
     } finally {
       // Only the current request owns the loading flag.
@@ -566,6 +606,75 @@ export default function PublicBookingPage() {
   useEffect(() => {
     if (step === 2) loadAvailability();
   }, [step, loadAvailability]);
+
+  // Restore ?slot=YYYY-MM-DD|HH:MM from abandoned-booking recovery links once
+  // availability loads; if the recovered date is outside the default window,
+  // check that date directly before falling back to an earlier-window slot.
+  useEffect(() => {
+    if (appliedSlotParamRef.current || !availabilityLoaded) return;
+    const raw = searchParams.get('slot');
+    const [wantDate, wantTime] = String(raw || '').split('|');
+    if (!wantDate || !wantTime) { appliedSlotParamRef.current = true; return; }
+
+    const applyPick = (day, slot, notice = '') => {
+      appliedSlotParamRef.current = true;
+      setSelectedDate(day.date);
+      setSelectedSlot({ ...slot, date: day.date, fullDate: day.fullDate });
+      setSlotMovedNotice(notice);
+    };
+    const fallbackInWindow = () => {
+      const openings = availability.flatMap((d) => (d.slots || []).map((sl) => ({ day: d, slot: sl })));
+      const target = normalizeSlotHHMM(wantTime);
+      const later = openings.find(({ day: d, slot: sl }) => (
+        d.date > wantDate || (d.date === wantDate && normalizeSlotHHMM(sl.start_time) >= target)
+      ));
+      const pick = later || openings[0];
+      if (!pick) { appliedSlotParamRef.current = true; return; }
+      applyPick(
+        pick.day,
+        pick.slot,
+        later ? 'Your earlier time just filled, so we picked the next open slot.' : 'Your earlier time just filled, so we picked the earliest open slot.',
+      );
+    };
+
+    const inWindow = availability.find((d) => d.date === wantDate);
+    if (inWindow) {
+      const match = pickSlotFromDay([inWindow], wantDate, wantTime);
+      if (match?.exact) applyPick(match.day, match.slot, '');
+      else fallbackInWindow();
+      return;
+    }
+
+    if (!service?.id || !address?.line1) {
+      fallbackInWindow();
+      return;
+    }
+
+    let cancelled = false;
+    const seq = addressLookupSeqRef.current;
+    (async () => {
+      try {
+        const params = buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate });
+        const res = await fetchBookingOffer(`${API_BASE}/booking/availability?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || seq !== addressLookupSeqRef.current || appliedSlotParamRef.current) return;
+        if (res.ok) {
+          if (data.capture_token) captureTokenRef.current = data.capture_token;
+          const match = pickSlotFromDay(data.days, wantDate, wantTime);
+          if (match) {
+            setPickedDate(wantDate);
+            setBrowseDays(data.days || [match.day]);
+            setError('');
+            setNoTimesOffered(false);
+            applyPick(match.day, match.slot, match.exact ? '' : 'Your earlier time just filled, so we picked the next open slot.');
+            return;
+          }
+        }
+      } catch { /* fall back to default window below */ }
+      if (!cancelled && seq === addressLookupSeqRef.current && !appliedSlotParamRef.current) fallbackInWindow();
+    })();
+    return () => { cancelled = true; };
+  }, [availability, availabilityLoaded, searchParams, service, address, coords, estimateIdParam, fetchBookingOffer]);
 
   // Detect existing customer by phone on step 3
   const checkExistingCustomer = useCallback(async (phone) => {
@@ -841,7 +950,7 @@ export default function PublicBookingPage() {
   const browseMin = etDateString(new Date());
   const browseMax = etDateString(addETDays(new Date(), 90));
 
-  const selectSlot = (date, slot) => { setSelectedDate(date); setSelectedSlot({ ...slot, date }); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
+  const selectSlot = (date, slot) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot({ ...slot, date }); setSlotMovedNotice(''); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
 
   const slotSearchBody = () => ({
     ...bookingOfferAddress(address),
@@ -852,6 +961,7 @@ export default function PublicBookingPage() {
   });
 
   const runAiSearch = async (query) => {
+    appliedSlotParamRef.current = true;
     const seq = addressLookupSeqRef.current;
     setAiSearching(true);
     try {
@@ -879,6 +989,7 @@ export default function PublicBookingPage() {
   };
 
   const onPickDate = async (date) => {
+    appliedSlotParamRef.current = true;
     latestPickedDateRef.current = date;
     // Also bind to the address: a same-date browse started for address A must
     // not restore A's days/capture token after the visitor edits to B.
@@ -890,6 +1001,7 @@ export default function PublicBookingPage() {
     setBrowseError('');
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     if (!date) {
       setBrowseLoading(false);
       return;
@@ -1270,11 +1382,16 @@ export default function PublicBookingPage() {
                 full window. */}
             {!loading && (
               <>
+                {slotMovedNotice ? (
+                  <div role="status" style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', border: '1px solid #BFDBFE', color: COLORS.glassNavy, fontSize: 14 }}>
+                    {slotMovedNotice}
+                  </div>
+                ) : null}
                 <SchedulePicker
                   availability={pickedDayObj ? { days: [pickedDayObj] } : searchResult ? { days: searchResult.days } : { days: availability }}
                   rankedSlots={pickedDayObj ? null : searchResult ? searchResult.slots : rankedSlots}
                   selectedDate={pickedDayObj ? pickedDayObj.date : selectedDate}
-                  onSelectDay={(date) => { setSelectedDate(date); setSelectedSlot(null); }}
+                  onSelectDay={(date) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot(null); }}
                   selectedSlot={selectedSlot}
                   onSelectSlot={(slot) => (slot ? selectSlot(slot.date, slot) : setSelectedSlot(null))}
                   intro={pickedDayObj && !pickedDayObj.nearby
@@ -1383,7 +1500,7 @@ export default function PublicBookingPage() {
               <Button variant="tertiary" onClick={() => setStep(1)}>← Back</Button>
               <Button
                 variant="primary"
-                onClick={() => { track(FUNNEL_EVENTS.BOOKING_CONTACT_STARTED, { is_existing_customer: !!existingCustomerId }); setStep(3); }}
+                onClick={() => { appliedSlotParamRef.current = true; track(FUNNEL_EVENTS.BOOKING_CONTACT_STARTED, { is_existing_customer: !!existingCustomerId }); setStep(3); }}
                 disabled={continueDisabled}
                 data-glass-accent=""
                 style={{ flex: 1, color: COLORS.glassNavy }}
