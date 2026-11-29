@@ -239,8 +239,35 @@ function computeBudgetPlan(campaign, mode) {
   return { ok: true, baseBudget, targetBudget, budgetMatches };
 }
 
-/** Applies the live budget change through budgetManager.setMode (locked writer + audit trail + rollback). */
-async function pushCampaignBudget(campaign, decision, budgetPlan) {
+function hasActiveOwnerHold(metadata, todayEt) {
+  const bm = getBudgetManager();
+  return typeof bm.activeBudgetHold === 'function' && Boolean(bm.activeBudgetHold(metadata, todayEt));
+}
+
+/** Re-verifies active status and owner holds under the campaign FOR UPDATE lock before mutating Google geo targets. */
+async function syncGeoTargetsLocked(conn, campaign, diff, todayEt) {
+  return conn.transaction(async (trx) => {
+    const locked = await trx('ad_campaigns').where({ id: campaign.id }).forUpdate().first();
+    if (!locked || locked.status !== 'active' || !routeLineOf(locked)) {
+      return { skipped: 'campaign_not_active' };
+    }
+    if (hasActiveOwnerHold(locked.metadata, todayEt)) {
+      return { skipped: 'budget_hold' };
+    }
+    const synced = await getGoogleAds().syncCampaignZipTargets(campaign.platform_campaign_id, {
+      addGeoIds: diff.add,
+      removeResourceNames: diff.remove,
+    });
+    if (!synced || !synced.ok) {
+      logger.error(`[ads-route-fill] ${campaign.campaign_name}: geo target sync failed; skipping budget raise`);
+      return { ok: false, error: 'Google Ads location update failed' };
+    }
+    return { ok: true, added: synced.added, removed: synced.removed };
+  });
+}
+
+/** Applies the live budget change through budgetManager.setMode (locked writer + active-hold recheck + audit trail). */
+async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
   if (budgetPlan.budgetMatches) {
     return { ok: true, changed: false, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
   }
@@ -249,7 +276,18 @@ async function pushCampaignBudget(campaign, decision, budgetPlan) {
     requireActive: true,
     trigger: 'auto',
     allowSameModeReconcile: true,
+    respectActiveHold: true,
+    holdCheckDate: todayEt,
   });
+  if (result?.skipped === 'budget_hold') {
+    return {
+      ok: true,
+      skipped: 'budget_hold',
+      changed: false,
+      mode: campaign.budget_mode,
+      amount: Number(campaign.daily_budget_current),
+    };
+  }
   return {
     ok: true,
     changed: !result?.noop,
@@ -262,10 +300,7 @@ async function pushCampaignBudget(campaign, decision, budgetPlan) {
 function livePushSkipReason({ campaign, decision, targets, diff }, { todayEt, lastPushDates, hasProblems, budgetPlan }) {
   if (campaign.status !== 'active') return 'campaign_not_active';
   if (hasProblems || !targets.ok || !decision.budget_mode) return 'preflight_failed';
-  const bm = getBudgetManager();
-  if (typeof bm.activeBudgetHold === 'function' && bm.activeBudgetHold(campaign.metadata, todayEt)) {
-    return 'budget_hold';
-  }
+  if (hasActiveOwnerHold(campaign.metadata, todayEt)) return 'budget_hold';
   if (!lastPushDates) return 'daily_lock_unreadable';
   if (lastPushDates[campaign.id] === todayEt) return 'daily_limit_reached';
   if (!budgetPlan.ok) return budgetPlan.skipped;
@@ -285,15 +320,10 @@ async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, con
     let geoResult = { added: 0, removed: 0 };
     let dailyLockStamped = false;
     if (decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0)) {
-      const synced = await getGoogleAds().syncCampaignZipTargets(campaign.platform_campaign_id, {
-        addGeoIds: diff.add,
-        removeResourceNames: diff.remove,
-      });
-      if (!synced || !synced.ok) {
-        logger.error(`[ads-route-fill] ${campaign.campaign_name}: geo target sync failed; skipping budget raise`);
-        return { attempted: true, ok: false, step: 'geo_targets', error: 'Google Ads location update failed' };
-      }
-      geoResult = { added: synced.added, removed: synced.removed };
+      const geoRes = await syncGeoTargetsLocked(conn, campaign, diff, todayEt);
+      if (geoRes.skipped) return { attempted: false, skipped: geoRes.skipped };
+      if (!geoRes.ok) return { attempted: true, ok: false, step: 'geo_targets', error: geoRes.error };
+      geoResult = { added: geoRes.added, removed: geoRes.removed };
       // Stamp the ET daily lock immediately after Google accepts a live geo mutation so a
       // subsequent budget push failure can never authorize a second targeting rewrite today.
       lastPushDates[campaign.id] = todayEt;
@@ -301,7 +331,8 @@ async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, con
       dailyLockStamped = true;
     }
 
-    const budgetResult = await pushCampaignBudget(campaign, decision, budgetPlan);
+    const budgetResult = await pushCampaignBudget(campaign, decision, budgetPlan, todayEt);
+    if (!dailyLockStamped && budgetResult.skipped) return { attempted: false, skipped: budgetResult.skipped };
     if (!budgetResult.ok) {
       logger.error(`[ads-route-fill] ${campaign.campaign_name}: budget push failed: ${budgetResult.error}`);
       return { attempted: true, ok: false, step: 'budget', geo: geoResult, error: budgetResult.error };
@@ -318,7 +349,12 @@ async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, con
       ok: true,
       date_et: todayEt,
       geo: geoResult,
-      budget: { changed: budgetResult.changed, mode: budgetResult.mode, amount: budgetResult.amount },
+      budget: {
+        changed: budgetResult.changed,
+        mode: budgetResult.mode,
+        amount: budgetResult.amount,
+        ...(budgetResult.skipped ? { skipped: budgetResult.skipped } : {}),
+      },
     };
   } catch (err) {
     logger.error(`[ads-route-fill] ${campaign.campaign_name}: live push error: ${err.message}`);

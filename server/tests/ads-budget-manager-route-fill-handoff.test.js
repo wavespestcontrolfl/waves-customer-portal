@@ -176,4 +176,27 @@ describe('setMode allowSameModeReconcile', () => {
     expect(mockDbRows.updates).toHaveLength(0);
     expect(mockDbRows.logs).toHaveLength(0);
   });
+
+  test('respectActiveHold skips without mutating Google Ads or DB when locked row carries an active owner hold', async () => {
+    mockDbRows.campaigns = [makeCampaign({
+      budget_mode: 'stop',
+      daily_budget_base: 50,
+      daily_budget_current: 0.5,
+      metadata: { route_line: 'pest', budget_hold: { mode: 'stop', until: '2026-11-25' } },
+    })];
+
+    const res = await budgetManager.setMode('c-route', 'base', 'Route rule: pest room', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      respectActiveHold: true,
+      holdCheckDate: '2026-11-23',
+    });
+
+    expect(res).toMatchObject({ skipped: 'budget_hold', updated: false, googleAdsUpdated: false, livePushAttempted: false });
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(mockDbRows.updates).toHaveLength(0);
+    expect(mockDbRows.logs).toHaveLength(0);
+  });
 });

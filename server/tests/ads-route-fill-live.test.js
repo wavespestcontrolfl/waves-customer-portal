@@ -77,12 +77,23 @@ const location = (geoId) => ({
 });
 const shows = (targets, over = {}) => ({ search: true, presenceOnly: true, targets, ...over });
 
-function fakeConn({ campaigns = [campaign()], settings = {}, failReadKey = null } = {}) {
+function fakeConn({ campaigns = [campaign()], lockedCampaigns = null, settings = {}, failReadKey = null } = {}) {
   const store = { ...settings };
   const table = (target) => (name) => {
     if (name === 'ad_campaigns') {
+      const filters = {};
       const b = {
-        where: () => b,
+        where: (a, v) => {
+          if (typeof a === 'object') Object.assign(filters, a);
+          else filters[a] = v;
+          return b;
+        },
+        forUpdate: () => b,
+        first: () => {
+          const source = lockedCampaigns || campaigns;
+          const found = source.find((c) => Object.entries(filters).every(([k, v]) => c[k] === v));
+          return Promise.resolve(found ? { ...found } : null);
+        },
         then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
       };
       return b;
@@ -193,7 +204,7 @@ describe('route-fill live push guards and flows', () => {
       'c-pest',
       'base',
       expect.stringContaining('Route rule: pest room'),
-      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true },
+      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true, respectActiveHold: true, holdCheckDate: '2026-11-23' },
     );
     expect(out.campaigns[0].push).toEqual({
       attempted: true,
@@ -262,7 +273,7 @@ describe('route-fill live push guards and flows', () => {
       'c-pest',
       'stop',
       expect.stringContaining('no pest technician with room'),
-      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true },
+      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true, respectActiveHold: true, holdCheckDate: '2026-11-23' },
     );
     expect(out.campaigns[0].push).toMatchObject({
       attempted: true,
@@ -438,7 +449,7 @@ describe('route-fill live push guards and flows', () => {
       'c-pest',
       'base',
       expect.stringContaining('Route rule: pest room'),
-      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true },
+      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true, respectActiveHold: true, holdCheckDate: '2026-11-23' },
     );
     expect(out.campaigns[0].push).toMatchObject({
       attempted: true,
@@ -446,6 +457,37 @@ describe('route-fill live push guards and flows', () => {
       budget: { changed: true, mode: 'base', amount: 50 },
     });
     expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
+  });
+
+  test('fresh owner hold committed after initial snapshot is caught under FOR UPDATE lock: neither geo sync nor budget push runs', async () => {
+    const { conn, store } = fakeConn({
+      campaigns: [campaign()],
+      lockedCampaigns: [campaign({
+        metadata: { route_line: 'pest', budget_hold: { mode: 'stop', until: '2026-11-25' } },
+      })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('budget_hold');
+    expect(out.campaigns[0].push).toEqual({ attempted: false, skipped: 'budget_hold' });
+    expect(out.problems).toEqual([]);
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+  });
+
+  test('fresh owner hold caught inside budgetManager.setMode on budget-only push skips cleanly without stamping daily lock', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012002)]));
+    mockBudgetManager.setMode.mockResolvedValue({ skipped: 'budget_hold', updated: false, googleAdsUpdated: false });
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(out.campaigns[0].push_skipped).toBe('budget_hold');
+    expect(out.campaigns[0].push).toEqual({ attempted: false, skipped: 'budget_hold' });
+    expect(out.problems).toEqual([]);
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
   });
 
   test('failed live push on one campaign propagates to problems while still processing remaining campaigns', async () => {

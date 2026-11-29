@@ -25,7 +25,22 @@ function excludeRouteFillCampaigns(campaigns) {
   return campaigns.filter((c) => !isRouteFillOwned(c));
 }
 
-function sameModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile }) {
+function lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate }) {
+  if (respectActiveHold) {
+    const todayEt = holdCheckDate || etDateString(new Date());
+    if (activeBudgetHold(campaign.metadata, todayEt)) {
+      return {
+        campaign: campaign.campaign_name,
+        previousMode: campaign.budget_mode,
+        newMode: campaign.budget_mode,
+        newBudget: Number(campaign.daily_budget_current),
+        googleAdsUpdated: false,
+        livePushAttempted: false,
+        skipped: 'budget_hold',
+        updated: false,
+      };
+    }
+  }
   if (mode !== campaign.budget_mode || holdOrClear) return null;
   if (!allowSameModeReconcile) {
     const err = new Error(`"${campaign.campaign_name}" is already in ${mode} mode — nothing to apply.`);
@@ -1141,7 +1156,7 @@ class BudgetManager {
    * opts.trigger: ad_budget_log.trigger attribution (default 'manual';
    * the advisor route passes 'advisor').
    */
-  async setMode(campaignId, mode, reason = 'manual', { requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual', hold, clearHold, allowSameModeReconcile = false } = {}) {
+  async setMode(campaignId, mode, reason = 'manual', { requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual', hold, clearHold, allowSameModeReconcile = false, respectActiveHold = false, holdCheckDate = null } = {}) {
     reason = boundReason(reason);
     const holdOrClear = Boolean(hold || clearHold);
     const expectedHoldChecks = clearHold?.requireIneligibleRestore
@@ -1244,8 +1259,8 @@ class BudgetManager {
           // already in the held mode: a recorded mode or amount never proves what
           // Google runs, so a linked campaign is always pushed the held amount.
           const newBudget = this.calculateBudget(campaign, mode);
-          const sameModeNoop = sameModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile });
-          if (sameModeNoop) return sameModeNoop;
+          const guardSkip = lockedModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile, respectActiveHold, holdCheckDate });
+          if (guardSkip) return guardSkip;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
           const linked = Boolean(campaign.platform_campaign_id);
           let googleAdsUpdated = false;
