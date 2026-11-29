@@ -2749,6 +2749,52 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/reduce-empty-init-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const response = [].reduce((acc) => acc, raw);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/reduce-single-elem-no-init-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const response = [raw].reduce(() => safe);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/reduce-nonempty-overrides-raw-init-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const response = [safe].reduce(() => safe, raw);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/reduce-maybe-empty-init-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, flag) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const response = (flag ? [] : [safe]).reduce(() => safe, raw);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -3518,6 +3564,24 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const safe = wrap(() => {});
         safe('0 8 * * *', () => {});
         return first;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-reduce-empty-init.js', `
+        const cron = require('node-cron');
+        const schedule = [].reduce((acc) => acc, cron.schedule);
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-reduce-single-elem-no-init.js', `
+        const cron = require('node-cron');
+        const schedule = [cron.schedule].reduce(() => () => {});
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-reduce-nonempty-overrides-init-safe.js', `
+        const cron = require('node-cron');
+        const schedule = [() => {}].reduce(() => () => {}, cron.schedule);
+        schedule('0 8 * * *', () => {});
       `)).toEqual([]);
     });
   });
