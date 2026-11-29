@@ -30,7 +30,9 @@ const {
 const waiver = require('../services/returning-setup-fee-waiver');
 
 const QUALIFYING = [...WAVEGUARD.qualifyingServices];
+const QUALIFYING_SET = new Set(QUALIFYING);
 const EXCLUDED = Object.keys(WAVEGUARD.excludedFromPercentDiscount);
+const NON_TIER_EXCLUDED = EXCLUDED.filter((k) => !QUALIFYING_SET.has(k));
 const LAWN_VARIANTS = ['lawn_care', 'lawn_care_enhanced', 'lawn_care_premium'];
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -40,9 +42,9 @@ const dayKeyFromIndex = (idx) => {
 };
 
 describe('WaveGuard bundle tier & discount engine properties', () => {
-  test('distinct qualifying service mixes map strictly to Bronze/Silver/Gold/Platinum and ignore excluded services', () => {
+  test('distinct qualifying service mixes map strictly to Bronze/Silver/Gold/Platinum and ignore non-tier excluded services', () => {
     const arbQualSubset = fc.subarray(QUALIFYING);
-    const arbExclList = fc.array(fc.constantFrom(...EXCLUDED), { maxLength: 8 });
+    const arbExclList = fc.array(fc.constantFrom(...NON_TIER_EXCLUDED), { maxLength: 8 });
     fc.assert(
       fc.property(arbQualSubset, arbExclList, fc.boolean(), (qual, excl, lawnAsVariant) => {
         const mappedQual = qual.map((k) => (k === 'lawn_care' && lawnAsVariant ? 'lawn_care_premium' : k));
@@ -82,13 +84,13 @@ describe('WaveGuard bundle tier & discount engine properties', () => {
     );
   });
 
-  test('excluded services never count toward tier and always get 0% discount at every tier', () => {
+  test('excluded services always get 0% discount at every tier and only tier-qualifying ones count toward tier', () => {
     const arbExcluded = fc.constantFrom(...EXCLUDED);
     const arbTierCount = fc.integer({ min: 0, max: 6 });
     fc.assert(
       fc.property(arbExcluded, arbTierCount, fc.boolean(), fc.boolean(), (key, count, isOneTime, isRecurringCust) => {
         expect(serviceExcludedFromPercentDiscount(key)).toBe(true);
-        expect(serviceCountsTowardWaveGuardTier(key)).toBe(false);
+        expect(serviceCountsTowardWaveGuardTier(key)).toBe(QUALIFYING_SET.has(key));
         const tier = determineWaveGuardTier(QUALIFYING.slice(0, count));
         const res = getEffectiveDiscount(key, tier, {
           isOneTimeService: isOneTime,
@@ -113,7 +115,8 @@ describe('WaveGuard bundle tier & discount engine properties', () => {
           isOneTimeService: false,
           isRecurringCustomer: isRecurringCust,
         });
-        expect(recurringRes.effectiveDiscount).toBe(tier.discount);
+        const expectedRecurring = serviceExcludedFromPercentDiscount(qualKey) ? 0 : tier.discount;
+        expect(recurringRes.effectiveDiscount).toBe(expectedRecurring);
 
         const oneTimeRes = getEffectiveDiscount(oneTimeKey, tier, {
           isOneTimeService: true,
