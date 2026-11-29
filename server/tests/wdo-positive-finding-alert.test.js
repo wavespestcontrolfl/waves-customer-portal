@@ -276,22 +276,22 @@ describe('admin-alert-relevance wdo_positive_finding class', () => {
           correctiveWork: [{ description: 'Termite Liquid Barrier Treatment', price: 1850 }],
         },
         sendSnapshot: {
-          scope: { lines: [{ identity: 'pest_control', names: ['Pest Control'], recurring: true, oneTime: false }] },
+          scope: { lines: [{ identity: { service: 'pest_control' }, names: ['Pest Control'], recurring: true, oneTime: false }] },
           scopeHistory: [{
             deliveredAt: '2026-11-28T13:00:00Z',
-            scope: { lines: [{ identity: 'pest_control', names: ['Pest Control'], recurring: true, oneTime: false }] },
+            scope: { lines: [{ identity: { service: 'pest_control' }, names: ['Pest Control'], recurring: true, oneTime: false }] },
           }],
         },
       },
     }, bellAt)).toBe(false);
 
-    // Delivered scope actually carried priced termite trenching after bell -> true
+    // Delivered scope actually carried priced termite trenching after bell (object identity) -> true
     expect(deliveredTermiteTreatmentEstimate({
       estimate_data: {
         sendSnapshot: {
           scopeHistory: [{
             deliveredAt: '2026-11-28T14:00:00Z',
-            scope: { lines: [{ identity: 'trenching', names: ['Trenching'], recurring: false, oneTime: true }] },
+            scope: { lines: [{ identity: { service: 'trenching' }, names: ['Liquid Barrier'], recurring: false, oneTime: true }] },
           }],
         },
       },
@@ -309,11 +309,11 @@ describe('admin-alert-relevance wdo_positive_finding class', () => {
       },
     }, bellAt)).toBe(true);
 
-    // WDO-only delivered scope or missing sendSnapshot -> false
+    // WDO-only delivered scope (object identity) or missing sendSnapshot -> false
     expect(deliveredTermiteTreatmentEstimate({
       estimate_data: {
         sendSnapshot: {
-          scope: { lines: [{ identity: 'wdo_inspection', names: ['WDO Inspection'], recurring: false, oneTime: true }] },
+          scope: { lines: [{ identity: { service: 'wdo_inspection' }, names: ['WDO Inspection'], recurring: false, oneTime: true }] },
         },
       },
     }, bellAt)).toBe(false);

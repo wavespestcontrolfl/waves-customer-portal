@@ -178,7 +178,8 @@ function isTermiteTreatmentEstimate(estimate) {
 function deliveredScopeLineIsTermiteTreatment(line) {
   if (!line || typeof line !== 'object') return false;
   if (!line.recurring && !line.oneTime) return false;
-  const identity = String(line.identity || '').trim();
+  const rawIdentity = typeof line.identity === 'string' ? line.identity : line.identity?.service;
+  const identity = String(rawIdentity || '').trim();
   if (RODENT_KEY_RE.test(identity) || WDO_INSPECTION_KEY_RE.test(identity)) return false;
   if (isExplicitTreatmentKey(identity)) return true;
   const names = Array.isArray(line.names) ? line.names.filter((n) => typeof n === 'string' && n.trim()) : [];
