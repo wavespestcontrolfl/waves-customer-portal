@@ -1,5 +1,18 @@
 'use strict';
 
+jest.mock('../models/db', () => {
+  const emptyQuery = () => {
+    const q = new Proxy({}, {
+      get(_, prop) {
+        if (prop === 'then') return (res, rej) => Promise.resolve([]).then(res, rej);
+        if (prop === 'first') return () => Promise.resolve(null);
+        return () => q;
+      },
+    });
+    return q;
+  };
+  return Object.assign(jest.fn(emptyQuery), { raw: jest.fn((sql) => ({ sql, rows: [] })) });
+});
 jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn() }));
 jest.mock('../services/dashboard-alerts', () => ({ computeDashboardAlerts: jest.fn() }));
 jest.mock('../services/notification-service', () => ({

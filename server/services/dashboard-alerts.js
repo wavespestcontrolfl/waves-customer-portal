@@ -244,32 +244,36 @@ async function oldestMemberCreatedAt(table, memberIds) {
   }
 }
 
+function validFirstSeenIso(row, today) {
+  if (!row?.alert_id || !row?.first_seen_at) return null;
+  const ms = new Date(row.first_seen_at).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const id = String(row.alert_id);
+  if (DAILY_STANDING_ALERT_IDS.has(id) && etDateString(new Date(ms)) !== today) return null;
+  return { id, iso: new Date(ms).toISOString() };
+}
+
 async function attachStandingAnchors(alerts, today = etDateString()) {
   if (!alerts.length) return;
   for (const a of alerts) {
-    if (!a.oldestCreatedAt && MEMBER_ANCHOR_TABLE[a.id] && Array.isArray(a.members) && a.members.length) {
-      const ts = await oldestMemberCreatedAt(MEMBER_ANCHOR_TABLE[a.id], a.members);
+    const table = !a.oldestCreatedAt && Array.isArray(a.members) && a.members.length ? MEMBER_ANCHOR_TABLE[a.id] : null;
+    if (table) {
+      const ts = await oldestMemberCreatedAt(table, a.members);
       if (ts) a.oldestCreatedAt = ts;
     }
   }
-  const stillMissing = alerts.filter((a) => !a.oldestCreatedAt).map((a) => a.id);
-  if (!stillMissing.length) return;
+  const missing = alerts.filter((a) => !a.oldestCreatedAt);
+  if (!missing.length) return;
   try {
-    const rows = (await db('dashboard_alert_state').whereIn('alert_id', stillMissing).select('alert_id', 'first_seen_at')) || [];
+    const rows = (await db('dashboard_alert_state').whereIn('alert_id', missing.map((a) => a.id)).select('alert_id', 'first_seen_at')) || [];
     const byId = new Map();
     for (const r of rows) {
-      if (r?.alert_id && r?.first_seen_at) {
-        const ms = new Date(r.first_seen_at).getTime();
-        if (!Number.isFinite(ms)) continue;
-        const alertId = String(r.alert_id);
-        if (DAILY_STANDING_ALERT_IDS.has(alertId) && etDateString(new Date(ms)) !== today) continue;
-        byId.set(alertId, new Date(ms).toISOString());
-      }
+      const parsed = validFirstSeenIso(r, today);
+      if (parsed) byId.set(parsed.id, parsed.iso);
     }
-    for (const a of alerts) {
-      if (!a.oldestCreatedAt && byId.has(String(a.id))) {
-        a.oldestCreatedAt = byId.get(String(a.id));
-      }
+    for (const a of missing) {
+      const iso = byId.get(String(a.id));
+      if (iso) a.oldestCreatedAt = iso;
     }
   } catch (err) {
     logger.warn(`[dashboard-alerts] standing anchor lookup failed: ${err.message}`);
@@ -1087,4 +1091,5 @@ module.exports = {
   // Shared with routes/admin-leads.js so the bell's builder-warranty count
   // and its ?builder_warranty=expiring drill list can never disagree.
   whereBuilderWarrantyExpiring,
+  DAILY_STANDING_ALERT_IDS,
 };
