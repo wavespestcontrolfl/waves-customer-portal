@@ -61,7 +61,7 @@ const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChrono
 
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('./scheduling/tech-start-point');
 const { dayDepartureMinutes } = require('./scheduling/departure-time');
-const { normalizeRampMinutes, loadTechRampMap, loadTechRampMinutes, annotateStopsWithRamp, stampRampMinutes } = require('./scheduling/tech-ramp');
+const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
 
 const GOOGLE_WAYPOINT_CAP = 25;
 // The reorder pass models future days, where en_route/on_site can't occur;
@@ -1117,6 +1117,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
       .whereRaw(LIVE_HOLD_SQL)
       .forUpdate('scheduled_services')
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+      .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
       .select('scheduled_services.id', 'scheduled_services.window_start',
         'scheduled_services.window_end', 'scheduled_services.visit_id',
         'scheduled_services.time_window',
@@ -1132,8 +1133,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
           customer_zip: 'customers.zip' },
         'scheduled_services.service_type', 'scheduled_services.is_recurring',
         'scheduled_services.is_callback',
-        'scheduled_services.route_order', ...guardedCoordSelects(trx));
-    stampRampMinutes(live, await loadTechRampMinutes(trx, techId));
+        'scheduled_services.route_order', 'technicians.ramp_extra_minutes as ramp_extra_minutes', ...guardedCoordSelects(trx));
     const num = (v) => (v == null || v === '' ? null : parseFloat(v));
     const windowSig = (s) => windowGuardSignature(s, { repairDurationFallback: !!repair });
     const snapshot = new Map(techStops.map((s) => [s.id, {
@@ -1483,7 +1483,6 @@ async function runRouteReorder(opts = {}, conn = db) {
     // office. A failed read is not "no points": it fails the run below, so
     // nothing is written from the office by mistake.
     const techHomes = await loadTechStartPoints(conn);
-    const techRampMap = await loadTechRampMap(conn);
     // The minute the van leaves (GATE_AUTO_DISPATCH_DAY_RULES; the Settings
     // time, departure-time.js): ONE read per run, 08:00 with the gate off.
     // Every simulation and measurement below starts the day there.
@@ -1494,6 +1493,7 @@ async function runRouteReorder(opts = {}, conn = db) {
         stops = await dayStopsQuery(conn, {
           dateStr,
           excludeStatuses: EXCLUDE_STATUSES,
+          includeTechRamp: true,
           select: [
             'scheduled_services.id', 'scheduled_services.technician_id',
             'scheduled_services.customer_id',
@@ -1535,7 +1535,6 @@ async function runRouteReorder(opts = {}, conn = db) {
         continue;
       }
       if (!stops || stops.length === 0) continue;
-      annotateStopsWithRamp(stops, techRampMap);
 
       const byTech = new Map();
       for (const s of stops) {

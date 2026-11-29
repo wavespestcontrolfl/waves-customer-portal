@@ -35,7 +35,7 @@ const { chooseWindowSafeOrder, inProgressStartMin, loadTechDayOrigins, assertTec
   resolveWindowSafeOrderByTechDay, windowSafeFigures,
   ROUTE_WRITE_GUARD_COLUMNS, CUSTOMER_PREMISE_ALIASES, routeWriteGuardSignature } = require('../services/route-reorder');
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('../services/scheduling/tech-start-point');
-const { annotateRowRamps, withRampField } = require('../services/scheduling/tech-ramp');
+const { withRampField } = require('../services/scheduling/tech-ramp');
 const {
   assertAdminAppointmentWindow, probeSlotOverlap, slotOverlapWarning, ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
   parseHHMM, minutesToHHMM, occupancyBlockFor, seriesCandidateDateClashRows,
@@ -24966,10 +24966,10 @@ async function assertGuardInputsFresh(trx, dateStr, technicianId, snapshot) {
     dateStr,
     technicianId: technicianId || null,
     excludeStatuses: ['cancelled', 'completed'],
+    includeTechRamp: true,
     select: ['scheduled_services.id', ...ROUTE_WRITE_GUARD_COLUMNS.map((c) => `scheduled_services.${c}`),
       ...CUSTOMER_PREMISE_ALIASES, ...guardedCoordSelects(trx)],
   }).forUpdate('scheduled_services');
-  await annotateRowRamps(trx, fresh);
   const changed = fresh.length !== snapshot.size
     || fresh.some((row) => routeWriteGuardSignature(row) !== snapshot.get(row.id));
   if (changed) throw Object.assign(new Error('schedule changed while optimizing'), { code: 'STALE_OPTIMIZE' });
@@ -24995,6 +24995,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
       dateStr,
       technicianId: technicianId || null,
       excludeStatuses: ['cancelled', 'completed'],
+      includeTechRamp: true,
       select: [
         'scheduled_services.id', 'scheduled_services.time_window',
         'scheduled_services.zone', 'scheduled_services.service_type',
@@ -25020,7 +25021,6 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    await annotateRowRamps(db, services);
     const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone from customer city/zip if not already set
@@ -25209,6 +25209,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
       dateStr,
       technicianId,
       excludeStatuses: ['cancelled', 'completed'],
+      includeTechRamp: true,
       select: [
         'scheduled_services.id', 'scheduled_services.time_window',
         'scheduled_services.zone', 'scheduled_services.service_type',
@@ -25228,7 +25229,6 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    await annotateRowRamps(db, services);
     const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone
