@@ -1162,7 +1162,7 @@ router.get('/config', async (req, res, next) => {
       // (GATE_BOOK_PREFERRED_TIME) — fail-closed dark-ship flag; the POST
       // route also answers 404 while off.
       preferred_time: bookPreferredTimeLive(),
-      advance_days_min: config.advance_days_min ?? 1,
+      advance_days_min: config.advance_days_min ?? 0,
       advance_days_max: config.advance_days_max ?? 14,
       slot_duration_minutes: config.slot_duration_minutes ?? 60,
       day_start: config.day_start || '08:00',
@@ -1392,7 +1392,7 @@ async function resolveOfferCoords({
 // read-only quoting tools) share one source of truth for the config window.
 async function loadBookingConfig() {
   return (await db('booking_config').first()) || {
-    advance_days_min: 1, advance_days_max: 14,
+    advance_days_min: 0, advance_days_max: 14,
     slot_duration_minutes: 60,
     day_start: '08:00', day_end: '18:00',
     max_self_books_per_day: 3,
@@ -1672,7 +1672,7 @@ function validateBookingSlotDate(slotDateStr, config = {}, now = new Date()) {
   if (!isRealCalendarDate(slotDateStr)) {
     return 'That date isn\'t a real calendar day — please pick another.';
   }
-  const minDate = etDateString(addETDays(now, config.advance_days_min ?? 1));
+  const minDate = etDateString(addETDays(now, config.advance_days_min ?? 0));
   const maxDate = etDateString(addETDays(now, MAX_BOOKING_HORIZON_DAYS));
   if (slotDateStr < minDate) {
     return 'That date is no longer open for online booking — please pick a later day.';
@@ -2456,7 +2456,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
 // horizon a caller-supplied range is clamped to.
 function bookingOfferWindow(config, today) {
   return {
-    minDate: etDateString(addETDays(today, config.advance_days_min ?? 1)),
+    minDate: etDateString(addETDays(today, config.advance_days_min ?? 0)),
     maxDate: etDateString(addETDays(today, MAX_BOOKING_HORIZON_DAYS)),
     defaultTo: etDateString(addETDays(today, config.advance_days_max ?? 14)),
   };
@@ -2644,7 +2644,7 @@ router.get('/availability', requireSelfBookingEnabled, availabilityLimiter, vali
     } = req.query;
 
     const config = (await db('booking_config').first()) || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       slot_duration_minutes: 60,
       day_start: '08:00', day_end: '18:00',
       max_self_books_per_day: 3,
@@ -2762,7 +2762,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
     if (cleanQuery.length > 500) return res.status(400).json({ error: 'query too long' });
 
     const config = (await db('booking_config').first()) || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       slot_duration_minutes: 60,
       day_start: '08:00', day_end: '18:00',
       max_self_books_per_day: 3,
@@ -2786,7 +2786,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
     const { parseWhen, summarizeWindow } = require('../services/scheduling/parse-when');
     const when = await parseWhen(cleanQuery, {
       now: today,
-      minDaysOut: config.advance_days_min ?? 1,
+      minDaysOut: config.advance_days_min ?? 0,
       maxDaysOut: MAX_BOOKING_HORIZON_DAYS,
       defaultWindowDays: config.advance_days_max ?? 14,
     });
