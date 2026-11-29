@@ -55,7 +55,7 @@ const { effectiveServiceAddress } = require('./stamped-address');
 const {
   loadReminderFreeze, freezeHoursFor, TIER2_MIN_DAYS_OUT,
 } = require('./auto-dispatch/route-tiers');
-const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, workDuration,
+const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, baseWorkDuration, workDuration,
   simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
   staleOrderReasons, promisedWindowOrder } = require('./route-reorder-window-fit');
 
@@ -385,9 +385,9 @@ function relaxElapsedWindows(sourceStops, startMin) {
       // The window SPAN becomes the duration (so relaxing a deadline cannot
       // shrink the work), while the row's REAL estimate travels untouched:
       // nulling it made a bundle of two genuine 60-minute services count as
-      // 60 minutes rather than 120 (codex #4430 r5 P1). Span-only rows have
-      // no real estimate, so nothing is invented for them either.
-      estimated_duration_minutes: workDuration(s),
+      // 60 minutes rather than 120 (codex #4430 r5 P1). Keep unbuffered
+      // baseWorkDuration here because simulations add ramp_extra_minutes once.
+      estimated_duration_minutes: baseWorkDuration(s),
       raw_estimate_minutes: Number(s.estimated_duration_minutes) || 0,
       // The promise itself is gone, but the fact that these rows SHARED one
       // is what makes a bundle a single physical stop — carry it across, or

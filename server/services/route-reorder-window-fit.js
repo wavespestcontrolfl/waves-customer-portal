@@ -819,6 +819,7 @@ module.exports = {
   currentOrder,
   simulateArrivalRoute,
   computeChronologicalRepair,
+  baseWorkDuration,
   workDuration,
   isCoVisitPair,
   effectivePremise,

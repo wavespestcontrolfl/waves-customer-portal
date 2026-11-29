@@ -17,7 +17,8 @@ const {
 const { _internals: findTimeInternals } = require('../services/scheduling/find-time');
 const { workDuration, startCoVisitChain, advanceCoVisit } = require('../services/route-reorder-window-fit');
 const { routeCost, physicalStops } = require('../services/auto-dispatch/route-model');
-const { writeTechDayOrder, windowGuardSignature, ROUTE_WRITE_GUARD_COLUMNS } = require('../services/route-reorder');
+const { writeTechDayOrder, windowGuardSignature, chooseWindowSafeOrder, ROUTE_WRITE_GUARD_COLUMNS } = require('../services/route-reorder');
+const { _internals: dayReplanInternals } = require('../services/day-replan');
 
 describe('tech-ramp helpers', () => {
   test('normalizeRampMinutes clamps out-of-range and non-integer inputs safely to 0', () => {
@@ -201,5 +202,44 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
     await annotateRowRamps(conn, rows);
     expect(rows[0].ramp_extra_minutes).toBe(15);
     expect(rows[1].ramp_extra_minutes).toBe(0);
+  });
+
+  test('chooseWindowSafeOrder preserves single ramp buffer when relaxing overdue stops', () => {
+    const RouteOptimizer = {
+      HQ: { lat: 27.3, lng: -82.5 },
+      haversine: () => 0,
+      fallbackLegMetrics: () => ({ minutes: 0, meters: 0 }),
+    };
+    const p1 = { lat: 27.4, lng: -82.5 };
+    const overdue = {
+      id: 'ov1', customer_id: 1, technician_id: 't1', visit_id: null,
+      window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+      ramp_extra_minutes: 15, ...p1,
+    };
+    const next = {
+      id: 'nx1', customer_id: 2, technician_id: 't1', visit_id: null,
+      window_start: '11:00:00', window_end: '13:00:00', estimated_duration_minutes: 30,
+      ramp_extra_minutes: 15, ...p1,
+    };
+    const out = chooseWindowSafeOrder({
+      RouteOptimizer,
+      googleOrder: [overdue, next],
+      sourceStops: [overdue, next],
+      googleSource: 'google',
+      startMin: 11 * 60 + 40, // 11:40: overdue ends at 12:55 (60+15 once, not 90) -> arrives <= 13:00
+    });
+    expect(out.orderedStops.map((s) => s.id)).toEqual(['ov1', 'nx1']);
+    expect(out.conflict).toBeNull();
+  });
+
+  test('day-replan plannerStop and versionHash incorporate ramp_extra_minutes', () => {
+    const r0 = {
+      id: 'd1', technician_id: 't1', scheduled_date: '2026-10-05',
+      window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
+      lat: 27.4, lng: -82.5, status: 'scheduled', ramp_extra_minutes: 0,
+    };
+    const r15 = { ...r0, ramp_extra_minutes: 15 };
+    expect(dayReplanInternals.plannerStop([{ row: r15, why: null, pref: null }]).workMin).toBe(75);
+    expect(dayReplanInternals.versionHash([r15])).not.toBe(dayReplanInternals.versionHash([r0]));
   });
 });

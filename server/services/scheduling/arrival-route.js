@@ -15,7 +15,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
 const { dayStopsQuery, guardedCoordSelects, serviceLocationSelects, resolveServiceLocation } = require('./day-stops');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
-const { currentOrder, effectiveWindowRange, simulateArrivalRoute, workDuration,
+const { currentOrder, effectiveWindowRange, simulateArrivalRoute, baseWorkDuration, workDuration,
   staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
 const { SHIFT, capacityEnabled, placementFitsShift } = require('./policy');
 const { placedVisitMinutes } = require('./planning-minutes');
@@ -376,7 +376,7 @@ function etMinuteOn(value, date) {
 // drive from where the van left (the model, from `from`) plus the job.
 // Never before now.
 function activeStopFreeAt(stop, stamps, from, date, nowMin, rampExtraMinutes = 0) {
-  const work = workDuration(stop) + normalizeRampMinutes(rampExtraMinutes);
+  const work = baseWorkDuration(stop) + normalizeRampMinutes(rampExtraMinutes);
   if (stop.status === 'on_site') {
     const arrived = etMinuteOn(stamps.arrived_at, date) ?? etMinuteOn(stamps.check_in_time, date) ?? nowMin;
     return Math.max(nowMin, arrived + work);
@@ -1146,7 +1146,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
           : ('raw_estimate_minutes' in row ? row.raw_estimate_minutes : row.estimated_duration_minutes),
         estimated_duration_minutes: row.memberIds
           ? row.estimated_duration_minutes
-          : workDuration(row),
+          : baseWorkDuration(row),
         ...(ramp > 0 ? { ramp_extra_minutes: ramp } : {}), })), {
         origin, startMin, dayEndMin, includeReturnInFinish: capacity, bufferMinutes, end: context.home || RouteOptimizer.HQ,
         blockedIntervals: blockedIntervalsFor(context.blocks),

@@ -63,6 +63,7 @@ const { etDateString, etParts, addETDays, parseETDateTime } = require('../../uti
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
+const { annotateRowRamps, normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
@@ -157,9 +158,10 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
     ],
   });
   // A make-room write checks its destination against every visit staff have booked.
-  return makeRoomWriteProof
+  const rows = await (makeRoomWriteProof
     ? query.where(bookedVisitOrLiveHold)
-    : query.whereRaw(_internals.LIVE_HOLD_SQL);
+    : query.whereRaw(_internals.LIVE_HOLD_SQL));
+  return annotateRowRamps(conn, rows);
 }
 
 /** Ids whose 24-hour reminder is recorded as sent. Throws when the read fails (the caller skips the day). */
@@ -302,7 +304,7 @@ function versionHash(rows) {
   const parts = rows.map((r) => [
     String(r.id), iso(r.scheduled_date), r.window_start == null ? null : String(r.window_start), r.window_end == null ? null : String(r.window_end),
     r.technician_id == null ? null : String(r.technician_id), r.status, r.customer_confirmed === true, r.auto_dispatch_locked === true,
-    r.auto_dispatch_excluded === true, iso(r.reservation_expires_at), iso(r.updated_at),
+    r.auto_dispatch_excluded === true, iso(r.reservation_expires_at), iso(r.updated_at), normalizeRampMinutes(r.ramp_extra_minutes),
   ]).sort((a, b) => a[0].localeCompare(b[0]));
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
