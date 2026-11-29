@@ -383,7 +383,10 @@ async function quoteAreaAddOnHistory(database, { entries, customerId, propertyId
 // `requesterRole` is the authenticated staff role (req.techRole), never a value from the request body.
 async function attachQuoteAreaAddOnHistory(database, v1Input, options, { requesterRole = null } = {}) {
   const opts = options && typeof options === 'object' ? options : {};
-  const entries = v1Input && v1Input.services && v1Input.services.areaAddOns;
+  const rawEntries = Array.isArray(v1Input?.services?.areaAddOns) ? v1Input.services.areaAddOns : [];
+  const entries = v1Input?.services?.fireAnt
+    ? [...rawEntries, { key: 'fire_ant_yard' }]
+    : rawEntries;
   return applyAreaAddOnHistory(v1Input, await quoteAreaAddOnHistory(database, {
     entries, customerId: opts.existingCustomerId || opts.customerId, propertyId: opts.propertyId, address: opts.address, requesterRole,
   }));
@@ -397,7 +400,12 @@ async function requesterRoleOf(database, technicianId) {
 async function quoteAreaAddOnHistoryForSave(database, estimateData, body, { technicianId = null } = {}) {
   const fromRequest = estimateData && estimateData.engineRequest && estimateData.engineRequest.options && estimateData.engineRequest.options.areaAddOns;
   const fromInputs = estimateData && estimateData.engineInputs && estimateData.engineInputs.services && estimateData.engineInputs.services.areaAddOns;
-  const entries = fromRequest || fromInputs;
+  const baseEntries = Array.isArray(fromRequest || fromInputs) ? (fromRequest || fromInputs) : [];
+  const hasStandaloneFireAnt = Boolean(
+    estimateData?.engineRequest?.selectedServices?.includes('FIRE_ANT')
+    || estimateData?.engineInputs?.services?.fireAnt,
+  );
+  const entries = hasStandaloneFireAnt ? [...baseEntries, { key: 'fire_ant_yard' }] : baseEntries;
   const { customerId, propertyId, address } = body || {};
   // No limited add-on, no customer and no address, or the gate off: nothing is read, not even the role.
   const keys = limitedKeys((Array.isArray(entries) ? entries : []).map((entry) => entry && entry.key));
@@ -429,9 +437,19 @@ const isSoldAddOnRow = (row) => typeof row.addOnKey === 'string'
   && row.quoteRequired !== true && row.requiresCustomQuote !== true
   && SOLD_AMOUNT_FIELDS.some((field) => Number(row[field]) > 0);
 function soldAddOnKeys(estimateData, options = {}) {
-  // An authored proposal that sells no add-on sells none, whatever engine rows it retains (the persisted detector's rule).
-  if (!require('./pricing-engine/v1-legacy-mapper').estimateDataCarriesAreaAddOns(estimateData, options)) return [];
-  return [...new Set(storedAreaAddOnRows(estimateData, options).filter(isSoldAddOnRow).map((row) => row.addOnKey))];
+  const keys = [];
+  if (require('./pricing-engine/v1-legacy-mapper').estimateDataCarriesAreaAddOns(estimateData, options)) {
+    keys.push(...storedAreaAddOnRows(estimateData, options).filter(isSoldAddOnRow).map((row) => row.addOnKey));
+  }
+  const oneTimeRows = [
+    ...(estimateData?.result?.oneTime?.items || []),
+    ...(estimateData?.result?.oneTime?.specItems || []),
+    ...(estimateData?.engineResult?.lineItems || []),
+  ];
+  if (oneTimeRows.some((r) => r && r.service === 'area_addon_fire_ant_yard' && !r.quoteRequired && !r.requiresCustomQuote && Number(r.price) > 0)) {
+    keys.push('fire_ant_yard');
+  }
+  return [...new Set(keys)];
 }
 
 function limitError(status, code, message, extra = {}) {

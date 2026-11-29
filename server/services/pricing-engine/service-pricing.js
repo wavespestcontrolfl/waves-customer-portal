@@ -8337,7 +8337,21 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
       warnings: ['Properties above 20,000 sq ft require a custom quote.'],
     };
   }
-  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5 };
+  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5, maxPerYear: 1 };
+  const priorDates = options.history?.byKey?.fire_ant_yard?.dates || [];
+  if (priorDates.length >= Number(addonCfg.maxPerYear || 1)) {
+    return {
+      service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      label: 'Fire Ant Yard Treatment — Annual Limit Reached',
+      areaSqFt: area,
+      price: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'area_addon_yearly_limit_reached',
+      warnings: ['TopChoice annual application limit (1x/yr) has already been reached for this property.'],
+    };
+  }
   const k = area / 1000;
   const materialCost = k * Number(addonCfg.materialPer1000 || 3.66);
   const driveMin = Number(GLOBAL.DRIVE_TIME || 25);
@@ -8347,6 +8361,7 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
   const price = Math.max(199, rawPrice);
   return {
     service: 'area_addon_fire_ant_yard',
+    addOnKey: 'fire_ant_yard',
     label: 'Fire Ant Yard Treatment (Annual Broadcast)',
     areaSqFt: area,
     price,
@@ -8358,13 +8373,12 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
 
 function priceTickControl(property = {}, options = {}) {
   const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
-  const visits = Number(options.visits) === 2 ? 2 : 1;
   if (area <= 0) {
     return {
       service: 'tick_control',
       label: 'Tick Control Yard Treatment',
       areaSqFt: 0,
-      visits,
+      visits: 1,
       price: null,
       quoteRequired: true,
       requiresMeasurement: true,
@@ -8376,7 +8390,7 @@ function priceTickControl(property = {}, options = {}) {
       service: 'tick_control',
       label: 'Tick Control Yard Treatment — Custom Quote',
       areaSqFt: area,
-      visits,
+      visits: 1,
       price: null,
       quoteRequired: true,
       requiresCustomQuote: true,
@@ -8390,7 +8404,7 @@ function priceTickControl(property = {}, options = {}) {
       service: 'tick_control',
       label: 'Tick Control Yard Treatment — Custom Quote',
       areaSqFt: area,
-      visits,
+      visits: 1,
       price: null,
       quoteRequired: true,
       requiresCustomQuote: true,
@@ -8398,15 +8412,14 @@ function priceTickControl(property = {}, options = {}) {
       warnings: ext.warnings || [],
     };
   }
-  const baseSingle = Math.max(175, Math.round(ext.initial));
-  const price = visits === 2 ? Math.max(275, Math.round(ext.initial + ext.followUp)) : baseSingle;
+  const price = Math.max(175, Math.round(ext.initial));
   return {
     service: 'tick_control',
-    label: visits === 2 ? 'Tick Control Yard Treatment (2-Visit Program)' : 'Tick Control Yard Treatment (One-Time)',
+    label: 'Tick Control Yard Treatment (One-Time)',
     areaSqFt: area,
-    visits,
+    visits: 1,
     price,
-    detail: `~${area.toLocaleString()} sf yard | ${visits === 2 ? 'Initial + 14-day follow-up' : 'Single exterior knockdown'}`,
+    detail: `~${area.toLocaleString()} sf yard | Single exterior knockdown`,
     quoteRequired: false,
     warnings: [],
   };

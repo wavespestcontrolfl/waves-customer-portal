@@ -273,10 +273,12 @@ function resolveOneTimeServiceCopy(item = {}, options = {}) {
   const key = oneTimeCopyKeyFor(item);
   if (!key) return null;
   if (key === 'german_roach' && (item.isCommercial === true || item.commercialPricingMode === 'auto_estimate')) {
+    const outcome = 'Four-visit commercial kitchen cleanout targeting harborage, equipment voids, and breeding zones. Requires an active monthly commercial pest plan.';
     return {
       key: 'commercial_german_roach',
       headline: 'Commercial Kitchen German Roach Cleanout (4 Visits)',
-      summary: 'Four-visit commercial kitchen cleanout targeting harborage, equipment voids, and breeding zones. Requires an active monthly commercial pest plan.',
+      outcome,
+      summary: outcome,
       includes: [
         '4 structured cleanout visits targeting commercial kitchen harborage and equipment voids',
         'Non-repellent crack-and-crevice treatment, insect growth regulator (IGR), and commercial gel bait rotation',

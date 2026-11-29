@@ -2422,10 +2422,28 @@ function generateEstimate(input) {
     );
   }
   if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
-    lineItems.push(priceStandaloneFireAnt(property, serviceOptions(services.fireAnt)));
+    const faOpts = serviceOptions(services.fireAnt);
+    const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
+    const result = priceStandaloneFireAnt(property, { ...faOpts, history: services.areaAddOnHistory });
+    if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
+      result.requiresManualReview = true;
+      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
+      result.requiresCustomQuote = true;
+      if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
+    }
+    lineItems.push(result);
   }
   if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
-    lineItems.push(priceTickControl(property, serviceOptions(services.tickControl)));
+    const tkOpts = serviceOptions(services.tickControl);
+    const explicitArea = Math.max(0, Number(tkOpts.areaSqFt) || 0);
+    const result = priceTickControl(property, tkOpts);
+    if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
+      result.requiresManualReview = true;
+      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
+      result.requiresCustomQuote = true;
+      if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
+    }
+    lineItems.push(result);
   }
   const boraCareService = services.boraCare || services.bora_care;
   if (boraCareService && !useCommercialManualQuote(boraCareService, 'pest_control', { scopedOneTime: true })) {

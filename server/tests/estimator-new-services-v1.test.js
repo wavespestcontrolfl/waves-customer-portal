@@ -54,25 +54,34 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     const row = est.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
     expect(row?.price).toBeGreaterThanOrEqual(199);
     expect(row?.total).toBeUndefined();
+
+    // Enforces TopChoice annual 1x/yr limit when property history already has an application
+    const blocked = priceStandaloneFireAnt({}, { areaSqFt: 5000, history: { byKey: { fire_ant_yard: { dates: ['2026-06-01'] } } } });
+    expect(blocked.price).toBeNull();
+    expect(blocked.customQuoteReason).toBe('area_addon_yearly_limit_reached');
   });
 
-  test('gate ON prices Tick Control 1-visit and 2-visit programs, scales up to 20k sq ft, and >20k custom quote', () => {
+  test('gate ON prices Tick Control single-visit yard knockdown, scales up to 20k sq ft, stamps derived-turf review, and >20k custom quote', () => {
     process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
-    const oneVisit = priceTickControl({}, { areaSqFt: 5000, visits: 1 });
-    const twoVisit = priceTickControl({}, { areaSqFt: 5000, visits: 2 });
-    const largeTwoVisit = priceTickControl({}, { areaSqFt: 20000, visits: 2 });
+    const oneVisit = priceTickControl({}, { areaSqFt: 5000 });
+    const largeVisit = priceTickControl({}, { areaSqFt: 20000 });
     expect(oneVisit.price).toBeGreaterThanOrEqual(175);
-    expect(twoVisit.price).toBeGreaterThan(oneVisit.price);
-    expect(largeTwoVisit.price).toBeGreaterThan(275);
-    expect(twoVisit.visits).toBe(2);
-    expect(twoVisit.total).toBeUndefined();
+    expect(largeVisit.price).toBeGreaterThan(175);
+    expect(oneVisit.visits).toBe(1);
+    expect(oneVisit.total).toBeUndefined();
 
-    const huge = priceTickControl({}, { areaSqFt: 22000, visits: 1 });
+    const huge = priceTickControl({}, { areaSqFt: 22000 });
     expect(huge.price).toBeNull();
     expect(huge.requiresCustomQuote).toBe(true);
 
-    const est = generateEstimate({ lawnSqFt: 5000, services: { tickControl: { areaSqFt: 5000, visits: 2 } } });
-    expect(est.lineItems.find((l) => l.service === 'tick_control')?.price).toBe(twoVisit.price);
+    const est = generateEstimate({ lawnSqFt: 5000, services: { tickControl: { areaSqFt: 5000 } } });
+    expect(est.lineItems.find((l) => l.service === 'tick_control')?.price).toBe(oneVisit.price);
+
+    // Derived low-confidence turf without explicit area stamps manual review
+    const derivedEst = generateEstimate({ homeSqFt: 2000, lotSqFt: 10000, services: { tickControl: {} } });
+    const derivedRow = derivedEst.lineItems.find((l) => l.service === 'tick_control');
+    expect(derivedRow.requiresManualReview).toBe(true);
+    expect(derivedRow.customQuoteReason).toBe('low_confidence_turf_requires_field_verification');
   });
 
   test('gate ON auto-prices Commercial/Restaurant German Roach with $650 base + $100/1500 sf, requires verified building size, stamps commercialPricingMode, and uses commercial copy', () => {
@@ -95,8 +104,8 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     const { resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
     const copy = resolveOneTimeServiceCopy(base);
     expect(copy.key).toBe('commercial_german_roach');
-    expect(copy.summary).toMatch(/monthly commercial pest plan/i);
-    expect(copy.summary).not.toMatch(/every room/i);
+    expect(copy.outcome).toMatch(/monthly commercial pest plan/i);
+    expect(copy.outcome).not.toMatch(/every room/i);
 
     const bigger = priceCommercialGermanRoach({ homeSqFt: 4000 });
     expect(bigger.price).toBe(750);

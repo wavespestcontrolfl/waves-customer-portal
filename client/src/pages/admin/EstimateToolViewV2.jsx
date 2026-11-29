@@ -8282,18 +8282,9 @@ export default function EstimateToolViewV2({
                   )}
                   <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
                   {form.svcTickControl && (
-                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                       <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
                         <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-                      </Field>
-                      <Field label="Visits" id="estimate-tickVisits" className="mb-0">
-                        <SelectV2
-                          k="tickVisits"
-                          options={[
-                            { value: "1", label: "1 Visit (Knockdown)" },
-                            { value: "2", label: "2 Visits (Initial + 14-day)" },
-                          ]}
-                        />
                       </Field>
                     </div>
                   )}
