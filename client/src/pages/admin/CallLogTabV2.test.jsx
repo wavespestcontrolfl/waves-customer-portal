@@ -370,7 +370,7 @@ describe("CallLogTabV2 call history load failure", () => {
 });
 
 // The main site's web-only line (+19412542617) is a Waves line no sender picker
-// offers (CommunicationsPage.jsx REPLY_LINE_NUMBERS). A call to it with the
+// offers (constants/phoneNumbers.js REPLY_LINE_NUMBERS). A call to it with the
 // caller ID withheld has no one to call back: the callback must never target
 // the Waves line itself.
 describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
