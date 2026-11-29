@@ -150,6 +150,15 @@ function buildIdentifierFields(input) {
   throw validationError('Each conversion adjustment requires orderId or both gclid and conversionDateTime');
 }
 
+function parseDecimalAmount(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim())) {
+    const n = Number(raw.trim());
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return NaN;
+}
+
 function buildRestatementValue(adjustmentType, input) {
   if (adjustmentType === ADJUSTMENT_TYPES.RETRACTION) {
     if (input?.adjustedValue != null) {
@@ -158,16 +167,17 @@ function buildRestatementValue(adjustmentType, input) {
     return null;
   }
 
-  const numericValue = Number(input?.adjustedValue);
-  if (!Number.isFinite(numericValue) || numericValue <= 0) {
-    throw validationError('RESTATEMENT adjustments require a positive numeric adjustedValue');
+  const numericValue = parseDecimalAmount(input?.adjustedValue);
+  const rounded = Math.round(numericValue * 100) / 100;
+  if (!Number.isFinite(rounded) || rounded <= 0) {
+    throw validationError('RESTATEMENT adjustments require a positive decimal adjustedValue (>= 0.01)');
   }
   const currencyCode = String(input?.currencyCode || DEFAULT_CURRENCY).trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currencyCode)) {
     throw validationError(`Invalid currencyCode "${currencyCode}"`);
   }
   return {
-    adjusted_value: Math.round(numericValue * 100) / 100,
+    adjusted_value: rounded,
     currency_code: currencyCode,
   };
 }
@@ -241,12 +251,25 @@ function isAppliedResultRow(row) {
   );
 }
 
+function decodePartialDetailErrors(detail) {
+  if (Array.isArray(detail?.errors)) return detail.errors;
+  const rawBytes = detail?.value;
+  if (!rawBytes || !(Buffer.isBuffer(rawBytes) || rawBytes instanceof Uint8Array)) return [];
+  try {
+    const { errors: googleAdsErrors } = require('google-ads-api');
+    const decoded = googleAdsErrors?.GoogleAdsFailure?.decode(rawBytes);
+    return Array.isArray(decoded?.errors) ? decoded.errors : [];
+  } catch {
+    return [];
+  }
+}
+
 function countFailedIndexesFromPartialError(partialFailureError, total) {
   if (!partialFailureError) return 0;
   const errors = Array.isArray(partialFailureError.errors)
     ? partialFailureError.errors
     : (Array.isArray(partialFailureError.details)
-      ? partialFailureError.details.flatMap((d) => (Array.isArray(d?.errors) ? d.errors : []))
+      ? partialFailureError.details.flatMap(decodePartialDetailErrors)
       : []);
   const failedIndexes = new Set();
   for (const err of errors) {
@@ -269,8 +292,25 @@ function validateAdjustmentBatch(adjustments) {
   }
 }
 
+function resolveBatchCustomerId(adjustments, options) {
+  const explicitIds = new Set();
+  const topCid = cleanNumericId(options.customerId);
+  if (topCid) explicitIds.add(topCid);
+  for (const item of adjustments) {
+    const itemCid = cleanNumericId(item?.customerId);
+    if (itemCid) explicitIds.add(itemCid);
+    const actionCid = extractCustomerIdFromAction(item?.conversionAction);
+    if (actionCid) explicitIds.add(actionCid);
+  }
+  if (explicitIds.size > 1) {
+    throw validationError(`Conflicting customer IDs in batch: ${[...explicitIds].join(', ')}`);
+  }
+  if (explicitIds.size === 1) return [...explicitIds][0];
+  return resolveCustomerId(null, null, options.customer);
+}
+
 function buildUploadRequestPayload(adjustments, options) {
-  const cid = resolveCustomerId(options.customerId, adjustments[0]?.conversionAction, options.customer);
+  const cid = resolveBatchCustomerId(adjustments, options);
   const builtAdjustments = adjustments.map((item) => buildConversionAdjustment(item, { customerId: cid }));
   return {
     customer_id: cid,

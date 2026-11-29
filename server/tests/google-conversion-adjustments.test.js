@@ -313,6 +313,46 @@ describe('google-conversion-adjustments', () => {
     expect(mockGetCustomer).not.toHaveBeenCalled();
   });
 
+  test('decodes protobuf-encoded GoogleAdsFailure details on validateOnly partial failure', async () => {
+    setConfiguredEnv();
+    process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
+    const { errors: googleAdsErrors } = require('google-ads-api');
+    const encodedFailure = googleAdsErrors.GoogleAdsFailure.encode({
+      errors: [
+        {
+          message: 'Conversion not found',
+          location: {
+            field_path_elements: [{ field_name: 'conversion_adjustments', index: 1 }],
+          },
+        },
+      ],
+    }).finish();
+
+    const uploadMock = jest.fn().mockResolvedValue({
+      results: [],
+      partial_failure_error: {
+        code: 3,
+        message: 'Partial failure',
+        details: [{ value: Buffer.from(encodedFailure) }],
+      },
+    });
+    mockGetCustomer.mockReturnValue({
+      conversionAdjustmentUploads: { uploadConversionAdjustments: uploadMock },
+    });
+
+    const out = await adjustments.uploadConversionAdjustments(
+      [
+        { adjustmentType: 'RETRACTION', orderId: 'waves_completed_job:ok', adjustmentDateTime: '2026-11-28T19:15:00Z' },
+        { adjustmentType: 'RETRACTION', orderId: 'waves_completed_job:bad', adjustmentDateTime: '2026-11-28T19:15:00Z' },
+      ],
+      { validateOnly: true },
+    );
+
+    expect(out.validated).toBe(false);
+    expect(out.count).toBe(2);
+    expect(out.failedCount).toBe(1);
+  });
+
   test('validates bad inputs cleanly', async () => {
     setConfiguredEnv();
 
@@ -322,7 +362,13 @@ describe('google-conversion-adjustments', () => {
     ])).rejects.toMatchObject({ statusCode: 400 });
     await expect(adjustments.retractConversion({})).rejects.toMatchObject({ statusCode: 400 });
     await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: 0, adjustmentDateTime: '2026-11-28T15:30:00Z' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: 0.001, adjustmentDateTime: '2026-11-28T15:30:00Z' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: true, adjustmentDateTime: '2026-11-28T15:30:00Z' })).rejects.toMatchObject({ statusCode: 400 });
     await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: 500 })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adjustments.uploadConversionAdjustments([
+      { adjustmentType: 'RETRACTION', orderId: 'x', customerId: '1111111111', adjustmentDateTime: '2026-11-28T15:30:00Z' },
+      { adjustmentType: 'RETRACTION', orderId: 'y', customerId: '2222222222', adjustmentDateTime: '2026-11-28T15:30:00Z' },
+    ])).rejects.toMatchObject({ statusCode: 400 });
     await expect(adjustments.uploadConversionAdjustments([
       { adjustmentType: 'RETRACTION', orderId: 'x', adjustedValue: 100 },
     ])).rejects.toMatchObject({ statusCode: 400 });
