@@ -65,19 +65,38 @@ function StubBank({ bank }) {
   </>;
 }
 
-// How the production share of the pay week was worked out: credited production, the bar, what is above it, the rate, the share.
+// How the production share of the pay week was worked out: credited production, the bar, what is above it, the rate(s), the share.
 function StubProductionShare({ figures }) {
   if (!figures) return null;
   const barWords = figures.barType === 'per_shift'
     ? `Bar (${figures.shifts} ${figures.shifts === 1 ? 'shift' : 'shifts'})`
     : 'Bar (weekly)';
+  const hasTiers = figures.tier1CapCents != null;
+  const hasExcess = figures.singleStopCapCents != null && Number(figures.singleStopExcessCents) > 0;
   return <>
     <h2 className="field-section-heading">Production share</h2>
     <div className="pay-stub-meta" aria-label="Production share breakdown">
       <StubLine label="Credited production" value={centsToDollars(figures.creditedCents)} />
+      {hasExcess && (
+        <StubLine label="Tiered pool (capped)" value={centsToDollars(figures.pooledCreditedCents)} />
+      )}
       <StubLine label={barWords} value={centsToDollars(figures.barCents)} />
       <StubLine label="Above the bar" value={centsToDollars(figures.aboveBarCents)} />
-      <StubLine label="Rate" value={`${figures.rateBps / 100}%`} />
+      {hasTiers ? <>
+        <StubLine label={`Tier 1 (${figures.rateBps / 100}%)`} value={centsToDollars(figures.tier1ShareCents)} />
+        {Number(figures.tier2Cents) > 0 && (
+          <StubLine label={`Tier 2 (${figures.tier2RateBps / 100}%)`} value={centsToDollars(figures.tier2ShareCents)} />
+        )}
+        {figures.tier2CapCents != null && Number(figures.tier3Cents) > 0 && (
+          <StubLine label={`Tier 3 (${figures.tier3RateBps / 100}%)`} value={centsToDollars(figures.tier3ShareCents)} />
+        )}
+      </> : <StubLine label="Rate" value={`${figures.rateBps / 100}%`} />}
+      {hasExcess && (
+        <StubLine
+          label={`Over ${centsToDollars(figures.singleStopCapCents)}/stop (${figures.singleStopExcessRateBps / 100}% of ${centsToDollars(figures.singleStopExcessCents)})`}
+          value={centsToDollars(figures.singleStopExcessShareCents)}
+        />
+      )}
       <StubLine label="Production share" value={centsToDollars(figures.shareCents)} strong />
     </div>
   </>;

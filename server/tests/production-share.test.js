@@ -3,7 +3,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { shareForWeek, jobPartCents, shiftDays, allocateCents } = require('../services/production-share');
+const { shareForWeek, jobPartCents, shiftDays, allocateCents, stopKeyOf, WATERFALL_DEFAULTS, WATERFALL_LEVELS } = require('../services/production-share');
 
 const perShift = { rateBps: 1500, barType: 'per_shift', barCents: 90000 };
 const weekly = { rateBps: 1500, barType: 'weekly', barCents: 270000 };
@@ -55,6 +55,206 @@ describe('shareForWeek', () => {
     expect(() => shareForWeek({ credits: [1], shifts: 1.5, settings: perShift })).toThrow(/Shifts/);
     expect(() => shareForWeek({ credits: [1], shifts: 1, settings: { ...perShift, barType: 'daily' } })).toThrow(/bar type/);
     expect(() => shareForWeek({ credits: [1], shifts: 1, settings: { ...perShift, rateBps: 10001 } })).toThrow(/100%/);
+  });
+
+  it('keeps flat-mode output identical when waterfall fields are null or unset', () => {
+    const flatWithNulls = {
+      ...perShift,
+      tier1CapCents: null,
+      tier2RateBps: null,
+      tier2CapCents: null,
+      tier3RateBps: null,
+      singleStopCapCents: null,
+      singleStopExcessRateBps: null,
+    };
+    const plain = shareForWeek({ credits: [120000, 90000, 80000], shifts: 3, settings: perShift });
+    const withNulls = shareForWeek({ credits: [120000, 90000, 80000], shifts: 3, settings: flatWithNulls });
+    expect(withNulls).toEqual(plain);
+    expect(withNulls).not.toHaveProperty('tier1CapCents');
+    expect(withNulls).not.toHaveProperty('singleStopExcessCents');
+  });
+});
+
+describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () => {
+  const tech1 = {
+    barType: 'per_shift',
+    ...WATERFALL_LEVELS.tech_1,
+    ...WATERFALL_DEFAULTS,
+  };
+  // Helper: build N equal stops under the $450 single-stop cap adding up to totalCents.
+  const stopsTotaling = (totalCents, count = 20) => {
+    const base = Math.floor(totalCents / count);
+    const rem = totalCents - base * count;
+    return Array.from({ length: count }, (_, i) => base + (i < rem ? 1 : 0));
+  };
+
+  it('Example 1 — Slow week: 4 stop-days, $3,000 credited, bar $4,181.80 -> $0.00 share', () => {
+    const res = shareForWeek({ credits: stopsTotaling(300000, 20), shifts: 4, settings: tech1 });
+    expect(res).toMatchObject({
+      creditedCents: 300000,
+      pooledCreditedCents: 300000,
+      barCents: 418180,
+      aboveBarCents: 0,
+      tier1CapCents: 500000,
+      tier1Cents: 0,
+      tier1ShareCents: 0,
+      tier2CapCents: 650000,
+      tier2Cents: 0,
+      tier2ShareCents: 0,
+      tier3Cents: 0,
+      tier3ShareCents: 0,
+      singleStopExcessCents: 0,
+      singleStopExcessShareCents: 0,
+      shareCents: 0,
+      shifts: 4,
+      configured: true,
+    });
+  });
+
+  it('Example 2 — Full route: 4 stop-days, $5,500 credited, bar $4,181.80 -> $180.00 + $75.00 = $255.00', () => {
+    const res = shareForWeek({ credits: stopsTotaling(550000, 22), shifts: 4, settings: tech1 });
+    expect(res).toMatchObject({
+      creditedCents: 550000,
+      barCents: 418180,
+      aboveBarCents: 131820,
+      tier1CapCents: 500000,
+      tier1Cents: 81820,
+      tier1ShareCents: 18000,
+      tier2CapCents: 650000,
+      tier2Cents: 50000,
+      tier2ShareCents: 7500,
+      tier3Cents: 0,
+      tier3ShareCents: 0,
+      shareCents: 25500,
+    });
+  });
+
+  it('Example 3 — Peak overflow: 4 stop-days, $7,000 credited, bar $4,181.80 -> $180.00 + $225.00 + $50.00 = $455.00', () => {
+    const res = shareForWeek({ credits: stopsTotaling(700000, 28), shifts: 4, settings: tech1 });
+    expect(res).toMatchObject({
+      creditedCents: 700000,
+      barCents: 418180,
+      aboveBarCents: 281820,
+      tier1Cents: 81820,
+      tier1ShareCents: 18000,
+      tier2Cents: 150000,
+      tier2ShareCents: 22500,
+      tier3Cents: 50000,
+      tier3ShareCents: 5000,
+      shareCents: 45500,
+    });
+  });
+
+  it('Example 4 — Holiday week: 3 stop-days (+1 paid holiday with 0 stops), $4,500 credited, bar $3,136.35 -> $135.00 + $112.50 = $247.50', () => {
+    const res = shareForWeek({ credits: stopsTotaling(450000, 18), shifts: 3, settings: tech1 });
+    expect(res).toMatchObject({
+      creditedCents: 450000,
+      barCents: 313635,
+      aboveBarCents: 136365,
+      tier1CapCents: 375000,
+      tier1Cents: 61365,
+      tier1ShareCents: 13500,
+      tier2CapCents: 487500,
+      tier2Cents: 75000,
+      tier2ShareCents: 11250,
+      tier3Cents: 0,
+      tier3ShareCents: 0,
+      shareCents: 24750,
+    });
+  });
+
+  it('Single-stop ticket cap ($450): $850 stop puts $450 in tiered pool + $40.00 flat 10% excess on top', () => {
+    // 20 stops totaling $4,550 (all <= $450) + one $850 stop = $5,400 total credited.
+    // Pooled = $4,550 + $450 = $5,000 (hits Tier 1 cap -> $180.00).
+    // Excess = $400 -> 10% = $40.00 on top -> $220.00 total share.
+    const credits = [...stopsTotaling(455000, 20), 85000];
+    const res = shareForWeek({ credits, shifts: 4, settings: tech1 });
+    expect(res).toMatchObject({
+      creditedCents: 540000,
+      pooledCreditedCents: 500000,
+      singleStopCapCents: 45000,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 4000,
+      tier1ShareCents: 18000,
+      tier2ShareCents: 0,
+      tier3ShareCents: 0,
+      shareCents: 22000,
+    });
+
+    // Even in a slow week below the bar, the $400 excess over $450 still pays its flat 10% ($40.00) on top.
+    const slowBigStop = shareForWeek({ credits: [85000], shifts: 1, settings: tech1 });
+    expect(slowBigStop).toMatchObject({
+      creditedCents: 85000,
+      pooledCreditedCents: 45000,
+      barCents: 104545,
+      aboveBarCents: 0,
+      tier1ShareCents: 0,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 4000,
+      shareCents: 4000,
+    });
+  });
+
+  it('Single-stop ticket cap applies once per physical stop across a multi-service completion packet and mixed closeout', () => {
+    // Mixed closeout: service 1 already completed on visit v-1 (no packet), sibling service 2 closed in packet pkt-1
+    // whose parent packet has visit_id = v-1 (even if s.visit_id is null). Both resolve to visit:v-1.
+    const key1 = stopKeyOf({ visit_id: 'v-1', packet_id: null, packet_visit_id: null });
+    const key2 = stopKeyOf({ visit_id: null, packet_id: 'pkt-1', packet_visit_id: 'v-1' });
+    expect(key1).toBe('visit:v-1');
+    expect(key2).toBe('visit:v-1');
+    const mixedCloseoutStops = [
+      { visitId: 'svc-1', stopKey: key1, creditCents: 42500 },
+      { visitId: 'svc-2', stopKey: key2, creditCents: 42500 },
+    ];
+    const res = shareForWeek({ credits: mixedCloseoutStops, shifts: 1, settings: tech1 });
+    expect(res).toMatchObject({
+      creditedCents: 85000,
+      pooledCreditedCents: 45000,
+      barCents: 104545,
+      aboveBarCents: 0,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 4000,
+      shareCents: 4000,
+    });
+
+    // When visit_id is absent, packet_id still groups the completion packet.
+    expect(stopKeyOf({ visit_id: null, packet_id: 'pkt-2' })).toBe('packet:pkt-2');
+  });
+
+  it('Level caps: Tech I 22%, Tech II 23%, Senior 23.5%, Lead 24% cap (bar $958.33)', () => {
+    expect(WATERFALL_LEVELS.tech_1).toMatchObject({ rateBps: 2200, barCents: 104545 });
+    expect(WATERFALL_LEVELS.tech_2).toMatchObject({ rateBps: 2300, barCents: 100000 });
+    expect(WATERFALL_LEVELS.senior).toMatchObject({ rateBps: 2350, barCents: 97872 });
+    expect(WATERFALL_LEVELS.lead).toMatchObject({ rateBps: 2400, barCents: 95833 });
+
+    // On a 4-day week at $5,500 credited ($5,000 fills Tier 1, $500 in Tier 2 at 15% = $75.00):
+    const credits = stopsTotaling(550000, 22);
+    const runLevel = (level) => shareForWeek({ credits, shifts: 4, settings: { barType: 'per_shift', ...level, ...WATERFALL_DEFAULTS } });
+    expect(runLevel(WATERFALL_LEVELS.tech_1)).toMatchObject({ barCents: 418180, tier1ShareCents: 18000, tier2ShareCents: 7500, shareCents: 25500 });
+    expect(runLevel(WATERFALL_LEVELS.tech_2)).toMatchObject({ barCents: 400000, tier1ShareCents: 23000, tier2ShareCents: 7500, shareCents: 30500 });
+    expect(runLevel(WATERFALL_LEVELS.senior)).toMatchObject({ barCents: 391488, tier1ShareCents: 25500, tier2ShareCents: 7500, shareCents: 33000 });
+    expect(runLevel(WATERFALL_LEVELS.lead)).toMatchObject({ barCents: 383332, tier1ShareCents: 28000, tier2ShareCents: 7500, shareCents: 35500 });
+  });
+
+  it('applies refund take-backs against pooled production first, then excess', () => {
+    const res = shareForWeek({ credits: [85000], shifts: 1, settings: tech1, takeBackCents: 50000 });
+    // Pooled was $450, excess was $400; $500 take-back wipes $450 pooled and takes $50 from excess -> $350 excess left -> $35.00 share.
+    expect(res).toMatchObject({
+      creditedCents: 35000,
+      pooledCreditedCents: 0,
+      singleStopExcessCents: 35000,
+      singleStopExcessShareCents: 3500,
+      shareCents: 3500,
+    });
+  });
+
+  it('validates waterfall and single-stop settings consistency', () => {
+    expect(() => shareForWeek({ credits: [100000], shifts: 1, settings: { ...perShift, tier1CapCents: 125000 } })).toThrow(/Tier 1 cap and Tier 2 rate/);
+    expect(() => shareForWeek({ credits: [100000], shifts: 1, settings: { ...perShift, tier2RateBps: 1500 } })).toThrow(/Tier 1 cap and Tier 2 rate/);
+    expect(() => shareForWeek({ credits: [100000], shifts: 1, settings: { ...perShift, tier2CapCents: 162500, tier3RateBps: 1000 } })).toThrow(/Tier 2 cap requires Tier 1 cap/);
+    expect(() => shareForWeek({ credits: [100000], shifts: 1, settings: { ...perShift, tier1CapCents: 80000, tier2RateBps: 1500 } })).toThrow(/less than the bar/);
+    expect(() => shareForWeek({ credits: [100000], shifts: 1, settings: { ...perShift, tier1CapCents: 125000, tier2RateBps: 1500, tier2CapCents: 120000, tier3RateBps: 1000 } })).toThrow(/less than the Tier 1 cap/);
+    expect(() => shareForWeek({ credits: [100000], shifts: 1, settings: { ...perShift, singleStopCapCents: 45000 } })).toThrow(/Single-stop cap and excess rate/);
   });
 });
 

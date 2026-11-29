@@ -73,6 +73,21 @@ const { etDateString } = require('../utils/datetime-et');
 const BAR_TYPES = ['per_shift', 'weekly'];
 const OWN_CALLBACK_DAYS = 30;
 const MAX_CENTS = 100000000; // $1,000,000: a typo guard, not a business limit
+// Locked Nov 27 Waterfall production-share plan defaults and technician levels (offer-letter.v3.md).
+const WATERFALL_DEFAULTS = Object.freeze({
+  tier1CapCents: 125000, // $1,250.00/day
+  tier2RateBps: 1500, // 15%
+  tier2CapCents: 162500, // $1,625.00/day
+  tier3RateBps: 1000, // 10%
+  singleStopCapCents: 45000, // $450.00 single-stop ticket cap
+  singleStopExcessRateBps: 1000, // 10% flat route share on excess over $450.00
+});
+const WATERFALL_LEVELS = Object.freeze({
+  tech_1: Object.freeze({ label: 'Technician I', rateBps: 2200, barCents: 104545 }),
+  tech_2: Object.freeze({ label: 'Technician II', rateBps: 2300, barCents: 100000 }),
+  senior: Object.freeze({ label: 'Senior Technician', rateBps: 2350, barCents: 97872 }),
+  lead: Object.freeze({ label: 'Lead Technician', rateBps: 2400, barCents: 95833 }),
+});
 // A follow-up in one of these states is not a planned visit of its job. A 'rescheduled' follow-up still is one: the package
 // booking code (package-followup-booking.js, uq_scheduled_services_followup_source_open) counts it as live.
 const UNPLANNED_STATUSES = ['cancelled', 'skipped', 'no_show'];
@@ -95,33 +110,178 @@ function wholeCents(value, label) {
   return BigInt(value);
 }
 
+function parseBps(value, label) {
+  const bps = wholeCents(value, label);
+  if (bps > 10000n) throw new Error(`${label} cannot be more than 100%`);
+  return bps;
+}
+
+function parseWaterfallSettings(settings, bar) {
+  const hasTier1 = settings.tier1CapCents != null;
+  const hasTier2Rate = settings.tier2RateBps != null;
+  const hasTier2 = settings.tier2CapCents != null;
+  const hasTier3Rate = settings.tier3RateBps != null;
+  const hasCap = settings.singleStopCapCents != null;
+  const hasCapRate = settings.singleStopExcessRateBps != null;
+
+  if (hasTier1 !== hasTier2Rate) throw new Error('Tier 1 cap and Tier 2 rate must be set together');
+  if (hasTier2 !== hasTier3Rate) throw new Error('Tier 2 cap and Tier 3 rate must be set together');
+  if (hasTier2 && !hasTier1) throw new Error('Tier 2 cap requires Tier 1 cap');
+  if (hasCap !== hasCapRate) throw new Error('Single-stop cap and excess rate must be set together');
+  if (!hasTier1 && !hasCap) return null;
+
+  const wf = { hasTier1, hasTier2, hasCap };
+  if (hasTier1) {
+    wf.tier1CapUnit = wholeCents(settings.tier1CapCents, 'The Tier 1 cap');
+    if (wf.tier1CapUnit < bar) throw new Error('The Tier 1 cap cannot be less than the bar');
+    wf.tier2RateBps = parseBps(settings.tier2RateBps, 'The Tier 2 rate');
+  }
+  if (hasTier2) {
+    wf.tier2CapUnit = wholeCents(settings.tier2CapCents, 'The Tier 2 cap');
+    if (wf.tier2CapUnit < wf.tier1CapUnit) throw new Error('The Tier 2 cap cannot be less than the Tier 1 cap');
+    wf.tier3RateBps = parseBps(settings.tier3RateBps, 'The Tier 3 rate');
+  }
+  if (hasCap) {
+    wf.singleStopCap = wholeCents(settings.singleStopCapCents, 'The single-stop cap');
+    wf.singleStopExcessRateBps = parseBps(settings.singleStopExcessRateBps, 'The single-stop excess rate');
+  }
+  return wf;
+}
+
+// Group multi-service credits that belong to the same physical stop (same completion packet or physical visit)
+// before applying the single-stop ticket cap, so a combined stop is capped once rather than per line item.
+function groupPhysicalStopTotals(credits) {
+  const byKey = new Map();
+  const totals = [];
+  for (const credit of credits) {
+    const isObj = credit && typeof credit === 'object';
+    const amount = wholeCents(isObj ? credit.creditCents : credit, 'A credit');
+    const key = isObj && credit.stopKey ? String(credit.stopKey) : null;
+    if (key) {
+      byKey.set(key, (byKey.get(key) || 0n) + amount);
+    } else {
+      totals.push(amount);
+    }
+  }
+  for (const sum of byKey.values()) totals.push(sum);
+  return totals;
+}
+
+function splitPooledAndExcess(stopTotals, singleStopCap, takeBack) {
+  let pooled = 0n;
+  let excess = 0n;
+  for (const total of stopTotals) {
+    if (singleStopCap !== null && total > singleStopCap) {
+      pooled += singleStopCap;
+      excess += total - singleStopCap;
+    } else {
+      pooled += total;
+    }
+  }
+  if (takeBack > 0n) {
+    const fromPool = takeBack < pooled ? takeBack : pooled;
+    pooled -= fromPool;
+    const rem = takeBack - fromPool;
+    excess -= rem < excess ? rem : excess;
+  } else if (takeBack < 0n) {
+    pooled -= takeBack;
+  }
+  return { pooled, excess };
+}
+
+function computeTieredBreakdown(pooled, barCents, scale, rateBps, wf) {
+  const above = pooled > barCents ? pooled - barCents : 0n;
+  if (!wf.hasTier1) {
+    return { above, tieredShare: roundDiv(above * rateBps, 10000n), fields: {} };
+  }
+  const tier1CapTotal = wf.tier1CapUnit * scale;
+  const tier1Upper = pooled < tier1CapTotal ? pooled : tier1CapTotal;
+  const tier1Cents = tier1Upper > barCents ? tier1Upper - barCents : 0n;
+  const tier1ShareCents = roundDiv(tier1Cents * rateBps, 10000n);
+  if (!wf.hasTier2) {
+    const tier2Cents = pooled > tier1CapTotal ? pooled - tier1CapTotal : 0n;
+    const tier2ShareCents = roundDiv(tier2Cents * wf.tier2RateBps, 10000n);
+    return {
+      above,
+      tieredShare: tier1ShareCents + tier2ShareCents,
+      fields: {
+        tier1CapCents: Number(tier1CapTotal), tier1Cents: Number(tier1Cents), tier1ShareCents: Number(tier1ShareCents),
+        tier2Cents: Number(tier2Cents), tier2ShareCents: Number(tier2ShareCents),
+      },
+    };
+  }
+  const tier2CapTotal = wf.tier2CapUnit * scale;
+  const tier2Upper = pooled < tier2CapTotal ? pooled : tier2CapTotal;
+  const tier2Cents = tier2Upper > tier1CapTotal ? tier2Upper - tier1CapTotal : 0n;
+  const tier3Cents = pooled > tier2CapTotal ? pooled - tier2CapTotal : 0n;
+  const tier2ShareCents = roundDiv(tier2Cents * wf.tier2RateBps, 10000n);
+  const tier3ShareCents = roundDiv(tier3Cents * wf.tier3RateBps, 10000n);
+  return {
+    above,
+    tieredShare: tier1ShareCents + tier2ShareCents + tier3ShareCents,
+    fields: {
+      tier1CapCents: Number(tier1CapTotal), tier1Cents: Number(tier1Cents), tier1ShareCents: Number(tier1ShareCents),
+      tier2CapCents: Number(tier2CapTotal), tier2Cents: Number(tier2Cents), tier2ShareCents: Number(tier2ShareCents),
+      tier3Cents: Number(tier3Cents), tier3ShareCents: Number(tier3ShareCents),
+    },
+  };
+}
+
 /**
  * The share of one pay week, pure. All money is whole cents.
- *   credits   the week's credits: numbers, or rows with creditCents (the rows weekCredits returns)
- *   shifts    the number of shifts worked in the week
- *   settings  { rateBps, barType, barCents } or null (no setting on file: the share is $0)
- * Returns { creditedCents, barCents, aboveBarCents, shareCents, shifts, configured }.
+ *   credits        the week's credits: numbers, or rows with creditCents (and optional stopKey for multi-service stops)
+ *   shifts         the number of shifts worked in the week (days with >= 1 completed stop)
+ *   settings       { rateBps, barType, barCents, tier1CapCents?, tier2RateBps?, tier2CapCents?, tier3RateBps?,
+ *                    singleStopCapCents?, singleStopExcessRateBps? } or null (no setting on file: the share is $0)
+ *   takeBackCents  signed refund take-back applied to this week's credited production (positive reduces credit, negative adds back)
+ *
+ * When the waterfall / single-stop-cap fields are null or unset, behaves identically to the flat-rate calculation.
+ * Returns { creditedCents, barCents, aboveBarCents, shareCents, shifts, configured } plus waterfall breakdown fields when active.
  */
-function shareForWeek({ credits = [], shifts = 0, settings = null } = {}) {
-  const creditedCents = credits.reduce((sum, credit) => {
-    const value = credit && typeof credit === 'object' ? credit.creditCents : credit;
-    return sum + wholeCents(value, 'A credit');
-  }, 0n);
+function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents = 0 } = {}) {
+  const stopTotals = groupPhysicalStopTotals(credits);
   if (!Number.isSafeInteger(shifts) || shifts < 0) throw new Error('Shifts must be a whole number, 0 or more');
+  if (!Number.isSafeInteger(takeBackCents)) throw new Error('Take-back must be a whole number of cents');
+  const rawCredited = stopTotals.reduce((sum, value) => sum + value, 0n);
+  const takeBack = BigInt(takeBackCents);
+  const netCredited = rawCredited - takeBack > 0n ? rawCredited - takeBack : 0n;
   if (!settings) {
-    return { creditedCents: Number(creditedCents), barCents: null, aboveBarCents: 0, shareCents: 0, shifts, configured: false };
+    return { creditedCents: Number(netCredited), barCents: null, aboveBarCents: 0, shareCents: 0, shifts, configured: false };
   }
   if (!BAR_TYPES.includes(settings.barType)) throw new Error('The bar type must be per_shift or weekly');
-  const rateBps = wholeCents(settings.rateBps, 'The rate');
-  if (rateBps > 10000n) throw new Error('The rate cannot be more than 100%');
+  const rateBps = parseBps(settings.rateBps, 'The rate');
   const bar = wholeCents(settings.barCents, 'The bar');
-  const barCents = settings.barType === 'per_shift' ? bar * BigInt(shifts) : bar;
-  const above = creditedCents > barCents ? creditedCents - barCents : 0n;
-  // Half a cent and up rounds up, as every payroll tax line does (payroll-calc.js).
-  const share = roundDiv(above * rateBps, 10000n);
+  const scale = settings.barType === 'per_shift' ? BigInt(shifts) : 1n;
+  const barCents = bar * scale;
+  const wf = parseWaterfallSettings(settings, bar);
+
+  if (!wf) {
+    const above = netCredited > barCents ? netCredited - barCents : 0n;
+    const share = roundDiv(above * rateBps, 10000n);
+    return {
+      creditedCents: Number(netCredited), barCents: Number(barCents), aboveBarCents: Number(above), shareCents: Number(share),
+      shifts, configured: true,
+    };
+  }
+
+  const { pooled, excess } = splitPooledAndExcess(stopTotals, wf.hasCap ? wf.singleStopCap : null, takeBack);
+  const { above, tieredShare, fields } = computeTieredBreakdown(pooled, barCents, scale, rateBps, wf);
+  const excessShare = wf.hasCap ? roundDiv(excess * wf.singleStopExcessRateBps, 10000n) : 0n;
+
   return {
-    creditedCents: Number(creditedCents), barCents: Number(barCents), aboveBarCents: Number(above), shareCents: Number(share),
-    shifts, configured: true,
+    creditedCents: Number(pooled + excess),
+    pooledCreditedCents: Number(pooled),
+    barCents: Number(barCents),
+    aboveBarCents: Number(above),
+    shareCents: Number(tieredShare + excessShare),
+    shifts,
+    configured: true,
+    ...fields,
+    ...(wf.hasCap ? {
+      singleStopCapCents: Number(wf.singleStopCap),
+      singleStopExcessCents: Number(excess),
+      singleStopExcessShareCents: Number(excessShare),
+    } : {}),
   };
 }
 
@@ -139,7 +299,9 @@ const shiftDays = (rows) => [...new Set(rows.map((row) => row.workDate))].sort()
 // ---------------------------------------------------------------- settings
 
 const SETTINGS_COLUMNS = [
-  'id', 'technician_id', 'rate_bps', 'bar_type', 'bar_cents', 'callback_stop_value_cents', 'created_by',
+  'id', 'technician_id', 'rate_bps', 'bar_type', 'bar_cents', 'callback_stop_value_cents',
+  'tier1_cap_cents', 'tier2_rate_bps', 'tier2_cap_cents', 'tier3_rate_bps',
+  'single_stop_cap_cents', 'single_stop_excess_rate_bps', 'created_by',
 ];
 const settingsRow = (row) => ({
   id: Number(row.id),
@@ -149,6 +311,12 @@ const settingsRow = (row) => ({
   barType: row.bar_type,
   barCents: Number(row.bar_cents),
   callbackStopValueCents: Number(row.callback_stop_value_cents),
+  tier1CapCents: row.tier1_cap_cents == null ? null : Number(row.tier1_cap_cents),
+  tier2RateBps: row.tier2_rate_bps == null ? null : Number(row.tier2_rate_bps),
+  tier2CapCents: row.tier2_cap_cents == null ? null : Number(row.tier2_cap_cents),
+  tier3RateBps: row.tier3_rate_bps == null ? null : Number(row.tier3_rate_bps),
+  singleStopCapCents: row.single_stop_cap_cents == null ? null : Number(row.single_stop_cap_cents),
+  singleStopExcessRateBps: row.single_stop_excess_rate_bps == null ? null : Number(row.single_stop_excess_rate_bps),
   createdBy: row.created_by || null,
 });
 
@@ -179,6 +347,14 @@ async function settingsHistory(conn, technicianIdIn) {
 
 const centsSchema = (label) => Joi.number().integer().min(0).max(MAX_CENTS).required()
   .messages({ 'any.required': `Enter ${label}`, 'number.base': `${label} must be a whole number of cents`, 'number.integer': `${label} must be a whole number of cents` });
+const optionalCentsSchema = (label) => Joi.number().integer().min(0).max(MAX_CENTS).allow(null)
+  .messages({ 'number.base': `${label} must be a whole number of cents`, 'number.integer': `${label} must be a whole number of cents` });
+const optionalBpsSchema = (label) => Joi.number().integer().min(0).max(10000).allow(null)
+  .messages({
+    'number.base': `${label} must be a number of basis points (1500 = 15%)`,
+    'number.integer': `${label} must be a number of basis points (1500 = 15%)`,
+    'number.max': `${label} cannot be more than 100%`,
+  });
 const settingsSchema = Joi.object({
   technicianId: Joi.any().custom((value, helpers) => {
     if (value == null || value === '') return null;
@@ -190,7 +366,46 @@ const settingsSchema = Joi.object({
   barType: Joi.string().valid(...BAR_TYPES).required().messages({ 'any.only': 'The bar is per shift or weekly', 'any.required': 'Choose the bar type' }),
   barCents: centsSchema('the bar'),
   callbackStopValueCents: centsSchema('the average value of one stop'),
+  tier1CapCents: optionalCentsSchema('the Tier 1 cap'),
+  tier2RateBps: optionalBpsSchema('the Tier 2 rate'),
+  tier2CapCents: optionalCentsSchema('the Tier 2 cap'),
+  tier3RateBps: optionalBpsSchema('the Tier 3 rate'),
+  singleStopCapCents: optionalCentsSchema('the single-stop cap'),
+  singleStopExcessRateBps: optionalBpsSchema('the single-stop excess rate'),
 });
+
+const WATERFALL_KEYS = [
+  'tier1CapCents', 'tier2RateBps', 'tier2CapCents', 'tier3RateBps', 'singleStopCapCents', 'singleStopExcessRateBps',
+];
+
+// Omitted waterfall fields (undefined) preserve the currently effective setting so editing rate/callback from a
+// legacy UI never silently wipes active tiers; pass explicit null to clear them back to flat pay.
+// If barType changes (per_shift <-> weekly) while tier caps are active, require explicit replacement or clearing.
+function resolveWaterfallSettings(v, existing) {
+  if (existing && existing.barType && existing.barType !== v.barType) {
+    const omittedCap = (existing.tier1CapCents != null && v.tier1CapCents === undefined)
+      || (existing.tier2CapCents != null && v.tier2CapCents === undefined);
+    if (omittedCap) {
+      throw new PayrollError(400, 'Switching the bar between per shift and weekly requires setting or clearing the tier caps explicitly.');
+    }
+  }
+  const wf = {};
+  for (const key of WATERFALL_KEYS) {
+    const inherited = existing ? existing[key] : null;
+    wf[key] = v[key] !== undefined ? v[key] : (inherited ?? null);
+  }
+  const checks = [
+    [(wf.tier1CapCents == null) !== (wf.tier2RateBps == null), 'Enter both the Tier 1 cap and the Tier 2 rate, or leave both empty.'],
+    [(wf.tier2CapCents == null) !== (wf.tier3RateBps == null), 'Enter both the Tier 2 cap and the Tier 3 rate, or leave both empty.'],
+    [wf.tier2CapCents != null && wf.tier1CapCents == null, 'Set Tier 1 cap and Tier 2 rate before setting Tier 2 cap and Tier 3 rate.'],
+    [wf.tier1CapCents != null && wf.tier1CapCents < v.barCents, 'The Tier 1 cap cannot be less than the bar.'],
+    [wf.tier2CapCents != null && wf.tier2CapCents < wf.tier1CapCents, 'The Tier 2 cap cannot be less than the Tier 1 cap.'],
+    [(wf.singleStopCapCents == null) !== (wf.singleStopExcessRateBps == null), 'Enter both the single-stop cap and its excess rate, or leave both empty.'],
+  ];
+  const failed = checks.find(([bad]) => bad);
+  if (failed) throw new PayrollError(400, failed[1]);
+  return wf;
+}
 
 /**
  * Saves the settings from a pay week on (the owner account's alone; the route checks it). Without fromWeek, from the pay
@@ -217,13 +432,23 @@ async function saveSettings(input, actor, conn = db) {
     if (v.technicianId && !(await trx('technicians').where({ id: v.technicianId }).first('id'))) {
       throw new PayrollError(404, 'Technician not found.');
     }
+    const existing = await settingsFor(trx, v.technicianId, fromWeek);
+    const wf = resolveWaterfallSettings(v, existing);
     const row = {
       technician_id: v.technicianId, from_week: fromWeek, rate_bps: v.rateBps, bar_type: v.barType, bar_cents: v.barCents,
-      callback_stop_value_cents: v.callbackStopValueCents, created_by: actorId, created_at: trx.fn.now(),
+      callback_stop_value_cents: v.callbackStopValueCents,
+      tier1_cap_cents: wf.tier1CapCents, tier2_rate_bps: wf.tier2RateBps,
+      tier2_cap_cents: wf.tier2CapCents, tier3_rate_bps: wf.tier3RateBps,
+      single_stop_cap_cents: wf.singleStopCapCents, single_stop_excess_rate_bps: wf.singleStopExcessRateBps,
+      created_by: actorId, created_at: trx.fn.now(),
     };
     await trx('production_share_settings').insert(row).onConflict(trx.raw(
       v.technicianId ? '(technician_id, from_week) WHERE technician_id IS NOT NULL' : '(from_week) WHERE technician_id IS NULL',
-    )).merge(['rate_bps', 'bar_type', 'bar_cents', 'callback_stop_value_cents', 'created_by', 'created_at']);
+    )).merge([
+      'rate_bps', 'bar_type', 'bar_cents', 'callback_stop_value_cents',
+      'tier1_cap_cents', 'tier2_rate_bps', 'tier2_cap_cents', 'tier3_rate_bps',
+      'single_stop_cap_cents', 'single_stop_excess_rate_bps', 'created_by', 'created_at',
+    ]);
     await recordAuditEvent({
       trx, critical: true, actor_type: 'admin', actor_id: actorId,
       action: 'payroll.production_share_settings_changed', resource_type: 'production_share_settings',
@@ -231,9 +456,15 @@ async function saveSettings(input, actor, conn = db) {
       metadata: {
         technician_id: v.technicianId, from_week: fromWeek, rate_bps: v.rateBps, bar_type: v.barType,
         bar_cents: v.barCents, callback_stop_value_cents: v.callbackStopValueCents,
+        tier1_cap_cents: wf.tier1CapCents, tier2_rate_bps: wf.tier2RateBps,
+        tier2_cap_cents: wf.tier2CapCents, tier3_rate_bps: wf.tier3RateBps,
+        single_stop_cap_cents: wf.singleStopCapCents, single_stop_excess_rate_bps: wf.singleStopExcessRateBps,
       },
     });
-    return { technicianId: v.technicianId, fromWeek, rateBps: v.rateBps, barType: v.barType, barCents: v.barCents, callbackStopValueCents: v.callbackStopValueCents };
+    return {
+      technicianId: v.technicianId, fromWeek, rateBps: v.rateBps, barType: v.barType, barCents: v.barCents,
+      callbackStopValueCents: v.callbackStopValueCents, ...wf,
+    };
   });
 }
 
@@ -729,9 +960,17 @@ async function weekStops(conn, technicianIds, weekStart) {
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .leftJoin('customer_properties as cp', 'cp.id', 's.property_id')
     .joinRaw(RECORD_JOIN_SQL)
+    .joinRaw(`LEFT JOIN LATERAL (
+      SELECT pm.packet_id, p.visit_id AS packet_visit_id
+      FROM visit_completion_packet_items pm
+      LEFT JOIN visit_completion_packets p ON p.id = pm.packet_id
+      WHERE pm.scheduled_service_id = s.id
+      ORDER BY pm.created_at DESC
+      LIMIT 1
+    ) pkt ON true`)
     .whereIn('s.technician_id', technicianIds).where({ 's.status': 'completed' })
     .whereRaw(`${WORK_DATE_SQL} BETWEEN ? AND ?`, [weekStart, weekEnd])
-    .select('s.id', 's.technician_id', 's.customer_id', 's.property_id', 's.service_type', 's.estimated_price', 's.primary_line_price',
+    .select('s.id', 's.visit_id', 'pkt.packet_id', 'pkt.packet_visit_id', 's.technician_id', 's.customer_id', 's.property_id', 's.service_type', 's.estimated_price', 's.primary_line_price',
       's.is_callback', 's.followup_included', 's.followup_source_service_id', 's.annual_prepay_term_id', 's.prepaid_amount',
       's.prepaid_method', 's.service_key_snapshot', 's.completed_at', 's.service_address_line1', 's.service_address_line2',
       's.service_address_zip', 'sv.service_key', 'sv.name as service_name', 'cp.address_line1 as prop_line1',
@@ -853,6 +1092,19 @@ function packageSlotOf(stop, job, callback, credit) {
  * refundCents, serviceType, bases } in the stops' order. `inForce` = the settings in force for the week (the callback value comes
  * from them). `facts` = loadCreditFacts of a wider set of stops (the pay run reads them once for everyone); read here when not given.
  */
+// Shared physical stop key: prefer visit_id (or the packet's parent visit_id) first so a mixed closeout
+// (one service already completed on the visit plus a sibling service closed in a packet without s.visit_id)
+// shares one cap key; fall back to packet_id when neither has a visit_id.
+const stopKeyOf = (stop) => {
+  const visitId = stop.visit_id || stop.packet_visit_id;
+  if (visitId) return `visit:${visitId}`;
+  return stop.packet_id ? `packet:${stop.packet_id}` : null;
+};
+const stopKeyEntry = (stop) => {
+  const key = stopKeyOf(stop);
+  return key ? { stopKey: key } : {};
+};
+
 async function creditsOfStops(conn, technicianId, stops, inForce, facts = null) {
   const { jobs, billed, prepaidRefunds, signals } = facts || await loadCreditFacts(conn, stops);
 
@@ -880,7 +1132,7 @@ async function creditsOfStops(conn, technicianId, stops, inForce, facts = null) 
     delete shown.job;
     delete shown.invoiceBased;
     rows.push({
-      visitId: stop.id, workDate: stop.work_date, serviceType: stop.service_type, technicianId: canonicalId(technicianId),
+      visitId: stop.id, ...stopKeyEntry(stop), workDate: stop.work_date, serviceType: stop.service_type, technicianId: canonicalId(technicianId),
       // So the owner can find the visit behind a review row (the preview only; never stored with a check).
       scheduledDate: stop.scheduled_day || null, address: addressLine(stop), completedAt: stop.completed_at ? new Date(stop.completed_at).toISOString() : null, ...shown,
       refundCents: (invoiced.refundCents || 0) + (prepaidRefunds.get(stop.id) || 0),
@@ -1445,7 +1697,11 @@ function weekFigures({ frozen, recordedNone, stops, week, settings, days }) {
   if (recordedNone) return { applied: { takeBacks: [], refundTakeBackCents: 0 }, result: shareForWeek({ credits: [], shifts: 0, settings: null }), outstanding: null };
   if (!frozen) {
     const applied = refunds.applyTakeBacks(stops, week.takeBackOwed);
-    return { applied, result: shareForWeek({ credits: [applied.creditedCents], shifts: days.length, settings }), outstanding: applied.outstandingCents };
+    return {
+      applied,
+      result: shareForWeek({ credits: stops, shifts: days.length, settings, takeBackCents: applied.refundTakeBackCents }),
+      outstanding: applied.outstandingCents,
+    };
   }
   const recorded = frozen.outstandingTakeBackCents;
   return {
@@ -1453,6 +1709,24 @@ function weekFigures({ frozen, recordedNone, stops, week, settings, days }) {
     result: {
       creditedCents: Number(frozen.creditedCents), barCents: Number(frozen.barCents), aboveBarCents: Number(frozen.aboveBarCents), shareCents: Number(frozen.shareCents),
       shifts: Number(frozen.shifts), configured: true,
+      ...(frozen.pooledCreditedCents == null ? {} : { pooledCreditedCents: Number(frozen.pooledCreditedCents) }),
+      ...(frozen.tier1CapCents == null ? {} : {
+        tier1CapCents: Number(frozen.tier1CapCents),
+        tier1Cents: Number(frozen.tier1Cents || 0),
+        tier1ShareCents: Number(frozen.tier1ShareCents || 0),
+        tier2Cents: Number(frozen.tier2Cents || 0),
+        tier2ShareCents: Number(frozen.tier2ShareCents || 0),
+      }),
+      ...(frozen.tier2CapCents == null ? {} : {
+        tier2CapCents: Number(frozen.tier2CapCents),
+        tier3Cents: Number(frozen.tier3Cents || 0),
+        tier3ShareCents: Number(frozen.tier3ShareCents || 0),
+      }),
+      ...(frozen.singleStopCapCents == null ? {} : {
+        singleStopCapCents: Number(frozen.singleStopCapCents),
+        singleStopExcessCents: Number(frozen.singleStopExcessCents || 0),
+        singleStopExcessShareCents: Number(frozen.singleStopExcessShareCents || 0),
+      }),
     },
     outstanding: recorded == null || !Number.isFinite(Number(recorded)) ? null : Number(recorded),
   };
@@ -1474,6 +1748,22 @@ function frozenStopRows(figures, liveRows) {
       readOnly: true, refundCents: 0, unallocatedRefunds: [],
     };
   });
+}
+
+function frozenSettingsOf(settings, frozen) {
+  if (!frozen || !settings) return settings;
+  return {
+    ...settings,
+    rateBps: Number(frozen.rateBps),
+    barType: frozen.barType,
+    barCents: Number(frozen.barPerUnitCents),
+    tier1CapCents: frozen.tier1CapPerUnitCents == null ? null : Number(frozen.tier1CapPerUnitCents),
+    tier2RateBps: frozen.tier2RateBps == null ? null : Number(frozen.tier2RateBps),
+    tier2CapCents: frozen.tier2CapPerUnitCents == null ? null : Number(frozen.tier2CapPerUnitCents),
+    tier3RateBps: frozen.tier3RateBps == null ? null : Number(frozen.tier3RateBps),
+    singleStopCapCents: frozen.singleStopCapCents == null ? null : Number(frozen.singleStopCapCents),
+    singleStopExcessRateBps: frozen.singleStopExcessRateBps == null ? null : Number(frozen.singleStopExcessRateBps),
+  };
 }
 
 /**
@@ -1506,7 +1796,7 @@ async function previewWeek(technicianId, weekStart, conn = db) {
     weekStart,
     weekEnd: addStaffWorkDays(weekStart, 6),
     // The numbers a final check was paid with are its own, whatever the settings in force say now.
-    settings: frozen && settings ? { ...settings, rateBps: Number(frozen.rateBps), barType: frozen.barType, barCents: Number(frozen.barPerUnitCents) } : settings,
+    settings: frozenSettingsOf(settings, frozen),
     history: await settingsHistory(conn, id),
     shiftDays: days,
     ...result,
@@ -1532,7 +1822,7 @@ async function previewWeek(technicianId, weekStart, conn = db) {
 }
 
 module.exports = {
-  allocateCents, BAR_TYPES, OWN_CALLBACK_DAYS, shareForWeek, jobPartCents, shiftDays, settingsFor, settingsHistory, saveSettings, weekCredits, weekCreditsFor, weekStops, creditsOfStops, paidLedger, applyLedger, loadCreditFacts,
+  allocateCents, BAR_TYPES, OWN_CALLBACK_DAYS, WATERFALL_DEFAULTS, WATERFALL_LEVELS, stopKeyOf, shareForWeek, jobPartCents, shiftDays, settingsFor, settingsHistory, saveSettings, weekCredits, weekCreditsFor, weekStops, creditsOfStops, paidLedger, applyLedger, loadCreditFacts,
   previewWeek, overridesOf, setStopOverride, clearStopOverride,
   setRefundTakeBack: refunds.setRefundTakeBack, clearRefundTakeBack: refunds.clearRefundTakeBack,
 };
