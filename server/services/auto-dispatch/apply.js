@@ -1156,10 +1156,24 @@ async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, so
     if (typeof verifySourceInTrx === 'function' && !(await verifySourceInTrx(trx))) {
       throw Object.assign(new Error('Source 2-stop day changed before commit'), { statusCode: 409, code: 'ROUTE_ORDER_CHANGED', failedServiceId: null });
     }
-    const extraA = excludePartnerIds ? { excludeServiceIds: [String(pairB.service.id)] } : {};
+    const deferPlaceA = excludePartnerIds && specA.options.placeInRoute === true;
+    const extraA = excludePartnerIds
+      ? { excludeServiceIds: [String(pairB.service.id)], ...(deferPlaceA ? { placeInRoute: false } : {}) }
+      : {};
     const extraB = excludePartnerIds ? { excludeServiceIds: [String(pairA.service.id)] } : {};
     const resA = await reschedulePairLeg(pairA, specA, trx, extraA);
     const resB = await reschedulePairLeg(pairB, specB, trx, extraB);
+    if (deferPlaceA) {
+      try {
+        await require('../scheduling/arrival-route').placeMovedVisit(trx, {
+          serviceId: pairA.service.id,
+          ...specA.options.placeInRouteOpts,
+        });
+      } catch (err) {
+        if (err && typeof err === 'object') err.failedServiceId = String(pairA.service.id);
+        throw err;
+      }
+    }
     return { moveResultA: resA, moveResultB: resB };
   });
 

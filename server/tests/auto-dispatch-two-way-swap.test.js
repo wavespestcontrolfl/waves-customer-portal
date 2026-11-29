@@ -14,6 +14,8 @@ const db = require('../models/db');
 const twoWaySwap = require('../services/auto-dispatch/two-way-swap');
 const candidateSlots = require('../services/auto-dispatch/candidate-slots');
 const southDayKept = require('../services/auto-dispatch/south-day-kept');
+const arrivalRoute = require('../services/scheduling/arrival-route');
+const techEligibility = require('../services/technician-eligibility');
 const SmartRebooker = require('../services/rebooker');
 const applyMod = require('../services/auto-dispatch/apply');
 const { HQ } = require('../services/auto-dispatch/geo');
@@ -288,6 +290,11 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
   let loadStartPointsSpy;
   let homeForSpy;
   let ruleForSpy;
+  let loadArrivalCtxSpy;
+  let evalArrivalSpy;
+  let incompatSpy;
+  let loadShiftsSpy;
+  let canPlaceSpy;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -295,6 +302,20 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     loadStartPointsSpy = jest.spyOn(candidateSlots._internals, 'loadStartPoints').mockResolvedValue(undefined);
     homeForSpy = jest.spyOn(candidateSlots._internals, 'homeFor').mockReturnValue(HQ);
     ruleForSpy = jest.spyOn(southDayKept, 'ruleFor').mockResolvedValue(null);
+    loadShiftsSpy = jest.spyOn(techEligibility, 'loadTechShifts').mockResolvedValue(() => null);
+    incompatSpy = jest.spyOn(arrivalRoute, 'hasInsertionIncompatibleRow').mockReturnValue(false);
+    canPlaceSpy = jest.spyOn(candidateSlots._internals, 'canPlaceInRoute').mockReturnValue(false);
+    loadArrivalCtxSpy = jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockImplementation(async ({ date }) => ({
+      date,
+      rows: date === DAY_1
+        ? [{ id: 'anchor-N', status: 'pending' }, { id: 'svc-A', status: 'pending' }]
+        : [{ id: 'anchor-S', status: 'pending' }, { id: 'svc-B', status: 'pending' }],
+      target: { id: '__prospective__' },
+    }));
+    evalArrivalSpy = jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({
+      feasible: true,
+      routeOrder: null,
+    });
   });
 
   afterEach(() => {
@@ -302,6 +323,11 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     loadStartPointsSpy.mockRestore();
     homeForSpy.mockRestore();
     ruleForSpy.mockRestore();
+    loadShiftsSpy.mockRestore();
+    incompatSpy.mockRestore();
+    canPlaceSpy.mockRestore();
+    loadArrivalCtxSpy.mockRestore();
+    evalArrivalSpy.mockRestore();
   });
 
   test('pairs below 15-min straight-line floor incur ZERO road-check and ZERO proofreader calls', async () => {
@@ -427,6 +453,85 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     const unavailableTravel = { preload: jest.fn().mockResolvedValue(undefined), lookup: jest.fn().mockReturnValue({ source: 'estimate', minutes: 10 }) };
     const result = await confirmSwapOnRoads(swap, { travel: unavailableTravel, config: { roadCheckEnabled: true } });
     expect(result).toBeNull();
+  });
+
+  test('rejects swap before road-check/proofreader when arrival-placement certification fails', async () => {
+    const entryA = makeEntry({ id: 'svc-A', customerId: 'cA', date: DAY_1, geo: SOUTH_1 });
+    const entryB = makeEntry({ id: 'svc-B', customerId: 'cB', date: DAY_2, geo: NORTH_2 });
+    loadDayStopRowsSpy.mockResolvedValue([
+      stopRow('anchor-N', NORTH_1, '09:00', '10:00', DAY_1),
+      stopRow('svc-A', SOUTH_1, '10:00', '11:00', DAY_1),
+      stopRow('anchor-S', SOUTH_2, '09:00', '10:00', DAY_2),
+      stopRow('svc-B', NORTH_2, '10:00', '11:00', DAY_2),
+    ]);
+    evalArrivalSpy.mockReturnValue({ feasible: false, routeOrder: null });
+    const roadTravel = { preload: jest.fn(), lookup: jest.fn() };
+    const run = makeRun([entryA, entryB], { config: { roadCheckEnabled: true }, roadTravel });
+    const helpers = makeHelpers();
+
+    const res = await runTwoWaySwapPass(run, helpers);
+    expect(res.swapped).toBe(0);
+    expect(roadTravel.preload).not.toHaveBeenCalled();
+    expect(helpers.checkProofreader).not.toHaveBeenCalled();
+    expect(helpers.commitAtomicSwap).not.toHaveBeenCalled();
+  });
+
+  test('carries certified route_order_ids through commit when arrival insertion is enabled', async () => {
+    const entryA = makeEntry({ id: 'svc-A', customerId: 'cA', date: DAY_1, geo: SOUTH_1 });
+    const entryB = makeEntry({ id: 'svc-B', customerId: 'cB', date: DAY_2, geo: NORTH_2 });
+    loadDayStopRowsSpy.mockResolvedValue([
+      stopRow('anchor-N', NORTH_1, '09:00', '10:00', DAY_1),
+      stopRow('svc-A', SOUTH_1, '10:00', '11:00', DAY_1),
+      stopRow('anchor-S', SOUTH_2, '09:00', '10:00', DAY_2),
+      stopRow('svc-B', NORTH_2, '10:00', '11:00', DAY_2),
+    ]);
+    canPlaceSpy.mockReturnValue(true);
+    evalArrivalSpy
+      .mockReturnValueOnce({ feasible: true, routeOrder: ['anchor-S', '__prospective__'] })
+      .mockReturnValueOnce({ feasible: true, routeOrder: ['anchor-N', '__prospective__'] });
+    const run = makeRun([entryA, entryB]);
+    const helpers = makeHelpers();
+
+    const res = await runTwoWaySwapPass(run, helpers);
+    expect(res.swapped).toBe(1);
+    const commitArg = helpers.commitAtomicSwap.mock.calls[0][0];
+    expect(commitArg.evalA.best.route_order_ids).toEqual(['anchor-S', '__candidate__']);
+    expect(commitArg.evalB.best.route_order_ids).toEqual(['anchor-N', '__candidate__']);
+  });
+
+  test('skips second candidate sharing a mutated tech-day before paid road-check or proofreader', async () => {
+    const DAY_3 = '2026-12-14';
+    const entryA1 = makeEntry({ id: 'svc-A1', customerId: 'cA1', date: DAY_1, start: '10:00', end: '11:00', geo: SOUTH_1 });
+    const entryA2 = makeEntry({ id: 'svc-A2', customerId: 'cA2', date: DAY_1, start: '13:00', end: '14:00', geo: SOUTH_2 });
+    const entryB1 = makeEntry({ id: 'svc-B1', customerId: 'cB1', date: DAY_2, start: '10:00', end: '11:00', geo: NORTH_2 });
+    const entryC1 = makeEntry({ id: 'svc-C1', customerId: 'cC1', date: DAY_3, start: '13:00', end: '14:00', geo: NORTH_1 });
+
+    loadDayStopRowsSpy.mockResolvedValue([
+      stopRow('anchor-N1', NORTH_1, '09:00', '10:00', DAY_1),
+      stopRow('svc-A1', SOUTH_1, '10:00', '11:00', DAY_1),
+      stopRow('svc-A2', SOUTH_2, '13:00', '14:00', DAY_1),
+      stopRow('anchor-S2', SOUTH_2, '09:00', '10:00', DAY_2),
+      stopRow('svc-B1', NORTH_2, '10:00', '11:00', DAY_2),
+      stopRow('anchor-S3', SOUTH_1, '09:00', '10:00', DAY_3),
+      stopRow('svc-C1', NORTH_1, '13:00', '14:00', DAY_3),
+    ]);
+    const roadTravel = {
+      preload: jest.fn().mockResolvedValue(undefined),
+      lookup: jest.fn((leg) => {
+        const dLat = Math.abs(leg.from.lat - leg.to.lat);
+        return { source: 'google_traffic', minutes: dLat > 0.25 ? 32 : (dLat < 0.05 ? 6 : 18) };
+      }),
+    };
+    const run = makeRun([entryA1, entryA2, entryB1, entryC1], { config: { roadCheckEnabled: true }, roadTravel });
+    const helpers = makeHelpers();
+
+    const res = await runTwoWaySwapPass(run, helpers);
+    // Both candidate pairs touch DAY_1; after pair 1 swaps on DAY_1, pair 2 is skipped before road/proofreader!
+    expect(res.candidates).toBeGreaterThanOrEqual(2);
+    expect(res.swapped).toBe(1);
+    expect(roadTravel.preload).toHaveBeenCalledTimes(1);
+    expect(helpers.checkProofreader).toHaveBeenCalledTimes(2);
+    expect(helpers.commitAtomicSwap).toHaveBeenCalledTimes(1);
   });
 });
 

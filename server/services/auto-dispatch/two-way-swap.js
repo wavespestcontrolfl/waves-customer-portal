@@ -25,6 +25,9 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
+const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
+const arrivalRoute = require('../scheduling/arrival-route');
+const techEligibility = require('../technician-eligibility');
 const { toDateStr } = require('./dates');
 const { HQ, resolveGeo, driveMin } = require('./geo');
 const { SHIFT } = require('../scheduling/policy');
@@ -35,7 +38,7 @@ const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { scoreAppointmentPlacement } = require('./scoring');
 const routeModel = require('./route-model');
-const { physicalStops, routeCost } = routeModel;
+const { physicalStops, routeCost, routeOrderCovers } = routeModel;
 const candidateSlots = require('./candidate-slots');
 const {
   inBlackout, violatesPreferredDay, violatesPreferredTime, DAY_OPEN, DAY_CLOSE,
@@ -154,10 +157,10 @@ function overlapsOtherStops(targetSlot, otherStops) {
   return false;
 }
 
-function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false) {
+function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false, routeOrderIds = null) {
   const startMin = slot ? slot.startMin : hhmmToMin(service.window_start);
   const base = cs().serviceToRouteStop
-    ? cs().serviceToRouteStop(service, geo, startMin, [], routeOrder, insertByTime, null)
+    ? cs().serviceToRouteStop(service, geo, startMin, [], routeOrder, insertByTime, routeOrderIds)
     : {
       id: service.id,
       geo,
@@ -171,6 +174,7 @@ function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false
       is_callback: service.is_callback,
       visit_id: null,
       ...(insertByTime ? { insertByTime: true } : {}),
+      ...(insertByTime && Array.isArray(routeOrderIds) ? { routeOrderIds } : {}),
     };
   if (slot) {
     return {
@@ -283,6 +287,10 @@ function evaluateStraightLineSwap({
     afterD1Drive: round2(afterD1.driveWithMinutes),
     beforeD2Drive: round2(beforeD2.driveWithMinutes),
     afterD2Drive: round2(afterD2.driveWithMinutes),
+    beforeD1RouteMin: beforeD1.routeTimeWithMinutes,
+    beforeD2RouteMin: beforeD2.routeTimeWithMinutes,
+    otherD1,
+    otherD2,
     deltaD1,
     deltaD2,
     netSaving,
@@ -547,7 +555,125 @@ async function verifySwapDaysInTrx(trx, swap) {
     && dayStopSignature(cs().stopsForTechDay(rowsD2, swap.techId, swap.dateB)) === swap.signatures.d2;
 }
 
-async function executeOneSwapCandidate(swap, run, helpers) {
+function activeRouteOrderIds(routeOrder, rows, targetId) {
+  if (!Array.isArray(routeOrder)) return null;
+  const completed = new Set((rows || []).filter((r) => r && r.status === 'completed').map((r) => String(r.id)));
+  const active = routeOrder.filter((id) => id === targetId || !completed.has(String(id)));
+  return active.map((id) => (id === targetId ? '__candidate__' : String(id)));
+}
+
+function buildProspectiveStop(service, geo, dur) {
+  return {
+    lat: geo.lat,
+    lng: geo.lng,
+    estimated_duration_minutes: dur,
+    service_type: service.service_type,
+    ...(service.is_recurring === true ? { is_recurring: true } : {}),
+    ...(service.is_callback === true ? { is_callback: true } : {}),
+  };
+}
+
+async function certifyLegArrival({ incoming, outgoing, destDate, targetSlot, techId, run, shiftOf }) {
+  const geo = resolveGeo(incoming);
+  if (!geo) return { ok: false, routeOrderIds: null };
+  const arrivalMode = Boolean(run && run.config && run.config.arrivalSearch === 'true');
+  const dur = incoming.estimated_duration_minutes || DEFAULT_DURATION_MINUTES;
+  const context = await arrivalRoute.loadArrivalRouteContext({
+    date: destDate,
+    technicianId: techId,
+    now: run.nowDate,
+    preserveCapacity: arrivalMode,
+    planningMinutes: !arrivalMode || schedulingPlanMinutesOnly(),
+    startPoints: arrivalMode,
+    vanDepartureMin: arrivalMode ? run.config.departureMinutes : undefined,
+    prospective: buildProspectiveStop(incoming, geo, dur),
+  });
+  if (!context) return { ok: false, routeOrderIds: null };
+  const rowsWithoutOutgoing = (context.rows || []).filter((r) => String(r.id) !== String(outgoing.id));
+  const contextWithoutOutgoing = { ...context, rows: rowsWithoutOutgoing };
+  const shift = typeof shiftOf === 'function' ? shiftOf(techId, destDate) : null;
+  const shiftEndMin = shift && shift.endMin != null
+    ? techEligibility.shiftBounds(shift, SHIFT.startMinutes, SHIFT.endMinutes).closeMin
+    : undefined;
+  const canInsert = Boolean(cs().canPlaceInRoute && cs().canPlaceInRoute([])) && !arrivalRoute.hasInsertionIncompatibleRow(contextWithoutOutgoing);
+  const fit = arrivalRoute.evaluateArrivalPlacement(contextWithoutOutgoing, {
+    windowStart: targetSlot.start_time,
+    windowEnd: targetSlot.end_time,
+    durationMinutes: dur,
+    bufferMinutes: 0,
+    allowInsertion: canInsert,
+    insertionMargin: canInsert,
+    preserveExistingOrder: true,
+    ...(shiftEndMin != null ? { shiftEndMin } : {}),
+  });
+  if (!fit || !fit.feasible) return { ok: false, routeOrderIds: null };
+  const routeOrderIds = canInsert
+    ? activeRouteOrderIds(fit.routeOrder, rowsWithoutOutgoing, contextWithoutOutgoing.target.id)
+    : null;
+  return { ok: true, routeOrderIds };
+}
+
+function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving = MIN_SWAP_SAVING_MINUTES, maxSingleDayWorse = MAX_SINGLE_DAY_WORSE_MINUTES } = {}) {
+  const otherD1 = swap.otherD1 || [];
+  const otherD2 = swap.otherD2 || [];
+  if (routeOrderIdsA && !routeOrderCovers(otherD2, routeOrderIdsA)) return null;
+  if (routeOrderIdsB && !routeOrderCovers(otherD1, routeOrderIdsB)) return null;
+
+  const a = swap.entryA.service;
+  const b = swap.entryB.service;
+  const geoA = resolveGeo(a);
+  const geoB = resolveGeo(b);
+  const stopAOnD2 = toRouteStop(a, geoA, swap.slotAOnD2, null, Boolean(routeOrderIdsA), routeOrderIdsA);
+  const stopBOnD1 = toRouteStop(b, geoB, swap.slotBOnD1, null, Boolean(routeOrderIdsB), routeOrderIdsB);
+
+  const afterD1 = routeCost(otherD1, stopBOnD1, swap.home);
+  const afterD2 = routeCost(otherD2, stopAOnD2, swap.home);
+  if (afterD1.routeTimeWithMinutes > Math.max(FULL_DAY_ROUTE_MINUTES, swap.beforeD1RouteMin || 0)) return null;
+  if (afterD2.routeTimeWithMinutes > Math.max(FULL_DAY_ROUTE_MINUTES, swap.beforeD2RouteMin || 0)) return null;
+
+  const deltaD1 = round2(afterD1.driveWithMinutes - swap.beforeD1Drive);
+  const deltaD2 = round2(afterD2.driveWithMinutes - swap.beforeD2Drive);
+  const netSaving = round2((swap.beforeD1Drive + swap.beforeD2Drive)
+    - (afterD1.driveWithMinutes + afterD2.driveWithMinutes));
+  if (netSaving < minSaving || deltaD1 > maxSingleDayWorse || deltaD2 > maxSingleDayWorse) return null;
+
+  return {
+    ...swap,
+    slotAOnD2: { ...buildSlotMetrics(swap.slotAOnD2, afterD2, otherD2.length), ...(routeOrderIdsA ? { route_order_ids: routeOrderIdsA } : {}) },
+    slotBOnD1: { ...buildSlotMetrics(swap.slotBOnD1, afterD1, otherD1.length), ...(routeOrderIdsB ? { route_order_ids: routeOrderIdsB } : {}) },
+    afterD1Drive: round2(afterD1.driveWithMinutes),
+    afterD2Drive: round2(afterD2.driveWithMinutes),
+    deltaD1,
+    deltaD2,
+    netSaving,
+    chains: {
+      ...swap.chains,
+      afterD1: routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1),
+      afterD2: routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2),
+    },
+  };
+}
+
+async function certifySwapArrivalOrders(swap, run) {
+  const shiftOf = await techEligibility.loadTechShifts(db, { technicianIds: [swap.techId], now: run.nowDate });
+  const [certA, certB] = await Promise.all([
+    certifyLegArrival({
+      incoming: swap.entryA.service, outgoing: swap.entryB.service,
+      destDate: swap.dateB, targetSlot: swap.slotAOnD2, techId: swap.techId, run, shiftOf,
+    }),
+    certifyLegArrival({
+      incoming: swap.entryB.service, outgoing: swap.entryA.service,
+      destDate: swap.dateA, targetSlot: swap.slotBOnD1, techId: swap.techId, run, shiftOf,
+    }),
+  ]);
+  if (!certA.ok || !certB.ok) return null;
+  return rescoreCertifiedSwap(swap, certA.routeOrderIds, certB.routeOrderIds);
+}
+
+async function executeOneSwapCandidate(rawSwap, run, helpers) {
+  const swap = await certifySwapArrivalOrders(rawSwap, run);
+  if (!swap) return { swapped: false, savedMinutes: 0 };
+
   const road = await confirmSwapOnRoads(swap, { travel: run.roadTravel, config: run.config });
   if (!road) return { swapped: false, savedMinutes: 0 };
 
@@ -622,12 +748,16 @@ async function runTwoWaySwapPass(run, helpers) {
   try {
     candidates = await collectCandidatePairs(eligible, run);
     const usedIds = new Set();
+    const touchedDayKeys = new Set();
     for (const swap of candidates) {
       if (swapped >= MAX_SWAPS_PER_RUN) break;
       if (run.config.mode === 'apply' && run.totals.changed + 2 > run.config.maxChangesPerRun) break;
       const idA = String(swap.entryA.service.id);
       const idB = String(swap.entryB.service.id);
+      const dayKeyA = techDayKey(swap.techId, swap.dateA);
+      const dayKeyB = techDayKey(swap.techId, swap.dateB);
       if (isClaimedOrUsed(idA, idB, usedIds, run)) continue;
+      if (touchedDayKeys.has(dayKeyA) || touchedDayKeys.has(dayKeyB)) continue;
       if (!swapSundaysAllowedNow(swap, run)) continue;
       try {
         const res = await executeOneSwapCandidate(swap, run, helpers);
@@ -636,6 +766,8 @@ async function runTwoWaySwapPass(run, helpers) {
           savedMinutes = round2(savedMinutes + res.savedMinutes);
           usedIds.add(idA);
           usedIds.add(idB);
+          touchedDayKeys.add(dayKeyA);
+          touchedDayKeys.add(dayKeyB);
         }
       } catch (err) {
         run.guardReadDegraded = true;
@@ -673,6 +805,8 @@ module.exports = {
     swapConstraintNote,
     dayStopSignature,
     collectCandidatePairs,
+    certifySwapArrivalOrders,
+    rescoreCertifiedSwap,
     executeOneSwapCandidate,
   },
 };
