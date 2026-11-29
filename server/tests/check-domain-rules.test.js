@@ -1769,6 +1769,61 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/prop-assign-content-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const response = {};
+          response.content = raw.content;
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/prop-assign-content-sanitized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          response.content = stripThinkingBlocks(response).content;
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/rest-param-array-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(...[r]) { return r.content[0].text; }
+          return read(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/rest-param-array-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function read(...[r]) { return r.content[0].text; }
+          return read(stripThinkingBlocks(response));
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/rest-param-args-index-and-destruct.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          function readIdx(...args) { return args[0].content[0].text; }
+          function readDestruct(...args) { const [r] = args; return r.content[0].text; }
+          readIdx(response);
+          readDestruct(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero', 'no-blind-anthropic-content-zero']);
     });
   });
 
@@ -2250,6 +2305,35 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const cron = require('node-cron');
         (schedule => schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' }))(cron.schedule);
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-bind-unsafe.js', `
+        const cron = require('node-cron');
+        const schedule = cron.schedule.bind(cron);
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-bind-safe.js', `
+        const cron = require('node-cron');
+        const schedule = cron.schedule.bind(cron);
+        schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-prop-assign.js', `
+        const cron = require('node-cron');
+        const wrapper = {};
+        wrapper.schedule = cron.schedule;
+        wrapper.schedule('0 8 * * *', () => {});
+        wrapper.schedule = () => {};
+        wrapper.schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-rest-param.js', `
+        const cron = require('node-cron');
+        function regDestruct(...[schedule]) { schedule('0 8 * * *', () => {}); }
+        function regArgs(...args) { args[0]('0 8 * * *', () => {}); }
+        regDestruct(cron.schedule);
+        regArgs(cron.schedule);
+      `)).toEqual(['node-cron-requires-et-timezone', 'node-cron-requires-et-timezone']);
     });
   });
 
