@@ -103,6 +103,16 @@ describe('runNightlyGlSync', () => {
       conn: mockDb,
     });
   });
+
+  test('throws when any GL sync bucket returns posting errors so job health does not record success', async () => {
+    process.env.GATE_ACCOUNTING_GL = 'true';
+    mockSyncSubledgers.mockResolvedValueOnce({
+      invoices: { posted: 1, errors: [{ idempotencyKey: 'inv-1', message: 'constraint error' }] },
+      payments: { posted: 0, errors: [] },
+    });
+    await expect(runNightlyGlSync({ now: new Date('2026-11-29T07:35:00Z') }))
+      .rejects.toThrow('Nightly GL sync failed with 1 posting error(s): invoices: constraint error');
+  });
 });
 
 describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {

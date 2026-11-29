@@ -963,6 +963,15 @@ describe('buildWeeklyBuyList read wiring', () => {
       deliveredPerUnit: null,
       unit: 'fl_oz',
     });
+    const dualFieldPromo = {
+      vendor_name: 'SiteOne', quantity: 'bulk tote', source_type: 'promo_flyer',
+      normalized_unit_price: 0.7813, landed_unit_price: 0.9, unit_normalized: 'fl_oz',
+    };
+    expect(findActiveDeal({ pricing: [dualFieldPromo], unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      deliveredPerUnit: 0.9,
+      unit: 'fl_oz',
+    });
 
     const eightProducts = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
     const bigRow = {

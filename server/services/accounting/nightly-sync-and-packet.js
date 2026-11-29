@@ -84,6 +84,18 @@ function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax 
  * refunds, matched expenses, payroll) into the General Ledger. Respects
  * accountingGlLive() and never touches unreviewed bank_transactions.
  */
+function collectSyncErrors(sync) {
+  if (!sync || typeof sync !== 'object') return [];
+  const errors = [];
+  for (const [bucket, val] of Object.entries(sync)) {
+    if (!val || !Array.isArray(val.errors)) continue;
+    for (const item of val.errors) {
+      errors.push(`${bucket}: ${item?.message || item?.idempotencyKey || 'posting error'}`);
+    }
+  }
+  return errors;
+}
+
 async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {}) {
   if (!accountingGlLive()) return { skipped: true, reason: 'gate_off' };
   const safeDays = Math.max(1, Math.min(365, Math.floor(Number(days) || 45)));
@@ -96,6 +108,10 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
     actorId: null,
     conn,
   });
+  const syncErrors = collectSyncErrors(sync);
+  if (syncErrors.length) {
+    throw new Error(`Nightly GL sync failed with ${syncErrors.length} posting error(s): ${syncErrors.slice(0, 3).join('; ')}`);
+  }
   return { skipped: false, fromDate, toDate, sync };
 }
 

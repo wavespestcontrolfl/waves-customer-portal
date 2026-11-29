@@ -410,7 +410,7 @@ function isPromoPricingRow(row) {
 }
 
 function storedLandedPerUnit(row, inventoryUnit) {
-  const rawLanded = Number(row.normalized_unit_price) || Number(row.landed_unit_price);
+  const rawLanded = Number(row.landed_unit_price) || Number(row.normalized_unit_price);
   if (!(rawLanded > 0)) return null;
   const fromUnit = normalizeInventoryUnit(row.unit_normalized || '');
   const toUnit = normalizeInventoryUnit(inventoryUnit || '');
