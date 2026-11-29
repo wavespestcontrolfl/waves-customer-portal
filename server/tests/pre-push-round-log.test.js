@@ -25,6 +25,7 @@ const path = require('path');
 const HOOK = path.resolve(__dirname, '..', '..', 'scripts', 'hooks', 'pre-push');
 const ZERO = '0'.repeat(40);
 const MONTH_FILE = /^codex-review-rounds-\d{4}-\d{2}\.jsonl$/;
+const CACHE_FILE = /^codex-review-clean-cache-\d{4}-\d{2}\.txt$/;
 const MARKER = 'ROUND_LOG_MARKED_COMMIT';
 const CLEAN = JSON.stringify({ summary: 'Clean.', findings: [] });
 const BLOCKING = JSON.stringify({
@@ -62,7 +63,7 @@ function git(cwd, args) {
 function runHook({ cwd = work, env = {}, pushes, timeout } = {}) {
   const tuples = pushes || [['refs/heads/feature', sha, 'refs/heads/feature']];
   const base = cleanEnv();
-  for (const key of ['SKIP_CODEX_REVIEW', 'CODEX_REVIEW_ROUND_LOG', 'CODEX_REVIEW_BASE', 'CODEX_REVIEW_MAX_DIFF_BYTES', 'CODEX_REVIEW_BLOCK_ROUNDS']) delete base[key];
+  for (const key of ['SKIP_CODEX_REVIEW', 'CODEX_REVIEW_ROUND_LOG', 'CODEX_REVIEW_BASE', 'CODEX_REVIEW_MAX_DIFF_BYTES', 'CODEX_REVIEW_BLOCK_ROUNDS', 'CODEX_REVIEW_EFFORT', 'CODEX_REVIEW_CACHE']) delete base[key];
   const result = spawnSync('bash', [HOOK, 'origin', 'unused-url'], {
     cwd, encoding: 'utf8', timeout,
     input: tuples.map(([localRef, localSha, remoteRef]) => `${localRef} ${localSha} ${remoteRef} ${ZERO}\n`).join(''),
@@ -73,6 +74,7 @@ function runHook({ cwd = work, env = {}, pushes, timeout } = {}) {
 
 const gitDir = () => path.join(work, '.git');
 const monthFiles = (dir = gitDir()) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => MONTH_FILE.test(name)).sort() : []);
+const cacheFiles = (dir = gitDir()) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => CACHE_FILE.test(name)).sort() : []);
 // Every logged line in a directory, oldest month file first.
 const rounds = (dir = gitDir()) => monthFiles(dir)
   .flatMap((name) => fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean))
@@ -91,6 +93,7 @@ beforeAll(() => {
   // shell line it runs first: a case uses it to move the base while an audit is in progress.
   fs.writeFileSync(path.join(fakeBin, 'codex'), [
     '#!/usr/bin/env bash',
+    'if [ -n "${FAKE_CODEX_ARGS_LOG:-}" ]; then printf \'%s\\n\' "$*" >> "$FAKE_CODEX_ARGS_LOG"; fi',
     'out=""',
     'while [ "$#" -gt 0 ]; do',
     '  if [ "$1" = "--output-last-message" ]; then out="$2"; shift; fi',
@@ -156,6 +159,7 @@ afterAll(() => {
 
 beforeEach(() => {
   for (const name of monthFiles()) fs.rmSync(path.join(gitDir(), name), { force: true });
+  for (const name of cacheFiles()) fs.rmSync(path.join(gitDir(), name), { force: true });
 });
 
 describe('pre-push round log', () => {
@@ -218,9 +222,10 @@ describe('pre-push round log', () => {
     expect(mixed.stderr).toContain('round cap reached for marked (round 4).');
     expect(mixed.status).toBe(0);
     // The capped branch with a P0 and a new branch with its own P0 still blocks: the new branch is in round 1.
+    // Disable clean-diff cache here because this test reuses `sha` after mocking it clean above.
     const bothBlocked = runHook({
       pushes: [['refs/heads/marked', markedSha, 'refs/heads/marked'], ['refs/heads/feature', sha, 'refs/heads/feature-new']],
-      env: { FAKE_CODEX_VERDICT: BLOCKING },
+      env: { FAKE_CODEX_VERDICT: BLOCKING, CODEX_REVIEW_CACHE: 'off' },
     });
     expect(bothBlocked.status).toBe(1);
   }, 240000);
@@ -441,7 +446,7 @@ describe('pre-push round log', () => {
     if (process.getuid && process.getuid() !== 0) {
       const readOnly = path.join(root, 'read-only');
       fs.mkdirSync(readOnly, { mode: 0o555 });
-      const blocked = runHook({ env: { CODEX_REVIEW_ROUND_LOG: readOnly, FAKE_CODEX_VERDICT: BLOCKING } });
+      const blocked = runHook({ env: { CODEX_REVIEW_ROUND_LOG: readOnly, FAKE_CODEX_VERDICT: BLOCKING, CODEX_REVIEW_CACHE: 'off' } });
       expect(blocked.stderr).toContain('blocking push');
       expect(blocked.status).toBe(1);
       expect(blocked.stderr).not.toMatch(/Permission denied|codex-review-rounds|read-only/);
@@ -517,4 +522,94 @@ describe('pre-push round log', () => {
     expect(current).toEqual([expect.objectContaining({ sha, outcome: 'audited' }), expect.objectContaining({ sha, outcome: 'audited' })]);
     expect(fs.readdirSync(dir).sort()).toEqual([...kept, 'codex-review-rounds-notes.txt', 'codex-review-rounds.jsonl'].sort());
   }, 120000);
+
+  test('defaults Codex reasoning effort to low and respects CODEX_REVIEW_EFFORT override', () => {
+    const argsLog = path.join(root, 'effort-args.log');
+    fs.rmSync(argsLog, { force: true });
+    expect(runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog, CODEX_REVIEW_CACHE: 'off' } }).status).toBe(0);
+    expect(runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog, CODEX_REVIEW_CACHE: 'off', CODEX_REVIEW_EFFORT: 'medium' } }).status).toBe(0);
+    const lines = fs.readFileSync(argsLog, 'utf8').trim().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('model_reasoning_effort="low"');
+    expect(lines[1]).toContain('model_reasoning_effort="medium"');
+  }, 120000);
+
+  test('clean-diff cache skips duplicate Codex calls, invalidates on effort/rubric/main/P0, and does not consume the round cap', () => {
+    const argsLog = path.join(root, 'cache-args.log');
+    fs.rmSync(argsLog, { force: true });
+    const countCalls = () => (fs.existsSync(argsLog) ? fs.readFileSync(argsLog, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+
+    // 1. First clean push runs codex; identical second push hits cache (0 extra codex calls).
+    expect(runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog } }).status).toBe(0);
+    const second = runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog } });
+    expect(second.status).toBe(0);
+    expect(second.stderr).toContain('clean (cached for this exact diff)');
+    expect(countCalls()).toBe(1);
+    expect(rounds().slice(-2)).toEqual([
+      expect.objectContaining({ sha, outcome: 'audited', auditor: 'codex', p0: 0, p1: 0, exit: 0 }),
+      expect.objectContaining({ sha, outcome: 'audited', auditor: 'cache', p0: 0, p1: 0, exit: 0 }),
+    ]);
+
+    // 2. CODEX_REVIEW_CACHE=off bypasses cache.
+    expect(runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog, CODEX_REVIEW_CACHE: 'off' } }).status).toBe(0);
+    expect(countCalls()).toBe(2);
+
+    // 3. Raising effort misses the low-effort cache.
+    expect(runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog, CODEX_REVIEW_EFFORT: 'medium' } }).status).toBe(0);
+    expect(countCalls()).toBe(3);
+
+    // 4. Editing AGENTS.md invalidates the cache.
+    const agentsPath = path.join(work, 'AGENTS.md');
+    const origAgents = fs.readFileSync(agentsPath, 'utf8');
+    try {
+      fs.writeFileSync(agentsPath, `${origAgents}# extra\n`);
+      expect(runHook({ env: { FAKE_CODEX_ARGS_LOG: argsLog } }).status).toBe(0);
+      expect(countCalls()).toBe(4);
+    } finally {
+      fs.writeFileSync(agentsPath, origAgents);
+    }
+
+    // 5. Pushes targeting main always bypass the cache.
+    expect(runHook({ pushes: [['refs/heads/feature', sha, 'refs/heads/main']], env: { FAKE_CODEX_ARGS_LOG: argsLog } }).status).toBe(0);
+    expect(countCalls()).toBe(5);
+
+    // 6. P0/P1 verdicts are never cached, and cached clean runs never eat the 3-round P0 block cap.
+    for (const name of monthFiles()) fs.rmSync(path.join(gitDir(), name), { force: true });
+    for (const name of cacheFiles()) fs.rmSync(path.join(gitDir(), name), { force: true });
+    // Two cached hits on feature (plus 1 live codex clean = 1 prior live round, NOT 3).
+    expect(runHook({ pushes: [['refs/heads/feature', sha, 'refs/heads/cap-branch']] }).status).toBe(0);
+    expect(runHook({ pushes: [['refs/heads/feature', sha, 'refs/heads/cap-branch']] }).status).toBe(0);
+    expect(runHook({ pushes: [['refs/heads/feature', sha, 'refs/heads/cap-branch']] }).status).toBe(0);
+    // Now push markedSha with a P0 twice: both must still block (prior live rounds: 1, then 2).
+    expect(runHook({ pushes: [['refs/heads/marked', markedSha, 'refs/heads/cap-branch']], env: { FAKE_CODEX_MARKED_VERDICT: BLOCKING } }).status).toBe(1);
+    expect(runHook({ pushes: [['refs/heads/marked', markedSha, 'refs/heads/cap-branch']], env: { FAKE_CODEX_MARKED_VERDICT: BLOCKING } }).status).toBe(1);
+    // Round 4 live (after 3 live rounds) allows through.
+    const capHit = runHook({ pushes: [['refs/heads/marked', markedSha, 'refs/heads/cap-branch']], env: { FAKE_CODEX_MARKED_VERDICT: BLOCKING } });
+    expect(capHit.status).toBe(0);
+    expect(capHit.stderr).toContain('round cap reached for cap-branch (round 4)');
+  }, 240000);
+
+  test('clean-diff cache ignores special files (folder, symlink, FIFO) and read-only dirs without blocking or leaking stderr', () => {
+    const cacheName = (date) => `codex-review-clean-cache-${date.toISOString().slice(0, 7)}.txt`;
+    const names = [...new Set([cacheName(new Date()), cacheName(new Date(Date.now() + 36 * 3600 * 1000))])];
+    const dirWith = (label, make) => {
+      const dir = path.join(root, label);
+      fs.mkdirSync(dir);
+      for (const name of names) make(path.join(dir, name));
+      return dir;
+    };
+    const folders = dirWith('cache-folder', (file) => fs.mkdirSync(file));
+    const target = path.join(root, 'cache-link-target.txt');
+    fs.writeFileSync(target, 'untouched\n');
+    const links = dirWith('cache-link', (file) => fs.symlinkSync(target, file));
+    const pipes = dirWith('cache-pipe', (file) => execFileSync('mkfifo', [file]));
+    for (const dir of [folders, links, pipes]) {
+      const run = runHook({ env: { CODEX_REVIEW_CACHE: dir }, timeout: 60000 });
+      expect(run.timedOut).toBe(false);
+      expect(run.status).toBe(0);
+      expect(run.stderr).toContain('clean — push allowed');
+      expect(run.stderr).not.toMatch(/Permission denied|Is a directory|codex-review-clean-cache/);
+    }
+    expect(fs.readFileSync(target, 'utf8')).toBe('untouched\n');
+  }, 240000);
 });

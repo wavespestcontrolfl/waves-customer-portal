@@ -37,7 +37,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(body.error || body.message || `HTTP ${r.status}`);
     return body;
   });
 }
@@ -76,6 +76,15 @@ function receiptState(receipt) {
 // to 'failed'), so `state` is REQUIRED here — reused from the caller's
 // already-computed receiptState(...) call, never re-derived — and only a
 // successful/completed receipt ('confirmed') can use the neutral token.
+function receiptMessage(body, state, fallbackError) {
+  const direct = body.warning || body.result?.warning || body.result?.error || body.result?.message;
+  if (direct) return direct;
+  if (state === undefined && body.outcome === "awaiting_approval") return fallbackError || null;
+  if (state === "unknown") return "The outcome is not established. Check status before taking further action.";
+  if (state === "failed") return "The action could not be completed";
+  return null;
+}
+
 function detailIsNeutral(body, state) {
   return state === 'confirmed'
     && !(body?.warning || body?.result?.warning || body?.result?.error) && Boolean(body?.result?.message);
@@ -369,24 +378,21 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
     setNeutralById((prev) => ({ ...prev, [id]: neutral }));
   };
 
-  const showReceipt = (action, body) => {
+  const showReceipt = (action, body, fallbackError = null) => {
     const state = receiptState(body);
     setReceiptById(previous => ({ ...previous, [action.id]: body }));
-    const message = body.warning || body.result?.warning || body.result?.error || body.result?.message
-      || (state === "unknown" ? "The outcome is not established. Check status before taking further action."
-        : state === "failed" ? "The action could not be completed" : null);
-    setStatus(action.id, state, message, detailIsNeutral(body, state));
+    setStatus(action.id, state, receiptMessage(body, state, fallbackError), detailIsNeutral(body, state));
     return state;
   };
 
   // decision: the operator's original choice when this reconciles a dropped
   // confirm/cancel response, so hosts still run their post-confirm work off
   // the durable receipt; a manual status check reports "status".
-  const checkStatus = async (action, decision = "status") => {
+  const checkStatus = async (action, decision = "status", fallbackError = null) => {
     try {
       const receipt = await adminFetch(`/admin/intelligence-bar/actions/${encodeURIComponent(action.id)}`);
-      showReceipt(action, receipt);
-      onResolved?.(action, decision, receipt);
+      showReceipt(action, receipt, fallbackError);
+      if (receipt.outcome !== "awaiting_approval") onResolved?.(action, decision, receipt);
     } catch {
       setStatus(action.id, "unknown", "Status is unavailable. This does not mean the action was canceled or failed.");
     }
@@ -411,12 +417,17 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
       });
       if (decision === "confirm") showReceipt(action, body);
       else if (body.cancelled === true) setStatus(action.id, done);
-      else await checkStatus(action);
+      else {
+        await checkStatus(action, decision);
+        return;
+      }
       if (onResolved) onResolved(action, decision, body);
-    } catch {
+    } catch (err) {
       // A dropped response can follow a successful commit. Read the durable
       // receipt; never resubmit a send/order/payment on a network error.
-      await checkStatus(action, decision);
+      // If the action is still awaiting approval (pre-claim 409/429/403/400),
+      // surface the server error message while keeping the card actionable.
+      await checkStatus(action, decision, err?.message || null);
     } finally {
       inFlightRef.current.delete(action.id);
     }
