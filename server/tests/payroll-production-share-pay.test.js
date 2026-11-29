@@ -989,6 +989,7 @@ describe('Waterfall production share pay line, overtime, snapshot & revision', (
       creditedCents: 540000,
       pooledCreditedCents: 500000,
       singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 40000,
       singleStopExcessShareCents: 4000,
       tier1ShareCents: 18000,
     });
@@ -1000,7 +1001,27 @@ describe('Waterfall production share pay line, overtime, snapshot & revision', (
       tier3RateBps: 1000,
       singleStopCapCents: 45000,
       singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 40000,
       singleStopExcessShareCents: 4000,
+    });
+
+    // Bridge-bar week: pooled ($900) < 1-shift bar ($1,045.45), so $145.45 of the $400 excess
+    // covers the bar shortfall and only $254.55 earns 10% ($25.46); snapshot and viewOf carry both.
+    const bridgeRows = [
+      { visitId: 's-1', workDate: days[0], kind: 'priced', creditCents: 45000, needsReview: false },
+      { visitId: 'big-stop', workDate: days[0], kind: 'priced', creditCents: 85000, needsReview: false },
+    ];
+    const bridgeOut = share.sharesFor(new Map([['tech-1', { settings: WATERFALL_SETTINGS, stops: bridgeRows }]]), ['tech-1'], WEEK).get('tech-1');
+    expect(bridgeOut.shareCents).toBe(2546);
+    expect(bridgeOut.snapshot).toMatchObject({
+      singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 25455,
+      singleStopExcessShareCents: 2546,
+    });
+    expect(share.viewOf({ production_share_cents: bridgeOut.shareCents, production_share: bridgeOut.snapshot }).productionShare).toMatchObject({
+      singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 25455,
+      singleStopExcessShareCents: 2546,
     });
 
     // Changing any waterfall parameter changes both revisionOf and signature.

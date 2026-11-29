@@ -174,6 +174,7 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
       pooledCreditedCents: 500000,
       singleStopCapCents: 45000,
       singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 40000,
       singleStopExcessShareCents: 4000,
       tier1ShareCents: 18000,
       tier2ShareCents: 0,
@@ -190,6 +191,7 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
       aboveBarCents: 0,
       tier1ShareCents: 0,
       singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 0,
       singleStopExcessShareCents: 0,
       shareCents: 0,
     });
@@ -204,6 +206,7 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
       aboveBarCents: 25455,
       tier1ShareCents: 0,
       singleStopExcessCents: 40000,
+      singleStopExcessAboveBarCents: 25455,
       singleStopExcessShareCents: 2546,
       shareCents: 2546,
     });
