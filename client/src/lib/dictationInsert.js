@@ -2,13 +2,20 @@
 // GATE_DICTATION_EVERY_BOX): which boxes get the mic, and how dictated words go
 // into a box the mic does not own. Pure DOM, no React.
 
-// A box shorter than this reads as one line: the mic would sit on its text.
+// A textarea shorter than this reads as one line: the corner mic would sit on its text.
 export const MIN_BOX_HEIGHT = 52;
+// Single-line text inputs must be wide and tall enough for a compact 28px mic without crowding text.
+export const MIN_INPUT_WIDTH = 180;
+export const MIN_INPUT_HEIGHT = 30;
+const ELIGIBLE_INPUT_TYPES = new Set(["", "text"]);
+const EXCLUDED_INPUT_MODES = new Set(["numeric", "decimal", "tel", "email", "url", "none"]);
 
 /**
- * True for a multi-line text box the shared mic may serve: a textarea that is
- * not disabled, not read-only, and not inside a box that has its own mic
- * (`data-own-mic`) or opts out (`data-no-dictation`). Single-line inputs never
+ * True for a text box the shared mic may serve: a textarea or a single-line
+ * plain text input that is not disabled, not read-only, and not inside a box
+ * that has its own mic (`data-own-mic`) or opts out (`data-no-dictation`).
+ * Sensitive/typed inputs (password, email, number, tel, date, search, etc.) and
+ * restricted inputModes (numeric, decimal, tel, email, url, none) never
  * qualify. Size is checked where the mic is placed (`boxFits`).
  */
 // Takes no typing now: disabled (its own attribute, or a disabled fieldset around it) or read-only.
@@ -16,17 +23,50 @@ function locked(el) {
   return el.disabled || el.readOnly || (typeof el.matches === "function" && el.matches(":disabled"));
 }
 
-export function isEligibleBox(el) {
-  if (!el || el.tagName !== "TEXTAREA") return false;
-  if (locked(el)) return false;
-  if (el.closest("[data-own-mic], [data-no-dictation]")) return false;
-  const style = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
-  return !style || (style.display !== "none" && style.visibility !== "hidden");
+export function isSingleLineInput(el) {
+  if (!el || el.tagName !== "INPUT") return false;
+  if (!ELIGIBLE_INPUT_TYPES.has(String(el.type || "").toLowerCase())) return false;
+  const inputMode = String(el.getAttribute?.("inputmode") || el.inputMode || "").trim().toLowerCase();
+  return !EXCLUDED_INPUT_MODES.has(inputMode);
 }
 
-/** True when a box's rectangle is big enough to carry the mic without covering its first line. */
-export function boxFits(rect) {
-  return Boolean(rect) && rect.width >= 120 && rect.height >= MIN_BOX_HEIGHT;
+export function isBoxOpen(el) {
+  if (!el || !el.isConnected) return false;
+  if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    if (cur.tagName === "DETAILS" && !cur.open && !el.closest("summary")) return false;
+  }
+  if (typeof getComputedStyle === "function") {
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const style = getComputedStyle(cur);
+      if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    }
+  }
+  return true;
+}
+
+export function isEligibleBox(el) {
+  if (!el) return false;
+  if (el.tagName !== "TEXTAREA" && !isSingleLineInput(el)) return false;
+  if (locked(el)) return false;
+  if (el.closest("[data-own-mic], [data-no-dictation]")) return false;
+  return isBoxOpen(el);
+}
+
+/** True when the box is still open, unlocked, and has room for at least one dictated character (used by resendWanted). */
+export function canAcceptDictatedText(el, selection) {
+  if (!isBoxOpen(el) || locked(el)) return false;
+  const before = el.value;
+  const { start, end } = clampSelection(before, currentSelection(el, selection));
+  const lead = start > 0 && !/\s/.test(before[start - 1]) ? " " : "";
+  return roomFor(el, end - start) > lead.length;
+}
+
+/** True when a box's rectangle is big enough to carry the mic without covering its text. */
+export function boxFits(rect, el = null) {
+  if (!rect) return false;
+  if (isSingleLineInput(el)) return rect.width >= MIN_INPUT_WIDTH && rect.height >= MIN_INPUT_HEIGHT;
+  return rect.width >= 120 && rect.height >= MIN_BOX_HEIGHT;
 }
 
 /** The box's selection now (and the text it was measured in), or the end of its text when the browser will not say. */
@@ -62,7 +102,8 @@ function browserInsert(payload) {
 }
 
 function nativeSet(el, value) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+  const proto = el.tagName === "INPUT" ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   if (setter) setter.call(el, value);
   else el.value = value;
 }
@@ -77,7 +118,7 @@ function nativeSet(el, value) {
  * Returns { ok: true } or { ok: false, reason: "gone" | "locked" | "full" }.
  */
 export function insertDictatedText(el, text, selection) {
-  if (!el || !el.isConnected) return { ok: false, reason: "gone" };
+  if (!isBoxOpen(el)) return { ok: false, reason: "gone" };
   if (locked(el)) return { ok: false, reason: "locked" };
   const words = String(text || "").trim();
   if (!words) return { ok: true };
