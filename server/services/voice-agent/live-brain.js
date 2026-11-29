@@ -54,6 +54,27 @@ function normalizeHandoff(handoffData, sessionKey) {
   };
 }
 
+function mergeSpokenAndToolTurns(spokenTurns, existingTranscript) {
+  const spoken = spokenTurns
+    .map((entry, idx) => ({
+      role: entry && entry.role === 'agent' ? 'agent' : 'caller',
+      text: String((entry && entry.text) || '').trim(),
+      at: Number.isFinite(entry && entry.at) ? entry.at : idx,
+      order: idx,
+    }))
+    .filter((entry) => entry.text);
+  if (!spoken.length) return [];
+  const tools = (Array.isArray(existingTranscript) ? existingTranscript : [])
+    .filter((entry) => entry && entry.role === 'tool' && String(entry.text || '').trim())
+    .map((entry, idx) => ({
+      role: 'tool',
+      text: String(entry.text).trim(),
+      at: Number.isFinite(entry._at) ? entry._at : Number.MAX_SAFE_INTEGER,
+      order: spoken.length + idx,
+    }));
+  return [...spoken, ...tools].sort((a, b) => (a.at - b.at) || (a.order - b.order));
+}
+
 function buildConvoArgs({ isProd, sid, row, sessionKey, sessionGeneration, language, getBrain }) {
   if (!isProd) {
     return {
@@ -115,6 +136,7 @@ class LiveBrain {
     mode = 'sandbox',
     sessionKey = null,
     onHandoff = null,
+    now = () => Date.now(),
   }) {
     this.callSid = callSid;
     this.convo = convo;
@@ -124,6 +146,7 @@ class LiveBrain {
     this.isProduction = this.mode === 'production';
     this.sessionKey = sessionKey || null;
     this.onHandoff = typeof onHandoff === 'function' ? onHandoff : null;
+    this.now = typeof now === 'function' ? now : () => Date.now();
     this.pendingHandoff = null;
     this.ended = false;
     this.lastUsage = { rounds: 0 };
@@ -172,19 +195,45 @@ class LiveBrain {
     return true;
   }
 
-  // Production-only fallback: if a caller spoke with Marin directly without
-  // triggering any tool delegation, seed those utterances into convo before
-  // convo.end() runs so call_log still gets a transcript, summary, and capture floor.
+  // True when a production call already completed a real outcome or handoff
+  // (used so an unexpected provider disconnect after greeting still fails open
+  // to voicemail unless the caller was already helped or transferred).
+  hasCompletedOutcome() {
+    if (!this.isProduction || !this.convo) return false;
+    return Boolean(
+      this.pendingHandoff
+      || this.convo.leadCaptured
+      || this.convo._bookingRequested
+      || this.convo._reserviceFiled,
+    );
+  }
+
+  stampNewToolTurns() {
+    if (!this.isProduction || !this.convo || !Array.isArray(this.convo._transcript)) return;
+    const at = this.now();
+    for (const entry of this.convo._transcript) {
+      if (entry && entry.role === 'tool' && !Number.isFinite(entry._at)) entry._at = at;
+    }
+  }
+
+  // Production-only close-time transcript sync: replaces the conversation's
+  // spoken entries with the bridge's actual spoken caller + Marin turns (so
+  // non-delegated turns and paraphrases are never lost) while preserving every
+  // `[tool]` audit marker RelayConversation recorded, through `_recordTurn`.
   // Strictly a no-op in sandbox mode (sandbox never stores caller words).
-  noteDirectTurns(turns) {
+  syncSpokenTurns(turns) {
     if (!this.isProduction || !this.convo || !Array.isArray(turns) || !turns.length) return;
-    if (Array.isArray(this.convo._transcript) && this.convo._transcript.length > 0) return;
-    for (const entry of turns) {
-      const role = entry && entry.role === 'agent' ? 'agent' : 'caller';
-      const text = String((entry && entry.text) || '').trim();
-      if (!text) continue;
-      if (typeof this.convo._recordTranscript === 'function') this.convo._recordTranscript(role, text);
-      if (role === 'caller' && Array.isArray(this.convo._userTurns)) this.convo._userTurns.push(text);
+    if (typeof this.convo._recordTurn !== 'function') return;
+    this.stampNewToolTurns();
+    const merged = mergeSpokenAndToolTurns(turns, this.convo._transcript);
+    if (!merged.length) return;
+    if (Array.isArray(this.convo._transcript)) this.convo._transcript.length = 0;
+    if (Array.isArray(this.convo._userTurns)) this.convo._userTurns.length = 0;
+    for (const entry of merged) {
+      this.convo._recordTurn(entry.role, entry.text);
+      if (entry.role === 'caller' && Array.isArray(this.convo._userTurns)) {
+        this.convo._userTurns.push(entry.text);
+      }
     }
   }
 
@@ -213,6 +262,7 @@ class LiveBrain {
       mode: isProd ? 'production' : 'sandbox',
       sessionKey: isProd ? (opts.sessionKey || null) : null,
       onHandoff: isProd ? (opts.onHandoff || null) : null,
+      now: opts.now,
     });
     if (!isProd && convo && convo.sandbox !== true) throw new Error('live_brain_not_sandbox');
     if (isProd && convo && convo.sandbox === true) throw new Error('live_brain_not_production');
@@ -258,7 +308,8 @@ class LiveBrain {
         logger.warn(`[voice-live-brain] ask hit the ${hardMs} ms deadline callSid=${this.callSid}`);
         this.retired = true;
         try {
-          if (!this.isProduction) this.convo.ended = true;
+          if (this.isProduction) this.convo._ending = true;
+          else this.convo.ended = true;
           this.convo.interrupt();
         } catch { /* nothing to abort */ }
         return this.timeoutReply();
@@ -269,6 +320,7 @@ class LiveBrain {
       logger.warn(`[voice-live-brain] ask failed callSid=${this.callSid} code=${errCode(err)}`);
       throw err;
     } finally {
+      this.stampNewToolTurns();
       const after = this.usage();
       this.lastUsage = { rounds: after.rounds - before.rounds };
       clearTimeout(timer);

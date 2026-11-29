@@ -56,8 +56,9 @@ const DEFAULT_VOICE = 'marin';
 const DELEGATION_REPLY = "I can't look that up on this test line. You can call or text the Waves office for that.";
 // Production-safe fallback when a live delegation hits the cap or fails: never says "test line".
 const PROD_DELEGATION_REPLY = "I couldn't look that up just now. You can stay on the line or call or text the Waves office.";
-const PROD_DIRECT_TURNS_MAX = 40;
+const PROD_DIRECT_TURNS_MAX = 120;
 const HANDOFF_WAIT_MS = 2500; // grace time for Marin to finish speaking a transfer/farewell before closing the stream
+const BRAIN_CLOSE_WAIT_MS = 12000; // above RelayConversation's 10s WRITE_DRAIN_TIMEOUT_MS so writes + transcript commit before Twilio closes
 
 // Tools mode (GATE_VOICE_GPT_LIVE_TOOLS): one brain ask per delegation.
 const BRAIN_ASK_CAP = 15; // asks a call; after that the fixed sentence (each ask is a paid model call)
@@ -387,6 +388,7 @@ function defaultDeps() {
     apiKey: () => process.env.OPENAI_API_KEY,
     sessionCapMs: SESSION_CAP_MS,
     closeWaitMs: CLOSE_WAIT_MS,
+    brainCloseWaitMs: BRAIN_CLOSE_WAIT_MS,
     startDeadlineMs: START_DEADLINE_MS,
   };
 }
@@ -454,6 +456,7 @@ class LiveBridge {
     this.brain = null;
     this.brainPromise = null; // the brain being opened, or open
     this.brainClosing = false;
+    this.brainFinalized = null;
     this.brainChain = Promise.resolve(); // delegations are answered one at a time
     this.delegationTimers = new Set(); // the arrival timers of delegations that may still be queued
     this.pendingHandoff = null; // production-only: transfer / agent_complete / superseded handoff from brain
@@ -1008,7 +1011,7 @@ class LiveBridge {
       return;
     }
     if (this.prodDirectTurns.length < PROD_DIRECT_TURNS_MAX) {
-      this.prodDirectTurns.push({ role, text: text.slice(-CALLER_TEXT_MAX_CHARS) });
+      this.prodDirectTurns.push({ role, text: text.slice(-CALLER_TEXT_MAX_CHARS), at: this.deps.now() });
     }
   }
 
@@ -1175,6 +1178,7 @@ class LiveBridge {
         sessionKey: this.sessionKey,
         sessionGeneration: this.sessionGeneration,
         language: this.language,
+        now: this.deps.now,
         onHandoff: (handoff) => this.onBrainHandoff(handoff),
       } : {
         callSid: this.callSid,
@@ -1187,7 +1191,7 @@ class LiveBridge {
           if (this._finalizing && !this.isProduction) {
             void brain.end('bridge_closed');
           } else if (this._finalizing && this.isProduction && !this.brainClosing) {
-            if (typeof brain.noteDirectTurns === 'function') brain.noteDirectTurns(this.prodDirectTurns);
+            if (typeof brain.syncSpokenTurns === 'function') brain.syncSpokenTurns(this.prodDirectTurns);
             void brain.end('bridge_closed');
           }
           return brain;
@@ -1340,8 +1344,8 @@ class LiveBridge {
     this.brainClosing = true;
     const brain = await this.brainPromise;
     if (!brain) return;
-    if (this.isProduction && typeof brain.noteDirectTurns === 'function') {
-      brain.noteDirectTurns(this.prodDirectTurns);
+    if (this.isProduction && typeof brain.syncSpokenTurns === 'function') {
+      brain.syncSpokenTurns(this.prodDirectTurns);
     }
     await brain.end(this.isProduction ? (reason || 'bridge_closed') : 'bridge_closed');
   }
@@ -1390,11 +1394,19 @@ class LiveBridge {
   // Production close order: commit transcript, handoff metadata, and ledger
   // settlement BEFORE closing Twilio's WebSocket so Twilio's immediate
   // <Connect action="/api/webhooks/twilio/live-complete"> POST always reads
-  // the final handoff / failure state with zero race window.
+  // the final handoff / failure state (or an explicit brain_finalize_pending
+  // marker if convo.end() exceeded brainCloseWaitMs) with zero race window.
   async runFinalizeProduction(reason) {
     await this.closeOpenAi();
-    const brainEnded = this.endBrain(reason).catch(() => {});
-    await waitAtMost(brainEnded, this.deps.closeWaitMs);
+    if (this.brainPromise) {
+      this.brainFinalized = false;
+      const brainEnded = this.endBrain(reason)
+        .then(() => { this.brainFinalized = true; })
+        .catch(() => {});
+      await waitAtMost(brainEnded, this.deps.brainCloseWaitMs);
+    } else {
+      this.brainFinalized = true;
+    }
     await waitAtMost(this.admission, this.deps.closeWaitMs);
     if (!this.admissionDone) {
       void this.admission.then((ok) => (ok ? this.settleLedger(0) : null));
@@ -1449,27 +1461,39 @@ class LiveBridge {
     return { usage, settled: this.usageConfirmed };
   }
 
+  isSupersededClose(reason) {
+    return reason === 'handoff_superseded' || Boolean(this.pendingHandoff && this.pendingHandoff.reason === 'superseded');
+  }
+
   isBridgeFailure(reason) {
-    if (!this.ready && !['twilio_stop', 'twilio_closed'].includes(reason)) return true;
-    if (this.ready && !this.voiceSeen && ['openai_closed', 'provider_closed', 'unexpected_delegation'].includes(reason)) return true;
+    if (!this.ready) return !['twilio_stop', 'twilio_closed'].includes(reason);
+    if (['openai_closed', 'provider_closed', 'unexpected_delegation'].includes(reason)) {
+      if (this.pendingHandoff) return false;
+      if (this.brain && typeof this.brain.hasCompletedOutcome === 'function' && this.brain.hasCompletedOutcome()) return false;
+      return true;
+    }
     return false;
+  }
+
+  productionSummaryFields(reason) {
+    if (!this.isProduction) return {};
+    const failed = this.isBridgeFailure(reason);
+    return {
+      mode: 'production',
+      failed,
+      ...(failed ? { failed_reason: reason } : {}),
+      brain_finalized: this.brainFinalized !== false,
+      ...(this.brainFinalized === false ? { brain_finalize_pending: true } : {}),
+      ...(this.pendingHandoff ? { handoff_reason: this.pendingHandoff.reason } : {}),
+    };
   }
 
   summary(reason) {
     const sorted = [...this.latencies].sort((a, b) => a - b);
     const errors = [...this.errors];
     const { usage, settled } = this.settledUsage(errors);
-    const prodFields = this.isProduction ? (() => {
-      const failed = this.isBridgeFailure(reason);
-      return {
-        mode: 'production',
-        failed,
-        ...(failed ? { failed_reason: reason } : {}),
-        ...(this.pendingHandoff ? { handoff_reason: this.pendingHandoff.reason } : {}),
-      };
-    })() : {};
     return {
-      ...prodFields,
+      ...this.productionSummaryFields(reason),
       usage_seconds: usage,
       openai_contacted: this.startSent,
       usage_confirmed: this.usageConfirmed,
@@ -1530,6 +1554,12 @@ class LiveBridge {
       logger.warn(`[voice-live] not admitted, no summary callSid=${this.callSid} reason=${reason}`);
       return;
     }
+    // A superseded production session must never overwrite the newer owner's
+    // gpt_live or gpt_live_handoff routing metadata on call_log.
+    if (this.isProduction && this.isSupersededClose(reason)) {
+      logger.info(`[voice-live] superseded session skipped call_log metadata write callSid=${this.callSid}`);
+      return;
+    }
     const merged = JSON.stringify(summary);
     const metaExpr = this.isProduction && this.pendingHandoff
       ? db.raw(
@@ -1540,7 +1570,11 @@ class LiveBridge {
         "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb) || ?::jsonb, true)",
         [merged],
       );
-    await db('call_log').where({ twilio_call_sid: this.callSid }).update({
+    const query = db('call_log').where({ twilio_call_sid: this.callSid });
+    if (this.isProduction && this.sessionKey && typeof query.whereRaw === 'function') {
+      require('./relay-segments').closeFenceSql(query, this.sessionGeneration, this.sessionKey);
+    }
+    await query.update({
       metadata: metaExpr,
       updated_at: new Date(),
     });

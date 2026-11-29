@@ -215,7 +215,7 @@
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
  *   GATE_VOICE_POST_CALL_SMS_WRAPUP=true (owner 2026-11-28, human-like AI comms PR 3: after a verified production AI voice call ends cleanly as ai_handled with a completed outcome — booking request, re-service request, queued estimate, or captured lead — sends ONE deterministic Waves wrap-up SMS through sendCustomerMessage so the caller immediately has a text thread for photos or extra notes. Respects all 4 SMS hold switches, verbal/persisted opt-outs, cached landline skips, comms-lint, and atomic per-call claiming. Never runs on sandbox, practice line, transferred, unverified, secondary-contact, or no-outcome calls. Strict 'true', read at call time via voicePostCallSmsWrapupLive(), ships DARK; owner flips separately after live voice cutover and explicit Twilio SMS spend approval (~$0.0083/text, est. ~$0.50-$1.50/mo at 2-6 calls/day). Off = zero DB queries, zero sends. Kill = unset.)
- *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin": promotes GPT-Live Marin speech-to-speech voice + real-time volume boost + 2.2s holding lines from the 941-241-2993 practice line to real production calls when GATE_VOICE_AI_AGENT is also on and call_routing.agentEndpoint is configured. Connects each production call to a verified RelayConversation brain with full customer lookup, recent SMS/email context, real bookings, re-services, leads/estimates, office transfers, transcripts, and fail-open voicemail on stream/bridge/budget failure. Bounded by a separate monthly USD cap (VOICE_GPT_LIVE_MONTHLY_BUDGET_USD, default $50; ~$0.054/min, est. $20-$40/mo at 400-750 min/mo). Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Off = live calls keep existing voicemail or ConversationRelay path untouched. Kill = unset.)
+ *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin", PR 1/2 engine-only: adds the production GPT-Live Marin bridge and brain engine — verified RelayConversation brain, spoken turn sync, office transfer handoffs, and write-before-close finalization — not yet wired to live webhooks, /live-complete, or monthly budget enforcement, which ship in PR 2/2. Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -9020,12 +9020,9 @@ function voicePostCallSmsWrapupLive() {
 // GATE_VOICE_POST_CALL_SMS_WRAPUP reader, on its own line so gate PRs never conflict.
 module.exports.voicePostCallSmsWrapupLive = voicePostCallSmsWrapupLive;
 
-// GATE_VOICE_GPT_LIVE_PRODUCTION read at CALL time (owner 2026-11-29 "promote marin"): strict 'true', dark by default.
-// Gates routing live customer missed calls (when GATE_VOICE_AI_AGENT is also on and an agent endpoint is configured)
-// to GPT-Live Marin (live-bridge.js + production live-brain.js) with full customer lookup, real bookings, re-services,
-// leads, office transfers, transcripts, and fail-open voicemail fallback. Has a gate because it answers live customer
-// calls and incurs paid OpenAI GPT-Live spend (~$0.054/min, bounded by VOICE_GPT_LIVE_MONTHLY_BUDGET_USD).
-// Off = live calls stay on unchanged ConversationRelay/voicemail path. Kill = unset.
+// GATE_VOICE_GPT_LIVE_PRODUCTION read at CALL time (owner 2026-11-29 "promote marin", PR 1/2 engine-only):
+// strict 'true', dark by default. Live webhook routing, /live-complete failover, and monthly budget enforcement
+// wire this gate in PR 2/2. Off = zero behavior change. Kill = unset.
 function voiceGptLiveProductionLive() {
   return process.env.GATE_VOICE_GPT_LIVE_PRODUCTION === 'true';
 }
