@@ -2201,8 +2201,14 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
+      const willAutoClose = Boolean(
+        holdReport
+          && project?.status !== "closed"
+          && closeoutPreview?.serviceCompletion?.willCompleteService
+          && !closeoutPreview?.followup?.unsupported,
+      );
       const confirmMessage = sendWithInvoiceConfirmMessage({
-        holdReport, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
+        holdReport, willAutoClose, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
       });
       if (!(await confirmAsk(confirmMessage, { confirmLabel: verb }))) {
         setSaving(false);
@@ -2221,13 +2227,22 @@ export function ProjectDetail({
       const d = await readJsonResponse(r, "Could not send report + invoice");
       if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
       setDelivery(d.channels || null);
+      let visitCompleted = false;
       if (d.sent === false) {
         setError(`Delivery failed; project remains in review. ${deliverySummary(d.channels)}`.trim());
+      } else if (shouldAutoCloseHeldProject({ holdReport, d, project, closeoutPreview })) {
+        const closed = await closeHeldProjectAfterSend(projectId, d);
+        if (closed.ok) {
+          visitCompleted = closed.visitCompleted;
+          setNotice(closed.notice);
+        } else {
+          setError(closed.error);
+        }
       } else {
         setNotice(sendWithInvoiceNotice(d));
       }
+      onChanged?.(visitCompleted ? { visitCompleted: true } : undefined);
       await load({ background: true, hydrateRevision: savedRevision });
-      onChanged?.();
     } catch (e) {
       setError(e.message || "Could not send report + invoice");
     } finally {
@@ -3379,7 +3394,7 @@ export function ProjectDetail({
               type="button"
               onClick={handleSend}
               disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...btnPrimary, opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
+              style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
               title={wdoSendBlocked ? wdoSendBlockedTitle : undefined}
             >
               Send report
@@ -3397,7 +3412,7 @@ export function ProjectDetail({
               type="button"
               onClick={() => handleSendWithInvoice()}
               disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...btnPrimary, opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
+              style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
               title={
                 wdoSendBlocked
                   ? wdoSendBlockedTitle
@@ -3415,6 +3430,7 @@ export function ProjectDetail({
           blockedTitle={wdoSendBlockedTitle}
           onClick={() => handleSendWithInvoice({ holdReport: true })}
         />
+        <HoldUnavailableNote canAdminActions={canAdminActions} project={project} />
         {canAdminActions && project.project_type === WDO_TYPE && (
           <SentAnotherWayAction
             key={project.id}
@@ -3899,6 +3915,8 @@ function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBl
 }
 
 // "Invoice now, report after payment": shown only while the server offers the hold.
+// Styled as the primary action on an unclosed eligible WDO so rushed clicks do not
+// send the report unpaid.
 function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, blockedTitle, onClick }) {
   const blocked = actionsBlocked || wdoSendBlocked;
   if (!canAdminActions || project.status === "closed" || !project.report_payment_hold_available) return null;
@@ -3907,12 +3925,59 @@ function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBl
       type="button"
       onClick={onClick}
       disabled={blocked}
-      style={{ ...btnSecondary, opacity: blocked ? 0.5 : 1 }}
+      style={{ ...btnPrimary, opacity: blocked ? 0.5 : 1 }}
       title={blocked ? blockedTitle : "Send the invoice and pay link now; the report is sent by itself once the invoice is paid"}
     >
       Invoice now, report after payment
     </button>
   );
+}
+
+function HoldUnavailableNote({ canAdminActions, project }) {
+  const reason = project?.report_payment_hold_unavailable_reason;
+  if (!canAdminActions
+    || !reason
+    || project.status === "closed"
+    || project.report_payment_hold_available !== false
+    || ["held", "releasing"].includes(project.report_hold_status)) {
+    return null;
+  }
+  return (
+    <span style={{ fontSize: 12, color: "#71717A", lineHeight: 1.4, alignSelf: "center" }}>
+      {reason}
+    </span>
+  );
+}
+
+function shouldAutoCloseHeldProject({ holdReport, d, project, closeoutPreview }) {
+  return Boolean(
+    holdReport
+      && d?.report_held === true
+      && !d?.channels?.email?.uncertain
+      && project?.status !== "closed"
+      && closeoutPreview?.serviceCompletion?.willCompleteService
+      && !closeoutPreview?.followup?.unsupported,
+  );
+}
+
+async function closeHeldProjectAfterSend(projectId, d) {
+  const number = d.invoice?.invoice_number || "";
+  const summary = deliverySummary(d.channels);
+  try {
+    const cr = await adminFetch(`/admin/projects/${projectId}/close`, { method: "POST" });
+    const closed = await readJsonResponse(cr, "Could not close project");
+    const serviceText = closed.serviceCompleted ? " and service closed" : "";
+    return {
+      ok: true,
+      visitCompleted: !!closed.serviceCompleted,
+      notice: `Invoice ${number} sent${serviceText}. The report is held and goes out by itself once the invoice is paid. ${summary}`.trim(),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: `Invoice ${number} was sent and the report is held, but the service could not be closed. Tap Close project to retry.`,
+    };
+  }
 }
 
 function holdBody(holdReport, billingFingerprint) {
@@ -3926,10 +3991,13 @@ function heldSendNote(preview) {
     : "";
 }
 
-function sendWithInvoiceConfirmMessage({ holdReport, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
+function sendWithInvoiceConfirmMessage({ holdReport, willAutoClose = false, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
   if (holdReport) {
+    const headline = willAutoClose
+      ? `${verb} invoice${invoiceLabel} for ${amount} now, hold the ${reportNoun} until it is paid, and finish this service?`
+      : `${verb} invoice${invoiceLabel} for ${amount} now and hold the ${reportNoun} until it is paid?`;
     return (
-      `${verb} invoice${invoiceLabel} for ${amount} now and hold the ${reportNoun} until it is paid?\n\n` +
+      `${headline}\n\n` +
       "The customer gets one email (invoice PDF + pay link) and one text (pay link). " +
       "A bank payment takes a few days to clear, and the report waits until it does. " +
       "The report is emailed by itself once the invoice is paid. Send report sends it early." +
