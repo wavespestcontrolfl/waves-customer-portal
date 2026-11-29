@@ -56,9 +56,58 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(row?.total).toBeUndefined();
 
     // Enforces TopChoice annual 1x/yr limit when property history already has an application
-    const blocked = priceStandaloneFireAnt({}, { areaSqFt: 5000, history: { byKey: { fire_ant_yard: { dates: ['2026-06-01'] } } } });
+    const blocked = priceStandaloneFireAnt({}, {
+      areaSqFt: 5000,
+      history: { available: true, asOf: '2026-11-28', byKey: { fire_ant_yard: { dates: ['2026-06-01'] } } },
+    });
     expect(blocked.price).toBeNull();
     expect(blocked.customQuoteReason).toBe('area_addon_yearly_limit_reached');
+
+    // Unavailable history routes to staff review rather than silently issuing a price
+    const unavailable = priceStandaloneFireAnt({}, {
+      areaSqFt: 5000,
+      history: { available: false, reason: 'history_unavailable' },
+    });
+    expect(unavailable.price).toBeNull();
+    expect(unavailable.requiresManualReview).toBe(true);
+    expect(unavailable.customQuoteReason).toBe('area_addon_history_unavailable');
+
+    // Rejects selecting BOTH standalone Fire Ant and same-trip fire_ant_yard add-on
+    expect(() => generateEstimate({
+      lawnSqFt: 5000,
+      services: {
+        fireAnt: { areaSqFt: 5000 },
+        areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 5000 }],
+      },
+    })).toThrow(/not both/i);
+  });
+
+  test('fire-ant annual limit recheck stays active when GATE_AREA_ADDONS is off and reads proposal collections', async () => {
+    const prevAreaGate = process.env.GATE_AREA_ADDONS;
+    try {
+      delete process.env.GATE_AREA_ADDONS;
+      process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+      const { soldAddOnKeys, quoteAreaAddOnHistory } = require('../services/area-addon-limits');
+
+      const proposalData = {
+        proposal: {
+          enabled: true,
+          buildings: [
+            { name: 'Main', lineItems: [{ service: 'area_addon_fire_ant_yard', price: 199 }] },
+          ],
+        },
+      };
+      expect(soldAddOnKeys(proposalData)).toContain('fire_ant_yard');
+      const historyCheck = await quoteAreaAddOnHistory(null, {
+        entries: [{ key: 'fire_ant_yard' }],
+        customerId: '00000000-0000-4000-8000-000000000001',
+        requesterRole: 'field',
+      });
+      expect(historyCheck).toEqual({ available: false, reason: 'history_not_authorized' });
+    } finally {
+      if (prevAreaGate === undefined) delete process.env.GATE_AREA_ADDONS;
+      else process.env.GATE_AREA_ADDONS = prevAreaGate;
+    }
   });
 
   test('gate ON prices Tick Control single-visit yard knockdown, scales up to 20k sq ft, stamps derived-turf review, and >20k custom quote', () => {
@@ -95,11 +144,19 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(unverified.price).toBeNull();
     expect(unverified.quoteRequired).toBe(true);
 
-    const base = priceCommercialGermanRoach({ homeSqFt: 2000 });
+    const base = priceCommercialGermanRoach({ homeSqFt: 2000 }, { hasActiveCommercialPestPlan: true });
     expect(base.price).toBe(650);
     expect(base.visits).toBe(4);
     expect(base.commercialPricingMode).toBe('auto_estimate');
     expect(base.requiresMonthlyPestPlan).toBe(true);
+
+    // Without active or bundled monthly commercial pest plan -> routes to staff review
+    const noPlan = priceCommercialGermanRoach({ homeSqFt: 2000 });
+    expect(noPlan.price).toBeNull();
+    expect(noPlan.quoteRequired).toBe(true);
+    expect(noPlan.requiresManualReview).toBe(true);
+    expect(noPlan.customQuoteReason).toBe('commercial_german_roach_requires_monthly_pest_plan');
+    expect(noPlan.estimatedPrice).toBe(650);
 
     const { resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
     const copy = resolveOneTimeServiceCopy(base);
@@ -107,16 +164,29 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(copy.outcome).toMatch(/monthly commercial pest plan/i);
     expect(copy.outcome).not.toMatch(/every room/i);
 
-    const bigger = priceCommercialGermanRoach({ homeSqFt: 4000 });
+    const bigger = priceCommercialGermanRoach({ homeSqFt: 4000 }, { hasActiveCommercialPestPlan: true });
     expect(bigger.price).toBe(750);
 
-    const huge = priceCommercialGermanRoach({ homeSqFt: 12000 });
+    const huge = priceCommercialGermanRoach({ homeSqFt: 12000 }, { hasActiveCommercialPestPlan: true });
     expect(huge.price).toBeNull();
     expect(huge.requiresCustomQuote).toBe(true);
+
+    // Unmeasured building flagged on generateEstimate input -> manual quote (never $650)
+    const unmeasuredEst = generateEstimate({
+      isCommercial: true,
+      homeSqFt: 2500,
+      buildingSizeMeasured: false,
+      hasActiveCommercialPestPlan: true,
+      services: { germanRoach: { severity: 'heavy' } },
+    });
+    const unmeasuredRow = unmeasuredEst.lineItems.find((l) => l.service === 'german_roach');
+    expect(unmeasuredRow.price).toBeNull();
+    expect(unmeasuredRow.commercialPricingMode).toBe('manual_quote');
 
     const est = generateEstimate({
       isCommercial: true,
       homeSqFt: 2500,
+      hasActiveCommercialPestPlan: true,
       services: { germanRoach: { severity: 'heavy' } },
     });
     const row = est.lineItems.find((l) => l.service === 'german_roach');

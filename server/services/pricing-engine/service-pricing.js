@@ -8260,7 +8260,10 @@ function pricePreSlabTermidor(input, volumeDiscount = 'none', extraOptions = {})
 
 function priceCommercialGermanRoach(property = {}, options = {}) {
   const sqFt = Math.max(0, Math.round(Number(options.sqFt ?? property.homeSqFt ?? property.buildingSqFt) || 0));
-  if (sqFt <= 0 || property.buildingSizeMeasured === false) {
+  const buildingMeasured = options.buildingSizeMeasured !== undefined
+    ? options.buildingSizeMeasured !== false
+    : property.buildingSizeMeasured !== false;
+  if (sqFt <= 0 || !buildingMeasured) {
     return {
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Custom Quote',
@@ -8271,7 +8274,7 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       quoteRequired: true,
-      requiresMeasurement: sqFt <= 0,
+      requiresMeasurement: sqFt <= 0 || !buildingMeasured,
       requiresCustomQuote: true,
       customQuoteReason: 'Commercial German roach cleanout requires verified building square footage',
       warnings: ['Requires verified building sq ft and an active monthly commercial pest plan.'],
@@ -8295,6 +8298,26 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   }
   const extraSteps = sqFt > 2500 ? Math.ceil((sqFt - 2500) / 1500) : 0;
   const price = 650 + extraSteps * 100;
+  if (!options.hasActiveCommercialPestPlan) {
+    return {
+      service: 'german_roach',
+      label: 'Commercial German Roach Cleanout — Staff Review Required',
+      price: null,
+      total: null,
+      estimatedPrice: price,
+      visits: 4,
+      sqFt,
+      isCommercial: true,
+      commercialPricingMode: 'manual_quote',
+      requiresMonthlyPestPlan: true,
+      requiresManualReview: true,
+      manualReviewReasons: ['commercial_german_roach_requires_monthly_pest_plan'],
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'commercial_german_roach_requires_monthly_pest_plan',
+      warnings: ['Requires an active or bundled monthly commercial pest plan before acceptance.'],
+    };
+  }
   return {
     service: 'german_roach',
     label: 'Commercial German Roach Cleanout — 4 Visit Kitchen Program',
@@ -8338,18 +8361,22 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
     };
   }
   const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5, maxPerYear: 1 };
-  const priorDates = options.history?.byKey?.fire_ant_yard?.dates || [];
-  if (priorDates.length >= Number(addonCfg.maxPerYear || 1)) {
+  const limitVerdict = areaAddOnLimitVerdict('fire_ant_yard', options.history);
+  if (limitVerdict) {
     return {
       service: 'area_addon_fire_ant_yard',
       addOnKey: 'fire_ant_yard',
-      label: 'Fire Ant Yard Treatment — Annual Limit Reached',
+      label: 'Fire Ant Yard Treatment — Staff Review Required',
       areaSqFt: area,
       price: null,
+      detail: limitVerdict.detail,
+      requiresManualReview: true,
+      manualReviewReasons: [limitVerdict.reason],
       quoteRequired: true,
       requiresCustomQuote: true,
-      customQuoteReason: 'area_addon_yearly_limit_reached',
-      warnings: ['TopChoice annual application limit (1x/yr) has already been reached for this property.'],
+      customQuoteReason: limitVerdict.reason,
+      ...(limitVerdict.nextAllowedOn ? { limit: { count: limitVerdict.count, max: limitVerdict.max, lastAppliedOn: limitVerdict.lastAppliedOn, nextAllowedOn: limitVerdict.nextAllowedOn } } : {}),
+      warnings: [limitVerdict.detail],
     };
   }
   const k = area / 1000;

@@ -49,6 +49,8 @@ const configOf = (key) => (Object.prototype.hasOwnProperty.call(AREA_ADDONS.item
 const limitedKeys = (keys) => [...new Set(keys || [])].filter((key) => addOnLimit(configOf(key)));
 const dayOf = (value) => (value ? etCalendarDayOf(value) : null);
 const gateOn = () => require('../config/feature-gates').gateEnvValue('GATE_AREA_ADDONS');
+const standaloneFireAntGateOn = () => require('../config/feature-gates').estimatorNewServicesV1Live?.() === true;
+const activeLimitedKeys = (keys) => limitedKeys(keys).filter((key) => gateOn() || (key === 'fire_ant_yard' && standaloneFireAntGateOn()));
 
 // The catalog rows each limited add-on reads its history for, as a Map of key to ids: every row of the add-on's governed
 // product, active or not (area-addon-governed-rate.js resolveGovernedProducts, the one resolver). A product deactivated
@@ -362,9 +364,9 @@ const hasQuoteSubject = (customerId, address) => isUuid(customerId) || Boolean(a
 // { available: false } when the read failed so the engine returns the custom-quote line, never a silent pass.
 // `entries` are the request's add-on entries ({ key }), `customerId` the verified customer, `address` the quoted address.
 async function quoteAreaAddOnHistory(database, { entries, customerId, propertyId = null, address = null, requesterRole = null } = {}) {
-  const keys = limitedKeys((Array.isArray(entries) ? entries : []).map((entry) => entry && entry.key));
+  const keys = activeLimitedKeys((Array.isArray(entries) ? entries : []).map((entry) => entry && entry.key));
   const known = isUuid(customerId);
-  if (!keys.length || !hasQuoteSubject(customerId, address) || !gateOn()) return undefined;
+  if (!keys.length || !hasQuoteSubject(customerId, address)) return undefined;
   // A place's treatment history (product, last date, next allowed date) is office data: only an admin requester reads it at
   // quote time. For a known customer anyone else gets the history-unavailable custom-quote line and no read is made; a new lead
   // (no customer, only an address) is priced as before. The accept, reserve and booking rechecks still enforce the limit.
@@ -408,8 +410,8 @@ async function quoteAreaAddOnHistoryForSave(database, estimateData, body, { tech
   const entries = hasStandaloneFireAnt ? [...baseEntries, { key: 'fire_ant_yard' }] : baseEntries;
   const { customerId, propertyId, address } = body || {};
   // No limited add-on, no customer and no address, or the gate off: nothing is read, not even the role.
-  const keys = limitedKeys((Array.isArray(entries) ? entries : []).map((entry) => entry && entry.key));
-  if (!keys.length || !hasQuoteSubject(customerId, address) || !gateOn()) return undefined;
+  const keys = activeLimitedKeys((Array.isArray(entries) ? entries : []).map((entry) => entry && entry.key));
+  if (!keys.length || !hasQuoteSubject(customerId, address)) return undefined;
   let requesterRole = null;
   try { requesterRole = await requesterRoleOf(database, technicianId); } catch (err) {
     logger.warn(`[area-addon-limits] requester role unavailable: ${err.code || err.name}: ${err.message}`);
@@ -442,8 +444,17 @@ function soldAddOnKeys(estimateData, options = {}) {
     keys.push(...storedAreaAddOnRows(estimateData, options).filter(isSoldAddOnRow).map((row) => row.addOnKey));
   }
   const container = require('./estimate-result-container');
+  const proposal = estimateData?.proposal || {};
+  const buildingLines = Array.isArray(proposal.buildings)
+    ? proposal.buildings.flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []))
+    : [];
   const authRows = container.proposalIsAuthoritative(estimateData)
-    ? (Array.isArray(estimateData?.proposal?.lineItems) ? estimateData.proposal.lineItems : [])
+    ? [
+      ...(Array.isArray(proposal.lineItems) ? proposal.lineItems : []),
+      ...buildingLines,
+      ...(Array.isArray(proposal.programs) ? proposal.programs : []),
+      ...(Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : []),
+    ]
     : (() => {
       const auth = container.authoritativeEstimateResult(estimateData, options) || {};
       return [
@@ -477,8 +488,7 @@ async function fenceCustomerBookings(trx, customerId) {
 // What the recheck applies to: the limited add-ons the estimate sold (priced rows only), while the gate
 // is on. [] otherwise - nothing to read.
 function recheckKeys(estimate) {
-  if (!gateOn()) return [];
-  return limitedKeys(soldAddOnKeys(estimate && (estimate.estimate_data || estimate.estimateData), { pricingAuthority: estimate && estimate.pricing_authority }));
+  return activeLimitedKeys(soldAddOnKeys(estimate && (estimate.estimate_data || estimate.estimateData), { pricingAuthority: estimate && estimate.pricing_authority }));
 }
 
 /**

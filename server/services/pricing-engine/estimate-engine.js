@@ -2349,7 +2349,19 @@ function generateEstimate(input) {
   }
   const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
   if (services.germanRoach && property.isCommercial && newServicesV1Live) {
-    lineItems.push(priceCommercialGermanRoach(property, serviceOptions(services.germanRoach)));
+    const grOpts = serviceOptions(services.germanRoach);
+    const hasMonthlyCommercialPest = Boolean(
+      services.pestControl
+      || services.commercialPest
+      || services.pest
+      || input.hasActiveCommercialPestPlan
+      || grOpts.hasActiveCommercialPestPlan,
+    );
+    lineItems.push(priceCommercialGermanRoach(property, {
+      ...grOpts,
+      buildingSizeMeasured: input.buildingSizeMeasured,
+      hasActiveCommercialPestPlan: hasMonthlyCommercialPest,
+    }));
   } else if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
     const result = priceGermanRoach(property, {
       ...serviceOptions(services.germanRoach),
@@ -2419,6 +2431,13 @@ function generateEstimate(input) {
       'Standalone Fire Ant and Tick Control pricing is currently disabled on the server.',
       400,
       'ESTIMATOR_NEW_SERVICES_DISABLED',
+    );
+  }
+  if (services.fireAnt && Array.isArray(services.areaAddOns) && services.areaAddOns.some((entry) => entry && entry.key === 'fire_ant_yard')) {
+    throw buildPricingError(
+      'Select either standalone Fire Ant Yard Treatment or the Fire Ant Yard add-on, not both.',
+      400,
+      'DUPLICATE_FIRE_ANT_SELECTION',
     );
   }
   if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
