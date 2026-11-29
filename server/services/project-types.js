@@ -105,6 +105,7 @@ const PROJECT_TYPES = {
       { key: 'pesticide_used', label: 'Pesticide used', type: 'product_search', section: 'Notice & treatment at inspection', placeholder: 'Search product catalog or type product name' },
       { key: 'treatment_terms', label: 'Treatment terms and conditions', type: 'textarea', section: 'Notice & treatment at inspection' },
       { key: 'treatment_method', label: 'Treatment method', type: 'select', section: 'Notice & treatment at inspection', options: ['Whole structure', 'Spot treatment', 'Not applicable'] },
+      { key: 'spot_treatment_location', label: 'Spot treatment location / description', type: 'text', section: 'Notice & treatment at inspection', placeholder: 'Describe exact area(s) spot-treated' },
       { key: 'treatment_notice_location', label: 'Treatment notice location', type: 'text', section: 'Notice & treatment at inspection' },
       { key: 'comments', label: 'Comments / financial disclosure notes', type: 'textarea', section: 'Comments', placeholder: 'Additional FDACS Section 5 comments' },
     ],

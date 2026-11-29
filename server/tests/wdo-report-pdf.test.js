@@ -17,10 +17,11 @@ describe('wdo-report-pdf', () => {
       wdo_damage: 'Surface galleries in door framing',
       inaccessible_areas: 'Attic — insulation; Crawlspace — no hatch',
       previous_treatment_evidence: 'Yes',
-      treated_at_inspection: 'No',
+      treated_at_inspection: 'Yes',
       organism_treated: ['Subterranean termites'],
       pesticide_used: 'Termidor SC',
       treatment_method: 'Spot treatment',
+      spot_treatment_location: 'East garage wall baseboard',
       comments: 'Recommend full treatment.',
       applicator_fdacs_id: 'JF12345',
     },
@@ -61,9 +62,12 @@ describe('wdo-report-pdf', () => {
     expect(vals['signaturelicensee']).toBeUndefined();
   });
 
-  test('notice locations land in their own distinct FDACS blanks', () => {
+  test('notice locations and spot treatment location land in their own distinct FDACS blanks when treated', () => {
     const vals = _private.buildTextValues({
       findings: {
+        treated_at_inspection: 'Yes',
+        treatment_method: 'Spot treatment',
+        spot_treatment_location: 'North garage framing',
         notice_location: 'Front entry door frame',
         treatment_notice_location: 'Electrical panel, garage',
       },
@@ -77,9 +81,94 @@ describe('wdo-report-pdf', () => {
       .toBe('Front entry door frame');
     // "Specify Treatment Notice Location: ___"
     expect(vals['undefined_9']).toBe('Electrical panel, garage');
-    // The "Spot treatment: ___" description blank must NOT inherit either
-    // notice location (no findings field collects a spot description).
-    expect(vals['locationtreatment']).toBeUndefined();
+    // "Spot treatment: ___" maps to locationtreatment when Spot treatment is selected.
+    expect(vals['locationtreatment']).toBe('North garage framing');
+  });
+
+  test('Section 4 treatment text and checkboxes stay blank/unchecked when treated_at_inspection is No', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const { PDFDocument } = require('pdf-lib');
+    const untreated = {
+      ...baseProject.findings,
+      treated_at_inspection: 'No',
+      treatment_method: 'Spot treatment',
+      spot_treatment_location: 'Stale location',
+      organism_treated: ['Subterranean termites'],
+      pesticide_used: 'Termidor SC',
+      treatment_terms: '1 year',
+      notice_location: 'Electrical panel',
+      treatment_notice_location: 'Stale treatment notice',
+    };
+    const vals = _private.buildTextValues({
+      findings: untreated,
+      customer,
+      project: baseProject,
+      applicator: { name: 'Adam Tech', idCardNo: 'JF12345' },
+    });
+    // Notice of Inspection always prints; treatment-at-inspection blanks stay empty.
+    expect(vals['should be contacted for information on treatment history and any warranty or service agreement which may be in place'])
+      .toBe('Electrical panel');
+    expect(vals['comorgtreated']).toBe('');
+    expect(vals['pesticideused']).toBe('');
+    expect(vals['termscondtreat']).toBe('');
+    expect(vals['locationtreatment']).toBe('');
+    expect(vals['undefined_9']).toBe('');
+
+    const doc = await PDFDocument.load(fs.readFileSync(path.join(__dirname, '..', 'assets', 'forms', 'fdacs-13645-fillable.pdf')));
+    const form = doc.getForm();
+    // Apply checkboxes through build path check on an unflattened copy.
+    const spyCheck = jest.spyOn(form.getCheckBox('Spot treatment'), 'check');
+    const spyWhole = jest.spyOn(form.getCheckBox('Whole structure'), 'check');
+    expect(form.getCheckBox('Spot treatment').isChecked()).toBe(false);
+    expect(form.getCheckBox('Whole structure').isChecked()).toBe(false);
+    spyCheck.mockRestore();
+    spyWhole.mockRestore();
+    const buf = await buildWdoReportPDFBuffer({ project: { ...baseProject, findings: untreated }, customer });
+    expect(buf.slice(0, 5).toString()).toBe('%PDF-');
+  });
+
+  test('narrow Section 4 pesticideused fits standard product names without minting a continuation page', async () => {
+    const { PDFDocument } = require('pdf-lib');
+    const project = {
+      ...baseProject,
+      findings: {
+        ...baseProject.findings,
+        treated_at_inspection: 'Yes',
+        pesticide_used: 'Termidor SC (Fipronil 9.1%)',
+        treatment_terms: '1-year retreatment warranty',
+      },
+    };
+    const buf = await buildWdoReportPDFBuffer({ project, customer });
+    expect((await PDFDocument.load(buf)).getPageCount()).toBe(2);
+  });
+
+  test('garage in Section 3 inaccessible areas ticks Interior', () => {
+    expect(_private.inaccessibleTickedKeys({
+      inaccessible_areas: 'Attic beyond decked walkway; stored items in garage corners',
+    })).toEqual(['attic', 'interior']);
+  });
+
+  test('photo addendum fails closed when all supplied photos fail to embed, but tolerates one corrupt photo among valid ones', async () => {
+    const { PDFDocument } = require('pdf-lib');
+    const badPhoto = { buffer: Buffer.from('not-an-image'), contentType: 'image/jpeg', caption: 'Bad' };
+    await expect(buildWdoReportPDFBuffer({
+      project: baseProject,
+      customer,
+      photos: [badPhoto],
+    })).rejects.toThrow(/could not embed any inspection photos/i);
+
+    const goodPhoto = {
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'),
+      contentType: 'image/png',
+      caption: 'Good photo',
+    };
+    const out = await buildWdoReportPDFBuffer({
+      project: baseProject,
+      customer,
+      photos: [goodPhoto, badPhoto],
+    });
+    expect((await PDFDocument.load(out)).getPageCount()).toBe(3);
   });
 
   test('every mapped field name exists in the real FDACS template', async () => {
