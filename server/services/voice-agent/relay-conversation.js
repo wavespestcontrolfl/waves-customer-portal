@@ -4467,6 +4467,7 @@ class RelayConversation {
       practiceLine: this._practiceLine === true,
       callerVerified: this._callerVerified === true,
       accountLookupCompleted: this._contextLookupDone === true,
+      predecessorsComplete: !this._resumedHint || Boolean(this._resume && this._resume.predecessorsComplete),
       sessionGeneration: (this._resume && this._resume.reconnectMs) || 0,
       sessionKey: this.sessionKey || null,
       customerId,

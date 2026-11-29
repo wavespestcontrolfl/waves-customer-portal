@@ -24,10 +24,14 @@ jest.mock('../services/messaging/validators/line-type', () => ({
   readCachedLineType: jest.fn(async () => ({ state: 'miss' })),
   NON_SMS_LINE_TYPES: new Set(['landline', 'fixedVoip']),
 }));
+jest.mock('../services/messaging/auto-text-holds', () => ({
+  callVetoesForNumber: jest.fn(async () => ({ doNotContact: false, smsDeclined: false })),
+}));
 
 const logger = require('../services/logger');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { readCachedLineType } = require('../services/messaging/validators/line-type');
+const { callVetoesForNumber } = require('../services/messaging/auto-text-holds');
 const { countSegments, detectEncoding } = require('../services/messaging/segment-counter');
 const { lintComms } = require('../services/comms-lint');
 const postCallSms = require('../services/voice-agent/relay-post-call-sms');
@@ -185,6 +189,7 @@ beforeEach(() => {
     delete process.env[k];
   }
   readCachedLineType.mockResolvedValue({ state: 'miss' });
+  callVetoesForNumber.mockResolvedValue({ doNotContact: false, smsDeclined: false });
   sendCustomerMessage.mockResolvedValue({ sent: true, deliveryOutcome: 'accepted', provider: 'twilio', providerMessageId: 'SM123' });
 });
 
@@ -235,6 +240,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     ['transferred call', { transferRequested: true }],
     ['unverified caller', { callerVerified: false }],
     ['incomplete account lookup', { accountLookupCompleted: false }],
+    ['incomplete predecessor segments on resumed call', { predecessorsComplete: false }],
     ['secondary contact', { isSecondaryContact: true }],
     ['contact restriction latched', { contactRestricted: true }],
     ['pending writes', { pendingWrites: true }],
@@ -242,6 +248,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     ['no completed outcome', { bookingRequested: false, reserviceFiled: false, estimateQueued: false, leadCaptured: false, leadId: null }],
     ['floor-no-lead without booking/reservice/estimate', { bookingRequested: false, reserviceFiled: false, estimateQueued: false, leadCaptured: true, leadId: null }],
     ['unusable phone', { from: 'anonymous' }],
+    ['international 10-digit number (+65 Singapore)', { from: '+6512345678' }],
   ])('skips %s with zero DB reads and zero sends', async (_label, over) => {
     const facts = baseFacts(over);
     const res = await postCallSms.stageOrDispatchPostCallWrapup(facts);
@@ -253,6 +260,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
   test('honors English + curly-apostrophe + Spanish verbal opt-outs AND prior-leg object turns { text }', async () => {
     const cases = [
       ['Please don\u2019t send me a text after this call.'],
+      ['Don\u2019t send me any more texts please.'],
       ['Please don\u2019t send me any texts after this call.'],
       ['Please do not send texts to this number.'],
       ['Opt me out of texts please.'],
@@ -278,6 +286,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'My child was exposed to the spray outside.'],
     ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'Mi perro comió el cebo en el patio.'],
     ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', 'This is unacceptable, your tech damaged my gate and I want to cancel my plan.'],
+    ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', "I'm angry about the damage to our fence."],
   ])('respects SMS hold switch %s (%s): blocks while OFF, allows when ON', async (code, gate, phrase) => {
     const factsOff = baseFacts({ callerTurns: [phrase], callSummary: null });
     const resOff = await postCallSms.stageOrDispatchPostCallWrapup(factsOff);
@@ -290,6 +299,18 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     const resOn = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db, callerTurns: [phrase], callSummary: null }));
     expect(resOn.sent).toBe(true);
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('skips wrap-up when earlier calls recorded a prior-call SMS veto or veto lookup fails', async () => {
+    callVetoesForNumber.mockResolvedValueOnce({ doNotContact: false, smsDeclined: true });
+    const res1 = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts());
+    expect(res1).toEqual({ sent: false, reason: 'prior_call_veto' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+
+    callVetoesForNumber.mockRejectedValueOnce(new Error('db timeout'));
+    const res2 = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts());
+    expect(res2).toEqual({ sent: false, reason: 'prior_call_veto' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('skips wrap-up when captured lead has a different callback phone than the verified caller number', async () => {

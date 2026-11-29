@@ -40,7 +40,7 @@ const ENTRY_POINT = 'voice_relay_post_call_wrapup';
 // Conservative bilingual (English + Spanish) verbal opt-out / non-SMS preference screen.
 const VERBAL_OPT_OUT_OR_NON_SMS_RE = new RegExp(
   [
-    '\\b(?:stop|quit|don\'?t|do\\s+not|never|no\\s+longer\\s+want|do\\s+not\\s+want|don\'?t\\s+want)\\s+(?:send(?:ing)?\\s+)?(?:me\\s+)?(?:(?:a|any|more)\\s+)?(?:text(?:s|ing|\\s+messages?)?|sms|messages?)\\b',
+    '\\b(?:stop|quit|don\'?t|do\\s+not|never|no\\s+longer\\s+want|do\\s+not\\s+want|don\'?t\\s+want)\\s+(?:send(?:ing)?\\s+)?(?:me\\s+)?(?:(?:a|any|more)\\s+){0,2}(?:text(?:s|ing|\\s+messages?)?|sms|messages?)\\b',
     '\\b(?:opt(?:\\s+me)?\\s+out|unsubscribe|no\\s+texts?|no\\s+sms|no\\s+text\\s+messages?|don\'?t\\s+contact|do\\s+not\\s+contact|take\\s+me\\s+off|remove\\s+me\\s+from)\\b',
     '\\b(?:prefer(?:s|red)?\\s+email|email\\s+only|call\\s+only|only\\s+email|only\\s+call|just\\s+call\\s+me|just\\s+email\\s+me)\\b',
     '\\b(?:no\\s+me\\s+env[ií]en?\\s+(?:m[aá]s\\s+)?(?:mensajes?|textos?)|no\\s+quiero\\s+(?:m[aá]s\\s+)?(?:mensajes?|textos?)|dejar\\s+de\\s+enviar\\s+(?:mensajes?|textos?)|detener\\s+(?:los\\s+)?(?:mensajes?|textos?)|no\\s+contactar|no\\s+me\\s+contacten?|solo\\s+correo|s[oó]lo\\s+correo|solo\\s+llamada|s[oó]lo\\s+llamada|darme\\s+de\\s+baja)\\b',
@@ -69,7 +69,7 @@ const WRAPUP_HOLD_CATEGORIES = Object.freeze([
   {
     gate: 'GATE_SMS_AGENT_COMPLAINTS',
     code: 'complaint',
-    re: /\b(?:furious|unacceptable|terrible service|worst service|damaged my|broke my|ruined my|file a complaint|formal complaint|cancel my plan|cancel my service|cancel service|queja\s+formal|cancelar\s+mi\s+(?:plan|servicio))\b/i,
+    re: /\b(?:angry|furious|upset|mad\s+about|unacceptable|terrible\s+service|worst\s+service|dissatisfied|unhappy\s+with|damage(?:d)?\b|broke\s+(?:my|our)|ruined\s+(?:my|our)|complaint|cancel\s+(?:my|our)\s+(?:plan|service)|cancel\s+service|queja|cancelar\s+mi\s+(?:plan|servicio)|da[nñ](?:o|ó|aron))\b/i,
   },
 ]);
 
@@ -120,15 +120,28 @@ function resolveWrapupOutcome(facts = {}) {
   return null;
 }
 
+/**
+ * Strictly validate a North American (+1XXXXXXXXXX) phone number so an
+ * international caller (e.g. 10-digit +65 Singapore) can NEVER be rewritten
+ * to +1 by sendCustomerMessage and misrouted to an unrelated US recipient.
+ */
+function normalizeNorthAmericanPhone(rawPhone) {
+  const raw = String(rawPhone || '').trim();
+  if (!raw) return null;
+  if (raw.startsWith('+') && !/^\+1[\s().-]*\d{3}[\s().-]*\d{3}[\s().-]*\d{4}$/.test(raw)) return null;
+  const e164 = toE164(raw);
+  return isLikelyE164(e164) && /^\+1\d{10}$/.test(e164) ? e164 : null;
+}
+
 function postCallWrapupEligible(facts = {}) {
   if (!facts.callSid || facts.sandbox === true || facts.practiceLine === true) return false;
   if (facts.transferRequested === true || facts.callerVerified !== true) return false;
-  if (facts.accountLookupCompleted !== true) return false;
+  if (facts.accountLookupCompleted !== true || facts.predecessorsComplete === false) return false;
   if (facts.isSecondaryContact === true || facts.contactRestricted === true) return false;
   if (facts.pendingWrites === true) return false;
   if (!(Number(facts.callerTurnCount) >= 1)) return false;
   if (!resolveWrapupOutcome(facts)) return false;
-  return isLikelyE164(toE164(facts.from || ''));
+  return Boolean(normalizeNorthAmericanPhone(facts.from));
 }
 
 function extractTurnText(turn) {
@@ -227,6 +240,17 @@ async function phoneMatchesCustomerOrSecondary(db, phone, customerId, callSid) {
   }
 }
 
+async function hasPriorCallVeto(db, phone, callSid) {
+  try {
+    const { callVetoesForNumber } = require('../messaging/auto-text-holds');
+    const vetoes = await callVetoesForNumber(phone, { dbi: db });
+    return Boolean(vetoes && (vetoes.doNotContact === true || vetoes.smsDeclined === true));
+  } catch (err) {
+    logger.warn(`[voice-relay] post-call SMS prior-call veto check failed callSid=${maskSid(callSid)} code=${errTag(err)}`);
+    return true; // fail closed
+  }
+}
+
 async function dbSkipReason(db, phone, facts) {
   const cachedLine = await readCachedLineType(phone);
   if (cachedLine && cachedLine.state === 'hit' && NON_SMS_LINE_TYPES.has(cachedLine.lineType)) {
@@ -237,6 +261,9 @@ async function dbSkipReason(db, phone, facts) {
   }
   if (await hasPersistedContactRestriction(db, { callSid: facts.callSid, leadId: facts.leadId || null, phone })) {
     return 'persisted_contact_restriction';
+  }
+  if (await hasPriorCallVeto(db, phone, facts.callSid)) {
+    return 'prior_call_veto';
   }
   return null;
 }
@@ -352,7 +379,8 @@ async function stageOrDispatchPostCallWrapup(facts = {}) {
     if (!buildWrapupBody(outcome)) return { sent: false, reason: 'comms_lint_failed' };
 
     const db = facts.db || require('../../models/db');
-    const phone = toE164(facts.from || '');
+    const phone = normalizeNorthAmericanPhone(facts.from);
+    if (!phone) return { sent: false, reason: 'ineligible' };
     const skip = await dbSkipReason(db, phone, facts);
     if (skip) return { sent: false, reason: skip };
 
