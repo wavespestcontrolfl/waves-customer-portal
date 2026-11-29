@@ -1,0 +1,90 @@
+# Visit Hold & Tech #2 Service-Line Split States
+
+Plain-English reference for two scheduling state systems that must stay in sync
+between code, tests, and operations before Tech #2 starts full routes:
+
+1. **Visit Hold ("customer will call")** — `scheduled_services.held_at` / `hold_released_at`
+   (owner ruling 2026-11-27, `GATE_VISIT_HOLD`).
+2. **Tech #2 Service-Line Split** — which work routes to Tech #2 versus Adam
+   (owner rulings 2026-11-21 / 2026-11-22, `GATE_SERVICE_LINE_MAP`).
+
+The guard test `server/tests/visit-hold-and-tech-split-states.test.js` pins the
+allowed states, writer files, and service-line maps below directly to code.
+Change the code -> update this page in the same PR.
+
+---
+
+## Part 1 — Visit Hold Lifecycle
+
+A held visit stays `pending` or `confirmed` in `scheduled_services.status` so
+plan-count readers still see it, while `held_at IS NOT NULL` pulls it off the
+route, stops reminder texts/emails, frees its booking hour, and blocks
+automated moves.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ActiveScheduled : Booked (pending / confirmed, held_at = NULL)
+    ActiveScheduled --> OnHold : Office or Tech puts on hold (held_at = now)
+    OnHold --> OnHold : Day 14 reached -> 1 office call-back bell (never repeats)
+    OnHold --> ActiveScheduled : Office releases hold (original slot still free)
+    OnHold --> ActiveScheduled : Office or Customer reschedules (releases hold in same write)
+    OnHold --> Skipped : Next recurring plan visit comes first (auto-closes quiet, no make-up)
+    ActiveScheduled --> Completed : Visit performed
+    ActiveScheduled --> Cancelled : Single cancel -> make-up / series rules
+```
+
+### Hold Rules (Pinned to `server/services/visit-hold.js`)
+
+| Rule | Value | Meaning |
+|---|---|---|
+| Holdable statuses | `pending`, `confirmed` | Live unstarted visits only (grouped stops and unclaimed estimate reservations refused with 409). |
+| Held sibling sentinel | `on_hold` | Non-anchor held siblings are counted by series sweeps but never moved. |
+| Day-14 call-back bell | `14` days (`BELL_DAY`) | Raises ONE office bell (`visit-hold-day14:<id>`); auto-closes when the hold ends. |
+| Quiet series close | `skipped` | When the next recurring visit in the same plan series arrives first, the held visit closes as `skipped` with no customer text and no make-up visit. |
+| Slot-taken release fence | `409 SLOT_TAKEN` | While held, the hour counts as free; releasing checks occupancy and refuses if booked (office reschedules instead). |
+
+### Authorized Writers of `scheduled_services.held_at` / `hold_released_at`
+
+Only three production files under `server/` may write `held_at` or
+`hold_released_at` on `scheduled_services`:
+
+| File | Writes | When |
+|---|---|---|
+| `server/services/visit-hold.js` | Set `held_at`, clear `held_at` + stamp `hold_released_at` | `putVisitOnHold`, `releaseVisitHold`, `closeHeldVisitAsSkipped`, `releasePatchFor`. |
+| `server/services/rebooker.js` | Clear `held_at` + stamp `hold_released_at` | Office or customer reschedule moves a held visit (`releasesHold`). |
+| `server/services/intelligence-bar/schedule-tools.js` | Clear `held_at` + stamp `hold_released_at` | Staff reschedules a held stop through the Intelligence Bar (`ibMoveReleasesHold`). |
+
+---
+
+## Part 2 — Tech #2 Service-Line Split
+
+Work splits by **service line** across every served ZIP (never by ZIP cluster).
+Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
+
+```mermaid
+flowchart LR
+    Job["New Visit or Assessment"] --> Check{"Service Line"}
+    Check -->|"general, mosquito, rodent (trap/bait), termite / WDO"| Tech2["Tech #2 (Home) · Adam covers gaps"]
+    Check -->|"lawn (lawn, T&S, palm) or exclusion (seal, inspect, 1st rodent, sanitation)"| Adam["Adam Only (Home)"]
+    Check -->|"Waves Assessment (mixed or blank lead interest)"| Adam
+```
+
+### Service Lines (`CAPABILITY_CATEGORIES`)
+
+| Line | Home Tech | Default Window | Catalog Categories (`CATALOG_CATEGORY_LINES`) |
+|---|---|---|---|
+| `general` | Tech #2 | Early morning (8–10 AM) | `pest_control` |
+| `mosquito` | Tech #2 | Early morning (8–10 AM) | `mosquito` |
+| `rodent` | Tech #2 | Early morning (8–10 AM) | `rodent` *(only trap/bait keys — see split below)* |
+| `termite` | Tech #2 | Early morning (8–10 AM) | `termite`, `wdo` |
+| `lawn` | Adam | Late morning (10 AM–12 PM) | `lawn_care`, `tree_shrub` |
+| `exclusion` | Adam | Early morning (8–10 AM) | *(by key/name: sealing, inspection, sanitation, first rodent visit)* |
+
+### Rodent Key Split (`CATALOG_KEY_LINES`)
+
+- **Adam (`exclusion`):** `rodent_exclusion`, `rodent_exclusion_only`, `rodent_trapping_exclusion`, `rodent_trapping_exclusion_sanitation`, `rodent_trapping_sanitation`, `rodent_wire_mesh`, `rodent_bird_box`, `rodent_sanitation_light`, `rodent_sanitation_standard`, `rodent_sanitation_heavy`, `rodent_inspection`, `rodent_general_one_time`, `rodent_dead_animal_removal`.
+- **Tech #2 (`rodent`):** `rodent_trapping`, `rodent_trapping_followup`, `rodent_trap_check_additional`, `rodent_bait_quarterly`, `rodent_bait_setup`, `rodent_monitoring`, `trap_only_retainer_monthly`, `trap_only_retainer_plus`, `trap_only_retainer_standard`.
+
+### Shadow & Live Booking Sources (`SOURCES`)
+
+`book`, `phone_live`, `after_call`, `estimate_accept`, `office_auto`, `night_run`.
