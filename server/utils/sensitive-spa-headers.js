@@ -176,11 +176,7 @@ function isCareersOfferPath(reqPath = '') {
 // GSC audit 2026-11-28: portal.wavespestcontrol.com/book?service=pest_control
 // also surfaced in Search Analytics beside www.wavespestcontrol.com/book/.
 function isPortalEntryPath(reqPath) {
-  return reqPath === '/'
-    || reqPath === '/login'
-    || reqPath === '/login/'
-    || reqPath === '/book'
-    || reqPath === '/book/';
+  return /^\/(?:(?:login|book)\/*)?$/i.test(routerDecodedPath(reqPath));
 }
 
 function applySensitiveSpaHeaders(reqPath, res) {

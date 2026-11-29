@@ -61,7 +61,7 @@ describe('sensitive SPA document headers', () => {
   });
 
   test('marks the portal home, login, and booking pages noindex only', () => {
-    for (const path of ['/', '/login', '/login/', '/book', '/book/']) {
+    for (const path of ['/', '/login', '/login/', '/LOGIN', '/%6Cogin', '/login//', '/book', '/book/', '/BOOK', '/%62ook', '/book//']) {
       const res = mockResponse();
       applySensitiveSpaHeaders(path, res);
       expect(res.set).toHaveBeenCalledTimes(1);
