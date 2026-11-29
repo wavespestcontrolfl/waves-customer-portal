@@ -1,0 +1,438 @@
+/**
+ * Gmail Postmaster Tools API v2 — daily email deliverability & spam-rate monitor.
+ *
+ * Read-only, $0 Google API. Checks configured sending domains (default:
+ * wavespestcontrol.com) once a day for:
+ *   1. Bulk-sender compliance (SPF, DKIM, DMARC alignment, TLS, one-click unsubscribe)
+ *      via GET /v2/domains/{domain}/complianceStatus
+ *   2. User-reported spam rate over the last 7 days against Google's 0.3% ceiling
+ *      (warning >= 0.1%, critical >= 0.3%) via POST /v2/domains/{domain}/domainStats:query
+ *
+ * Raises an admin bell via raiseAdminAlert when a domain fails compliance or
+ * crosses the spam-rate threshold, and closes the open bell via
+ * closeAdminAlertKeys once both checks return healthy.
+ *
+ * Gracefully no-ops when OAuth credentials or the postmaster.readonly scope are
+ * not yet granted so the daily cron never crashes or emits noisy error alerts.
+ */
+const { google } = require('googleapis');
+const logger = require('../logger');
+const gmailClient = require('./gmail-client');
+const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
+
+const POSTMASTER_API_BASE = 'https://gmailpostmastertools.googleapis.com/v2';
+const POSTMASTER_SCOPE = 'https://www.googleapis.com/auth/postmaster.readonly';
+const DEFAULT_DOMAIN = 'wavespestcontrol.com';
+const DEFAULT_TIMEOUT_MS = 15000;
+const SPAM_RATE_WARN = 0.001; // 0.1%
+const SPAM_RATE_CRITICAL = 0.003; // 0.3% (Google bulk-sender ceiling)
+
+const REQUIREMENT_LABELS = {
+  SPF: 'SPF',
+  DKIM: 'DKIM',
+  SPF_AND_DKIM: 'SPF and DKIM',
+  DMARC_POLICY: 'DMARC policy',
+  DMARC_ALIGNMENT: 'DMARC alignment',
+  MESSAGE_FORMATTING: 'message formatting',
+  DNS_RECORDS: 'DNS records',
+  ENCRYPTION: 'TLS encryption',
+  USER_REPORTED_SPAM_RATE: 'spam rate',
+  ONE_CLICK_UNSUBSCRIBE: 'one-click unsubscribe',
+  HONOR_UNSUBSCRIBE: 'honor unsubscribe',
+};
+
+// Track scope-missing notice once per process so daily cron logs stay quiet.
+const scopeMissingLogged = new Set();
+
+const alertKey = (domain) => `postmaster-tools:${domain}`;
+
+function getConfiguredDomains() {
+  const raw = String(process.env.POSTMASTER_DOMAINS || DEFAULT_DOMAIN);
+  const domains = raw
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  return domains.length ? [...new Set(domains)] : [DEFAULT_DOMAIN];
+}
+
+function isAuthStatus(status) {
+  return status === 401 || status === 403;
+}
+
+function isAuthError(err) {
+  const status = Number(err?.response?.status || err?.status || err?.code);
+  if (isAuthStatus(status)) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('invalid_grant')
+    || msg.includes('unauthorized_client')
+    || msg.includes('insufficient authentication scopes')
+    || msg.includes('access_denied');
+}
+
+async function getPostmasterAccessToken({ authClient } = {}) {
+  try {
+    let client = authClient || null;
+    if (!client && process.env.POSTMASTER_REFRESH_TOKEN) {
+      if (!process.env.GMAIL_CLIENT_ID || !process.env.GMAIL_CLIENT_SECRET) {
+        return { configured: false, token: null, reason: 'missing_oauth_client_env' };
+      }
+      client = new google.auth.OAuth2(
+        process.env.GMAIL_CLIENT_ID,
+        process.env.GMAIL_CLIENT_SECRET,
+        process.env.GMAIL_REDIRECT_URI
+      );
+      client.setCredentials({ refresh_token: process.env.POSTMASTER_REFRESH_TOKEN });
+    }
+    if (!client) {
+      client = await gmailClient.getAuthClient();
+    }
+    if (!client) {
+      return { configured: false, token: null, reason: 'gmail_not_connected' };
+    }
+    const res = await client.getAccessToken();
+    const token = typeof res === 'string' ? res : res?.token;
+    if (!token) {
+      return { configured: false, token: null, reason: 'empty_access_token' };
+    }
+    return { configured: true, token };
+  } catch (err) {
+    if (isAuthError(err)) {
+      return { configured: true, token: null, scopeMissing: true, error: err.message };
+    }
+    return { configured: true, token: null, error: err.message };
+  }
+}
+
+async function parseJsonBody(res) {
+  const text = typeof res.text === 'function' ? await res.text() : '';
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return { raw: text }; }
+}
+
+function classifyFetchError(err, timeoutMs) {
+  const timedOut = err?.name === 'AbortError' || String(err?.message || '').toLowerCase().includes('aborted');
+  return { ok: false, configured: true, timedOut, error: timedOut ? `Request timed out after ${timeoutMs}ms` : err.message };
+}
+
+async function postmasterFetch(url, { method = 'GET', token, body, fetchImpl = global.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers = { Authorization: `Bearer ${token}` };
+    const init = { method, headers, signal: controller.signal };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const res = await fetchImpl(url, init);
+    const data = await parseJsonBody(res);
+    const errMsg = data?.error?.message || `HTTP ${res.status}`;
+    if (isAuthStatus(res.status)) return { ok: false, configured: true, scopeMissing: true, status: res.status, error: errMsg };
+    if (!res.ok) return { ok: false, configured: true, status: res.status, error: errMsg };
+    return { ok: true, configured: true, status: res.status, data: data || {} };
+  } catch (err) {
+    return classifyFetchError(err, timeoutMs);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseComplianceRows(data) {
+  const rows = [
+    ...(Array.isArray(data?.complianceData?.rowData) ? data.complianceData.rowData : []),
+    ...(Array.isArray(data?.subdomainComplianceData?.rowData) ? data.subdomainComplianceData.rowData : []),
+  ];
+  const requirements = [];
+  const failing = [];
+  for (const row of rows) {
+    const requirement = String(row?.requirement || '').trim();
+    const rawStatus = typeof row?.status === 'string' ? row.status : row?.status?.status;
+    const status = String(rawStatus || 'STATE_UNSPECIFIED').trim();
+    if (!requirement) continue;
+    requirements.push({ requirement, status });
+    if (status === 'NEEDS_WORK' || status === 'NON_COMPLIANT') {
+      failing.push(requirement);
+    }
+  }
+  return { requirements, failing: [...new Set(failing)] };
+}
+
+async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
+  const auth = await getPostmasterAccessToken(options);
+  if (!auth.configured) {
+    return { ok: false, configured: false, domain, reason: auth.reason };
+  }
+  if (!auth.token) {
+    return { ok: false, configured: true, domain, scopeMissing: Boolean(auth.scopeMissing), error: auth.error };
+  }
+
+  const url = `${POSTMASTER_API_BASE}/domains/${encodeURIComponent(domain)}/complianceStatus`;
+  const res = await postmasterFetch(url, { method: 'GET', token: auth.token, ...options });
+  if (!res.ok) {
+    return { ...res, domain };
+  }
+
+  const { requirements, failing } = parseComplianceRows(res.data);
+  return {
+    ok: true,
+    configured: true,
+    domain,
+    compliant: failing.length === 0,
+    failing,
+    requirements,
+  };
+}
+
+function utcDateParts(date) {
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  };
+}
+
+function formatProtoDate(d) {
+  if (!d || !d.year || !d.month || !d.day) return null;
+  const mm = String(d.month).padStart(2, '0');
+  const dd = String(d.day).padStart(2, '0');
+  return `${d.year}-${mm}-${dd}`;
+}
+
+function extractNumericStat(valueObj) {
+  if (typeof valueObj === 'number' && Number.isFinite(valueObj)) return valueObj;
+  if (!valueObj || typeof valueObj !== 'object') return null;
+  for (const key of ['doubleValue', 'floatValue', 'intValue']) {
+    if (valueObj[key] != null && Number.isFinite(Number(valueObj[key]))) {
+      return Number(valueObj[key]);
+    }
+  }
+  if (valueObj.stringValue != null && Number.isFinite(Number(valueObj.stringValue))) {
+    return Number(valueObj.stringValue);
+  }
+  return null;
+}
+
+function classifySpamRate(maxRate) {
+  if (maxRate == null) return 'no_data';
+  if (maxRate >= SPAM_RATE_CRITICAL) return 'critical';
+  if (maxRate >= SPAM_RATE_WARN) return 'warning';
+  return 'healthy';
+}
+
+function summarizeSpamPoints(domainStats) {
+  const points = [];
+  for (const stat of Array.isArray(domainStats) ? domainStats : []) {
+    const spamRate = extractNumericStat(stat?.value);
+    if (spamRate == null) continue;
+    points.push({ date: formatProtoDate(stat.date), spamRate });
+  }
+  points.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  if (!points.length) {
+    return { points: [], latestRate: null, maxRate: null, avgRate: null, status: 'no_data' };
+  }
+  const latestRate = points[0].spamRate;
+  const maxRate = points.reduce((m, p) => Math.max(m, p.spamRate), 0);
+  const avgRate = points.reduce((s, p) => s + p.spamRate, 0) / points.length;
+  return { points, latestRate, maxRate, avgRate, status: classifySpamRate(maxRate) };
+}
+
+async function querySpamStats(domain = DEFAULT_DOMAIN, { days = 7, now = new Date(), ...options } = {}) {
+  const auth = await getPostmasterAccessToken(options);
+  if (!auth.configured) {
+    return { ok: false, configured: false, domain, reason: auth.reason };
+  }
+  if (!auth.token) {
+    return { ok: false, configured: true, domain, scopeMissing: Boolean(auth.scopeMissing), error: auth.error };
+  }
+
+  const endDate = new Date(now.getTime());
+  const startDate = new Date(now.getTime() - Math.max(1, days) * 24 * 60 * 60 * 1000);
+  const url = `${POSTMASTER_API_BASE}/domains/${encodeURIComponent(domain)}/domainStats:query`;
+  const body = {
+    metricDefinitions: [
+      {
+        name: 'user_reported_spam_rate',
+        baseMetric: { standardMetric: 'SPAM_RATE' },
+      },
+    ],
+    timeQuery: {
+      dateRanges: {
+        dateRanges: [
+          { start: utcDateParts(startDate), end: utcDateParts(endDate) },
+        ],
+      },
+    },
+    aggregationGranularity: 'DAILY',
+    pageSize: Math.max(10, days + 3),
+  };
+
+  const res = await postmasterFetch(url, { method: 'POST', token: auth.token, body, ...options });
+  if (!res.ok) {
+    return { ...res, domain };
+  }
+
+  return {
+    ok: true,
+    configured: true,
+    domain,
+    days,
+    ...summarizeSpamPoints(res.data?.domainStats),
+  };
+}
+
+function formatRequirementList(failing) {
+  return failing.map((req) => REQUIREMENT_LABELS[req] || req.toLowerCase().replace(/_/g, ' ')).join(', ');
+}
+
+function buildAlertContent(domain, { compliance, spam }) {
+  const failing = compliance?.ok ? compliance.failing : [];
+  const hasComplianceFail = failing.length > 0;
+  const spamCritical = spam?.ok && spam.status === 'critical';
+  const spamWarning = spam?.ok && spam.status === 'warning';
+  const pct = spam?.maxRate != null ? `${(spam.maxRate * 100).toFixed(2)}%` : '0.00%';
+
+  let action = 'check email deliverability';
+  let why = `Gmail flagged deliverability issues for ${domain}.`;
+  if (spamCritical && hasComplianceFail) {
+    action = 'fix email spam rate and DNS setup';
+    why = `Spam rate hit ${pct} and Gmail sender checks failed on ${domain}.`;
+  } else if (spamCritical) {
+    action = 'fix high email spam rate';
+    why = `Spam rate hit ${pct} on ${domain}, over Gmail's 0.3% limit.`;
+  } else if (hasComplianceFail) {
+    action = 'fix email deliverability setup';
+    why = cutAtWord(`${domain} failed Gmail sender checks (${formatRequirementList(failing)}).`, MAX_WHY_CHARS);
+  } else if (spamWarning) {
+    action = 'check rising email spam rate';
+    why = `Spam rate reached ${pct} on ${domain}, nearing Gmail's 0.3% limit.`;
+  }
+
+  const detailParts = [`Domain: ${domain}.`];
+  if (hasComplianceFail) {
+    detailParts.push(`Failing Gmail sender requirements: ${formatRequirementList(failing)}.`);
+  }
+  if (spam?.ok && spam.maxRate != null) {
+    const latestPct = `${(spam.latestRate * 100).toFixed(2)}%`;
+    detailParts.push(`7-day peak spam rate: ${pct} (latest: ${latestPct}; warning at 0.10%, limit at 0.30%).`);
+  }
+
+  return { action, why: cutAtWord(why, MAX_WHY_CHARS), detail: detailParts.join(' ') };
+}
+
+async function raiseDeliverabilityAlert(domain, { compliance, spam }) {
+  const { raiseAdminAlert } = require('../admin-alert-compose');
+  const dedupeKey = alertKey(domain);
+  const { action, why, detail } = buildAlertContent(domain, { compliance, spam });
+  return raiseAdminAlert('system', {
+    area: 'Comms',
+    action,
+    why,
+    severity: 'needs-you',
+    link: '/admin/communications',
+    subject: { type: 'check', id: dedupeKey },
+    doneWhen: 'deliverability_healthy',
+    who: 'person',
+  }, {
+    detail,
+    dedupeKey,
+    dedupeOpenOnly: true,
+    refreshOnDedupe: true,
+    ringOnRefresh: () => false,
+    metadata: {
+      source: 'postmaster-tools',
+      domain,
+      spamStatus: spam?.ok ? spam.status : null,
+      maxSpamRate: spam?.ok ? spam.maxRate : null,
+      failingRequirements: compliance?.ok ? compliance.failing : [],
+    },
+  });
+}
+
+async function closeDeliverabilityAlert(domain, now = new Date()) {
+  const db = require('../../models/db');
+  const episodes = require('../admin-alert-episodes');
+  const dedupeKey = alertKey(domain);
+  const openKeys = await episodes.openAdminAlertKeys(db, dedupeKey);
+  if (!openKeys.includes(dedupeKey)) return 0;
+  return Number(await episodes.closeAdminAlertKeys(db, [dedupeKey], 'deliverability_healthy', {
+    now,
+    resolution: 'Email deliverability and spam rate are back within Gmail limits',
+  })) || 0;
+}
+
+function logScopeMissingOnce(domain) {
+  if (scopeMissingLogged.has(domain)) return;
+  scopeMissingLogged.add(domain);
+  logger.info(`[postmaster-tools] ${domain}: skipping check until OAuth scope ${POSTMASTER_SCOPE} is granted`);
+}
+
+async function checkSingleDomain(domain, options = {}) {
+  const now = options.now || new Date();
+  const [compliance, spam] = await Promise.all([
+    getComplianceStatus(domain, options),
+    querySpamStats(domain, { days: options.days || 7, now, ...options }),
+  ]);
+
+  if (!compliance.configured && !spam.configured) {
+    return { domain, status: 'not_configured', alerted: false, closed: 0, compliance, spam };
+  }
+  if (compliance.scopeMissing || spam.scopeMissing) {
+    logScopeMissingOnce(domain);
+    return { domain, status: 'scope_missing', alerted: false, closed: 0, compliance, spam };
+  }
+
+  const hasComplianceFail = compliance.ok && !compliance.compliant;
+  const hasSpamIssue = spam.ok && (spam.status === 'warning' || spam.status === 'critical');
+
+  if (hasComplianceFail || hasSpamIssue) {
+    await raiseDeliverabilityAlert(domain, { compliance, spam });
+    return { domain, status: 'alerted', alerted: true, closed: 0, compliance, spam };
+  }
+
+  if (compliance.ok && spam.ok) {
+    const closed = await closeDeliverabilityAlert(domain, now);
+    return { domain, status: 'healthy', alerted: false, closed, compliance, spam };
+  }
+
+  logger.warn(`[postmaster-tools] ${domain}: check incomplete (compliance=${compliance.error || 'ok'}, spam=${spam.error || 'ok'})`);
+  return { domain, status: 'error', alerted: false, closed: 0, compliance, spam };
+}
+
+async function runDailyPostmasterCheck(options = {}) {
+  const domains = options.domains || getConfiguredDomains();
+  const results = [];
+  for (const domain of domains) {
+    try {
+      results.push(await checkSingleDomain(domain, options));
+    } catch (err) {
+      logger.warn(`[postmaster-tools] ${domain}: unexpected error: ${err.message}`);
+      results.push({ domain, status: 'error', alerted: false, closed: 0, error: err.message });
+    }
+  }
+  return {
+    checked: results.length,
+    alerted: results.filter((r) => r.alerted).length,
+    closed: results.reduce((sum, r) => sum + (r.closed || 0), 0),
+    scopeMissing: results.filter((r) => r.status === 'scope_missing').length,
+    results,
+  };
+}
+
+module.exports = {
+  POSTMASTER_API_BASE,
+  POSTMASTER_SCOPE,
+  SPAM_RATE_WARN,
+  SPAM_RATE_CRITICAL,
+  alertKey,
+  getConfiguredDomains,
+  getComplianceStatus,
+  querySpamStats,
+  runDailyPostmasterCheck,
+  _private: {
+    getPostmasterAccessToken,
+    parseComplianceRows,
+    summarizeSpamPoints,
+    buildAlertContent,
+    scopeMissingLogged,
+  },
+};
