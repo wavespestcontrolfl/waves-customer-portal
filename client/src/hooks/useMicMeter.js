@@ -51,6 +51,7 @@ export default function useMicMeter(stream, active) {
     let analyser;
     try {
       ctx = new AudioCtx();
+      Promise.resolve(ctx.resume?.()).catch(() => {});
       source = ctx.createMediaStreamSource(stream);
       analyser = ctx.createAnalyser();
       analyser.fftSize = 256;

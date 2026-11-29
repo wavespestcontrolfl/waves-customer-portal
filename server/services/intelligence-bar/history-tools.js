@@ -159,7 +159,7 @@ async function searchIbHistory(input, actionContext) {
     .whereIn('thread_id', threadIds)
     .where('requested_by', actorId)
     .orderBy('created_at', 'desc')
-    .select('id', 'thread_id', 'thread_turn_seq', 'tool_name', 'summary', 'status', 'result', 'created_at', 'consumed_at', 'expires_at');
+    .select('thread_id', 'thread_turn_seq', 'tool_name', 'summary', 'status', 'result', 'created_at', 'consumed_at', 'expires_at');
 
   const results = rows.map((r) => {
     // The exchange = (user seq, assistant seq); receipts are stamped with
@@ -185,7 +185,7 @@ async function searchIbHistory(input, actionContext) {
       receipts: receipts
         .filter((x) => x.thread_id === r.thread_id && x.thread_turn_seq === assistantSeq)
         .map((x) => ({
-          id: x.id, tool: x.tool_name, summary: x.summary, status: effectiveStatus(x),
+          tool: x.tool_name, summary: x.summary, status: effectiveStatus(x),
           outcome: receiptOutcome(x),
           proposed_at: x.created_at, resolved_at: x.consumed_at, expires_at: x.expires_at,
         })),
