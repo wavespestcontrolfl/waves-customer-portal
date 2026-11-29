@@ -29,6 +29,7 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 
 const SAFE_PROMISE_KINDS = Object.freeze(['send_appointment_confirmation', 'send_report']);
+const EXCLUDED_PROMISED_REPORT_LINES = new Set(['termite', 'lawn', 'palm', 'tree_shrub']);
 const EMAIL_ALLOWED_CHANNELS = new Set(['', 'email', 'unknown']);
 const PROVIDER_ACCEPTED_EMAIL_STATUSES = Object.freeze(['sent', 'delivered', 'opened', 'clicked']);
 const ACTIVE_VISIT_EXCLUDED_STATUSES = Object.freeze(['completed', 'cancelled', 'skipped', 'no_show']);
@@ -112,6 +113,36 @@ function hasGroundedEvidence(evidence) {
   });
 }
 
+function promiseCorpus(row = {}) {
+  let items = row.evidence;
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items); } catch { items = []; }
+  }
+  const quotes = Array.isArray(items)
+    ? items.map((e) => (typeof e === 'string' ? e : e?.quote)).filter(Boolean)
+    : [];
+  return [row.subject, row.description, ...quotes].filter(Boolean).join(' ');
+}
+
+const PROMISED_LINE_RULES = [
+  [WDO_OR_TERMITE_RE, 'termite'],
+  [/\b(lawn|turf|fertiliz|weed|grass|soil)\b/i, 'lawn'],
+  [/\bpalm(s)?\b/i, 'palm'],
+  [/\bmosquito(es)?\b/i, 'mosquito'],
+  [/\b(rodent|rat|mice|mouse)\b/i, 'rodent'],
+  [/\b(tree|shrub|ornamental)\b/i, 'tree_shrub'],
+  [/\b(general\s+pest|quarterly\s+pest|pest\s+control|interior\s+pest|perimeter\s+pest)\b/i, 'pest'],
+];
+
+function promisedReportLine(row = {}) {
+  const corpus = promiseCorpus(row);
+  if (!corpus) return null;
+  for (const [re, line] of PROMISED_LINE_RULES) {
+    if (re.test(corpus)) return line;
+  }
+  return null;
+}
+
 function isDeferredByFloor(row, now) {
   const dueType = String(row?.due_type || '').trim().toLowerCase();
   if (!row?.due_at || dueType === 'deadline') return false;
@@ -125,6 +156,9 @@ function commitmentRowEligible(row, createdAfter, now = new Date()) {
   }
   if (!SAFE_PROMISE_KINDS.includes(row.kind)) {
     return { eligible: false, reason: 'unsupported_kind' };
+  }
+  if (row.kind === 'send_report' && EXCLUDED_PROMISED_REPORT_LINES.has(promisedReportLine(row))) {
+    return { eligible: false, reason: 'excluded_promised_report_line' };
   }
   const channel = String(row.channel || '').trim().toLowerCase();
   if (!EMAIL_ALLOWED_CHANNELS.has(channel)) {
@@ -227,12 +261,14 @@ async function resolveUnambiguousAppointmentVisit(database, customerId, now) {
   return { visit, appointmentTime };
 }
 
-async function resolveUnambiguousCompletedReport(database, customerId, now) {
+async function resolveUnambiguousCompletedReport(database, row, now) {
+  const promisedLine = promisedReportLine(row);
+  if (EXCLUDED_PROMISED_REPORT_LINES.has(promisedLine)) return null;
+
   const floorDate = addETDays(now, -REPORT_LOOKBACK_DAYS);
   const records = await database('service_records as sr')
     .leftJoin('scheduled_services as ss', 'sr.scheduled_service_id', 'ss.id')
-    .where({ 'sr.customer_id': customerId, 'sr.status': 'completed' })
-    .whereNotNull('sr.report_view_token')
+    .where({ 'sr.customer_id': row.customer_id, 'sr.status': 'completed' })
     .where('sr.created_at', '>=', floorDate)
     .orderBy('sr.created_at', 'desc')
     .limit(2)
@@ -247,10 +283,34 @@ async function resolveUnambiguousCompletedReport(database, customerId, now) {
     );
   if (!records || records.length !== 1) return null;
   const record = records[0];
+  if (!record.report_view_token) return null;
   if (isWdoOrTermiteRecord(record) || isLawnServiceRecord(record)) return null;
+  const recordLine = String(
+    record.service_line || detectServiceLine(record.service_type || record.visit_service_type) || '',
+  ).trim().toLowerCase();
+  if (promisedLine && recordLine && promisedLine !== recordLine) return null;
   const linkedAssessment = await database('lawn_assessments').where({ service_record_id: record.id }).first('id');
   if (linkedAssessment) return null;
   return record;
+}
+
+async function appointmentVisitStillActive(database, visitId) {
+  if (!visitId) return false;
+  try {
+    const [visit, reminder] = await Promise.all([
+      database('scheduled_services').where({ id: visitId }).first('id', 'status'),
+      database('appointment_reminders')
+        .where({ scheduled_service_id: visitId })
+        .orderBy('created_at', 'desc')
+        .first('cancelled')
+        .catch(() => null),
+    ]);
+    if (!visit) return false;
+    if (ACTIVE_VISIT_EXCLUDED_STATUSES.includes(String(visit.status || '').toLowerCase())) return false;
+    return reminder?.cancelled !== true;
+  } catch {
+    return false;
+  }
 }
 
 async function claimCommitmentAttempt(database, commitmentId, kind) {
@@ -335,7 +395,7 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
     .limit(limit)
     .select(
       'cc.id', 'cc.call_log_id', 'cc.party', 'cc.kind', 'cc.status', 'cc.human_state',
-      'cc.channel', 'cc.evidence', 'cc.due_at', 'cc.due_type', 'cc.created_at',
+      'cc.channel', 'cc.subject', 'cc.description', 'cc.evidence', 'cc.due_at', 'cc.due_type', 'cc.created_at',
       database.raw('cc.created_at::text AS created_at_exact'),
       'cl.customer_id', 'cl.direction as call_direction', 'cl.from_phone', 'cl.to_phone',
       'cl.created_at as call_created_at', 'cl.bridged_at as call_bridged_at',
@@ -348,10 +408,10 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
 async function resolvePromiseTarget(database, row, now) {
   return row.kind === 'send_appointment_confirmation'
     ? resolveUnambiguousAppointmentVisit(database, row.customer_id, now)
-    : resolveUnambiguousCompletedReport(database, row.customer_id, now);
+    : resolveUnambiguousCompletedReport(database, row, now);
 }
 
-async function sendPromiseEmail({ row, target, dayOnly = false, sendConfirmation, sendReport }) {
+async function sendPromiseEmail({ row, target, dayOnly = false, stillCurrent = null, sendConfirmation, sendReport }) {
   if (row.kind === 'send_appointment_confirmation') {
     return sendConfirmation({
       customerId: row.customer_id,
@@ -360,6 +420,7 @@ async function sendPromiseEmail({ row, target, dayOnly = false, sendConfirmation
       serviceLabel: target.visit.service_type || 'service',
       idempotencyKey: `appointment.confirmation:${target.visit.id}:${target.appointmentTime.getTime()}:call_promise_${row.id}`,
       ...(dayOnly ? { dayOnly: true } : {}),
+      ...(stillCurrent ? { stillCurrent } : {}),
     });
   }
   return sendReport(target.id, {
@@ -379,19 +440,35 @@ async function resolveDeliveryDayOnly({ row, target, database, resolveDayOnly })
   });
 }
 
+function isPreDispatchDeferral(outcome) {
+  return Boolean(
+    outcome && (
+      outcome.held === true
+      || outcome.deferred === true
+      || outcome.transient === true
+      || outcome.retryable === true
+    ),
+  );
+}
+
 async function dispatchAndVerifyPromise({
   row, target, dayOnly, database, bounds, templatePrefix, sendConfirmation, sendReport, refreshCall, results,
 }) {
+  const stillCurrent = row.kind === 'send_appointment_confirmation'
+    ? () => appointmentVisitStillActive(database, target.visit.id)
+    : null;
+  if (stillCurrent && !(await stillCurrent())) {
+    results.skipped += 1;
+    logger.info(`[call-promise-auto-fulfill] visit ${target.visit.id} cancelled/closed before claim — skipping commitment ${row.id}`);
+    return false;
+  }
+
   const claim = await claimCommitmentAttempt(database, row.id, row.kind);
   if (!claim) { results.skipped += 1; return false; }
 
-  const outcome = await sendPromiseEmail({ row, target, dayOnly, sendConfirmation, sendReport });
+  const outcome = await sendPromiseEmail({ row, target, dayOnly, stillCurrent, sendConfirmation, sendReport });
   if (!outcome?.ok) {
-    const isPreDispatchDeferral = outcome?.held === true
-      || outcome?.deferred === true
-      || outcome?.transient === true
-      || outcome?.retryable === true;
-    if (isPreDispatchDeferral) {
+    if (isPreDispatchDeferral(outcome)) {
       await releaseCommitmentAttempt(database, row.id, claim.auditId);
       results.skipped += 1;
       logger.info(`[call-promise-auto-fulfill] ${row.kind} deferred (${outcome.reason || 'transient'}) for commitment ${row.id} — released for retry`);
@@ -550,6 +627,7 @@ module.exports = {
   callPromiseAutoFulfillConfigFromEnv,
   isWdoOrTermiteRecord,
   isLawnServiceRecord,
+  promisedReportLine,
   customerCallPhone,
   hasGroundedEvidence,
   commitmentRowEligible,

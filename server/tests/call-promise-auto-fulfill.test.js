@@ -14,6 +14,7 @@ const {
   callPromiseAutoFulfillConfigFromEnv,
   isWdoOrTermiteRecord,
   isLawnServiceRecord,
+  promisedReportLine,
   customerCallPhone,
   hasGroundedEvidence,
   commitmentRowEligible,
@@ -93,6 +94,8 @@ function makeMockDb({
   collectionsFlagHit = null,
   emailProofSequence = [],
   upcomingVisits = [],
+  scheduledVisitRow = undefined,
+  reminderRow = { cancelled: false, windows_preclosed: false },
   completedReports = [],
   liveCommitment = { id: 'comm-1' },
   priorAuditHit = null,
@@ -124,6 +127,10 @@ function makeMockDb({
       if (tbl === 'call_log') return dncHit;
       if (tbl === 'collections_flags') return collectionsFlagHit;
       if (tbl === 'email_messages') return emailQueue.length ? emailQueue.shift() : null;
+      if (tbl === 'scheduled_services') {
+        return scheduledVisitRow !== undefined ? scheduledVisitRow : (upcomingVisits[0] || null);
+      }
+      if (tbl === 'appointment_reminders') return reminderRow;
       if (tbl === 'call_commitments') return liveCommitment;
       if (tbl === 'audit_log') return priorAuditHit;
       return null;
@@ -227,6 +234,10 @@ describe('pure helpers: hasGroundedEvidence, commitmentRowEligible, isWdoOrTermi
     expect(isLawnServiceRecord({ service_type: 'Lawn Care Program' })).toBe(true);
     expect(isLawnServiceRecord({ visit_service_type: 'Turf Fertilization' })).toBe(true);
     expect(isLawnServiceRecord({ service_type: 'Quarterly Pest Control', service_line: 'pest' })).toBe(false);
+    expect(promisedReportLine({ description: 'Email WDO inspection report', evidence: [] })).toBe('termite');
+    expect(promisedReportLine({ subject: 'Lawn treatment summary', evidence: [] })).toBe('lawn');
+    expect(promisedReportLine({ description: 'Send mosquito report', evidence: [] })).toBe('mosquito');
+    expect(promisedReportLine({ description: 'Send copy of last report', evidence: [] })).toBeNull();
   });
 
   test('customerCallPhone selects customer-side endpoint and never company line', () => {
@@ -444,8 +455,70 @@ describe('processCallPromiseAutoFulfillBatch', () => {
       customerId: 'cust-1',
       scheduledServiceId: 'visit-99',
       idempotencyKey: expect.stringMatching(/^appointment\.confirmation:visit-99:\d+:call_promise_comm-1$/),
+      stillCurrent: expect.any(Function),
     }));
     expect(refreshCall).toHaveBeenCalledWith(dbFn, 'call-1');
+  });
+
+  test('holds WDO report promise even when only completed pest report exists, and blocks service-line mismatch or cancelled confirmation', async () => {
+    const wdoPromisePestRecord = makeMockDb({
+      candidates: [baseRow({
+        id: 'comm-wdo-mismatch',
+        kind: 'send_report',
+        description: 'Send WDO inspection report',
+        evidence: [{ quote: 'I will email your WDO report shortly.' }],
+      })],
+      completedReports: [{
+        id: 'sr-pest-only',
+        customer_id: 'cust-1',
+        report_view_token: 'tok-pest',
+        service_type: 'Quarterly Pest Control',
+        service_line: 'pest',
+      }],
+    });
+    const sendRep = jest.fn();
+    const r1 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: wdoPromisePestRecord.dbFn, now: NOW, sendServiceReportEmail: sendRep,
+    }));
+    expect(r1).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendRep).not.toHaveBeenCalled();
+
+    const lineMismatch = makeMockDb({
+      candidates: [baseRow({
+        id: 'comm-mosq-mismatch',
+        kind: 'send_report',
+        description: 'Email mosquito treatment report',
+        evidence: [{ quote: 'We will email your mosquito report.' }],
+      })],
+      completedReports: [{
+        id: 'sr-pest-only',
+        customer_id: 'cust-1',
+        report_view_token: 'tok-pest',
+        service_type: 'Quarterly Pest Control',
+        service_line: 'pest',
+      }],
+    });
+    const r2 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: lineMismatch.dbFn, now: NOW, sendServiceReportEmail: sendRep,
+    }));
+    expect(r2).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendRep).not.toHaveBeenCalled();
+
+    const cancelledReminder = makeMockDb({
+      candidates: [baseRow()],
+      upcomingVisits: [{ id: 'visit-cancelled', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest', status: 'confirmed' }],
+      reminderRow: { cancelled: true },
+    });
+    const sendConf = jest.fn();
+    const r3 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: cancelledReminder.dbFn,
+      now: NOW,
+      sendConfirmationEmail: sendConf,
+      resolveAppointmentDayOnly: async () => ({ dayOnly: false, held: false }),
+    }));
+    expect(r3).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+    expect(cancelledReminder.inserts).toHaveLength(0);
   });
 
   test('skips windowless visits and expired 14-day canonical windows without sending or claiming', async () => {
