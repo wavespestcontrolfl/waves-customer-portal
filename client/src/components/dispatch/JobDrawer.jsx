@@ -55,6 +55,7 @@ import VisualNotesReviewSection from './VisualNotesReviewSection';
 // design) — the drawer renders the same estimate-source lines and brief
 // facts in V2 zinc.
 import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/visitBrief';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -196,12 +197,8 @@ function VisitExtras({ extras }) {
   );
 }
 
-function formatWindow(start, end) {
-  if (!start && !end) return null;
-  const s = (start || '').slice(0, 5);
-  const e = (end || '').slice(0, 5);
-  if (s && e) return `${s} – ${e}`;
-  return s || e;
+function formatWindow(start, end, plannedArrivalMin = null) {
+  return formatWindowWithPlanned({ windowStart: start, windowEnd: end, plannedArrivalMin });
 }
 
 export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
@@ -538,8 +535,8 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 {job.address}
               </a>
             </Field>
-            <Field label="Window">
-              {formatWindow(job.window_start, job.window_end) || 'Anytime'}
+            <Field label="Arrival window">
+              {formatWindow(job.window_start, job.window_end, job.planned_arrival_min) || 'Anytime'}
             </Field>
             <div className="mb-3">
               <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1">

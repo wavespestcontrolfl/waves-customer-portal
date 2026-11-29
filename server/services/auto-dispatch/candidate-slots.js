@@ -53,6 +53,14 @@ const { applyAssignable, absentTechDays } = require('../technician-eligibility')
 const { currentConflict, samePlace } = require('./current-conflict');
 const { capacityEnabled } = require('../scheduling/policy');
 const { arrivalWindowRoutingEnabled } = require('../scheduling/arrival-route');
+const {
+  sharedArrivalWindowsLive,
+  PACK_CLOSE_MIN,
+  canShareHour,
+  isHardConflictRow,
+  packingPolicyForTech,
+  routeFitsSharedHour,
+} = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
@@ -416,7 +424,18 @@ async function loadDateOccupiedSpans(db, dateStr, excludeIds) {
     excludeServiceIds: [...excludeIds],
   });
   return occupiedRows(rows)
-    .map((r) => ({ startMin: r.startMin, endMin: r.endMin }))
+    .map((r) => ({
+      startMin: r.startMin,
+      endMin: r.endMin,
+      id: r.id,
+      technician_id: r.technician_id ?? null,
+      visit_id: r.visit_id ?? null,
+      customer_id: r.customer_id ?? null,
+      reservation_expires_at: r.reservation_expires_at ?? null,
+      reservation_service_mix: r.reservation_service_mix ?? null,
+      _interview: r._interview === true,
+      kind: r.kind || null,
+    }))
     .filter((r) => r.startMin != null && Number.isFinite(r.endMin));
 }
 
@@ -539,13 +558,46 @@ function homeFor(ctx, technicianId) {
   return techStartPointsLive() ? scoredStartPoint(ctx, technicianId) : HQ;
 }
 
-function slotTaken(placement, occupied) {
+function sharedSlotFits(placement, overlaps, sharedCtx) {
+  if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return false;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  if (!cand?.technician_id || !geo || service?.visit_id != null) return false;
+  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return false;
+  const w = placement.windows[0];
+  const candidateStop = {
+    ...service,
+    lat: geo.lat,
+    lng: geo.lng,
+    technician_id: cand.technician_id,
+    window_start: w.start,
+    window_end: w.end,
+    route_order: null,
+  };
+  if (!canShareHour(candidateStop)) return false;
+  const techStops = (dayStopList || []).filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id));
+  const policy = packingPolicyForTech({ role, shift });
+  const verdict = routeFitsSharedHour({
+    stops: [...techStops, candidateStop],
+    origin: home,
+    departureMin,
+    returnByMin: policy.returnByMin,
+    allowEqualHourPermutations: true,
+  });
+  return verdict.fits === true;
+}
+
+function slotTaken(placement, occupied, sharedCtx = null) {
   if (!placement) return true;
-  return placement.windows.some((w) => {
+  const overlaps = [];
+  for (const w of placement.windows) {
     const s = hhmmToMin(w.start);
     const e = hhmmToMin(w.end);
-    return occupied.some((o) => windowsOverlap(s, e, o.startMin, o.endMin));
-  });
+    for (const o of occupied) {
+      if (windowsOverlap(s, e, o.startMin, o.endMin)) overlaps.push(o);
+    }
+  }
+  if (!overlaps.length) return false;
+  return !sharedSlotFits(placement, overlaps, sharedCtx);
 }
 
 // The route_order the moved visit would carry: reschedule() clears it on a
@@ -657,26 +709,49 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
  * and re-scores each survivor on the shared model over its technician's day
  * (one batched day-stop read). Nothing here writes.
  */
+async function loadSharedTechRoles(db, techIds) {
+  if (!sharedArrivalWindowsLive()) return null;
+  const unique = [...new Set((techIds || []).filter(Boolean).map(String))];
+  if (!unique.length) return new Map();
+  try {
+    const rows = await db('technicians').whereIn('id', unique).select('id', 'role');
+    return new Map((rows || []).map((r) => [String(r.id), r.role || null]));
+  } catch {
+    return new Map();
+  }
+}
+
 async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx, drops) {
   const { excludeIds, siblings, visitWindowStart } = await groupContextFor(service, ctx);
   const group = { members: unitMembers(service, siblings), visitWindowStart };
   const dates = candidates.map((c) => c.date);
-  const [occupiedByDate, dayStops] = await Promise.all([
+  const techIds = candidates.map((c) => c.technician_id);
+  const [occupiedByDate, dayStops, techRoles] = await Promise.all([
     loadOccupiedSpansByDate(ctx.db, dates, excludeIds),
-    loadDayStopRows(ctx.db, { technicianIds: candidates.map((c) => c.technician_id), dates, excludeIds }),
+    loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
+    loadSharedTechRoles(ctx.db, techIds),
   ]);
-  await loadStartPoints(ctx, candidates.map((c) => c.technician_id));
+  await loadStartPoints(ctx, techIds);
   const stopsByTechDay = new Map();
   const kept = [];
   for (const cand of candidates) {
     const placement = planUnitPlacement(service, group, cand);
-    if (slotTaken(placement, occupiedByDate.get(cand.date) || [])) {
-      if (drops) drops.slot_taken = (drops.slot_taken || 0) + 1;
-      continue;
-    }
     const key = `${cand.technician_id}|${cand.date}`;
     if (!stopsByTechDay.has(key)) stopsByTechDay.set(key, stopsForTechDay(dayStops, cand.technician_id, cand.date));
     const dayStopList = stopsByTechDay.get(key);
+    const sharedCtx = techRoles
+      ? {
+        service, geo, cand, dayStopList,
+        home: homeFor(ctx, cand.technician_id),
+        departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
+        role: techRoles.get(String(cand.technician_id)) ?? null,
+        shift: typeof ctx.shiftOf === 'function' ? ctx.shiftOf(cand.technician_id, cand.date) : null,
+      }
+      : null;
+    if (slotTaken(placement, occupiedByDate.get(cand.date) || [], sharedCtx)) {
+      if (drops) drops.slot_taken = (drops.slot_taken || 0) + 1;
+      continue;
+    }
     // A candidate certified only via mid-route insertion (cand.route_order_ids)
     // must still match the day's stops cleanly; if an unassigned stop or
     // between-read edit invalidated its order, drop it rather than keeping an
@@ -994,7 +1069,7 @@ const slotTechId = (slot) => slot.technician && slot.technician.id;
 const isTerritoryHolder = (techId, h) => String(techId) === String(h.territoryTechId)
   || (!!h.territoryCoverId && String(techId) === String(h.territoryCoverId));
 const HARD_FILTERS = [
-  ['after_hours', (slot) => hhmmToMin(slot.end_time) > DAY_CLOSE],
+  ['after_hours', (slot) => hhmmToMin(slot.end_time) > (sharedArrivalWindowsLive() ? PACK_CLOSE_MIN : DAY_CLOSE)],
   ['blackout', (slot, h) => inBlackout(slot.date, h.prefs.blackout)],
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
   ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],

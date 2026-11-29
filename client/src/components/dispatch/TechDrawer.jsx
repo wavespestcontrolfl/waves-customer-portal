@@ -28,6 +28,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Sheet, SheetHeader, SheetBody, Badge, Button, Card, cn } from '../ui';
 import TechOutSection from './TechOutSection';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -70,12 +71,8 @@ function Field({ label, children }) {
   );
 }
 
-function formatWindow(start, end) {
-  if (!start && !end) return null;
-  const s = (start || '').slice(0, 5);
-  const e = (end || '').slice(0, 5);
-  if (s && e) return `${s}–${e}`;
-  return s || e;
+function formatWindow(start, end, plannedArrivalMin = null) {
+  return formatWindowWithPlanned({ windowStart: start, windowEnd: end, plannedArrivalMin, compact: true });
 }
 
 function customerLine(stop) {
@@ -89,7 +86,7 @@ function RouteStop({ stop }) {
     <Card className="px-3 py-2 mb-2">
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="text-12 text-ink-tertiary tabular-nums">
-          {formatWindow(stop.window_start, stop.window_end) || 'Anytime'}
+          {formatWindow(stop.window_start, stop.window_end, stop.planned_arrival_min) || 'Anytime'}
         </div>
         <Badge tone={JOB_STATUS_TONE[stop.status] || 'neutral'}>{stop.status}</Badge>
       </div>

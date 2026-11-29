@@ -7282,6 +7282,83 @@ router.get('/board', requireAdmin, async (req, res, next) => {
   }
 });
 
+// Fail-soft display-only planned arrival lookup for dispatch drawers
+// (GET /jobs/:id and GET /techs/:id). Reuses scheduling/planned-blocks.js
+// (the same free GPS-fitted route model admin-schedule.js uses); never writes
+// and never fails the drawer if the route cannot be modeled.
+async function loadPlannedArrivalsForTechDay(techId, dateStr) {
+  const out = new Map();
+  if (!techId || !dateStr) return out;
+  try {
+    const { dayStopsQuery, guardedCoordSelects } = require('../services/scheduling/day-stops');
+    const { dayDepartureMinutes } = require('../services/scheduling/departure-time');
+    const { loadTechStartPoints, homeFromMap } = require('../services/scheduling/tech-start-point');
+    const arrivalRoute = require('../services/scheduling/arrival-route');
+    const { attachPlannedBlocks } = require('../services/scheduling/planned-blocks');
+    const rows = await dayStopsQuery(db, {
+      dateStr,
+      technicianId: techId,
+      excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
+      select: [
+        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.visit_id',
+        'scheduled_services.status', 'scheduled_services.route_order', 'scheduled_services.window_start',
+        'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
+        'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+        'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+        'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+        'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
+        'customers.city as customer_city', 'customers.zip as customer_zip',
+        ...guardedCoordSelects(db),
+      ],
+    })
+      .whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())')
+      .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
+    if (!rows.length) return out;
+    const services = rows.map((r) => ({
+      id: r.id,
+      customerId: r.customer_id,
+      visitId: r.visit_id || null,
+      status: r.status,
+      routeOrder: r.route_order ?? null,
+      windowStart: r.window_start ? String(r.window_start).slice(0, 5) : null,
+      windowEnd: r.window_end ? String(r.window_end).slice(0, 5) : null,
+      rawEstimateMinutes: r.estimated_duration_minutes != null ? Number(r.estimated_duration_minutes) : null,
+      estimatedDuration: r.estimated_duration_minutes != null ? Number(r.estimated_duration_minutes) : null,
+      serviceType: r.service_type || null,
+      serviceTypeRaw: r.service_type || null,
+      isRecurring: r.is_recurring === true,
+      isCallback: r.is_callback === true,
+      lat: r.lat == null ? null : Number(r.lat),
+      lng: r.lng == null ? null : Number(r.lng),
+      premise: {
+        line1: r.service_address_line1 || r.customer_address_line1 || null,
+        line2: r.service_address_line2 || r.customer_address_line2 || null,
+        city: r.service_address_city || r.customer_city || null,
+        zip: r.service_address_zip || r.customer_zip || null,
+      },
+    }));
+    const [departureMin, startPoints, dayBlocks] = await Promise.all([
+      dayDepartureMinutes(db).catch(() => 8 * 60),
+      loadTechStartPoints(db, [techId]).catch(() => new Map()),
+      arrivalRoute.loadDayScheduleBlocks(db, dateStr).catch(() => []),
+    ]);
+    attachPlannedBlocks(services, {
+      departureMin,
+      home: homeFromMap(startPoints, techId),
+      blockedIntervals: arrivalRoute.blockedIntervalsFor(dayBlocks, techId),
+    });
+    for (const svc of services) {
+      out.set(String(svc.id), {
+        planned_arrival_min: Number.isFinite(svc.plannedArrivalMin) ? Math.round(svc.plannedArrivalMin) : null,
+        planned_minutes: Number.isFinite(svc.plannedMinutes) ? Math.round(svc.plannedMinutes) : null,
+      });
+    }
+  } catch (err) {
+    logger.warn(`[dispatch/planned-arrivals] model skipped for ${techId} ${dateStr}: ${err.message}`);
+  }
+  return out;
+}
+
 // GET /api/admin/dispatch/jobs/:id — drawer hydration.
 //
 // Richer payload than dispatch:job_update (the broadcast event):
@@ -7351,6 +7428,14 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
 
     const lat = row.svc_lat == null ? (row.cust_lat == null ? null : Number(row.cust_lat)) : Number(row.svc_lat);
     const lng = row.svc_lng == null ? (row.cust_lng == null ? null : Number(row.cust_lng)) : Number(row.svc_lng);
+    const jobDateStr = row.scheduled_date instanceof Date
+      ? row.scheduled_date.toISOString().slice(0, 10)
+      : (row.scheduled_date ? String(row.scheduled_date).slice(0, 10) : null);
+    const terminalJobStatus = ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'].includes(row.status);
+    const plannedMap = !terminalJobStatus && row.tech_id && jobDateStr && row.window_start
+      ? await loadPlannedArrivalsForTechDay(row.tech_id, jobDateStr)
+      : new Map();
+    const planned = plannedMap.get(String(row.job_id)) || null;
 
     return res.json({
       id: row.job_id,
@@ -7369,6 +7454,8 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       scheduled_date: row.scheduled_date,
       window_start: row.window_start || null,
       window_end: row.window_end || null,
+      planned_arrival_min: planned ? planned.planned_arrival_min : null,
+      planned_minutes: planned ? planned.planned_minutes : null,
       notes: row.notes || null,
       internal_notes: row.internal_notes || null,
       updated_at: row.updated_at,
@@ -7463,6 +7550,9 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
       return `${line1}${line2}${cityState}${stateZip}`.trim();
     }
 
+    const todayStr = today instanceof Date ? today.toISOString().slice(0, 10) : String(today).slice(0, 10);
+    const plannedByJob = routeRows.length ? await loadPlannedArrivalsForTechDay(tech.id, todayStr) : new Map();
+
     return res.json({
       id: tech.id,
       name: tech.name,
@@ -7482,17 +7572,22 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
         total,
         late_count: Number(lateRow?.count) || 0,
       },
-      route: routeRows.map((r) => ({
-        job_id: r.job_id,
-        customer_first_name: r.cust_first_name,
-        customer_last_name: r.cust_last_name,
-        address: normalizeAddress(r),
-        service_type: r.service_type || null,
-        scheduled_date: r.scheduled_date,
-        window_start: r.window_start || null,
-        window_end: r.window_end || null,
-        status: r.status,
-      })),
+      route: routeRows.map((r) => {
+        const planned = plannedByJob.get(String(r.job_id)) || null;
+        return {
+          job_id: r.job_id,
+          customer_first_name: r.cust_first_name,
+          customer_last_name: r.cust_last_name,
+          address: normalizeAddress(r),
+          service_type: r.service_type || null,
+          scheduled_date: r.scheduled_date,
+          window_start: r.window_start || null,
+          window_end: r.window_end || null,
+          planned_arrival_min: planned ? planned.planned_arrival_min : null,
+          planned_minutes: planned ? planned.planned_minutes : null,
+          status: r.status,
+        };
+      }),
     });
   } catch (err) {
     logger.error(`[dispatch/techs/:id] hydration failed: ${err.message}`);

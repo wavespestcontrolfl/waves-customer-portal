@@ -136,6 +136,42 @@ async function outsideShift(conn, row, day, { now = new Date(), shiftOf = null }
   return startMin < shift.startMin || endMin > shift.endMin;
 }
 
+async function hydrateCandidateForSharedCheck(conn, row) {
+  const { hasUsableCoords } = require('./shared-arrival-windows');
+  if (hasUsableCoords(row)) return { ...row, id: row.id || '__plan_candidate__', route_order: null };
+  if (!row.customer_id) return null;
+  const cust = await conn('customers').where({ id: row.customer_id }).first(
+    'latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip',
+  );
+  if (!cust) return null;
+  const { premiseStampConflicts } = require('../stamped-address');
+  if (row.service_address_line1 && premiseStampConflicts(row, {
+    service_address_line1: cust.address_line1,
+    service_address_line2: cust.address_line2,
+    service_address_city: cust.city,
+    service_address_zip: cust.zip,
+  })) return null;
+  const hydrated = { ...row, id: row.id || '__plan_candidate__', lat: cust.latitude, lng: cust.longitude, route_order: null };
+  return hasUsableCoords(hydrated) ? hydrated : null;
+}
+
+async function sharedHourClearsTaken(conn, row, remaining, day) {
+  const { sharedArrivalWindowsLive, isHardConflictRow, canShareHour, verifyTechDaySharedHours } = require('./shared-arrival-windows');
+  if (!sharedArrivalWindowsLive() || !row.technician_id || row.visit_id != null) return false;
+  if (!canShareHour(row)) return false;
+  if (remaining.some((r) => isHardConflictRow(r, row.technician_id))) return false;
+  const candidate = await hydrateCandidateForSharedCheck(conn, row);
+  if (!candidate) return false;
+  const verdict = await verifyTechDaySharedHours(conn, {
+    dateStr: day,
+    techId: row.technician_id,
+    candidateStop: candidate,
+    enforceReturnBySix: true,
+    allowEqualHourPermutations: true,
+  });
+  return verdict.fits === true;
+}
+
 // Whether another stop holds `row`'s hour on `day`: the rule in the header.
 async function hourTaken(conn, row, day) {
   const rows = await seriesCandidateDateClashRows(conn, row, day, {
@@ -152,7 +188,9 @@ async function hourTaken(conn, row, day) {
   const samePlace = row.customer_id
     ? await samePlaceIdsAt(conn, { ...row, ...recurringServiceAddress(row) }, clash)
     : new Set();
-  return clash.some((r) => !samePlace.has(String(r.id)));
+  const remaining = clash.filter((r) => !samePlace.has(String(r.id)));
+  if (!remaining.length) return false;
+  return !(await sharedHourClearsTaken(conn, row, remaining, day));
 }
 
 // The whole-hour starts (minutes) at which a visit `spanMin` long fits the
