@@ -357,12 +357,18 @@ async function persistSharedArrivalRouteOrder(trx, routeOrder) {
   }
 }
 
+function seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges) {
+  return Boolean(sibDateChanges || anchorTechChanges
+    || String(updateData.window_start).slice(0, 5) !== String(sib.window_start || '').slice(0, 5));
+}
+
 async function probeMoveConflicts({
   conn, target, excludeServiceIds, options = {}, travel, arrivalExcludeServiceIds,
 }) {
   if (!target.windowStart || !target.windowEnd) return { rows: [], snapshot: [] };
   const useArrivalWindows = options.overlapAdvisory === true
     && options.adminWindowRules === true && arrivalWindowRoutingEnabled();
+  const canGraceRoute = (useArrivalWindows || options.placeInRoute === true) && target.allowArrivalGrace === true;
   const rows = await findConflictingVisits({
     db: conn,
     // Booked recruiting interviews are occupancy too (Codex #4623 r18 P1):
@@ -375,7 +381,7 @@ async function probeMoveConflicts({
     windowEnd: target.windowEnd,
     excludeServiceIds,
     excludeStatuses: [...NOT_A_ROUTE_STOP_STATUSES, 'completed'],
-    ...(travel !== undefined ? { travel: { ...travel, allowArrivalGrace: true, serviceId: target.id } } : {}),
+    ...(travel !== undefined ? { travel: { ...travel, allowArrivalGrace: canGraceRoute, serviceId: target.id } } : {}),
     // Second technician (GATE_MULTI_TECH_CONFIRM, hour or capacity mode, dark; owner
     // 2026-10-03, "Moves"): a move judges the route of the technician the row
     // is SAVED with — every caller builds `target.technicianId` from the
@@ -2675,6 +2681,7 @@ class SmartRebooker {
             windowStart: updates.window_start,
             windowEnd: occupancyGateEnd,
             technicianId: keptTechId,
+            allowArrivalGrace: placementWindowChanged,
             changes: updates,
           },
           excludeServiceIds: probeExcludeIds,
@@ -4596,6 +4603,7 @@ class SmartRebooker {
               windowEnd: anchorOccEnd,
               technicianId: Object.prototype.hasOwnProperty.call(updateData, 'technician_id')
                 ? updateData.technician_id : sib.technician_id,
+              allowArrivalGrace: seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges),
               changes: updateData,
             },
             excludeServiceIds: probeExcludeIds,
@@ -4685,6 +4693,7 @@ class SmartRebooker {
               windowStart: updateData.window_start,
               windowEnd: occEnd,
               technicianId: sib.technician_id,
+              allowArrivalGrace: seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges),
               changes: updateData,
             },
             excludeServiceIds: probeExcludeIds,

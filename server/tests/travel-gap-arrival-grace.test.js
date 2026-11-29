@@ -328,4 +328,63 @@ describe('findAvailableSlots + findConflictingVisits commit safety under plan-mo
       }),
     }));
   });
+
+  test('preserves route refusals from fixed occupancy blockers (non-feasible with empty newlyLateStopIds)', async () => {
+    setupMockDb(ROWS);
+    jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({ stub: true });
+    jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({
+      feasible: false,
+      reason: 'arrival_window',
+      lateness: { newlyLateStopIds: [], targetLate: false },
+    });
+
+    const conflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45, allowArrivalGrace: true },
+    });
+    expect(conflicts.map((c) => c.id)).toEqual(['stop-b']);
+  });
+
+  test('normalizes decimal string coordinates persisted on scheduled_services before grace verification', async () => {
+    setupMockDb(ROWS);
+    const loadSpy = jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({ stub: true });
+    jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({ feasible: true });
+
+    const conflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: {
+        lat: '27.5800000',
+        lng: '-82.4500000',
+        expectedMinutes: 45,
+        allowArrivalGrace: true,
+      },
+    });
+    expect(conflicts).toEqual([]);
+    expect(loadSpy).toHaveBeenCalledWith(expect.objectContaining({
+      prospective: expect.objectContaining({
+        lat: 27.58,
+        lng: -82.45,
+      }),
+    }));
+  });
+
+  test('rebooker probeMoveConflicts keeps non-placed callers (SMS moves) strict and allows grace only when route order persists', async () => {
+    setupMockDb(ROWS);
+    jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({ stub: true });
+    jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({ feasible: true });
+    const { probeMoveConflicts } = require('../services/rebooker');
+
+    const baseArgs = {
+      conn: db,
+      target: { id: 'moving-1', date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1', allowArrivalGrace: true },
+      excludeServiceIds: [],
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45 },
+    };
+
+    const strictSmsRes = await probeMoveConflicts({ ...baseArgs, options: { placeInRoute: false } });
+    expect(strictSmsRes.rows.map((r) => r.id)).toEqual(['stop-b']);
+
+    const placedWebRes = await probeMoveConflicts({ ...baseArgs, options: { placeInRoute: true } });
+    expect(placedWebRes.rows).toEqual([]);
+  });
 });

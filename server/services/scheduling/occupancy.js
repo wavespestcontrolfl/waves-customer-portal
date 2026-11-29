@@ -856,12 +856,18 @@ function stopCreditResolver(rows) {
   };
 }
 
+function coordNum(value) {
+  if (value == null || typeof value === 'boolean' || String(value).trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 function graceTargetSpec(travel, candidate, candidateWindowMinutes) {
   if (travel?.serviceId) return { serviceId: travel.serviceId };
   return {
     prospective: {
-      lat: candidate.lat,
-      lng: candidate.lng,
+      lat: coordNum(candidate?.lat),
+      lng: coordNum(candidate?.lng),
       service_type: travel?.serviceType || null,
       estimated_duration_minutes: candidateWindowMinutes,
       is_callback: Boolean(travel?.isCallback),
@@ -871,24 +877,23 @@ function graceTargetSpec(travel, candidate, candidateWindowMinutes) {
 }
 
 function placementAllowsGrace(result) {
-  if (!result) return false;
-  if (result.feasible === true) return true;
-  if (result.reason !== 'arrival_window') return false;
-  const lateness = result.lateness || {};
-  return !(lateness.newlyLateStopIds && lateness.newlyLateStopIds.length > 0) && !lateness.targetLate;
+  return result?.feasible === true;
 }
 
 /**
  * Whole-route verification before waiving a strict non-overlapping travel_gap
  * conflict in hour/`plan` mode (Codex P1 guard): pairwise grace alone could
  * otherwise chain late arrivals beyond a downstream stop's 2-hour arrival window.
- * Fails closed on any missing route context, unverified route, or newly late stop.
+ * Fails closed on any missing route context, unverified route, fixed blocker,
+ * or non-feasible placement.
  */
 async function routeAllowsGracedCandidate({
   db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate,
 }) {
   const techId = technicianId ?? travel?.technicianId ?? null;
-  if (!techId || !Number.isFinite(candidate?.lat) || !Number.isFinite(candidate?.lng)) return false;
+  const lat = coordNum(candidate?.lat);
+  const lng = coordNum(candidate?.lng);
+  if (!techId || lat == null || lng == null) return false;
   try {
     const arrivalRoute = require('./arrival-route');
     if (!arrivalRoute.arrivalWindowRoutingEnabled()) return false;
@@ -954,7 +959,7 @@ async function findConflictingVisitsWithTravel({
   // gap). Every existing stop's own credit is resolved below per row.
   const candidateWindowMinutes = candEnd - candStart;
   const candidate = {
-    startMin: candStart, endMin: candEnd, lat: travel?.lat ?? null, lng: travel?.lng ?? null,
+    startMin: candStart, endMin: candEnd, lat: coordNum(travel?.lat), lng: coordNum(travel?.lng),
     windowMinutes: candidateWindowMinutes,
     expectedMinutes: Number.isFinite(travel?.expectedMinutes)
       ? Math.min(travel.expectedMinutes, candidateWindowMinutes)
