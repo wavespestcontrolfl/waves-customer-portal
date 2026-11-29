@@ -221,6 +221,7 @@
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
  *   GATE_VOICE_POST_CALL_SMS_WRAPUP=true (owner 2026-11-28, human-like AI comms PR 3: after a verified production AI voice call ends cleanly as ai_handled with a completed outcome — booking request, re-service request, queued estimate, or captured lead — sends ONE deterministic Waves wrap-up SMS through sendCustomerMessage so the caller immediately has a text thread for photos or extra notes. Respects all 4 SMS hold switches, verbal/persisted opt-outs, cached landline skips, comms-lint, and atomic per-call claiming. Never runs on sandbox, practice line, transferred, unverified, secondary-contact, or no-outcome calls. Strict 'true', read at call time via voicePostCallSmsWrapupLive(), ships DARK; owner flips separately after live voice cutover and explicit Twilio SMS spend approval (~$0.0083/text, est. ~$0.50-$1.50/mo at 2-6 calls/day). Off = zero DB queries, zero sends. Kill = unset.)
+ *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin", PR 1/2 engine-only: adds the production GPT-Live Marin bridge and brain engine — verified RelayConversation brain, spoken turn sync, office transfer handoffs, and write-before-close finalization — not yet wired to live webhooks, /live-complete, or monthly budget enforcement, which ship in PR 2/2. Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -9041,6 +9042,15 @@ function voicePostCallSmsWrapupLive() {
 }
 // GATE_VOICE_POST_CALL_SMS_WRAPUP reader, on its own line so gate PRs never conflict.
 module.exports.voicePostCallSmsWrapupLive = voicePostCallSmsWrapupLive;
+
+// GATE_VOICE_GPT_LIVE_PRODUCTION read at CALL time (owner 2026-11-29 "promote marin", PR 1/2 engine-only):
+// strict 'true', dark by default. Live webhook routing, /live-complete failover, and monthly budget enforcement
+// wire this gate in PR 2/2. Off = zero behavior change. Kill = unset.
+function voiceGptLiveProductionLive() {
+  return process.env.GATE_VOICE_GPT_LIVE_PRODUCTION === 'true';
+}
+// GATE_VOICE_GPT_LIVE_PRODUCTION reader, on its own line so gate PRs never conflict.
+module.exports.voiceGptLiveProductionLive = voiceGptLiveProductionLive;
 
 // GATE_DICTATION_LIVE_WORDS read at CALL time, strict `=== 'true'`, dark in every environment. The one reader for the
 // live-words preview (services/dictation-live.js opens a second audio path, our server to OpenAI's live transcription,

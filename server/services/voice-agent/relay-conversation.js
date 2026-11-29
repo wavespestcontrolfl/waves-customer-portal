@@ -3275,10 +3275,16 @@ class RelayConversation {
    * `results` as this round's tool turn, and returns whether the round was
    * aborted. A block-renderer round (`roundSignal` null) never aborts here.
    */
+  _isLoopStopped() {
+    return Boolean(this.ended || this._ending);
+  }
+
   _abortStreamToolLoop(roundSignal, msg, results) {
-    if (!roundSignal || !roundSignal.aborted) return false;
+    const aborted = Boolean(roundSignal && roundSignal.aborted);
+    if (!aborted && !this._isLoopStopped()) return false;
+    const reason = aborted ? 'Not run — the current turn was interrupted.' : 'Not run — the current tool round has stopped.';
     const remaining = msg.content.filter((b) => b.type === 'tool_use' && !results.some((r) => r.tool_use_id === b.id));
-    results.push(...remaining.map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: 'Not run — the current turn was interrupted.' })));
+    results.push(...remaining.map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: reason })));
     this.messages.push({ role: 'user', content: this._appendDeliveryNote(results) });
     return true;
   }
@@ -3908,7 +3914,7 @@ class RelayConversation {
 
     const maxRounds = this._practiceLine ? PRACTICE_MAX_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
     for (let round = 0; round < maxRounds; round++) {
-      if (this.ended) return;
+      if (this._isLoopStopped()) return;
       // OpenAI provider-failure fallback (sandbox OpenAI sessions):
       // the model call itself, plus the ONE eligible switch-and-retry, now
       // lives in _runModelRound — see its doc comment. A null result means
