@@ -329,12 +329,8 @@ async function runGbpNotFoundFallback(googleBusiness, loc, reviewResourceName, r
   logger.warn(
     `[google-pubsub] GBP getReview 404 for ${loc.id} (${reviewEventType}); falling back to location recent review sync`
   );
-  if (typeof googleBusiness.syncLocationRecentReviews === 'function') {
-    const syncResult = await googleBusiness.syncLocationRecentReviews(loc.id, { reviewResourceName, signal });
-    return { syncResult, fallback: 'location_list' };
-  }
-  const syncResult = await runDeduplicatedGbpFallback(googleBusiness);
-  return { syncResult, fallback: 'all_locations' };
+  const syncResult = await googleBusiness.syncLocationRecentReviews(loc.id, { reviewResourceName, signal });
+  return { syncResult, fallback: 'location_list' };
 }
 
 async function runGbpReviewSync(googleBusiness, reviewResourceName, reviewEventType, signal) {
