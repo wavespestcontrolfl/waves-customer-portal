@@ -7889,6 +7889,27 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // EVERY 15 MINUTES — Auto-send call-promised estimator_engine quote drafts
+  // (owner 2026-11-28 "ok go", Wave 1B). Dark by default behind
+  // GATE_CALL_ESTIMATE_AUTO_SEND; off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('*/15 * * * *', async () => {
+    if (!require('../config/feature-gates').callEstimateAutoSendLive()) return;
+    await runExclusive('call_estimate_auto_send', async () => {
+      const {
+        callEstimateAutoSendConfigFromEnv,
+        processCallEstimateAutoSendBatch,
+      } = require('./estimator-engine/call-estimate-auto-send');
+      const result = await processCallEstimateAutoSendBatch({
+        config: callEstimateAutoSendConfigFromEnv(),
+      });
+      if (result.scanned || result.sent || result.blocked || result.failed || result.recovered || result.staleBlocked) {
+        logger.info(`[call-estimate-auto-send] scanned=${result.scanned} sent=${result.sent} blocked=${result.blocked} failed=${result.failed} skipped=${result.skipped} recovered=${result.recovered} staleBlocked=${result.staleBlocked}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled invoices whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
