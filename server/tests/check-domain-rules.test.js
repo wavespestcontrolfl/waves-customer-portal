@@ -123,7 +123,7 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
   });
 
   describe('no-blind-anthropic-content-zero', () => {
-    test('flags blind content[0].text on raw client.messages.create responses', () => {
+    test('flags direct, destructured, helper, ledgerCall, IB, and stream.finalMessage() content[0].text reads', () => {
       expect(ruleIds('server/services/raw-llm.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         async function run(client) {
@@ -132,64 +132,16 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
-    });
 
-    test('flags content[0].text when a variable is reassigned or shadowed by a function parameter', () => {
-      expect(ruleIds('server/services/reassigned-llm.js', `
+      expect(ruleIds('server/services/destructured-llm.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        async function run(client, fallback) {
-          let resp = await createDeepMessage(client, {});
-          if (fallback) resp = await client.messages.create({});
-          return resp.content?.[0]?.text || '';
+        async function run(client) {
+          const { content } = await client.messages.create({ model: 'x', messages: [] });
+          return content[0]?.text || '';
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
 
-      expect(ruleIds('server/services/shadowed-param.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        async function run(client) {
-          const response = await createDeepMessage(client, {});
-          const readText = (response) => response.content[0]?.text || '';
-          const raw = await client.messages.create({});
-          return readText(raw) || response.content[0]?.text;
-        }
-        module.exports = run;
-      `)).toEqual(['no-blind-anthropic-content-zero']);
-    });
-
-    test('allows createDeepMessage, stripThinkingBlocks, and non-Anthropic content[0] even when @anthropic-ai/sdk is imported', () => {
-      expect(ruleIds('server/services/safe-deep.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        const { createDeepMessage } = require('./llm/deep');
-        async function run(client) {
-          const response = await createDeepMessage(client, { messages: [] });
-          return response.content?.[0]?.text || '';
-        }
-        module.exports = run;
-      `)).toEqual([]);
-
-      expect(ruleIds('server/services/safe-strip.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
-        async function run(client) {
-          const raw = await client.messages.create({ messages: [] });
-          return stripThinkingBlocks(raw).content?.[0]?.text || '';
-        }
-        module.exports = run;
-      `)).toEqual([]);
-
-      expect(ruleIds('server/services/mixed-payload.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        function readAppPayload(request) { return request.content[0]?.text || ''; }
-        async function run(client, request) {
-          const raw = await client.messages.create({ messages: [] });
-          return readAppPayload(request) + String(raw.id);
-        }
-        module.exports = run;
-      `)).toEqual([]);
-    });
-
-    test('flags ledgerCall-wrapped raw Anthropic calls and createIbMessage calls reading content[0].text', () => {
       expect(ruleIds('server/services/ledger-raw.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         async function run(client, ledgerCall) {
@@ -217,20 +169,6 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
 
-      expect(ruleIds('server/services/ledger-sanitized.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
-        async function run(client, ledgerCall) {
-          const response = await ledgerCall('anthropic', 'routine', async () => {
-            const raw = await client.messages.create({ messages: [] });
-            return stripThinkingBlocks(raw);
-          });
-          return response.content[0]?.text || '';
-        }
-        module.exports = run;
-      `)).toEqual([]);
-    });
-    test('flags hoisted helpers reading content[0].text and conditional thinking-block stripping', () => {
       expect(ruleIds('server/services/hoisted-helper.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         async function run(client) {
@@ -242,54 +180,33 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+    });
 
-      expect(ruleIds('server/services/conditional-strip.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
-        async function run(client, shouldStrip) {
-          let resp = await client.messages.create({ messages: [] });
-          if (shouldStrip) resp = stripThinkingBlocks(resp);
-          return resp.content[0]?.text || '';
-        }
-        module.exports = run;
-      `)).toEqual(['no-blind-anthropic-content-zero']);
-
-      expect(ruleIds('server/services/unconditional-strip.js', `
+    test('allows inline stripThinkingBlocks(), createDeepMessage-only files, and non-Anthropic files', () => {
+      expect(ruleIds('server/services/safe-strip.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         const { stripThinkingBlocks } = require('./llm/deep');
         async function run(client) {
-          let resp = await client.messages.create({ messages: [] });
-          resp = stripThinkingBlocks(resp);
-          return resp.content[0]?.text || '';
+          const raw = await client.messages.create({ messages: [] });
+          return stripThinkingBlocks(raw).content?.[0]?.text || '';
         }
         module.exports = run;
       `)).toEqual([]);
 
-      expect(ruleIds('server/services/try-block-raw.js', `
-        const Anthropic = require('@anthropic-ai/sdk');
-        async function run(client) {
-          let response;
-          try {
-            response = await client.messages.create({ messages: [] });
-          } catch {
-            return '';
-          }
-          return response.content[0]?.text || '';
-        }
-        module.exports = run;
-      `)).toEqual(['no-blind-anthropic-content-zero']);
-
-      expect(ruleIds('server/services/ternary-raw.js', `
+      expect(ruleIds('server/services/safe-deep.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         const { createDeepMessage } = require('./llm/deep');
-        async function run(client, useRaw) {
-          const response = useRaw
-            ? await client.messages.create({ messages: [] })
-            : await createDeepMessage(client, { messages: [] });
-          return response.content[0]?.text || '';
+        async function run(client) {
+          const response = await createDeepMessage(client, { messages: [] });
+          return response.content?.[0]?.text || '';
         }
         module.exports = run;
-      `)).toEqual(['no-blind-anthropic-content-zero']);
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/non-anthropic.js', `
+        function pick(context) { return context.content[0]?.text || ''; }
+        module.exports = pick;
+      `)).toEqual([]);
     });
   });
 

@@ -158,7 +158,7 @@ const SERVER_TIMEZONE_SPEC_RX = /(?:^|\/)(?:datetime-et(?:\.[cm]?js)?|server\/ut
 const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
-const CONTENT_ZERO_PRECHECK_RX = /\.content\??\.?\[0\]/;
+const CONTENT_ZERO_PRECHECK_RX = /\bcontent\??\.?\[0\]\??\.text\b/;
 const RAW_ANTHROPIC_PRECHECK_RX = /(?:\.messages\.(?:create|stream)|\bfinalMessage\b|\bcreateIbMessage\b)/;
 const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
@@ -337,73 +337,11 @@ function checkRetiredCompanyName(file, src, ast) {
   return hits;
 }
 
-const SAFE_ANTHROPIC_WRAPPERS = new Set(['createDeepMessage', 'stripThinkingBlocks']);
-
-function unwrapAwait(node) {
-  return node && node.type === 'AwaitExpression' ? node.argument : node;
-}
-
-function isSafeAnthropicCall(node) {
-  const expr = unwrapAwait(node);
+function isStripThinkingCall(node) {
+  const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
   if (!expr || expr.type !== 'CallExpression') return false;
-  if (expr.callee.type === 'Identifier') return SAFE_ANTHROPIC_WRAPPERS.has(expr.callee.name);
-  if (expr.callee.type === 'MemberExpression' && !expr.callee.computed && expr.callee.property.type === 'Identifier') {
-    return SAFE_ANTHROPIC_WRAPPERS.has(expr.callee.property.name);
-  }
-  return false;
-}
-
-function isDirectMessagesCreate(node) {
-  const expr = unwrapAwait(node);
-  if (!expr || expr.type !== 'CallExpression') return false;
-  const callee = expr.callee;
-  if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') return true;
-  if (isNamedProp(callee, 'createIbMessage')) return true;
-  if (isNamedProp(callee, 'finalMessage')) return true;
-  if (!isNamedProp(callee, 'create') && !isNamedProp(callee, 'stream')) return false;
-  return isNamedProp(callee.object, 'messages');
-}
-
-function callbackReturnsRawAnthropic(fnNode, lookupState) {
-  const body = fnNode.body;
-  if (body.type !== 'BlockStatement') return isRawAnthropicExpr(body, lookupState);
-  const localRaw = new Set();
-  const localSafe = new Set();
-  const localLookup = (name) => (localSafe.has(name) ? 'safe' : localRaw.has(name) ? 'raw' : lookupState(name));
-  let returnsRaw = false;
-  walkAst(body, (n) => {
-    if (FUNCTION_TYPES.has(n.type)) return false;
-    const upd = bindingUpdateFromNode(n);
-    if (upd) {
-      if (isSafeAnthropicCall(upd.expr)) { localSafe.add(upd.name); localRaw.delete(upd.name); }
-      else if (isRawAnthropicExpr(upd.expr, localLookup)) { localRaw.add(upd.name); localSafe.delete(upd.name); }
-    }
-    if (n.type === 'ReturnStatement' && n.argument && isRawAnthropicExpr(n.argument, localLookup)) {
-      returnsRaw = true;
-    }
-    return undefined;
-  });
-  return returnsRaw;
-}
-
-function isRawAnthropicExpr(node, lookupState) {
-  const expr = unwrapAwait(node);
-  if (!expr) return false;
-  if (isSafeAnthropicCall(expr)) return false;
-  if (isDirectMessagesCreate(expr)) return true;
-  if (expr.type === 'Identifier') return lookupState(expr.name) === 'raw';
-  if (expr.type === 'ConditionalExpression') {
-    return isRawAnthropicExpr(expr.consequent, lookupState) || isRawAnthropicExpr(expr.alternate, lookupState);
-  }
-  if (expr.type === 'LogicalExpression') {
-    return isRawAnthropicExpr(expr.left, lookupState) || isRawAnthropicExpr(expr.right, lookupState);
-  }
-  if (expr.type === 'CallExpression' && expr.arguments.some((arg) => (
-    (arg.type === 'ArrowFunctionExpression' || arg.type === 'FunctionExpression') && callbackReturnsRawAnthropic(arg, lookupState)
-  ))) {
-    return true;
-  }
-  return false;
+  if (expr.callee?.type === 'Identifier') return expr.callee.name === 'stripThinkingBlocks';
+  return isNamedProp(expr.callee, 'stripThinkingBlocks');
 }
 
 function isMemberLike(node) {
@@ -418,173 +356,57 @@ function isZeroIndex(node) {
   return isMemberLike(node) && node.computed && node.property?.type === 'NumericLiteral' && node.property.value === 0;
 }
 
-function isContentZeroTextMember(node) {
+// Matches `<expr>.content[0].text`, `<expr>.content?.[0]?.text`, and bare
+// destructured `content[0].text` / `content?.[0]?.text`. Returns `{ receiver }`
+// (null for bare `content[0].text`) or null if the node is not a match.
+function matchContentZeroText(node) {
   if (!isNamedProp(node, 'text')) return null;
   if (!isZeroIndex(node.object)) return null;
-  if (!isNamedProp(node.object.object, 'content')) return null;
-  return node.object.object.object;
-}
-
-const FUNCTION_TYPES = new Set([
-  'Program', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod',
-]);
-
-const SCOPE_TYPES = new Set([
-  ...FUNCTION_TYPES, 'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'CatchClause',
-]);
-
-function patternIdentifiers(node, out = []) {
-  if (!node) return out;
-  if (node.type === 'Identifier') out.push(node.name);
-  else if (node.type === 'AssignmentPattern') patternIdentifiers(node.left, out);
-  else if (node.type === 'RestElement') patternIdentifiers(node.argument, out);
-  else if (node.type === 'ArrayPattern') node.elements.forEach((el) => patternIdentifiers(el, out));
-  else if (node.type === 'ObjectPattern') {
-    node.properties.forEach((p) => patternIdentifiers(p.type === 'RestElement' ? p.argument : p.value, out));
-  }
-  return out;
-}
-
-function bindingUpdateFromNode(node) {
-  if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
-    return { name: node.id.name, expr: node.init };
-  }
-  if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier') {
-    return { name: node.left.name, expr: node.right };
-  }
+  const target = node.object.object;
+  if (isNamedProp(target, 'content')) return { receiver: target.object };
+  if (target?.type === 'Identifier' && target.name === 'content') return { receiver: null };
   return null;
 }
 
-function collectParamContentReads(fnNode) {
-  const paramIndex = new Map();
-  (fnNode.params || []).forEach((p, idx) => {
-    if (p?.type === 'Identifier') paramIndex.set(p.name, idx);
-  });
-  if (!paramIndex.size) return [];
-  const reads = [];
-  walkAst(fnNode.body, (child) => {
-    if (FUNCTION_TYPES.has(child.type)) return false;
-    const recv = isContentZeroTextMember(child);
-    if (recv?.type === 'Identifier' && paramIndex.has(recv.name)) {
-      reads.push({ index: paramIndex.get(recv.name), line: child.loc?.start?.line || 1 });
+function astHasRawAnthropicCall(ast) {
+  let found = false;
+  walkAst(ast.program, (node) => {
+    if (found) return false;
+    if (node.type !== 'CallExpression') return undefined;
+    const callee = node.callee;
+    if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') { found = true; return false; }
+    if (isNamedProp(callee, 'createIbMessage') || isNamedProp(callee, 'finalMessage')) { found = true; return false; }
+    if ((isNamedProp(callee, 'create') || isNamedProp(callee, 'stream')) && isNamedProp(callee.object, 'messages')) {
+      found = true;
+      return false;
     }
     return undefined;
   });
-  return reads;
+  return found;
 }
 
-function collectHoistedHelpers(ast) {
-  const fnParamReads = new Map();
-  const add = (name, fnNode) => {
-    const reads = collectParamContentReads(fnNode);
-    if (!reads.length) return;
-    if (!fnParamReads.has(name)) fnParamReads.set(name, []);
-    fnParamReads.get(name).push(...reads);
-  };
-  walkAst(ast.program, (node) => {
-    if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier') add(node.id.name, node);
-    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init && FUNCTION_TYPES.has(node.init.type)) {
-      add(node.id.name, node.init);
-    }
-  });
-  return fnParamReads;
-}
-
-const BRANCH_TYPES = new Set([
-  'IfStatement', 'ConditionalExpression', 'SwitchStatement', 'TryStatement',
-  'ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement',
-  'LogicalExpression',
-]);
-
+// Strict inline rule: any server file that directly invokes Anthropic SDK
+// responses (messages.create, messages.stream, finalMessage, createIbMessage)
+// may NOT read `content[0].text` directly (member or destructured) unless the
+// immediate receiver is `stripThinkingBlocks(...)`. Everything else uses
+// `anthropicText(resp)` from server/services/llm/call.js.
 function checkBlindAnthropicContentZero(file, src, ast) {
   if (!CONTENT_ZERO_PRECHECK_RX.test(src) || !RAW_ANTHROPIC_PRECHECK_RX.test(src)) return [];
   const lines = src.split('\n');
-  if (!ast) return matchLines(src, /\.content\??\.?\[0\]\??\.text\b/);
+  if (!ast) return matchLines(src, CONTENT_ZERO_PRECHECK_RX);
+  if (!astHasRawAnthropicCall(ast)) return [];
 
-  const scopeStack = [];
-  const fnParamReads = collectHoistedHelpers(ast);
-  const seenLines = new Set();
   const hits = [];
-
-  const recordHit = (line) => {
+  const seenLines = new Set();
+  walkAst(ast.program, (node) => {
+    const matched = matchContentZeroText(node);
+    if (!matched) return;
+    if (matched.receiver && isStripThinkingCall(matched.receiver)) return;
+    const line = node.loc?.start?.line || 1;
     if (seenLines.has(line)) return;
     seenLines.add(line);
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
-  };
-
-  const setBinding = (name, state, declare, inBranch) => {
-    const scope = declare
-      ? scopeStack[scopeStack.length - 1]
-      : (scopeStack.slice().reverse().find((s) => s.has(name)) || scopeStack[scopeStack.length - 1]);
-    if (!scope) return;
-    const prev = scope.get(name);
-    if (state === 'safe') {
-      scope.set(name, prev === 'raw' && inBranch ? 'raw' : 'safe');
-      return;
-    }
-    if (prev === 'raw' && state !== 'raw') return;
-    scope.set(name, state);
-  };
-
-  const lookupState = (name) => {
-    for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
-      if (scopeStack[i].has(name)) return scopeStack[i].get(name);
-    }
-    return 'other';
-  };
-
-  const checkHelperCalls = (node) => {
-    if (node.type !== 'CallExpression' || node.callee?.type !== 'Identifier') return;
-    const reads = fnParamReads.get(node.callee.name);
-    if (!reads) return;
-    for (const read of reads) {
-      if (isRawAnthropicExpr(node.arguments[read.index], lookupState)) recordHit(read.line);
-    }
-  };
-
-  const inspectNode = (node, inBranch) => {
-    if (FUNCTION_TYPES.has(node.type)) {
-      for (const p of node.params || []) {
-        for (const name of patternIdentifiers(p)) setBinding(name, 'other', true, false);
-      }
-    }
-    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && !node.init) {
-      setBinding(node.id.name, 'other', true, false);
-    }
-    const update = bindingUpdateFromNode(node);
-    if (update) {
-      const state = isSafeAnthropicCall(update.expr)
-        ? 'safe'
-        : isRawAnthropicExpr(update.expr, lookupState) ? 'raw' : 'other';
-      setBinding(update.name, state, node.type === 'VariableDeclarator', inBranch);
-    }
-    const receiver = isContentZeroTextMember(node);
-    if (receiver && isRawAnthropicExpr(receiver, lookupState)) recordHit(node.loc?.start?.line || 1);
-    checkHelperCalls(node);
-  };
-
-  function visitNode(node, inBranch) {
-    const opensScope = SCOPE_TYPES.has(node.type);
-    if (opensScope) scopeStack.push(new Map());
-    inspectNode(node, inBranch);
-    const childInBranch = FUNCTION_TYPES.has(node.type) ? false : (inBranch || BRANCH_TYPES.has(node.type));
-    for (const key of Object.keys(node)) {
-      if (SKIP_AST_KEYS.has(key)) continue;
-      visitScoped(node[key], childInBranch);
-    }
-    if (opensScope) scopeStack.pop();
-  }
-
-  function visitScoped(node, inBranch) {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const child of node) visitScoped(child, inBranch);
-      return;
-    }
-    visitNode(node, inBranch);
-  }
-
-  visitScoped(ast.program, false);
+  });
   return hits;
 }
 
@@ -809,7 +631,7 @@ const RULES = [
     id: 'no-blind-anthropic-content-zero',
     scope: 'server',
     message:
-      'Blind content[0].text on raw Anthropic response breaks on always-thinking models. Read via anthropicText() (server/services/llm/call.js) or stripThinkingBlocks() / createDeepMessage() (server/services/llm/deep.js).',
+      'In files calling Anthropic SDK responses directly, never read content[0].text without inline stripThinkingBlocks(...) — use anthropicText() (server/services/llm/call.js) or stripThinkingBlocks(resp).content?.[0]?.text.',
     allowlist: new Set(['server/services/llm/deep.js', 'server/services/llm/call.js']),
     check(file, src, ast) {
       return checkBlindAnthropicContentZero(file, src, ast);
