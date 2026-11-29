@@ -127,7 +127,7 @@ describe('tech-scorecard-siteone-use', () => {
   });
 
   describe('readSiteOneProductUse', () => {
-    test('resolves catalog service labels, service-specific area dimensions, and lawn protocol windows', async () => {
+    test('resolves catalog labels, service-specific areas, excludes lawn visits, and applies once-per-package only on initial visits', async () => {
       const mockConn = {
         raw: jest.fn()
           .mockResolvedValueOnce({
@@ -136,35 +136,25 @@ describe('tech-scorecard-siteone-use', () => {
                 visit_key: 'visit-1',
                 service_type: 'Bora-Care Treatment Service',
                 service_key_snapshot: 'bora_care',
-                lawn_protocol_key: null,
-                lawn_protocol_window_key: null,
                 home_sqft: 2000,
                 lot_sqft: 10000,
                 bed_sqft: 500,
-                lawn_sqft: 6000,
               },
               {
                 visit_key: 'visit-2',
                 service_type: 'Mosquito Treatment',
                 service_key_snapshot: 'mosquito',
-                lawn_protocol_key: null,
-                lawn_protocol_window_key: null,
                 home_sqft: 2000,
                 lot_sqft: 10000, // Mosquito uses lotSqFt (10,000), not home_sqft (2,000)
                 bed_sqft: 500,
-                lawn_sqft: 6000,
               },
               {
-                visit_key: 'visit-3',
+                visit_key: 'visit-3-lawn',
                 service_type: 'Lawn Care',
                 service_key_snapshot: 'lawn_care',
-                lawn_protocol_key: 'st_augustine_annual',
-                lawn_protocol_version: 13,
-                lawn_protocol_window_key: 'round_2',
                 home_sqft: 2000,
                 lot_sqft: 10000,
                 bed_sqft: 500,
-                lawn_sqft: 5000,
               },
               {
                 visit_key: 'visit-4-initial',
@@ -174,7 +164,6 @@ describe('tech-scorecard-siteone-use', () => {
                 home_sqft: 1000,
                 lot_sqft: 5000,
                 bed_sqft: 200,
-                lawn_sqft: 3000,
               },
               {
                 visit_key: 'visit-5-followup',
@@ -184,7 +173,6 @@ describe('tech-scorecard-siteone-use', () => {
                 home_sqft: 1000,
                 lot_sqft: 5000,
                 bed_sqft: 200,
-                lawn_sqft: 3000,
               },
             ],
           })
@@ -243,39 +231,8 @@ describe('tech-scorecard-siteone-use', () => {
           })
           .mockResolvedValueOnce({
             rows: [
-              {
-                protocol_key: 'st_augustine_annual',
-                version: 12,
-                status: 'active',
-                window_key: 'round_2',
-                product_id: 'prod-lawn-old',
-                product_name: 'Old v12 Fert',
-                inventory_unit: 'lb',
-                cost_per_unit: '1.00',
-                cost_unit: 'lb',
-                rate_per_1000: '8',
-                rate_unit: 'lb',
-              },
-              {
-                protocol_key: 'st_augustine_annual',
-                version: 13,
-                status: 'staged',
-                window_key: 'round_2',
-                product_id: 'prod-lawn',
-                product_name: 'LESCO 10-0-22',
-                inventory_unit: 'lb',
-                cost_per_unit: '1.00',
-                cost_unit: 'lb',
-                rate_per_1000: '4', // 4 lb/1000 * 5 = 20 lb
-                rate_unit: 'lb',
-              },
-            ],
-          })
-          .mockResolvedValueOnce({
-            rows: [
               { product_id: 'prod-1', unit: 'gal', bought_qty: '7.28', buy_count: 2 },
               { product_id: 'prod-2', unit: 'fl_oz', bought_qty: '5', buy_count: 1 },
-              { product_id: 'prod-lawn', unit: 'lb', bought_qty: '20', buy_count: 1 },
               { product_id: 'prod-antapex', unit: 'g', bought_qty: '10', buy_count: 1 },
             ],
           }),
@@ -284,20 +241,17 @@ describe('tech-scorecard-siteone-use', () => {
       const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
       expect(res.status).toBe('scored');
       expect(res.score).toBe(100);
-      expect(res.totals.serviceCount).toBe(4);
+      expect(res.totals.serviceCount).toBe(3);
       expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
-      expect(res.products.find((p) => p.productId === 'prod-lawn-old')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
       expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
-      expect(res.products.find((p) => p.productId === 'prod-lawn').expectedQty).toBe(20);
       // Only initial flea visit counts once-per-package Antapex (10 g, not 20 g)
       expect(res.products.find((p) => p.productId === 'prod-antapex').expectedQty).toBe(10);
 
-      // Verify canonical visit CTE runs before technician/date filters and scopes turf profile to primary
+      // Verify canonical visit CTE runs before technician/date filters with primary-property fallback
       const visitSql = mockConn.raw.mock.calls[0][0];
       expect(visitSql).toContain('WITH canonical_records AS');
       expect(visitSql).toContain('customer_properties cp_prim');
-      expect(visitSql).toContain('WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE');
     });
 
     test('rejects invalid technicianId or inverted window', async () => {

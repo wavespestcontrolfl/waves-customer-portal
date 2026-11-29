@@ -295,13 +295,15 @@ function areaForVisit(visit, serviceKey) {
   const areaField = serviceKey && SERVICE_MAP[serviceKey] ? SERVICE_MAP[serviceKey].areaField : 'homeSqFt';
   if (areaField === 'lotSqFt') return Number(visit.lot_sqft || 0);
   if (areaField === 'bedArea') return Number(visit.bed_sqft || 0);
-  if (areaField === 'lawnSqFt') return Number(visit.lawn_sqft || 0);
   return Number(visit.home_sqft || 0);
 }
 
 /**
- * Resolve a non-lawn visit's catalog service name / service key to its service_product_usage rows:
+ * Resolve a non-lawn (pest/structural/mosquito/tree-shrub) visit's catalog service name / key
+ * to its service_product_usage rows:
  * 1) exact lowercase match, 2) trailing " Service" stripped, 3) SERVICE_MAP[key].serviceTypes.
+ * Lawn visits are excluded here because W-2 techs are pest-only under the service-line split
+ * and lawn dosing depends on waveguard-plan-engine.js (nutrient targets, shade gates, blackouts).
  */
 function resolveUsageRowsForVisit(visit, usageByLabel) {
   const serviceKey = resolveServiceKey(visit);
@@ -324,37 +326,6 @@ function resolveUsageRowsForVisit(visit, usageByLabel) {
     if (found) return found;
   }
   return [];
-}
-
-function indexLawnProtocolProducts(rows) {
-  const byPinned = new Map();
-  const byActive = new Map();
-  for (const row of rows) {
-    const pKey = String(row.protocol_key || '').toLowerCase();
-    const wKey = String(row.window_key || '').toLowerCase();
-    if (row.version != null) {
-      const pinnedKey = `${pKey}::v${row.version}::${wKey}`;
-      const list = byPinned.get(pinnedKey) || [];
-      list.push(row);
-      byPinned.set(pinnedKey, list);
-    }
-    if (String(row.status || '').toLowerCase() === 'active') {
-      const activeKey = `${pKey}::${wKey}`;
-      const list = byActive.get(activeKey) || [];
-      list.push(row);
-      byActive.set(activeKey, list);
-    }
-  }
-  return { byPinned, byActive };
-}
-
-function lookupLawnWindowProducts(visit, lawnIndex) {
-  const pKey = String(visit.lawn_protocol_key || '').toLowerCase();
-  const wKey = String(visit.lawn_protocol_window_key || '').toLowerCase();
-  if (visit.lawn_protocol_version != null) {
-    return lawnIndex.byPinned.get(`${pKey}::v${visit.lawn_protocol_version}::${wKey}`) || [];
-  }
-  return lawnIndex.byActive.get(`${pKey}::${wKey}`) || [];
 }
 
 async function isPackageFollowupVisit(visit, conn) {
@@ -417,17 +388,9 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
             ss.followup_source_service_id,
             ss.recurring_parent_id,
             ss.recurring_ongoing,
-            ss.lawn_protocol_key,
-            ss.lawn_protocol_version,
-            ss.lawn_protocol_window_key,
             COALESCE(cp.property_sqft, cp_prim.property_sqft, 0) AS home_sqft,
             COALESCE(cp.lot_sqft, cp_prim.lot_sqft, 0) AS lot_sqft,
-            COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft,
-            CASE
-              WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE
-                THEN COALESCE(ctp.lawn_sqft, cp.property_sqft, cp_prim.property_sqft, 0)
-              ELSE COALESCE(cp.property_sqft, 0)
-            END AS lawn_sqft
+            COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft
        FROM canonical_records cr
        LEFT JOIN scheduled_services ss ON ss.id = cr.scheduled_service_id
        LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = cr.customer_id
@@ -436,7 +399,6 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
         AND cp_prim.customer_id = cr.customer_id
         AND cp_prim.is_primary IS TRUE
         AND cp_prim.active IS TRUE
-       LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = cr.customer_id
       WHERE cr.technician_id = ?
         AND NOT ${VISIT_IS_CALLBACK_SQL('cr')}
         AND ${PERFORMED_OUTCOME_SQL('cr')}
@@ -463,31 +425,6 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
          OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
   )).rows;
 
-  // 2b. Protocol-window products for lawn visits (pinned version regardless of active/staged status)
-  const hasLawnWindowVisits = visitRows.some((v) => v.lawn_protocol_key && v.lawn_protocol_window_key);
-  const lawnProtocolRows = hasLawnWindowVisits
-    ? (await conn.raw(
-      `SELECT lp.protocol_key,
-              lp.version,
-              lp.status,
-              lpw.window_key,
-              lpp.product_id,
-              pc.name AS product_name,
-              pc.inventory_unit,
-              pc.cost_per_unit,
-              pc.cost_unit,
-              lpp.rate_per_1000,
-              lpp.rate_unit
-         FROM lawn_protocol_products lpp
-         JOIN lawn_protocol_windows lpw ON lpw.id = lpp.lawn_protocol_window_id
-         JOIN lawn_protocols lp ON lp.id = lpw.lawn_protocol_id
-         JOIN products_catalog pc ON pc.id = lpp.product_id
-        WHERE lpp.default_in_plan IS TRUE
-          AND lpp.product_id IS NOT NULL
-          AND lpp.rate_per_1000 IS NOT NULL AND lpp.rate_per_1000 > 0`,
-    )).rows
-    : [];
-
   // 3. SiteOne restock movements attributed to this technician in the same ET window
   const buyRows = (await conn.raw(
     `SELECT m.product_id,
@@ -510,21 +447,13 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   )).rows;
 
   const usageByLabel = indexUsageRows(usageRows);
-  const lawnIndex = indexLawnProtocolProducts(lawnProtocolRows);
   const byProduct = new Map();
   const distinctVisits = new Set();
 
   for (const visit of visitRows) {
     const serviceKey = resolveServiceKey(visit);
+    if (isLawnServiceKey(serviceKey)) continue;
     const areaSqFt = areaForVisit(visit, serviceKey);
-    if (isLawnServiceKey(serviceKey)) {
-      if (!visit.lawn_protocol_key || !visit.lawn_protocol_window_key || !(areaSqFt > 0)) continue;
-      for (const row of lookupLawnWindowProducts(visit, lawnIndex)) {
-        const visitUsage = (Number(row.rate_per_1000) * areaSqFt) / 1000;
-        accumulateExpectedProduct(byProduct, distinctVisits, visit.visit_key, row, visitUsage, row.rate_unit);
-      }
-      continue;
-    }
     const mappings = resolveUsageRowsForVisit(visit, usageByLabel);
     const hasOncePerPackage = mappings.some((row) => usageOncePerPackage(row));
     const isFollowup = hasOncePerPackage ? await isPackageFollowupVisit(visit, conn) : false;
