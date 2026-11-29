@@ -26,6 +26,8 @@ import IntegrationHealthSection from "../../components/admin/IntegrationHealthSe
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
 import CostCardsSection from "./CostCardsSection";
 import { trackAdminPageView } from "../../lib/adminUsage";
+import { handleAdminUnauthorized } from "../../lib/adminAuth";
+import { confirmLeaveIfGuarded, registerLeaveGuard } from "../../lib/navigation-guard";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import { DEFAULT_KPI_TARGETS } from "@kpi-targets";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
@@ -37,6 +39,7 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
+  Checkbox,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -61,16 +64,17 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 function adminFetch(path, options = {}) {
+  const sentToken = localStorage.getItem("waves_admin_token");
   return fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+      Authorization: `Bearer ${sentToken}`,
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
   }).then(async (r) => {
     if (r.status === 401) {
-      window.location.href = "/admin/login";
+      handleAdminUnauthorized(sentToken || "");
       throw new Error("Session expired");
     }
     const data = await r.json().catch(() => ({}));
@@ -81,6 +85,39 @@ function adminFetch(path, options = {}) {
     }
     return data;
   });
+}
+
+function useUnsavedLeaveGuard(isDirty) {
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const unregister = registerLeaveGuard(() =>
+      window.confirm("You have unsaved changes. Leave without saving?"),
+    );
+    const handleBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      unregister();
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isDirty]);
+}
+
+function stripUrlSearchParams(keys) {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  const url = new URL(window.location.href);
+  let changed = false;
+  for (const key of keys) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState(window.history.state, "", next);
 }
 
 function Toggle({ checked, onChange, label, description }) {
@@ -175,11 +212,12 @@ export default function SettingsPage() {
   // RENDERED leaf without depending on `tab` state.
   const tabRef = useRef(initialTab);
 
-  const selectTab = (leafKey) => {
+  const selectTab = (leafKey, { force = false } = {}) => {
     // Clicking the already-active leaf (or its parent group) changes
     // nothing rendered — record nothing, matching the shell's no-op
     // guards, or idle re-clicks inflate the leaf counts.
     if (leafKey === tab) return;
+    if (!force && !confirmLeaveIfGuarded()) return;
     setTab(leafKey);
     tabRef.current = leafKey;
     trackAdminPageView({
@@ -247,7 +285,7 @@ export default function SettingsPage() {
   // hooks than during the previous render" (codex P1).
   useEffect(() => {
     if (user && user.role !== "admin" && OWNER_ONLY_SETTINGS_LEAVES.includes(tab)) {
-      selectTab("general");
+      selectTab("general", { force: true });
     }
     // selectTab is stable; errors-only lint config has no exhaustive-deps.
   }, [user, tab]);
@@ -339,7 +377,7 @@ export default function SettingsPage() {
               <dl className="grid gap-3 sm:grid-cols-2">
                 {[
                   { label: "Company", value: "Waves Pest Control" },
-                  { label: "Main phone", value: "(941) 318-7612" },
+                  { label: "Main phone", value: "(941) 297-5749" },
                   { label: "Website", value: "wavespestcontrol.com" },
                   { label: "Service area", value: "Bradenton, Sarasota, Venice, Parrish, LWR, North Port, Port Charlotte" },
                 ].map((field) => (
@@ -363,15 +401,19 @@ export default function SettingsPage() {
                   <div className="break-words text-ui-caption text-ink-secondary">{user?.email} · {user?.role}</div>
                 </div>
               </div>
-              <Link to="/admin/change-password" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "mt-4 gap-2" })}>
-                <KeyRound size={16} aria-hidden /> Change password
-              </Link>
-              {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
-              {user?.twoStep && (
-                <Link to="/admin/two-step" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "mt-4 ml-2 gap-2" })}>
-                  <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
-                </Link>
-              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {!(user?.googleOnly || user?.hasPassword === false) && (
+                  <Link to="/admin/change-password" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+                    <KeyRound size={16} aria-hidden /> Change password
+                  </Link>
+                )}
+                {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
+                {user?.twoStep && (
+                  <Link to="/admin/two-step" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+                    <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
+                  </Link>
+                )}
+              </div>
             </CardBody>
           </Card>
           <Card>
@@ -480,6 +522,42 @@ function gateReadsOn(gate, written) {
   return gate?.readsOn === true;
 }
 
+function GateBlackoutOverride({ blackoutWindow, ready, checked, onCheckedChange, reason, onReasonChange }) {
+  if (!blackoutWindow?.active) return null;
+  return (
+    <div className="space-y-3">
+      <ActionFeedback error>
+        Production restart blackout window active ({blackoutWindow.label}). Changing a gate restarts Railway now and can interrupt scheduled jobs.
+      </ActionFeedback>
+      {ready && (
+        <>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-zinc-900">
+            <Checkbox checked={checked} onChange={(e) => onCheckedChange(e.target.checked)} />
+            <span>Override blackout window</span>
+          </label>
+          {checked && (
+            <Field label="Override reason" required>
+              <Input
+                value={reason}
+                onChange={(e) => onReasonChange(e.target.value)}
+                placeholder="Why this restart cannot wait for the window to clear"
+                autoComplete="off"
+              />
+            </Field>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function gateFlipCommitDisabled({ busy, preview, typedName, expectedName, overrideBlackout, overrideReason }) {
+  if (busy) return true;
+  if (preview?.requireTypedName && typedName !== expectedName) return true;
+  if (preview?.blackoutWindow?.active && (!overrideBlackout || !overrideReason.trim())) return true;
+  return false;
+}
+
 // Two steps (owner 2026-11-06, GATE_SETTINGS_GATE_FLIP): the server records
 // exactly that change as a one-use card; Confirm claims and writes it.
 // Turning a gate on asks for its name to be typed; off is one click.
@@ -488,6 +566,8 @@ function GateFlipDialog({ request, onClose, onDone }) {
   // parent mounts a fresh dialog (keyed by gate and value) for every flip.
   const [state, setState] = useState({ step: "loading", message: "Preparing the change..." });
   const [typedName, setTypedName] = useState("");
+  const [overrideBlackout, setOverrideBlackout] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
   const [busy, setBusy] = useState(false);
   const turnOn = request.value === "true";
   useEffect(() => {
@@ -502,9 +582,14 @@ function GateFlipDialog({ request, onClose, onDone }) {
   const commit = async () => {
     setBusy(true);
     try {
+      const payload = { pendingActionId: preview.pendingActionId, confirmName: typedName };
+      if (preview.blackoutWindow?.active) {
+        payload.overrideBlackout = overrideBlackout;
+        payload.overrideReason = overrideReason.trim();
+      }
       const d = await adminFetch(`/admin/settings/gates/${encodeURIComponent(request.name)}/commit`, {
         method: "POST",
-        body: JSON.stringify({ pendingActionId: preview.pendingActionId, confirmName: typedName }),
+        body: JSON.stringify(payload),
       });
       if (d.success) onDone(request.name, d.value);
       setState(d.success
@@ -521,6 +606,14 @@ function GateFlipDialog({ request, onClose, onDone }) {
 
   const ready = state.step === "ready";
   const offPrereqs = turnOn ? (preview?.prerequisites || []).filter((p) => !p.readsOn) : [];
+  const submitDisabled = gateFlipCommitDisabled({
+    busy,
+    preview,
+    typedName,
+    expectedName: request.name,
+    overrideBlackout,
+    overrideReason,
+  });
   return (
     <Dialog open onClose={busy ? undefined : onClose} size="md">
       <DialogHeader>
@@ -547,6 +640,14 @@ function GateFlipDialog({ request, onClose, onDone }) {
                 It may do nothing until they are on.
               </p>
             )}
+            <GateBlackoutOverride
+              blackoutWindow={preview.blackoutWindow}
+              ready={ready}
+              checked={overrideBlackout}
+              onCheckedChange={setOverrideBlackout}
+              reason={overrideReason}
+              onReasonChange={setOverrideReason}
+            />
             <p className="text-ui-body text-ink-secondary">{preview.redeployNotice}</p>
             {ready && preview.requireTypedName && (
               <Field label="Type the gate name to turn it on">
@@ -560,7 +661,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
       <DialogFooter>
         <Button variant="secondary" onClick={onClose} disabled={busy}>{state.step === "done" ? "Close" : "Cancel"}</Button>
         {ready && (
-          <Button onClick={commit} disabled={busy || (preview.requireTypedName && typedName !== request.name)}>
+          <Button onClick={commit} disabled={submitDisabled}>
             {busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}
           </Button>
         )}
@@ -574,6 +675,10 @@ function FeatureGatesTab() {
   const [flipRequest, setFlipRequest] = useState(null);
   // Values written this visit, shown until a reload reports them as live.
   const [written, setWritten] = useState({});
+  const reloadTimerRef = useRef(null);
+  useEffect(() => () => {
+    if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+  }, []);
   useEffect(() => {
     if (!gates) return;
     setWritten((prev) => {
@@ -644,7 +749,8 @@ function FeatureGatesTab() {
           onDone={(name, value) => {
             setWritten((prev) => ({ ...prev, [name]: value }));
             // Reload once the redeploy is likely live; the written value shows meanwhile.
-            setTimeout(retry, 90 * 1000);
+            if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+            reloadTimerRef.current = setTimeout(retry, 90 * 1000);
           }}
         />
         )}
@@ -746,6 +852,7 @@ function deepMergeConfig(base = {}, override = {}) {
 
 function VisitTimelineSettingsCard() {
   const [config, setConfig] = useState(null);
+  const [savedSnapshot, setSavedSnapshot] = useState(null);
   // A failed read, kept apart from save results so a retry that works leaves
   // no stale error under the card. "Try again" bumps loadAttempt.
   const [loadError, setLoadError] = useState(null);
@@ -763,11 +870,16 @@ function VisitTimelineSettingsCard() {
         if (cancelled) return;
         // A reply with no settings is a failed read, not an endless "Loading".
         if (!data?.config && !data?.defaults) throw new Error("The reply had no settings.");
-        setConfig(data.config || data.defaults);
+        const loaded = data.config || data.defaults;
+        setConfig(loaded);
+        setSavedSnapshot(JSON.stringify(loaded));
       })
       .catch((err) => { if (!cancelled) setLoadError(err.message || "Request failed."); });
     return () => { cancelled = true; };
   }, [loadAttempt]);
+
+  const isDirty = Boolean(config && savedSnapshot !== null && JSON.stringify(config) !== savedSnapshot);
+  useUnsavedLeaveGuard(isDirty);
 
   const update = (patch) => setConfig((current) => ({ ...(current || {}), ...patch }));
 
@@ -780,7 +892,9 @@ function VisitTimelineSettingsCard() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      setConfig(data.config || config);
+      const saved = data.config || config;
+      setConfig(saved);
+      setSavedSnapshot(JSON.stringify(saved));
       setMessage({ text: "Visit Timeline settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save Visit Timeline settings.", error: true });
@@ -797,6 +911,7 @@ function VisitTimelineSettingsCard() {
       // A reply with no settings is an error; it must not blank the card into "Loading".
       if (!data?.config) throw new Error("The reply had no settings.");
       setConfig(data.config);
+      setSavedSnapshot(JSON.stringify(data.config));
       setMessage({ text: "Visit Timeline settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore Visit Timeline settings.", error: true });
@@ -910,6 +1025,8 @@ function OperatingCostsSettingsTab() {
   // no stale error above the form. "Try again" bumps loadAttempt.
   const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useUnsavedLeaveGuard(Object.keys(dirty).length > 0);
 
   useEffect(() => {
     let cancelled = false;
@@ -1104,6 +1221,8 @@ function KpiTargetsSettingsTab() {
   // As in OperatingCostsSettingsTab: a failed read stays apart from save results.
   const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useUnsavedLeaveGuard(Object.keys(dirty).length > 0);
 
   useEffect(() => {
     let cancelled = false;
@@ -1899,6 +2018,7 @@ function DayStartTab() {
 
 function ServiceCoverageSettingsTab() {
   const [config, setConfig] = useState(null);
+  const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [defaults, setDefaults] = useState(null);
   // As in VisitTimelineSettingsCard: a failed read stays apart from save results.
   const [loadError, setLoadError] = useState(null);
@@ -1916,12 +2036,17 @@ function ServiceCoverageSettingsTab() {
       .then((data) => {
         if (cancelled) return;
         if (!data?.config && !data?.defaults) throw new Error("The reply had no settings.");
-        setConfig(data.config || data.defaults);
+        const loaded = data.config || data.defaults;
+        setConfig(loaded);
+        setSavedSnapshot(JSON.stringify(loaded));
         setDefaults(data.defaults || data.config);
       })
       .catch((err) => { if (!cancelled) setLoadError(err.message || "Request failed."); });
     return () => { cancelled = true; };
   }, [loadAttempt]);
+
+  const isDirty = Boolean(config && savedSnapshot !== null && JSON.stringify(config) !== savedSnapshot);
+  useUnsavedLeaveGuard(isDirty);
 
   const update = (patch) => setConfig((current) => deepMergeConfig(current || defaults || {}, patch));
   const currentIntroKey = serviceLine === "default" ? "default" : serviceLine;
@@ -1938,7 +2063,9 @@ function ServiceCoverageSettingsTab() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      setConfig(data.config || config);
+      const saved = data.config || config;
+      setConfig(saved);
+      setSavedSnapshot(JSON.stringify(saved));
       setMessage({ text: "Service Coverage settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save Service Coverage settings.", error: true });
@@ -1952,7 +2079,9 @@ function ServiceCoverageSettingsTab() {
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/service-coverage/reset", { method: "POST" });
-      setConfig(data.config || defaults);
+      const restored = data.config || defaults;
+      setConfig(restored);
+      setSavedSnapshot(JSON.stringify(restored));
       setMessage({ text: "Service Coverage settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore Service Coverage settings.", error: true });
@@ -2199,9 +2328,18 @@ function GbpConnectSection() {
   // Shown in the card, not in a blocking browser alert.
   const [connectError, setConnectError] = useState(null);
 
-  const params = new URLSearchParams(window.location.search);
-  const justConnected =
-    params.get("gbpOAuth") === "success" ? params.get("location") : null;
+  const [oauthBanner] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("gbpOAuth");
+    return {
+      justConnected: status === "success" ? params.get("location") : null,
+      oauthFailed: status === "error",
+    };
+  });
+
+  useEffect(() => {
+    stripUrlSearchParams(["gbpOAuth", "location"]);
+  }, []);
 
   const load = () => {
     setLoading(true);
@@ -2247,8 +2385,13 @@ function GbpConnectSection() {
         </p>
       </CardHeader>
       <CardBody>
-      {justConnected && (
-        <ActionFeedback className="mb-3">Connected {justConnected}. Status below may take a moment to refresh.</ActionFeedback>
+      {oauthBanner.justConnected && (
+        <ActionFeedback className="mb-3">Connected {oauthBanner.justConnected}. Status below may take a moment to refresh.</ActionFeedback>
+      )}
+      {oauthBanner.oauthFailed && (
+        <ActionFeedback error className="mb-3">
+          Google Business Profile connection didn't complete. Please try again.
+        </ActionFeedback>
       )}
       {connectError && <ActionFeedback error className="mb-3">{connectError}</ActionFeedback>}
       {loading ? (
@@ -2292,9 +2435,17 @@ function LinkedInConnectSection() {
   // Shown in the card, not in a blocking browser alert.
   const [connectError, setConnectError] = useState(null);
 
-  const params = new URLSearchParams(window.location.search);
-  const justConnected = params.get("linkedinOAuth") === "success";
-  const oauthFailed = params.get("linkedinOAuth") === "error";
+  const [oauthBanner] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      justConnected: params.get("linkedinOAuth") === "success",
+      oauthFailed: params.get("linkedinOAuth") === "error",
+    };
+  });
+
+  useEffect(() => {
+    stripUrlSearchParams(["linkedinOAuth"]);
+  }, []);
 
   const load = () => {
     setLoading(true);
@@ -2341,10 +2492,10 @@ function LinkedInConnectSection() {
         </p>
       </CardHeader>
       <CardBody>
-      {justConnected && (
+      {oauthBanner.justConnected && (
         <ActionFeedback className="mb-3">LinkedIn connected. Status below may take a moment to refresh.</ActionFeedback>
       )}
-      {oauthFailed && (
+      {oauthBanner.oauthFailed && (
         <ActionFeedback error className="mb-3">
           LinkedIn connection didn't complete. Please try again — sign in as an
           admin of the Waves company page.

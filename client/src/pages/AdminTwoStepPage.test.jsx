@@ -259,4 +259,54 @@ describe('AdminTwoStepPage', () => {
     expect(await screen.findByLabelText('Code from the app')).toBeInTheDocument();
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ currentPassword: 'pw' });
   });
+
+  it('Google-only hire sees Google re-auth instead of a password field and submits setup without currentPassword when recent', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(reply(200, {
+        available: true, enabled: false, enrollmentRequired: false, enforced: false,
+        recoveryCodesRemaining: 0, googleOnly: true, googleReauthValid: true,
+      }))
+      .mockResolvedValueOnce(reply(200, { secret: 'JBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/x', expiresInMinutes: 15 }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByLabelText('Code from the app')).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({});
+  });
+
+  it('Google-only hire with a stale Google sign-in sees Confirm with Google instead of Continue', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(reply(200, {
+        available: true, enabled: false, enrollmentRequired: false, enforced: false,
+        recoveryCodesRemaining: 0, googleOnly: true, googleReauthValid: false,
+      })));
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Confirm with Google' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  });
+
+  it('signing out from Two-Step calls /admin/auth/logout with the bearer token before removing waves_admin_token', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith('/admin/auth/mfa')) {
+        return reply(200, { available: true, enabled: false, enrollmentRequired: true, enforced: true, recoveryCodesRemaining: 0 });
+      }
+      return reply(200, { ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByText('Sign in page')).toBeInTheDocument();
+    expect(store.has('waves_admin_token')).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/auth/logout',
+      expect.objectContaining({
+        method: 'POST',
+        keepalive: true,
+        headers: expect.objectContaining({ Authorization: 'Bearer old-jwt' }),
+      }),
+    );
+  });
 });

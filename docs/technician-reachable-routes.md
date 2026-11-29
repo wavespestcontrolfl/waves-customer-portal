@@ -18,6 +18,8 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 |---|---|---|
 | GET | `/api/admin/access-codes/visits/:visitId` | admin-access-codes |
 | POST | `/api/admin/auth/change-password` | admin-auth |
+| POST | `/api/admin/auth/logout` | admin-auth |
+| POST | `/api/admin/auth/logout-all` | admin-auth |
 | GET | `/api/admin/auth/me` | admin-auth |
 | GET | `/api/admin/auth/mfa` | admin-auth |
 | POST | `/api/admin/auth/mfa/disable` | admin-auth |

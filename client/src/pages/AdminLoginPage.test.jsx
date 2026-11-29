@@ -259,4 +259,30 @@ describe('AdminLoginPage Sign in with Google', () => {
     expect(fetchGoogleSignInEnabled).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Sign in with Google' })).not.toBeInTheDocument();
   });
+
+  it('clears prior account Ask recents and offline pass before storing a fresh staff sign-in', async () => {
+    vi.stubGlobal('localStorage', {
+      get length() { return store.size; },
+      key: (i) => Array.from(store.keys())[i] ?? null,
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: (key) => store.delete(key),
+    });
+    store.set('admin_ib_recents', JSON.stringify(['private owner question']));
+    store.set('ib.favorites.dashboard', JSON.stringify(['secret prompt']));
+    store.set('waves_tech_offline_pass', JSON.stringify({ v: 2, binding: 'old', profile: { id: 'old' } }));
+    vi.stubGlobal('fetch', vi.fn(async () => reply(200, {
+      token: 'new-admin-jwt',
+      user: { id: 'admin-2', role: 'admin' },
+    })));
+    renderAt('/admin/login');
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'admin2@example.test' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret-pass' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(await screen.findByText('Admin home')).toBeInTheDocument();
+    expect(store.get('waves_admin_token')).toBe('new-admin-jwt');
+    expect(store.has('admin_ib_recents')).toBe(false);
+    expect(store.has('ib.favorites.dashboard')).toBe(false);
+    expect(store.has('waves_tech_offline_pass')).toBe(false);
+  });
 });

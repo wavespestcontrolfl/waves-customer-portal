@@ -1,4 +1,4 @@
-import { clearStaffDeviceData } from "../lib/adminAuth";
+import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
@@ -19,7 +19,7 @@ import { useEffect, useRef, useCallback } from "react";
 import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
-import { onInAppAlertTap, registerInAppPush, releaseInAppPush } from "../native/wavesAdminPush";
+import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { cn } from "./ui/cn";
 import { Button } from "./ui";
@@ -282,14 +282,18 @@ export default function AdminLayoutV2() {
     // own guardLink/guardHistory nor any other page's in-app draft guard.
     // Ask the shared registry (client/src/lib/navigation-guard.js) first.
     if (!confirmLeaveIfGuarded()) return;
-    // Waves Admin: this iPhone stops getting staff alerts (needs the token).
-    void releaseInAppPush();
+    // Server logout (clears HttpOnly MFA device cookie + disconnects live
+    // sockets), browser Web Push unsubscribe, and iOS push release all need
+    // the bearer token BEFORE localStorage is cleared.
+    const token = getAdminAuthToken();
+    void notifyServerLogout(token);
+    void releaseWebPushOnSignOut(token);
+    clearStaffDeviceData();
     clearEmailDrafts();
     clearScheduleSaveNotices();
     localStorage.removeItem("waves_admin_token");
     localStorage.removeItem("waves_admin_user");
-    clearStaffDeviceData();
-    refetchFlags().catch(() => {});
+    Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };
 

@@ -1,17 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { clearStaffDeviceData, getAdminAuthToken } from '../lib/adminAuth';
+import {
+  clearStaffDeviceData,
+  getAdminAuthToken,
+  notifyServerLogout,
+  releaseWebPushOnSignOut,
+} from '../lib/adminAuth';
+import {
+  finishGoogleSignIn,
+  googleSignInMessage,
+  startGoogleSignIn,
+} from '../native/wavesAdminGoogleSignIn';
+import { refetchFlags } from '../hooks/useFeatureFlag';
 
-// The same key set useStaffSession clears when a session ends.
+// The same key set useStaffSession clears when a session ends. Device data
+// (including iOS push unregistration) clears BEFORE the token is removed.
 const SESSION_KEYS = ['waves_admin_token', 'adminToken', 'waves_admin_user'];
 function clearStoredSession() {
+  clearStaffDeviceData();
   for (const key of SESSION_KEYS) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }
-  clearStaffDeviceData();
 }
-import { refetchFlags } from '../hooks/useFeatureFlag';
 import {
   ADMIN_FONT,
   AUTH,
@@ -187,34 +198,64 @@ function ScanCard({ setup, code, setCode, error, busy, onSubmit, onCancel }) {
   );
 }
 
+function GoogleReauthBox({ valid, busy, onReauth }) {
+  if (valid) {
+    return (
+      <p role="status" style={{ fontSize: 14, lineHeight: 1.5, color: AUTH.muted, margin: '0 0 16px' }}>
+        Confirmed with your recent Google sign-in.
+      </p>
+    );
+  }
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <p style={{ fontSize: 14, lineHeight: 1.5, color: AUTH.muted, margin: '0 0 12px' }}>
+        Your account signs in with Google. Confirm with your company Google account to continue.
+      </p>
+      <button type="button" disabled={busy} onClick={onReauth} style={{ ...authSecondaryButton, width: '100%' }}>
+        {busy ? 'Opening Google…' : 'Confirm with Google'}
+      </button>
+    </div>
+  );
+}
+
 const SETUP_COPY = {
   first: {
     title: 'Set up two-step sign-in',
     intro: 'After your password, Waves Admin will ask for a 6-digit code from an authenticator app on your phone. Confirm your password to start.',
+    googleIntro: 'After signing in with Google, Waves Admin will ask for a 6-digit code from an authenticator app on your phone.',
   },
   replace: {
     title: 'Replace your authenticator',
     intro: 'Use this when you get a new phone. Your old authenticator stops working once the new one is confirmed.',
+    googleIntro: 'Use this when you get a new phone. Your old authenticator stops working once the new one is confirmed.',
   },
 };
 
-function SetupCard({ replacing, needsCode, form, setField, error, busy, onSubmit, onCancel }) {
+function SetupCard({ replacing, needsCode, googleOnly, googleReauthValid, onGoogleReauth, form, setField, error, busy, onSubmit, onCancel }) {
   const copy = SETUP_COPY[replacing ? 'replace' : 'first'];
+  const submitDisabled = busy || (googleOnly && !googleReauthValid);
   return (
     <form onSubmit={onSubmit} style={cardStyle}>
       <h2 style={headingStyle}>{copy.title}</h2>
-      <p style={introStyle}>{copy.intro}</p>
-      <PasswordField id="two-step-setup-password" value={form.password} onChange={setField('password')} />
+      <p style={introStyle}>{googleOnly ? copy.googleIntro : copy.intro}</p>
+      {googleOnly
+        ? <GoogleReauthBox valid={googleReauthValid} busy={busy} onReauth={onGoogleReauth} />
+        : <PasswordField id="two-step-setup-password" value={form.password} onChange={setField('password')} />}
       {needsCode && <CodeField id="two-step-setup-code" label="Code from your current authenticator" allowRecovery value={form.code} onChange={setField('code')} />}
       <ErrorBox message={error} />
-      <button type="submit" disabled={busy} style={primaryButton(busy)}>{busy ? 'Starting…' : 'Continue'}</button>
+      <button type="submit" disabled={submitDisabled} style={{ ...primaryButton(busy), opacity: submitDisabled ? 0.6 : 1 }}>
+        {busy ? 'Starting…' : 'Continue'}
+      </button>
       {replacing && <button type="button" onClick={onCancel} style={{ ...linkButton, color: AUTH.muted }}>Cancel</button>}
     </form>
   );
 }
 
-function OverviewCards({ status, notice, form, setField, errorFor, busy, onReplace, onRegenerate, onTurnOff }) {
+function OverviewCards({ status, notice, form, setField, errorFor, busy, onReplace, onRegenerate, onTurnOff, onGoogleReauth }) {
   const remaining = status.recoveryCodesRemaining;
+  const googleOnly = status.googleOnly === true;
+  const googleReauthValid = status.googleReauthValid === true;
+  const offDisabled = busy || (googleOnly && !googleReauthValid);
   return (
     <>
       <div style={cardStyle}>
@@ -235,10 +276,18 @@ function OverviewCards({ status, notice, form, setField, errorFor, busy, onRepla
       {!status.enforced && (
         <form onSubmit={onTurnOff} style={cardStyle}>
           <h2 style={{ ...headingStyle, fontSize: 16 }}>Turn off</h2>
-          <PasswordField id="two-step-off-password" value={form.offPassword} onChange={setField('offPassword')} />
+          {googleOnly
+            ? <GoogleReauthBox valid={googleReauthValid} busy={busy} onReauth={onGoogleReauth} />
+            : <PasswordField id="two-step-off-password" value={form.offPassword} onChange={setField('offPassword')} />}
           <CodeField id="two-step-off-code" label="Code from your authenticator" allowRecovery value={form.offCode} onChange={setField('offCode')} />
           <ErrorBox message={errorFor('off')} />
-          <button type="submit" disabled={busy} style={{ ...primaryButton(busy), background: AUTH.card, color: AUTH.text, border: `1px solid ${AUTH.control}` }}>Turn off two-step sign-in</button>
+          <button
+            type="submit"
+            disabled={offDisabled}
+            style={{ ...primaryButton(busy), background: AUTH.card, color: AUTH.text, border: `1px solid ${AUTH.control}`, opacity: offDisabled ? 0.6 : 1 }}
+          >
+            Turn off two-step sign-in
+          </button>
         </form>
       )}
     </>
@@ -316,7 +365,7 @@ export default function AdminTwoStepPage() {
     }
     adoptSession(data, authToken);
     if (!response.ok) {
-      throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: response.status });
+      throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: response.status, code: data.code });
     }
     return data;
   };
@@ -381,17 +430,49 @@ export default function AdminTwoStepPage() {
   // Replacing asks for the current code, except right after a recovery-code
   // sign-in (the lost-phone path; the server allows it for a short window).
   const replaceNeedsCode = Boolean(status?.enabled && !status.replaceWithoutCode);
+  const googleOnly = status?.googleOnly === true;
+
+  const handleGoogleReauth = async () => {
+    setBusy(true);
+    busyRef.current = true;
+    setFailure({ at: '', message: '' });
+    try {
+      const outcome = await startGoogleSignIn({ next: '/admin/two-step' });
+      if (!outcome) return;
+      if (outcome.error) throw new Error(googleSignInMessage(outcome.error));
+      const data = await finishGoogleSignIn(outcome.result);
+      if (data.error) throw new Error(googleSignInMessage(data.error));
+      if (data.mfaRequired && data.challengeToken) {
+        navigate('/admin/login?next=%2Fadmin%2Ftwo-step', { replace: true });
+        return;
+      }
+      if (data.token) {
+        localStorage.setItem('waves_admin_token', data.token);
+        if (data.user) localStorage.setItem('waves_admin_user', JSON.stringify(data.user));
+        setToken(data.token);
+        await loadStatus(data.token);
+      }
+    } catch (err) {
+      setFailure({ at: status?.enabled && view !== 'setup' ? 'off' : 'setup', message: err.message });
+    } finally {
+      setBusy(false);
+      busyRef.current = false;
+    }
+  };
+
   const startSetup = submit('setup', async () => {
     let data;
     try {
-      data = await call('/totp/setup', {
-        method: 'POST',
-        body: { currentPassword: form.password, ...(replaceNeedsCode ? { code: form.code.trim() } : {}) },
-      });
+      const body = googleOnly
+        ? { ...(replaceNeedsCode ? { code: form.code.trim() } : {}) }
+        : { currentPassword: form.password, ...(replaceNeedsCode ? { code: form.code.trim() } : {}) };
+      data = await call('/totp/setup', { method: 'POST', body });
     } catch (err) {
-      // The recovery-code window may have closed while the page sat open:
-      // re-read it so the current-code field comes back.
-      if (status.replaceWithoutCode && err.status === 400) await loadStatus();
+      // The recovery-code or Google re-auth window may have closed while the
+      // page sat open: re-read status so the prompt updates.
+      if ((status.replaceWithoutCode && err.status === 400) || err.code === 'GOOGLE_REAUTH_REQUIRED') {
+        await loadStatus();
+      }
       throw err;
     }
     setSetup(data);
@@ -434,12 +515,24 @@ export default function AdminTwoStepPage() {
   });
 
   const turnOff = async (event) => {
-    if (!window.confirm('Turn off two-step sign-in? Your account will be protected by its password alone.')) {
+    const confirmText = googleOnly
+      ? 'Turn off two-step sign-in? Your account will rely on Google sign-in alone.'
+      : 'Turn off two-step sign-in? Your account will be protected by its password alone.';
+    if (!window.confirm(confirmText)) {
       event.preventDefault();
       return;
     }
     await submit('off', async () => {
-      const data = await call('/disable', { method: 'POST', body: { currentPassword: form.offPassword, code: form.offCode.trim() } });
+      let data;
+      try {
+        const body = googleOnly
+          ? { code: form.offCode.trim() }
+          : { currentPassword: form.offPassword, code: form.offCode.trim() };
+        data = await call('/disable', { method: 'POST', body });
+      } catch (err) {
+        if (err.code === 'GOOGLE_REAUTH_REQUIRED') await loadStatus();
+        throw err;
+      }
       // The server signed out every earlier session; this one continues on
       // the fresh token unless another tab changed the session meanwhile.
       let current = token;
@@ -473,8 +566,11 @@ export default function AdminTwoStepPage() {
   };
 
   const signOut = () => {
+    const activeToken = getAdminAuthToken();
+    void notifyServerLogout(activeToken);
+    void releaseWebPushOnSignOut(activeToken);
     clearStoredSession();
-    refetchFlags().catch(() => {});
+    Promise.resolve(refetchFlags()).catch(() => {});
     navigate('/admin/login', { replace: true });
   };
 
@@ -507,6 +603,9 @@ export default function AdminTwoStepPage() {
         <SetupCard
           replacing={status.enabled}
           needsCode={replaceNeedsCode}
+          googleOnly={googleOnly}
+          googleReauthValid={status.googleReauthValid === true}
+          onGoogleReauth={handleGoogleReauth}
           form={form}
           setField={setField}
           error={errorFor('setup')}
@@ -527,6 +626,7 @@ export default function AdminTwoStepPage() {
         onReplace={() => show('setup')}
         onRegenerate={newRecoveryCodes}
         onTurnOff={turnOff}
+        onGoogleReauth={handleGoogleReauth}
       />
     );
   };

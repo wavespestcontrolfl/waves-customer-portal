@@ -27,17 +27,23 @@ import {
   cn,
 } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { handleAdminUnauthorized } from "../../lib/adminAuth";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 function adminFetch(path, options = {}) {
+  const sentToken = localStorage.getItem("waves_admin_token");
   return fetch(`${API_BASE}${path}`, {
     headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+      Authorization: `Bearer ${sentToken}`,
       "Content-Type": "application/json",
     },
     ...options,
   }).then((r) => {
+    if (r.status === 401) {
+      handleAdminUnauthorized(sentToken || "");
+      throw new Error("Session expired");
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   });
@@ -160,9 +166,22 @@ export default function ToolHealthPage() {
   );
 }
 
+function resolvePdfStatus(pdfRenderer) {
+  if (!pdfRenderer) return "idle";
+  if (pdfRenderer.status) return pdfRenderer.status;
+  const succeeded = pdfRenderer.succeeded || 0;
+  const failed = pdfRenderer.terminalFailed || 0;
+  if (succeeded + failed === 0) return "idle";
+  if (pdfRenderer.successRate != null && pdfRenderer.successRate < 0.95) return "critical";
+  if (failed > 0) return "warning";
+  return "ok";
+}
+
 function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setExpanded }) {
-  const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts } =
+  const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts, liveCircuitBreakers } =
     data;
+  const pdfStatus = resolvePdfStatus(pdfRenderer);
+  const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
 
   return (
     <div className="space-y-5">
@@ -184,7 +203,11 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
             <Metric label="Total calls" value={summary.total.toLocaleString()} />
             <Metric label="Success rate" value={pct(1 - summary.errorRate)} />
             <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
-            <Metric label="Circuit trips" value={summary.circuitOpenCount} alert={summary.circuitOpenCount > 0} />
+            <Metric
+              label={liveCircuitOpen ? "Circuit trips (open now)" : "Circuit trips"}
+              value={summary.circuitOpenCount}
+              alert={summary.circuitOpenCount > 0 || liveCircuitOpen}
+            />
             <Metric
               label="Avg duration"
               value={summary.avgDurationMs ? `${summary.avgDurationMs}ms` : "—"}
@@ -207,10 +230,15 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
       )}
 
       {pdfRenderer && (
-        <Card>
-          <CardHeader>
-            <CardTitle>PDF render success rate</CardTitle>
-            <p className="mt-1 text-ui-body text-ink-secondary">The last hour, whatever window is selected.</p>
+        <Card className={pdfStatus === "critical" ? "border-alert-fg" : undefined}>
+          <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle>PDF render success rate</CardTitle>
+              <p className="mt-1 text-ui-body text-ink-secondary">The last hour, whatever window is selected.</p>
+            </div>
+            <Badge tone={statusTone(pdfStatus)} dot>
+              {statusLabel(pdfStatus)}
+            </Badge>
           </CardHeader>
           <CardBody>
             <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">

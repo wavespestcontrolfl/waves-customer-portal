@@ -7397,6 +7397,10 @@ const RETIRED = new Set([
   'GATE_AI_BLOG_WRITER',
 ]);
 const INVERTED_GATE_RE = /_(OFF|DISABLE|DISABLED|KILL_SWITCH)$/;
+// Positive-polarity features whose English noun ends in _OFF ("time off",
+// "autopay off" staff capability). Built from parts so knownGateCatalog() and
+// scripts/lib/gate-scan.js do not create phantom gate entries.
+const POSITIVE_OFF_GATES = new Set(['PAYROLL_TIME_OFF', 'IB_STAFF_AUTOPAY_OFF'].map((s) => `GATE_${s}`));
 let gateCatalogCache = null;
 
 function knownGateCatalog() {
@@ -7440,7 +7444,7 @@ function knownGateCatalog() {
     // Inverted (negative-polarity) gates: 'true' DISABLES the named thing
     // (GATE_IB_WRITES_DISABLED=true turns writes off), so the bar
     // never presents 'true' as "on" for these.
-    const inverted = INVERTED_GATE_RE.test(name);
+    const inverted = INVERTED_GATE_RE.test(name) && !POSITIVE_OFF_GATES.has(name);
     catalog.set(name, { name, kind, boolean: kind === 'boolean', inverted, reader, description: doc ? doc.description : null });
   }
   gateCatalogCache = catalog;
