@@ -42,9 +42,9 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   // (addedServiceKeys). Only the server replay branches set them.
   'savedEstimateReplay',
   'addedServiceKeys',
-  // GATE_LAWN_COST_PLUS_LIST rollout state and its knob snapshot: written by the
+  // Lawn cost-plus list replay state and its knob snapshot: written by the
   // engine's pricingMetadata stamp and injected by the saved-estimate replay.
-  // A posted copy (here or as services.lawn.costPlusList) must never beat the gate.
+  // A posted copy (here or as services.lawn.costPlusList) must never arm it.
   'lawnCostPlusList',
   'lawnCostPlusListBasis',
   // The lawn minimum per visit after discounts a saved quote was priced with
@@ -77,6 +77,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'year1PrepayNoPercent',
   // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): server-derived from its own stamp, same rule.
   'legacyTermiteBaitPercentDiscount',
+  // Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): server-derived from its own stamp, same rule.
+  'legacyLawnMinRaiseList',
 ]);
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;

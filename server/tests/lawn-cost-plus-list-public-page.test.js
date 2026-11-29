@@ -1,9 +1,9 @@
-// GATE_LAWN_COST_PLUS_LIST on the customer estimate page (buildPricingBundle):
+// Saved cost-plus lawn quotes on the customer estimate page (buildPricingBundle):
 // a saved cost-plus quote shows the list price as the anchor and the
 // discounted price as what the customer pays (the full WaveGuard discount
 // since owner 2026-11-02; a quote saved while the 35% floor was armed keeps
-// its floor price), and a later gate or knob change does not move a quote
-// that was already sent.
+// its floor price), and a later knob change does not move a quote that was
+// already sent.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => next(),
@@ -17,7 +17,6 @@ const { buildPricingBundle } = require('../routes/estimate-public');
 const { generateEstimate } = require('../services/pricing-engine');
 const { LAWN_PRICING_V2 } = require('../services/pricing-engine/constants');
 
-const GATE = 'GATE_LAWN_COST_PLUS_LIST';
 const SENT = { status: 'sent', sent_at: new Date('2026-10-01T12:00:00Z'), viewed_at: null };
 const inputs = (services) => ({
   homeSqFt: 2000,
@@ -43,30 +42,27 @@ async function pageLawnRow(engineInputs, engineResult, tier) {
   return { bundle, row };
 }
 
-let priorGate;
 let liveCostPlus;
 beforeEach(() => {
-  priorGate = process.env[GATE];
   liveCostPlus = JSON.parse(JSON.stringify(LAWN_PRICING_V2.costPlusList));
-  process.env[GATE] = 'true';
 });
 afterEach(() => {
   LAWN_PRICING_V2.costPlusList = liveCostPlus;
-  if (priorGate === undefined) delete process.env[GATE];
-  else process.env[GATE] = priorGate;
 });
 
 describe('a saved cost-plus quote on the customer estimate page', () => {
   test('one service: the customer pays the list price, $77 a visit', async () => {
     const engineInputs = inputs({ lawn: LAWN });
-    const { row } = await pageLawnRow(engineInputs, generateEstimate(engineInputs), 'Bronze');
+    const saved = generateEstimate({ ...engineInputs, lawnCostPlusList: true });
+    const { row } = await pageLawnRow(engineInputs, saved, 'Bronze');
     expect(row.perTreatment).toBe(77);
     expect(row.displayPrice).toBe(77);
   });
 
   test('Platinum: the anchor is the list price and the full 20% discount applies', async () => {
     const engineInputs = inputs(FOUR);
-    const { bundle, row } = await pageLawnRow(engineInputs, generateEstimate(engineInputs), 'Platinum');
+    const saved = generateEstimate({ ...engineInputs, lawnCostPlusList: true });
+    const { bundle, row } = await pageLawnRow(engineInputs, saved, 'Platinum');
     expect(bundle.combinedRecurring.waveGuardTierLabel).toBe('Platinum');
     expect(row.perTreatment).toBe(77);
     // 20% off $77 = $61.60 a visit ($554.40 a year), below the $584.71 floor.
@@ -76,7 +72,7 @@ describe('a saved cost-plus quote on the customer estimate page', () => {
 
   test('Platinum saved while the 35% floor was armed keeps the floor price', async () => {
     const engineInputs = inputs(FOUR);
-    const sentUnderFloor = generateEstimate({ ...engineInputs, useLawnCostFloor: true });
+    const sentUnderFloor = generateEstimate({ ...engineInputs, lawnCostPlusList: true, useLawnCostFloor: true });
     const { row } = await pageLawnRow(engineInputs, sentUnderFloor, 'Platinum');
     expect(row.perTreatment).toBe(77);
     // The floor is $584.71 a year = $64.97 a visit.
@@ -84,11 +80,10 @@ describe('a saved cost-plus quote on the customer estimate page', () => {
     expect(row.monthly).toBe(48.73);
   });
 
-  test('a later gate-off or knob edit does not move the sent quote', async () => {
+  test('a later knob edit does not move the sent quote while new quotes stay off', async () => {
     const engineInputs = inputs(FOUR);
-    const saved = generateEstimate(engineInputs);
-    const sentUnderFloor = generateEstimate({ ...engineInputs, useLawnCostFloor: true });
-    delete process.env[GATE];
+    const saved = generateEstimate({ ...engineInputs, lawnCostPlusList: true });
+    const sentUnderFloor = generateEstimate({ ...engineInputs, lawnCostPlusList: true, useLawnCostFloor: true });
     LAWN_PRICING_V2.costPlusList.listMargin = 0.6;
     const { row } = await pageLawnRow(engineInputs, saved, 'Platinum');
     expect(row.perTreatment).toBe(77);

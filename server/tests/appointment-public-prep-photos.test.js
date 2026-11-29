@@ -272,7 +272,10 @@ async function withServer(fn) {
   // prove the route itself never leaked a foreign error's message assert
   // against THIS body, not a passthrough of err.message.
   app.use((err, _req, res, _next) => res.status(500).json({ error: 'Internal server error' }));
-  const server = app.listen(0);
+  const server = await new Promise((resolve, reject) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    s.once('error', reject);
+  });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try { return await fn(baseUrl); } finally { await new Promise((r) => server.close(r)); }
 }
@@ -315,7 +318,7 @@ describe('POST /api/public/appointment/:token/photos', () => {
     if (prevPrep === undefined) delete process.env.GATE_VISIT_PREP_PHOTOS; else process.env.GATE_VISIT_PREP_PHOTOS = prevPrep;
   });
 
-  // reservice-public.js (GATE_RESERVICE_PHOTOS) and schedule.js call these
+  // reservice-public.js and schedule.js call these
   // through require('./appointment-public'); their own suites mock this
   // module, so the real export surface is pinned here.
   test('exports the visit-prep helpers other photo routes reuse', () => {

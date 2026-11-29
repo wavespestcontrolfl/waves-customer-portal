@@ -77,12 +77,13 @@ function estimateLawnFloorArmed(estData = {}) {
   return null;
 }
 
-// Lawn cost-plus list mode (GATE_LAWN_COST_PLUS_LIST). Server-written evidence
-// only: the engine's own pricingMetadata stamp (the mode plus the knob snapshot
-// it priced with). A browser-posted option or stored input is never evidence.
-// An estimate that priced a lawn line (or had one opted out) and carries no
-// stamp was priced before the mode existed: it pins OFF. An estimate that
-// never priced a lawn pins nothing, so a lawn added later follows the live gate.
+// Lawn cost-plus list mode (saved-quote replay; live env gate retired).
+// Server-written evidence only: the engine's own pricingMetadata stamp (the
+// mode plus the knob snapshot it priced with). A browser-posted option or
+// stored input is never evidence. An estimate that priced a lawn line (or had
+// one opted out) and carries no stamp was priced before the mode existed: it
+// pins OFF. An estimate that never priced a lawn pins nothing, so a lawn added
+// later prices off the market table.
 function savedLawnCostPlusSignal(estData) {
   const roots = [estData?.result, estData?.engineResult, estData].filter(Boolean);
   const pricedLawn = roots.some((r) => [].concat(r.lineItems || []).some((li) => li?.service === 'lawn_care')
@@ -477,6 +478,15 @@ function savedLegacyTermiteBaitPercentDiscountSignal(rawEstData) {
   return { legacyTermiteBaitPercentDiscount: flag };
 }
 
+// Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): quotes saved Nov 6-28 (#7709) inflated the
+// crossed-out list price so the discounted price landed on the minimum. Its own stamp, same freeze as every rule stamp above:
+// a priced estimate with no stamp predates the rule and replays that inflated list byte-identically (readRuleStamp: true);
+// a new quote stamps false and keeps its real list.
+function savedLegacyLawnMinRaiseListSignal(rawEstData) {
+  const { flag } = readRuleStamp(normalizeStored(rawEstData), 'legacyLawnMinRaiseList');
+  return { legacyLawnMinRaiseList: flag };
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -590,6 +600,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyLawnOneLane', (data) => savedLegacyLawnOneLaneSignal(data).legacyLawnOneLane],
   ['legacySpecialty1126', (data) => savedLegacySpecialty1126Signal(data).legacySpecialty1126],
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
+  ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -674,6 +685,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacyLawnOneLaneSignal(estData));
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
+  Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -717,6 +729,7 @@ module.exports = {
   savedLegacyLawnOneLaneSignal,
   savedLegacySpecialty1126Signal,
   savedLegacyTermiteBaitPercentDiscountSignal,
+  savedLegacyLawnMinRaiseListSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,

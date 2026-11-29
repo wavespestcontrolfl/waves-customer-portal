@@ -604,7 +604,7 @@ app.use('/api/public/reservice', require('./middleware/no-store').noStore, (req,
   }
   next();
 });
-// Re-service photo uploads (GATE_RESERVICE_PHOTOS): same pre-parser 404 as
+// Re-service photo uploads (GATE_VISIT_PREP_PHOTOS): same pre-parser 404 as
 // the appointment route's visitPrepPreParserGuard above.
 app.use('/api/public/reservice', require('./routes/reservice-public').reservicePhotosPreParserGuard);
 app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
@@ -969,6 +969,7 @@ app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-a
 app.use('/api/admin/payroll', require('./routes/admin-payroll'));
 app.use('/api/admin/tech-protocol-audits', require('./routes/admin-tech-protocol-audit'));
 app.use('/api/admin/tech-rewards-scoreboard', require('./routes/admin-tech-rewards-scoreboard'));
+app.use('/api/admin/tech-truck-photo-checks', require('./routes/admin-tech-truck-photo-check'));
 app.use('/api/admin/access-codes', require('./routes/admin-access-codes'));
 app.use('/api/admin/customer-geocodes', require('./routes/admin-customer-geocodes'));
 app.use('/api/admin/dashboard', adminDashboardRoutes);
@@ -1237,6 +1238,7 @@ app.use('/api/admin/timesheets', require('./routes/admin-timesheet-approval'));
 app.use('/api/tech/timetracking', require('./routes/tech-timetracking'));
 app.use('/api/tech/payroll', require('./routes/tech-payroll'));
 app.use('/api/tech/rewards-scoreboard', require('./routes/tech-rewards-scoreboard'));
+app.use('/api/tech/truck-photo-check', require('./routes/tech-truck-photo-check'));
 app.use('/api/admin/leads', require('./routes/admin-leads'));
 app.use('/api/admin/consultations', require('./routes/admin-consultations'));
 app.use('/api/admin/equipment-maintenance', require('./routes/admin-equipment-maintenance'));

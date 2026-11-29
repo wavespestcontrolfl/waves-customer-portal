@@ -217,9 +217,9 @@ describe("CallLogTabV2 synced transcript", () => {
     );
   }
 
-  it("renders clickable segments when the gate is on and clicking seeks the recording", async () => {
+  it("renders clickable segments and clicking seeks the recording", async () => {
     localStorage.setItem("waves_admin_token", "staff-jwt");
-    stubCalls({ calls: [CALL], transcript_sync_enabled: true });
+    stubCalls({ calls: [CALL] });
     renderTab();
 
     fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
@@ -241,7 +241,7 @@ describe("CallLogTabV2 synced transcript", () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (String(url).includes("route-calibration")) return { ok: true, json: async () => ({}) };
       calls += 1;
-      if (calls === 1) return { ok: true, json: async () => ({ calls: [CALL], transcript_sync_enabled: true }) };
+      if (calls === 1) return { ok: true, json: async () => ({ calls: [CALL] }) };
       throw new Error("network down");
     }));
     renderTab();
@@ -258,20 +258,11 @@ describe("CallLogTabV2 synced transcript", () => {
   });
 
   it("falls back to plain text when the stored segments no longer match the transcript", async () => {
-    stubCalls({ calls: [{ ...CALL, transcription: "Agent: Waves Pest Control.\nCaller: I want to cancel my lawn plan." }], transcript_sync_enabled: true });
+    stubCalls({ calls: [{ ...CALL, transcription: "Agent: Waves Pest Control.\nCaller: I want to cancel my lawn plan." }] });
     renderTab();
     fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
     expect(screen.queryByRole("button", { name: /Speaker/ })).not.toBeInTheDocument();
     expect(screen.getByText(/cancel my lawn plan/)).toBeInTheDocument();
-  });
-
-  it("keeps the plain transcript when the gate is off", async () => {
-    stubCalls({ calls: [CALL], transcript_sync_enabled: false });
-    renderTab();
-
-    fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
-    expect(screen.queryByRole("button", { name: /Speaker/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/I need a termite inspection/)).toBeInTheDocument();
   });
 });
 

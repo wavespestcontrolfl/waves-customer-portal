@@ -7,7 +7,7 @@
  * secondary property, the rental still flagged primary, and the mirror +
  * pending quarterlies needing a by-hand swap).
  *
- * Two lanes, both behind GATE_CALL_PROPERTY_ROLE:
+ * Two lanes:
  *  - FILL (applied directly): a classified occupancy lands on a row whose
  *    occupancy_type is still 'unknown' — fill-only, same doctrine as the
  *    #3399 enrichment COALESCE writes, trivially reversible in admin.

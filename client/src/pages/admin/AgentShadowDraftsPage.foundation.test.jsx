@@ -408,3 +408,47 @@ it('offers Resume for failed current-channel Gemini runs and hides it for stale 
   expect(await screen.findByRole('button', { name: 'Run exam — Gemini (measure)' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Resume failed run/ })).not.toBeInTheDocument();
 });
+
+it('renders Handed to staff for draft_abstained and shows safe-reply accuracy separately from auto-handle share', async () => {
+  mockShadowData(undefined, async (url) => {
+    if (url.endsWith('/shadow-scores')) {
+      return {
+        intents: [{
+          intent: 'general_customer_sms_needs_review',
+          drafts: 12,
+          judged: 10,
+          verdicts: { equivalent: 7, draft_abstained: 3 },
+          safeReply: { sendable: 7, written: 7, unsafe: 0, rate: 1 },
+          autoHandle: { written: 7, abstained: 3, share: 0.7 },
+          avg: { overall: 8.8 },
+        }],
+      };
+    }
+    if (url.includes('/shadow-drafts')) {
+      return {
+        drafts: [{
+          id: 'draft-abstain-ui',
+          customerName: 'Sam Rivera',
+          intent: 'general_customer_sms_needs_review',
+          inboundMessage: 'Can I get a custom discount?',
+          draftResponse: '',
+          createdAt: '2026-11-29T12:00:00Z',
+          judgment: {
+            verdict: 'draft_abstained',
+            scores: null,
+            humanReplied: true,
+            humanReplyText: 'Let me check with Adam and follow up.',
+            notes: 'AI intentionally abstained and handed off to staff (no reply drafted).',
+            judgedAt: '2026-11-29T18:00:00Z',
+          },
+        }],
+      };
+    }
+    return undefined;
+  });
+
+  render(<AgentShadowDraftsPage />);
+  expect(await screen.findByText('Handed to staff')).toBeInTheDocument();
+  expect(screen.getByText(/safe reply \(7\/7\)/)).toBeInTheDocument();
+  expect(screen.getByText(/handled \(3 staff\)/)).toBeInTheDocument();
+});

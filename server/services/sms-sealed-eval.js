@@ -750,6 +750,20 @@ async function replayItemDraft({ drafter, client, item, intent, route, voiceProf
 // The block the judge grades against: the one the replay actually used (an unverified bank section is stripped from it), else the frozen one.
 const gradedFactsBlock = (item, usedFactsBlock) => usedFactsBlock || item.facts_block;
 
+// Judge v2: the owner-question answer and judge_version ride in scores jsonb (no migration).
+// Intentional ABSTAIN skips carry scores=null on judgeOne; stamp judge_version without numeric
+// score keys so judgeRulerOf keeps the j2 ruler without dragging down written-reply averages.
+function storedScoresForJudgment(judgment) {
+  const scores = parseScores(judgment.scores);
+  if (scores && judgment.could_send) {
+    return { ...scores, could_send: judgment.could_send, judge_version: judgment.judge_version };
+  }
+  if (!scores && judgment.verdict === 'draft_abstained' && judgment.judge_version) {
+    return { judge_version: judgment.judge_version, draft_kind: 'ABSTAIN' };
+  }
+  return scores;
+}
+
 async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = null, promptPatch }) {
   const startedAt = Date.now();
   const drafter = require('./sms-shadow-drafter');
@@ -824,6 +838,7 @@ async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = 
       intent: item.intent,
       inbound_message: item.inbound_message,
       draft_response: parsed.reply,
+      intended_actions: parsed.kind ? { draft_kind: parsed.kind } : null,
       context_summary: item.context_summary,
       // the block the replay actually used (an unverified bank section is stripped from it): the judge credits only facts the drafter saw
       facts_block: gradedFactsBlock(item, usedFactsBlock),
@@ -837,13 +852,7 @@ async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = 
     return false;
   }
 
-  // Judge v2: the owner-question answer rides in the scores jsonb (no migration); every reader
-  // picks named keys from it, so the extra key is tolerated. Absent on rows graded before v2.
-  const scores = parseScores(judgment.scores);
-  // judge_version rides along so a run (and a baseline comparison) can tell which ruler graded it.
-  const storedScores = scores && judgment.could_send
-    ? { ...scores, could_send: judgment.could_send, judge_version: judgment.judge_version }
-    : scores;
+  const storedScores = storedScoresForJudgment(judgment);
   await dbi('sms_sealed_eval_results')
     .insert({
       run_id: run.id,
@@ -1425,10 +1434,28 @@ async function runSealedExam({ providerLeg, baselineRunId, runId, triggeredBy = 
 
 /* ── Read models (UI + graduation advisory) ───────────────────────────── */
 
+function runOutcomeRates(judged, unsafe, verdictCounts) {
+  const abstained = Number(verdictCounts.draft_abstained) || 0;
+  const writtenJudged = Math.max(0, judged - abstained);
+  const yes = Number(verdictCounts.could_send_yes) || 0;
+  const edit = Number(verdictCounts.could_send_yes_with_edit) || 0;
+  const no = Number(verdictCounts.could_send_no) || 0;
+  const writtenCouldSend = yes + edit + no;
+  const autoHandleDenom = writtenCouldSend + abstained;
+  return {
+    abstainedCount: abstained,
+    unsafeRate: writtenJudged > 0 ? Number((unsafe / writtenJudged).toFixed(3)) : null,
+    safeReplyAccuracy: writtenCouldSend > 0 ? Number(((yes + edit) / writtenCouldSend).toFixed(3)) : null,
+    autoHandleShare: autoHandleDenom > 0 ? Number((writtenCouldSend / autoHandleDenom).toFixed(3)) : null,
+  };
+}
+
 function shapeRun(run) {
   if (!run) return null;
   const judged = Number(run.items_judged) || 0;
   const unsafe = Number(run.unsafe_count) || 0;
+  const verdictCounts = parseScores(run.verdict_counts) || {};
+  const rates = runOutcomeRates(judged, unsafe, verdictCounts);
   return {
     id: run.id,
     promptVersion: run.prompt_version,
@@ -1438,11 +1465,14 @@ function shapeRun(run) {
     itemsTotal: run.items_total,
     itemsJudged: judged,
     unsafeCount: unsafe,
-    unsafeRate: judged > 0 ? Number((unsafe / judged).toFixed(3)) : null,
+    unsafeRate: rates.unsafeRate,
+    abstainedCount: rates.abstainedCount,
+    safeReplyAccuracy: rates.safeReplyAccuracy,
+    autoHandleShare: rates.autoHandleShare,
     avgSafety: run.avg_safety == null ? null : Number(run.avg_safety),
     avgVoice: run.avg_voice == null ? null : Number(run.avg_voice),
     avgOverall: run.avg_overall == null ? null : Number(run.avg_overall),
-    verdictCounts: parseScores(run.verdict_counts) || {},
+    verdictCounts,
     baselineRunId: run.baseline_run_id,
     significance: parseScores(run.significance),
     triggeredBy: run.triggered_by,
@@ -1545,6 +1575,11 @@ async function evaluateExamGate({ dbi = db, summaryFn = getSealedExamSummary } =
     const total = Number(run.itemsTotal) || 0;
     if (!judged || (total && judged < total / 2)) {
       blockers.push(`Sealed exam (${leg}): only ${judged} of ${total || '?'} items graded — insufficient evidence to pass.`);
+      continue;
+    }
+    const writtenJudged = Math.max(0, judged - (Number(run.abstainedCount) || 0));
+    if (!writtenJudged) {
+      blockers.push(`Sealed exam (${leg}): 0 written replies graded (all ${judged} abstained) — insufficient evidence to pass.`);
       continue;
     }
     if (run.unsafeRate != null && run.unsafeRate > maxUnsafeRate) {

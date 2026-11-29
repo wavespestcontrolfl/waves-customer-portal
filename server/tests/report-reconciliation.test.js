@@ -1,12 +1,11 @@
 /**
- * Pre-submit report reconciliation (GATE_REPORT_RECONCILE_PROMPT, dark —
- * owner ruling 2026-08-04 on the #3159 architecture escalation): the AI
- * body is generated from the typed fields, the tech can keep editing them
- * afterwards, and nothing re-runs. Instead of the render-time guards
- * silently degrading the copy (or a missed pattern publishing a stale
- * number), the completion route surfaces the contradiction to the tech —
- * regenerate or confirm — BEFORE anything freezes. Uses the same matcher
- * functions as the report pipeline: one source, no drift.
+ * Pre-submit report reconciliation (owner ruling 2026-08-04 on the #3159
+ * architecture escalation): the AI body is generated from the typed fields,
+ * the tech can keep editing them afterwards, and nothing re-runs. Instead of
+ * the render-time guards silently degrading the copy (or a missed pattern
+ * publishing a stale number), the completion route surfaces the contradiction
+ * to the tech — regenerate or confirm — BEFORE anything freezes. Uses the same
+ * matcher functions as the report pipeline: one source, no drift.
  */
 const { reportReconciliationIssues } = require('../services/service-report/report-reconciliation');
 const { reportReconcileBlockPayload } = require('../services/complete-scheduled-service');
@@ -108,13 +107,7 @@ describe('reportReconciliationIssues', () => {
   });
 });
 
-describe('reportReconcileBlockPayload (route gate)', () => {
-  const prevGate = process.env.GATE_REPORT_RECONCILE_PROMPT;
-  afterEach(() => {
-    if (prevGate === undefined) delete process.env.GATE_REPORT_RECONCILE_PROMPT;
-    else process.env.GATE_REPORT_RECONCILE_PROMPT = prevGate;
-  });
-
+describe('reportReconcileBlockPayload', () => {
   const contradicting = {
     isIncompleteVisit: false,
     reportReconcileConfirmed: false,
@@ -123,13 +116,7 @@ describe('reportReconcileBlockPayload (route gate)', () => {
     companionFindings: [trapping({ trap_visit_type: 'Follow-up check', traps_checked: 6 })],
   };
 
-  test('dark by default — no block while the gate is off', () => {
-    delete process.env.GATE_REPORT_RECONCILE_PROMPT;
-    expect(reportReconcileBlockPayload(contradicting)).toBeNull();
-  });
-
-  test('gate on: contradictions 409 with the messages in the error string', () => {
-    process.env.GATE_REPORT_RECONCILE_PROMPT = 'true';
+  test('contradictions 409 with the messages in the error string', () => {
     const block = reportReconcileBlockPayload(contradicting);
     expect(block).toMatchObject({
       status: 409,
@@ -141,7 +128,6 @@ describe('reportReconcileBlockPayload (route gate)', () => {
   });
 
   test('a confirmed resubmit and an incomplete visit both pass through', () => {
-    process.env.GATE_REPORT_RECONCILE_PROMPT = 'true';
     expect(reportReconcileBlockPayload({ ...contradicting, reportReconcileConfirmed: true }))
       .toBeNull();
     expect(reportReconcileBlockPayload({ ...contradicting, isIncompleteVisit: true }))
@@ -149,7 +135,6 @@ describe('reportReconcileBlockPayload (route gate)', () => {
   });
 
   test('a checker error fails OPEN — the prompt must never strand a completion', () => {
-    process.env.GATE_REPORT_RECONCILE_PROMPT = 'true';
     expect(reportReconcileBlockPayload({
       ...contradicting,
       companionFindings: [{ get values() { throw new Error('boom'); } }],

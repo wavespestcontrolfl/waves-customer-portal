@@ -466,3 +466,61 @@ describe('shadow judge baseline isolation', () => {
     expect(q.where).toHaveBeenCalledWith('message_drafts.draft_trigger', 'inbound');
   });
 });
+
+describe('draftMacPostVisitRevision ($0 Mac late runner)', () => {
+  const { draftMacPostVisitRevision, MAC_POST_VISIT_SOURCE } = require('../services/sms-post-visit-redraft');
+  const CANDIDATE = {
+    customerId: 'cust-mac-1',
+    serviceRecordId: 'rec-mac-1',
+    smsLogId: 'sms-mac-1',
+    fromPhone: '+19415550122',
+    inboundMessage: 'Did the tech spray the backyard?',
+    inboundAt: new Date('2026-11-29T14:00:00Z'),
+    priorDraftId: 'draft-prior-1',
+    intent: { intent: 'general_customer_sms_needs_review', confidence: 0.9 },
+    schedulingIntent: false,
+    hasMedia: false,
+    window: { start: new Date('2026-11-29T05:00:00Z'), end: new Date('2026-11-30T05:00:00Z') },
+  };
+
+  test('refuses when live Railway GATE_SMS_POST_VISIT_REDRAFT is on so Mac and live never race', async () => {
+    const draftFn = jest.fn();
+    const out = await draftMacPostVisitRevision({
+      candidate: CANDIDATE,
+      gates: { smsPostVisitRedraftLive: () => true },
+      draftFn,
+    });
+    expect(out).toEqual({ skipped: 'live_post_visit_redraft_on' });
+    expect(draftFn).not.toHaveBeenCalled();
+  });
+
+  test('drafts shadow post-visit revision stamped with mac_late_post_visit when live gate is off', async () => {
+    const dbh = makeDb({
+      message_drafts: [chain({ first: null })],
+      customers: [chain({ result: [{ id: 'cust-mac-1', phone: '+19415550122' }] })],
+      sms_log: [chain({ first: null })],
+    });
+    const draftFn = jest.fn(async () => 'draft-rev-mac-1');
+    const lockFn = jest.fn(async (_key, fn) => fn());
+    const loadPendingFn = jest.fn(async () => [{ id: 'm1', source: 'canonical', legacy_id: 'sms-mac-1' }]);
+    const out = await draftMacPostVisitRevision({
+      candidate: CANDIDATE,
+      dbh,
+      gates: { smsPostVisitRedraftLive: () => false },
+      draftFn,
+      lockFn,
+      threadHasLiveAnswerFn: jest.fn(async () => null),
+      loadPendingFn,
+    });
+    expect(out).toEqual({ drafted: true, draftId: 'draft-rev-mac-1', supersedesDraftId: 'draft-prior-1' });
+    expect(draftFn).toHaveBeenCalledWith(expect.objectContaining({
+      smsLogId: 'sms-mac-1',
+      draftTrigger: POST_VISIT_TRIGGER,
+      supersedesDraftId: 'draft-prior-1',
+      serviceRecordId: 'rec-mac-1',
+      liveEta: false,
+      skipAutoSend: true,
+      source: MAC_POST_VISIT_SOURCE,
+    }));
+  });
+});

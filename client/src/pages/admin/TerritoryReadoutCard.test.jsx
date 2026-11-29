@@ -4,7 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TerritoryReadoutCard from "./TerritoryReadoutCard";
 
-// Territories read-out (GATE_TERRITORY_READOUT, build 3): rows grouped per technician with a
+// Territories read-out (build 3): rows grouped per technician with a
 // total, per-week numbers over the server's weeks, and a plain failure line.
 describe("TerritoryReadoutCard", () => {
   beforeEach(() => { vi.stubGlobal("fetch", vi.fn()); });

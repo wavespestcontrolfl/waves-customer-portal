@@ -48,6 +48,9 @@ const LOCKOUT_MS = 15 * 60 * 1000;
 // without a second code for this long (the lost-phone path: the last code
 // must not leave the account unrecoverable).
 const RECOVERY_SESSION_REPLACE_MS = 30 * 60 * 1000;
+// A Google-only staff hire (no password by design, owner ruling) authorizes
+// two-step setup / turn-off with a fresh Google sign-in within this window.
+const GOOGLE_REAUTH_WINDOW_SECONDS = 10 * 60;
 const ISSUER = 'Waves Pest Control';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -503,6 +506,19 @@ function recoverySessionCanReplace(decoded, nowMs = Date.now()) {
     && nowMs < decoded.mfaRecoveryUntil * 1000;
 }
 
+function isGoogleOnlyStaff(tech) {
+  return Boolean(tech && tech.google_only_login_at && !tech.password_hash);
+}
+
+// True when the session carries a recent Google OAuth sign-in timestamp
+// (within GOOGLE_REAUTH_WINDOW_SECONDS, tolerating minor clock skew).
+function hasRecentGoogleAuth(decoded, nowMs = Date.now()) {
+  const at = Number(decoded?.googleAuthAt);
+  if (!Number.isFinite(at) || at <= 0) return false;
+  const nowSec = Math.floor(nowMs / 1000);
+  return at <= nowSec + 60 && (nowSec - at) <= GOOGLE_REAUTH_WINDOW_SECONDS;
+}
+
 async function status(tech, decoded) {
   let remaining = 0;
   if (mfaEnabled(tech)) {
@@ -513,6 +529,7 @@ async function status(tech, decoded) {
       .first();
     remaining = Number(row?.n || 0);
   }
+  const googleOnly = isGoogleOnlyStaff(tech);
   return {
     available: adminMfaLive(),
     enabled: mfaEnabled(tech),
@@ -521,12 +538,15 @@ async function status(tech, decoded) {
     recoveryCodesRemaining: remaining,
     // The page asks for no current code when replacing from such a session.
     replaceWithoutCode: mfaEnabled(tech) && recoverySessionCanReplace(decoded),
+    googleOnly,
+    googleReauthValid: googleOnly && hasRecentGoogleAuth(decoded),
   };
 }
 
 module.exports = {
   adminMfaEnforceLive,
   adminMfaLive,
+  GOOGLE_REAUTH_WINDOW_SECONDS,
   LOCKOUT_MS,
   MAX_FAILED_ATTEMPTS,
   PENDING_SETUP_TTL_MS,
@@ -537,7 +557,9 @@ module.exports = {
   enrollmentRequired,
   generateRecoveryCodes,
   hasMfaKey,
+  hasRecentGoogleAuth,
   hotp,
+  isGoogleOnlyStaff,
   matchTotpStep,
   mfaEnabled,
   normalizeRecoveryCode,

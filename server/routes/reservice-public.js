@@ -23,18 +23,11 @@
  *   over the same booking_config advance-days window, around the CUSTOMER's
  *   coordinates. When both lanes are open the browse list is computed at the
  *   LONGER lane duration so every offered slot commits cleanly for either.
- *   Passes rankProfile:'reservice' to buildBookingAvailability — with
- *   GATE_RESERVICE_RANK_AFTER_NEW live (owner ruling 2026-09-24: new-customer
- *   bookings get first pick of open time), the suggested strip and each
- *   day's is_best_fit badge rank packed slots against existing stops ahead
- *   of empty-day slots, with a 5-business-day latency guard; the offered
- *   slot set itself (days[].slots) never changes. Gate off: byte-identical
- *   (see reserviceAvailabilityPayload below — every availability object on
- *   this route carries `rank_profile: 'reservice'` ONLY while the gate is
- *   actually live, omitted entirely when it's off, so the client's own
- *   "keep the ranked strip after a search" behavior keys off that flag
- *   rather than the route, and the kill switch genuinely restores the old
- *   UI).
+ *   Passes rankProfile:'reservice' to buildBookingAvailability (owner ruling
+ *   2026-09-24: new-customer bookings get first pick of open time) — the
+ *   suggested strip and each day's is_best_fit badge rank packed slots against
+ *   existing stops ahead of empty-day slots, with a 5-business-day latency
+ *   guard; the offered slot set itself (days[].slots) never changes.
  *
  * POST /:token/find-slots — Waves AI date/time search. Same parser the
  *   reschedule page uses (parseWhen), clamped to the booking window on both
@@ -86,23 +79,10 @@ const {
   pestLabels,
 } = require('../services/reservice-request');
 
-// GATE_RESERVICE_DETAILS_REQUIRED: GET's detailsRequired key and POST's
-// blank-box refusal. Off = byte-identical to before this gate existed.
-function detailsRequired() {
-  return require('../config/feature-gates').reserviceDetailsRequiredLive();
-}
-
-// GATE_RESERVICE_PHOTOS (+ GATE_VISIT_PREP_PHOTOS): the commit response's
-// prepPhotos key and the photo upload route below. Off = byte-identical.
+// GATE_VISIT_PREP_PHOTOS: the commit response's prepPhotos key and the photo
+// upload route below. Off = byte-identical.
 function photosEnabled() {
-  return require('../config/feature-gates').reservicePhotosLive();
-}
-
-// GATE_RESERVICE_PEST_CHIPS (nested inside reserviceSelfServe — see
-// feature-gates.js): GET's optional pestChoices key and POST's `pests`
-// normalization. Off = byte-identical to before this gate existed.
-function pestChipsEnabled() {
-  return require('../config/feature-gates').isEnabled('reservicePestChips');
+  return require('../config/feature-gates').visitPrepPhotosLive();
 }
 
 // Token-keyed customer data (name, availability around their address) —
@@ -288,13 +268,10 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
     ...(offer ? { surface: 'reservice' } : {}),
     // Self-serve surface — enforce the notice window (owner ruling 2026-09-23).
     selfServeNotice: true,
-    // Re-service rank profile (GATE_RESERVICE_RANK_AFTER_NEW, owner ruling
-    // 2026-09-24): only takes effect when the gate is live — see
-    // buildBookingAvailability's own doc comment. Passed unconditionally so
-    // every browse/search/commit-revalidation call on this route (the only
-    // caller of buildAvailabilityForCustomer) opts in the same way; it never
-    // filters the offered slot set, so the commit-time re-validation below
-    // still accepts exactly what days[].slots offers.
+    // Re-service rank profile (owner ruling 2026-09-24): passed unconditionally
+    // so every browse/search/commit-revalidation call on this route opts in the
+    // same way; it never filters the offered slot set, so the commit-time
+    // re-validation below still accepts exactly what days[].slots offers.
     rankProfile: 'reservice',
     // This route's commit (line ~533 below) is createSelfBooking — while
     // bookInsertionOffersLive() is live it re-verifies with traffic and
@@ -318,14 +295,7 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
 }
 
 // The one shape every availability response on this route sends — GET,
-// find-slots, and both SLOT_TAKEN refreshes. `rank_profile` (buildBookingAvailability
-// -> applyReserviceProfile's rankProfileFields) rides along ONLY when
-// GATE_RESERVICE_RANK_AFTER_NEW was actually live for this build; omitted
-// entirely when it's off, so a gate flip restores a byte-identical payload.
-// The client (ScheduleFlowPage.jsx) keys its "keep the ranked strip visible
-// after an AI search" exception on this flag rather than on the route/flow
-// name, so the kill switch actually restores the old UI (pre-push audit r3
-// P1 on #4926).
+// find-slots, and both SLOT_TAKEN refreshes.
 function reserviceAvailabilityPayload(availability, range) {
   return {
     slots: availability.slots,
@@ -395,14 +365,12 @@ router.get('/:token', async (req, res, next) => {
         : (bookableLanes.length === 0 ? 'already_booked' : 'bookable'),
       customerFirstName: customer.first_name || null,
       lanes,
-      // Gate off: key omitted entirely — byte-identical to before this gate
-      // existed (Codex-review contract other reservice payload fields use,
-      // e.g. `rank_profile` above).
-      ...(pestChipsEnabled() && bookableLanes.length
-        ? { pestChoices: Object.fromEntries(bookableLanes.map((key) => [key, RESERVICE_PEST_CHOICES[key]])) }
+      ...(bookableLanes.length
+        ? {
+          pestChoices: Object.fromEntries(bookableLanes.map((key) => [key, RESERVICE_PEST_CHOICES[key]])),
+          detailsRequired: true,
+        }
         : {}),
-      // GATE_RESERVICE_DETAILS_REQUIRED off: key omitted (byte-identical).
-      ...(detailsRequired() && bookableLanes.length ? { detailsRequired: true } : {}),
     };
     if (bookableLanes.length === 0) {
       return res.json({ ...base, availability: null });
@@ -533,8 +501,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
   const details = typeof req.body?.details === 'string'
     ? req.body.details.trim().slice(0, MAX_DETAILS_LENGTH)
     : '';
-  // Gate off: ignored outright, regardless of what a crafted body sends.
-  const requestedPests = pestChipsEnabled() ? normalizeRequestPests(req.body?.pests, lane) : null;
+  const requestedPests = normalizeRequestPests(req.body?.pests, lane);
   const requestedPestLabels = requestedPests ? pestLabels(requestedPests, lane) : [];
 
   try {
@@ -544,7 +511,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     // Owner 2026-10-02: any text counts; a pest chip alone does not replace
     // it. Checked only after the token resolves, so an unknown token stays
     // the generic 404 whatever the body holds.
-    if (detailsRequired() && !details) {
+    if (!details) {
       return res.status(400).json({
         error: 'Tell us what you\'re seeing so your tech comes prepared.',
         code: 'DETAILS_REQUIRED',
@@ -632,16 +599,9 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       slot_start: slot.start_time,
       slot_end: slot.end_time,
       technician_id: slot.technician_id || null,
-      // Pest chips (gated) fold into the same customer-visible line the
-      // details box always produced; the plain no-pests fallbacks are
-      // untouched.
       customer_notes: requestedPestLabels.length
-        ? (details
-          ? `Re-service request (${requestedPestLabels.join(', ')}): ${details}`
-          : `Re-service request: ${requestedPestLabels.join(', ')}`)
-        : (details
-          ? `Re-service request: ${details}`
-          : 'Re-service requested via self-serve link'),
+        ? `Re-service request (${requestedPestLabels.join(', ')}): ${details}`
+        : `Re-service request: ${details}`,
       source: 'reservice_link',
       // Server-resolved trust context — the token IS the identity proof
       // (same bearer posture as /reschedule). No pricing, no funnel gates.
@@ -657,13 +617,9 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         // The exact location the availability rebuild above resolved.
         ...(rebuildLocation ? { expectedLocation: { lat: rebuildLocation.lat, lng: rebuildLocation.lng } } : {}),
         // Clean re-service request storage (migration 20260927100000) — the
-        // customer's own words (or null), always stamped from the details
-        // box; `pests` is null unless GATE_RESERVICE_PEST_CHIPS is live.
-        // createSelfBooking only writes these columns when they exist
-        // (hasColumn guard), so a deploy ahead of the migration is inert.
-        ...(details || requestedPestLabels.length ? {
-          customerRequest: { text: details || null, source: 'picker', pests: requestedPests },
-        } : {}),
+        // customer's own words and normalized pest chips. createSelfBooking
+        // only writes these columns when they exist (hasColumn guard).
+        customerRequest: { text: details, source: 'picker', pests: requestedPests },
       },
     });
 
@@ -738,7 +694,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         .where({ self_booking_id: result.body?.booking?.id })
         .first('id', 'reschedule_token');
       if (serviceRow?.reschedule_token) rescheduleUrl = `/reschedule/${serviceRow.reschedule_token}`;
-      // GATE_RESERVICE_PHOTOS: offer the photo form for the visit just
+      // GATE_VISIT_PREP_PHOTOS: offer the photo form for the visit just
       // booked. Advisory only — the upload route re-proves everything.
       if (serviceRow?.id && photosEnabled()) prepPhotos = await reservicePhotoOffer(serviceRow.id, customer);
     } catch (err) {
@@ -937,7 +893,7 @@ function ringReserviceBookedLater(customer) {
     .catch((err) => logger.warn(`[reservice-public] re-service bell failed for customer ${customer.id}: ${err.message}`));
 }
 
-// ── Re-service photos (GATE_RESERVICE_PHOTOS) ──────────────────────────────
+// ── Re-service photos (GATE_VISIT_PREP_PHOTOS) ─────────────────────────────
 // Optional photos for the re-service visit the customer just booked (owner
 // 2026-10-02). Storage, caps, dedupe, the tech Visit Brief, the office feed
 // item and the tech alert are visit-prep's own (services/visit-prep.js via

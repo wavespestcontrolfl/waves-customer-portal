@@ -29,6 +29,10 @@ const DEFAULT_POLICY = {
   programStartsAt: null,
   // Reviews a technician can be paid for in one ET calendar month (owner 2026-11-20 D4: 15). null = no cap.
   monthlyCapCount: null,
+  // Owner 2026-11-27: once a technician reaches stepThresholdCount reviews in an ET calendar month (8),
+  // every counted review that month pays stepAmountCents (2000 = $20). Both null = no step.
+  stepThresholdCount: null,
+  stepAmountCents: null,
 };
 
 const PAYOUT_ELIGIBLE_SOURCES = ['google_review'];
@@ -96,6 +100,21 @@ function normalizeMonthlyCap(value) {
   return Number.isInteger(value) && value >= 1 && value <= 1000 ? value : null;
 }
 
+// Owner 2026-11-27: monthly step threshold (2..1000) and stepped rate (> amountCents, <= PG integer max)
+// work strictly as a pair. Lenient reads normalize incomplete or contradictory pairs to null/null.
+function normalizeStepFields({ amountCents, monthlyCapCount, stepThresholdCount, stepAmountCents }) {
+  const threshold = Number.isInteger(stepThresholdCount) && stepThresholdCount >= 2 && stepThresholdCount <= 1000
+    ? stepThresholdCount
+    : null;
+  const amount = Number.isInteger(stepAmountCents) && stepAmountCents >= 0 && stepAmountCents <= 2147483647
+    ? stepAmountCents
+    : null;
+  if (threshold === null || amount === null) return { stepThresholdCount: null, stepAmountCents: null };
+  if (amount <= amountCents) return { stepThresholdCount: null, stepAmountCents: null };
+  if (monthlyCapCount !== null && threshold > monthlyCapCount) return { stepThresholdCount: null, stepAmountCents: null };
+  return { stepThresholdCount: threshold, stepAmountCents: amount };
+}
+
 function parsePolicy(value) {
   if (!value) return { ...DEFAULT_POLICY };
   try {
@@ -103,14 +122,22 @@ function parsePolicy(value) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ...DEFAULT_POLICY };
     }
+    const amountCents = Math.max(0, toInt(parsed.amountCents, DEFAULT_POLICY.amountCents));
+    const monthlyCapCount = normalizeMonthlyCap(parsed.monthlyCapCount);
     return {
       ...DEFAULT_POLICY,
       ...parsed,
-      amountCents: Math.max(0, toInt(parsed.amountCents, DEFAULT_POLICY.amountCents)),
+      amountCents,
       minRating: Math.max(1, Math.min(5, toInt(parsed.minRating, DEFAULT_POLICY.minRating))),
       eligibleSources: PAYOUT_ELIGIBLE_SOURCES,
       programStartsAt: normalizedIsoDate(parsed.programStartsAt) || null,
-      monthlyCapCount: normalizeMonthlyCap(parsed.monthlyCapCount),
+      monthlyCapCount,
+      ...normalizeStepFields({
+        amountCents,
+        monthlyCapCount,
+        stepThresholdCount: parsed.stepThresholdCount,
+        stepAmountCents: parsed.stepAmountCents,
+      }),
     };
   } catch {
     return { ...DEFAULT_POLICY };
@@ -228,7 +255,36 @@ const POLICY_FIELD_CHECKS = {
   requireCustomerMatchForGoogle: (v) => typeof v === 'boolean',
   programStartsAt: (v) => v === null || (typeof v === 'string' && normalizedIsoDate(v) !== null),
   monthlyCapCount: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1000),
+  stepThresholdCount: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 2 && v <= 1000),
+  stepAmountCents: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 2147483647),
 };
+
+function assertValidStepCrossFields(policy) {
+  const hasThreshold = policy.stepThresholdCount !== null;
+  const hasAmount = policy.stepAmountCents !== null;
+  if (!hasThreshold && !hasAmount) return;
+  if (hasThreshold !== hasAmount) {
+    throw operationalError(
+      'The review bonus settings "stepThresholdCount" and "stepAmountCents" must both be set or both be null',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  if (policy.stepAmountCents <= policy.amountCents) {
+    throw operationalError(
+      'The review bonus setting "stepAmountCents" must be greater than "amountCents"',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  if (policy.monthlyCapCount !== null && policy.stepThresholdCount > policy.monthlyCapCount) {
+    throw operationalError(
+      'The review bonus setting "stepThresholdCount" cannot exceed "monthlyCapCount"',
+      422,
+      'review_policy_invalid',
+    );
+  }
+}
 
 /** Checks the fields present in `fields` and returns them normalized; throws a 422 on any bad one. */
 function checkPolicyFields(fields) {
@@ -249,7 +305,9 @@ function checkPolicyFields(fields) {
 
 /** A whole policy: absent fields take the defaults, every present field must be valid. Throws on a bad one. */
 function validatePolicyStrict(fields) {
-  return { ...DEFAULT_POLICY, ...checkPolicyFields(fields), eligibleSources: PAYOUT_ELIGIBLE_SOURCES };
+  const policy = { ...DEFAULT_POLICY, ...checkPolicyFields(fields), eligibleSources: PAYOUT_ELIGIBLE_SOURCES };
+  assertValidStepCrossFields(policy);
+  return policy;
 }
 
 /**
@@ -321,8 +379,130 @@ async function lockTechnicianCap(conn, technicianIds) {
   }
 }
 
-// Every policy field a full replacement must carry (eligibleSources is fixed by the code).
-const REPLACEMENT_FIELDS = Object.keys(DEFAULT_POLICY).filter((key) => key !== 'eligibleSources');
+// Every policy field a full replacement must carry (eligibleSources is fixed by the code;
+// stepThresholdCount and stepAmountCents stay optional on replace: true and default to null).
+const OPTIONAL_REPLACEMENT_FIELDS = new Set(['eligibleSources', 'stepThresholdCount', 'stepAmountCents']);
+const REPLACEMENT_FIELDS = Object.keys(DEFAULT_POLICY).filter((key) => !OPTIONAL_REPLACEMENT_FIELDS.has(key));
+
+function compareMonthlyPayouts(a, b) {
+  const paidDiff = (b.status === 'paid' ? 1 : 0) - (a.status === 'paid' ? 1 : 0);
+  if (paidDiff !== 0) return paidDiff;
+  if (a.earned_at && b.earned_at) {
+    const timeDiff = asDate(a.earned_at).getTime() - asDate(b.earned_at).getTime();
+    if (timeDiff !== 0) return timeDiff;
+  } else {
+    const aDay = a.earned_on || '';
+    const bDay = b.earned_on || '';
+    if (aDay !== bDay) return aDay < bDay ? -1 : 1;
+  }
+  const aId = String(a.id || '');
+  const bId = String(b.id || '');
+  if (aId === bId) return 0;
+  return aId < bId ? -1 : 1;
+}
+
+function payoutEarnedOn(payout) {
+  if (isDateOnlyString(payout.earned_on)) return payout.earned_on.trim();
+  return payout.earned_at ? etBusinessDate(payout.earned_at) : null;
+}
+
+function lookupPaidLineAmount(paidLineAmountByPayoutId, payoutId) {
+  if (!paidLineAmountByPayoutId) return undefined;
+  if (paidLineAmountByPayoutId instanceof Map) return paidLineAmountByPayoutId.get(payoutId);
+  return Object.hasOwn(paidLineAmountByPayoutId, payoutId) ? paidLineAmountByPayoutId[payoutId] : undefined;
+}
+
+function accumulatePaidCatchup(cappedPayouts, stepAmountCents, paidLineAmountByPayoutId, paidCatchupByPayoutId) {
+  let grossCatchupOwed = 0;
+  let netCatchupCents = 0;
+  const catchupByPayoutId = new Map();
+  const underpaidPayoutIds = [];
+  for (const payout of cappedPayouts) {
+    if (payout.status !== 'paid') continue;
+    const linePaid = lookupPaidLineAmount(paidLineAmountByPayoutId, payout.id);
+    const actualPaidCents = linePaid != null ? Number(linePaid) : Number(payout.amount_cents);
+    const grossDelta = Math.max(0, stepAmountCents - actualPaidCents);
+    if (grossDelta <= 0) continue;
+    grossCatchupOwed += grossDelta;
+    const priorCatchup = Math.max(0, Number(lookupPaidLineAmount(paidCatchupByPayoutId, payout.id)) || 0);
+    const netDelta = Math.max(0, grossDelta - priorCatchup);
+    if (netDelta <= 0) continue;
+    netCatchupCents += netDelta;
+    underpaidPayoutIds.push(payout.id);
+    catchupByPayoutId.set(payout.id, {
+      payoutId: payout.id,
+      amountCents: netDelta,
+      earnedOn: payoutEarnedOn(payout),
+    });
+  }
+  return { grossCatchupOwed, netCatchupCents, catchupByPayoutId, underpaidPayoutIds };
+}
+
+function buildEffectiveAmounts(cappedPayouts, stepReached, stepAmountCents, paidCatchupByPayoutId) {
+  const effectiveAmountByPayoutId = new Map();
+  for (const payout of cappedPayouts) {
+    if (payout.status !== 'earned') continue;
+    const base = Number(payout.amount_cents);
+    const gross = stepReached ? Math.max(base, stepAmountCents) : base;
+    const priorCatchup = Math.max(0, Number(lookupPaidLineAmount(paidCatchupByPayoutId, payout.id)) || 0);
+    effectiveAmountByPayoutId.set(payout.id, Math.max(0, gross - priorCatchup));
+  }
+  return effectiveAmountByPayoutId;
+}
+
+/**
+ * Pure monthly review step calculation for one technician in one ET calendar month (owner 2026-11-27).
+ * Ranks eligible payouts by (status = 'paid') DESC, earned_at ASC, id ASC, applies monthlyCapCount,
+ * determines whether stepThresholdCount is reached, computes effectiveAmountCents for each earned
+ * within-cap payout, and calculates per-payout retroactive catch-up owed across already-paid within-cap
+ * payouts (allocating each catch-up to that review's own earned workweek for exact FLSA overtime).
+ */
+function computeMonthlyReviewStepPlan({
+  policy = DEFAULT_POLICY,
+  payouts = [],
+  paidLineAmountByPayoutId = new Map(),
+  paidCatchupByPayoutId = new Map(),
+} = {}) {
+  const cfg = policy || DEFAULT_POLICY;
+  const cap = normalizeMonthlyCap(cfg.monthlyCapCount);
+  const step = normalizeStepFields({
+    amountCents: Number.isInteger(cfg.amountCents) ? cfg.amountCents : 0,
+    monthlyCapCount: cap,
+    stepThresholdCount: cfg.stepThresholdCount,
+    stepAmountCents: cfg.stepAmountCents,
+  });
+  const eligible = (payouts || [])
+    .filter((p) => p && Number(p.amount_cents) > 0
+      && (p.source == null || PAYOUT_ELIGIBLE_SOURCES.includes(p.source))
+      && (p.status == null || p.status === 'earned' || p.status === 'paid'))
+    .sort(compareMonthlyPayouts);
+  const cappedPayouts = cap ? eligible.slice(0, cap) : eligible;
+  const overCapIds = new Set((cap ? eligible.slice(cap) : []).map((p) => p.id));
+  const stepReached = Boolean(step.stepThresholdCount && step.stepAmountCents && cappedPayouts.length >= step.stepThresholdCount);
+  const effectiveAmountByPayoutId = buildEffectiveAmounts(cappedPayouts, stepReached, step.stepAmountCents, paidCatchupByPayoutId);
+  const {
+    grossCatchupOwed,
+    netCatchupCents,
+    catchupByPayoutId,
+    underpaidPayoutIds,
+  } = stepReached
+    ? accumulatePaidCatchup(cappedPayouts, step.stepAmountCents, paidLineAmountByPayoutId, paidCatchupByPayoutId)
+    : { grossCatchupOwed: 0, netCatchupCents: 0, catchupByPayoutId: new Map(), underpaidPayoutIds: [] };
+  return {
+    stepReached,
+    countedCount: cappedPayouts.length,
+    stepThresholdCount: step.stepThresholdCount,
+    stepAmountCents: step.stepAmountCents,
+    monthlyCapCount: cap,
+    cappedPayouts,
+    overCapPayoutIds: overCapIds,
+    effectiveAmountByPayoutId,
+    catchupByPayoutId,
+    grossCatchupOwed,
+    netCatchupCents,
+    underpaidPayoutIds,
+  };
+}
 
 async function savePolicy(rawPatch = {}, conn = db, { key = POLICY_KEY } = {}) {
   // Read, merge and upsert in one transaction under a lock per settings key, taken BEFORE the read so
@@ -2027,6 +2207,7 @@ module.exports = {
   overCapPayoutIds,
   withMonthRank,
   isOverMonthlyCap,
+  computeMonthlyReviewStepPlan,
   getPolicyStrict,
   validatePolicyStrict,
   getPolicyForPayment,

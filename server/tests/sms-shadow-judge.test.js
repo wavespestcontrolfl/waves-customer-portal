@@ -260,4 +260,40 @@ describe('shadow judge v2 — judgeOne', () => {
     expect(silent).not.toHaveProperty('could_send');
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
   });
+
+  test('intentional ABSTAIN with a human reply records draft_abstained instead of a 0/10 miss', async () => {
+    const abstained = await judgeOne(
+      {
+        id: 'd-abstain',
+        draft_response: '',
+        intent: 'general_customer_sms_needs_review',
+        intended_actions: JSON.stringify({ draft_kind: 'ABSTAIN', actions: [{ type: 'escalate', note: 'needs_person' }] }),
+      },
+      human,
+    );
+    expect(abstained).toMatchObject({
+      judge_version: 'j2',
+      verdict: 'draft_abstained',
+      scores: null,
+      human_replied: true,
+      draft_was_empty: true,
+    });
+    expect(abstained).not.toHaveProperty('could_send');
+    expect(VERDICTS).toContain('draft_abstained');
+    expect(mockAnthropicCreate).not.toHaveBeenCalled();
+  });
+
+  test('intentional ABSTAIN when the human also stayed silent stays both_no_reply', async () => {
+    const quiet = await judgeOne(
+      {
+        id: 'd-abstain-quiet',
+        draft_response: '',
+        intent: 'no_reply_needed',
+        intended_actions: { draft_kind: 'ABSTAIN', actions: [{ type: 'none' }] },
+      },
+      null,
+    );
+    expect(quiet).toMatchObject({ judge_version: 'j2', verdict: 'both_no_reply', scores: null });
+    expect(quiet).not.toHaveProperty('could_send');
+  });
 });

@@ -876,6 +876,58 @@ async function findPostalGeoTargets(zips) {
   }
 }
 
+/**
+ * Syncs positive location (ZIP) targets on a campaign in one atomic mutate call.
+ * Creates new targets BEFORE removing old ones so the campaign never transiently has zero locations.
+ * Returns { ok: true, added, removed } on success (or immediate no-op when both lists are empty),
+ * or null on any validation/API failure. Never throws.
+ */
+async function syncCampaignZipTargets(platformCampaignId, { addGeoIds = [], removeResourceNames = [] } = {}) {
+  if (!campaignIdOk(platformCampaignId)) return null;
+  const toAdd = [...new Set((addGeoIds || []).map(String))];
+  const toRemove = [...new Set((removeResourceNames || []).filter(Boolean).map(String))];
+  if (!toAdd.length && !toRemove.length) return { ok: true, added: 0, removed: 0 };
+
+  if (toAdd.some((id) => !/^\d+$/.test(id))) {
+    logger.error(`[google-ads] syncCampaignZipTargets: invalid geo target id for campaign ${platformCampaignId}`);
+    return null;
+  }
+  if (toRemove.some((rn) => !/^customers\/[^/]+\/campaignCriteria\/[^/]+$/.test(rn))) {
+    logger.error(`[google-ads] syncCampaignZipTargets: invalid criterion resource name for campaign ${platformCampaignId}`);
+    return null;
+  }
+
+  const customer = getCustomer();
+  if (!customer) return null;
+
+  try {
+    const campaignResource = `customers/${process.env.GOOGLE_ADS_CUSTOMER_ID}/campaigns/${platformCampaignId}`;
+    const operations = [
+      ...toAdd.map((geoId) => ({
+        entity: 'campaign_criterion',
+        operation: 'create',
+        resource: {
+          campaign: campaignResource,
+          negative: false,
+          location: { geo_target_constant: `geoTargetConstants/${geoId}` },
+        },
+      })),
+      ...toRemove.map((resourceName) => ({
+        entity: 'campaign_criterion',
+        operation: 'remove',
+        resource: resourceName,
+      })),
+    ];
+
+    logger.info(`[google-ads] Syncing geo targets for campaign ${platformCampaignId}: +${toAdd.length} -${toRemove.length}`);
+    await customer.mutateResources(operations);
+    return { ok: true, added: toAdd.length, removed: toRemove.length };
+  } catch (err) {
+    logger.error(`[google-ads] syncCampaignZipTargets failed: ${err.message}`);
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // convertingSearchTerms — every search term that brought a conversion
 // ---------------------------------------------------------------------------
@@ -924,6 +976,7 @@ module.exports = {
   removeCampaignNegativeKeyword,
   readCampaignGeoTargets,
   findPostalGeoTargets,
+  syncCampaignZipTargets,
   convertingSearchTerms,
   _private: {
     gaqlString,

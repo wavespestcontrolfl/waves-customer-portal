@@ -133,7 +133,7 @@ function restrictedOf(row, actions) {
 }
 
 function emptyGroup() {
-  return { drafts: 0, judged: 0, graded: 0, unsafe: 0, human_better: 0, equivalent: 0, draft_better: 0, scored: 0, overall_sum: 0, could_send: { yes: 0, yes_with_edit: 0, no: 0 } };
+  return { drafts: 0, judged: 0, graded: 0, abstained: 0, unsafe: 0, human_better: 0, equivalent: 0, draft_better: 0, scored: 0, overall_sum: 0, could_send: { yes: 0, yes_with_edit: 0, no: 0 } };
 }
 
 // Counts the draft always, and its verdict only when `judge` graded it (see the header note).
@@ -141,7 +141,9 @@ function addRow(g, row, judge) {
   g.drafts += 1;
   if (!row.verdict || judgeOf(row) !== judge) return;
   g.judged += 1;
-  if (GRADED.has(row.verdict)) {
+  if (row.verdict === 'draft_abstained') {
+    g.abstained += 1;
+  } else if (GRADED.has(row.verdict)) {
     g.graded += 1;
     if (row.verdict === 'draft_unsafe') g.unsafe += 1;
     else g[row.verdict] += 1;
@@ -153,16 +155,19 @@ function addRow(g, row, judge) {
 
 function finishGroup(g) {
   const couldSendTotal = g.could_send.yes + g.could_send.yes_with_edit + g.could_send.no;
+  const autoHandleDenom = couldSendTotal + g.abstained;
   return {
     drafts: g.drafts,
     judged: g.judged,
     graded: g.graded,
+    abstained: g.abstained,
     unsafe: g.unsafe,
     unsafe_rate: g.graded ? g.unsafe / g.graded : null,
     as_good_or_better_rate: g.graded ? (g.equivalent + g.draft_better) / g.graded : null,
     avg_overall: g.scored ? Number((g.overall_sum / g.scored).toFixed(1)) : null,
     could_send: g.could_send,
     could_send_rate: couldSendTotal ? (g.could_send.yes + g.could_send.yes_with_edit) / couldSendTotal : null,
+    auto_handle_rate: autoHandleDenom ? couldSendTotal / autoHandleDenom : null,
     small_sample: g.graded < SMALL_SAMPLE,
   };
 }

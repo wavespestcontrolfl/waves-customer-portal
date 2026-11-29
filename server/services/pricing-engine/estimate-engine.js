@@ -5,7 +5,6 @@
 // ============================================================
 const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE } = require('./constants');
 const { termiteAnnualPlanSelectionEnabled } = require('../../config/feature-gates');
-const { gateEnvValue } = require('../../config/feature-gates');
 const { resolveLawnCostPlusBasis } = require('./lawn-cost-plus-knobs');
 
 // Optional logger — the engine must stay requireable from CLI/test harnesses
@@ -105,7 +104,7 @@ function lawnMarginTarget(item) {
 // reporting fields (minimumCollectedAnnualPrice/costFloorAnnual) ride every
 // quote regardless and must not arm this guard by their mere presence. The
 // program minimum keeps its own kill value (0 = disarmed).
-function lawnLineProtectedAnnual(item, { marginFloorArmed = false, programMinimumMonthly } = {}) {
+function lawnLineProtectedAnnual(item, { marginFloorArmed = false, programMinimumMonthly, minimumPerVisitAfterDiscount = 0 } = {}) {
   const minMonthly = programMinimumMonthly != null
     ? Number(programMinimumMonthly)
     : Number(LAWN_PRICING_V2.programMinimumMonthly);
@@ -121,7 +120,7 @@ function lawnLineProtectedAnnual(item, { marginFloorArmed = false, programMinimu
   const lineAnnual = Number(item.annualAfterDiscount || item.annual || 0);
   return {
     lineAnnual,
-    protectedAnnual: Math.min(lineAnnual, Math.max(programFloorAnnual, marginFloorAnnual)),
+    protectedAnnual: Math.min(lineAnnual, Math.max(programFloorAnnual, marginFloorAnnual, lawnPerVisitMinFloorAnnual(item, minimumPerVisitAfterDiscount))),
     marginFloorBinding: marginFloorAnnual > programFloorAnnual,
   };
 }
@@ -154,6 +153,48 @@ function stampLawnWaveGuardMargin(item, discount, warnings) {
       annualCost: Math.round(lawnCostTotal * 100) / 100,
       message: `lawn_care WaveGuard discount drops collected margin to ${(lawnMargin * 100).toFixed(1)}% (below the ${(lawnTarget * 100).toFixed(0)}% review floor) — price stands as discounted`,
     });
+  }
+}
+
+// Lawn minimum per application, honest display (owner 2026-11-28), NEW quotes only: the $55 minimum caps the DISCOUNTED price
+// (the customer's net per application), and the crossed-out list stays the real list price instead of being inflated until
+// list x discount lands on $55. Quotes saved Nov 6-28 replay the inflated list (input.legacyLawnMinRaiseList, derived from the
+// quote's own stamp in estimate-floor-signal-replay.js). 0 = no per-application minimum (legacy replay, rule off, no cadence).
+function lawnPerVisitMinFloorAnnual(item, minPerVisit) {
+  const min = Number(minPerVisit);
+  const visits = Number(item?.selected?.visits ?? item?.frequency);
+  return min > 0 && visits > 0 ? roundMoney(min * visits) : 0;
+}
+
+// The list is only lifted when the real market list is itself under the minimum (no discount involved): a lawn never lists, or
+// sells, under $55 an application. Never inflated beyond that.
+function floorLawnListToRealMinimum(item, minPerVisit) {
+  if (!(minPerVisit > 0)) return;
+  const lift = (row) => {
+    const visits = Number(row.visits ?? row.freq);
+    const target = lawnPerVisitMinFloorAnnual({ frequency: visits }, minPerVisit);
+    if (!(target > 0) || !(Number(row.annual) > 0) || Number(row.annual) >= target) return false;
+    row.annual = target;
+    row.monthly = roundMoney(target / 12);
+    row.perApp = roundMoney(target / visits);
+    row.minimumAfterDiscountApplied = true;
+    row.minimumAfterDiscountPerVisit = minPerVisit;
+    return true;
+  };
+  for (const tier of Array.isArray(item.tiers) ? item.tiers : []) lift(tier);
+  const selected = item.selected && typeof item.selected === 'object' ? item.selected : null;
+  if (selected && !(Array.isArray(item.tiers) && item.tiers.includes(selected))) lift(selected);
+  if (!(selected?.minimumAfterDiscountApplied)) return;
+  item.annual = selected.annual;
+  item.monthly = selected.monthly;
+  item.perApp = selected.perApp;
+  item.wgMonthly = selected.monthly;
+  item.minimumAfterDiscountApplied = true;
+  item.minimumAfterDiscountPerVisit = minPerVisit;
+  const cost = Number(item.costs?.total);
+  if (Number.isFinite(cost) && item.annual > 0) {
+    item.margin = Math.round(((item.annual - cost) / item.annual) * 1000) / 1000;
+    item.marginFloorOk = item.margin >= GLOBAL.MARGIN_FLOOR;
   }
 }
 
@@ -1141,6 +1182,34 @@ function legacyLawnOneLane(input) {
   return input?.legacyLawnOneLane === true;
 }
 
+// Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): see lawnPerVisitMinFloorAnnual. Its own
+// stamp (pricingMetadata.legacyLawnMinRaiseList), same replay mechanism as the rules above: true = the quote was saved Nov 6-28
+// and keeps its inflated crossed-out list; a fresh quote never sets it.
+function legacyLawnMinRaiseList(input) {
+  return input?.legacyLawnMinRaiseList === true;
+}
+function lawnNetMinimumPerVisitFor(input, resolvedMinPerVisit) {
+  return legacyLawnMinRaiseList(input) ? 0 : resolvedMinPerVisit;
+}
+function stampLawnMinRaiseOnLine(line, input) {
+  if (line && line.service === 'lawn_care') line.legacyLawnMinRaiseList = legacyLawnMinRaiseList(input);
+}
+// The list-price rule for the lawn line: legacy quotes raise the list, new quotes only floor it at the real minimum.
+// Marks a lawn line the $55/application net minimum clamped (the customer page says so beside the price).
+function stampLawnNetMinimumApplied(item, minPerVisit, floorAnnual, perVisitMinFloorAnnual) {
+  if (!(perVisitMinFloorAnnual > 0) || floorAnnual !== perVisitMinFloorAnnual) return;
+  item.minimumAfterDiscountApplied = true;
+  item.minimumAfterDiscountPerVisit = minPerVisit;
+}
+function applyLawnMinimumListRule(input, item, keepFraction, minPerVisit) {
+  if (legacyLawnMinRaiseList(input)) raiseLawnListForMinimumAfterDiscount(item, keepFraction, minPerVisit);
+  else floorLawnListToRealMinimum(item, minPerVisit);
+}
+// A typed dollar discount raises the list only on legacy quotes; a new quote's dollar discount is capped at the net minimum.
+function raiseLawnListForFixedDiscountLegacyOnly(input, ...args) {
+  return legacyLawnMinRaiseList(input) ? raiseLawnListForFixedDiscount(...args) : 0;
+}
+
 // Termite bait excluded from WaveGuard % discounts (new quotes only, owner 2026-11-28):
 // termite_bait still counts toward WaveGuard tier (stays in WAVEGUARD.qualifyingServices)
 // but receives 0% tier/bundle discount on fresh quotes. Saved quotes priced before the rule
@@ -1233,16 +1302,17 @@ function generateEstimate(input) {
   // flag or the lawn_pricing_v2.useLawnCostFloor DB key (db-bridge resets
   // it to false on every sync when absent, same kill-value pattern as
   // programMinimumMonthly).
-  // Cost-plus list price (owner ruling 2026-10-09, GATE_LAWN_COST_PLUS_LIST,
-  // read at call time): same tri-state as the arm switch. The mode no longer
-  // arms the cost floor (owner 2026-11-02, "remove this" on the lawn's 35%
-  // margin after discounts): WaveGuard and manual discounts on a cost-plus
-  // lawn line apply in full, and the 35% is a review line (belowMarginFloor,
-  // finalMargin, marginWarnings) like pest and tree & shrub. A saved quote
-  // still replays with its stamped lawnCostFloorArmed (savedFloorReplaySignals).
+  // Cost-plus list price (saved-quote replay only; live env gate retired after
+  // owner 2026-11-06 ruled cost-plus list OFF for new quotes). Runs only when
+  // replaying a saved quote via services.lawn.costPlusList / input.lawnCostPlusList.
+  // The mode no longer arms the cost floor (owner 2026-11-02, "remove this" on
+  // the lawn's 35% margin after discounts): WaveGuard and manual discounts on a
+  // cost-plus lawn line apply in full, and the 35% is a review line
+  // (belowMarginFloor, finalMargin, marginWarnings) like pest and tree & shrub.
+  // A saved quote still replays with its stamped lawnCostFloorArmed
+  // (savedFloorReplaySignals).
   const lawnCostPlusListArmed = !!(
-    services.lawn?.costPlusList ?? input.lawnCostPlusList
-      ?? gateEnvValue('GATE_LAWN_COST_PLUS_LIST')
+    services.lawn?.costPlusList ?? input.lawnCostPlusList ?? false
   );
   // The cost basis this run prices with (every non-property number behind the
   // cost-plus annual cost, list price and discount floor), stamped beside the
@@ -1288,6 +1358,8 @@ function generateEstimate(input) {
     const n = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount);
     return Number.isFinite(n) && n > 0 ? n : 0;
   })();
+  // New quotes cap the DISCOUNTED price at this per-application net (honest display, owner 2026-11-28); legacy replays raise the list instead.
+  const lawnNetMinimumPerVisit = lawnNetMinimumPerVisitFor(input, lawnMinimumPerVisitAfterDiscountResolved);
   const pestProgramFloorPerVisitResolved = (() => {
     const override = Number(input.pestProgramFloorPerVisit);
     if (Number.isFinite(override) && override > 0) return override;
@@ -1477,6 +1549,8 @@ function generateEstimate(input) {
     legacyWholeHomeSizing: legacyWholeHomeSizing(input),
     // One lawn price lane stamp (see legacyLawnOneLane above): true = priced before the rule (each grass's own rows, 2.2 one-time).
     legacyLawnOneLane: legacyLawnOneLane(input),
+    // Lawn $55/application minimum shown honestly stamp (see legacyLawnMinRaiseList above): true = priced Nov 6-28 with the inflated list.
+    legacyLawnMinRaiseList: legacyLawnMinRaiseList(input),
     // Specialty prices stamp (see legacySpecialty1126 above): true = priced before them (old room curve, hand-priced lots above 2
     // acres, $250 wasp level).
     legacySpecialty1126: legacySpecialty1126(input),
@@ -3171,7 +3245,8 @@ function generateEstimate(input) {
       const manualPct = md && md.type === 'PERCENT' && isManualRecurringDiscountEligible(item)
         ? Number(md.value) / 100
         : 0;
-      raiseLawnListForMinimumAfterDiscount(
+      applyLawnMinimumListRule(
+        input,
         item,
         (1 - (discount.effectiveDiscount || 0)) * (1 - (Number.isFinite(manualPct) ? manualPct : 0)),
         lawnMinimumPerVisitAfterDiscountResolved,
@@ -3233,8 +3308,9 @@ function generateEstimate(input) {
         const marginFloorAnnual = Number.isFinite(rawMarginFloorAnnual) && rawMarginFloorAnnual > 0
           ? Math.round(rawMarginFloorAnnual * 100) / 100
           : 0;
+        const perVisitMinFloorAnnual = lawnPerVisitMinFloorAnnual(item, lawnNetMinimumPerVisit);
         const floorAnnual = Math.min(
-          Math.max(programFloorAnnual, marginFloorAnnual),
+          Math.max(programFloorAnnual, marginFloorAnnual, perVisitMinFloorAnnual),
           item.annualBeforeDiscount,
         );
         if (floorAnnual > 0 && discountedAnnual < floorAnnual) {
@@ -3254,6 +3330,7 @@ function generateEstimate(input) {
           item.marginFloorGuardApplied = marginFloorAnnual > programFloorAnnual
             && floorAnnual <= marginFloorAnnual;
           item.postDiscountFloorAnnual = floorAnnual;
+          stampLawnNetMinimumApplied(item, lawnNetMinimumPerVisit, floorAnnual, perVisitMinFloorAnnual);
           item.requestedDiscountPct = discount.effectiveDiscount || 0;
           item.actualDiscountPct = item.annualBeforeDiscount > 0
             ? Math.round((1 - floorAnnual / item.annualBeforeDiscount) * 1000) / 1000
@@ -3352,8 +3429,8 @@ function generateEstimate(input) {
     for (const lawnItem of manualEligibleItems.filter((i) => i.service === 'lawn_care')) {
       const listBefore = Number(lawnItem.annualBeforeDiscount) || 0;
       const lawnPaid = Number(lawnItem.annualAfterDiscount || lawnItem.annual || 0);
-      const delta = raiseLawnListForFixedDiscount(
-        lawnItem, roundMoney(Number(md.value)), roundMoney(manualDiscountableTotal - lawnPaid), lawnMinimumPerVisitAfterDiscountResolved,
+      const delta = raiseLawnListForFixedDiscountLegacyOnly(
+        input, lawnItem, roundMoney(Number(md.value)), roundMoney(manualDiscountableTotal - lawnPaid), lawnMinimumPerVisitAfterDiscountResolved,
       );
       if (!(delta > 0)) continue;
       recurringAnnualBefore = roundMoney(recurringAnnualBefore + (lawnItem.annualBeforeDiscount - listBefore));
@@ -3396,7 +3473,7 @@ function generateEstimate(input) {
       let lawnMarginFloorBinding = false;
       const lawnFloorProtectedAnnual = roundMoney(manualLawnItems
         .reduce((sum, i) => {
-          const line = lawnLineProtectedAnnual(i, { marginFloorArmed: lawnCostFloorArmed, programMinimumMonthly: lawnProgramMinimumMonthlyResolved });
+          const line = lawnLineProtectedAnnual(i, { marginFloorArmed: lawnCostFloorArmed, programMinimumMonthly: lawnProgramMinimumMonthlyResolved, minimumPerVisitAfterDiscount: lawnNetMinimumPerVisit });
           if (line.marginFloorBinding) lawnMarginFloorBinding = true;
           return sum + line.protectedAnnual;
         }, 0));
@@ -3550,7 +3627,7 @@ function generateEstimate(input) {
         }
       } else {
         const lawnHeadrooms = lawnEligible.map((i) => {
-          const { lineAnnual, protectedAnnual } = lawnLineProtectedAnnual(i, { marginFloorArmed: lawnCostFloorArmed, programMinimumMonthly: lawnProgramMinimumMonthlyResolved });
+          const { lineAnnual, protectedAnnual } = lawnLineProtectedAnnual(i, { marginFloorArmed: lawnCostFloorArmed, programMinimumMonthly: lawnProgramMinimumMonthlyResolved, minimumPerVisitAfterDiscount: lawnNetMinimumPerVisit });
           return Math.max(0, lineAnnual - protectedAnnual);
         });
         const totalLawnHeadroom = lawnHeadrooms.reduce((sum, h) => sum + h, 0);
@@ -3755,6 +3832,7 @@ function generateEstimate(input) {
     if (line && PEST_ABOVE_TABLE_SERVICES.has(line.service)) line.legacyPestAboveTable = legacyPestAboveTable(input);
     if (line && WHOLE_HOME_SIZING_SERVICES.has(line.service)) line.legacyWholeHomeSizing = legacyWholeHomeSizing(input);
     if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
+    stampLawnMinRaiseOnLine(line, input);
     stampTermiteBaitRuleOnLine(line, input);
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }

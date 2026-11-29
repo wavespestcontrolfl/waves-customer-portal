@@ -25,6 +25,7 @@
 const fs = require('fs');
 const path = require('path');
 const featureGates = require('../config/feature-gates');
+const { etParts } = require('../utils/datetime-et');
 
 const GATE_INDEX = path.join(__dirname, '..', '..', 'docs', 'gate-index.md');
 
@@ -32,6 +33,60 @@ const GATE_INDEX = path.join(__dirname, '..', '..', 'docs', 'gate-index.md');
 // of the INVERTED_GATE_RE constant and the doc placeholder `GATE_X=value`.
 // Built from parts so the gate-index scan does not list them as gates.
 const NOT_GATES = new Set(['RE', 'X'].map((suffix) => `GATE_${suffix}`));
+
+// Critical security and core-runtime gates that must never be turned off with
+// one click from Settings → Features. Built from parts so scripts/lib/gate-scan
+// does not register gate-list.js as a runtime reader of these variables.
+const NON_FLIPPABLE_CORE_GATES = new Set([
+  'ADMIN_MFA',
+  'ADMIN_MFA_ENFORCE',
+  'STAFF_DEFAULT_DENY',
+  'STAFF_GOOGLE_SIGNIN',
+  'TECH_LOGIN_PRIVACY',
+  'TECH_STAFF_GUARDS',
+  'CONTACT_LOGIN_HOLDER_ONLY',
+  'CRON_JOBS',
+].map((suffix) => `GATE_${suffix}`));
+const CORE_GATE_REASON = 'Core security and runtime switches must be changed directly in Railway.';
+
+// Production restart blackout windows (Eastern Time, owner 2026-10-26 / 11-02 / 11-03):
+// flipping any Railway gate triggers a service restart, which would interrupt
+// these scheduled jobs mid-run unless explicitly overridden with an audited reason.
+const RESTART_BLACKOUT_WINDOWS = [
+  {
+    key: 'night_dispatch',
+    label: '3:50–4:20 AM ET daily (nightly auto-dispatch)',
+    startMinutes: 3 * 60 + 50,
+    endMinutes: 4 * 60 + 20,
+    daysOfWeek: null,
+  },
+  {
+    key: 'monday_watering',
+    label: '6:40–7:15 AM ET Mondays (weekly watering email)',
+    startMinutes: 6 * 60 + 40,
+    endMinutes: 7 * 60 + 15,
+    daysOfWeek: [1],
+  },
+  {
+    key: 'morning_content',
+    label: '8:40–9:40 AM ET daily (9 AM content batch)',
+    startMinutes: 8 * 60 + 40,
+    endMinutes: 9 * 60 + 40,
+    daysOfWeek: null,
+  },
+];
+
+function activeRestartBlackoutWindow(now = new Date()) {
+  const { hour, minute, dayOfWeek } = etParts(now);
+  const mins = hour * 60 + minute;
+  for (const w of RESTART_BLACKOUT_WINDOWS) {
+    if (w.daysOfWeek && !w.daysOfWeek.includes(dayOfWeek)) continue;
+    if (mins >= w.startMinutes && mins < w.endMinutes) {
+      return { active: true, key: w.key, label: w.label };
+    }
+  }
+  return null;
+}
 
 const SHOWN_WORD = /^(true|false|on|off|1|0|yes|no|shadow|auto|live|required)$/i;
 const SHOWN_TIMESTAMP = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -70,6 +125,7 @@ function readGateIndex() {
 const FLIP_SWITCH = 'GATE_SETTINGS_GATE_FLIP';
 function flipStatus(name, entry) {
   if (name === FLIP_SWITCH) return { flippable: false, notFlippableReason: 'This switch turns gate flipping on and off, so it is set in Railway only.' };
+  if (NON_FLIPPABLE_CORE_GATES.has(name)) return { flippable: false, notFlippableReason: CORE_GATE_REASON };
   if (!entry) return { flippable: false, notFlippableReason: 'Not in the gate catalogue (no description line in feature-gates.js yet). Set it in Railway.' };
   if (entry.kind === 'mode') return { flippable: false, notFlippableReason: 'Takes a mode, timestamp or list, not just on/off. Set it in Railway.' };
   if (!entry.boolean) return { flippable: false, notFlippableReason: 'The code does not show it is a plain on/off switch. Set it in Railway.' };
@@ -77,10 +133,27 @@ function flipStatus(name, entry) {
   return { flippable: true, notFlippableReason: null };
 }
 
+function classifyGateReader(name, files, source) {
+  let strict = false;
+  let loose = false;
+  let defaultOn = false;
+  for (const file of files) {
+    const src = source(file);
+    if (src.includes(`process.env.${name} === 'true'`)) strict = true;
+    if (src.includes(`gateEnvValue('${name}')`)) loose = true;
+    if (src.includes(`process.env.${name} !== 'false'`)) defaultOn = true;
+  }
+  if (strict && loose) return 'mixed';
+  if (loose) return 'loose';
+  if (defaultOn && !strict) return 'default_on';
+  return 'strict';
+}
+
 // How the code parses each gate, across EVERY file that reads it (the reader
 // files docs/gate-index.md lists), not only feature-gates.js (codex #7732):
 // 'strict' = every reader compares to exactly 'true'; 'loose' = every reader
-// uses gateEnvValue (1 / true / on, any case); 'mixed' = both. Built once per
+// uses gateEnvValue (1 / true / on, any case); 'mixed' = both; 'default_on' =
+// every reader compares `!== 'false'` (unset reads as on). Built once per
 // process from the source files; a file that cannot be read adds nothing.
 let readerKindCache = null;
 function readerKinds() {
@@ -98,15 +171,8 @@ function readerKinds() {
     for (const line of fs.readFileSync(GATE_INDEX, 'utf8').split('\n')) {
       const m = line.match(/^- `(GATE_[A-Z0-9_]+)` — ((?:`[^`]+`(?:, )?)+)/);
       if (!m) continue;
-      const name = m[1];
-      let strict = false;
-      let loose = false;
-      for (const [, file] of m[2].matchAll(/`([^`]+)`/g)) {
-        const src = source(file);
-        if (src.includes(`process.env.${name} === 'true'`)) strict = true;
-        if (src.includes(`gateEnvValue('${name}')`)) loose = true;
-      }
-      kinds.set(name, strict && loose ? 'mixed' : loose ? 'loose' : 'strict');
+      const files = [...m[2].matchAll(/`([^`]+)`/g)].map(([, file]) => file);
+      kinds.set(m[1], classifyGateReader(m[1], files, source));
     }
   } catch {
     // unreadable index → every gate falls back to the catalogue's reader
@@ -115,14 +181,16 @@ function readerKinds() {
   return kinds;
 }
 
-// Whether the code reads the variable as on. 'true' is on and an unset
-// variable is off for every reader; any other value is on only when every
-// reader takes it (a gateEnvValue-only gate: 1 / true / on, any case).
+// Whether the code reads the variable as on. Default-ON (`!== 'false'`) gates
+// read on unless explicitly set to 'false'. For opt-in gates, 'true' is on and
+// an unset variable is off for every reader; any other value is on only when
+// every reader takes it (a gateEnvValue-only gate: 1 / true / on, any case).
 function readsOnFor(name, entry) {
   const raw = process.env[name];
+  const kind = readerKinds().get(name) || entry?.reader || 'strict';
+  if (kind === 'default_on') return raw !== 'false';
   if (raw === undefined) return false;
   if (raw === 'true') return true;
-  const kind = readerKinds().get(name) || entry?.reader || 'strict';
   return kind === 'loose' && ['1', 'true', 'on'].includes(String(raw).toLowerCase());
 }
 
@@ -156,4 +224,14 @@ function listGates() {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-module.exports = { listGates, gateSetting, flipStatus, mentionedGates, readsOnFor, FLIP_SWITCH };
+module.exports = {
+  listGates,
+  gateSetting,
+  flipStatus,
+  mentionedGates,
+  readsOnFor,
+  activeRestartBlackoutWindow,
+  FLIP_SWITCH,
+  NON_FLIPPABLE_CORE_GATES,
+  RESTART_BLACKOUT_WINDOWS,
+};

@@ -1,6 +1,6 @@
 # Schedule readiness strips
 
-With `GATE_DISPATCH_READINESS=true` and `GATE_JOB_CARD=true`, Schedule's day
+With `GATE_JOB_CARD=true`, Schedule's day
 view shows compact Job Card exceptions on desktop and phone. Selecting a strip
 opens the appointment's existing Protocol drawer. Short desktop blocks use
 the Protocol button's position for an accessible exception icon; larger blocks
@@ -31,5 +31,5 @@ a link to the Job Card, never permission to apply.
 Checks refresh after a schedule change, when returning to the visible page,
 and every minute while it is visible. Refreshing clears prior verdicts; late
 responses cannot cross schedule snapshots. Each batch has a 30-second client
-deadline. A gate-off response hides the strips. Unset either gate to withdraw
+deadline. A gate-off response hides the strips. Unset `GATE_JOB_CARD` to withdraw
 the feature; no records or migrations need rollback.

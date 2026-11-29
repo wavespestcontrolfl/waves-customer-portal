@@ -11,17 +11,21 @@
 // away from everything (never just this page) asks confirmLeaveIfGuarded()
 // first. The guard returns true when it's fine to proceed (nothing open, or
 // the person just confirmed discarding it) and false to block the leave.
-let activeGuard = null;
+// Multiple mounted cards on one tab (e.g. VisitTimelineSettingsCard +
+// ServiceCoverageSettingsTab) may each hold unsaved changes at the same time,
+// so keep a Set of active guards rather than a single slot.
+const activeGuards = new Set();
 
 export function registerLeaveGuard(confirmLeave) {
-  activeGuard = confirmLeave;
-  // Only clear our own guard: a remount can set the next one before the
-  // previous instance's cleanup runs.
+  activeGuards.add(confirmLeave);
   return () => {
-    if (activeGuard === confirmLeave) activeGuard = null;
+    activeGuards.delete(confirmLeave);
   };
 }
 
 export function confirmLeaveIfGuarded() {
-  return !activeGuard || activeGuard();
+  for (const guard of activeGuards) {
+    if (!guard()) return false;
+  }
+  return true;
 }

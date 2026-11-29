@@ -140,9 +140,9 @@ const SHOW_RECENT_PAYMENTS_TOOL = {
     description: 'Show the customer a card with their most recent payments: date, amount, what it was for, the card or bank used, status, and a receipt link, plus an Open Billing button. Use for any question about a charge, a payment, a receipt, or whether a payment went through. You will be told only that the card was shown and how many payments it lists; the figures are on the card, not in your reply.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
 };
-// GATE_PORTAL_CHAT_VISIT_FACTS: the structured visit facts (date, service,
-// technician first name, kinds of product) go to the model so it can answer
-// in its own words; the reviewed summary, which is free text, goes on a card.
+// Structured visit facts (date, service, technician first name, kinds of
+// product) go to the model so it can answer in its own words; the reviewed
+// summary, which is free text, goes on a card.
 const RECENT_VISITS_READ = 3;
 const VISIT_SUMMARY_CHARS = 600;
 const GET_RECENT_VISITS_TOOL = {
@@ -150,26 +150,15 @@ const GET_RECENT_VISITS_TOOL = {
   description: 'Get the customer\'s most recent completed visits (date, service, the technician\'s first name, the kinds of product applied) and show the customer a card with each visit\'s reviewed summary and report link. Use for any question about what was done at a visit, when the last visit was, or where a service report is.',
   input_schema: { type: 'object', properties: {}, additionalProperties: false },
 };
-// GATE_PORTAL_CHAT_RESERVICE: pests (or a lawn problem) back between visits.
+// GATE_PORTAL_CHAT_RESERVICE: pests or a lawn problem back between visits.
 // The free re-service is offered only through a button the server builds
 // from the /reservice page's own eligibility read, for the one service line
 // the customer named; the model is never the one deciding a visit is free.
+// Whether the customer is reporting a current lawn problem is the model's
+// judgement (owner ruling 2026-10-03: the AI judges and quotes the customer,
+// the code only verifies; no lawn word list). Pest stays on the server's own
+// classifier.
 const OFFER_RESERVICE_TOOL = {
-  name: 'offer_reservice',
-  description: 'For a customer reporting household pests back between scheduled visits: checks whether their plan covers a free pest re-service and, when it does, shows a button that opens its booking page. If one is already booked, shows a button to move it instead. You are told which case applies. Not for lawn problems.',
-  input_schema: {
-    type: 'object',
-    // Pest only for now (owner ruling 2026-10-02): the lawn check ships in its own PR.
-    properties: { service_line: { type: 'string', enum: ['pest'], description: 'pest: household insects and spiders. The server checks the customer\'s own words; rodents, termites, mosquitoes and tree or shrub problems are separate services and are never a free re-service.' } },
-    required: ['service_line'],
-    additionalProperties: false,
-  },
-};
-// GATE_PORTAL_CHAT_RESERVICE_LAWN: the same tool with the lawn line. Whether
-// the customer is reporting a current lawn problem is the model's judgement
-// (owner ruling 2026-10-03: the AI judges and quotes the customer, the code
-// only verifies; no lawn word list). Pest stays on the server's own classifier.
-const OFFER_RESERVICE_LAWN_TOOL = {
   name: 'offer_reservice',
   description: 'For a customer reporting household pests, or a lawn problem, back between scheduled visits: checks whether their plan covers a free re-service for that service line and, when it does, shows a button that opens its booking page. If one is already booked, shows a button to move it instead. You are told which case applies.',
   input_schema: {
@@ -183,10 +172,10 @@ const OFFER_RESERVICE_LAWN_TOOL = {
     additionalProperties: false,
   },
 };
-// GATE_PORTAL_CHAT_EMAIL_CHANGE: an email change is a confirmed hand-off
-// (owner ruling 2026-10-02). The chat reads the new address back, and the
-// confirmed address goes to the office on one bell beside the address on
-// file; staff make the change. Nothing here writes the customer row.
+// An email change is a confirmed hand-off (owner ruling 2026-10-02). The chat
+// reads the new address back, and the confirmed address goes to the office on
+// one bell beside the address on file; staff make the change. Nothing here
+// writes the customer row.
 const REQUEST_EMAIL_CHANGE_TOOL = {
   name: 'request_email_change',
   description: 'For a customer who wants the email on their account changed. Call it first with customer_confirmed false: you are told to read the address back. Call it again with customer_confirmed true only after the customer confirms that address in their next message: the confirmed address then goes to the team, who make the change. You cannot change the email yourself.',
@@ -204,12 +193,12 @@ const REQUEST_EMAIL_CHANGE_TOOL = {
 // fact and action tools, then escalate last.
 // GATE_PORTAL_CHAT_OPEN adds request_quote and request_move, and gives
 // escalate its optional `say` field.
-function portalToolsFor({ payments = false, visits = false, reservice = false, reserviceLawn = false, emailChange = false, open = false } = {}) {
+function portalToolsFor({ payments = false, reservice = false, emailChange = true, open = false } = {}) {
   return [
     ...PORTAL_TOOLS.slice(0, 4),
     ...(payments ? [SHOW_RECENT_PAYMENTS_TOOL] : []),
-    ...(visits ? [GET_RECENT_VISITS_TOOL] : []),
-    ...(reservice ? [reserviceLawn ? OFFER_RESERVICE_LAWN_TOOL : OFFER_RESERVICE_TOOL] : []),
+    GET_RECENT_VISITS_TOOL,
+    ...(reservice ? [OFFER_RESERVICE_TOOL] : []),
     ...(emailChange ? [REQUEST_EMAIL_CHANGE_TOOL] : []),
     ...(open ? [portalOpen.REQUEST_QUOTE_TOOL, portalOpen.REQUEST_MOVE_TOOL] : []),
     open ? portalOpen.escalateToolWithSay(PORTAL_TOOLS[4]) : PORTAL_TOOLS[4],
@@ -687,13 +676,12 @@ function lawnReportRefusal(customerMessage, input) {
   return lawnSubject.test(quote) ? null : RESERVICE_QUOTE_UNVERIFIED;
 }
 
-// The service line asked for; the lawn line exists only under its own gate.
-function reserviceLineOf(input, lawn) {
-  return (lawn ? ['pest', 'lawn'] : ['pest']).includes(input.service_line) ? input.service_line : null;
+function reserviceLineOf(input) {
+  return ['pest', 'lawn'].includes(input.service_line) ? input.service_line : null;
 }
 
-async function offerReservice(customerId, input, actions, { secondaryProperty = true, customerMessage = '', lawn = false } = {}, turn = null) {
-  const line = reserviceLineOf(input, lawn);
+async function offerReservice(customerId, input, actions, { secondaryProperty = true, customerMessage = '' } = {}, turn = null) {
+  const line = reserviceLineOf(input);
   if (!customerId || !line || !Array.isArray(actions)) return RESERVICE_HAND_OFF;
   if (!reserviceSurfaceOpen({ secondaryProperty })) return RESERVICE_HAND_OFF;
   const refusal = reportRefusal(customerMessage, line, input);
