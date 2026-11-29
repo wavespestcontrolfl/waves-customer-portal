@@ -972,6 +972,45 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Deferred instance-field initializers stay isolated; static fields and computed keys run immediately.
+      expect(ruleIds('server/services/instance-field-isolated.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          class Helper {
+            field = (response = stripThinkingBlocks(response));
+          }
+          return [Helper, response.content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/static-field-normalized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          class Helper {
+            static field = (response = stripThinkingBlocks(response));
+          }
+          return [Helper, response.content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/computed-field-key-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          class Helper {
+            [response.content[0].text] = 1;
+          }
+          return Helper;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -1023,6 +1062,24 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           schedule('0 8 * * *', () => {});
         }
         module.exports = bad;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-unused-fn-reassign.js', `
+        let schedule = require('node-cron').schedule;
+        function unused() {
+          schedule = () => {};
+        }
+        schedule('0 8 * * *', () => {});
+        module.exports = unused;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-instance-field-reassign.js', `
+        let schedule = require('node-cron').schedule;
+        class H {
+          f = (schedule = () => {});
+        }
+        schedule('0 8 * * *', () => {});
+        module.exports = H;
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 

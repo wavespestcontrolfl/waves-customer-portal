@@ -1135,6 +1135,15 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     else terminated = true;
   };
 
+  const walkClassProp = (node) => {
+    if (node.computed && node.key) walk(node.key);
+    if (!node.value) return;
+    if (node.static) { walk(node.value); return; }
+    const isolated = cloneScopes(scopes);
+    isolated.push(newAnthropicScope(true));
+    runIsolatedFnBody(isolated, null, node.value);
+  };
+
   const nodeHandlers = {
     VariableDeclaration: walkVarDecl,
     AssignmentExpression: walkAssignment,
@@ -1150,6 +1159,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     ThrowStatement: walkReturnOrThrow,
     LabeledStatement: walkLabeled,
     StaticBlock: walkStaticBlock,
+    ClassProperty: walkClassProp,
+    ClassPrivateProperty: walkClassProp,
   };
 
   const walk = (node) => {
@@ -1187,6 +1198,23 @@ function inlineObjectHasEtTimezone(objNode) {
 
 function newCronScope(isFnScope = false) {
   return { bindings: new Map(), isFnScope };
+}
+
+function cloneCronScopes(stack) {
+  return stack.map((s) => ({ bindings: new Map(s.bindings), isFnScope: Boolean(s.isFnScope) }));
+}
+
+function mergeCronMap(dst, src) {
+  for (const [k, v] of src.entries()) {
+    if (!dst.has(k) || (dst.get(k) === null && v !== null)) dst.set(k, v);
+  }
+}
+
+function joinCronScopes(a, b) {
+  const out = cloneCronScopes(a);
+  const count = Math.min(out.length, b.length);
+  for (let i = 0; i < count; i += 1) mergeCronMap(out[i].bindings, b[i].bindings);
+  return out;
 }
 
 function lookupCronBinding(scopes, name) {
@@ -1267,7 +1295,7 @@ function checkCronTimezone(file, src, ast) {
 
   const root = newCronScope(true);
   root.bindings.set('cron', 'object');
-  const scopes = [root];
+  let scopes = [root];
   const hits = [];
 
   for (const stmt of ast.program.body || []) {
@@ -1285,13 +1313,27 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
+  const walkCronInScopes = (node, startScopes) => {
+    const saved = scopes;
+    scopes = startScopes;
+    try {
+      walk(node);
+      return scopes;
+    } finally {
+      scopes = saved;
+    }
+  };
+
   const walkCronFunction = (node) => {
     if (node.computed && node.key) walk(node.key);
     if (node.type === 'FunctionDeclaration' && node.id?.name) {
       scopes[scopes.length - 1].bindings.set(node.id.name, null);
     }
+    const isolated = cloneCronScopes(scopes);
     const fnScope = newCronScope(true);
-    scopes.push(fnScope);
+    isolated.push(fnScope);
+    const saved = scopes;
+    scopes = isolated;
     try {
       for (const param of (node.params || [])) {
         bindCronPatternClean(param, fnScope);
@@ -1299,8 +1341,25 @@ function checkCronTimezone(file, src, ast) {
       }
       walk(node.body);
     } finally {
-      scopes.pop();
+      scopes = saved;
     }
+  };
+
+  const walkCronClassProp = (node) => {
+    if (node.computed && node.key) walk(node.key);
+    if (!node.value) return;
+    if (node.static) { walk(node.value); return; }
+    const isolated = cloneCronScopes(scopes);
+    isolated.push(newCronScope(true));
+    walkCronInScopes(node.value, isolated);
+  };
+
+  const walkCronIf = (node) => {
+    walk(node.test);
+    const before = cloneCronScopes(scopes);
+    const cons = walkCronInScopes(node.consequent, cloneCronScopes(before));
+    const alt = node.alternate ? walkCronInScopes(node.alternate, cloneCronScopes(before)) : before;
+    scopes = joinCronScopes(cons, alt);
   };
 
   const walkCronBlock = (node) => {
@@ -1338,17 +1397,26 @@ function checkCronTimezone(file, src, ast) {
     walk(node.left);
   };
 
+  const cronHandlers = {
+    StaticBlock: walkCronBlock,
+    ClassProperty: walkCronClassProp,
+    ClassPrivateProperty: walkCronClassProp,
+    IfStatement: walkCronIf,
+    ConditionalExpression: walkCronIf,
+    VariableDeclaration: walkCronVarDecl,
+    AssignmentExpression: walkCronAssignment,
+  };
+
   const walk = (node) => {
     if (!node || typeof node !== 'object' || !node.type || node.type === 'ImportDeclaration') return;
     if (FUNC_NODE_TYPES.has(node.type)) { walkCronFunction(node); return; }
-    if (SCOPE_BLOCK_TYPES.has(node.type) || node.type === 'StaticBlock') { walkCronBlock(node); return; }
+    if (SCOPE_BLOCK_TYPES.has(node.type)) { walkCronBlock(node); return; }
+    if (cronHandlers[node.type]) { cronHandlers[node.type](node); return; }
     if (LOOP_NODE_TYPES.has(node.type) && node.type !== 'WhileStatement') {
       scopes.push(newCronScope(false));
       try { visitChildren(node); } finally { scopes.pop(); }
       return;
     }
-    if (node.type === 'VariableDeclaration') { walkCronVarDecl(node); return; }
-    if (node.type === 'AssignmentExpression') { walkCronAssignment(node); return; }
     if (node.type === 'CallExpression' && evalCronKind(node.callee, scopes) === 'schedule') {
       if (!inlineObjectHasEtTimezone(node.arguments[2])) {
         const line = node.loc?.start?.line || 1;
