@@ -1,17 +1,15 @@
 /**
- * Customer activity beacons (GATE_PORTAL_ACTIVITY) — authenticated, customer
- * session only, fire-and-forget from the portal SPA and the Capacitor app.
+ * Customer activity beacons — authenticated, customer session only,
+ * fire-and-forget from the portal SPA and the Capacitor app.
  *
  *   POST /api/customer/activity/page-view  { route, platform? }
  *   POST /api/customer/activity/push-open  { platform?, notificationId? }
  *   POST /api/customer/activity/heartbeat  {}
  *
- * While the gate is off both answer 200 { enabled: false } without writing;
- * the client reads that once and stops beaconing for the session (the gate
- * has no other client-visible flag). Both always answer 200 { ok: true }
- * when on, whether or not a row was written (bot / staff / deduped views are
- * silent), so a beacon reveals nothing about the recorder's filters. Row
- * conventions: see services/customer-activity.js. Sends nothing.
+ * Always answers 200 { ok: true, enabled: true }, whether or not a row was
+ * written (bot / staff / deduped views are silent), so a beacon reveals
+ * nothing about the recorder's filters. Row conventions: see
+ * services/customer-activity.js. Sends nothing.
  *
  * These foreground beacons are the ONLY writers of customers.last_seen_at
  * (throttled in SQL, staff/bot skipped): the client sends them only while the
@@ -24,13 +22,11 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/auth');
-const { portalActivityLive } = require('../config/feature-gates');
 const activity = require('../services/customer-activity');
 
 router.use(authenticate);
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!portalActivityLive()) return res.json({ ok: true, enabled: false });
   return next();
 });
 

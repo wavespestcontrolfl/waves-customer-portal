@@ -501,14 +501,13 @@ export default function DispatchPageV2({
   const [error, setError] = useState(null);
   const [products, setProducts] = useState([]);
   const [completingService, setCompletingService] = useState(null);
-  // Tree & Shrub Fast Complete (GATE_TS_FAST_COMPLETE): the one-screen sheet
+  // Tree & Shrub Fast Complete: the one-screen sheet
   // an eligible visit opens instead of CompletionPanel.
   const [treeShrubFastService, setTreeShrubFastService] = useState(null);
   const [lawnFastService, setLawnFastService] = useState(null);
   // The Waves Assessment's one-screen sheet (GATE_ASSESSMENT_FAST_COMPLETE).
   const [assessmentFastService, setAssessmentFastService] = useState(null);
-  // The lawn re-service's own sheet (GATE_LAWN_RESERVICE_FAST_COMPLETE, owner
-  // 2026-10-08), as the technician home opens it.
+  // The lawn re-service's own sheet (owner 2026-10-08), as the technician home opens it.
   const [lawnReserviceFastService, setLawnReserviceFastService] = useState(null);
   // Pest Fast Complete (GATE_FAST_COMPLETE_REPORT, owner 2026-10-05): the
   // one-screen report-flow sheet a regular pest visit opens here, as it does

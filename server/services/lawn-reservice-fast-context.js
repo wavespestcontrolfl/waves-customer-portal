@@ -1,6 +1,6 @@
 /**
  * Lawn re-service Fast Complete — what the one-screen completion sheet loads
- * (GET /:serviceId/lawn-reservice/fast-context, GATE_LAWN_RESERVICE_FAST_COMPLETE).
+ * (GET /:serviceId/lawn-reservice/fast-context).
  *
  * Read-only. The sheet submits through the existing full /complete path with
  * one_time_lawn_treatment structuredFindings (the lawn_re_service profile stays
