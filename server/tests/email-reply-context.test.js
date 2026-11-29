@@ -453,4 +453,51 @@ describe('assembleEmailReplyContext', () => {
     });
     expect(uncapturedTrigger).toMatchObject({ ok: false, reason: 'recipients_unverified' });
   });
+
+  test('rejects differing, multi-address, or unparseable Reply-To and forged non-Google auth headers before reading customer data', async () => {
+    const savedStrict = process.env.GATE_EMAIL_AUTH_STRICT;
+    delete process.env.GATE_EMAIL_AUTH_STRICT;
+    try {
+      for (const badReplyTo of [
+        'attacker@evil.test',
+        `${CUSTOMER.email}, attacker@evil.test`,
+        'not-a-valid-address',
+      ]) {
+        const db = fakeDatabase();
+        const agg = { getContextForCustomer: jest.fn() };
+        const res = await assembleEmailReplyContext({ ...EMAIL, reply_to: badReplyTo }, {
+          database: db,
+          aggregator: agg,
+          mailboxAddress: MAILBOX,
+        });
+        expect(res).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+        expect(db).not.toHaveBeenCalled();
+        expect(agg.getContextForCustomer).not.toHaveBeenCalled();
+      }
+
+      const forgedAuth = 'attacker.example; spf=pass smtp.mailfrom=customer@example.test; dkim=pass header.d=example.test';
+      const dbAuth = fakeDatabase();
+      const aggAuth = { getContextForCustomer: jest.fn() };
+      const resAuth = await assembleEmailReplyContext({ ...EMAIL, authentication_results: forgedAuth }, {
+        database: dbAuth,
+        aggregator: aggAuth,
+        mailboxAddress: MAILBOX,
+      });
+      expect(resAuth).toMatchObject({ ok: false, reason: 'sender_auth_unverified' });
+      expect(dbAuth).not.toHaveBeenCalled();
+      expect(aggAuth.getContextForCustomer).not.toHaveBeenCalled();
+
+      const matchingReplyTo = await assembleEmailReplyContext(
+        { ...EMAIL, reply_to: `Casey Example <${CUSTOMER.email}>` },
+        {
+          database: fakeDatabase(),
+          aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext()) },
+          mailboxAddress: MAILBOX,
+        },
+      );
+      expect(matchingReplyTo.ok).toBe(true);
+    } finally {
+      if (savedStrict !== undefined) process.env.GATE_EMAIL_AUTH_STRICT = savedStrict;
+    }
+  });
 });
