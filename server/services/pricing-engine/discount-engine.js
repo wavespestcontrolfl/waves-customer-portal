@@ -11,9 +11,11 @@
 //      WaveGuard tier (one-time services never see tier discount; recurring
 //      services never see the perk).
 //
-// Excluded services: rodent_bait, palm_injection, bed_bug*, bora_care,
-//   pre_slab_termiticide/pre_slab_termidor. No % discount. Flat credits only where explicitly
-//   allowed. Rodent bait receives no WaveGuard credit or tier benefit.
+// Excluded from % discounts: termite_bait (tier-counts in qualifyingServices,
+//   0% discount on new quotes — owner 2026-11-28), palm_injection, bed_bug*,
+//   bora_care, pre_slab_termiticide/pre_slab_termidor, termite_bond,
+//   termite_station_rental, foam_recurring, mosquito_misting, area_addon*.
+//   Flat credits only where explicitly allowed (palm_injection).
 //
 // Removed in v4.3 Session 6:
 //   - Composite discount cap (was 0.25)
