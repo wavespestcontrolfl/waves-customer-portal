@@ -4236,14 +4236,50 @@ async function heldInvoiceStatusKeys(project) {
   return { report_hold_invoice_status: row?.status || null };
 }
 
-const HOLD_MISSING_EMAIL_REASONS = new Set(['missing_email', 'no_email', 'recipient_refused', 'email_disabled', 'suppressed']);
-
 function holdInvoiceUnavailableReason(inv) {
   if (!inv) return null;
   if (inv.payer_statement_id) return 'Billed on a monthly payer statement — report cannot be held.';
   if (inv.payer_id || inv.payer_snapshot) return 'Billed to a third-party payer — report cannot be held.';
   if (PROJECT_INVOICE_NON_SENDABLE_STATUSES.includes(inv.status)) return '';
   if (!(Number(inv.total) > 0)) return 'There is nothing to pay on this invoice — use Send report.';
+  return null;
+}
+
+// Mirror resolveOrCreateProjectInvoice's invoice lookup so a void project.invoice_id
+// does not hide a valid hold, and an already-billed visit invoice is caught upfront.
+async function findProjectInvoiceForHoldCheck(project) {
+  const cols = ['id', 'status', 'total', 'payer_id', 'payer_snapshot', 'payer_statement_id'];
+  if (project.invoice_id) {
+    const prior = await db('invoices')
+      .where({ id: project.invoice_id, customer_id: project.customer_id })
+      .first(...cols)
+      .catch(() => null);
+    if (isReusableInvoice(prior)) return prior;
+  }
+  if (project.scheduled_service_id || project.service_record_id) {
+    return db('invoices')
+      .where({ customer_id: project.customer_id })
+      .whereNotIn('status', PROJECT_INVOICE_NON_REUSABLE_STATUSES)
+      .where(function invoiceLinkage() {
+        if (project.scheduled_service_id) this.orWhere({ scheduled_service_id: project.scheduled_service_id });
+        if (project.service_record_id) this.orWhere({ service_record_id: project.service_record_id });
+      })
+      .orderBy('created_at', 'desc')
+      .first(...cols)
+      .catch(() => null);
+  }
+  return null;
+}
+
+function holdEmailRefusalReason(refusal) {
+  if (!refusal) return null;
+  const reason = String(refusal.reason || '');
+  if (refusal.blocked === true || reason.startsWith('Suppressed:')) {
+    return 'Billing email is suppressed — update the customer email to hold the report until paid.';
+  }
+  if (['missing_email', 'no_email', 'recipient_refused', 'email_disabled', 'suppressed'].includes(reason)) {
+    return 'No billing email on file — add one to hold the report until paid.';
+  }
   return null;
 }
 
@@ -4254,12 +4290,9 @@ async function holdBillingUnavailableReason(project) {
       .catch(() => false);
     if (hasCredit) return 'Customer has account credit — use Send report + invoice.';
   }
-  const inv = project.invoice_id
-    ? await db('invoices')
-      .where({ id: project.invoice_id })
-      .first('id', 'status', 'total', 'payer_id', 'payer_snapshot', 'payer_statement_id')
-      .catch(() => null)
-    : null;
+  const alreadyBilled = await findAlreadyBilledProjectInvoice(db, project, project.invoice_id).catch(() => null);
+  if (alreadyBilled) return '';
+  const inv = await findProjectInvoiceForHoldCheck(project);
   const invReason = holdInvoiceUnavailableReason(inv);
   if (invReason !== null) return invReason;
   if (!inv && project.customer_id) {
@@ -4276,9 +4309,8 @@ async function holdBillingUnavailableReason(project) {
       { id: project.customer_id },
       inv || { id: null, customer_id: project.customer_id },
     ).catch(() => null);
-    if (recipient?.refusal && HOLD_MISSING_EMAIL_REASONS.has(recipient.refusal.reason)) {
-      return 'No billing email on file — add one to hold the report until paid.';
-    }
+    const refusalReason = holdEmailRefusalReason(recipient?.refusal);
+    if (refusalReason) return refusalReason;
   }
   return null;
 }

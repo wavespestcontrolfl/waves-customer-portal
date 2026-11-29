@@ -85,12 +85,13 @@ fallback until an approved manual primary-property change freezes it. Contact
 recipients, third-party Bill-To authority, amounts, and permanent receipt tokens
 are unchanged; snapshots remain authoritative when the rollout gate is off.
 
-Held WDO report payment disclosure (owner 2026-11-28): `GET /api/pay/:token`
-includes a read-only boolean `invoice.heldReport` (`true` only when a linked
-`wdo_inspection` project has `report_hold_status` in `['held', 'releasing']`,
-else `false`). It exposes no report findings, tokens, or project IDs and drives
-only the passive card-vs-ACH clearance timing notice on the pay page. No new
-route, write, auth, header, or rate-limit change.
+Held WDO report payment disclosure (owner 2026-11-28): `GET /api/pay/:token` and
+`GET /api/receipt/:token` include a read-only boolean `invoice.heldReport` (`true`
+only when a linked `wdo_inspection` project has `report_hold_status` in
+`['held', 'releasing']`, else `false`). It exposes no report findings, tokens,
+or project IDs and drives only the passive card-vs-ACH clearance timing notice on
+the pay page and the ACH processing receipt view. No new route, write, auth,
+header, or rate-limit change.
 
 Legacy service-report PDFs (owner 2026-10-26): `GET /api/reports/:token`
 uses the shared Field document layout for records whose template version is

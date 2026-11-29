@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const db = require('../models/db');
 const InvoiceService = require('../services/invoice');
 const logger = require('../services/logger');
 const { noStore } = require('../middleware/no-store');
@@ -74,12 +75,23 @@ router.get('/:token', async (req, res, next) => {
       ? (refundAmount >= totalPaid ? 'fully_refunded' : 'partially_refunded')
       : null;
 
+    // Read-only indicator for a WDO report waiting on this invoice's ACH
+    // settlement (owner 2026-11-28): lets ReceiptPage show the release note
+    // on the processing-receipt screen.
+    const heldReport = await db('projects')
+      .where({ invoice_id: data.id, project_type: 'wdo_inspection' })
+      .whereIn('report_hold_status', ['held', 'releasing'])
+      .first('id')
+      .then(Boolean)
+      .catch(() => false);
+
     res.json({
       invoice: {
         id: data.id,
         invoiceNumber: data.invoice_number,
         title: data.title,
         status: data.status,
+        heldReport,
         lineItems,
         subtotal: parseFloat(data.subtotal),
         discountAmount: parseFloat(data.discount_amount),

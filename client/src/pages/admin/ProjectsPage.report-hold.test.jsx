@@ -218,7 +218,9 @@ describe("WDO report hold on the project page", () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Invoice now, report after payment" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent(/hold the WDO report until it is paid, and finish this service\?/);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/Invoice WPC-1 sent and service closed\. The report is held/)).toBeInTheDocument();
     expect(closedCalled).toBe(1);
   });

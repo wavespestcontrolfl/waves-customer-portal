@@ -9,6 +9,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PayPageV2 from './PayPageV2';
+import ReceiptPage from './ReceiptPage';
 
 vi.mock('../glass/glass-engine', () => ({ useGlassSurface: vi.fn() }));
 vi.mock('../components/brand', async (importOriginal) => ({
@@ -162,5 +163,21 @@ describe('PayPageV2 held WDO report clearance notice', () => {
     await waitFor(() => {
       expect(screen.getByText(/Your WDO inspection report will email automatically as soon as your bank transfer clears\./i)).toBeInTheDocument();
     });
+  });
+
+  it('shows the held-report release notice on the processing ReceiptPage when invoice.heldReport is true', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(200, {
+      ...payload({ status: 'processing', heldReport: true }),
+      payment: { amount: 175, state: 'processing', paymentDate: '2026-11-28T12:00:00Z' },
+    })));
+    render(
+      <MemoryRouter initialEntries={['/receipt/deadbeefdeadbeefdeadbeef']}>
+        <Routes>
+          <Route path="/receipt/:token" element={<ReceiptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const notice = await screen.findByTestId('receipt-held-wdo-report-notice', {}, { timeout: 4000 });
+    expect(notice).toHaveTextContent(/WDO inspection report will email automatically as soon as your bank transfer clears/i);
   });
 });

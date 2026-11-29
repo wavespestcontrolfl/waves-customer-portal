@@ -796,10 +796,9 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
   });
 
-  it('checks server truth on a mid-send network drop and stops retries if the hold landed', async () => {
+  it('stops retries on a mid-send transport drop (never risks double-sending while original request may still be in flight)', async () => {
     detailPayload.report_payment_hold_available = true;
     const baseFetch = fetch;
-    let sendAttempted = false;
     vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
       const u = String(url);
       if (u.includes('/admin/projects/p-1/send-with-invoice')) {
@@ -811,11 +810,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
             report_hold_release: { recipient: 'buyer@example.com', copies: [] },
           });
         }
-        sendAttempted = true;
         return Promise.reject(new TypeError('Failed to fetch'));
-      }
-      if (sendAttempted && u.endsWith('/admin/projects/p-1')) {
-        return jsonResponse({ project: { id: 'p-1', report_hold_status: 'held', sent_at: null } });
       }
       return baseFetch(url, opts);
     }));
@@ -830,10 +825,9 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
-  it('keeps send buttons retryable after a network drop when the server confirms neither hold nor send landed', async () => {
+  it('keeps send buttons retryable when the server returns a definite 4xx refusal before sending', async () => {
     detailPayload.report_payment_hold_available = true;
     const baseFetch = fetch;
-    let sendAttempted = false;
     vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
       const u = String(url);
       if (u.includes('/admin/projects/p-1/send-with-invoice')) {
@@ -845,11 +839,11 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
             report_hold_release: { recipient: 'buyer@example.com', copies: [] },
           });
         }
-        sendAttempted = true;
-        return Promise.reject(new TypeError('Failed to fetch'));
-      }
-      if (sendAttempted && u.endsWith('/admin/projects/p-1')) {
-        return jsonResponse({ project: { id: 'p-1', report_hold_status: null, sent_at: null } });
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          json: () => Promise.resolve({ error: 'The invoice changed after preview — review again.' }),
+        });
       }
       return baseFetch(url, opts);
     }));
@@ -857,7 +851,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByText('mock-sign-saved'));
     fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
 
-    expect(await screen.findByText(/Failed to fetch/i)).toBeTruthy();
+    expect(await screen.findByText(/The invoice changed after preview/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Invoice now, report after payment' })).toBeTruthy();
   });
 

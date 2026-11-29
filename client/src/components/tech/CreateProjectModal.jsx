@@ -309,23 +309,6 @@ function heldSendConfirmText(preview) {
     + `\nAfter payment the report goes to: ${reportTo || 'no one yet (no email on file)'}`;
 }
 
-// Re-check server truth when the real held-send POST fails (e.g. phone signal
-// drop mid-request). Returns 'unsent' only when the server explicitly confirms
-// neither a hold nor a send landed; 'sent' or 'unknown' stops retries safely.
-async function checkHeldStatusAfterDrop(projectId) {
-  try {
-    const res = await adminFetch(`/admin/projects/${projectId}`);
-    if (!res.ok) return 'unknown';
-    const data = await res.json().catch(() => null);
-    const p = data?.project;
-    if (!p) return 'unknown';
-    if (['held', 'releasing'].includes(p.report_hold_status) || p.sent_at) return 'sent';
-    return 'unsent';
-  } catch {
-    return 'unknown';
-  }
-}
-
 // Why a held send must stop before closeout, or null. An unknown email outcome parks a first invoice
 // unsent (server settleUnverifiedHeldInvoice) and rings the office bell, so closeout would refuse it;
 // the copy matches the Reports page drawer (ProjectsPage sendWithInvoiceNotice).
@@ -1759,6 +1742,7 @@ export default function CreateProjectModal({
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(payload?.error || fallbackMessage);
+      error.status = response.status;
       error.payload = payload;
       throw error;
     }
@@ -1854,7 +1838,8 @@ export default function CreateProjectModal({
       );
       sent = await deliverHeldInvoice(call, () => { sendAttempted = true; });
     } catch (e) {
-      if (sendAttempted && (await checkHeldStatusAfterDrop(signStep.project.id)) !== 'unsent') {
+      const definiteClientRefusal = Number.isInteger(e?.status) && e.status >= 400 && e.status < 500;
+      if (sendAttempted && !definiteClientRefusal) {
         setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
         setError('Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.');
       } else {

@@ -2201,8 +2201,14 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
+      const willAutoClose = Boolean(
+        holdReport
+          && project?.status !== "closed"
+          && closeoutPreview?.serviceCompletion?.willCompleteService
+          && !closeoutPreview?.followup?.unsupported,
+      );
       const confirmMessage = sendWithInvoiceConfirmMessage({
-        holdReport, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
+        holdReport, willAutoClose, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
       });
       if (!(await confirmAsk(confirmMessage, { confirmLabel: verb }))) {
         setSaving(false);
@@ -3985,10 +3991,13 @@ function heldSendNote(preview) {
     : "";
 }
 
-function sendWithInvoiceConfirmMessage({ holdReport, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
+function sendWithInvoiceConfirmMessage({ holdReport, willAutoClose = false, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
   if (holdReport) {
+    const headline = willAutoClose
+      ? `${verb} invoice${invoiceLabel} for ${amount} now, hold the ${reportNoun} until it is paid, and finish this service?`
+      : `${verb} invoice${invoiceLabel} for ${amount} now and hold the ${reportNoun} until it is paid?`;
     return (
-      `${verb} invoice${invoiceLabel} for ${amount} now and hold the ${reportNoun} until it is paid?\n\n` +
+      `${headline}\n\n` +
       "The customer gets one email (invoice PDF + pay link) and one text (pay link). " +
       "A bank payment takes a few days to clear, and the report waits until it does. " +
       "The report is emailed by itself once the invoice is paid. Send report sends it early." +

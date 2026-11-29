@@ -47,6 +47,8 @@ function tableChain(row = null) {
     where: jest.fn().mockReturnThis(),
     whereIn: jest.fn().mockReturnThis(),
     whereNot: jest.fn().mockReturnThis(),
+    whereNotIn: jest.fn().mockReturnThis(),
+    orWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     forUpdate: jest.fn().mockReturnThis(),
     first: jest.fn(async () => row),
@@ -126,6 +128,24 @@ describe('resolveWdoHoldAvailability', () => {
     const emailRes = await resolveWdoHoldAvailability(baseWdo);
     expect(emailRes.report_payment_hold_available).toBe(false);
     expect(emailRes.report_payment_hold_unavailable_reason).toMatch(/No billing email on file/i);
+
+    mockBillingEmailRecipient.mockResolvedValueOnce({ refusal: { ok: false, blocked: true, reason: 'Suppressed: bounce' } });
+    const suppressedRes = await resolveWdoHoldAvailability(baseWdo);
+    expect(suppressedRes.report_payment_hold_available).toBe(false);
+    expect(suppressedRes.report_payment_hold_unavailable_reason).toMatch(/Billing email is suppressed/i);
+  });
+
+  test('ignores a void project.invoice_id instead of hiding a valid hold', async () => {
+    let callIdx = 0;
+    db.mockImplementation((table) => {
+      if (table !== 'invoices') return tableChain(null);
+      callIdx += 1;
+      // 1st call: findAlreadyBilledProjectInvoice -> null; 2nd call: prior void invoice -> skipped; 3rd call: visit lookup -> null
+      if (callIdx === 2) return tableChain({ id: 'inv-void', status: 'void', total: 175 });
+      return tableChain(null);
+    });
+    const res = await resolveWdoHoldAvailability({ ...baseWdo, invoice_id: 'inv-void' });
+    expect(res.report_payment_hold_available).toBe(true);
   });
 
   test('hides hold for $0 fee and surfaces releasing message while in flight', async () => {
@@ -168,9 +188,9 @@ describe('20261128220000_wdo_hold_email_ach_note migration', () => {
           preview_text: 'Pay your invoice online',
           blocks: JSON.stringify([
             { type: 'paragraph', content: 'Hi {{first_name}}' },
-            { type: 'paragraph', content: 'As soon as your invoice is paid, your official report is emailed to you automatically — no extra steps needed.' },
+            { type: 'paragraph', content: 'Custom staff note: As soon as your invoice is paid, your official report is emailed to you automatically.' },
           ]),
-          text_body: null,
+          text_body: 'Custom staff note: As soon as your invoice is paid, your official report is emailed to you automatically.',
         },
         {
           id: 'ver-2-draft',
@@ -239,12 +259,54 @@ describe('20261128220000_wdo_hold_email_ach_note migration', () => {
     const active = state.versions.find((v) => v.id === state.template.active_version_id);
     expect(active.version_number).toBe(3);
     expect(active.subject).not.toBe('UNPUBLISHED DRAFT SUBJECT');
+    expect(JSON.parse(active.blocks)[1].content).toContain('Custom staff note:');
     expect(JSON.parse(active.blocks)[1].content).toContain('Card or debit unlocks your report in minutes; bank transfers take 3–5 business days to clear.');
+    expect(active.text_body).toContain('Custom staff note:');
+    expect(active.text_body).toContain('Card or debit unlocks your report in minutes; bank transfers take 3–5 business days to clear.');
     expect(state.versions.find((v) => v.id === 'ver-1').status).toBe('archived');
     expect(state.versions.find((v) => v.id === 'ver-2-draft').status).toBe('draft');
 
     // Re-running is a no-op because the active version already carries the note.
     await achMigration.up(knex);
     expect(state.versions).toHaveLength(3);
+  });
+
+  test('never publishes an unpublished draft when no active version exists', async () => {
+    const state = {
+      template: { id: 'tpl-1', template_key: 'project.invoice_before_report', active_version_id: null },
+      versions: [
+        {
+          id: 'ver-draft-only',
+          template_id: 'tpl-1',
+          version_number: 1,
+          status: 'draft',
+          subject: 'DRAFT ONLY',
+          blocks: JSON.stringify([{ type: 'paragraph', content: 'As soon as your invoice is paid, your official report is emailed to you automatically.' }]),
+        },
+      ],
+    };
+    const trx = (table) => {
+      if (table === 'email_templates') {
+        return { where: () => ({ forUpdate: () => ({ first: async () => state.template }) }) };
+      }
+      if (table === 'email_template_versions') {
+        let filter = {};
+        return {
+          where(w) { filter = { ...filter, ...w }; return this; },
+          orderBy() { return this; },
+          async first() {
+            return state.versions.find((v) => Object.entries(filter).every(([k, val]) => v[k] === val)) || null;
+          },
+          insert: jest.fn(),
+        };
+      }
+      return tableChain(null);
+    };
+    await achMigration.up({
+      schema: { hasTable: jest.fn(async () => true) },
+      transaction: jest.fn(async (cb) => cb(trx)),
+    });
+    expect(state.versions).toHaveLength(1);
+    expect(state.template.active_version_id).toBeNull();
   });
 });

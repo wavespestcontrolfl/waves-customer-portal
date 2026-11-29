@@ -9,8 +9,7 @@
  */
 
 const TEMPLATE_KEY = 'project.invoice_before_report';
-const OLD_PARAGRAPH = 'As soon as your invoice is paid, your official report is emailed to you automatically — no extra steps needed.';
-const NEW_PARAGRAPH = 'As soon as your invoice is paid, your official report is emailed to you automatically — no extra steps needed. Card or debit unlocks your report in minutes; bank transfers take 3–5 business days to clear.';
+const ACH_SENTENCE = 'Card or debit unlocks your report in minutes; bank transfers take 3–5 business days to clear.';
 
 function parseBlocks(raw) {
   if (Array.isArray(raw)) return raw;
@@ -25,19 +24,45 @@ function parseBlocks(raw) {
   return [];
 }
 
+function appendAchSentence(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed || trimmed.includes('bank transfers take 3')) return { value: trimmed, changed: false };
+  const sep = /[.!?]$/.test(trimmed) ? ' ' : '. ';
+  return { value: `${trimmed}${sep}${ACH_SENTENCE}`, changed: true };
+}
+
 function updateBlocks(blocks) {
   let changed = false;
   const next = blocks.map((block) => {
     if (block?.type === 'paragraph' && typeof block.content === 'string') {
       if (block.content.includes('bank transfers take 3')) return block;
-      if (block.content === OLD_PARAGRAPH || block.content.includes('emailed to you automatically')) {
-        changed = true;
-        return { ...block, content: NEW_PARAGRAPH };
+      if (block.content.includes('emailed to you automatically')) {
+        const res = appendAchSentence(block.content);
+        if (res.changed) {
+          changed = true;
+          return { ...block, content: res.value };
+        }
       }
     }
     return block;
   });
   return { next, changed };
+}
+
+function updateTextBody(textBody) {
+  if (typeof textBody !== 'string' || !textBody.trim()) return textBody || null;
+  if (textBody.includes('bank transfers take 3')) return textBody;
+  const lines = textBody.split('\n');
+  let patched = false;
+  const updated = lines.map((line) => {
+    if (!patched && line.includes('emailed to you automatically')) {
+      patched = true;
+      return appendAchSentence(line).value;
+    }
+    return line;
+  });
+  if (patched) return updated.join('\n');
+  return `${textBody.trimEnd()}\n\n${ACH_SENTENCE}`;
 }
 
 exports.up = async function up(knex) {
@@ -53,24 +78,23 @@ exports.up = async function up(knex) {
       .where({ template_id: template.id })
       .orderBy('version_number', 'desc')
       .first();
+    // Read ONLY an active published version — never fall back to an unpublished draft.
     const active = (template.active_version_id
-      ? await trx('email_template_versions').where({ id: template.active_version_id }).first()
+      ? await trx('email_template_versions')
+        .where({ id: template.active_version_id, status: 'active' })
+        .first()
       : null)
       || await trx('email_template_versions')
         .where({ template_id: template.id, status: 'active' })
         .orderBy('version_number', 'desc')
-        .first()
-      || latest;
+        .first();
     if (!active) return;
 
     const blocks = parseBlocks(active.blocks);
     const { next, changed } = updateBlocks(blocks);
     if (!changed) return;
 
-    let nextTextBody = active.text_body || null;
-    if (typeof nextTextBody === 'string' && !nextTextBody.includes('bank transfers take 3') && nextTextBody.includes('emailed to you automatically')) {
-      nextTextBody = nextTextBody.replace(OLD_PARAGRAPH, NEW_PARAGRAPH);
-    }
+    const nextTextBody = updateTextBody(active.text_body);
 
     const [version] = await trx('email_template_versions').insert({
       template_id: template.id,
