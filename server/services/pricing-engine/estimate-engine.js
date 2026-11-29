@@ -329,13 +329,23 @@ function withBoraCareReplayOptions(boraCareOptions, input) {
   const knobs = input.boraCarePricingKnobs && typeof input.boraCarePricingKnobs === 'object' && !Array.isArray(input.boraCarePricingKnobs)
     ? input.boraCarePricingKnobs
     : undefined;
+  const atticV2 = knobs
+    ? knobs.atticV2 === true
+    : require('../../config/feature-gates').boraCareAtticV2Live?.() === true;
   return {
     ...boraCareOptions,
     knobs,
+    atticV2,
     surfaceLinearFt: boraCareOptions.surfaceLinearFt ?? boraCareOptions.wallLinearFt
       ?? input.boraCareSurfaceLinearFt ?? input.boraCareWallLinearFt,
     surfaceHeightFt: boraCareOptions.surfaceHeightFt ?? boraCareOptions.wallHeightFt
       ?? input.boraCareSurfaceHeightFt ?? input.boraCareWallHeightFt,
+    treatmentType: boraCareOptions.treatmentType
+      ?? input.boracareTreatmentType ?? input.boraCareTreatmentType,
+    atticHeight: boraCareOptions.atticHeight
+      ?? input.boracareAtticHeight ?? input.boraCareAtticHeight,
+    atticDifficulty: boraCareOptions.atticDifficulty
+      ?? input.boracareAtticDifficulty ?? input.boraCareAtticDifficulty,
   };
 }
 

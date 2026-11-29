@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_BORACARE_ATTIC_V2=true (owner 2026-11-28 "yes": enables Bora-Care attic v2 pricing — treatment type [Curative 1:1 vs Preventative 5:1], attic peak height [<=6 ft 3.5x wood surface vs >6 ft 4.5x], attic access/insulation difficulty [+40% labor], 1x flat wall/surface coverage, and gallon-aware FlowZone refill labor. Has a gate because it changes prices on new Bora-Care estimates. Off = legacy flat 275 sq ft/gal formula; pre-gate estimates replay unchanged via stamped pricingKnobs. Read at call time via boraCareAtticV2Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_SMS_POST_VISIT_REDRAFT=true (owner 2026-11-27, Decision 4D: when a visit completes and the customer sent an unanswered inbound SMS earlier that same ET day whose original house_voice draft predated closeout, generates ONE linked post_visit_closeout revision draft with fresh visit findings — never alters the original draft, never auto-sends, never enters the nightly judge baseline. Paid Anthropic draft+verify call on Railway [est. 1-2/day x ~$0.02 = ~$0.02-0.04/day, ~$0.60-1.20/mo; findPostVisitRedraftCandidates is a read-only discovery helper for a future Mac runner], so ships 100% DARK. Requires smsPromptB1Live() [GATE_SMS_PROMPT_B1 + GATE_SMS_REAL_ANSWERS] so visit findings actually load. Strict `=== 'true'`, read at call time via smsPostVisitRedraftLive(). Off = zero DB queries, zero API cost. Kill: unset.)
  *   GATE_NEW_LEAD_DRIP_EXTENDED=true (owner 2026-11-27 "ok go", Decision 2: extends the residential new-lead drip with Email Steps 3 [Day 10] and 4 [Day 21] in automation_steps [stored enabled=false, checked by all 7 stops in new-lead-drip-stops.js] plus Day 2 and Day 5 SMS follow-ups for phone-only residential unquoted leads [new-lead-phone-sms-drip.js, 8 AM-8 PM ET, fail-closed suppression check, canonical sendCustomerMessage]. Emails and texts leads and carries small SMS cost (~$0.34/mo), so it ships 100% DARK and requires explicit owner flip. Strict `=== 'true'`, read at call time via newLeadDripExtendedLive(). Off = Steps 3 & 4 never load and phone-only SMS drip returns immediately with zero queries. Kill: unset.)
  *   GATE_CALL_RETIRE_V1_EXTRACTION=true (owner 2026-11-28 "yes, all", Track B PR B3: retires the redundant paid V1 call extraction LLM call when V2 primary adoption is active, saving ~$15-$25/mo. On (with CALL_EXTRACTION_V2_ENABLED and CALL_EXTRACTION_V2_DRIVES_ROUTING and CALL_EXTRACTION_V2_PRIMARY !== 'false'), runs V2 first and synthesizes the canonical flat extraction from flatView(v2.extraction) when status === 'valid', falling back seamlessly to V1 extractCallData only if V2 fails or returns invalid schema; email dictation and read-back verification stay intact. Has a gate as a named instant kill switch and because retiring V1 ends dual-extractor V1/V2 email-disagreement comparison (owner ruling 2026-09-25). Read at call time via callRetireV1ExtractionLive(), strict 'true', dark by default. Off = runs V1 then V2 byte-identically to before. Kill = unset.)
@@ -9357,6 +9358,16 @@ function zelleBankReconcileLive(env = process.env) {
   return ['true', '1', 'on'].includes(String(val || '').trim().toLowerCase());
 }
 module.exports.zelleBankReconcileLive = zelleBankReconcileLive;
+
+// GATE_BORACARE_ATTIC_V2 read at CALL time (owner 2026-11-28): strict 'true', dark by default.
+// Gates Bora-Care attic v2 pricing (Curative 1:1 vs Preventative 5:1, attic peak height <=6 ft vs >6 ft,
+// attic difficulty +40% labor, 1x flat wall coverage, gallon-aware FlowZone refill labor).
+// Has a gate because it changes prices on new Bora-Care estimates. Kill = unset (no redeploy).
+function boraCareAtticV2Live() {
+  return process.env.GATE_BORACARE_ATTIC_V2 === 'true';
+}
+// GATE_BORACARE_ATTIC_V2 reader, on its own line so gate PRs never conflict.
+module.exports.boraCareAtticV2Live = boraCareAtticV2Live;
 
 // GATE_TECH_FIELD_PHOTO_ID read at CALL time (owner 2026-11-28, Field Tech Hub PR 3): strict 'true', dark by default.
 // Gates paid Gemini Vision calls (~$0.002/photo) on POST /api/tech/pest-id inside the Field Tech Hub Help drawer.
