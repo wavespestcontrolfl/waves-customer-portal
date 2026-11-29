@@ -2521,7 +2521,7 @@ const StripeService = {
   // 2026-08-29). Default false = machine ('admin_card_on_file' rails:
   // completion/balance sweeps, admin card-on-file, no-show, recurring) —
   // fenced to the 8AM-8PM window like every other schedule-driven send.
-  async chargeInvoiceWithSavedCard(invoiceId, paymentMethodId, { customerInitiated = false, deferReceiptDelivery = false, expectedTotal = null, maxAuthorizedSubtotal = null, maxAuthorizedChargeCents = null, maxAuthorizedTotalCents = null, requireAutopayForCustomerId = null, requireSelfPayScheduledServiceId = null, requireSelfPayCustomerId = null, requireOneTimeLane = false, requireInvoiceScheduledServiceBinding = false, requireCompletedOneTimeVisit = false, requireCompletedVisit = false, requirePerformedVisit = false, requireHeldTermId = null, requireNoOtherVisitInvoice = false, requireSignedContractId = null, selfPayAccountScope = false, maxAuthorizedInvoiceTotalCents = null, requireNoAppointmentCardLane = false, requireExtendedCompletionAnchor = false, allowIssuedInvoiceCloseoutFor = null, requireNoUnappliedVisitPrepayment = false, requireBankDebitDue = false, refuseWhenDunningStopped = false, operatorOverride = false, overrideTrail = null, requireVisitCompletionPacketId = null, assertBeforeMoneyMoves = null, requireTechnicianCardOnFileFor = null, requireCardMethod = false, requireBookedVisitLinesOnly = false, requireGeneralChargeConsent = false, refuseWhenActivePaymentPlan = false, refuseWhenAutopayOptedOut = false } = {}) {
+  async chargeInvoiceWithSavedCard(invoiceId, paymentMethodId, { customerInitiated = false, deferReceiptDelivery = false, expectedTotal = null, maxAuthorizedSubtotal = null, maxAuthorizedChargeCents = null, maxAuthorizedTotalCents = null, requireAutopayForCustomerId = null, requireSelfPayScheduledServiceId = null, requireSelfPayCustomerId = null, requireOneTimeLane = false, requireInvoiceScheduledServiceBinding = false, requireCompletedOneTimeVisit = false, requireCompletedVisit = false, requirePerformedVisit = false, requireHeldTermId = null, requireNoOtherVisitInvoice = false, requireSignedContractId = null, selfPayAccountScope = false, maxAuthorizedInvoiceTotalCents = null, requireNoAppointmentCardLane = false, requireExtendedCompletionAnchor = false, allowIssuedInvoiceCloseoutFor = null, requireNoUnappliedVisitPrepayment = false, requireBankDebitDue = false, refuseWhenDunningStopped = false, operatorOverride = false, overrideTrail = null, requireVisitCompletionPacketId = null, assertBeforeMoneyMoves = null, requireTechnicianCardOnFileFor = null, requireCardMethod = false, requireBookedVisitLinesOnly = false, requireGeneralChargeConsent = false, refuseWhenActivePaymentPlan = false, refuseWhenAutopayOptedOut = false, skipAccountCreditAutoApply = false } = {}) {
     // The performed-visit gate runs under the visit lock; asking for it
     // without naming the visit would silently skip it.
     if (requireCompletedVisit && requireSelfPayScheduledServiceId == null) {
@@ -3092,7 +3092,8 @@ const StripeService = {
         // Customer opt-in (customers.auto_apply_account_credit, owner ruling
         // 2026-08-28) checked before the PI column is touched — an opted-out
         // customer's charge-now path runs exactly as before this seam existed.
-        if (require('../config/feature-gates').gates.autoApplyAccountCredit
+        if (!skipAccountCreditAutoApply
+          && require('../config/feature-gates').gates.autoApplyAccountCredit
           && await require('./customer-credit').customerAutoApplyEnabled(lockedInvoice.customer_id, trx)) {
           if (lockedInvoice.stripe_payment_intent_id) {
             await trx('invoices').where({ id: invoiceId }).update({ stripe_payment_intent_id: null });
@@ -3422,6 +3423,9 @@ const StripeService = {
           }
           throw ambiguousErr;
         }
+        const customerDecline = err.type === 'StripeCardError' || err.code === 'card_declined' || Boolean(err.decline_code);
+        const rawCode = err.decline_code || err.raw?.decline_code || err.code || null;
+        const declineCode = customerDecline ? rawCode : null;
         try {
           // Stamp the invoice link: the obligation this attempt was collecting
           // lives on the invoice row, which stays 'sent' — an unlinked failed
@@ -3449,6 +3453,9 @@ const StripeService = {
               source: 'card_on_file_failed_attempt',
               ambiguous_outcome: false,
               idempotency_key: idempotencyKey || null,
+              saved_card_attempt_id: chargeAttempt.id,
+              customer_decline: customerDecline,
+              decline_code: declineCode,
             }),
           });
         } catch (recordErr) {
@@ -3471,9 +3478,6 @@ const StripeService = {
         // code (an InvalidRequestError's resource_missing, say) persisted
         // there would recover as a false "your payment method was declined"
         // notice. A non-decline keeps its raw code in the message instead.
-        const customerDecline = err.type === 'StripeCardError' || err.code === 'card_declined' || Boolean(err.decline_code);
-        const rawCode = err.decline_code || err.raw?.decline_code || err.code || null;
-        const declineCode = customerDecline ? rawCode : null;
         await resolveNoFundsSavedCardChargeAttempt({
           attemptId: chargeAttempt.id,
           invoiceId,
@@ -3618,6 +3622,18 @@ const StripeService = {
 
     logger.info(`[stripe] Card-on-file charge succeeded: $${total} for invoice ${invoice.invoice_number}, PI ${paymentIntent.id}`);
     if (status === 'paid') {
+      if (paymentRecord?.id) {
+        try {
+          await require('./invoice-card-smart-retry').supersedePaidInvoiceFailedCardAttempts({
+            database: db,
+            invoiceId,
+            customerId: invoice.customer_id,
+            paidPaymentId: paymentRecord.id,
+          });
+        } catch (err) {
+          logger.warn(`[stripe] supersede failed card attempts after payment failed for invoice ${invoiceId}: ${err.message}`);
+        }
+      }
       try {
         await require('./invoice-followups').stopOnPayment(invoiceId);
       } catch (err) {
