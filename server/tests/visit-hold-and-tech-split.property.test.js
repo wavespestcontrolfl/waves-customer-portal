@@ -227,18 +227,23 @@ describe('Technician eligibility & Mon-Thu schedule properties', () => {
 
   test('Tech #2 Mon-Thu [1,2,3,4] is never off Mon-Thu and always off Fri-Sun when gate is on', () => {
     const tech2 = { name: 'Tech Two', work_days: [1, 2, 3, 4] };
+    // Independent Gregorian weekday oracle (2025-01-01 is Wednesday = 3).
+    const arbDayOffset = fc.integer({ min: 0, max: 1460 });
     fc.assert(
-      fc.property(arbDateKey, fc.boolean(), (dateKey, gateOn) => {
+      fc.property(arbDayOffset, fc.boolean(), (dayOffset, gateOn) => {
         if (gateOn) process.env.GATE_TECH_WORK_DAYS = 'true';
         else delete process.env.GATE_TECH_WORK_DAYS;
-        const dow = dayOfWeekOfDate(dateKey);
+        const utc = new Date(Date.UTC(2025, 0, 1 + dayOffset));
+        const dateKey = `${utc.getUTCFullYear()}-${String(utc.getUTCMonth() + 1).padStart(2, '0')}-${String(utc.getUTCDate()).padStart(2, '0')}`;
+        const expectedDow = (3 + dayOffset) % 7;
+        expect(dayOfWeekOfDate(dateKey)).toBe(expectedDow);
         const off = isOffDay(tech2, dateKey);
         const warn = offDayWarning(tech2, dateKey);
         if (!gateOn) {
           expect(off).toBe(false);
           expect(warn).toBeNull();
         } else {
-          const expectedOff = dow === 0 || dow === 5 || dow === 6;
+          const expectedOff = expectedDow === 0 || expectedDow === 5 || expectedDow === 6;
           expect(off).toBe(expectedOff);
           expect(warn !== null).toBe(expectedOff);
         }

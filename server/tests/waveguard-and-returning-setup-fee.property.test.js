@@ -319,4 +319,36 @@ describe('Returning customer $99 setup-fee gap rule properties', () => {
       fastCheckParams(),
     );
   });
+
+  test('dropReturningSetupWaiver before repricing preserves existing staff and move setup-fee waivers', () => {
+    const { withMoveSetupWaiver } = require('../services/customer-moves');
+    fc.assert(
+      fc.property(
+        fc.constantFrom('staff', 'move'),
+        fc.constantFrom('FIXED', 'PERCENT'),
+        fc.integer({ min: 0, max: 150 }),
+        (kind, discountType, manualDiscount) => {
+          const baseDiscount = manualDiscount > 0
+            ? { type: discountType, value: manualDiscount, internalReason: 'Courtesy' }
+            : {};
+          const adj = kind === 'move'
+            ? withMoveSetupWaiver(baseDiscount)
+            : { ...baseDiscount, waiveSetupFee: true, internalReason: 'Staff waived setup fee' };
+          const estimateData = {
+            operatorPriceAdjustment: { ...adj },
+            setupFeeQuote: { amount: 0, waived: kind },
+          };
+
+          expect(waiver.returningSetupFeeWaiverOf(estimateData)).toBeNull();
+          expect(waiver.holdsReturningSetupWaiver(estimateData)).toBe(false);
+
+          waiver.dropReturningSetupWaiver(estimateData);
+          expect(estimateData.operatorPriceAdjustment.waiveSetupFee).toBe(true);
+          expect(estimateData.operatorPriceAdjustment).toEqual(adj);
+          expect(estimateData.setupFeeQuote).toEqual({ amount: 0, waived: kind });
+        },
+      ),
+      fastCheckParams(),
+    );
+  });
 });

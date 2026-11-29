@@ -81,6 +81,8 @@ function collectHoldPatchIdentifiers(code) {
   addMatch(/\b([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\.(?:held_at|hold_released_at)|\[\s*['"`](?:held_at|hold_released_at)['"`]\s*\])\s*=/g);
   // Object.assign(patch, { ... held_at: ... })
   addMatch(/\bObject\.assign\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*,[^)]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/gm);
+  // const patch = visitHold.releasePatchFor(...) or const patch = releasePatchFor(...)
+  addMatch(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/g);
   return vars;
 }
 
@@ -98,7 +100,8 @@ function hasPatchVarUpdate(code) {
 // allowing pure read predicates (`.where({ held_at: null })`, `WHERE ss.held_at = $1`).
 function hasScheduledServiceHoldWrite(source) {
   const code = stripComments(source);
-  if (!code.includes('held_at') && !code.includes('hold_released_at')) return false;
+  if (!code.includes('held_at') && !code.includes('hold_released_at') && !code.includes('releasePatchFor')) return false;
+  if (/\.(?:update|insert)\s*\(\s*(?:\{[^}]*\.\.\.)?\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/s.test(code)) return true;
   if (/\.(?:update|insert)\s*\(\s*['"`](?:held_at|hold_released_at)['"`]/s.test(code)) return true;
   if (/\.(?:update|insert)\s*\(\s*\{[^}]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/s.test(code)) return true;
   if (/\bSET\b[^;]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*=/i.test(code)) return true;
@@ -161,6 +164,8 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     expect(hasScheduledServiceHoldWrite("const patch = { held_at: now }; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const patch = { status: 'pending' }; patch.held_at = now; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const extra = { held_at: null }; db('scheduled_services').where({ id }).update({ ...extra, updated_at: now });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update(visitHold.releasePatchFor(row));")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const p = releasePatchFor(row); db('scheduled_services').where({ id }).update({ ...p, status: 'confirmed' });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db.raw('UPDATE scheduled_services SET held_at = now() WHERE id = $1', [id]);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("return { held_at: null, hold_released_at: now };")).toBe(true);
   });
