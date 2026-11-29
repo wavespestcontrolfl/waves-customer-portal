@@ -53,13 +53,14 @@ describe('/api/tech/sos routes', () => {
     const res = await postJson(buildApp(), '/api/tech/sos/alert', {
       category: 'chemical_exposure',
       note: 'Flushing eyes at 65-gal fresh-water tank',
-      serviceId: 'svc-123',
+      serviceId: 'row:svc-123',
     });
     expect(res.status).toBe(201);
     expect(res.body.ok).toBe(true);
     expect(res.body.category).toBe('chemical_exposure');
     expect(recordOwnerAlert).toHaveBeenCalledWith('tech-sos', expect.objectContaining({
       action: expect.stringContaining('Matt'),
+      link: '/admin/schedule?appointment=svc-123',
       metadata: expect.objectContaining({ category: 'chemical_exposure', serviceId: 'svc-123' }),
     }));
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({

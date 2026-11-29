@@ -49,6 +49,11 @@ function parseOccurredAt(raw) {
   return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
 }
 
+function cleanAppointmentId(raw) {
+  const cleaned = cleanText(raw, 80).replace(/^(?:row|visit):/i, '').trim();
+  return cleaned || null;
+}
+
 function parseSosRequest(req) {
   const category = typeof req.body?.category === 'string' ? req.body.category.trim() : '';
   const label = Object.hasOwn(SOS_CATEGORIES, category) ? SOS_CATEGORIES[category] : null;
@@ -60,7 +65,7 @@ function parseSosRequest(req) {
     label,
     incidentId,
     note: cleanText(req.body?.note, 400),
-    serviceId: cleanText(req.body?.serviceId, 64) || null,
+    serviceId: cleanAppointmentId(req.body?.serviceId),
     techName: cleanText(req.technician?.name || req.adminUser?.name || 'Technician', 60),
     occurredAt: parseOccurredAt(req.body?.occurredAt),
   };
@@ -77,7 +82,7 @@ router.post('/alert', async (req, res, next) => {
     const alertRes = await recordOwnerAlert('tech-sos', {
       action: `Schedule: ${techName} triggered SOS (${label})`,
       why: note || `${techName} tapped Emergency SOS for ${label.toLowerCase()} on the route.`,
-      link: serviceId ? `/admin/schedule?service=${encodeURIComponent(serviceId)}` : '/admin/schedule',
+      link: serviceId ? `/admin/schedule?appointment=${encodeURIComponent(serviceId)}` : '/admin/schedule',
       subject: { type: 'tech_sos', id: incidentId },
       text: `SOS (${label}) from ${techName}${note ? `: ${note}` : ''}`,
       dedupeKey: `owner-alert:tech-sos:${req.technicianId}:${incidentId}`,
@@ -120,7 +125,7 @@ router.post('/field-flag', async (req, res, next) => {
     if (!note) {
       return res.status(400).json({ error: 'Enter a short note so Adam knows what to fix.' });
     }
-    const serviceId = cleanText(req.body?.serviceId, 64) || null;
+    const serviceId = cleanAppointmentId(req.body?.serviceId);
     const techName = cleanText(req.technician?.name || req.adminUser?.name || 'Technician', 60);
     const flagId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
@@ -128,7 +133,7 @@ router.post('/field-flag', async (req, res, next) => {
     const alertRes = await recordOwnerAlert('tech-field-tip', {
       action: `Schedule: ${techName} flagged ${label.toLowerCase()}`,
       why: note,
-      link: serviceId ? `/admin/schedule?service=${encodeURIComponent(serviceId)}` : '/admin/services',
+      link: serviceId ? `/admin/schedule?appointment=${encodeURIComponent(serviceId)}` : '/admin/services',
       subject: { type: 'tech_field_tip', id: flagId },
       text: `${label} from ${techName}: ${note}`,
       dedupeKey: `owner-alert:tech-field-tip:${flagId}`,
