@@ -716,6 +716,12 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
       reason_description: `Best move returns to ${ranked.best && ranked.best.date}, which auto-dispatch moved this visit off within the last ${config.bounceCooldownDays} days`,
     };
   }
+  if (ranked.pairProtected) {
+    return {
+      reason_code: 'SAME_TECH_CO_VISIT_KEPT',
+      reason_description: 'Kept on the same route day as another visit at this property for the same technician',
+    };
+  }
   if (ranked.floorFailed) {
     return {
       reason_code: 'NO_DRIVE_SAVING',

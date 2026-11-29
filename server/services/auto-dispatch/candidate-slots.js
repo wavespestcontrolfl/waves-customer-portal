@@ -587,6 +587,14 @@ function hasSameTechCoVisit(service, techId, stops) {
     && samePlace(stop, service));
 }
 
+function sameCoords(a, b) {
+  return Boolean(a && b
+    && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat))
+    && Number.isFinite(Number(a.lng)) && Number.isFinite(Number(b.lng))
+    && Math.abs(Number(a.lat) - Number(b.lat)) < 1e-5
+    && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-5);
+}
+
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
@@ -595,6 +603,10 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     serviceToRouteStop(service, geo, hhmmToMin(cand.start_time), moved, candidateRouteOrder(service, cand), Boolean(certifiedOrder), certifiedOrder),
     home,
   );
+  const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
+  const adjacentCoVisit = sameTechCoVisit
+    && cost.detourMinutes === 0
+    && Boolean(cost.neighbours && (sameCoords(cost.neighbours.prev, cost.neighbours.stop) || sameCoords(cost.neighbours.stop, cost.neighbours.next)));
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -604,7 +616,8 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     route_minutes: cost.routeTimeWithMinutes,
     stops_that_day: stops.length + 1,
     same_area_share: clusterShare(stops, geo),
-    same_tech_co_visit: hasSameTechCoVisit(service, cand.technician_id, stops),
+    same_tech_co_visit: sameTechCoVisit,
+    adjacent_same_tech_co_visit: adjacentCoVisit,
     model: 'shared_v1',
     [ROAD_LEGS]: roadLegsOf(cost, cand.date, hhmmToMin(cand.start_time)),
   };

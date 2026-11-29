@@ -115,15 +115,17 @@ describe('hasSameTechCoVisit detection', () => {
     expect(hasSameTechCoVisit(BASE_SERVICE, 'tech-adam', [{ ...PARTNER_LAWN, customer_id: 'cust-other' }])).toBe(false);
   });
 
-  test('scoreOnSharedModel stamps same_tech_co_visit and scoring emits PAIRED_SAME_TECH_CO_VISIT', () => {
+  test('scoreOnSharedModel stamps same_tech_co_visit, adjacent_same_tech_co_visit, and scoring emits PAIRED_SAME_TECH_CO_VISIT', () => {
     const cand = { date: '2027-01-28', start_time: '10:00', technician_id: 'tech-adam', capability_level: 'qualified' };
     const placement = { targets: [] };
     const paired = scoreOnSharedModel(BASE_SERVICE, HOME_GEO, cand, [PARTNER_LAWN], [], placement, OTHER_GEO);
     expect(paired.same_tech_co_visit).toBe(true);
+    expect(paired.adjacent_same_tech_co_visit).toBe(true);
     expect(paired.detour_minutes).toBe(0);
 
     const unpaired = scoreOnSharedModel(BASE_SERVICE, HOME_GEO, cand, [{ ...PARTNER_LAWN, customer_id: 'cust-2', geo: OTHER_GEO }], [], placement, OTHER_GEO);
     expect(unpaired.same_tech_co_visit).toBe(false);
+    expect(unpaired.adjacent_same_tech_co_visit).toBe(false);
 
     const pairedScore = scoreAppointmentPlacement(paired, PREFS_OPEN, { currentTechnicianId: 'tech-adam', changeCount: 0 });
     expect(pairedScore.reason_codes).toContain('PAIRED_SAME_TECH_CO_VISIT');
@@ -190,6 +192,26 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
       config: CONFIG,
     });
     expect(ranked.qualifies).toBe(false);
+    expect(ranked.pairProtected).toBe(true);
+
+    // Moving an already-paired visit onto ANOTHER paired day is allowed when it clears the bar,
+    // and marks co_visit_pairing_required so apply.js rechecks the destination partner inside trx.
+    const anotherPairedDay = makePlacement({
+      date: '2027-01-29',
+      detour_minutes: 0,
+      same_area_share: 1.0,
+      same_tech_co_visit: true,
+    });
+    const rankedPairedToPaired = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [{ cand: anotherPairedDay, sc: scoreAppointmentPlacement(anotherPairedDay, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }],
+      threshold: 15,
+      config: CONFIG,
+    });
+    expect(rankedPairedToPaired.qualifies).toBe(true);
+    expect(rankedPairedToPaired.best.co_visit_pairing_required).toBe(true);
 
     // Same-day re-time on the paired day IS still allowed when it saves drive!
     const sameDayAdjacent = makePlacement({
@@ -241,27 +263,29 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
     expect(ranked.movesWithoutConflict).toBe(false);
   });
 
-  test('coVisitPairingOk blocks Sunday, added detour, disabled roadCheck, preference/capability/workload regression, and grouped units', () => {
+  test('coVisitPairingOk blocks Sunday, non-adjacent or positive detour, preference/capability/workload regression, and grouped units', () => {
     const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4, same_tech_co_visit: false });
-    const baseCand = makePlacement({ date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true });
+    const baseCand = makePlacement({ date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true });
     const curSc = { customer_preference_score: 25, default_time_score: 0, dry_time_score: 0, technician_score: 15, workload_score: 5 };
     const goodSc = { ...curSc };
 
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(true);
-    // Disabled roadCheck refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc, config: { ...CONFIG, roadCheckEnabled: false } })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc })).toBe(true);
+    // Non-adjacent slot on partner day refused
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, adjacent_same_tech_co_visit: false }, currentScore: curSc, candScore: goodSc })).toBe(false);
+    // Positive detour slot on partner day refused
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 2 }, currentScore: curSc, candScore: goodSc })).toBe(false);
     // Sunday refused
-    expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc })).toBe(false);
     // Added detour refused
-    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 5 }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 5 }, currentScore: curSc, candScore: goodSc })).toBe(false);
     // Preference regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, customer_preference_score: 12.5 }, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, customer_preference_score: 12.5 } })).toBe(false);
     // Technician skill regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, technician_score: 9.75 }, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, technician_score: 9.75 } })).toBe(false);
     // Workload regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 }, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 } })).toBe(false);
     // Grouped visit refused
-    expect(coVisitPairingOk({ current: { ...current, grouped: true }, cand: baseCand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current: { ...current, grouped: true }, cand: baseCand, currentScore: curSc, candScore: goodSc })).toBe(false);
   });
 
   test('same-day technician change that splits an existing pair is blocked by breaksSameTechCoVisit', () => {
@@ -281,6 +305,7 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
       config: CONFIG,
     });
     expect(ranked.qualifies).toBe(false);
+    expect(ranked.pairProtected).toBe(true);
   });
 
   test('prefers same-tech co-visit slot over an unpaired slot when modeled drive savings tie', () => {
@@ -328,12 +353,20 @@ describe('road-check integration for same-tech co-visit pairing', () => {
     };
   }
 
-  test('passes a co-visit pairing move when Google confirms >= 0 min saving (even below 6-min ordinary floor)', async () => {
+  const adjacentLegs = (date) => ({
+    prev: HOME_GEO,
+    stop: HOME_GEO,
+    next: { lat: 27.36, lng: -82.55 },
+    date,
+    startMin: 10 * 60,
+  });
+
+  test('adjacent same-premise co-visit pairing confirms with ZERO Google API calls ($0 incremental spend)', async () => {
     const current = makePlacement({
       is_current: true, date: '2027-01-25', detour_minutes: 4, same_tech_co_visit: false, [ROAD_LEGS]: legs('2027-01-25'),
     });
     const cand = makePlacement({
-      date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, [ROAD_LEGS]: legs('2027-01-28'),
+      date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true, [ROAD_LEGS]: adjacentLegs('2027-01-28'),
     });
     const ranked = rankCandidates({
       service: BASE_SERVICE,
@@ -345,18 +378,26 @@ describe('road-check integration for same-tech co-visit pairing', () => {
     });
     expect(ranked.byCoVisitPairing).toBe(true);
 
-    // Real roads confirm 3 min saved (below ordinary 6-min floor, >= 0 pairing floor -> PASS).
+    const travel = mockTravel({});
     const ok = await confirmOnRoads(ranked, {
       service: BASE_SERVICE,
       current,
       config: CONFIG,
-      travel: mockTravel({ '2027-01-25': 3, '2027-01-28': 0 }),
+      travel,
     });
     expect(ok.qualifies).toBe(true);
     expect(ok.byCoVisitPairing).toBe(true);
+    expect(travel.preload).not.toHaveBeenCalled();
 
-    // Real roads show pairing slot ADDS 4 min (-4 saving < 0 -> REJECT).
-    const bad = await confirmOnRoads(ranked, {
+    // Non-adjacent road legs do NOT get the zero-spend shortcut and fail closed when Google shows added drive or is unavailable.
+    const nonAdjacentCand = { ...cand, [ROAD_LEGS]: legs('2027-01-28') };
+    const rankedNonAdj = {
+      ...ranked,
+      best: nonAdjacentCand,
+      ranked: [nonAdjacentCand],
+      rankedRows: [{ ...ranked.rankedRows[0], cand: nonAdjacentCand }],
+    };
+    const bad = await confirmOnRoads(rankedNonAdj, {
       service: BASE_SERVICE,
       current,
       config: CONFIG,
@@ -364,10 +405,8 @@ describe('road-check integration for same-tech co-visit pairing', () => {
     });
     expect(bad.qualifies).toBe(false);
     expect(bad.roadFailed).toBe(true);
-    expect(bad.roadFloor).toBe(0);
 
-    // Unavailable Google road answer fails closed on pairing-only moves (never commits on model alone).
-    const unavail = await confirmOnRoads(ranked, {
+    const unavail = await confirmOnRoads(rankedNonAdj, {
       service: BASE_SERVICE,
       current,
       config: CONFIG,
@@ -382,7 +421,7 @@ describe('road-check integration for same-tech co-visit pairing', () => {
       is_current: true, date: '2027-01-25', detour_minutes: 10, same_tech_co_visit: false, [ROAD_LEGS]: legs('2027-01-25'),
     });
     const cand = makePlacement({
-      date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, [ROAD_LEGS]: legs('2027-01-28'),
+      date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true, [ROAD_LEGS]: adjacentLegs('2027-01-28'),
     });
     const ranked = rankCandidates({
       service: BASE_SERVICE,
@@ -395,12 +434,12 @@ describe('road-check integration for same-tech co-visit pairing', () => {
     expect(ranked.byMinutes).toBe(true);
     expect(ranked.rankedRows[0].pairingEligible).toBe(true);
 
-    // Google confirms 3 min (below 10-min minutes rule, >= 0 pairing floor -> PASS via pairing!).
+    // Google confirms 3 min on current day (cand short-circuits to 0 with same coords -> saving = 3 >= 0 pairing floor -> PASS via pairing!).
     const ok = await confirmOnRoads(ranked, {
       service: BASE_SERVICE,
       current,
       config: CONFIG,
-      travel: mockTravel({ '2027-01-25': 3, '2027-01-28': 0 }),
+      travel: mockTravel({ '2027-01-25': 3 }),
     });
     expect(ok.qualifies).toBe(true);
     expect(ok.byCoVisitPairing).toBe(true);

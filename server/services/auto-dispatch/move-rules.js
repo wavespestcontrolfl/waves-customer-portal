@@ -147,15 +147,15 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
 // Owner 2026-11-28 (same-tech co-visit pairing): an unpaired visit may move
 // onto a Monday-Saturday day where the SAME technician already has another
 // active visit for the same customer at the same premise (e.g. Lawn + T&S on
-// Adam, or Pest + Rodent/Termite on Tech #2) even when straight-line detour
-// savings fall below the ordinary 6-min drive floor or 15-pt score bar — as
-// long as roadCheckEnabled is on (real roads must confirm >= 0 saving), it adds
-// no modeled detour (saving >= 0), and gives up no customer preference,
-// technician capability, or day workload. Separate visits/invoices stay intact.
-function coVisitPairingOk({ current, cand, currentScore, candScore, config }) {
-  if (!config || config.roadCheckEnabled !== true) return false;
+// Adam, or Pest + Rodent/Termite on Tech #2) ONLY at a slot directly adjacent
+// to that stop (detour_minutes === 0, adjacent_same_tech_co_visit !== false)
+// so real-road added drive is mathematically 0 with zero extra paid Google
+// road-check calls, while giving up no customer preference, technician
+// capability, or day workload. Separate visits/invoices stay intact.
+function coVisitPairingOk({ current, cand, currentScore, candScore }) {
   if (!current || !cand || !isDayMove(current, cand) || current.grouped || current.detour_group_blind) return false;
   if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true) return false;
+  if (cand.adjacent_same_tech_co_visit === false || (Number(cand.detour_minutes) || 0) !== 0) return false;
   if (isSundayDate(cand.date)) return false;
   return driveSavingMinutes(current, cand) >= 0
     && ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
@@ -173,6 +173,17 @@ function breaksSameTechCoVisit({ current, cand }) {
   return changesDayOrTech && cand.same_tech_co_visit !== true;
 }
 
+// Whether committing this candidate depends on a matching active partner at
+// the destination (either a pairing-only move OR an already-paired visit moving
+// to another paired day/tech, where losing the destination partner would split
+// the original pair). apply.js rechecks this inside the move transaction.
+function requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced }) {
+  if (forced) return false;
+  if (byCoVisitPairing) return true;
+  if (!current || !cand || current.same_tech_co_visit !== true || cand.same_tech_co_visit !== true) return false;
+  return isDayMove(current, cand) || String(cand.technician_id || '') !== String(current.technician_id || '');
+}
+
 // A visit that must leave its slot whatever the score says.
 function mustMove(service, current) {
   return isUnplacedDueDate(service) || !!(current && current.conflict);
@@ -188,16 +199,18 @@ function scoreCandidateRow({ cand, sc }, index, {
   const dayMove = isDayMove(current, cand);
   const bounceBlocked = dayMove && isBounceBackDate(recentLeftDates, cand.date);
   const breaksCoVisit = breaksSameTechCoVisit({ current, cand });
-  // Qualifies on minutes alone (no conflict to force it). A visit in conflict
-  // still uses it for the move it would make once the conflict is gone (normalOk).
-  const minutesOk = !breaksCoVisit && normalFloorOk && gain < threshold
+  const rawMinutesOk = normalFloorOk && gain < threshold
     && minutesRuleOk({ service, current, cand, currentScore, candScore: sc, gain, config });
-  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc, config });
-  const barOrMinutesOk = !breaksCoVisit && normalFloorOk && (gain >= threshold || minutesOk);
+  const barMet = normalFloorOk && (gain >= threshold || rawMinutesOk);
+  const wouldQualifyWithoutPair = !bounceBlocked && barMet;
+  const minutesOk = !breaksCoVisit && rawMinutesOk;
+  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc });
+  const barOrMinutesOk = !breaksCoVisit && barMet;
   const pairingOnly = pairingOk && !barOrMinutesOk;
   const byMinutes = !forced && minutesOk;
   const byCoVisitPairing = !forced && pairingOnly;
   const ordinaryQualifies = barOrMinutesOk || pairingOk;
+  const needsPartnerCheck = requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced });
   return {
     cand, sc, gain, index, floorOk, ceilingOk, bounceBlocked, ordinaryQualifies,
     // Would this slot move the visit with no conflict to force it?
@@ -206,6 +219,8 @@ function scoreCandidateRow({ cand, sc }, index, {
     pairingOk,
     pairingOnly,
     breaksCoVisit,
+    wouldQualifyWithoutPair,
+    needsPartnerCheck,
     saving: driveSavingMinutes(current, cand),
     qualifies: forced ? ceilingOk : (!bounceBlocked && ordinaryQualifies),
     byMinutes,
@@ -221,11 +236,18 @@ function pickBouncedTop(rows, forced, qualifying, byGain) {
   return bounced.sort((a, b) => byBarThenSaving(a, b, 'byMinutes', byGain))[0] || null;
 }
 
-function noQualifyingFlags({ qualifying, bouncedTop, top, forced, conflict, threshold }) {
+function pickPairProtectedTop(rows, forced, qualifying, bouncedTop, byGain) {
+  if (forced || qualifying.length > 0 || bouncedTop) return null;
+  const blocked = rows.filter((r) => r.breaksCoVisit && r.wouldQualifyWithoutPair);
+  return blocked.sort((a, b) => byBarThenSaving(a, b, 'byMinutes', byGain))[0] || null;
+}
+
+function noQualifyingFlags({ qualifying, bouncedTop, pairProtectedTop, top, forced, conflict, threshold }) {
   const none = qualifying.length === 0 && Boolean(top);
   return {
     bounceBlocked: Boolean(bouncedTop),
-    floorFailed: none && !bouncedTop && !forced && !top.floorOk && top.gain >= threshold,
+    pairProtected: Boolean(pairProtectedTop),
+    floorFailed: none && !bouncedTop && !pairProtectedTop && !forced && !top.floorOk && top.gain >= threshold,
     ceilingFailed: none && Boolean(conflict) && !top.ceilingOk,
   };
 }
@@ -257,9 +279,10 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
   const qualifying = rows.filter((r) => r.qualifies).sort((a, b) => (sameDayFirst ? Number(b.sameDay) - Number(a.sameDay) : 0)
     || byBarThenSaving(a, b, 'byMinutes', byGain));
   const bouncedTop = pickBouncedTop(rows, forced, qualifying, byGain);
-  // Nothing qualifies: the audit shows the bounced winner (if any), else the nearest miss.
-  const top = qualifying[0] || bouncedTop || rows.slice().sort(byGain)[0] || null;
-  const candWithPairingFlag = (r) => (r.byCoVisitPairing ? { ...r.cand, co_visit_pairing_required: true } : r.cand);
+  const pairProtectedTop = pickPairProtectedTop(rows, forced, qualifying, bouncedTop, byGain);
+  // Nothing qualifies: the audit shows the bounced/pair-protected winner (if any), else the nearest miss.
+  const top = qualifying[0] || bouncedTop || pairProtectedTop || rows.slice().sort(byGain)[0] || null;
+  const candWithPairingFlag = (r) => (r.needsPartnerCheck ? { ...r.cand, co_visit_pairing_required: true } : r.cand);
   return {
     best: top && candWithPairingFlag(top),
     bestScore: top && top.sc,
@@ -267,9 +290,9 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     qualifies: qualifying.length > 0,
     // The slot taken qualifies only by the minutes rule (audit + road floor).
     byMinutes: Boolean(qualifying[0] && qualifying[0].byMinutes),
-    // The slot taken qualifies via same-tech co-visit pairing (road check holds >= 0).
+    // The slot taken qualifies via same-tech co-visit pairing (0-detour adjacent stop).
     byCoVisitPairing: Boolean(qualifying[0] && qualifying[0].byCoVisitPairing),
-    ...noQualifyingFlags({ qualifying, bouncedTop, top, forced, conflict, threshold }),
+    ...noQualifyingFlags({ qualifying, bouncedTop, pairProtectedTop, top, forced, conflict, threshold }),
     // A visit in conflict that an ordinary optimization would move anyway:
     // it still moves after its overlapping partner has left.
     movesWithoutConflict: Boolean(conflict) && rows.some((r) => r.normalOk && !r.cand.past_cap),

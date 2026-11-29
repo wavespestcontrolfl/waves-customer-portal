@@ -83,9 +83,28 @@ function legsFor(place) {
   return [leg(g.prev, g.stop), leg(g.stop, g.next), leg(g.prev, g.next)];
 }
 
+function sameCoords(a, b) {
+  return Boolean(a && b
+    && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat))
+    && Number.isFinite(Number(a.lng)) && Number.isFinite(Number(b.lng))
+    && Math.abs(Number(a.lat) - Number(b.lat)) < 1e-5
+    && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-5);
+}
+
+// When a stop sits directly adjacent to another stop at the exact same
+// coordinates (e.g. same-tech co-visit at one premise), its marginal road
+// detour is identically 0 on every road network (drive(X,X) = 0, so
+// in + out - base = 0) with zero Google API elements consumed.
+function isZeroDriveAdjacentStop(place) {
+  const g = place && place[ROAD_LEGS];
+  if (!g) return false;
+  return sameCoords(g.prev, g.stop) || sameCoords(g.stop, g.next);
+}
+
 // Real-road detour of one placement, or null when Google did not answer
-// every leg.
+// every leg. Short-circuits to 0 (no API call) when adjacent to same coords.
 async function roadDetour(place, travel) {
+  if (isZeroDriveAdjacentStop(place)) return 0;
   const legs = legsFor(place);
   if (!legs) return null;
   await travel.preload(legs);
@@ -103,6 +122,25 @@ async function roadSaving(current, cand, travel) {
   if (then == null) return null;
   return {
     saving_minutes: round2(now - then), current_detour_minutes: now, candidate_detour_minutes: then, source: 'google',
+  };
+}
+
+// Adjacent same-premise co-visit pairing (`cand.detour_minutes === 0`,
+// `adjacent_same_tech_co_visit !== false`): because the destination sits at the
+// exact same coordinates as an adjacent partner stop, candidate detour is
+// identically 0 and any real-road current detour is >= 0, so saving >= 0 holds
+// with ZERO Google Routes API calls ($0 incremental spend).
+function zeroSpendPairingResult(current, row) {
+  if (!row || !row.byCoVisitPairing || !row.cand) return null;
+  if ((Number(row.cand.detour_minutes) || 0) !== 0 || row.cand.adjacent_same_tech_co_visit === false) return null;
+  const legs = row.cand[ROAD_LEGS];
+  if (legs && !isZeroDriveAdjacentStop(row.cand)) return null;
+  const cur = round2(Math.max(0, Number(current && current.detour_minutes) || 0));
+  return {
+    saving_minutes: cur,
+    current_detour_minutes: cur,
+    candidate_detour_minutes: 0,
+    source: 'same_premise_zero_detour',
   };
 }
 
@@ -185,7 +223,8 @@ async function withProjectionChecked(ranked, ctx) {
   try {
     for (let i = 0; i < top.length; i += 1) {
       const row = nextSlotToCheck(top, i, allUnavailable, fallback);
-      const road = await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
+      const zeroSpend = zeroSpendPairingResult(ctx.current, row);
+      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
       if (road) allUnavailable = false;
       const requireRoad = needsConfirmedRoad(row);
       const baseFloor = projectionFloor(row, floor, ranked, ctx);
@@ -257,7 +296,8 @@ async function confirmOnRoads(ranked, ctx) {
   try {
     for (let i = 0; i < top.length; i += 1) {
       const row = nextSlotToCheck(top, i, allUnavailable, fallback);
-      const road = await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
+      const zeroSpend = zeroSpendPairingResult(ctx.current, row);
+      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
       if (road) allUnavailable = false;
       const requireRoad = needsConfirmedRoad(row);
       if (!road && !failed.length && !requireRoad) {
