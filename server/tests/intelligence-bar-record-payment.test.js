@@ -682,7 +682,9 @@ describe('a part payment (GATE_IB_RECORD_PAYMENT_PARTIAL + GATE_PARTIAL_PAYMENTS
     const card = await partPreview({ note: 'n' });
     Invoices.recordPaymentFromBar.mockResolvedValue({ status: 200, json: { ok: true, invoice: { id: INV, status: 'sent' }, receipt: null, partial: { amount: 40, remaining: 77 }, closeout: null } });
     const res = await confirm(card, { ...PART, note: 'n' });
-    expect(res).toMatchObject({ success: true, partial: true, status: 'sent', method: 'check', amount: 40, still_owed: 77, sent_to_customer: false });
+    expect(res).toMatchObject({ success: true, part_payment: true, status: 'sent', method: 'check', amount: 40, still_owed: 77, sent_to_customer: false });
+    expect(res.partial).toBeUndefined();
+    expect(require('../services/intelligence-bar/outcomes').executionOutcome(res)).toBe('completed');
     expect(res.note).toMatch(/Part payment of \$40\.00 by check recorded on WPC-2099-0001; \$77\.00 is still owed and the invoice stays open, with its reminders running\. No receipt was sent/);
     expect(res.note).toMatch(/No receipt was sent: a receipt becomes available once the rest is paid\.$/);
     expect(res.note).not.toMatch(/resend the receipt/);

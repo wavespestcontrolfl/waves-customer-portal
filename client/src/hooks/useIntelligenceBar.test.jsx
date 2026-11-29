@@ -105,3 +105,63 @@ it('an unsent question holds the reload of an out-of-date tab until it is cleare
   unmount();
   expect(reloadHoldNames()).not.toContain('ask-draft');
 });
+
+it('multi-card task resolution reconciles silently without loading=true or epoch invalidation and coalesces refreshes', async () => {
+  const card1 = { id: 'act-1', tool: 'update_customer', summary: 'Card 1', expiresInMs: 600000 };
+  const card2 = { id: 'act-2', tool: 'reschedule_appointment', summary: 'Card 2', expiresInMs: 600000 };
+  const taskGets = [];
+  vi.stubGlobal('fetch', vi.fn((url) => {
+    if (url.endsWith('/query')) {
+      return Promise.resolve({ ok: true, json: async () => ({
+        taskId: 'task-multi', taskState: 'awaiting_approval', response: 'Two cards ready.',
+        pendingActions: [card1, card2], receipts: [],
+      }) });
+    }
+    if (url.includes('/tasks/task-multi?')) {
+      return new Promise((resolve) => taskGets.push(resolve));
+    }
+    return Promise.resolve({ ok: true, json: async () => ({ actions: [], tasks: [] }) });
+  }));
+
+  const { result } = renderHook(() => useIntelligenceBar({ context: 'dispatch' }));
+  await act(async () => result.current.submit('Run both changes'));
+  expect(result.current.activeTask.pendingActions).toHaveLength(2);
+
+  // Capture onActionResolved from the render before Card 1 resolves (mirrors an in-flight sibling closure).
+  const resolvedBefore = result.current.onActionResolved;
+
+  // Card 1 resolves: starts silent task sync without setting loading=true.
+  act(() => resolvedBefore(card1, 'confirm', { success: true, outcome: 'completed' }));
+  expect(result.current.loading).toBe(false);
+  expect(taskGets).toHaveLength(1);
+  expect(result.current.activeTask.receipts.map((r) => r.id)).toEqual(['act-1']);
+
+  // Card 2 resolves via the earlier render's closure while Card 1's GET is still in flight.
+  act(() => resolvedBefore(card2, 'confirm', { success: true, outcome: 'completed' }));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.activeTask.receipts.map((r) => r.id)).toEqual(['act-1', 'act-2']);
+  // Still only 1 GET in flight (the 2nd is coalesced/queued until the 1st finishes).
+  expect(taskGets).toHaveLength(1);
+
+  // Stale 1st GET returns (only Card 1 done, Card 2 still pending): skipped in favor of coalesced follow-up GET.
+  await act(async () => {
+    taskGets[0]({ ok: true, json: async () => ({
+      taskId: 'task-multi', taskState: 'awaiting_approval', response: 'Card 1 done.',
+      pendingActions: [card2], receipts: [{ ...card1, outcome: 'completed' }],
+    }) });
+  });
+  expect(taskGets).toHaveLength(2);
+  // Local receipt for Card 2 was NOT overwritten by the stale 1st GET.
+  expect(result.current.activeTask.receipts.map((r) => r.id)).toEqual(['act-1', 'act-2']);
+
+  // Coalesced 2nd GET returns both completed receipts.
+  await act(async () => {
+    taskGets[1]({ ok: true, json: async () => ({
+      taskId: 'task-multi', taskState: 'completed', response: 'Both done.',
+      pendingActions: [], receipts: [{ ...card1, outcome: 'completed' }, { ...card2, outcome: 'completed' }],
+    }) });
+  });
+  expect(result.current.loading).toBe(false);
+  expect(result.current.activeTask.receipts.map((r) => r.id)).toEqual(['act-1', 'act-2']);
+  expect(result.current.activeTask.pendingActions).toEqual([]);
+});
