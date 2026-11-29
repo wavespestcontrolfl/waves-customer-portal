@@ -36,10 +36,9 @@
  */
 import React, { useState, useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Activity, Bot, Cpu, LayoutGrid, ListChecks, MessageSquareDashed, MailCheck, DatabaseZap, Layers, Binary } from "lucide-react";
+import { Activity, Bot, Cpu, LayoutGrid, MessageSquareDashed, MailCheck, DatabaseZap, Layers, Binary } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AgentOpsPage from "./AgentOpsPage";
-import AgentDecisionsPage from "./AgentDecisionsPage";
 import AgentShadowDraftsPage from "./AgentShadowDraftsPage";
 import PendingDraftsTab from "./PendingDraftsTab";
 import DataHygienePage from "./DataHygienePage";
@@ -59,7 +58,6 @@ const TABS = {
   OVERVIEW: "overview",
   ACTIVITY: "activity",
   DISPATCH: "dispatch",
-  DECISIONS: "decisions",
   TYPED: "typed",
   DRAFTS: "drafts",
   SHADOW: "shadow",
@@ -73,7 +71,6 @@ const TAB_LIST = [
   // working) — GATE_AGENT_ACTIVITY; the tab renders a "not enabled" note
   // while the gate is off (the endpoint answers { available: false }).
   { key: TABS.ACTIVITY, label: "Runs", Icon: Activity },
-  { key: TABS.DECISIONS, label: "Decisions", Icon: ListChecks },
   { key: TABS.DRAFTS, label: "Drafts", Icon: MailCheck },
   { key: TABS.SHADOW, label: "Shadow", Icon: MessageSquareDashed },
   // Models — which model every AI lane runs on today, and the Railway env
@@ -92,9 +89,9 @@ const TYPED_TAB = { key: TABS.TYPED, label: "Typed", Icon: Binary };
 // hub probe says the review surface is on. Fails closed: a dark gate shows no
 // tab and ?tab=hygiene falls back to Overview.
 const HYGIENE_TAB = { key: TABS.HYGIENE, label: "Hygiene", Icon: DatabaseZap };
-// Literal classes so Tailwind keeps them: one column per visible tab (6 base
+// Literal classes so Tailwind keeps them: one column per visible tab (5 base
 // tabs, plus Typed, Hygiene and Queue when their gates are on).
-const XL_COLS = { 6: "xl:grid-cols-6", 7: "xl:grid-cols-7", 8: "xl:grid-cols-8", 9: "xl:grid-cols-9" };
+const XL_COLS = { 5: "xl:grid-cols-5", 6: "xl:grid-cols-6", 7: "xl:grid-cols-7", 8: "xl:grid-cols-8", 9: "xl:grid-cols-9" };
 // Tabs that read ?area= get the product-area strip under the tab row
 // (AdminCommandHeader's secondary row). Overview joins while it renders the
 // Control center (the old Overview does not read the area).
@@ -147,7 +144,7 @@ export default function AgentsHubPage() {
   const tabList = [
     ...TAB_LIST.flatMap((t) => [
       t,
-      ...(t.key === TABS.DECISIONS && typedAvailable ? [TYPED_TAB] : []),
+      ...(t.key === TABS.ACTIVITY && typedAvailable ? [TYPED_TAB] : []),
       ...(t.key === TABS.SHADOW && hygieneAvailable ? [HYGIENE_TAB] : []),
     ]),
     ...(queueAvailable ? [QUEUE_TAB] : []),
@@ -206,8 +203,6 @@ export default function AgentsHubPage() {
           <AgentActivityTab />
         ) : tab === TABS.DISPATCH ? (
           <AutoDispatchPage embedded />
-        ) : tab === TABS.DECISIONS ? (
-          <AgentDecisionsPage embedded />
         ) : tab === TABS.TYPED ? (
           <TypedDecisionsReviewPage embedded />
         ) : tab === TABS.DRAFTS ? (
