@@ -930,10 +930,17 @@ class BudgetManager {
   /**
    * Get capacity for an area on a given date.
    * Returns { booked, slots, utilizationPct, techs }.
+   *
+   * reporting=true uses the owner's unified 12-stop/day standard across all
+   * scheduled workdays (including Sat/Sun for Adam's Wed-Sun schedule) for
+   * heatmap and advisor reporting. Default reporting=false keeps live Google
+   * Ads budget-push behavior unchanged so no weekend ad spend rises unasked.
    */
-  async getCapacityForArea(area, dateStr) {
+  async getCapacityForArea(area, dateStr, { reporting = false } = {}) {
     const targets = await db('ad_targets').first();
-    const maxPerTech = parseInt(targets?.max_services_per_tech || 8);
+    const maxPerTech = reporting
+      ? 12
+      : parseInt(targets?.max_services_per_tech || 8, 10);
 
     // Count booked services for the date
     let query = db('scheduled_services')
@@ -956,15 +963,20 @@ class BudgetManager {
     const booked = await query.count('* as count').first();
     const bookedCount = parseInt(booked?.count || 0);
 
-    // Count techs available (simplified — in production this would check tech schedules)
-    const techCount = await this.getTechCountForArea(area, dateStr);
+    // Count techs available: reporting surfaces honor real tech workdays/absences;
+    // live Google Ads budget pushes keep their existing gate-controlled count.
+    const techCount = reporting
+      ? await this.getTechCountForArea(area, dateStr, { workDays: true })
+      : await this.getTechCountForArea(area, dateStr);
     const totalSlots = techCount * maxPerTech;
 
-    // Saturday = half day (5 slots per tech), Sunday = limited (2 per tech)
-    const dayOfWeek = new Date(dateStr + 'T12:00:00').getDay();
     let adjustedSlots = totalSlots;
-    if (dayOfWeek === 6) adjustedSlots = techCount * 5;  // Saturday half-day
-    if (dayOfWeek === 0) adjustedSlots = techCount * 2;  // Sunday minimal
+    if (!reporting) {
+      // Legacy live-push weekend caps preserved until live weekend ad spend is separately approved.
+      const dayOfWeek = new Date(dateStr + 'T12:00:00').getDay();
+      if (dayOfWeek === 6) adjustedSlots = techCount * 5;  // Saturday half-day
+      if (dayOfWeek === 0) adjustedSlots = techCount * 2;  // Sunday minimal
+    }
 
     const utilizationPct = adjustedSlots > 0 ? (bookedCount / adjustedSlots) * 100 : 100;
 
@@ -1025,7 +1037,7 @@ class BudgetManager {
       // addETDays anchors at noon UTC of the ET calendar day, so the labels stay on that day.
       const date = addETDays(now, d);
       const dateStr = etDateString(date);
-      const cap = await this.getCapacityForArea('general', dateStr);
+      const cap = await this.getCapacityForArea('general', dateStr, { reporting: true });
 
       let colorZone;
       if (cap.utilizationPct <= thresholds.green) colorZone = 'green';
