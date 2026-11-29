@@ -34,8 +34,8 @@ async function defaultFetchIdeas({ keywords, url, pageToken }) {
 
 const COMPETITION_TONE = {
   LOW: "neutral",
-  MEDIUM: "warn",
-  HIGH: "alert",
+  MEDIUM: "neutral",
+  HIGH: "strong",
 };
 
 function parseKeywords(raw) {
