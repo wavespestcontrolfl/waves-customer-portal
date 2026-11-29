@@ -7,7 +7,8 @@ const CUSTOMER = {
 };
 const EMAIL = {
   id: 'email-current', gmail_thread_id: 'thread-1', from_address: CUSTOMER.email,
-  to_address: `Waves <${MAILBOX}>`, cc_address: '', bcc_address: '', subject: 'Service question', body_text: 'Can you confirm my visit?',
+  to_address: `Waves <${MAILBOX}>`, cc_address: '', bcc_address: '', reply_to_invalid: false,
+  subject: 'Service question', body_text: 'Can you confirm my visit?',
   label_ids: ['INBOX'], received_at: '2026-09-10T16:00:00Z', customer_id: CUSTOMER.id,
   authentication_results: 'mx.google.com; dkim=pass header.d=example.test',
 };
@@ -452,5 +453,120 @@ describe('assembleEmailReplyContext', () => {
       mailboxAddress: MAILBOX,
     });
     expect(uncapturedTrigger).toMatchObject({ ok: false, reason: 'recipients_unverified' });
+  });
+
+  test('rejects differing, multi-address, or unparseable Reply-To and forged non-Google auth headers before reading customer data', async () => {
+    const savedStrict = process.env.GATE_EMAIL_AUTH_STRICT;
+    delete process.env.GATE_EMAIL_AUTH_STRICT;
+    try {
+      for (const badReplyTo of [
+        'attacker@evil.test',
+        '"support"@example.test',
+        `${CUSTOMER.email}, attacker@evil.test`,
+        `é${CUSTOMER.email}`,
+        'not-a-valid-address',
+      ]) {
+        const db = fakeDatabase();
+        const agg = { getContextForCustomer: jest.fn() };
+        const res = await assembleEmailReplyContext({ ...EMAIL, reply_to: badReplyTo }, {
+          database: db,
+          aggregator: agg,
+          mailboxAddress: MAILBOX,
+        });
+        expect(res).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+        expect(db).not.toHaveBeenCalled();
+        expect(agg.getContextForCustomer).not.toHaveBeenCalled();
+      }
+
+      const forgedAuth = 'attacker.example; spf=pass smtp.mailfrom=customer@example.test; dkim=pass header.d=example.test';
+      const dbAuth = fakeDatabase();
+      const aggAuth = { getContextForCustomer: jest.fn() };
+      const resAuth = await assembleEmailReplyContext({ ...EMAIL, authentication_results: forgedAuth }, {
+        database: dbAuth,
+        aggregator: aggAuth,
+        mailboxAddress: MAILBOX,
+      });
+      expect(resAuth).toMatchObject({ ok: false, reason: 'sender_auth_unverified' });
+      expect(dbAuth).not.toHaveBeenCalled();
+      expect(aggAuth.getContextForCustomer).not.toHaveBeenCalled();
+
+      const matchingReplyTo = await assembleEmailReplyContext(
+        { ...EMAIL, reply_to: `Casey Example <${CUSTOMER.email}>` },
+        {
+          database: fakeDatabase(),
+          aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext()) },
+          mailboxAddress: MAILBOX,
+        },
+      );
+      expect(matchingReplyTo.ok).toBe(true);
+
+      // End-to-end with Gmail parser output: multi-address, malformed, and duplicate Reply-To
+      // headers collapse reply_to to null, so reply_to_invalid must still fail closed.
+      const { parseMessage } = require('../services/email/gmail-client');
+      const gmailRaw = (replyToHeaders) => ({
+        id: 'g-bad-rt',
+        threadId: EMAIL.gmail_thread_id,
+        internalDate: String(new Date(EMAIL.received_at).getTime()),
+        labelIds: ['INBOX'],
+        payload: {
+          headers: [
+            { name: 'From', value: CUSTOMER.email },
+            { name: 'To', value: MAILBOX },
+            { name: 'Subject', value: EMAIL.subject },
+            { name: 'Authentication-Results', value: EMAIL.authentication_results },
+            ...replyToHeaders.map((value) => ({ name: 'Reply-To', value })),
+          ],
+          mimeType: 'text/plain',
+          body: { data: Buffer.from(EMAIL.body_text).toString('base64url') },
+        },
+      });
+      for (const replyHeaders of [
+        [`${CUSTOMER.email}, attacker@evil.test`],
+        ['not-a-valid-address'],
+        [CUSTOMER.email, 'attacker@evil.test'],
+      ]) {
+        const parsed = parseMessage(gmailRaw(replyHeaders));
+        expect(parsed.reply_to).toBeNull();
+        expect(parsed.reply_to_invalid).toBe(true);
+        const dbParsed = fakeDatabase();
+        const aggParsed = { getContextForCustomer: jest.fn() };
+        const resParsed = await assembleEmailReplyContext(
+          { ...EMAIL, reply_to: parsed.reply_to, reply_to_invalid: parsed.reply_to_invalid },
+          { database: dbParsed, aggregator: aggParsed, mailboxAddress: MAILBOX },
+        );
+        expect(resParsed).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+        expect(dbParsed).not.toHaveBeenCalled();
+        expect(aggParsed.getContextForCustomer).not.toHaveBeenCalled();
+      }
+
+      // Legacy pre-migration row (reply_to_invalid: null) must also fail closed until resync verifies Reply-To.
+      const dbLegacy = fakeDatabase();
+      const aggLegacy = { getContextForCustomer: jest.fn() };
+      const resLegacy = await assembleEmailReplyContext(
+        { ...EMAIL, reply_to: null, reply_to_invalid: null },
+        { database: dbLegacy, aggregator: aggLegacy, mailboxAddress: MAILBOX },
+      );
+      expect(resLegacy).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+      expect(dbLegacy).not.toHaveBeenCalled();
+      expect(aggLegacy.getContextForCustomer).not.toHaveBeenCalled();
+
+      // Thread history also uses whole-mailbox comparison: distinct Unicode local part is excluded.
+      const unicodeThreadRow = {
+        ...EMAIL,
+        id: 'email-unicode-reply-to',
+        received_at: '2026-09-09T12:00:00Z',
+        reply_to: `é${CUSTOMER.email}`,
+        body_text: 'UNICODE REPLY-TO SECRET',
+      };
+      const withUnicodeThread = await assembleEmailReplyContext(EMAIL, {
+        database: fakeDatabase({ emails: [EMAIL, unicodeThreadRow] }),
+        aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext()) },
+        mailboxAddress: MAILBOX,
+      });
+      expect(withUnicodeThread.ok).toBe(true);
+      expect(withUnicodeThread.factsBlock).not.toContain('UNICODE REPLY-TO SECRET');
+    } finally {
+      if (savedStrict !== undefined) process.env.GATE_EMAIL_AUTH_STRICT = savedStrict;
+    }
   });
 });

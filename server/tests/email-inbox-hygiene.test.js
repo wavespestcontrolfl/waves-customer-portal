@@ -698,6 +698,7 @@ describe('draftReplyForEmail signature and grounded facts', () => {
     from_address: 'jane@customer.com',
     from_name: 'Jane Customer',
     reply_to: null,
+    reply_to_invalid: false,
     // aligned DKIM for the From domain: a genuine sender (a forged From fails hasAlignedAuth)
     authentication_results: 'mx.google.com; dkim=pass header.d=customer.com',
     subject: 'Where is my tech?',

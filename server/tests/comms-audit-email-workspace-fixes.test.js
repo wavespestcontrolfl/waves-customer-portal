@@ -242,7 +242,7 @@ describe('C2-03: display-name attribution & draftEmailReply senderOwnsCustomerFa
     mockAnthropicCreate.mockClear();
     const realEmail = {
       id: 'e-real', gmail_thread_id: 't2', from_name: 'Jane Doe', from_address: 'jane@example.com',
-      reply_to: 'jane@example.com', subject: 'Next visit?', body_text: 'When are you coming?',
+      reply_to: 'jane@example.com', reply_to_invalid: false, subject: 'Next visit?', body_text: 'When are you coming?',
       authentication_results: 'mx.google.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=example.com',
       customer_id: 'cust-victim', received_at: new Date(),
     };
@@ -462,7 +462,7 @@ describe('C2-22: case-insensitive, live-only, unambiguous customer matching', ()
       customers: [{ id: 'c1', first_name: 'Jane', email: 'Jane@Example.com', deleted_at: null }],
       emails: [{
         id: 'e-reconcile', gmail_id: 'g-r1', gmail_thread_id: 't-r1',
-        from_address: 'jane@example.com', reply_to: 'jane@example.com',
+        from_address: 'jane@example.com', reply_to: 'jane@example.com', reply_to_invalid: false,
         subject: 'Question', body_text: 'When is my visit?',
         label_ids: ['INBOX'], classification: 'customer_request',
         authentication_results: 'mx.google.com; dkim=pass header.d=example.com',

@@ -247,4 +247,29 @@ describe('pollPost scheduler auto-merge: body-image contract at the HEAD (GH r19
     // The validated tip travels into mergeAstro, which re-checks it inside its merge lock (GH r25).
     expect(merge).toHaveBeenLastCalledWith('post-1', expect.objectContaining({ expectHeadSha: 'abc', expectBaseSha: 'main-tip-1' }));
   });
+
+  test('pollLivePost CAS-fences the merged->live transition so a stale poll cannot overwrite a new update PR', async () => {
+    let whereFilter = null;
+    db.mockImplementation(() => ({
+      where: jest.fn(function (f) { whereFilter = f; return this; }),
+      first: jest.fn(() => Promise.resolve(freshRow)),
+      update: jest.fn(() => Promise.resolve(0)),
+    }));
+    const post = makePost({
+      astro_status: 'merged',
+      astro_pr_number: 51,
+      astro_branch_name: 'content/blog-old',
+      astro_commit_sha: 'old-sha',
+    });
+    const res = await pagesPoll.pollPost(post);
+    expect(res).toMatchObject({ skipped: true, reason: 'lifecycle_changed' });
+    expect(whereFilter).toEqual({
+      id: 'post-1',
+      astro_status: 'merged',
+      astro_pr_number: 51,
+      astro_branch_name: 'content/blog-old',
+      astro_commit_sha: 'old-sha',
+    });
+    expect(social.shareUrlOnce).not.toHaveBeenCalled();
+  });
 });
