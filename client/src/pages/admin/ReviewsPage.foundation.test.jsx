@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -134,6 +135,9 @@ describe("Reviews workspace foundation", () => {
         ),
       ).toBe(true),
     );
+    expect(
+      await screen.findByText("Flat $15 bonus per confirmed Google review."),
+    ).toBeInTheDocument();
 
     const period = screen.getByRole("combobox");
     expect(period).toHaveValue("30");
@@ -539,8 +543,293 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: /Mark Pending Paid/ }));
+    expect(posts).toEqual([]);
+    const dialog = await screen.findByRole("dialog", { name: "Mark pending payouts as paid?" });
+    expect(dialog).toHaveTextContent("1 pending payout totaling $15");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Mark Paid" }));
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/reviews/incentives/mark-paid"]));
     expect(posts[0].body).toEqual({ ids: ["p-ok"] });
     expect(await screen.findByText("Marked 1 paid; 2 skipped (over the monthly cap)")).toBeInTheDocument();
+  });
+
+  it("Post now requires confirmation with exact draft text, blocks double-click, and disables blind Post now without a draft", async () => {
+    let resolvePost;
+    const posts = [];
+    vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.includes("/auto-reply/post-now")) {
+        posts.push({ path, body: JSON.parse(options.body || "{}") });
+        return new Promise((resolve) => {
+          resolvePost = () => resolve(response({ success: true }));
+        });
+      }
+      return Promise.resolve(response({
+        reviews: [
+          {
+            id: "rev-drafted",
+            reviewerName: "Jordan Visible",
+            reviewText: "Great service",
+            starRating: 5,
+            locationId: "sarasota",
+            draftReply: "Thank you Jordan for trusting Waves Pest Control!",
+            autoReply: { status: "drafted" },
+          },
+          {
+            id: "rev-blind",
+            reviewerName: "Casey Blind",
+            reviewText: "Quick visit",
+            starRating: 5,
+            locationId: "sarasota",
+            draftReply: null,
+            autoReply: { status: "queued", draft: null },
+          },
+        ],
+        locations: [],
+        stats: { totalReviews: 2, avgRating: 5, unresponded: 2, responded: 0 },
+      }));
+    }));
+
+    render(<ReviewsPage />);
+    await screen.findByText("Jordan Visible");
+
+    // Blind queued review with no draft: Post now stays disabled and cannot post.
+    const blindCard = document.getElementById("review-rev-blind");
+    const blindPostBtn = within(blindCard).getByRole("button", { name: "Post now" });
+    expect(blindPostBtn).toBeDisabled();
+    fireEvent.click(blindPostBtn);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts).toEqual([]);
+
+    // Drafted review: first click opens confirm dialog with exact draft text; no POST yet.
+    const draftedCard = document.getElementById("review-rev-drafted");
+    fireEvent.click(within(draftedCard).getByRole("button", { name: "Post now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Post reply to Google?" });
+    expect(dialog).toHaveTextContent("Thank you Jordan for trusting Waves Pest Control!");
+    expect(posts).toEqual([]);
+
+    // Confirming fires one POST and disables double-click while in flight.
+    const confirmBtn = within(dialog).getByRole("button", { name: "Post to Google" });
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      path: "/api/admin/reviews/rev-drafted/auto-reply/post-now",
+      body: { expectedDraft: "Thank you Jordan for trusting Waves Pest Control!" },
+    });
+    resolvePost();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("Mark Pending Paid exposes >50 ledger rows and confirms the full pending count and dollar total", async () => {
+    const payouts = Array.from({ length: 55 }, (_, i) => ({
+      id: `p-${i + 1}`,
+      technicianName: `Tech ${i + 1}`,
+      source: "google_review",
+      amountCents: 1500,
+      status: "earned",
+      earnedAt: "2027-01-10T15:00:00Z",
+    }));
+    const posts = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.includes("/mark-paid")) {
+        posts.push(JSON.parse(options.body || "{}"));
+        return response({ success: true, updated: 55 });
+      }
+      if (path.includes("/admin/reviews/incentives/attribution-queue?")) return response({ items: [] });
+      if (path.includes("/admin/reviews/incentives?")) {
+        return response({
+          summary: { confirmedGoogleReviews: 55 },
+          payouts,
+          leaderboard: [],
+          policy: { enabled: true, amountCents: 0, monthlyCapCount: null },
+        });
+      }
+      return response({ reviews: [], locations: [], stats: { totalReviews: 0, avgRating: 0, unresponded: 0, responded: 0 } });
+    }));
+
+    render(<ReviewsPage />);
+    await screen.findByText("No reviews match your filters");
+    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
+    fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
+
+    // $0 amountCents is preserved (not coerced to $5 or $15).
+    expect(await screen.findByText("Flat $0 bonus per confirmed Google review.")).toBeInTheDocument();
+    expect(screen.getByText(/Showing 50 of 55 payouts/)).toBeInTheDocument();
+    expect(screen.queryByText("Tech 55")).toBeNull();
+
+    // Opening confirmation before expanding still states all 55 pending payouts ($825).
+    fireEvent.click(screen.getByRole("button", { name: /Mark Pending Paid/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Mark pending payouts as paid?" });
+    expect(dialog).toHaveTextContent("55 pending payouts totaling $825");
+    expect(dialog).toHaveTextContent("including rows past the first 50");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(posts).toEqual([]);
+
+    // Expanding shows row 55.
+    fireEvent.click(screen.getByRole("button", { name: "Show all 55" }));
+    expect(await screen.findByText("Tech 55")).toBeInTheDocument();
+  });
+
+  it("Dismiss requires confirmation and displays 409 error inline instead of rejecting", async () => {
+    const posts = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.includes("/dismiss")) {
+        posts.push(path);
+        return response({ error: "Cannot dismiss right now" }, 409);
+      }
+      return response({
+        reviews: [{
+          id: "rev-dismiss",
+          reviewerName: "Morgan Example",
+          reviewText: "Sample review text",
+          starRating: 4,
+          locationId: "sarasota",
+        }],
+        locations: [],
+        stats: { totalReviews: 1, avgRating: 4, unresponded: 1, responded: 0 },
+      });
+    }));
+
+    render(<ReviewsPage />);
+    await screen.findByText("Morgan Example");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(posts).toEqual([]);
+    const dialog = await screen.findByRole("dialog", { name: "Dismiss this review?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss Review" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not dismiss review: Cannot dismiss right now");
+    expect(posts).toEqual(["/api/admin/reviews/rev-dismiss/dismiss"]);
+  });
+
+  it("unpins ?review deep-link on filter change, trims search, updates reply stats, handles Copy feedback, and preserves unsaved manual edits across refresh", async () => {
+    window.history.pushState({}, "", "/admin/reviews?review=rev-pin");
+    let draftVersion = "Initial draft v1";
+    const urls = [];
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.includes("/reply")) {
+        return response({ success: true });
+      }
+      urls.push(path);
+      return response({
+        reviews: [{
+          id: "rev-pin",
+          reviewerName: "Avery Pinned",
+          reviewText: "Thorough work",
+          starRating: 5,
+          locationId: "sarasota",
+          draftReply: draftVersion,
+          reviewToken: draftVersion,
+        }],
+        locations: [],
+        stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+      });
+    }));
+
+    try {
+      render(<ReviewsPage />);
+      await screen.findByText("Avery Pinned");
+      expect(urls[0]).toContain("review=rev-pin");
+
+      // Type unsaved reply and verify Copy feedback + clipboard error handling.
+      const box = screen.getByPlaceholderText("Write your reply...");
+      fireEvent.change(box, { target: { value: "My manual draft" } });
+      expect(box).toHaveValue("My manual draft");
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+      // Background/search refresh returns a different draftReply & reviewToken: manual edit stays intact!
+      draftVersion = "Updated server draft v2";
+      const searchInput = screen.getByPlaceholderText("Search reviews...");
+      fireEvent.change(searchInput, { target: { value: "  Avery  " } });
+      await waitFor(() => expect(urls.some((u) => u.includes("search=Avery"))).toBe(true));
+      // Deep-link pin was cleared when search changed.
+      const lastSearchUrl = urls.filter((u) => u.includes("search=Avery")).at(-1);
+      expect(lastSearchUrl).not.toContain("review=rev-pin");
+      // Trimmed search keeps the review visible and manual reply is preserved!
+      expect(screen.getByText("Avery Pinned")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText("Write your reply...")).toHaveValue("My manual draft");
+
+      // Clipboard rejection surfaces inline alert cleanly.
+      fireEvent.click(screen.getByRole("button", { name: /Cop/ }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy to clipboard");
+
+      // Submitting reply updates stats: unresponded 1 -> 0, responded 0 -> 1.
+      fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+      await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeInTheDocument());
+      expect(screen.getByText("100%")).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("preserves seeded expectedReply, expectedDraft, and expectedReview conflict tokens across a refresh while dirty", async () => {
+    window.history.pushState({}, "", "/admin/reviews?responded=all");
+    let replyVersion = null;
+    let draftVersion = "Draft v1";
+    let reviewTokenVersion = "review-tok-v1";
+    const urls = [];
+    const replyBodies = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.includes("/reply")) {
+        replyBodies.push(JSON.parse(options.body));
+        return response({ success: true });
+      }
+      urls.push(path);
+      return response({
+        reviews: [{
+          id: "rev-conflict",
+          reviewerName: "Jordan Conflict",
+          reviewText: "Original review text",
+          starRating: 5,
+          locationId: "sarasota",
+          reply: replyVersion,
+          draftReply: draftVersion,
+          reviewToken: reviewTokenVersion,
+        }],
+        locations: [],
+        stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+      });
+    }));
+
+    try {
+      render(<ReviewsPage />);
+      await screen.findByText("Jordan Conflict");
+
+      const box = screen.getByPlaceholderText("Write your reply...");
+      fireEvent.change(box, { target: { value: "Operator manual reply" } });
+
+      // Simulate concurrent server-side reply + review edit arriving on refresh.
+      replyVersion = "Concurrent operator reply";
+      draftVersion = "Draft v2";
+      reviewTokenVersion = "review-tok-v2";
+      fireEvent.change(screen.getByPlaceholderText("Search reviews..."), { target: { value: "Jordan" } });
+      await waitFor(() => expect(urls.some((u) => u.includes("search=Jordan"))).toBe(true));
+
+      // Editor keeps the unsaved text AND submits the original seeded conflict tokens.
+      expect(screen.getByPlaceholderText("Write your reply...")).toHaveValue("Operator manual reply");
+      fireEvent.click(screen.getByRole("button", { name: "Update Reply" }));
+      await waitFor(() => expect(replyBodies).toHaveLength(1));
+      expect(replyBodies[0]).toMatchObject({
+        replyText: "Operator manual reply",
+        expectedReply: null,
+        expectedDraft: "Draft v1",
+        expectedReview: "review-tok-v1",
+      });
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
   });
 });
