@@ -197,31 +197,60 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
   } catch (err) { failures.push({ id: 'ai_escalations_pending' }); logger.error(`[dashboard-alerts] ai_escalations_pending: ${err.message}`); }
 
   try {
-    const newReqs = (await openRequestScope(db('service_requests as r')).where('r.status', 'new').select('r.id', 'r.created_at')) || [];
-    if (newReqs.length > 0) {
+    const openReqs = (await openRequestScope(db('service_requests as r')).select('r.id', 'r.created_at')) || [];
+    if (openReqs.length > 0) {
       alerts.push({
         id: 'service_requests_new',
         kind: 'action',
         severity: 'warn',
-        count: newReqs.length,
-        label: `${newReqs.length} new customer service request${newReqs.length === 1 ? '' : 's'}`,
+        count: openReqs.length,
+        label: `${openReqs.length} open customer service request${openReqs.length === 1 ? '' : 's'}`,
         href: '/admin/communications#tab=portal',
-        oldestCreatedAt: oldestTimestamp(newReqs),
-        members: queueMembers(newReqs.map((r) => r.id)),
+        oldestCreatedAt: oldestTimestamp(openReqs),
+        members: queueMembers(openReqs.map((r) => r.id)),
       });
     }
   } catch (err) { failures.push({ id: 'service_requests_new' }); logger.error(`[dashboard-alerts] service_requests_new: ${err.message}`); }
 }
 
-// Attach persisted first_seen_at from dashboard_alert_state to every standing
-// alert that did not already compute its own oldestCreatedAt so standing items
-// carry a restart-proof SLA deadline across refreshes. Fail-soft on read error.
+// Member-backed standing alerts derive their SLA anchor from the oldest CURRENT
+// member row (so a continuously nonempty queue never inherits a stale first_seen_at
+// from long-cleared rows, and works before the first cron pass). Aggregate-only
+// alerts without member rows fall back to dashboard_alert_state.first_seen_at.
+const MEMBER_ANCHOR_TABLE = Object.freeze({
+  leads_awaiting_contact: 'leads',
+  leads_unattributed_7d: 'leads',
+  builder_warranty_expiring: 'leads',
+  estimate_drafts_unsent: 'estimates',
+  estimates_expiring: 'estimates',
+  stale_draft_invoices: 'invoices',
+  payments_failed_today: 'payments',
+  calls_unmapped_today: 'call_log',
+  closeout_gaps_today: 'scheduled_services',
+});
+
+async function oldestMemberCreatedAt(table, memberIds) {
+  if (!table || !Array.isArray(memberIds) || !memberIds.length) return null;
+  try {
+    const rows = (await db(table).whereIn('id', memberIds).select('created_at')) || [];
+    return oldestTimestamp(rows);
+  } catch {
+    return null;
+  }
+}
+
 async function attachStandingAnchors(alerts) {
   if (!alerts.length) return;
-  const missingIds = alerts.filter((a) => !a.oldestCreatedAt).map((a) => a.id);
-  if (!missingIds.length) return;
+  for (const a of alerts) {
+    if (!a.oldestCreatedAt && MEMBER_ANCHOR_TABLE[a.id] && Array.isArray(a.members) && a.members.length) {
+      const ts = await oldestMemberCreatedAt(MEMBER_ANCHOR_TABLE[a.id], a.members);
+      if (ts) a.oldestCreatedAt = ts;
+    }
+  }
+  const stillMissing = alerts.filter((a) => !a.oldestCreatedAt && !MEMBER_ANCHOR_TABLE[a.id]).map((a) => a.id);
+  if (!stillMissing.length) return;
   try {
-    const rows = (await db('dashboard_alert_state').whereIn('alert_id', missingIds).select('alert_id', 'first_seen_at')) || [];
+    const rows = (await db('dashboard_alert_state').whereIn('alert_id', stillMissing).select('alert_id', 'first_seen_at')) || [];
     const byId = new Map();
     for (const r of rows) {
       if (r?.alert_id && r?.first_seen_at) {

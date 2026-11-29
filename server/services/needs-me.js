@@ -224,8 +224,10 @@ function mapStanding(alert, now) {
     defaultAction: ownership.defaultAction,
     holdReason: ownership.holdReason,
     // Standing conditions are first-class, not legacy rows with inferred parts.
+    // Keep createdAt null so keyset pagination keeps standing items at STANDING_TS;
+    // dueAt and overdue carry the oldest-member deadline separately.
     derived: false,
-    createdAt: alert.oldestCreatedAt || null,
+    createdAt: null,
     members: alert.members || null,
   };
 }

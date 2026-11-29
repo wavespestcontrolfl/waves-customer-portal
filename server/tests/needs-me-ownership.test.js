@@ -170,12 +170,20 @@ describe('needs-me AI default ownership and deadlines', () => {
 
     const newsletter = resolveAlertDeadline({
       area: 'Content', category: 'newsletter', who: 'person',
+      metadata: { triggerKey: 'newsletter_proof_approval' },
       createdAt: '2026-11-28T19:00:00.000Z', now,
     });
     expect(newsletter).toMatchObject({
       holdReason: 'weekly_email_proof',
       defaultAction: 'hold_for_person',
     });
+
+    const skippedNewsletter = resolveAlertDeadline({
+      area: 'Content', category: 'newsletter', who: 'either',
+      metadata: { triggerKey: 'newsletter_autopilot_skipped' },
+      createdAt: '2026-11-28T19:00:00.000Z', now,
+    });
+    expect(skippedNewsletter.holdReason).toBeNull();
 
     expect(Object.keys(STANDING_OWNERSHIP).length).toBeGreaterThanOrEqual(20);
     expect(resolveStandingOwnership('ar_overdue_60').who).toBe('person');

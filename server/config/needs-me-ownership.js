@@ -124,16 +124,14 @@ function resolveStandingOwnership(alertId, { oldestCreatedAt = null, now = new D
 // keep their Claude owner and are NOT captured here.
 const WEEKLY_EMAIL_PROOF_RE = /(?:newsletter|pest_insider|weekly_email).*proof|proof.*approval/;
 
-function holdReasonForAlert(category, meta = {}, who = null) {
+function holdReasonForAlert(category, meta = {}) {
   const cat = String(category || '').toLowerCase();
   const trigger = String(meta.triggerKey || '').toLowerCase();
   if (cat === 'dispute' || /dispute|refund/.test(trigger)) return 'refund_or_billing_dispute';
   if (/wdo|termite/.test(cat) || /wdo|termite/.test(trigger)) return 'termite_wdo_signoff';
   if (/commercial|bid/.test(cat) || /commercial|bid/.test(trigger)) return 'commercial_bid_proposal';
   if (/legal|injury/.test(cat) || /legal|injury/.test(trigger)) return 'legal_or_injury';
-  if (WEEKLY_EMAIL_PROOF_RE.test(trigger) || (cat === 'newsletter' && who !== 'claude' && trigger !== 'event_sources_unhealthy')) {
-    return 'weekly_email_proof';
-  }
+  if (WEEKLY_EMAIL_PROOF_RE.test(trigger)) return 'weekly_email_proof';
   return null;
 }
 
