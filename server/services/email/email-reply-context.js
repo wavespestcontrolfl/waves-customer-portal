@@ -2,6 +2,7 @@ const db = require('../../models/db');
 const contextAggregator = require('../context-aggregator');
 const { extractTopReplyText, htmlReplyToText } = require('../newsletter-proof');
 const { normalizeAddress, domainFromAddress } = require('./spam-blocker');
+const { parseReplyToHeaders } = require('./reply-to-parser');
 const { hasAlignedAuth } = require('./inbox-hygiene');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { savepointRead } = require('../../utils/savepoint-read');
@@ -102,6 +103,24 @@ function hasVerifiedSingleRecipientHeaders(row) {
     && addressesOf(row.bcc_address).length === 0;
 }
 
+function hasMatchingReplyTo(row, sender) {
+  if (row?.reply_to_invalid !== false) return false;
+  if (row?.reply_to == null || String(row.reply_to).trim() === '') return true;
+  const { replyTo, replyToInvalid } = parseReplyToHeaders([{ name: 'Reply-To', value: String(row.reply_to) }]);
+  return !replyToInvalid && replyTo != null && normalizeAddress(replyTo) === sender;
+}
+
+function inboundBodyGuard(email) {
+  if (!String(email.body_text || '').trim() && !String(email.body_html || '').trim()) {
+    return failure('inbound_body_unavailable');
+  }
+  const topReply = boundedText(emailBody(email).text, Number.MAX_SAFE_INTEGER).text;
+  if (!topReply) return failure('inbound_body_unavailable');
+  const subject = boundedText(email.subject || '', Number.MAX_SAFE_INTEGER).text;
+  if (topReply.length > 2400 || subject.length > 300) return failure('inbound_too_large');
+  return { ok: true };
+}
+
 function inboundGuard(email, mailboxAddress) {
   const sender = normalizeAddress(email?.from_address);
   const labels = labelsOf(email);
@@ -109,13 +128,9 @@ function inboundGuard(email, mailboxAddress) {
   if (labels.includes('SENT') || labels.includes('DRAFT') || isInternalEmailRecipient(sender)) return failure('not_inbound');
   if (!addressesOf(email.to_address).includes(mailboxAddress)) return failure('not_inbound');
   if (!hasVerifiedSingleRecipientHeaders(email)) return failure('recipients_unverified');
-  if (!hasAlignedAuth(email.authentication_results, domainFromAddress(sender))) return failure('sender_auth_unverified');
-  if (!String(email.body_text || '').trim() && !String(email.body_html || '').trim()) return failure('inbound_body_unavailable');
-  const topReply = boundedText(emailBody(email).text, Number.MAX_SAFE_INTEGER).text;
-  if (!topReply) return failure('inbound_body_unavailable');
-  const subject = boundedText(email.subject || '', Number.MAX_SAFE_INTEGER).text;
-  if (topReply.length > 2400 || subject.length > 300) return failure('inbound_too_large');
-  return { ok: true };
+  if (!hasMatchingReplyTo(email, sender)) return failure('reply_to_mismatch');
+  if (!hasAlignedAuth(email.authentication_results, domainFromAddress(sender), { strict: true })) return failure('sender_auth_unverified');
+  return inboundBodyGuard(email);
 }
 
 function emailBody(row) {
@@ -145,7 +160,7 @@ function belongsToConversation(row, email, mailboxAddress, customerId) {
   }
   if (normalizeAddress(row.from_address) !== sender) return false;
   if (toList.length !== 1 || toList[0] !== mailboxAddress) return false;
-  if (row.reply_to && normalizeAddress(row.reply_to) !== sender) return false;
+  if (!hasMatchingReplyTo(row, sender)) return false;
   return hasAlignedAuth(row.authentication_results, domainFromAddress(sender), { strict: true });
 }
 
@@ -182,7 +197,7 @@ async function loadThread(email, database, mailboxAddress, customerId) {
       )
       .orderBy('received_at', 'desc')
       .limit(LIMITS.email + 1)
-      .select('id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to', 'authentication_results', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'received_at', 'customer_id'));
+      .select('id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to', 'reply_to_invalid', 'authentication_results', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'received_at', 'customer_id'));
     const filtered = rows.filter((row) => !labelsOf(row).includes('DRAFT') && belongsToConversation(row, email, mailboxAddress, customerId));
     if (!filtered.some((row) => String(row.id) === String(email.id))) filtered.unshift(email);
     const sourceTruncated = filtered.length > LIMITS.email;
