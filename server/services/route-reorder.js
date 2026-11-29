@@ -56,7 +56,7 @@ const {
   loadReminderFreeze, freezeHoursFor, TIER2_MIN_DAYS_OUT,
 } = require('./auto-dispatch/route-tiers');
 const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, baseWorkDuration, workDuration,
-  simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
+  stepWorkDuration, simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
   staleOrderReasons, promisedWindowOrder } = require('./route-reorder-window-fit');
 
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('./scheduling/tech-start-point');
@@ -178,7 +178,9 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
   let prevArrivalMin = null;
   let coFloor = 0; // longest window-derived duration in the current co-visit chain
   let coEstimates = 0; // sum of that chain's real estimates — see coVisitWork
+  let coRamp = 0; // highest single ramp buffer already charged on the chain
   let coMerged = 0; // minutes already charged for the chain, so advanceCoVisit adds only the delta
+  let visitRamp = 0; // ramp buffer already charged for consecutive raw visit_id siblings
   let geoIdx = 0;
   for (const stop of orderedStops) {
     const s = byId.get(stop.id) || stop;
@@ -211,8 +213,8 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       // One shared arithmetic, not a second copy of it — this loop walks
       // Google's legs itself so it cannot call advanceSim wholesale, but the
       // merge's timing comes from the same function advanceSim uses.
-      const merged = advanceCoVisit({ clock, arrivalMin: prevArrivalMin, coFloor, coEstimates, coMerged }, s);
-      ({ clock, coFloor, coEstimates, coMerged } = merged);
+      const merged = advanceCoVisit({ clock, arrivalMin: prevArrivalMin, coFloor, coEstimates, coRamp, coMerged }, s);
+      ({ clock, coFloor, coEstimates, coRamp, coMerged } = merged);
       prevStop = s;
       continue; // prevArrivalMin stays pinned to the sibling's arrival
     }
@@ -222,8 +224,11 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       if (startMin > range.endMin) return true; // provably misses the promise
       startMin = Math.max(startMin, range.startMin); // waiting for open is fine
     }
-    ({ coFloor, coEstimates, coMerged } = startCoVisitChain(s));
-    clock = startMin + coMerged;
+    const stepDur = stepWorkDuration(prevStop, s, visitRamp);
+    const sameVisit = prevStop?.visit_id != null && s.visit_id != null && String(prevStop.visit_id) === String(s.visit_id);
+    ({ coFloor, coEstimates, coRamp, coMerged } = startCoVisitChain(s));
+    visitRamp = sameVisit ? Math.max(visitRamp, coRamp) : coRamp;
+    clock = startMin + stepDur;
     prevStop = s;
     prevArrivalMin = startMin;
   }

@@ -129,7 +129,7 @@ function stopPieces(members) {
     const rows = [...piece.rows].sort((x, y) => minutesOf(x.window_start) - minutesOf(y.window_start));
     const shared = rows.every((r) => String(r.window_start) === String(rows[0].window_start));
     let work = 0;
-    let startedWork = 0;
+    let underWayWork = 0;
     let ramp = 0;
     let startMin = -Infinity;
     let endMin = Infinity;
@@ -138,13 +138,14 @@ function stopPieces(members) {
       const offset = shared ? 0 : work;
       startMin = Math.max(startMin, range.startMin - offset);
       endMin = Math.min(endMin, range.endMin - offset);
-      work += baseWorkDuration(r);
+      const base = baseWorkDuration(r);
+      work += base;
       ramp = Math.max(ramp, normalizeRampMinutes(r.ramp_extra_minutes));
-      startedWork += workUnderWay(r);
+      if (UNDER_WAY.has(r.status)) underWayWork += base;
     }
     piece.start = minutesOf(rows[0].window_start);
     piece.work = work + ramp;
-    piece.startedWork = Math.min(piece.work, startedWork);
+    piece.startedWork = underWayWork > 0 ? underWayWork + ramp : 0;
     piece.range = endMin >= startMin ? { startMin, endMin } : null;
     // No single arrival keeps every promise (09:00 and 13:00 members): run
     // each member as its own zero-drive piece, so the tech waits for 13:00.
@@ -246,8 +247,10 @@ function driveLeft(here, from, now) {
 // stays whole.
 function remainingPieces(p) {
   if (!p.rows || !(p.startedWork > 0) || p.startedWork >= p.work) return [p];
+  // p.startedWork already includes the physical stop's single ramp buffer, so
+  // remaining pending members add only their base work duration.
   const later = p.rows.filter((r) => !UNDER_WAY.has(r.status)).map((r) => ({
-    id: r.id, start: minutesOf(r.window_start), work: workDuration(r), range: null, startedWork: 0,
+    id: r.id, start: minutesOf(r.window_start), work: baseWorkDuration(r), range: null, startedWork: 0,
   }));
   return [{ ...p, work: p.startedWork, range: null }, ...later];
 }

@@ -150,6 +150,20 @@ function workDuration(stop, fallback = 60) {
 }
 
 /**
+ * Duration for a stop when simulating consecutive raw rows: if `stop` continues
+ * the previous row's non-null `visit_id` (raw visit-group rows not pre-collapsed
+ * via `groupRouteStops`), the stop's physical Month-1 ramp buffer was already
+ * charged on the preceding member(s), so charge base work (plus any higher ramp).
+ */
+function stepWorkDuration(prevStop, stop, prevVisitRamp = 0, fallback = 60) {
+  const sameVisit = prevStop?.visit_id != null && stop?.visit_id != null
+    && String(prevStop.visit_id) === String(stop.visit_id);
+  if (!sameVisit) return workDuration(stop, fallback);
+  const ramp = normalizeRampMinutes(stop?.ramp_extra_minutes);
+  return baseWorkDuration(stop, fallback) + Math.max(0, ramp - normalizeRampMinutes(prevVisitRamp));
+}
+
+/**
  * PHANTOM-HOUR FIX (prod, Sat 2026-09-12): two customers each had TWO
  * scheduled_services rows (pest + lawn) promised the
  * SAME arrival window at the SAME property — one physical stop, `visit_id`
@@ -401,11 +415,22 @@ function advanceSim(RouteOptimizer, effectiveWindowRange, state, stop, {
   let startMin = departMin + travel;
   const range = effectiveWindowRange(stop);
   if (range) startMin = Math.max(startMin, range.startMin);
+  const stopDur = stepWorkDuration(state.prevStop, stop, state.visitRamp);
   for (const block of blockedIntervals) {
-    if (startMin < block.endMin && startMin + workDuration(stop) > block.startMin) startMin = block.endMin;
+    if (startMin < block.endMin && startMin + stopDur > block.startMin) startMin = block.endMin;
   }
   if (range && startMin > range.endMin && !reportLate) return null;
-  return { clock: startMin + workDuration(stop), prev, prevStop: stop, visited: true, travelMin: state.travelMin + travel, arrivalMin: startMin, waitingMin: (state.waitingMin || 0) + Math.max(0, startMin - state.clock - travel), ...startCoVisitChain(stop) };
+  const sameVisit = state.prevStop?.visit_id != null && stop.visit_id != null
+    && String(state.prevStop.visit_id) === String(stop.visit_id);
+  const visitRamp = sameVisit
+    ? Math.max(normalizeRampMinutes(state.visitRamp), normalizeRampMinutes(stop?.ramp_extra_minutes))
+    : normalizeRampMinutes(stop?.ramp_extra_minutes);
+  return {
+    clock: startMin + stopDur, prev, prevStop: stop, visited: true, visitRamp,
+    travelMin: state.travelMin + travel, arrivalMin: startMin,
+    waitingMin: (state.waitingMin || 0) + Math.max(0, startMin - state.clock - travel),
+    ...startCoVisitChain(stop),
+  };
 }
 
 /**
@@ -821,6 +846,7 @@ module.exports = {
   computeChronologicalRepair,
   baseWorkDuration,
   workDuration,
+  stepWorkDuration,
   isCoVisitPair,
   effectivePremise,
   advanceCoVisit,
