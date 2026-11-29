@@ -128,7 +128,7 @@ function isShortStop(stop, shortStopMin) {
 function evaluateArrivalStops(stops, opts = {}) {
   if (!Array.isArray(stops)) fail('INVALID_STOPS', 'stops must be an array');
   if (!isPlainObject(opts)) fail('INVALID_OPTIONS', 'opts must be an object');
-  const rainDaysSet = new Set(Array.isArray(opts.rainDays) ? opts.rainDays.map((d) => String(d).slice(0, 10)) : []);
+  const rainDaysSet = new Set(Array.isArray(opts.rainDays) ? opts.rainDays.map((d) => dateOnlyString(d)).filter(Boolean) : []);
   const shortStopMin = opts.shortStopMinutes == null ? DEFAULT_SHORT_STOP_MINUTES : opts.shortStopMinutes;
 
   const excluded = { rain_day: 0, office_moved: 0, gps_gap: 0, missing_told_window: 0 };
