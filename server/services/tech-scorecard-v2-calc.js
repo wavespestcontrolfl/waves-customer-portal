@@ -176,6 +176,9 @@ function validateMonthlyCutLines(cutLines) {
   if (extra.length) fail('INVALID_CUT_LINES', `cutLines has unknown keys: ${extra.join(', ')}`);
   const gold = requireFiniteInRange(cutLines.gold, 0, 100, 'INVALID_CUT_LINES', 'cutLines.gold');
   const silver = requireFiniteInRange(cutLines.silver, 0, 100, 'INVALID_CUT_LINES', 'cutLines.silver');
+  if (!(silver > SAFETY_CAP_SCORE)) {
+    fail('INVALID_CUT_LINES', `cutLines.silver must be greater than safety cap (${SAFETY_CAP_SCORE})`);
+  }
   if (!(gold > silver)) fail('INVALID_CUT_LINES', 'cutLines must satisfy gold > silver');
   return { gold, silver };
 }

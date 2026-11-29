@@ -135,6 +135,12 @@ describe('tech-scorecard-v2-calc', () => {
       // Silver does not get streak even if prior months were Gold
       expect(monthlyBonusCents({ score: 85, consecutiveGoldPrior: 4 })).toBe(10000);
     });
+
+    test('rejects custom cutLines with silver <= SAFETY_CAP_SCORE', () => {
+      expect(() => monthlyTier(79, { gold: 90, silver: 75 })).toThrow(TechScorecardV2Error);
+      expect(() => monthlyTier(79, { gold: 90, silver: 79 })).toThrow(TechScorecardV2Error);
+      expect(() => monthlyBonusCents({ score: 79, cutLines: { gold: 90, silver: 75 } })).toThrow(TechScorecardV2Error);
+    });
   });
 
   describe('callbackScoreV2', () => {
