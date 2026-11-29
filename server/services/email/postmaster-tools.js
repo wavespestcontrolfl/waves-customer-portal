@@ -155,25 +155,42 @@ async function postmasterFetch(url, { method = 'GET', token, body, fetchImpl = g
   }
 }
 
-function parseComplianceRows(data) {
-  const rows = [
-    ...(Array.isArray(data?.complianceData?.rowData) ? data.complianceData.rowData : []),
-    ...(Array.isArray(data?.subdomainComplianceData?.rowData) ? data.subdomainComplianceData.rowData : []),
-  ];
-  const requirements = [];
-  const failing = [];
+function selectComplianceSection(data, domain) {
+  const target = String(domain || '').toLowerCase();
+  const sub = data?.subdomainComplianceData;
+  const main = data?.complianceData;
+  const subId = String(sub?.domainId || '').toLowerCase();
+  const mainId = String(main?.domainId || '').toLowerCase();
+  if (sub && subId && subId === target) return sub;
+  if (main && (!mainId || mainId === target)) return main;
+  if (sub && !subId && mainId && mainId !== target) return sub;
+  return null;
+}
+
+function normalizeComplianceStatus(raw) {
+  const val = typeof raw === 'string' ? raw : raw?.status;
+  return String(val || 'STATE_UNSPECIFIED').trim();
+}
+
+function parseComplianceRows(data, domain) {
+  const section = selectComplianceSection(data, domain);
+  const byReq = new Map();
+  const rows = Array.isArray(section?.rowData) ? section.rowData : [];
   for (const row of rows) {
     const requirement = String(row?.requirement || '').trim();
-    const rawStatus = typeof row?.status === 'string' ? row.status : row?.status?.status;
-    const status = String(rawStatus || 'STATE_UNSPECIFIED').trim();
-    if (!requirement) continue;
-    requirements.push({ requirement, status });
-    if (status === 'NEEDS_WORK' || status === 'NON_COMPLIANT') {
-      failing.push(requirement);
-    }
+    if (requirement) byReq.set(requirement, normalizeComplianceStatus(row?.status));
   }
-  const hasCompliant = requirements.some((r) => r.status === 'COMPLIANT');
-  return { requirements, failing: [...new Set(failing)], hasCompliant };
+  const verdictFields = [
+    ['ONE_CLICK_UNSUBSCRIBE', section?.oneClickUnsubscribeVerdict],
+    ['HONOR_UNSUBSCRIBE', section?.honorUnsubscribeVerdict],
+  ];
+  for (const [requirement, verdict] of verdictFields) {
+    if (verdict != null) byReq.set(requirement, normalizeComplianceStatus(verdict));
+  }
+  const requirements = [...byReq.entries()].map(([requirement, status]) => ({ requirement, status }));
+  const failing = requirements.filter((r) => r.status === 'NEEDS_WORK' || r.status === 'NON_COMPLIANT').map((r) => r.requirement);
+  const allExplicitlyCompliant = requirements.length > 0 && requirements.every((r) => r.status === 'COMPLIANT');
+  return { requirements, failing, allExplicitlyCompliant };
 }
 
 async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
@@ -191,12 +208,12 @@ async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
     return { ...res, domain };
   }
 
-  const { requirements, failing, hasCompliant } = parseComplianceRows(res.data);
+  const { requirements, failing, allExplicitlyCompliant } = parseComplianceRows(res.data, domain);
   return {
     ok: true,
     configured: true,
     domain,
-    compliant: failing.length === 0 && hasCompliant,
+    compliant: failing.length === 0 && allExplicitlyCompliant,
     failing,
     requirements,
   };
@@ -382,16 +399,50 @@ async function raiseDeliverabilityAlert(domain, { compliance, spam }) {
   });
 }
 
-async function closeDeliverabilityAlert(domain, now = new Date()) {
+async function loadOpenAlertFailingRequirements(db, dedupeKey) {
+  if (typeof db !== 'function') return [];
+  const query = db('notifications');
+  if (!query || typeof query.where !== 'function') return [];
+  const rows = await query
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey])
+    .select('metadata');
+  const reqs = new Set();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const meta = typeof row?.metadata === 'string' ? JSON.parse(row.metadata) : (row?.metadata || {});
+    for (const req of Array.isArray(meta?.failingRequirements) ? meta.failingRequirements : []) {
+      if (req) reqs.add(String(req));
+    }
+  }
+  return [...reqs];
+}
+
+function allPreviouslyFailingRecovered(prevFailing, requirements) {
+  if (!prevFailing.length) return true;
+  const compliantSet = new Set(
+    (Array.isArray(requirements) ? requirements : [])
+      .filter((r) => r.status === 'COMPLIANT')
+      .map((r) => r.requirement)
+  );
+  return prevFailing.every((req) => compliantSet.has(req));
+}
+
+async function closeDeliverabilityAlert(domain, { now = new Date(), compliance = null, loadFailing = loadOpenAlertFailingRequirements } = {}) {
   const db = require('../../models/db');
   const episodes = require('../admin-alert-episodes');
   const dedupeKey = alertKey(domain);
   const openKeys = await episodes.openAdminAlertKeys(db, dedupeKey);
-  if (!openKeys.includes(dedupeKey)) return 0;
-  return Number(await episodes.closeAdminAlertKeys(db, [dedupeKey], 'deliverability_healthy', {
+  if (!openKeys.includes(dedupeKey)) return { closed: 0, recovered: true };
+  const prevFailing = await loadFailing(db, dedupeKey);
+  if (!allPreviouslyFailingRecovered(prevFailing, compliance?.requirements)) {
+    return { closed: 0, recovered: false };
+  }
+  const closed = Number(await episodes.closeAdminAlertKeys(db, [dedupeKey], 'deliverability_healthy', {
     now,
     resolution: 'Email deliverability and spam rate are back within Gmail limits',
   })) || 0;
+  return { closed, recovered: true };
 }
 
 function logScopeMissingOnce(domain) {
@@ -425,10 +476,13 @@ async function checkSingleDomain(domain, options = {}) {
   }
 
   if (compliance.ok && spam.ok) {
-    // Require positive evidence of recovery (explicit COMPLIANT rows + measured healthy spam rate).
+    // Require positive evidence of recovery (all returned requirements COMPLIANT + measured healthy spam rate).
     if (compliance.compliant && spam.status === 'healthy') {
-      const closed = await closeDeliverabilityAlert(domain, now);
-      return { domain, status: 'healthy', alerted: false, closed, compliance, spam };
+      const outcome = await closeDeliverabilityAlert(domain, { now, compliance, loadFailing: options.loadFailing });
+      if (!outcome.recovered) {
+        return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
+      }
+      return { domain, status: 'healthy', alerted: false, closed: outcome.closed, compliance, spam };
     }
     return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
   }

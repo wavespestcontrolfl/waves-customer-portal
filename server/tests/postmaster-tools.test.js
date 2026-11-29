@@ -369,4 +369,122 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
     expect(summary.alerted).toBe(1);
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
   });
+
+  test('keeps alert open when DKIM is STATE_UNSPECIFIED or omitted after a prior DKIM failure', async () => {
+    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:wavespestcontrol.com']);
+    const healthySpam = jsonResponse({
+      domainStats: [{ metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.0001 } }],
+    });
+
+    // Case 1: DKIM returns STATE_UNSPECIFIED while SPF passes
+    const fetchUnknown = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [
+              { requirement: 'SPF', status: { status: 'COMPLIANT' } },
+              { requirement: 'DKIM', status: { status: 'STATE_UNSPECIFIED' } },
+            ],
+          },
+        });
+      }
+      return healthySpam;
+    });
+    const resUnknown = await postmaster.runDailyPostmasterCheck({ fetchImpl: fetchUnknown, now: NOW });
+    expect(resUnknown.results[0].status).toBe('inconclusive');
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+
+    // Case 2: DKIM is omitted while SPF passes, and the open alert recorded failingRequirements: ['DKIM']
+    const fetchOmitted = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
+          },
+        });
+      }
+      return healthySpam;
+    });
+    const resOmitted = await postmaster.runDailyPostmasterCheck({
+      fetchImpl: fetchOmitted,
+      now: NOW,
+      loadFailing: async () => ['DKIM'],
+    });
+    expect(resOmitted.results[0].status).toBe('inconclusive');
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('keeps parent-domain and subdomain compliance evidence separate by domainId', async () => {
+    const healthySpam = jsonResponse({
+      domainStats: [{ metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.0001 } }],
+    });
+    const fetchSubdomain = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'NEEDS_WORK' } }],
+          },
+          subdomainComplianceData: {
+            domainId: 'mail.wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
+          },
+        });
+      }
+      return healthySpam;
+    });
+
+    const healthySub = await postmaster.runDailyPostmasterCheck({
+      domains: ['mail.wavespestcontrol.com'],
+      fetchImpl: fetchSubdomain,
+      now: NOW,
+    });
+    expect(healthySub.alerted).toBe(0);
+    expect(healthySub.results[0].status).toBe('healthy');
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+
+    // Parent pass without matching subdomain section must stay inconclusive (never clear subdomain alert)
+    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:mail.wavespestcontrol.com']);
+    const fetchParentOnly = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
+          },
+        });
+      }
+      return healthySpam;
+    });
+    const missingSub = await postmaster.runDailyPostmasterCheck({
+      domains: ['mail.wavespestcontrol.com'],
+      fetchImpl: fetchParentOnly,
+      now: NOW,
+    });
+    expect(missingSub.results[0].status).toBe('inconclusive');
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('reads dedicated oneClickUnsubscribeVerdict and honorUnsubscribeVerdict failures', async () => {
+    const fetchImpl = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
+            oneClickUnsubscribeVerdict: { status: 'NEEDS_WORK' },
+            honorUnsubscribeVerdict: { status: 'COMPLIANT' },
+          },
+        });
+      }
+      return jsonResponse({ domainStats: [] });
+    });
+
+    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
+    expect(summary.alerted).toBe(1);
+    expect(summary.results[0].compliance.failing).toEqual(['ONE_CLICK_UNSUBSCRIBE']);
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
 });
