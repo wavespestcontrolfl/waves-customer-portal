@@ -815,7 +815,9 @@ function redraftEligible(row) {
   return !isAutomatedSender(row.from_address);
 }
 
-async function settlePendingDraftRow({ row, staleCutoff, patch, recoverAutoReply }) {
+async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNewerSent }) {
+  const recoverAutoReply = !hasDraft && hasNewerSent
+    && row.auto_action === 'lead_auto_reply_attempt' && Boolean(row.lead_id);
   if (!recoverAutoReply) {
     return db('emails')
       .where({ id: row.id, draft_gmail_id: 'pending' })
@@ -872,9 +874,7 @@ async function reconcilePendingDrafts(now = new Date()) {
       // would let another worker mint a duplicate draft mid-flight. When an
       // auto-reply attempt crashed after Gmail accepted the send, commit email
       // settlement + lead status + activity together inside one transaction.
-      const recoverAutoReply = !hasDraft && hasNewerSent
-        && row.auto_action === 'lead_auto_reply_attempt' && Boolean(row.lead_id);
-      const n = await settlePendingDraftRow({ row, staleCutoff, patch, recoverAutoReply });
+      const n = await settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNewerSent });
       if (n) counts[(hasDraft || hasNewerSent) ? 'settled' : 'released'] += 1;
       // A release is only useful if something retries — classification and
       // auto-actions ran once at insert, so re-draft eligible rows here
