@@ -400,18 +400,14 @@ async function requesterRoleOf(database, technicianId) {
   return row ? row.role : null;
 }
 async function quoteAreaAddOnHistoryForSave(database, estimateData, body, { technicianId = null } = {}) {
-  const fromRequest = estimateData && estimateData.engineRequest && estimateData.engineRequest.options && estimateData.engineRequest.options.areaAddOns;
-  const fromInputs = estimateData && estimateData.engineInputs && estimateData.engineInputs.services && estimateData.engineInputs.services.areaAddOns;
-  const baseEntries = Array.isArray(fromRequest || fromInputs) ? (fromRequest || fromInputs) : [];
-  const hasStandaloneFireAnt = Boolean(
-    estimateData?.engineRequest?.selectedServices?.includes('FIRE_ANT')
-    || estimateData?.engineInputs?.services?.fireAnt,
-  );
-  const entries = hasStandaloneFireAnt ? [...baseEntries, { key: 'fire_ant_yard' }] : baseEntries;
+  const req = (estimateData && estimateData.engineRequest) || {};
+  const svc = estimateData?.engineInputs?.services || {};
+  const rawEntries = req.options?.areaAddOns || svc.areaAddOns;
+  const entries = Array.isArray(rawEntries) ? [...rawEntries] : [];
+  if (req.selectedServices?.includes('FIRE_ANT') || svc.fireAnt) entries.push({ key: 'fire_ant_yard' });
   const { customerId, propertyId, address } = body || {};
   // No limited add-on, no customer and no address, or the gate off: nothing is read, not even the role.
-  const keys = activeLimitedKeys((Array.isArray(entries) ? entries : []).map((entry) => entry && entry.key));
-  if (!keys.length || !hasQuoteSubject(customerId, address)) return undefined;
+  if (!activeLimitedKeys(entries.map((entry) => entry?.key)).length || !hasQuoteSubject(customerId, address)) return undefined;
   let requesterRole = null;
   try { requesterRole = await requesterRoleOf(database, technicianId); } catch (err) {
     logger.warn(`[area-addon-limits] requester role unavailable: ${err.code || err.name}: ${err.message}`);
