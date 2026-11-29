@@ -5,6 +5,7 @@ const {
   withSourceEvidence,
   attributionWithSourceEvidence,
   classifyAttributionSignals,
+  hasPersistedSourceEvidence,
 } = require('../services/lead-source-evidence');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { websiteOnlyLines } = require('../config/shared-phone-lines');
@@ -378,5 +379,46 @@ describe('persistence and sorting helpers', () => {
     expect(raw.sql).toContain('WHEN NOT');
     expect(raw.sql).toContain("THEN 'Source unknown'");
     expect(raw.bindings.length).toBeGreaterThan(5);
+  });
+
+  test('google_lsa source_type renders Google Local Services Ads and aligns with sort SQL', () => {
+    expect(sourceEvidenceForLead({
+      lead_type: 'inbound_call',
+      first_contact_channel: 'call',
+      source_type: 'google_lsa',
+      source_channel: 'paid',
+      source_name: 'Google Local Services Ads',
+      fbclid: 'later-meta',
+    })).toEqual({
+      kind: 'google_ads',
+      label: 'Google Local Services Ads',
+      detail: 'Paid local services call',
+      basis: 'The recorded lead source is Google Local Services Ads.',
+    });
+
+    expect(sourceEvidenceForLead({
+      lead_type: 'inbound_call',
+      first_contact_channel: 'call',
+      source_type: 'google_lsa',
+      source_channel: 'paid',
+      source_name: 'Google LSA — Local Services profile line',
+    })).toMatchObject({
+      kind: 'google_ads',
+      label: 'Google Local Services Ads',
+      detail: 'Google LSA — Local Services profile line',
+    });
+
+    const db = { raw: jest.fn((sql, bindings) => ({ sql, bindings })) };
+    const raw = sourceEvidenceLabelSql(db);
+    expect(raw.sql).toContain("= 'google_lsa' THEN 'Google Local Services Ads'");
+  });
+
+  test('hasPersistedSourceEvidence detects valid persisted evidence only', () => {
+    expect(hasPersistedSourceEvidence({
+      source_evidence: { kind: 'website', label: 'Website', basis: 'Observed site visit.' },
+    })).toBe(true);
+    expect(hasPersistedSourceEvidence(null)).toBe(false);
+    expect(hasPersistedSourceEvidence({})).toBe(false);
+    expect(hasPersistedSourceEvidence({ source_evidence: { kind: 'website', label: 'Website', basis: '  ' } })).toBe(false);
   });
 });
