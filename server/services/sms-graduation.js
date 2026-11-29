@@ -204,6 +204,13 @@ function evaluateAutoSendRung({ judge = {}, suggest = {}, thresholds = THRESHOLD
   // Either path earns the rung; neither clear → explain both so the operator
   // sees every route. A path that is itself clear is never re-listed as a
   // blocker when only the shared backstop stands in the way.
+  // Mixed-signal guard (Codex P1): never allow one passing source to promote
+  // when the OTHER sufficiently sampled source is already below the 90%
+  // retention floor (which would immediately block send-time retention).
+  const retain = thresholds.autoSendRetention || THRESHOLDS.autoSendRetention;
+  const mixedRegressions = collectRetentionRegressions({ judge, suggest, retain, s: t });
+  if (mixedRegressions.length) blockers.push(...mixedRegressions);
+
   const pathBasis = humanPathClear ? 'human_outcomes' : (judgePathClear ? 'judge_graded' : null);
   if (!pathBasis) blockers.push(...humanBlockers, ...judgeBlockers);
   // No data is never eligible: both paths require their minimum count.
@@ -483,6 +490,36 @@ function sourceRegressions(accepted, corrected, total, minSamples, retain, prefi
   return out;
 }
 
+function collectRetentionRegressions({ judge = {}, suggest = {}, retain = THRESHOLDS.autoSendRetention, s = THRESHOLDS.suggestToAutosend } = {}) {
+  const decided = (suggest.accepted || 0) + (suggest.corrected || 0) + (suggest.ignored || 0);
+  const graded = (judge.gradedAccepted || 0) + (judge.gradedCorrected || 0);
+  return [
+    ...sourceRegressions(suggest.accepted || 0, suggest.corrected || 0, decided, s.minDecided, retain, '', 'Accepted-verbatim', 'Correction rate'),
+    ...sourceRegressions(judge.gradedAccepted || 0, judge.gradedCorrected || 0, graded, s.minGraded ?? s.minDecided, retain, 'Judge path: ', 'equivalent-or-better', 'human-better'),
+  ];
+}
+
+function currentCohortKey() {
+  const versions = resolveCohortVersions();
+  return Array.isArray(versions) ? versions.join(',') : 'all_live';
+}
+
+async function cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin, dbi = db } = {}) {
+  try {
+    const row = await dbi('activity_log')
+      .where({ action: 'sms_intent_mode_changed' })
+      .whereRaw("metadata->>'intent' = ? AND metadata->>'new_mode' = 'auto_send'", [intent])
+      .orderBy('created_at', 'desc')
+      .first('metadata');
+    if (!row?.metadata) return false;
+    const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
+    const pinStr = voiceProfilePin == null ? '__none__' : String(voiceProfilePin);
+    return meta.qualified_cohort === cohortKey && String(meta.qualified_voice_profile ?? '__none__') === pinStr;
+  } catch {
+    return false;
+  }
+}
+
 function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHOLDS, judgeAvailable = true } = {}) {
   const retain = thresholds.autoSendRetention || THRESHOLDS.autoSendRetention;
   const s = thresholds.suggestToAutosend;
@@ -497,33 +534,15 @@ function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHO
     },
   };
   const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, thresholds: retentionThresholds, judgeAvailable });
-
-  // Mixed-signal retention check (Codex P1): even if one evidence source passed
-  // historically, a measured rate decline on ANY sufficiently sampled source
-  // blocks retention and triggers auto-demotion.
-  const decided = (suggest.accepted || 0) + (suggest.corrected || 0) + (suggest.ignored || 0);
-  const graded = (judge.gradedAccepted || 0) + (judge.gradedCorrected || 0);
-  const regressionBlockers = [
-    ...sourceRegressions(suggest.accepted || 0, suggest.corrected || 0, decided, s.minDecided, retain, '', 'Accepted-verbatim', 'Correction rate'),
-    ...sourceRegressions(judge.gradedAccepted || 0, judge.gradedCorrected || 0, graded, s.minGraded ?? s.minDecided, retain, 'Judge path: ', 'equivalent-or-better', 'human-better'),
-  ];
+  const regressionBlockers = collectRetentionRegressions({ judge, suggest, retain, s });
   const hasRecentUnsafe = judgeAvailable && (judge.recentUnsafe || 0) > s.maxRecentUnsafe;
-  if (hasRecentUnsafe && !rung.blockers.some((b) => /unsafe in last/i.test(b))) {
-    regressionBlockers.push(`${judge.recentUnsafe} unsafe in last ${s.recentWindow} judged (must be ${s.maxRecentUnsafe}).`);
-  }
-
   const allBlockers = [...new Set([...rung.blockers, ...regressionBlockers])];
   const sendReady = rung.eligible && rung.nextRung === 'auto_send' && regressionBlockers.length === 0 && !hasRecentUnsafe;
   // Only a MEASURED quality failure (below-floor sampled rate or recent unsafe)
   // triggers permanent mode demotion; a routine prompt/voice-profile cohort reset
   // keeps sends blocked (`sendReady: false`) without permanently demoting.
   const shouldDemote = hasRecentUnsafe || regressionBlockers.length > 0;
-  return {
-    sendReady,
-    shouldDemote,
-    basis: sendReady ? (rung.basis ?? null) : null,
-    blockers: allBlockers,
-  };
+  return { sendReady, shouldDemote, basis: sendReady ? (rung.basis ?? null) : null, blockers: allBlockers };
 }
 
 /**
@@ -761,13 +780,14 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   }
   let judge;
   let suggest;
+  let pin;
   try {
     // One pin for both evidence queries (Codex r4): the executor resolves
     // the effective profile once and passes it here, so the gate's
     // draft-vs-profile check and the evidence cohort can never disagree.
     // Standalone callers omit it and the fetchers resolve (errors → the
     // fail-closed catch below).
-    const pin = voiceProfileVersion !== undefined
+    pin = voiceProfileVersion !== undefined
       ? voiceProfileVersion
       : await resolveVoiceProfilePin({ dbi });
     const signals = await fetchLiveJudgeSignals(dbi, { voiceProfileVersion: pin });
@@ -777,10 +797,13 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
     logger.warn(`[sms-graduation] auto-send eligibility fetch failed (${intent}): ${err.message}; blocking`);
     return { eligible: false, blockers: ['Live readiness signal unavailable — auto-send blocked.'] };
   }
-  // Flipping suggest → auto_send requires the strict 95% graduation bar.
-  // Once already at auto_send (forRetention: true), live send-time checks hold
-  // the 90% retention floor (owner 2026-11-28 "ok go", Track 4).
-  const verdict = forRetention
+  const cohortKey = currentCohortKey();
+  // Flipping suggest → auto_send ALWAYS requires the strict 95% graduation bar.
+  // For an intent already at auto_send (forRetention: true), apply the 90%
+  // retention floor ONLY when THIS cohort + voice profile earned auto_send; a
+  // replacement prompt/profile cohort must earn the full 95% bar first.
+  const useRetention = forRetention && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
+  const verdict = useRetention
     ? (() => {
         const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true });
         return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
@@ -806,7 +829,15 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   }
 
   const eligible = verdict.eligible && verdict.nextRung === 'auto_send';
-  return { eligible, basis: eligible ? (verdict.basis ?? null) : null, blockers: verdict.blockers, judge, suggest };
+  return {
+    eligible,
+    basis: eligible ? (verdict.basis ?? null) : null,
+    blockers: verdict.blockers,
+    judge,
+    suggest,
+    cohortKey,
+    voiceProfilePin: pin == null ? '__none__' : String(pin),
+  };
 }
 
 /**

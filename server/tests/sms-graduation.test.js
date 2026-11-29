@@ -2,7 +2,7 @@
  * SMS graduation readiness engine — pure-logic coverage (no DB, no LLM).
  * Guards the Phase E gate: an intent graduates only when the data earns it.
  */
-const { evaluateRung, evaluateAutoSendHealth, enforceAutoSendDemotions, resolveCohortVersions, THRESHOLDS, LADDER } = require('../services/sms-graduation');
+const { evaluateRung, evaluateAutoSendHealth, evaluateAutoSendEligibility, enforceAutoSendDemotions, resolveCohortVersions, THRESHOLDS, LADDER } = require('../services/sms-graduation');
 
 // Fixed thresholds so the tests don't drift with env overrides.
 const T = {
@@ -347,6 +347,14 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(health88.sendReady).toBe(false);
     expect(health88.shouldDemote).toBe(true);
 
+    // Mixed-signal promotion guard (Codex P1): 50/50 human acceptances CANNOT promote when judge grades are 40/50 (80%)
+    const mixedPromote = evaluateRung({
+      mode: 'suggest',
+      suggest: { accepted: 50, corrected: 0, ignored: 0 },
+      judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 40, gradedCorrected: 10 },
+    });
+    expect(mixedPromote.eligible).toBe(false);
+
     // Mixed-signal regression (Codex P1): passing human outcomes cannot hide failing judge grades
     const mixedBadJudge = evaluateAutoSendHealth({
       suggest: { accepted: 50, corrected: 0, ignored: 0 },
@@ -421,5 +429,52 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     const resFresh = await enforceAutoSendDemotions({ dbi: fresh.dbi });
     expect(resFresh.demoted).toHaveLength(0);
     expect(fresh.updates).toHaveLength(0);
+  });
+
+  test('replacement cohort stays paused at 46/50 (92%) until earning 95%, while qualified cohort stays live on 90% retention', async () => {
+    const cohortKey = resolveCohortVersions().join(',');
+    const makeEligDb = (qualifiedMeta) => {
+      const makeChain = (table) => {
+        const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+        const chain = new Proxy({}, {
+          get(_, prop) {
+            if (prop === 'first') {
+              return async () => {
+                if (t === 'voice_profiles') return { version: 1 };
+                if (t === 'activity_log') return qualifiedMeta ? { metadata: qualifiedMeta } : null;
+                return null;
+              };
+            }
+            if (prop === 'then') {
+              const out = t === 'shadow_draft_judgments'
+                ? [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 46, graded_corrected: 4 }]
+                : [];
+              return (resolve) => Promise.resolve(out).then(resolve);
+            }
+            return () => chain;
+          },
+        });
+        return chain;
+      };
+      return Object.assign((table) => makeChain(table), { with: () => makeChain('cte'), raw: () => ({}) });
+    };
+
+    // Unqualified replacement cohort (prior promotion was for an older prompt version) → blocked at 46/50 (92% < 95%)
+    const replacement = await evaluateAutoSendEligibility({
+      intent: 'GENERAL',
+      dbi: makeEligDb({ qualified_cohort: 'older_prompt_v1', qualified_voice_profile: '1' }),
+      voiceProfileVersion: 1,
+      forRetention: true,
+    });
+    expect(replacement.eligible).toBe(false);
+
+    // Matching qualified cohort → allowed to stay live at 46/50 (92% >= 90% retention floor)
+    const qualified = await evaluateAutoSendEligibility({
+      intent: 'GENERAL',
+      dbi: makeEligDb({ qualified_cohort: cohortKey, qualified_voice_profile: '1' }),
+      voiceProfileVersion: 1,
+      forRetention: true,
+    });
+    expect(qualified.eligible).toBe(true);
   });
 });

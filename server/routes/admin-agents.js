@@ -1889,6 +1889,7 @@ router.put('/intent-modes/:intent', async (req, res, next) => {
     // flipped to 'auto_send' once it has EARNED it on live data. Defense in
     // depth — the executor re-checks this at send time too, but blocking the
     // flip keeps the UI honest and never stages an unearned autonomous send.
+    let promotedElig = null;
     if (mode === suggestMode.AUTO_SEND_MODE) {
       const graduation = require('../services/sms-graduation');
       const elig = await graduation.evaluateAutoSendEligibility({ intent });
@@ -1898,6 +1899,7 @@ router.put('/intent-modes/:intent', async (req, res, next) => {
           blockers: elig.blockers || [],
         });
       }
+      promotedElig = elig;
     }
 
     const prior = await db('sms_intent_modes').where({ intent }).first();
@@ -1921,6 +1923,10 @@ router.put('/intent-modes/:intent', async (req, res, next) => {
         old_mode: prior?.mode || null,
         new_mode: mode,
         reason: reason || null,
+        ...(promotedElig ? {
+          qualified_cohort: promotedElig.cohortKey || null,
+          qualified_voice_profile: promotedElig.voiceProfilePin ?? '__none__',
+        } : {}),
       }),
     });
 
