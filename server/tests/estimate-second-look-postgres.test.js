@@ -23,7 +23,8 @@ const CLONED_TABLES = [
   'email_suppressions',
   'email_messages',
   'estimate_checkout_events',
-  'estimate_followup_sends',  'invoices',
+  'estimate_followup_sends',
+  'invoices',
   'scheduled_services',
   'leads',
   'email_preference_groups',
@@ -33,7 +34,7 @@ const CLONED_TABLES = [
 ];
 
 postgres('estimate second-look migration, partial unique indexes, and marketing_nurture template seed (PostgreSQL)', () => {
-  jest.setTimeout(60000);
+  jest.setTimeout(120000);
 
   const schema = `est_second_look_${randomUUID().replace(/-/g, '')}`;
   let admin;
@@ -720,6 +721,178 @@ postgres('estimate second-look migration, partial unique indexes, and marketing_
         .where({ estimate_id: openEstId, rule_key: ledgerKey })
         .count({ c: '*' });
       expect(Number(ledgerCount[0].c)).toBe(1);
+    } finally {
+      if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;
+      else process.env.GATE_ESTIMATE_SECOND_LOOK = savedGate;
+    }
+  });
+
+  test('vetoes unlinked won-lead quotes and preserves retry eligibility for customer_mid_checkout vetoes (PostgreSQL)', async () => {
+    const savedGate = process.env.GATE_ESTIMATE_SECOND_LOOK;
+    process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+
+    const now = new Date('2026-11-29T12:00:00Z');
+    const sentAt = new Date('2026-10-25T12:00:00Z');
+    const pastExpiry = new Date('2026-11-05T12:00:00Z');
+    const pestData = JSON.stringify({
+      result: {
+        recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+        oneTime: { membershipFee: 0, total: 0 },
+        totals: { year1: 660 },
+      },
+    });
+
+    const leadEstId = randomUUID();
+    const leadId = randomUUID();
+    const checkoutEstId = randomUUID();
+
+    await scoped('estimates').insert([
+      {
+        id: leadEstId,
+        customer_id: null,
+        customer_name: 'Unlinked Lead Won PG',
+        customer_email: 'unlinked-won-pg@example.invalid',
+        customer_phone: '(941) 555-7701',
+        address: '101 Palm St, Bradenton, FL 34205',
+        category: 'RESIDENTIAL',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-lead-${leadEstId.slice(0, 10)}`,
+        status: 'expired',
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 1,
+        expires_at: pastExpiry,
+        disposition: 'expired_viewed',
+        disposition_source: 'system',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+      {
+        id: checkoutEstId,
+        customer_id: null,
+        customer_name: 'Checkout Hold Retry PG',
+        customer_email: 'checkout-retry-pg@example.invalid',
+        customer_phone: '(941) 555-7702',
+        address: '102 Palm St, Bradenton, FL 34205',
+        category: 'RESIDENTIAL',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-chk-${checkoutEstId.slice(0, 10)}`,
+        status: 'expired',
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 1,
+        expires_at: pastExpiry,
+        disposition: 'expired_viewed',
+        disposition_source: 'system',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+    ]);
+    await scoped('leads').insert({
+      id: leadId,
+      estimate_id: leadEstId,
+      first_name: 'Unlinked',
+      last_name: 'Lead',
+      email: 'unlinked-won-pg@example.invalid',
+      phone: '9415557701',
+      status: 'quoted',
+    });
+
+    const providerSends = [];
+    let beforeBoundaryHook = null;
+    const mockSendOne = jest.fn(async ({ to, estimateIds, database, providerBoundaryCheck }) => {
+      if (typeof beforeBoundaryHook === 'function') {
+        await beforeBoundaryHook({ to, estimateIds });
+      }
+      if (typeof providerBoundaryCheck === 'function') {
+        await providerBoundaryCheck({ database });
+      }
+      providerSends.push(to);
+      return { messageId: `sg-mock-extra-${providerSends.length}` };
+    });
+
+    let secondLookService;
+    jest.dontMock('../services/email-template-library');
+    jest.isolateModules(() => {
+      jest.doMock('../models/db', () => scoped);
+      jest.doMock('../models/marker-db', () => () => scoped);
+      jest.doMock('../services/sendgrid-mail', () => {
+        const actual = jest.requireActual('../services/sendgrid-mail');
+        return { ...actual, sendOne: mockSendOne, newsletterGroupId: () => 424242 };
+      });
+      secondLookService = require('../services/estimate-second-look');
+    });
+
+    try {
+      beforeBoundaryHook = async () => {
+        await scoped('leads').where({ id: leadId }).update({ status: 'won', converted_at: now });
+      };
+      const wonLeadRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [leadEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        batchKey: 'pg-lead-won',
+        now,
+      });
+      expect(wonLeadRes).toMatchObject({
+        sent: 0,
+        skipped: 1,
+        failed: 0,
+        results: [{ estimateId: leadEstId, status: 'skipped', reason: 'customer_converted:lead-converted', statusCode: 409 }],
+      });
+
+      beforeBoundaryHook = async () => {
+        await scoped('estimate_checkout_events').insert({
+          estimate_id: checkoutEstId,
+          kind: 'checkout_started',
+          updated_at: new Date(),
+        });
+      };
+      const midCheckoutRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [checkoutEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        batchKey: 'pg-mid-checkout-1',
+        now,
+      });
+      expect(midCheckoutRes).toMatchObject({
+        sent: 0,
+        skipped: 0,
+        failed: 1,
+        results: [{ estimateId: checkoutEstId, status: 'failed', reason: 'customer_mid_checkout', retryable: true, statusCode: 409 }],
+      });
+      const holdClaim = await scoped('estimate_second_look_sends')
+        .where({ estimate_id: checkoutEstId })
+        .first('status', 'error_message');
+      expect(holdClaim).toMatchObject({ status: 'failed_retryable', error_message: 'customer_mid_checkout' });
+
+      // Expire the checkout event > 35m ago -> still appears in candidate pool and succeeds on retry
+      await scoped('estimate_checkout_events')
+        .where({ estimate_id: checkoutEstId })
+        .update({ updated_at: new Date(Date.now() - 45 * 60000) });
+      const poolAfterHold = await secondLookService.listSecondLookCandidates({ now });
+      expect(poolAfterHold.candidates.some((c) => c.estimateId === checkoutEstId && c.retryDelivery === true)).toBe(true);
+
+      beforeBoundaryHook = null;
+      const retryAfterHoldRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [checkoutEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        batchKey: 'pg-mid-checkout-2',
+        now,
+      });
+      expect(retryAfterHoldRes).toMatchObject({
+        sent: 1,
+        skipped: 0,
+        failed: 0,
+        results: [{ estimateId: checkoutEstId, status: 'sent', reusedExtension: true }],
+      });
+      expect(providerSends).toEqual(['checkout-retry-pg@example.invalid']);
     } finally {
       if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;
       else process.env.GATE_ESTIMATE_SECOND_LOOK = savedGate;

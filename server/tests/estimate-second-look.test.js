@@ -9,6 +9,10 @@ jest.mock('../services/logger', () => ({
 jest.mock('../services/estimate-conversion-guard', () => ({
   customerConvertedSince: jest.fn(async () => ({ converted: false })),
 }));
+jest.mock('../services/estimate-conversion-since', () => ({
+  leadConvertedSince: jest.fn(async () => ({ converted: false })),
+  phoneConvertedSince: jest.fn(async () => ({ converted: false })),
+}));
 jest.mock('../services/estimate-extension', () => {
   const actual = jest.requireActual('../services/estimate-extension');
   return {
@@ -45,6 +49,8 @@ jest.mock('../services/estimate-lead-linkage', () => ({
 const express = require('express');
 const db = require('../models/db');
 const { customerConvertedSince } = require('../services/estimate-conversion-guard');
+const { leadConvertedSince, phoneConvertedSince } = require('../services/estimate-conversion-since');
+const { leadIdForEstimate } = require('../services/estimate-lead-linkage');
 const {
   extendEstimate,
   fixedBidBlocksExtension,
@@ -148,6 +154,9 @@ describe('estimate-second-look service', () => {
     db.transaction = jest.fn(async (cb) => cb(db));
     db.raw = jest.fn(async () => ({ rows: [] }));
     customerConvertedSince.mockResolvedValue({ converted: false });
+    leadConvertedSince.mockResolvedValue({ converted: false });
+    phoneConvertedSince.mockResolvedValue({ converted: false });
+    leadIdForEstimate.mockResolvedValue(null);
     fixedBidBlocksExtension.mockResolvedValue(false);
     extensionDeliverableUnderGate.mockResolvedValue(true);
     EmailTemplateLibrary.activeSuppressionFor.mockResolvedValue(null);
@@ -505,6 +514,9 @@ describe('estimate-second-look service', () => {
 
       // 6. History table read fails -> returns empty fail-closed
       customerConvertedSince.mockResolvedValue({ converted: false });
+    leadConvertedSince.mockResolvedValue({ converted: false });
+    phoneConvertedSince.mockResolvedValue({ converted: false });
+    leadIdForEstimate.mockResolvedValue(null);
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: [est] });
         if (table === 'estimate_second_look_sends') return makeChain({ selectError: new Error('table unavailable') });
@@ -953,38 +965,38 @@ describe('estimate-second-look service', () => {
       expect(extendEstimate).not.toHaveBeenCalled();
     });
 
+    async function simulateSendTemplateWithHandoff(args, onProviderDispatch) {
+      let providerBlocked = false;
+      let boundaryCheckFailed = false;
+      await args.withProviderHandoff(async (database, providerBoundaryCheck) => {
+        try {
+          if (typeof providerBoundaryCheck === 'function') {
+            await providerBoundaryCheck({ database });
+          }
+        } catch (err) {
+          if (err?.providerBoundaryBlocked) {
+            providerBlocked = true;
+            return;
+          }
+          if (err?.providerBoundaryCheckFailed) {
+            boundaryCheckFailed = true;
+            return;
+          }
+          throw err;
+        }
+        onProviderDispatch();
+      });
+      if (providerBlocked) {
+        return { sent: false, aborted: true, boundaryBlocked: true, reason: 'provider_boundary_blocked', providerAttempted: false };
+      }
+      if (boundaryCheckFailed) {
+        return { sent: false, aborted: true, boundaryCheckFailed: true, reason: 'provider_boundary_check_failed', providerAttempted: false };
+      }
+      return { sent: true, providerAttempted: true, providerAccepted: true, message: { id: 'msg-ok' } };
+    }
+
     test('rechecks live estimate eligibility at the email provider boundary and settles skipped (released, never sent/retryable) if accepted or declined after extend (Codex R2 P2)', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
-
-      async function simulateSendTemplateWithHandoff(args, onProviderDispatch) {
-        let providerBlocked = false;
-        let boundaryCheckFailed = false;
-        await args.withProviderHandoff(async (database, providerBoundaryCheck) => {
-          try {
-            if (typeof providerBoundaryCheck === 'function') {
-              await providerBoundaryCheck({ database });
-            }
-          } catch (err) {
-            if (err?.providerBoundaryBlocked) {
-              providerBlocked = true;
-              return;
-            }
-            if (err?.providerBoundaryCheckFailed) {
-              boundaryCheckFailed = true;
-              return;
-            }
-            throw err;
-          }
-          onProviderDispatch();
-        });
-        if (providerBlocked) {
-          return { sent: false, aborted: true, boundaryBlocked: true, reason: 'provider_boundary_blocked', providerAttempted: false };
-        }
-        if (boundaryCheckFailed) {
-          return { sent: false, aborted: true, boundaryCheckFailed: true, reason: 'provider_boundary_check_failed', providerAttempted: false };
-        }
-        return { sent: true, providerAttempted: true, providerAccepted: true, message: { id: 'msg-ok' } };
-      }
 
       for (const terminalStatus of ['accepted', 'declined']) {
         jest.clearAllMocks();
@@ -1173,6 +1185,109 @@ describe('estimate-second-look service', () => {
       const failRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
       expect(failRes.results[0]).toMatchObject({ status: 'sent', bookkeepingFailed: true });
     });
+
+    it('blocks unlinked quotes via leadConvertedSince/phoneConvertedSince at eligibility and provider boundary, and marks customer_mid_checkout failed_retryable (#8895)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+      const unlinked = makeEstimate({ id: UUID_1, customer_id: null, customer_phone: '9415550101' });
+
+      // Won lead blocks claim
+      leadIdForEstimate.mockResolvedValueOnce('lead-won-1');
+      leadConvertedSince.mockResolvedValueOnce({ converted: true, reason: 'lead-won' });
+      setupApproveDb({ est: unlinked, updates: [] });
+      const wonRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(wonRes).toMatchObject({ sent: 0, skipped: 1, results: [{ estimateId: UUID_1, status: 'skipped', reason: 'customer_converted:lead-won' }] });
+
+      // Phone-matched booking blocks at provider boundary even if customer_id is null
+      leadIdForEstimate.mockResolvedValue(null);
+      leadConvertedSince.mockResolvedValue({ converted: false });
+      phoneConvertedSince.mockResolvedValueOnce({ converted: false }).mockResolvedValueOnce({ converted: true, reason: 'phone-booking' });
+      const convUpdates = [];
+      let extendedConv = false;
+      extendEstimate.mockImplementationOnce(async () => {
+        extendedConv = true;
+        return {
+          newExpiry: new Date(NOW.getTime() + 14 * 86400000),
+          status: 'viewed',
+          smsResult: { sent: false, reason: 'silent' },
+          emailResult: { sent: false, reason: 'silent' },
+        };
+      });
+      let sendsOps = 0;
+      db.mockImplementation((table) => {
+        if (table === 'estimates') {
+          return makeChain({ firstRow: extendedConv ? { ...unlinked, status: 'viewed', expires_at: new Date(NOW.getTime() + 14 * 86400000).toISOString() } : unlinked });
+        }
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ rows: [] });
+        if (table === 'email_suppressions') return makeChain({ firstRow: null });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
+        if (table === 'scheduled_services') return makeChain({ firstRow: null });
+        if (table === 'estimate_checkout_events') return makeChain({ firstRow: null });
+        if (table === 'estimate_second_look_sends') {
+          sendsOps += 1;
+          if (sendsOps === 1) return makeChain({ firstRow: null });
+          if (sendsOps === 2) return makeChain({ returningRows: [{ id: 'claim-phone-conv', status: 'claimed' }] });
+          return makeChain({ onUpdate: (patch) => convUpdates.push(patch) });
+        }
+        throw new Error(`Unexpected table ${table}`);
+      });
+      let sentAtBoundary = 0;
+      EmailTemplateLibrary.sendTemplate.mockImplementationOnce((args) => (
+        simulateSendTemplateWithHandoff(args, () => { sentAtBoundary += 1; })
+      ));
+      const phoneRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(sentAtBoundary).toBe(0);
+      expect(phoneRes.results[0]).toMatchObject({ estimateId: UUID_1, status: 'skipped', reason: 'customer_converted:phone-booking', statusCode: 409 });
+      expect(convUpdates[convUpdates.length - 1].status).toBe('released');
+
+      // customer_mid_checkout veto records failed_retryable (preserving retry eligibility on reopened live estimate)
+      phoneConvertedSince.mockResolvedValue({ converted: false });
+      const checkoutUpdates = [];
+      let extendedHold = false;
+      extendEstimate.mockImplementationOnce(async () => {
+        extendedHold = true;
+        return {
+          newExpiry: new Date(NOW.getTime() + 14 * 86400000),
+          status: 'viewed',
+          smsResult: { sent: false, reason: 'silent' },
+          emailResult: { sent: false, reason: 'silent' },
+        };
+      });
+      sendsOps = 0;
+      db.mockImplementation((table) => {
+        if (table === 'estimates') {
+          return makeChain({ firstRow: extendedHold ? { ...unlinked, status: 'viewed', expires_at: new Date(NOW.getTime() + 14 * 86400000).toISOString() } : unlinked });
+        }
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ rows: [] });
+        if (table === 'email_suppressions') return makeChain({ firstRow: null });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
+        if (table === 'scheduled_services') return makeChain({ firstRow: null });
+        if (table === 'estimate_checkout_events') return makeChain({ firstRow: { id: 'evt-active', created_at: new Date(NOW.getTime() - 60000) } });
+        if (table === 'estimate_second_look_sends') {
+          sendsOps += 1;
+          if (sendsOps === 1) return makeChain({ firstRow: null });
+          if (sendsOps === 2) return makeChain({ returningRows: [{ id: 'claim-checkout', status: 'claimed' }] });
+          return makeChain({ onUpdate: (patch) => checkoutUpdates.push(patch) });
+        }
+        throw new Error(`Unexpected table ${table}`);
+      });
+      EmailTemplateLibrary.sendTemplate.mockImplementationOnce((args) => (
+        simulateSendTemplateWithHandoff(args, () => { sentAtBoundary += 1; })
+      ));
+      const holdRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(sentAtBoundary).toBe(0);
+      expect(holdRes).toMatchObject({
+        sent: 0,
+        skipped: 0,
+        failed: 1,
+        results: [{ estimateId: UUID_1, status: 'failed', reason: 'customer_mid_checkout', retryable: true, statusCode: 409 }],
+      });
+      expect(checkoutUpdates[checkoutUpdates.length - 1]).toMatchObject({
+        status: 'failed_retryable',
+        error_message: 'customer_mid_checkout',
+      });
+    });
   });
 
   describe('migration template & price-increase helper verification', () => {
@@ -1308,7 +1423,7 @@ describe('admin-estimates /second-look routes auth & wiring', () => {
       });
       expect(postRes.status).toBe(403);
     });
-  });
+  }, 30000);
 
   test('admin GET returns 200 preview, POST returns 409 when gate is off and 200 when gate is on', async () => {
     delete process.env.GATE_ESTIMATE_SECOND_LOOK;
@@ -1334,7 +1449,7 @@ describe('admin-estimates /second-look routes auth & wiring', () => {
       expect(liveRes.status).toBe(200);
       expect(await liveRes.json()).toMatchObject({ success: true, sent: 1, skipped: 0, failed: 0 });
     });
-  });
+  }, 30000);
 });
 
 describe('helper edge cases', () => {

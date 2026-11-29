@@ -23,6 +23,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { estimateSecondLookLive } = require('../config/feature-gates');
 const { customerConvertedSince } = require('./estimate-conversion-guard');
+const { leadConvertedSince, phoneConvertedSince } = require('./estimate-conversion-since');
 const {
   extendEstimate,
   fixedBidBlocksExtension,
@@ -692,7 +693,15 @@ async function latestRetryableRowInTx(trx, estimateId, lookbackCutoff) {
 
 async function checkConversionFailClosed(est) {
   try {
-    return await customerConvertedSince(est);
+    let conv = await customerConvertedSince(est);
+    if (!conv?.converted && !est?.customer_id) {
+      const leadId = await leadIdForEstimate(est);
+      if (leadId) conv = await leadConvertedSince(leadId, est);
+      if (!conv?.converted && est?.customer_phone) {
+        conv = await phoneConvertedSince(est.customer_phone, est.created_at);
+      }
+    }
+    return conv;
   } catch (err) {
     logger.warn(`[estimate-second-look] conversion guard threw (fail-closed) for ${est?.id}: ${err?.code || err?.name || 'error'}`);
     return { converted: true, reason: 'guard-error' };
@@ -1155,7 +1164,7 @@ async function checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail) {
 }
 
 async function checkBoundaryConversion(liveEst) {
-  const conv = await customerConvertedSince(liveEst);
+  const conv = await checkConversionFailClosed(liveEst);
   if (!conv?.converted) return { ok: true };
   if (conv.reason === 'guard-error') {
     throw new Error('conversion guard unavailable at provider boundary');
@@ -1169,7 +1178,7 @@ async function checkBoundaryConversion(liveEst) {
 // estimate-follow-up.js::followupMayStillSend).
 async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutoff, pinnedNowMs = null } = {}) {
   const clockMs = () => (pinnedNowMs != null ? pinnedNowMs : Date.now());
-  return runReadOnlySnapshot(async (trx) => {
+  const snap = await runReadOnlySnapshot(async (trx) => {
     const liveEst = await trx('estimates').where({ id: estimateId }).first();
     const syncVerdict = checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs());
     if (!syncVerdict.ok) return syncVerdict;
@@ -1182,10 +1191,19 @@ async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutof
     const contactVerdict = await checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail);
     if (!contactVerdict.ok) return contactVerdict;
 
-    const conversionVerdict = await checkBoundaryConversion(liveEst);
-    if (!conversionVerdict.ok) return conversionVerdict;
+    return { ok: true, liveEst };
+  });
+  if (!snap?.ok) return snap;
 
-    return checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs());
+  // Run conversion lookup outside the snapshot trx so db-pooled helpers
+  // (customerConvertedSince / leadConvertedSince / phoneConvertedSince) never
+  // stack connections on top of an open snapshot transaction.
+  const conversionVerdict = await checkBoundaryConversion(snap.liveEst);
+  if (!conversionVerdict.ok) return conversionVerdict;
+
+  return runReadOnlySnapshot(async (trx) => {
+    const freshEst = await trx('estimates').where({ id: estimateId }).first();
+    return checkLiveOpenEstimateSync(freshEst, expectedEmail, lookbackCutoff, clockMs());
   });
 }
 
@@ -1329,11 +1347,27 @@ function resolveBoundarySkipReason(sendRes, boundaryOutcome) {
   return sendRes?.blocked ? 'email_blocked' : 'accepted_or_ineligible_at_send';
 }
 
+const TEMPORARY_BOUNDARY_RETRY_REASONS = new Set(['customer_mid_checkout']);
+
 async function settleDispatchResponse(est, claim, sendRes, extendedAt, boundaryOutcome = null) {
   if (sendRes?.sent) return settleSentDispatch(est, claim, sendRes, extendedAt);
 
   if (sendRes?.boundaryBlocked || boundaryOutcome?.blockedReason || sendRes?.blocked) {
     const reason = resolveBoundarySkipReason(sendRes, boundaryOutcome);
+    if (TEMPORARY_BOUNDARY_RETRY_REASONS.has(reason)) {
+      await updateClaimSafely(claim.id, {
+        status: 'failed_retryable',
+        extended_at: extendedAt,
+        error_message: String(reason).slice(0, 500),
+      });
+      return {
+        estimateId: est.id,
+        status: 'failed',
+        reason,
+        retryable: true,
+        statusCode: 409,
+      };
+    }
     await updateClaimSafely(claim.id, {
       status: 'released',
       extended_at: extendedAt,
