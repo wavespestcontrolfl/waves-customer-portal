@@ -128,13 +128,14 @@ const serviceBlocks = (blocks) => (blocks || [])
  * The day as booked and as planned, simulated with the schedule blocks (no drive or service inside one).
  * plannedKept: every promise of the planned day still holds once the blocks push stops later; null with no plan.
  */
-function planSims({ groups, currentOrder, best, origin, departureMin, blocks = [], marginMin = 0 }) {
+function planSims({ groups, currentOrder, best, origin, departureMin, blocks = [], marginMin = 0, returnByMin = null }) {
   const blockedIntervals = serviceBlocks(blocks);
   const current = simulate(planSequence(groups, currentOrder), { origin, departureMin, blockedIntervals });
   if (!best) return { current, planned: null, plannedKept: null };
   const seq = planSequence(groups, best.order, best.slots);
   const planned = simulate(seq, { origin, departureMin, blockedIntervals });
-  return { current, planned, plannedKept: !!planned && promisesKept(planned, seq, marginMin) };
+  const returnOk = returnByMin == null || (planned && planned.returnAtMin <= returnByMin);
+  return { current, planned, plannedKept: !!planned && promisesKept(planned, seq, marginMin) && returnOk };
 }
 
 /**
@@ -191,12 +192,36 @@ function lastHour(row, closeMin) {
  * (blockedHours), and the window does not run into a schedule block.
  */
 function hourFree(input, hour) {
-  const { group, groups, rowHours, blockedHours = [], blocks = [] } = input;
-  const held = new Set(blockedHours);
-  for (const g of groups) if (g !== group) for (const r of g) for (const h of rowHours(r)) held.add(h);
+  const { group, groups, rowHours, blockedHours = [], blocks = [], maxPerHour = 1 } = input;
   const width = widthOf(group[0]);
-  for (let h = hour; h < hour + Math.ceil(width / 60); h += 1) if (held.has(h)) return false;
-  return !blocks.some((b) => hour * 60 < b.endMin && hour * 60 + width > b.startMin);
+  if (blocks.some((b) => hour * 60 < b.endMin && hour * 60 + width > b.startMin)) return false;
+  const blocked = new Set(blockedHours);
+  const needHours = [];
+  for (let h = hour; h < hour + Math.ceil(width / 60); h += 1) {
+    if (blocked.has(h)) return false;
+    needHours.push(h);
+  }
+  if (maxPerHour > 1) return hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour);
+  const held = new Set(groups.filter((g) => g !== group).flatMap((g) => g.flatMap((r) => rowHours(r))));
+  return needHours.every((h) => !held.has(h));
+}
+
+function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {
+  const { canShareHour } = require('../scheduling/shared-arrival-windows');
+  const ownShareable = group.length === 1 && width <= 60 && canShareHour(group[0]);
+  const counts = new Map();
+  const exclusive = new Set();
+  for (const g of groups) {
+    if (g === group) continue;
+    const gShareable = g.length === 1 && widthOf(g[0]) <= 60 && canShareHour(g[0]);
+    const gHours = new Set(g.flatMap((r) => rowHours(r)));
+    for (const h of gHours) {
+      counts.set(h, (counts.get(h) || 0) + 1);
+      if (!gShareable) exclusive.add(h);
+    }
+  }
+  if (!ownShareable) return needHours.every((h) => !counts.has(h));
+  return needHours.every((h) => !exclusive.has(h) && (counts.get(h) || 0) < maxPerHour);
 }
 
 /** The replayed stop at startMin with the rest of the day as booked, in time order; null when a promise breaks. */

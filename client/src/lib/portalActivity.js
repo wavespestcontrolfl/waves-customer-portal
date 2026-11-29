@@ -1,13 +1,10 @@
 /**
- * Portal / app activity beacons (server gate GATE_PORTAL_ACTIVITY).
+ * Portal / app activity beacons.
  *
  * Fire-and-forget: nothing here awaits on the render path, throws, or blocks
- * navigation. The server answers { enabled: false } while the gate is dark;
- * the first such answer switches every beacon off for the rest of the page
- * session (the gate has no other client-visible flag), so a dark gate costs
- * one tiny request per session. Only the portal tab id is sent for a page
- * view — never a path, id, token or query string — plus the Capacitor
- * platform hint ('web' | 'ios' | 'android').
+ * navigation. Only the portal tab id is sent for a page view — never a path,
+ * id, token or query string — plus the Capacitor platform hint
+ * ('web' | 'ios' | 'android').
  */
 import api, { tokenSessionIdentity } from '../utils/api';
 import { nativePlatform } from '../native/platform';
@@ -30,7 +27,6 @@ export const RESEND_SAME_ROUTE_MS = 10 * 60 * 1000;
 // and leave an active customer looking stale (#5335).
 const HEARTBEAT_BURST_GUARD_MS = 30 * 1000;
 
-let serverDisabled = false;
 const lastSent = new Map();
 
 function platformHint() {
@@ -38,12 +34,11 @@ function platformHint() {
   return platform === 'ios' || platform === 'android' ? platform : 'web';
 }
 
-// Resolves true when the server answered (recorded, filtered or gate-off), false
+// Resolves true when the server answered (recorded or filtered), false
 // when the beacon failed. Nothing retries: activity is best-effort.
 async function post(path, body) {
   try {
     const res = await api.sendActivityBeacon(path, body);
-    if (res && res.enabled === false) serverDisabled = true;
     return res != null;
   } catch {
     return false; /* activity is best-effort */
@@ -73,7 +68,7 @@ function targetProfileOf(url) {
 
 /** Record that the customer opened a portal tab. `route` is the tab id. */
 export function reportPortalPageView(route, now = Date.now()) {
-  if (serverDisabled || typeof route !== 'string' || !route) return;
+  if (typeof route !== 'string' || !route) return;
   const key = `${currentIdentityKey()}|${route}`;
   const previous = lastSent.get(key);
   if (previous !== undefined && now - previous < RESEND_SAME_ROUTE_MS) return;
@@ -92,7 +87,6 @@ export function reportPortalPageView(route, now = Date.now()) {
  * that only stamps last_seen_at, so it never adds a tab-view row.
  */
 export function reportPortalHeartbeat(now = Date.now()) {
-  if (serverDisabled) return;
   const key = `${currentIdentityKey()}|heartbeat`;
   const previous = lastSent.get(key);
   if (previous !== undefined && now - previous < HEARTBEAT_BURST_GUARD_MS) return;
@@ -116,7 +110,6 @@ export function reportPortalHeartbeat(now = Date.now()) {
  * accepted undercount for a best-effort signal.
  */
 export function reportPushOpen(data) {
-  if (serverDisabled) return;
   const target = targetProfileOf(data?.url);
   if (target && target !== currentCustomerId()) return;
   const id = data?.notificationId;
@@ -128,6 +121,5 @@ export function reportPushOpen(data) {
 
 /** Test seam: forget the session's memo. */
 export function resetPortalActivityForTests() {
-  serverDisabled = false;
   lastSent.clear();
 }

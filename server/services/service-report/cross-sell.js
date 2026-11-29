@@ -847,7 +847,14 @@ async function buildReportCrossSell(service, database, {
     const streetScope = primaryStreet
       ? { estimateStreet: primaryStreet, customerPrimaryStreet: primaryStreet, requireSharedLocality: true }
       : null;
-    const ownedKeys = await loadOwnedRecurringServiceKeys(database, customerId, { streetScope });
+    const { loadComponents } = require('../plan-rate-ledger');
+    const [ownedKeys, catalogById, rawPlanRateComponents] = await Promise.all([
+      loadOwnedRecurringServiceKeys(database, customerId, { streetScope }),
+      service.scheduled_service_id
+        ? loadCatalogFieldsByRowId(database, customerId)
+        : Promise.resolve(null),
+      loadComponents(database, customerId),
+    ]);
 
     // The report's OWN service identity counts as owned (prod audit
     // 2026-08-11): a recurring customer whose next visit isn't seeded yet
@@ -865,7 +872,6 @@ async function buildReportCrossSell(service, database, {
     // suppresses the card rather than classifying on text alone.
     let reportIdentity = { service_type: service.service_type };
     if (service.scheduled_service_id) {
-      const catalogById = await loadCatalogFieldsByRowId(database, customerId);
       if (!catalogById) throw new Error('report catalog identity join failed');
       reportIdentity = { ...reportIdentity, ...(catalogById.get(service.scheduled_service_id) || {}) };
     }
@@ -885,8 +891,7 @@ async function buildReportCrossSell(service, database, {
     // Ledger components load BEFORE the report-identity gate (PR r9 uses
     // them as corroboration) — their suppress/demote roles below are
     // unchanged.
-    const { loadComponents } = require('../plan-rate-ledger');
-    const planRateFamilies = (await loadComponents(database, customerId))
+    const planRateFamilies = rawPlanRateComponents
       .filter((row) => Number(row.monthly_rate) > 0)
       .map((row) => String(row.family_key || ''))
       .filter((key) => key && key !== 'unattributed');

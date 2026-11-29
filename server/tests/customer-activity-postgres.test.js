@@ -20,7 +20,6 @@ const settle = () => new Promise((r) => setTimeout(r, 200));
 
 (SKIP ? describe.skip : describe)('customers.last_seen_at PostgreSQL contracts', () => {
   const schema = `last_seen_${randomUUID().replaceAll('-', '')}`;
-  const savedGate = process.env.GATE_PORTAL_ACTIVITY;
   let admin;
   const ids = { never: randomUUID(), recent: randomUUID(), stale: randomUUID() };
 
@@ -43,11 +42,9 @@ const settle = () => new Promise((r) => setTimeout(r, 200));
     await migration.up(mockPg);
     await pageViewsMigration.up(mockPg);
     await pushOpenUniqueMigration.up(mockPg);
-    process.env.GATE_PORTAL_ACTIVITY = 'true';
   });
 
   afterAll(async () => {
-    if (savedGate === undefined) delete process.env.GATE_PORTAL_ACTIVITY; else process.env.GATE_PORTAL_ACTIVITY = savedGate;
     if (mockPg) await mockPg.destroy();
     if (admin) {
       await admin.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schema]);

@@ -93,6 +93,7 @@ require('dotenv').config();
 
 const fs = require('fs');
 const path = require('path');
+const { loadTechRampMinutes, stampRampMinutes } = require('../server/services/scheduling/tech-ramp');
 
 const args = process.argv.slice(2);
 const EXECUTE = args.includes('--execute');
@@ -445,11 +446,18 @@ function rollbackConflictDetail(conflict) {
  * than promising a write that the writer's own fresher re-check could still
  * refuse.
  */
+async function loadRollbackLiveDay(conn, { dateStr, techId }, deps) {
+  const liveRows = await readLiveTechDay(conn, { dateStr, techId }, deps);
+  const ramp = await loadTechRampMinutes(conn, techId);
+  if (ramp > 0) stampRampMinutes(liveRows, ramp);
+  return liveRows;
+}
+
 async function previewRollback(conn, rows, deps) {
   const days = groupRowsByTechDay(rows);
   const plan = [];
   for (const day of days) {
-    const liveRows = await readLiveTechDay(conn, { dateStr: day.date, techId: day.technician_id }, deps);
+    const liveRows = await loadRollbackLiveDay(conn, { dateStr: day.date, techId: day.technician_id }, deps);
     const mismatchedIds = mismatchedIdsForDay(day.rows, liveRows);
     const { conflict } = mismatchedIds.length ? { conflict: null } : restoreVerdict(liveRows, day.rows, deps);
     const wouldRestore = mismatchedIds.length === 0 && !conflict;
@@ -502,7 +510,7 @@ async function applyRollback(conn, rows, now, deps) {
   const days = groupRowsByTechDay(rows);
   for (const day of days) {
     const entryBase = { date: day.date, technician_id: day.technician_id };
-    const liveRows = await readLiveTechDay(conn, { dateStr: day.date, techId: day.technician_id }, deps);
+    const liveRows = await loadRollbackLiveDay(conn, { dateStr: day.date, techId: day.technician_id }, deps);
     const mismatchedIds = mismatchedIdsForDay(day.rows, liveRows);
     if (mismatchedIds.length) {
       summary.skipped.push({

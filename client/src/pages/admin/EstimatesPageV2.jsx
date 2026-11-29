@@ -118,6 +118,7 @@ import {
 } from "lucide-react";
 import CreateAppointmentModal from "../../components/schedule/CreateAppointmentModal";
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
+import EstimateSecondLookPanel from "../../components/admin/EstimateSecondLookPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -1270,10 +1271,25 @@ function WorkQueueRail({ value, onChange, counts }) {
     </Card>
   );
 }
-function PipelineCommandHeader({ activeTab, onTabChange, onNewLead }) {
+function PipelineCommandHeader({
+  activeTab,
+  onTabChange,
+  onNewLead,
+  showSecondLook,
+  onToggleSecondLook,
+}) {
   if (activeTab === "new") return null;
   const sections = TABS.filter((item) => item.key !== "new");
   const actions = [
+    activeTab === "estimates"
+      ? {
+          key: "second-look",
+          label: showSecondLook ? "Back to estimates" : "Second-Look",
+          icon: RotateCw,
+          onClick: onToggleSecondLook,
+          variant: showSecondLook ? "primary" : "secondary",
+        }
+      : null,
     {
       key: "create-estimate",
       label: "Create estimate",
@@ -5192,6 +5208,7 @@ function EstimatesWorkspace() {
   const [activeTab, setActiveTab] = useState(
     hasPrefill ? "new" : initialTab || "leads",
   );
+  const [showSecondLook, setShowSecondLook] = useState(false);
 
   // Usage beacon for the tab that actually RENDERS. The URL only SEEDS
   // this state (prefill/estimateId deep links resolve to a tab and the
@@ -5314,6 +5331,7 @@ function EstimatesWorkspace() {
   const selectTab = useCallback(
     (key) => {
       setNewLeadRequest(0);
+      setShowSecondLook(false);
       setActiveTab(key);
       const next = new URLSearchParams(searchParams);
       PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
@@ -5335,14 +5353,16 @@ function EstimatesWorkspace() {
         activeTab={activeTab}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
+        showSecondLook={showSecondLook}
+        onToggleSecondLook={() => setShowSecondLook((prev) => !prev)}
       />
       {activeTab === "leads" && (
         <LeadsSection newLeadRequest={newLeadRequest} />
       )}
       {activeTab === "estimates" &&
-        // Estimates list: mobile gets the touch-optimized card list with its
-        // own filters/sort; desktop gets the full table/board pipeline view.
-        (isMobile ? (
+        (showSecondLook ? (
+          <EstimateSecondLookPanel onClose={() => setShowSecondLook(false)} />
+        ) : isMobile ? (
           <EstimatesMobileListView
             deepLinkEstimateId={deepLink.id}
             deepLinkToken={deepLink.token}

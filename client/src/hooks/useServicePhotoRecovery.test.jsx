@@ -20,6 +20,7 @@ const recovery = vi.hoisted(() => ({
   persist: vi.fn(),
   photoVisitChanged: vi.fn(),
   postPhoto: vi.fn(),
+  preparePhoto: vi.fn(),
   restore: vi.fn(),
   retain: vi.fn(),
   failureMessage: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('../lib/service-photo-recovery', () => ({
   persistCurrentPhotoStage: recovery.persist,
   photoVisitChanged: recovery.photoVisitChanged,
   postServicePhoto: recovery.postPhoto,
+  prepareServicePhotoForUpload: recovery.preparePhoto,
   restoreServicePhoto: recovery.restore,
   retainFailedPhoto: recovery.retain,
   uploadFailureMessage: recovery.failureMessage,
@@ -91,6 +93,7 @@ beforeEach(() => {
     return 'saved';
   });
   recovery.postPhoto.mockResolvedValue({ photo: { id: 'photo-a', staged: false } });
+  recovery.preparePhoto.mockImplementation(async (photo) => ({ shrunk: false, file: photo?.file || null }));
   recovery.confirm.mockImplementation(async () => { durableDraft = null; return true; });
   recovery.retain.mockImplementation(async (photo) => { durableDraft = { ...photo }; return 'saved'; });
   recovery.restore.mockImplementation(record => (
@@ -651,5 +654,36 @@ describe('service photo recovery controller', () => {
       act(() => expect(result.current.selectPhoto(new File(['new'], 'new.jpg'), { photoType: 'after', caption: '' })).toBe(true));
       await waitFor(() => expect(recovery.postPhoto).toHaveBeenCalledTimes(1));
     }
+  });
+
+  it('shrinks a freshly picked photo before persisting to IndexedDB and uploading', async () => {
+    const order = [];
+    const shrunk = new File(['small'], 'camera.jpg', { type: 'image/jpeg' });
+    recovery.preparePhoto.mockImplementation(async (photo) => {
+      order.push('prepare');
+      photo.file = shrunk;
+      photo.compressed = true;
+      return { shrunk: true, file: shrunk };
+    });
+    recovery.persist.mockImplementation(async (photo) => {
+      order.push(`persist:${photo.file.size}`);
+      photo.draftStored = true;
+      durableDraft = { ...photo };
+      return 'saved';
+    });
+    recovery.postPhoto.mockImplementation(async (photo) => {
+      order.push(`post:${photo.file.size}`);
+      return { photo: { id: 'photo-shrunk', staged: true } };
+    });
+
+    const props = defaults();
+    const { result } = renderHook(() => useServicePhotoRecovery(props));
+    await waitFor(() => expect(result.current.restoring).toBe(false));
+
+    const bigFile = new File(['x'.repeat(20)], 'camera.png', { type: 'image/png' });
+    act(() => expect(result.current.selectPhoto(bigFile, { photoType: 'after', caption: 'Front entry' })).toBe(true));
+    await waitFor(() => expect(props.onUploaded).toHaveBeenCalledTimes(1));
+
+    expect(order).toEqual(['prepare', `persist:${shrunk.size}`, `post:${shrunk.size}`]);
   });
 });

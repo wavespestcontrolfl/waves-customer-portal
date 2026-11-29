@@ -19,10 +19,28 @@ import JournalEntriesTab from "./accounting/JournalEntriesTab";
 import ReconcileTab from "./accounting/ReconcileTab";
 import VendorsAndPeriodsTab from "./accounting/VendorsAndPeriodsTab";
 
+const VALID_TABS = new Set(["reports", "coa", "journal", "reconcile", "close"]);
+const VALID_REPORTS = new Set(["pnl", "balance-sheet", "trial-balance", "cash-flow", "sales-tax", "monthly-packet"]);
+const MONTH_PARAM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function readInitialAccountingQuery() {
+  if (typeof window === "undefined") return { tab: "reports", report: "pnl", month: null };
+  const params = new URLSearchParams(window.location.search);
+  const rawTab = params.get("tab");
+  const rawReport = params.get("report");
+  const rawMonth = params.get("month");
+  return {
+    tab: VALID_TABS.has(rawTab) ? rawTab : "reports",
+    report: VALID_REPORTS.has(rawReport) ? rawReport : "pnl",
+    month: MONTH_PARAM_RE.test(rawMonth || "") ? rawMonth : null,
+  };
+}
+
 export default function AccountingPage() {
+  const [initialQuery] = useState(readInitialAccountingQuery);
   const [status, setStatus] = useState({ loading: true, enabled: false });
   const [overview, setOverview] = useState(null);
-  const [tab, setTab] = useState("reports");
+  const [tab, setTab] = useState(initialQuery.tab);
   const [error, setError] = useState("");
 
   const loadOverview = useCallback(async () => {
@@ -133,7 +151,7 @@ export default function AccountingPage() {
         </TabList>
 
         <TabPanel value="reports" className="pt-4">
-          <ReportsTab />
+          <ReportsTab initialReportType={initialQuery.report} initialMonth={initialQuery.month} />
         </TabPanel>
         <TabPanel value="coa" className="pt-4">
           <ChartOfAccountsTab onChanged={loadOverview} />
