@@ -862,4 +862,41 @@ describe('buildWeeklyBuyList read wiring', () => {
     const list = await buildWeeklyBuyList({ knex, now: new Date('2026-12-07T12:00:00Z') });
     expect(list.warnings).toEqual(['The lawn forecast stopped at 300 visits, so lawn needs may read low.']); // also kept at list level
   });
+
+  test('deal-only rule: active promo/rebate/deal email surfaces activeDeal delivered $/unit, whereas normal low price does not', () => {
+    const { findActiveDeal } = require('../services/procurement/weekly-buy-list');
+    const normalOnly = [{
+      vendor_name: 'Synthetic Supply', quantity: '1 gal', price_amount: 95,
+      is_best_price: true, source_type: 'manual', rebate_estimate: 0,
+    }];
+    expect(findActiveDeal({ pricing: normalOnly, unit: 'fl_oz' })).toBeNull();
+
+    const promoRows = [
+      ...normalOnly,
+      {
+        vendor_name: 'SiteOne', quantity: '1 gal', price_amount: 80,
+        source_type: 'promo_flyer', rebate_estimate: 10, expires_at: '2026-12-15T23:59:59Z',
+      },
+    ];
+    expect(findActiveDeal({ pricing: promoRows, unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      vendorName: 'SiteOne',
+      unit: 'fl_oz',
+      endsAt: '2026-12-15',
+    });
+    expect(findActiveDeal({ pricing: promoRows, unit: 'fl_oz' }).deliveredPerUnit).toBeGreaterThan(0);
+
+    expect(findActiveDeal({
+      pricing: normalOnly,
+      unit: 'fl_oz',
+      dealEmail: { vendorName: 'SiteOne', subject: 'Fall Promo 15% Off', endsAt: '2026-12-10' },
+    })).toEqual({
+      kind: 'deal_email',
+      vendorName: 'SiteOne',
+      subject: 'Fall Promo 15% Off',
+      deliveredPerUnit: null,
+      unit: 'fl_oz',
+      endsAt: '2026-12-10',
+    });
+  });
 });

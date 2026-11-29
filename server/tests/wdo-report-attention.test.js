@@ -536,4 +536,27 @@ describe('runWdoReportAttentionSweep — rings', () => {
       expect(episodes.closeAdminAlertIds).not.toHaveBeenCalled();
     });
   });
+
+  describe('unsignedDrafts (>24h unsigned drafts)', () => {
+    test('includes unsigned_draft ids and summary while deduping projects whose visit is already in stuckAppts', async () => {
+      const stuckAppt = { id: 'a1' };
+      const projects = chain({ select: jest.fn().mockResolvedValue([]) });
+      const draftProjects = chain({
+        select: jest.fn().mockResolvedValue([
+          { id: 'draft-keep', scheduled_service_id: 'a-other' },
+          { id: 'draft-dup', scheduled_service_id: 'a1' },
+        ]),
+      });
+      db.mockImplementation((table) => {
+        if (table === 'projects as dp') return draftProjects;
+        if (table === 'projects' || table === 'projects as p') return projects;
+        if (table.startsWith('scheduled_services')) return chain({ select: jest.fn().mockResolvedValue([stuckAppt]) });
+        return chain();
+      });
+      const items = await _private.findAttentionItems(new Date('2026-11-29T12:00:00Z'));
+      expect(items.unsignedDrafts).toEqual([{ id: 'draft-keep', scheduled_service_id: 'a-other' }]);
+      expect(_private.itemIds(items)).toEqual(['stuck_appt:a1', 'unsigned_draft:draft-keep']);
+      expect(_private.summarize(items)).toContain('1 WDO report draft open over 24h without a licensee signature');
+    });
+  });
 });

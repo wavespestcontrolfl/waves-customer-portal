@@ -33,17 +33,29 @@ const money = (cents) => `$${(cents / 100).toFixed(2)}`;
 const plural = (n, one, many) => (n === 1 ? one : many);
 const hasContent = (group) => group.items.length > 0 || group.warnings.length > 0;
 
+function dealSuffix(deal) {
+  if (!deal) return '';
+  const ends = deal.endsAt ? `, ends ${deal.endsAt}` : '';
+  if (deal.kind === 'deal_email') {
+    const src = deal.vendorName || 'vendor email';
+    return ` — Deal: ${src}${deal.subject ? ` (${deal.subject})` : ''}${ends}`;
+  }
+  const price = deal.deliveredPerUnit != null && deal.unit ? ` $${deal.deliveredPerUnit}/${deal.unit} delivered` : ' active promo';
+  return ` — Deal:${deal.vendorName ? ` ${deal.vendorName}` : ''}${price}${ends}`;
+}
+
 // Every number says its unit and where it comes from: need and on hand in the stock unit, "already ordered" (bought,
 // not yet received), packs in the pack label, and the vendor the pack and price are from.
 function itemLine(item) {
   const ordered = item.onOrder > 0 ? `, already ordered ${num(item.onOrder)} ${item.unit}` : '';
   const stock = `need ${num(item.needQty)} ${item.unit}, on hand ${num(item.onHand)} ${item.unit}${ordered}`;
   const from = item.vendorName ? ` from ${item.vendorName}` : '';
-  if (item.packs === 0) return `HOLD ${item.name}: short ${num(item.shortQty)} ${item.unit} (${stock}); N/P fertilizer blackout, not bought`;
+  const deal = dealSuffix(item.activeDeal);
+  if (item.packs === 0) return `HOLD ${item.name}: short ${num(item.shortQty)} ${item.unit} (${stock}); N/P fertilizer blackout, not bought${deal}`;
   const branch = item.otherBranch ? ', price not from the store\'s branch' : '';
-  if (item.packs == null) return `${item.name}: buy about ${num(item.shortQty)} ${item.unit}, no pack or price on file${from}${branch} (${stock})`;
+  if (item.packs == null) return `${item.name}: buy about ${num(item.shortQty)} ${item.unit}, no pack or price on file${from}${branch} (${stock})${deal}`;
   const spare = item.reasons.includes('spare_floor') ? ', includes one extra pack so one pack of it is left after the week' : '';
-  return `${item.packs} x ${item.packLabel || 'pack'} ${item.name}${from}${item.plusShipping ? ', plus shipping' : ''}${branch} (${stock}${spare})`;
+  return `${item.packs} x ${item.packLabel || 'pack'} ${item.name}${from}${item.plusShipping ? ', plus shipping' : ''}${branch} (${stock}${spare})${deal}`;
 }
 
 function detailFor(group, list) {

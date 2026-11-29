@@ -986,4 +986,19 @@ describe('views', () => {
     expect(svc.hasLiveCandidates({ suggestion: { candidates: [], noMatch: true } })).toBe(false);
     expect(svc.hasLiveCandidates({ suggestion: null })).toBe(false);
   });
+
+  test('Maverick Car/Truck Wash matches Vehicle Expenses seed rule while personal Zelle names stay uncategorized', () => {
+    const compiled = svc.compileRules(seeds.SEED_RULES.map((r, i) => ({
+      ...r,
+      id: `seed-${i}`,
+      enabled: true,
+      priority: r.priority ?? 50,
+    })));
+    const carWash = svc.matchRule('DEBIT CARD MAVERICK CAR WASH SARASOTA FL', compiled, 'debit');
+    const truckWash = svc.matchRule('MAVERICK TRUCK WASH', compiled, 'debit');
+    const zellePerson = svc.matchRule('ZELLE PAYMENT TO ALEX SAMPLE', compiled, 'debit');
+    expect(carWash).toMatchObject({ kind: 'expense', category: 'Vehicle Expenses' });
+    expect(truckWash).toMatchObject({ kind: 'expense', category: 'Vehicle Expenses' });
+    expect(zellePerson).toBeNull();
+  });
 });

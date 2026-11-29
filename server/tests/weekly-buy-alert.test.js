@@ -86,6 +86,14 @@ describe('alert text', () => {
     expect(whyFor(group)).not.toMatch(/Inc\./);
     expect(detailFor(group, listOf([group]))).toContain('Preferred store: Synthetic Supply Inc. North Branch');
   });
+
+  test('activeDeal appends a live deal callout to the body line and leaves non-deal items untouched', () => {
+    const withPromo = entry({
+      items: [item({ activeDeal: { kind: 'promo_price', vendorName: 'SiteOne', deliveredPerUnit: 0.62, unit: 'fl_oz', endsAt: '2026-12-15' } })],
+    });
+    const text = detailFor(withPromo, listOf([withPromo]));
+    expect(text).toContain('— Deal: SiteOne $0.62/fl_oz delivered, ends 2026-12-15');
+  });
 });
 
 describe('Monday run', () => {
