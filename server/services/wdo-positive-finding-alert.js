@@ -18,6 +18,7 @@ const {
   MAX_HEADLINE_CHARS,
 } = require('./admin-alert-compose');
 const { parseEstimateData } = require('./estimate-service-lines');
+const { storedEstimateContainer, proposalIsAuthoritative } = require('./estimate-result-container');
 
 const POSITIVE_WDO_FINDING = 'Visible evidence of WDO observed';
 const RECENT_ESTIMATE_DAYS = 30;
@@ -32,10 +33,20 @@ const WDO_INSPECTION_TEXT_RE = /\bwdo\b|wood[\s-]+destroying\s+organism/i;
 const TERMITE_TREATMENT_KEY_RE = /^(?:(?:commercial_)?termite_(?!inspection\b)\w+|(?:onetime_)?(?:boracare|bora_care|trench(?:ing)?|preslab|pre_slab(?:_termiticide|_termidor)?)|foam_(?:drill|recurring)|sentricon|termidor|trelona)$/i;
 const TERMITE_TREATMENT_TEXT_RE = /\b(termite\s+(?:treatment|bait|liquid|spot|trench(?:ing)?|foam|monitor|bond|control|protection|barrier|pre-?treat|slab)|bora[\s-]*care|termidor|trelona|sentricon|advance\s+termite|liquid\s+trench|trenching|pre[\s-]*slab|wood[\s-]*destroying\s+(?:treatment|borer\s+treatment)|powderpost\s+beetle\s+treatment)\b/i;
 const PRICE_KEYS = [
-  'price', 'amount', 'total', 'priceAfterDiscount', 'onetime', 'oneTime',
-  'mo', 'monthly', 'monthlyTotal', 'monthly_total', 'annual', 'perVisit',
+  'price', 'amount', 'total', 'priceAfterDiscount', 'onetime', 'oneTime', 'oneTimePrice',
+  'mo', 'monthly', 'monthlyPrice', 'monthlyTotal', 'monthly_total', 'perMonth', 'pricePerMonth',
+  'annual', 'annualTotal', 'perVisit', 'pricePerVisit', 'unitPrice',
 ];
 const UNPRICED_KINDS = new Set(['quote_required', 'discount', 'included']);
+const INPUT_TERMITE_KEYS = [
+  'svcTermiteBait', 'svcTrenching', 'svcBoracare', 'svcPreslab', 'svcFoam', 'svcFoamRecurring',
+];
+const ENGINE_TERMITE_KEYS = [
+  'termite', 'termite_bait', 'termiteBait', 'termite_foam', 'termiteFoam',
+  'trenching', 'boracare', 'bora_care', 'boraCare',
+  'preslab', 'pre_slab', 'preSlabTermiticide', 'pre_slab_termiticide',
+  'foam_drill', 'foam_recurring',
+];
 
 function parseFindings(raw) {
   if (!raw) return {};
@@ -82,7 +93,7 @@ function isPricedLine(line) {
 function lineMatchesTermiteTreatment(line) {
   if (!line || typeof line !== 'object') return false;
   const key = String(line.serviceKey || line.service_key || line.service || line.key || '').trim();
-  const text = `${line.name || ''} ${line.label || ''} ${line.title || ''}`.trim();
+  const text = `${line.name || ''} ${line.label || ''} ${line.title || ''} ${line.description || ''}`.trim();
   if (RODENT_KEY_RE.test(key) || WDO_INSPECTION_KEY_RE.test(key)) return false;
   if (isExplicitTreatmentKey(key)) return true;
   if (WDO_INSPECTION_TEXT_RE.test(text) && !TERMITE_TREATMENT_TEXT_RE.test(text)) return false;
@@ -97,35 +108,36 @@ function flattenLists(lists) {
   return lists.flatMap((list) => (Array.isArray(list) ? list : []));
 }
 
-function recurringServiceRows(data) {
+function proposalLines(proposal) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const bldgLines = list(proposal?.buildings).flatMap((b) => list(b?.lineItems));
+  const progLines = list(proposal?.programs).flatMap((p) => [
+    p,
+    ...list(p?.buildings).flatMap((b) => list(b?.lineItems)),
+  ]);
+  return [...bldgLines, ...progLines, ...list(proposal?.correctiveWork)];
+}
+
+// Read the raw priced lines from the authoritative container BEFORE
+// estimate-service-lines family normalization (which maps wdo_inspection to
+// 'termite'). quoteRequiredItems are intentionally excluded as unpriced.
+function containerPricedLines(container) {
+  if (!container || typeof container !== 'object') return [];
+  const ot = container.oneTime || {};
+  const nestedOt = container.results?.oneTime || {};
+  const rec = container.recurring || {};
+  const nestedRec = container.results?.recurring || {};
   return flattenLists([
-    data?.result?.recurring?.services,
-    data?.engineResult?.recurring?.services,
+    rec.services,
+    nestedRec.services,
+    ot.items,
+    ot.specItems,
+    nestedOt.items,
+    nestedOt.specItems,
+    container.specItems,
+    container.lineItems,
   ]);
 }
-
-function oneTimeBuckets(box) {
-  if (!box || typeof box !== 'object') return [];
-  const ot = box.oneTime || {};
-  return [ot.items, ot.specItems, box.specItems, box.lineItems];
-}
-
-// Read the raw priced one-time & engine line items BEFORE estimate-service-lines
-// family normalization (which maps wdo_inspection to the generic 'termite' family).
-function rawOneTimeItems(data) {
-  if (!data || typeof data !== 'object') return [];
-  return flattenLists([
-    ...oneTimeBuckets(data.result),
-    ...oneTimeBuckets(data.engineResult),
-    data.oneTimeServices,
-  ]);
-}
-
-const INPUT_TERMITE_KEYS = ['svcTermiteBait', 'svcTrenching', 'svcBoracare', 'svcPreslab', 'svcFoam'];
-const ENGINE_TERMITE_KEYS = [
-  'termite_bait', 'termiteBait', 'trenching', 'boracare', 'bora_care',
-  'preslab', 'pre_slab', 'foam_drill', 'foam_recurring',
-];
 
 function inputsHaveTermiteTreatment(data) {
   const inputs = data.inputs || {};
@@ -134,22 +146,23 @@ function inputsHaveTermiteTreatment(data) {
     || ENGINE_TERMITE_KEYS.some((k) => Boolean(eng[k]));
 }
 
-function recurringHasTermiteTreatment(data, allLines) {
-  const rows = recurringServiceRows(data);
-  if (rows.some(itemIsTermiteTreatment)) return true;
-  if (allLines.length) return false;
-  return inputsHaveTermiteTreatment(data);
-}
-
-// True when an estimate prices termite/WDO treatment work (never a WDO-only inspection,
-// rodent bait quote, or unpriced quoteRequired placeholder).
+// True when an estimate prices termite/WDO treatment work on its current
+// authoritative revision (never a WDO-only inspection, rodent bait quote,
+// stale pre-reprice engineResult, or unpriced quoteRequired placeholder).
 function isTermiteTreatmentEstimate(estimate) {
   if (!estimate) return false;
-  const data = parseEstimateData(estimate.estimate_data);
+  const data = parseEstimateData(estimate.estimate_data ?? estimate.estimateData);
   if (!data) return false;
-  const oneTime = rawOneTimeItems(data);
-  const allLines = [...recurringServiceRows(data), ...oneTime];
-  return recurringHasTermiteTreatment(data, allLines) || oneTime.some(itemIsTermiteTreatment);
+  if (proposalIsAuthoritative(data)) {
+    const pLines = proposalLines(data.proposal);
+    if (pLines.length) return pLines.some(itemIsTermiteTreatment);
+  }
+  const pricingAuthority = estimate.pricing_authority ?? estimate.pricingAuthority ?? null;
+  const container = storedEstimateContainer(data, { pricingAuthority });
+  if (container) return containerPricedLines(container).some(itemIsTermiteTreatment);
+  const topOneTime = flattenLists([data.oneTimeServices]);
+  if (topOneTime.length) return topOneTime.some(itemIsTermiteTreatment);
+  return inputsHaveTermiteTreatment(data);
 }
 
 async function hasRecentTermiteEstimate(knex, customerId, now = new Date()) {
@@ -160,7 +173,7 @@ async function hasRecentTermiteEstimate(knex, customerId, now = new Date()) {
     .where('estimates.created_at', '>=', cutoff)
     .whereNull('estimates.archived_at')
     .whereNotIn('estimates.status', ['void', 'declined', 'expired', 'cancelled', 'canceled'])
-    .select('estimates.id', 'estimates.estimate_data');
+    .select('estimates.id', 'estimates.estimate_data', 'estimates.pricing_authority');
   return rows.some(isTermiteTreatmentEstimate);
 }
 

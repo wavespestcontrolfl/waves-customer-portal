@@ -113,9 +113,39 @@ describe('isTermiteTreatmentEstimate', () => {
     expect(isTermiteTreatmentEstimate({
       estimate_data: { result: { oneTime: { items: [{ name: 'Pre-Slab', price: 980 }] } } },
     })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { results: { oneTime: { items: [{ name: 'Trenching', price: 1450 }] } } } },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: {
+        proposal: {
+          enabled: true,
+          correctiveWork: [{ description: 'Termite Liquid Barrier Treatment', price: 1850 }],
+        },
+      },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { inputs: { svcFoamRecurring: true } },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { engineInputs: { services: { boraCare: true } } },
+    })).toBe(true);
   });
 
-  test('ignores WDO-only inspection quotes, rodent bait quotes, unpriced quoteRequired placeholders, and plain pest quotes', () => {
+  test('ignores WDO-only inspection quotes, rodent bait quotes, stale pre-reprice engineResult, quoteRequiredItems, and plain pest quotes', () => {
+    expect(isTermiteTreatmentEstimate({
+      pricing_authority: 'SERVER',
+      estimate_data: {
+        result: { recurring: { services: [{ service: 'pest_control', mo: 59 }] } },
+        engineResult: { lineItems: [{ service: 'trenching', name: 'Trenching', price: 1450 }] },
+      },
+    })).toBe(false);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: {
+        inputs: { svcBoracare: true },
+        engineResult: { quoteRequiredItems: [{ service: 'bora_care', name: 'Bora-Care Wood Treatment Service' }] },
+      },
+    })).toBe(false);
     expect(isTermiteTreatmentEstimate({
       estimate_data: { result: { oneTime: { items: [{ serviceKey: 'wdo_inspection', service: 'wdo', name: 'WDO Inspection Service', price: 175 }] } } },
     })).toBe(false);
@@ -168,7 +198,7 @@ describe('notifyPositiveWdoFindingIfNeeded', () => {
     });
     const res = await notifyPositiveWdoFindingIfNeeded({ project: positiveProject, knex });
     expect(res.raised).toBe(true);
-    expect(knex._est.select).toHaveBeenCalledWith('estimates.id', 'estimates.estimate_data');
+    expect(knex._est.select).toHaveBeenCalledWith('estimates.id', 'estimates.estimate_data', 'estimates.pricing_authority');
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
     const [category, title, body, opts] = NotificationService.notifyAdmin.mock.calls[0];
     expect(category).toBe(ALERT_CATEGORY);
