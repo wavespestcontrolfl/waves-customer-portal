@@ -105,23 +105,44 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.score).toBe(50);
       expect(res.deviationPct).toBe(-27.5);
     });
+
+    test('fallback scoring uses unrounded quantities when unit costs are absent', () => {
+      const res = evaluateProductUse([
+        {
+          productId: 'p1',
+          name: 'Small-dose product',
+          unit: 'gal',
+          costPerUnit: null,
+          costUnit: null,
+          expectedQty: 0.014,
+          actualQty: 0.007, // -50% -> score 0, even though both display-round to 0.01
+          serviceCount: 10,
+          buyCount: 1,
+        },
+      ]);
+      expect(res.status).toBe('scored');
+      expect(res.basis).toBe('unweighted_average');
+      expect(res.score).toBe(0);
+    });
   });
 
   describe('readSiteOneProductUse', () => {
-    test('converts gallons bought to fl_oz expected and evaluates score', async () => {
+    test('scales area-based protocols via usageAmountForArea and converts gallons to fl_oz', async () => {
       const mockConn = {
         raw: jest.fn()
           .mockResolvedValueOnce({
             rows: [
               {
                 product_id: 'prod-1',
-                product_name: 'Taurus SC',
+                product_name: 'Bora-Care',
                 inventory_unit: 'fl_oz',
                 cost_per_unit: '1.00',
                 cost_unit: 'fl_oz',
-                usage_amount: '2',
-                usage_unit: 'fl_oz',
-                visit_count: 128, // 256 fl_oz expected = 2 gal
+                usage_amount: '1',
+                usage_unit: 'gal',
+                usage_per_1000sf: '3.64',
+                notes: null,
+                treatment_area_sqft: 2000, // 7.28 gal = 931.84 fl_oz
               },
             ],
           })
@@ -130,7 +151,7 @@ describe('tech-scorecard-siteone-use', () => {
               {
                 product_id: 'prod-1',
                 unit: 'gal',
-                bought_qty: '2', // 256 fl_oz actual
+                bought_qty: '7.28',
                 buy_count: 2,
               },
             ],
@@ -140,8 +161,8 @@ describe('tech-scorecard-siteone-use', () => {
       const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
       expect(res.status).toBe('scored');
       expect(res.score).toBe(100);
-      expect(res.products[0].expectedQty).toBe(256);
-      expect(res.products[0].actualQty).toBe(256);
+      expect(res.products[0].expectedQty).toBe(931.84);
+      expect(res.products[0].actualQty).toBe(931.84);
     });
 
     test('rejects invalid technicianId or inverted window', async () => {

@@ -23,6 +23,7 @@ const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-credit');
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
 const { convertInventoryQuantity, baseQuantityUnit } = require('./inventory-units');
+const { usageAmountForArea } = require('./product-costing');
 
 const DEFAULT_FULL_BAND_PCT = 15;
 const DEFAULT_ZERO_BAND_PCT = 40;
@@ -92,26 +93,32 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+function requireNonNegFinite(value, code, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    fail(code, `${label} must be a non-negative finite number`);
+  }
+  return value;
+}
+
+function validateBand(opts) {
+  if (!isPlainObject(opts)) fail('INVALID_OPTIONS', 'opts must be an object');
+  const fullBandPct = opts.fullBandPct === undefined ? DEFAULT_FULL_BAND_PCT : opts.fullBandPct;
+  const zeroBandPct = opts.zeroBandPct === undefined ? DEFAULT_ZERO_BAND_PCT : opts.zeroBandPct;
+  requireNonNegFinite(fullBandPct, 'INVALID_BAND', 'fullBandPct');
+  requireNonNegFinite(zeroBandPct, 'INVALID_BAND', 'zeroBandPct');
+  if (fullBandPct > 100) fail('INVALID_BAND', 'fullBandPct must be between 0 and 100');
+  if (zeroBandPct <= fullBandPct) fail('INVALID_BAND', 'zeroBandPct must be greater than fullBandPct');
+  return { fullBandPct, zeroBandPct };
+}
+
 /**
  * Exact BigInt rational scorer for |actual - expected| / expected vs [fullBandPct, zeroBandPct].
  * Returns 0..100 (2 decimals) or null when expected === 0.
  */
 function scoreDeviation(actual, expected, opts = {}) {
-  if (!isPlainObject(opts)) fail('INVALID_OPTIONS', 'opts must be an object');
-  if (typeof actual !== 'number' || !Number.isFinite(actual) || actual < 0) {
-    fail('INVALID_QTY', 'actual must be a non-negative finite number');
-  }
-  if (typeof expected !== 'number' || !Number.isFinite(expected) || expected < 0) {
-    fail('INVALID_QTY', 'expected must be a non-negative finite number');
-  }
-  const fullBandPct = opts.fullBandPct === undefined ? DEFAULT_FULL_BAND_PCT : opts.fullBandPct;
-  const zeroBandPct = opts.zeroBandPct === undefined ? DEFAULT_ZERO_BAND_PCT : opts.zeroBandPct;
-  if (typeof fullBandPct !== 'number' || !Number.isFinite(fullBandPct) || fullBandPct < 0 || fullBandPct > 100) {
-    fail('INVALID_BAND', 'fullBandPct must be between 0 and 100');
-  }
-  if (typeof zeroBandPct !== 'number' || !Number.isFinite(zeroBandPct) || zeroBandPct <= fullBandPct) {
-    fail('INVALID_BAND', 'zeroBandPct must be greater than fullBandPct');
-  }
+  requireNonNegFinite(actual, 'INVALID_QTY', 'actual');
+  requireNonNegFinite(expected, 'INVALID_QTY', 'expected');
+  const { fullBandPct, zeroBandPct } = validateBand(opts);
   if (expected === 0) return null;
 
   const actualR = toExactRational(actual);
@@ -170,37 +177,40 @@ function evaluateProductUse(products, opts = {}) {
   let totalActualCost = 0;
   let costedCount = 0;
 
-  const rows = tracked.map((p) => {
+  const rows = [];
+  const rawPairs = [];
+  for (const p of tracked) {
     const expectedQty = Number(p.expectedQty) || 0;
     const actualQty = Number(p.actualQty) || 0;
     const buyCount = Number(p.buyCount) || 0;
     const serviceCount = Number(p.serviceCount) || 0;
     const canonicalCost = unitCostInCanonicalUnit(p);
-    const expectedCost = canonicalCost != null ? round2(expectedQty * canonicalCost) : null;
-    const actualCost = canonicalCost != null ? round2(actualQty * canonicalCost) : null;
+    const expectedCostRaw = canonicalCost != null ? expectedQty * canonicalCost : null;
+    const actualCostRaw = canonicalCost != null ? actualQty * canonicalCost : null;
 
     totalBuyCount += buyCount;
     totalServiceCount += serviceCount;
-    if (expectedCost != null && actualCost != null) {
-      totalExpectedCost += expectedCost;
-      totalActualCost += actualCost;
+    if (expectedCostRaw != null && actualCostRaw != null) {
+      totalExpectedCost += expectedCostRaw;
+      totalActualCost += actualCostRaw;
       costedCount += 1;
     }
 
+    rawPairs.push({ expectedQty, actualQty });
     const deviationPct = expectedQty > 0 ? round2(((actualQty - expectedQty) / expectedQty) * 100) : null;
-    return {
+    rows.push({
       productId: p.productId,
       name: p.name || null,
       unit: p.unit || null,
       expectedQty: round2(expectedQty),
       actualQty: round2(actualQty),
-      expectedCost,
-      actualCost,
+      expectedCost: expectedCostRaw != null ? round2(expectedCostRaw) : null,
+      actualCost: actualCostRaw != null ? round2(actualCostRaw) : null,
       deviationPct,
       buyCount,
       serviceCount,
-    };
-  });
+    });
+  }
 
   if (totalBuyCount === 0) {
     return {
@@ -221,18 +231,16 @@ function evaluateProductUse(products, opts = {}) {
   }
 
   if (costedCount > 0 && totalExpectedCost > 0) {
-    const expCost = round2(totalExpectedCost);
-    const actCost = round2(totalActualCost);
-    const score = scoreDeviation(actCost, expCost, opts);
+    const score = scoreDeviation(totalActualCost, totalExpectedCost, opts);
     return {
       status: 'scored',
       reason: null,
       score,
       basis: 'cost_weighted',
-      deviationPct: round2(((actCost - expCost) / expCost) * 100),
+      deviationPct: round2(((totalActualCost - totalExpectedCost) / totalExpectedCost) * 100),
       totals: {
-        expectedCost: expCost,
-        actualCost: actCost,
+        expectedCost: round2(totalExpectedCost),
+        actualCost: round2(totalActualCost),
         buyCount: totalBuyCount,
         serviceCount: totalServiceCount,
         productCount: rows.length,
@@ -241,8 +249,10 @@ function evaluateProductUse(products, opts = {}) {
     };
   }
 
-  // Fallback when catalog unit costs are absent: average per-product scores
-  const perProductScores = rows.map((r) => scoreDeviation(r.actualQty, r.expectedQty, opts)).filter((s) => s !== null);
+  // Fallback when catalog unit costs are absent: score unrounded quantities before display rounding
+  const perProductScores = rawPairs
+    .map((r) => scoreDeviation(r.actualQty, r.expectedQty, opts))
+    .filter((s) => s !== null);
   const avgScore = perProductScores.length
     ? round2(perProductScores.reduce((a, b) => a + b, 0) / perProductScores.length)
     : null;
@@ -272,19 +282,30 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   const technicianId = requireTechnician(rawTechnicianId);
   const { from, to } = requireWindow(window);
 
-  // 1. Completed non-callback visits grouped by service_type
+  // 1. Completed non-callback visits with property treatment area for area-scaled protocols
   const expectedRows = (await conn.raw(
     `WITH tech_visits AS (
-       SELECT DISTINCT COALESCE(sr.scheduled_service_id::text, sr.id::text) AS visit_key,
-              ss.service_type
+       SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
+              COALESCE(sr.scheduled_service_id::text, sr.id::text) AS visit_key,
+              COALESCE(ss.service_type, sr.service_type) AS service_type,
+              CASE
+                WHEN COALESCE(ss.service_type, sr.service_type) ILIKE '%lawn%'
+                  OR COALESCE(ss.service_type, sr.service_type) ILIKE '%fertiliz%'
+                  OR COALESCE(ss.service_type, sr.service_type) ILIKE '%weed%'
+                THEN COALESCE(ctp.lawn_sqft, p.lot_sqft, 0)
+                ELSE COALESCE(p.home_sqft, 0)
+              END AS treatment_area_sqft
          FROM service_records sr
-         JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+         LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+         LEFT JOIN properties p ON p.id = ss.property_id
+         LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = sr.customer_id
         WHERE sr.technician_id = ?
           AND sr.status = 'completed'
           AND NOT ${VISIT_IS_CALLBACK_SQL('sr')}
           AND ${PERFORMED_OUTCOME_SQL('sr')}
           AND NOT (${internalTestVisitSql('sr')})
           AND sr.service_date >= ?::date AND sr.service_date <= ?::date
+        ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC
      )
      SELECT spu.product_id,
             pc.name AS product_name,
@@ -293,13 +314,14 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
             pc.cost_unit,
             spu.usage_amount,
             spu.usage_unit,
-            COUNT(tv.visit_key)::int AS visit_count
+            spu.usage_per_1000sf,
+            spu.notes,
+            tv.treatment_area_sqft
        FROM tech_visits tv
        JOIN service_product_usage spu ON LOWER(spu.service_type) = LOWER(tv.service_type)
        JOIN products_catalog pc ON pc.id = spu.product_id
-      WHERE spu.usage_amount IS NOT NULL AND spu.usage_amount > 0
-      GROUP BY spu.product_id, pc.name, pc.inventory_unit, pc.cost_per_unit, pc.cost_unit,
-               spu.usage_amount, spu.usage_unit`,
+      WHERE (spu.usage_amount IS NOT NULL AND spu.usage_amount > 0)
+         OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
     [technicianId, from, to],
   )).rows;
 
@@ -327,11 +349,13 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   const byProduct = new Map();
   for (const row of expectedRows) {
     const pid = String(row.product_id);
-    const canonicalUnit = row.inventory_unit || row.usage_unit;
-    const rawTotal = Number(row.usage_amount) * Number(row.visit_count);
-    const converted = convertInventoryQuantity(rawTotal, baseQuantityUnit(row.usage_unit), baseQuantityUnit(canonicalUnit));
+    const existing = byProduct.get(pid);
+    const canonicalUnit = existing?.unit || row.inventory_unit || row.usage_unit;
+    const visitUsage = usageAmountForArea(row, Number(row.treatment_area_sqft || 0));
+    if (!(visitUsage > 0)) continue;
+    const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(row.usage_unit), baseQuantityUnit(canonicalUnit));
     if (converted == null) continue;
-    const existing = byProduct.get(pid) || {
+    const entry = existing || {
       productId: pid,
       name: row.product_name,
       unit: canonicalUnit,
@@ -342,9 +366,9 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
       serviceCount: 0,
       buyCount: 0,
     };
-    existing.expectedQty += converted;
-    existing.serviceCount += Number(row.visit_count);
-    byProduct.set(pid, existing);
+    entry.expectedQty += converted;
+    entry.serviceCount += 1;
+    byProduct.set(pid, entry);
   }
 
   for (const row of buyRows) {
