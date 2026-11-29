@@ -22,7 +22,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const gbpService = require('./google-business');
-const { WAVES_LOCATIONS } = require('../config/locations');
+const { WAVES_LOCATIONS, REVIEW_CITY_TO_LOCATION } = require('../config/locations');
 const config = require('../config');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
@@ -2130,21 +2130,27 @@ const GBP_SERVICE_PAGES_BY_LOCATION = {
 const GBP_ROTATION_KEYS = ['pest', 'rodent', 'termite', 'chinch_bug', 'mosquito', 'lawn_care'];
 
 const GBP_TOPIC_PATTERNS = [
-  ['rodent', /\b(rodents?|rats?|mice|mouse|attic\s+scratching)\b/i],
-  ['termite', /\b(termites?|swarmers?|wdo|mud\s+tubes?)\b/i],
-  ['chinch_bug', /\bchinch\s*bugs?\b/i],
-  ['mosquito', /\bmosquito(?:es)?\b/i],
-  ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i],
-  ['tree_shrub', /\b(tree|shrub|crape\s+myrtle|ficus|whitefly|scale\s+insect|palm\s+fronds?)\b/i],
-  ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz|mow(?:ing)?|irrigat|sprinkler|topsoil|ryegrass)\b/i],
+  ['rodent', /\b(rodents?|rats?|mice|mouse|attic\s+scratching)\b/i, 'pest'],
+  ['termite', /\b(termites?|swarmers?|wdo|mud\s+tubes?)\b/i, 'pest'],
+  ['chinch_bug', /\bchinch\s*bugs?\b/i, 'lawn_care'],
+  ['mosquito', /\bmosquito(?:es)?\b/i, 'pest'],
+  ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i, 'lawn_care'],
+  ['tree_shrub', /\b(tree|shrub|crape\s+myrtle|ficus|whitefly|scale\s+insect|palm\s+fronds?)\b/i, 'lawn_care'],
+  ['pest', /\b(ants?|roach(?:es)?|cockroach(?:es)?|bed\s*bugs?|fleas?|ticks?|wasps?|hornets?|spiders?|silverfish|millipedes?|centipedes?|springtails?|earwigs?|bees?|exterminat\w*|pests?)\b/i, 'pest'],
+  ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz|mow(?:ing)?|irrigat|sprinkler|topsoil|ryegrass)\b/i, 'lawn_care'],
 ];
 
-const GBP_URL_CITY_LOCATION_RULES = [
-  ['bradenton', /(?:^|[-/])(bradenton|lakewood-ranch|anna-maria|holmes-beach|bradenton-beach)(?:-fl)?(?:\/|$)/i],
-  ['parrish', /(?:^|[-/])(parrish|palmetto|ellenton|terra-ceia)(?:-fl)?(?:\/|$)/i],
-  ['sarasota', /(?:^|[-/])(sarasota|siesta-key|longboat-key|palmer-ranch|university-park|fruitville|desoto-lakes)(?:-fl)?(?:\/|$)/i],
-  ['venice', /(?:^|[-/])(venice|north-port|englewood|nokomis|osprey|wellen-park)(?:-fl)?(?:\/|$)/i],
-];
+// Derive city-slug URL patterns from the canonical REVIEW_CITY_TO_LOCATION table
+// (CITY_TO_LOCATION + neighborhood extras in config/locations.js), longest slug
+// first so multi-word names match before shorter prefixes.
+const GBP_URL_CITY_LOCATION_RULES = Object.entries(REVIEW_CITY_TO_LOCATION)
+  .map(([city, locId]) => [city.trim().toLowerCase().replace(/\s+/g, '-'), locId])
+  .filter(([slug]) => slug.length >= 4)
+  .sort((a, b) => b[0].length - a[0].length)
+  .map(([slug, locId]) => [
+    locId,
+    new RegExp(`(?:^|[-/])${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-fl)?(?:/|$)`, 'i'),
+  ]);
 
 function gbpLocationIdFromUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
@@ -2161,14 +2167,22 @@ function gbpLocationIdFromUrl(rawUrl) {
   return null;
 }
 
+function selectAutoShareGbpLocation(candidates, link, now = new Date()) {
+  const urlLocId = gbpLocationIdFromUrl(link);
+  const cityMatch = urlLocId ? candidates.find((loc) => loc.id === urlLocId) : null;
+  return cityMatch ? [cityMatch] : rotateGbpLocation(candidates, now);
+}
+
 function pickGbpServicePath(locationId, summary, now = new Date()) {
   const catalog = GBP_SERVICE_PAGES_BY_LOCATION[locationId];
   const loc = WAVES_LOCATIONS.find((l) => l.id === locationId);
   if (!catalog) return loc?.gbpWebsitePath || '/pest-control-bradenton-fl/';
 
   const text = String(summary || '');
-  for (const [topicKey, pattern] of GBP_TOPIC_PATTERNS) {
-    if (pattern.test(text) && catalog[topicKey]) return catalog[topicKey];
+  for (const [topicKey, pattern, fallbackKey] of GBP_TOPIC_PATTERNS) {
+    if (pattern.test(text)) {
+      return catalog[topicKey] || catalog[fallbackKey] || catalog.pest;
+    }
   }
 
   const rotation = GBP_ROTATION_KEYS.map((key) => catalog[key]).filter(Boolean);
@@ -3148,15 +3162,8 @@ const SocialMediaService = {
         // not stop the GBP post; postToGBP still reports a real failure.
         logger.warn(`[social] GBP configured-location lookup failed, rotating over all: ${err.message}`);
       }
-      const urlLocId = gbpLocationIdFromUrl(link);
-      const cityMatch = urlLocId ? candidates.find((loc) => loc.id === urlLocId) : null;
-      if (cityMatch) {
-        gbpLocations = [cityMatch];
-        logger.info(`[social] auto-share GBP matched ${cityMatch.name} from link city`);
-      } else {
-        gbpLocations = rotateGbpLocation(candidates);
-        logger.info(`[social] auto-share GBP narrowed to ${gbpLocations[0].name} (rotation)`);
-      }
+      gbpLocations = selectAutoShareGbpLocation(candidates, link);
+      logger.info(`[social] auto-share GBP selected ${gbpLocations[0].name}`);
     }
     for (const loc of gbpLocations) {
       if (!(await markSitePosting(progress, platformResults, { platform: 'gbp', location: loc.id }))) continue;

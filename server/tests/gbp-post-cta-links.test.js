@@ -20,6 +20,8 @@ describe('gbpLocationIdFromUrl', () => {
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pest-control/door-sweep-stops-ants-roaches-bradenton-fl')).toBe('bradenton');
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/tree-shrub/crape-myrtle-powdery-mildew-parrish-fl')).toBe('parrish');
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/rodent-control-sarasota-fl/')).toBe('sarasota');
+    expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pest-control-university-park-fl/')).toBe('bradenton');
+    expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/termite-control-port-charlotte-fl/')).toBe('venice');
   });
 
   test('returns null for city-agnostic or invalid URLs', () => {
@@ -105,6 +107,12 @@ describe('resolveGbpCtaUrl', () => {
     expect(pickGbpServicePath('sarasota', 'Subterranean termite swarmers spotted', fixedDate)).toBe('/termite-control-sarasota-fl/');
     expect(pickGbpServicePath('venice', 'Chinch bugs browning St. Augustine', fixedDate)).toBe('/chinch-bug-control-venice-fl/');
     expect(pickGbpServicePath('parrish', 'Mosquitoes around the lanai', fixedDate)).toBe('/mosquito-control-parrish-fl/');
+    // Offices without a dedicated mosquito page fall back to their local pest page, never lawn care.
+    expect(pickGbpServicePath('sarasota', 'Mosquitoes around the lanai', fixedDate)).toBe('/pest-control-sarasota-fl/');
+    expect(pickGbpServicePath('venice', 'Mosquitoes around the lanai', fixedDate)).toBe('/pest-control-venice-fl/');
+    // Recognizable pest topics (ants, roaches, bed bugs) route to the local pest page, not lawn care rotation.
+    expect(pickGbpServicePath('sarasota', 'Total-release foggers scatter roaches', fixedDate)).toBe('/pest-control-sarasota-fl/');
+    expect(pickGbpServicePath('bradenton', 'Emergency spray for ants in the pantry', fixedDate)).toBe('/pest-control-bradenton-fl/');
 
     const rotated = new Set();
     for (let day = 1; day <= 10; day += 1) {
