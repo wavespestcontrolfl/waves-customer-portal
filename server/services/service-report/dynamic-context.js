@@ -1,8 +1,8 @@
 const db = require('../../models/db');
 const logger = require('../logger');
-const { buildWavesAiSummaryContext } = require('./ai-summary');
+const { buildWavesAiSummaryContext, loadAiSummaryRows } = require('./ai-summary');
 const { buildNeighborhoodPressureContext } = require('./neighborhood-pressure');
-const { buildPremiumExperienceContext } = require('./premium-experience');
+const { buildPremiumExperienceContext, loadPremiumRows } = require('./premium-experience');
 const { buildPressureTrendContext } = require('./pressure-trend');
 const { buildReentryContext } = require('./reentry');
 const { buildSinceLastVisitContext } = require('./since-last-visit');
@@ -33,8 +33,37 @@ async function safeBuild(label, fn) {
   }
 }
 
+const prodColumnInfoCache = new Map();
+const prodHasTableCache = new Set();
+
+function canUseSchemaCache(knex) {
+  return knex === db && process.env.NODE_ENV !== 'test';
+}
+
+async function loadTableColumnInfo(tableName, knex) {
+  if (canUseSchemaCache(knex) && prodColumnInfoCache.has(tableName)) {
+    return prodColumnInfoCache.get(tableName);
+  }
+  const cols = await knex(tableName).columnInfo().catch(() => ({}));
+  if (canUseSchemaCache(knex) && cols && Object.keys(cols).length > 0) {
+    prodColumnInfoCache.set(tableName, cols);
+  }
+  return cols;
+}
+
+async function loadHasTable(tableName, knex) {
+  if (canUseSchemaCache(knex) && prodHasTableCache.has(tableName)) {
+    return true;
+  }
+  const exists = await knex.schema.hasTable(tableName);
+  if (canUseSchemaCache(knex) && exists === true) {
+    prodHasTableCache.add(tableName);
+  }
+  return exists;
+}
+
 async function loadServiceRecordForDynamicContext(recordId, knex = db) {
-  const customerCols = await knex('customers').columnInfo().catch(() => ({}));
+  const customerCols = await loadTableColumnInfo('customers', knex);
   const customerSelect = [
     // Pest-pressure context keys off the VISIT's location: the stamped
     // service ZIP when present (a rental in another town has that town's
@@ -85,7 +114,7 @@ async function loadLawnProtocolCompletion(record, knex) {
   if (!record?.id) return null;
   // The existence probe propagates like the lookup below: a transient error
   // must not read as "no completion" (Codex #4113).
-  const hasTable = await knex.schema.hasTable('lawn_protocol_service_completions');
+  const hasTable = await loadHasTable('lawn_protocol_service_completions', knex);
   if (!hasTable) return null;
 
   return knex('lawn_protocol_service_completions as lpsc')
@@ -111,7 +140,7 @@ async function loadLawnProtocolCompletion(record, knex) {
 
 async function loadAssignedLawnProtocol(record, knex) {
   if (!record?.scheduled_service_id) return null;
-  const cols = await knex('scheduled_services').columnInfo().catch(() => ({}));
+  const cols = await loadTableColumnInfo('scheduled_services', knex);
   if (!cols.lawn_protocol_key) return null;
 
   return knex('scheduled_services as ss')
@@ -512,7 +541,14 @@ async function buildServiceReportDynamicContext({
       knex,
     }));
 
-  const [pressureTrend, reentry, sinceLastVisit, neighborhoodPressure, lawnProtocol] = await Promise.all([
+  const aiSummaryRowsPromise = record?.id && typeof loadAiSummaryRows === 'function'
+    ? loadAiSummaryRows(record.id, knex).catch(() => null)
+    : Promise.resolve(null);
+  const premiumRowsPromise = record?.id && typeof loadPremiumRows === 'function'
+    ? loadPremiumRows(record, knex).catch(() => null)
+    : Promise.resolve(null);
+
+  const [pressureTrend, reentry, sinceLastVisit, neighborhoodPressure, lawnProtocol, aiSummaryRows, premiumRows] = await Promise.all([
     pressurePromise,
     safeBuild('reentry', () => buildReentryContext({
       record,
@@ -522,6 +558,8 @@ async function buildServiceReportDynamicContext({
     sinceLastVisitPromise,
     neighborhoodPromise,
     lawnProtocolPromise,
+    aiSummaryRowsPromise,
+    premiumRowsPromise,
   ]);
 
   const aiSummary = await safeBuild('ai_summary', () => buildWavesAiSummaryContext({
@@ -531,6 +569,7 @@ async function buildServiceReportDynamicContext({
     sinceLastVisit,
     now,
     knex,
+    preloadedRows: aiSummaryRows || undefined,
   }));
 
   const premiumExperience = await safeBuild('premium_experience', () => buildPremiumExperienceContext({
@@ -543,6 +582,7 @@ async function buildServiceReportDynamicContext({
     },
     now,
     knex,
+    preloadedRows: premiumRows || undefined,
   }));
 
   return {

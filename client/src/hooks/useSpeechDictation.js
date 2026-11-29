@@ -101,6 +101,9 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   clipHandlerRef.current = options.clipHandler;
   const resendWantedRef = useRef(options.resendWanted);
   resendWantedRef.current = options.resendWanted;
+  // Optional ref to a mic control that mounts after a one-tap start replaces the trigger button.
+  const externalMicRefRef = useRef(options.micRef || null);
+  externalMicRefRef.current = options.micRef || null;
   const [listening, setListening] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadAvailable, setUploadAvailable] = useState(false);
@@ -298,6 +301,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
           else onTranscriptRef.current(text);
         }
       } catch (e) {
+        if (e?.name === "AbortError") return;
         // 404 = the gate went off mid-session: the next tap uses the browser's mic again.
         if (clip.server && e?.status === 404 && mountedRef.current) dropServerMode();
         if (mountedRef.current) alert(`Dictation error: ${e.message}`);
@@ -392,8 +396,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     // A recording never runs behind a hidden or closing page, and a forgotten
     // mic on a visible page (a phone on a mount) ends by itself at the cutoff:
     // the clip stops and what was recorded is handed over.
-    const guarded = clipMode || serverMode;
-    const unguard = guarded ? guardRecording(stopRecording, clipMaxMs) : () => {};
+    const unguard = guardRecording(stopRecording, clipMaxMs);
     if (!unguard) {
       // Hidden while the permission prompt was open: the clip never starts.
       stream.getTracks().forEach((t) => t.stop());
@@ -461,7 +464,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     doneStarting();
     setActiveStream(stream);
     setListening(true);
-  }, [uploadClip, uploading, clipMode, serverMode, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
+  }, [uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
 
   const toggle = useCallback((event) => {
     const SR =
@@ -618,11 +621,14 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") stopLive();
     };
+    const isActiveMicTarget = (el) => Boolean(
+      el && (micElRef.current?.contains(el) || externalMicRefRef.current?.current?.contains(el)),
+    );
     // Capture-phase click: fires for pointer AND keyboard (Enter / Space)
     // activation, and on the document before the button's own handler runs.
     const onClick = (event) => {
       const el = event.target instanceof Element ? event.target : null;
-      if (!el || micElRef.current?.contains(el)) return;
+      if (!el || isActiveMicTarget(el)) return;
       if (el.closest('button, [role="button"], input[type="submit"], input[type="button"], a[href]')) {
         stopLive({ discard: true });
       }
@@ -634,7 +640,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     const onKeyDown = (event) => {
       if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
       const el = event.target instanceof Element ? event.target : null;
-      if (el && micElRef.current?.contains(el)) return;
+      if (isActiveMicTarget(el)) return;
       stopLive({ discard: true });
     };
     document.addEventListener("visibilitychange", onVisibilityChange);

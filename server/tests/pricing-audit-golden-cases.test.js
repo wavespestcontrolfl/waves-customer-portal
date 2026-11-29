@@ -120,10 +120,18 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     }
   });
 
-  test('audit finding (documented): the engine cost model at list price is below the 35% floor for the reference lawn', () => {
-    const li = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
-    expect(li.marginFloorOk).toBe(false);
-    expect(li.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
+  test('Lawn V13 cost basis: reference lawn clears the 35% floor at list price, while high-complexity SPARSE lawn flags below-floor', () => {
+    const ref = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
+    expect(ref.marginFloorOk).toBe(true);
+    expect(ref.margin).toBeGreaterThanOrEqual(constants.GLOBAL.MARGIN_FLOOR);
+
+    const complexSparse = line(generateEstimate({
+      ...BASE,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+      services: { lawn: { track: 'st_augustine', tier: 'enhanced', routeDensity: 'SPARSE' } },
+    }), 'lawn_care');
+    expect(complexSparse.marginFloorOk).toBe(false);
+    expect(complexSparse.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
   });
 });
 

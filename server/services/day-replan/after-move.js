@@ -35,15 +35,8 @@ async function visitSeam(conn, id) {
 
 // No legacy outbound-review activation here: an automatic re-time is never the office's approval, and the planner keeps
 // every pending office-review booking at its time (index.js officeReviewPending; Codex #7555 P2).
-/** The rebooker's escalation count: a visit moved this many times is flagged for a person to review. */
-async function escalationCheck(conn, id) {
-  const RULES = require('../../config/reschedule-rules');
-  const count = await conn('reschedule_log').where({ scheduled_service_id: id }).count('* as count').first();
-  if (parseInt(count.count, 10) < RULES.escalation.max_auto_reschedules_per_service) return;
-  logger.warn(`[day-replan] service ${id} has been rescheduled ${count.count} times - needs manual review`);
-  const last = await conn('reschedule_log').where({ scheduled_service_id: id }).orderBy('created_at', 'desc').first();
-  if (last) await conn('reschedule_log').where({ id: last.id }).update({ escalated: true });
-}
+// No automatic reschedule escalation here: day-replan only adjusts windows on the same date, whereas manual-review
+// escalation counts day-changing auto moves only (reschedule-escalation.js / DAY_MOVE_SQL, owner 2026-11-22).
 
 async function each(label, id, fn) {
   try {
@@ -58,7 +51,6 @@ async function afterMoveEffects(conn, { dateStr, written }) {
   for (const w of written) {
     await each('self-booking snapshot', w.id, () => syncSelfBooking(conn, w.id));
     await each('visit-group seam', w.id, () => visitSeam(conn, w.id));
-    await each('escalation check', w.id, () => escalationCheck(conn, w.id));
   }
   if (written.length === 0) return;
   await each('schedule-quality refresh', written[0].id, () => require('../scheduling/quality-after-change')

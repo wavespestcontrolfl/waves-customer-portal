@@ -42,6 +42,26 @@ function readPurchaseOrder(value) {
   return po && po.length <= INVOICE_NUMBER_MAX ? po : null;
 }
 
+const BRANCH_NAME_MAX = 120;
+const BRANCH_NUMBER_MAX = 32;
+const BRANCH_PLACEHOLDER_RE = /^(unknown|n\/?a|null|none|string)$/i;
+
+// Optional vendor branch/store name printed on the invoice (e.g. SiteOne branch).
+// Never degrades the answer so existing invoices without it stay 100% compatible.
+function readBranchName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name && name.length <= BRANCH_NAME_MAX && !BRANCH_PLACEHOLDER_RE.test(name) ? name : null;
+}
+
+// Optional branch/store number printed on the invoice (string or finite number).
+// Never degrades the answer.
+function readBranchNumber(value) {
+  const raw = typeof value === 'string'
+    ? value.trim()
+    : (typeof value === 'number' && Number.isFinite(value) ? String(value).trim() : '');
+  return raw && raw.length <= BRANCH_NUMBER_MAX && !BRANCH_PLACEHOLDER_RE.test(raw) ? raw : null;
+}
+
 // The one read of the extraction: everything downstream uses these values,
 // never the raw reply. A present field that is off the prompt's contract is
 // dropped to null (so the classifier's own figure is used instead) and marks
@@ -74,6 +94,8 @@ function readParsedInvoice(raw) {
     else degraded = true;
   }
   invoice.purchase_order = readPurchaseOrder(raw.purchase_order);
+  invoice.branch_name = readBranchName(raw.branch_name);
+  invoice.branch_number = readBranchNumber(raw.branch_number);
   invoice.invoice_date = null;
   if (present(raw.invoice_date)) {
     // The shared calendar check (the same one taxPeriodFor applies): a hand-
@@ -491,6 +513,8 @@ async function processVendorInvoice(email, classification) {
   "total": number,
   "payment_terms": "NET 30, etc.",
   "purchase_order": "the customer PO / PO # printed on the invoice, exactly as printed, or null when none is printed (never guess)",
+  "branch_name": "SiteOne or vendor branch/store name printed on the invoice, or null (never guess)",
+  "branch_number": "branch/store number printed on the invoice, or null",
   "line_items": [
     { "description": "string", "quantity": number, "unit_price": number, "total": number, "uom": "the line's unit of measure exactly as printed (EA, CS, ...) or null", "product_name": "if identifiable" }
   ]

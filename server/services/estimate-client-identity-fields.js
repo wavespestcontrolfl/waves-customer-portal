@@ -75,6 +75,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'currentRulesServices',
   // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27): server-derived from the gate or saved stamp.
   'year1PrepayNoPercent',
+  // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): server-derived from its own stamp, same rule.
+  'legacyTermiteBaitPercentDiscount',
 ]);
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;

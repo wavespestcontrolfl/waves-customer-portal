@@ -397,7 +397,10 @@ describe('the model call', () => {
     const out = await agent.callModel('ALERT');
     expect(out).toMatchObject({ outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
     expect(mockLedger).toHaveBeenCalledWith('anthropic', MODELS.ALERT_CLEAR, expect.any(Function), { laneId: 'alert_clear_agent' });
-    expect(mockCreate.mock.calls[0][0]).toMatchObject({ model: MODELS.ALERT_CLEAR, system: agent.SYSTEM_PROMPT });
+    expect(mockCreate.mock.calls[0][0]).toMatchObject({
+      model: MODELS.ALERT_CLEAR,
+      system: [{ type: 'text', text: agent.SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    });
     expect(mockCreate.mock.calls[0][0].max_tokens).toBeGreaterThanOrEqual(1024);
   });
 

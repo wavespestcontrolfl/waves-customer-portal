@@ -1,0 +1,231 @@
+/* Shared living visuals kit for Core 6 V2 service reports (Wave 2).
+   All typography respects the 14px customer floor and uses theme-brand
+   tokens bridged inline; animations settle cleanly on print & reduced-motion. */
+
+@keyframes wvSonarRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+@keyframes wvRingDraw {
+  from {
+    stroke-dashoffset: var(--wv-ring-circ, 214);
+  }
+  to {
+    stroke-dashoffset: var(--wv-ring-offset, 0);
+  }
+}
+
+.wv-sonar-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wv-live .wv-sonar-ring--1 {
+  animation: wvSonarRing 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.wv-live .wv-sonar-ring--2 {
+  animation: wvSonarRing 2.8s cubic-bezier(0.22, 1, 0.36, 1) 1.4s infinite;
+}
+
+.wv-live .wv-ring-progress {
+  animation: wvRingDraw 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wv-hero-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.wv-hero-head-copy {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.wv-hero-visual {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wv-streak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(4, 57, 94, 0.07);
+  border: 1px solid rgba(4, 57, 94, 0.16);
+  color: #04395E;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.wv-tech-care {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(4, 57, 94, 0.14);
+}
+
+.wv-tech-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  flex: 0 0 44px;
+  background: #04395E;
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+  border: 2px solid rgba(4, 57, 94, 0.16);
+}
+
+.wv-tech-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wv-tech-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.wv-tech-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #04395E;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.wv-tech-meta {
+  font-size: 14px;
+  color: #475569;
+  line-height: 1.4;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.wv-timeline-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.wv-timeline-tab {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(4, 57, 94, 0.22);
+  background: #FFFFFF;
+  color: #04395E;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.wv-timeline-tab[aria-selected="true"] {
+  background: #04395E;
+  border-color: #04395E;
+  color: #FFFFFF;
+}
+
+.wv-timeline-tab:focus-visible {
+  outline: 2px solid #0A7EC2;
+  outline-offset: 2px;
+}
+
+.wv-timeline-panel {
+  margin-top: 12px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: rgba(233, 243, 250, 0.55);
+  border: 1px solid rgba(4, 57, 94, 0.14);
+  font-size: 16px;
+  line-height: 1.5;
+  color: #1E3346;
+  overflow-wrap: anywhere;
+}
+
+.wv-timeline-panel strong {
+  color: #04395E;
+}
+
+.wv-timeline-print-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.wv-marked-legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(4, 57, 94, 0.18);
+  background: #FFFFFF;
+  color: #04395E;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wv-marked-legend-btn[aria-pressed="true"] {
+  background: #04395E;
+  border-color: #04395E;
+  color: #FFFFFF;
+}
+
+.wv-marked-legend-btn:focus-visible {
+  outline: 2px solid #0A7EC2;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wv-live .wv-sonar-ring--1,
+  .wv-live .wv-sonar-ring--2,
+  .wv-live .wv-ring-progress {
+    animation: none;
+  }
+}
+
+@media print {
+  .wv-live .wv-sonar-ring--1,
+  .wv-live .wv-sonar-ring--2,
+  .wv-live .wv-ring-progress {
+    animation: none;
+  }
+}

@@ -862,4 +862,173 @@ describe('buildWeeklyBuyList read wiring', () => {
     const list = await buildWeeklyBuyList({ knex, now: new Date('2026-12-07T12:00:00Z') });
     expect(list.warnings).toEqual(['The lawn forecast stopped at 300 visits, so lawn needs may read low.']); // also kept at list level
   });
+
+  test('deal-only rule: active promo/rebate/deal email surfaces activeDeal delivered $/unit, whereas normal low price does not', () => {
+    const { findActiveDeal } = require('../services/procurement/weekly-buy-list');
+    const normalOnly = [{
+      vendor_name: 'Synthetic Supply', quantity: '1 gal', price_amount: 95,
+      is_best_price: true, source_type: 'manual', rebate_estimate: 0,
+    }];
+    expect(findActiveDeal({ pricing: normalOnly, unit: 'fl_oz' })).toBeNull();
+
+    const promoRows = [
+      ...normalOnly,
+      {
+        vendor_name: 'SiteOne', quantity: '1 gal', price_amount: 80,
+        source_type: 'promo_flyer', rebate_estimate: 10, expires_at: '2026-12-15T23:59:59Z',
+      },
+    ];
+    expect(findActiveDeal({ pricing: promoRows, unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      vendorName: 'SiteOne',
+      plusShipping: false,
+      unit: 'fl_oz',
+      endsAt: '2026-12-15',
+    });
+    expect(findActiveDeal({ pricing: promoRows, unit: 'fl_oz' }).deliveredPerUnit).toBeGreaterThan(0);
+
+    const hazmatPromo = {
+      vendor_name: 'Veseris', quantity: '1 gal', price_amount: 128,
+      shipping_cost: 0, tax_rate: 0, hazmat_fee_estimate: 128,
+      source_type: 'promo_flyer', expires_at: '2026-12-15T23:59:59Z',
+    };
+    expect(findActiveDeal({ pricing: [hazmatPromo], unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      vendorName: 'Veseris',
+      plusShipping: true,
+    });
+    // Clean delivered promo ranks ahead of a promo with uncovered hazmat/shipping charges.
+    expect(findActiveDeal({ pricing: [hazmatPromo, promoRows[1]], unit: 'fl_oz' }).vendorName).toBe('SiteOne');
+
+    expect(findActiveDeal({
+      pricing: normalOnly,
+      unit: 'fl_oz',
+      dealEmail: { vendorName: 'SiteOne', subject: 'Fall Promo 15% Off', endsAt: '2026-12-10' },
+    })).toEqual({
+      kind: 'deal_email',
+      vendorName: 'SiteOne',
+      subject: 'Fall Promo 15% Off',
+      deliveredPerUnit: null,
+      plusShipping: false,
+      unit: 'fl_oz',
+      endsAt: '2026-12-10',
+    });
+  });
+
+  test('readRecentDealEmails passes the complete email row object to isDealEmail', async () => {
+    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+    const digest = require('../services/procurement/siteone-deals-digest');
+    const row = {
+      id: 'em-1',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Fall Promo on Synthetic Liquid',
+      body_text: 'Save 15% through Dec 15, 2026',
+      authentication_results: 'mx.google.com; dkim=pass header.i=@siteone.com',
+      received_at: '2026-12-01T12:00:00Z',
+    };
+    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([row]);
+    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
+    const fakeKnex = { schema: { hasTable: async () => true } };
+
+    const out = await readRecentDealEmails(fakeKnex, ['Synthetic Liquid'], new Date('2026-12-07T12:00:00Z'));
+    expect(dealSpy).toHaveBeenCalledWith(row);
+    expect(out.get('Synthetic Liquid')).toEqual({
+      vendorName: 'SiteOne',
+      subject: 'Fall Promo on Synthetic Liquid',
+      endsAt: '2026-12-15',
+    });
+    qSpy.mockRestore();
+    dealSpy.mockRestore();
+  });
+
+  test('stored promo unit prices convert from unit_normalized to inventory unit, and deal email matching covers 7+ products', async () => {
+    const { findActiveDeal, readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+    const digest = require('../services/procurement/siteone-deals-digest');
+    const lbPromo = {
+      vendor_name: 'SiteOne', quantity: 'bulk tote', source_type: 'promo_flyer',
+      landed_unit_price: 16, unit_normalized: 'lb', expires_at: '2026-12-15T23:59:59Z',
+    };
+    expect(findActiveDeal({ pricing: [lbPromo], unit: 'oz' })).toMatchObject({
+      kind: 'promo_price',
+      deliveredPerUnit: 1,
+      unit: 'oz',
+    });
+    const unconvertiblePromo = {
+      vendor_name: 'SiteOne', quantity: 'bulk', source_type: 'promo_flyer',
+      landed_unit_price: 25, unit_normalized: 'lot', expires_at: '2026-12-15T23:59:59Z',
+    };
+    expect(findActiveDeal({ pricing: [unconvertiblePromo], unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      deliveredPerUnit: null,
+      unit: 'fl_oz',
+    });
+    const dualFieldPromo = {
+      vendor_name: 'SiteOne', quantity: 'bulk tote', source_type: 'promo_flyer',
+      normalized_unit_price: 0.7813, landed_unit_price: 0.9, unit_normalized: 'fl_oz',
+    };
+    expect(findActiveDeal({ pricing: [dualFieldPromo], unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      deliveredPerUnit: 0.9,
+      unit: 'fl_oz',
+    });
+
+    const eightProducts = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
+    const bigRow = {
+      id: 'em-8',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Big Fall Promo',
+      body_text: `${eightProducts.join(', ')} on sale through Dec 15, 2026`,
+      received_at: '2026-12-01T12:00:00Z',
+    };
+    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([bigRow]);
+    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
+    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, eightProducts, new Date('2026-12-07T12:00:00Z'));
+    expect(out.size).toBe(8);
+    expect(out.has('Product8')).toBe(true);
+    qSpy.mockRestore();
+    dealSpy.mockRestore();
+  });
+
+  test('deal email expiry filter uses promotion end date rather than start date in a range', async () => {
+    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+    const digest = require('../services/procurement/siteone-deals-digest');
+    const activeRange = {
+      id: 'em-range',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Synthetic Liquid sale',
+      body_text: 'Synthetic Liquid sale runs Nov 23 through Dec 15, 2026',
+      received_at: '2026-11-23T12:00:00Z',
+    };
+    const expiredRange = {
+      id: 'em-old',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Old Promo',
+      body_text: 'Synthetic Liquid sale ran Nov 20 through Nov 25, 2026',
+      received_at: '2026-11-20T12:00:00Z',
+    };
+    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([expiredRange, activeRange]);
+    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValue(true);
+
+    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
+    expect(out.get('Synthetic Liquid')).toMatchObject({ vendorName: 'SiteOne', endsAt: '2026-12-15' });
+
+    const receivedAfterExpiry = {
+      id: 'em-past-explicit',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Late promo arrival',
+      body_text: 'Synthetic Liquid sale ends Nov 22, 2026',
+      received_at: '2026-11-23T12:00:00Z',
+    };
+    qSpy.mockResolvedValueOnce([receivedAfterExpiry]);
+    const pastOut = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
+    expect(pastOut.has('Synthetic Liquid')).toBe(false);
+
+    qSpy.mockRestore();
+    dealSpy.mockRestore();
+  });
 });
