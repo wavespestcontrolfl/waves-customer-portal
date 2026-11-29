@@ -17,6 +17,13 @@ jest.mock('../services/pest-identification', () => ({
   buildPestReportContract: jest.fn(),
 }));
 
+jest.mock('sharp', () => jest.fn(() => ({
+  rotate: jest.fn().mockReturnThis(),
+  jpeg: jest.fn().mockReturnThis(),
+  toBuffer: jest.fn().mockResolvedValue(Buffer.from('jpeg-bytes')),
+})));
+
+const sharp = require('sharp');
 const { identifyPest, buildPestReportContract } = require('../services/pest-identification');
 const techPestIdRouter = require('../routes/tech-pest-id');
 
@@ -98,9 +105,42 @@ describe('/api/tech/pest-id', () => {
     expect(res.body.fieldGuidance).toContain('Inspection confirms');
   });
 
-  test('admin-intelligence-bar defaults tech context to WORKHORSE (Sonnet), not FLAGSHIP (Opus)', () => {
+  test('transcodes HEIC photos to JPEG before calling identifyPest and returns 400 on unreadable HEIC', async () => {
+    process.env.GATE_TECH_FIELD_PHOTO_ID = 'true';
+    identifyPest.mockResolvedValue({ ok: true });
+    buildPestReportContract.mockReturnValue({
+      identification: { slug: null, label: null, category: 'insect', confidence: 'low' },
+      safety: {},
+      urgency: 'moderate',
+      service: { line: 'pest', key: null, label: 'Pest Consultation', inspection_required: true },
+      observations: [],
+      distinguishing_features: [],
+      alternate_slugs: ['subterranean_termite'],
+    });
+
+    const ok = await postJson(buildApp(), '/api/tech/pest-id', {
+      photos: [{ data: Buffer.from('heic-bytes').toString('base64'), mimeType: 'image/heic' }],
+    });
+    expect(ok.status).toBe(200);
+    expect(sharp).toHaveBeenCalled();
+    expect(identifyPest).toHaveBeenCalledWith([{ mimeType: 'image/jpeg', data: Buffer.from('jpeg-bytes').toString('base64') }]);
+    expect(ok.body.fieldGuidance).toContain('Inspection confirms');
+
+    sharp.mockImplementationOnce(() => ({
+      rotate: jest.fn().mockReturnThis(),
+      jpeg: jest.fn().mockReturnThis(),
+      toBuffer: jest.fn().mockRejectedValue(new Error('bad heic')),
+    }));
+    const bad = await postJson(buildApp(), '/api/tech/pest-id', {
+      photos: [{ data: 'not-valid', mimeType: 'image/heic' }],
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  test('admin-intelligence-bar defaults tech context to WORKHORSE (Sonnet) and enforces GATE_TECH_FIELD_COACH', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/admin-intelligence-bar.js'), 'utf8');
     expect(src).toContain('process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.WORKHORSE');
     expect(src).not.toContain('process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.FLAGSHIP');
+    expect(src).toContain('techFieldCoachLive()');
   });
 });

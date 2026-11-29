@@ -9378,11 +9378,11 @@ function techFieldPhotoIdLive() {
 // GATE_TECH_FIELD_PHOTO_ID reader, on its own line so gate PRs never conflict.
 module.exports.techFieldPhotoIdLive = techFieldPhotoIdLive;
 
-// GATE_TECH_FIELD_COACH read at CALL time (owner 2026-11-28, Field Tech Hub PR 3): strict 'true', dark by default.
-// Named instant kill switch for the low-cost Field Coach AI inside the Field Tech Hub Help drawer (~$0.33-$1.50/mo
-// on Sonnet/Luna via INTELLIGENCE_BAR_TECH_MODEL). Off = free deterministic chips only. Kill = unset (no redeploy).
+// GATE_TECH_FIELD_COACH read at CALL time (owner 2026-11-28, Field Tech Hub PR 3): dark in prod/dev (strict 'true'),
+// test-open unless 'false'. Named instant kill switch for the low-cost Field Coach AI inside the Field Tech Hub
+// (~$0.33-$1.50/mo on Sonnet via INTELLIGENCE_BAR_TECH_MODEL). Off = 403 non-AI fallback, zero paid calls. Kill = unset.
 function techFieldCoachLive() {
-  return process.env.GATE_TECH_FIELD_COACH === 'true';
+  return isTest ? process.env.GATE_TECH_FIELD_COACH !== 'false' : process.env.GATE_TECH_FIELD_COACH === 'true';
 }
 // GATE_TECH_FIELD_COACH reader, on its own line so gate PRs never conflict.
 module.exports.techFieldCoachLive = techFieldCoachLive;

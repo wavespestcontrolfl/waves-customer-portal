@@ -3950,6 +3950,14 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       techRole: req.techRole,
     } : null;
 
+    // GATE_TECH_FIELD_COACH (owner 2026-11-28): dark by default in prod/dev; stops paid tech coach model calls when off.
+    if (context === 'tech' && !require('../config/feature-gates').techFieldCoachLive()) {
+      return res.status(403).json({
+        enabled: false,
+        error: 'Field Coach AI is paused. Use the free quick chips (Next stop, Access notes, Last treatment) or call/text Adam.',
+      });
+    }
+
     // Select tools based on context and role (email tools are admin-only).
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
