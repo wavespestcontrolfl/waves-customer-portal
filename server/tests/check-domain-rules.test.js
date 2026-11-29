@@ -2227,6 +2227,62 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/helper-param-indexed-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read(responses) { return responses[0].content[0].text; }
+          return read([raw]);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-param-indexed-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read(responses) { return responses[0].content[0].text; }
+          return read([stripThinkingBlocks(raw)]);
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-element-assign-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [stripThinkingBlocks(raw)];
+          responses[0] = raw;
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-element-assign-clears-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          responses[0] = stripThinkingBlocks(raw);
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-element-assign-beyond-cap-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [];
+          responses[8] = raw;
+          return responses[8].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -2837,6 +2893,21 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const schedules = [null, null, null, null, null, null, null, null, cron.schedule];
         schedules[8]('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-helper-param-indexed.js', `
+        const cron = require('node-cron');
+        function register(schedules) { schedules[0]('0 8 * * *', () => {}); }
+        register([cron.schedule]);
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-element-assign.js', `
+        const cron = require('node-cron');
+        const schedules = [() => {}];
+        schedules[0] = cron.schedule;
+        schedules[0]('0 8 * * *', () => {});
+        schedules[0] = () => {};
+        schedules[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
@@ -2852,6 +2923,8 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         jest.mock('../utils/date-only', () => ({}), { "virtual": true });
         jest.mock('../utils/date-only', () => ({}), { ['virtual']: true });
         jest.mock('../../packages/blog-schema', () => ({}), { virtual: true });
+        jest.mock('../utils/date-only', () => ({}), { ...{ virtual: true } });
+        jest.mock('../utils/date-only', () => ({}), { virtual: false, ...{ virtual: true } });
       `);
       expect(hits.map((h) => h.spec)).toEqual([
         '@anthropic-ai/sdk',
@@ -2861,6 +2934,8 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         '../utils/date-only',
         '../utils/date-only',
         '../../packages/blog-schema',
+        '../utils/date-only',
+        '../utils/date-only',
       ]);
 
       const clientSampleTest = path.join(__dirname, '../../client/src/lib/sample.test.js');
@@ -2876,6 +2951,8 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         jest.doMock('./nonexistent-virtual-helper-xyz', () => ({}), { virtual: true });
         jest.mock('./index.js', () => ({}), { virtual: true });
         jest.mock('@anthropic-ai/sdk', () => jest.fn());
+        jest.mock('../utils/date-only', () => ({}), { virtual: true, ...{ virtual: false } });
+        jest.mock('../utils/date-only', () => ({}), { ...{ virtual: true }, virtual: false });
       `);
       expect(hits).toEqual([]);
     });
