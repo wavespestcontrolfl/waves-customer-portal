@@ -2,7 +2,7 @@
  * SMS graduation readiness engine — pure-logic coverage (no DB, no LLM).
  * Guards the Phase E gate: an intent graduates only when the data earns it.
  */
-const { evaluateRung, evaluateAutoSendHealth, resolveCohortVersions, THRESHOLDS, LADDER } = require('../services/sms-graduation');
+const { evaluateRung, evaluateAutoSendHealth, evaluateAutoSendEligibility, enforceAutoSendDemotions, resolveCohortVersions, cohortKeyFrom, THRESHOLDS, LADDER } = require('../services/sms-graduation');
 
 // Fixed thresholds so the tests don't drift with env overrides.
 const T = {
@@ -310,8 +310,238 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(h.blockers.join(' ')).toMatch(/safety backstop/);
   });
 
-  test('judge signal unavailable is not send-ready (fail closed)', () => {
+  test('judge signal unavailable is not send-ready (fail closed) and does not permanently demote', () => {
     const h = evaluateAutoSendHealth({ suggest: good, judge: {}, judgeAvailable: false });
     expect(h.sendReady).toBe(false);
+    expect(h.shouldDemote).toBe(false);
+  });
+
+  test('owner 2026-11-28 Track 4 defaults: 50 graded at 95% to graduate, auto-demote below 90%, mixed-signal & cohort reset safe', () => {
+    expect(THRESHOLDS.suggestToAutosend.minDecided).toBe(50);
+    expect(THRESHOLDS.suggestToAutosend.minAcceptedRate).toBe(0.95);
+    expect(THRESHOLDS.suggestToAutosend.maxCorrectedRate).toBe(0.05);
+    expect(THRESHOLDS.suggestToAutosend.minGraded).toBe(50);
+    expect(THRESHOLDS.suggestToAutosend.minGradedAcceptedRate).toBe(0.95);
+    expect(THRESHOLDS.autoSendRetention.minAcceptedRate).toBe(0.90);
+    expect(THRESHOLDS.autoSendRetention.maxCorrectedRate).toBe(0.10);
+
+    const noHuman = { accepted: 0, corrected: 0, ignored: 0 };
+    // Routine cohort reset (0 observations, 0 unsafe): sends stay blocked, NOT permanently demoted
+    const resetHealth = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 0, gradedAccepted: 0, gradedCorrected: 0 } });
+    expect(resetHealth.sendReady).toBe(false);
+    expect(resetHealth.shouldDemote).toBe(false);
+
+    // 46/50 = 92% does NOT graduate (needs 95%), but DOES stay live once graduated (>=90%)
+    const grad92 = evaluateRung({ mode: 'suggest', suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 46, gradedCorrected: 4 } });
+    expect(grad92.eligible).toBe(false);
+    const health92 = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 46, gradedCorrected: 4 } });
+    expect(health92.sendReady).toBe(true);
+    expect(health92.shouldDemote).toBe(false);
+
+    // 48/50 = 96% DOES graduate
+    const grad96 = evaluateRung({ mode: 'suggest', suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 48, gradedCorrected: 2 } });
+    expect(grad96.eligible).toBe(true);
+
+    // 44/50 = 88% falls below 90% and flags shouldDemote
+    const health88 = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 44, gradedCorrected: 6 } });
+    expect(health88.sendReady).toBe(false);
+    expect(health88.shouldDemote).toBe(true);
+
+    // Mixed-signal promotion guard (Codex P1): 50/50 human acceptances CANNOT promote when judge grades are 40/50 (80%)
+    const mixedPromote = evaluateRung({
+      mode: 'suggest',
+      suggest: { accepted: 50, corrected: 0, ignored: 0 },
+      judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 40, gradedCorrected: 10 },
+    });
+    expect(mixedPromote.eligible).toBe(false);
+
+    // Mixed-signal regression (Codex P1): passing human outcomes cannot hide failing judge grades
+    const mixedBadJudge = evaluateAutoSendHealth({
+      suggest: { accepted: 50, corrected: 0, ignored: 0 },
+      judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 40, gradedCorrected: 10 },
+    });
+    expect(mixedBadJudge.sendReady).toBe(false);
+    expect(mixedBadJudge.shouldDemote).toBe(true);
+
+    // Mixed-signal regression (other direction): passing judge grades cannot hide failing human outcomes
+    const mixedBadHuman = evaluateAutoSendHealth({
+      suggest: { accepted: 40, corrected: 10, ignored: 0 },
+      judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 49, gradedCorrected: 1 },
+    });
+    expect(mixedBadHuman.sendReady).toBe(false);
+    expect(mixedBadHuman.shouldDemote).toBe(true);
+  });
+
+  test('enforceAutoSendDemotions demotes on measured quality failure, records activity_log transactionally, guards updated_at CAS, and aborts on voice profile drift', async () => {
+    const buildFakeDbi = ({ updatedCount, judgedRow, rowUpdatedAt = '2026-11-28T10:00:00Z', voiceVersions = [1, 1] }) => {
+      const updates = [];
+      const audits = [];
+      const whereCalls = [];
+      let vpReads = 0;
+      const makeChain = (table) => {
+        const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+        const chain = new Proxy({}, {
+          get(_, prop) {
+            if (prop === 'where') {
+              return (...args) => { whereCalls.push({ table: t, args }); return chain; };
+            }
+            if (prop === 'first') {
+              return async () => {
+                if (t === 'voice_profiles') {
+                  const v = voiceVersions[Math.min(vpReads, voiceVersions.length - 1)];
+                  vpReads += 1;
+                  return { version: v };
+                }
+                return null;
+              };
+            }
+            if (prop === 'update') return async (patch) => { updates.push(patch); return updatedCount; };
+            if (prop === 'insert') return async (row) => { audits.push(row); return [1]; };
+            if (prop === 'then') {
+              const out = t === 'sms_intent_modes'
+                ? [{ intent: 'GENERAL', updated_at: rowUpdatedAt }]
+                : (t === 'shadow_draft_judgments' ? judgedRow : []);
+              return (resolve) => Promise.resolve(out).then(resolve);
+            }
+            return () => chain;
+          },
+        });
+        return chain;
+      };
+      const dbi = Object.assign((table) => makeChain(table), {
+        with: () => makeChain('cte'),
+        raw: () => ({}),
+        fn: { now: () => 'NOW()' },
+        transaction: async (fn) => fn(dbi),
+      });
+      return { dbi, updates, audits, whereCalls };
+    };
+
+    // Failing judged sample (40/50 = 80%) → demoted + activity_log written + updated_at CAS predicate applied
+    const failing = buildFakeDbi({
+      updatedCount: 1,
+      judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
+    });
+    const res = await enforceAutoSendDemotions({ dbi: failing.dbi });
+    expect(res.checked).toBe(1);
+    expect(res.demoted).toHaveLength(1);
+    expect(res.demoted[0].intent).toBe('GENERAL');
+    expect(failing.updates[0]).toMatchObject({ mode: 'suggest', updated_by: 'sms_graduation_auto_demote' });
+    expect(failing.audits[0]).toMatchObject({ action: 'sms_intent_mode_changed' });
+    expect(failing.whereCalls.some((c) => c.table === 'sms_intent_modes' && c.args[0] === 'updated_at' && c.args[1] === '2026-11-28T10:00:00Z')).toBe(true);
+
+    // Concurrent admin change (0 rows updated) → not reported as demoted and no audit row inserted
+    const raced = buildFakeDbi({
+      updatedCount: 0,
+      judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
+    });
+    const resRaced = await enforceAutoSendDemotions({ dbi: raced.dbi });
+    expect(resRaced.demoted).toHaveLength(0);
+    expect(raced.audits).toHaveLength(0);
+
+    // Voice profile changed mid-sweep (1 → 2) → aborts demotion so replacement profile is not punished
+    const drifted = buildFakeDbi({
+      updatedCount: 1,
+      judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
+      voiceVersions: [1, 2],
+    });
+    const resDrifted = await enforceAutoSendDemotions({ dbi: drifted.dbi });
+    expect(resDrifted.demoted).toHaveLength(0);
+    expect(drifted.updates).toHaveLength(0);
+
+    // Routine cohort reset (0 observations) → NOT demoted
+    const fresh = buildFakeDbi({ updatedCount: 1, judgedRow: [] });
+    const resFresh = await enforceAutoSendDemotions({ dbi: fresh.dbi });
+    expect(resFresh.demoted).toHaveLength(0);
+    expect(fresh.updates).toHaveLength(0);
+  });
+
+  test('replacement cohort stays paused at 46/50 (92%) until earning 95%, and cohortKey pins active prompt and ignores version order', async () => {
+    expect(cohortKeyFrom(null, 'prompt_v1')).not.toBe(cohortKeyFrom(null, 'prompt_v2'));
+    expect(cohortKeyFrom(['v2', 'v1'], 'v2')).toBe(cohortKeyFrom(['v1', 'v2'], 'v2'));
+    const cohortKey = cohortKeyFrom(resolveCohortVersions());
+    const makeEligDb = (qualifiedMeta) => {
+      const makeChain = (table) => {
+        const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+        const chain = new Proxy({}, {
+          get(_, prop) {
+            if (prop === 'first') {
+              return async () => {
+                if (t === 'voice_profiles') return { version: 1 };
+                if (t === 'activity_log') return qualifiedMeta ? { metadata: qualifiedMeta } : null;
+                return null;
+              };
+            }
+            if (prop === 'then') {
+              const out = t === 'shadow_draft_judgments'
+                ? [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 46, graded_corrected: 4 }]
+                : [];
+              return (resolve) => Promise.resolve(out).then(resolve);
+            }
+            return () => chain;
+          },
+        });
+        return chain;
+      };
+      return Object.assign((table) => makeChain(table), { with: () => makeChain('cte'), raw: () => ({}) });
+    };
+
+    // Unqualified replacement cohort (prior promotion was for an older prompt version) → blocked at 46/50 (92% < 95%)
+    const replacement = await evaluateAutoSendEligibility({
+      intent: 'GENERAL',
+      dbi: makeEligDb({ qualified_cohort: 'older_prompt_v1', qualified_voice_profile: '1' }),
+      voiceProfileVersion: 1,
+      forRetention: true,
+    });
+    expect(replacement.eligible).toBe(false);
+
+    // Matching qualified cohort → allowed to stay live at 46/50 (92% >= 90% retention floor)
+    const qualified = await evaluateAutoSendEligibility({
+      intent: 'GENERAL',
+      dbi: makeEligDb({ qualified_cohort: cohortKey, qualified_voice_profile: '1' }),
+      voiceProfileVersion: 1,
+      forRetention: true,
+    });
+    expect(qualified.eligible).toBe(true);
+
+    // Under GRAD_COHORT_VERSIONS=all_live, historical grades pass 95% (49/50)
+    // but if the active prompt itself has 0 observations, eligibility blocks.
+    const prevCohortEnv = process.env.GRAD_COHORT_VERSIONS;
+    process.env.GRAD_COHORT_VERSIONS = 'all_live';
+    try {
+      let judgeCalls = 0;
+      const allLiveDb = Object.assign((table) => {
+        const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+        const chain = new Proxy({}, {
+          get(_, prop) {
+            if (prop === 'first') return async () => (t === 'voice_profiles' ? { version: 1 } : null);
+            if (prop === 'then') {
+              let out = [];
+              if (t === 'shadow_draft_judgments') {
+                judgeCalls += 1;
+                // First call = all_live cohort (passes 49/50); later call = active prompt alone (0 rows)
+                out = judgeCalls === 1
+                  ? [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.5', graded_accepted: 49, graded_corrected: 1 }]
+                  : [];
+              }
+              return (resolve) => Promise.resolve(out).then(resolve);
+            }
+            return () => chain;
+          },
+        });
+        return chain;
+      }, { with: () => ({ from() { return this; }, where() { return this; }, groupBy() { return this; }, select() { return this; }, then(r) { return Promise.resolve([]).then(r); } }), raw: () => ({}) });
+
+      const noOwn = await evaluateAutoSendEligibility({
+        intent: 'GENERAL',
+        dbi: allLiveDb,
+        voiceProfileVersion: 1,
+      });
+      expect(noOwn.eligible).toBe(false);
+      expect(noOwn.blockers.join(' ')).toMatch(/no live graded or decided observations/i);
+    } finally {
+      if (prevCohortEnv === undefined) delete process.env.GRAD_COHORT_VERSIONS;
+      else process.env.GRAD_COHORT_VERSIONS = prevCohortEnv;
+    }
   });
 });

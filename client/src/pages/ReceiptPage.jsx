@@ -396,6 +396,26 @@ function ReceiptPageInner({ token }) {
           </div>
         )}
 
+        {processing && invoice.heldReport && (
+          <div
+            role="note"
+            data-testid="receipt-held-wdo-report-notice"
+            className="waves-no-print"
+            style={{
+              marginBottom: SP.md,
+              padding: '12px 14px',
+              borderRadius: RADIUS.input,
+              background: '#F4F4F5',
+              border: `1px solid ${DOC.border}`,
+              color: DOC.ink,
+              fontSize: FS.body,
+              lineHeight: LH.body,
+            }}
+          >
+            Your WDO inspection report will email automatically as soon as your bank transfer clears (typically 3–5 business days).
+          </div>
+        )}
+
         {consentFailed && (
           <div className="waves-no-print" style={{
             marginBottom: SP.md,

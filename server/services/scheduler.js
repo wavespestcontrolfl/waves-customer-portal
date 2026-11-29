@@ -4628,6 +4628,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const { recoverSuggestionHoldingStates, expireStaleSuggestions } = require('./sms-suggest-mode');
       const { reconcileAutoSendClaims } = require('./sms-auto-send');
+      const { enforceAutoSendDemotions } = require('./sms-graduation');
       await runExclusive('sms-suggest-expiry', async () => {
         await recoverSuggestionHoldingStates();
         if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
@@ -4635,6 +4636,7 @@ function initScheduledJobs() {
         // 'sending' by a crash must be reconciled even if the gate was since
         // turned off (a turned-off gate just stops NEW claims).
         await reconcileAutoSendClaims();
+        await enforceAutoSendDemotions();
       });
     } catch (err) {
       logger.error(`SMS suggestion recovery/expiry sweep failed: ${err.message}`);
@@ -11216,6 +11218,22 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Email area-intel recompute tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // DAILY 7:33 AM ET — Gmail Postmaster Tools v2 deliverability & spam-rate
+  // monitor (read-only, $0 Google API). Gracefully no-ops until the
+  // postmaster.traffic.readonly OAuth scope is granted. See
+  // server/services/email/postmaster-tools.js.
+  cron.schedule('33 7 * * *', async () => {
+    try {
+      const result = await runExclusive('postmaster-tools-daily', () =>
+        require('./email/postmaster-tools').runDailyPostmasterCheck());
+      if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+        logger.info(`[postmaster-tools] daily check: checked=${result.checked} alerted=${result.alerted} closed=${result.closed}`);
+      }
+    } catch (err) {
+      logger.error(`[postmaster-tools] daily check tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

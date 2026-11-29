@@ -85,6 +85,14 @@ fallback until an approved manual primary-property change freezes it. Contact
 recipients, third-party Bill-To authority, amounts, and permanent receipt tokens
 are unchanged; snapshots remain authoritative when the rollout gate is off.
 
+Held WDO report payment disclosure (owner 2026-11-28): `GET /api/pay/:token` and
+`GET /api/receipt/:token` include a read-only boolean `invoice.heldReport` (`true`
+only when a linked `wdo_inspection` project has `report_hold_status` in
+`['held', 'releasing']`, else `false`). It exposes no report findings, tokens,
+or project IDs and drives only the passive card-vs-ACH clearance timing notice on
+the pay page and the ACH processing receipt view. No new route, write, auth,
+header, or rate-limit change.
+
 Legacy service-report PDFs (owner 2026-10-26): `GET /api/reports/:token`
 uses the shared Field document layout for records whose template version is
 not `service_report_v1`, including null versions. The PDF retains its existing
@@ -1030,7 +1038,17 @@ not the route,
 persisted offers; a combined visit includes its billed packet members, matched
 by packet and customer identity. Unrelated visits and payer-billed invoices
 never expose homeowner credit terms), `/api/contracts/:token`, `/api/booking/*`,
-`/api/public/estimates/:token/ask`,
+`/api/public/estimates/:token/ask` (in addition to the per-IP 20/min limiter,
+paid-LLM answers enforce an atomic Postgres-backed daily budget in
+`public_llm_daily_usage` per Eastern calendar day: 40 per estimate
+(`PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK_PER_ESTIMATE`), 120 per IPv6-/64/IPv4 hash
+(`PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK_PER_IP`), and 1,000 globally
+(`PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK`). Deterministic rule answers — quote-required
+billing, per-service guarantee terms, Bora-Care, and pesticide/product/safety
+questions — bypass the budget and never consume quota. Quota is reserved
+atomically across all three buckets immediately before the first paid model
+call (no counter increments if any bucket is at its limit), and fails closed on
+counter/DB errors, returning `429` with the shared `DAILY_LIMIT_MESSAGE`),
 `/api/public/estimates/:token/find-slots`,
 `/api/public/estimates/:token/available-slots`, `/reserve` and
 `/reserve/:scheduledServiceId/extend` (the recurring
@@ -9334,8 +9352,17 @@ ID would pay for — `get_invoice_history` (amounts), `get_message_history` and
 (what a technician found inside the home) — require attestation A, as do the
 balance FIGURE (in the KNOWN CALLER block AND `get_account_overview` — the
 amount is not even FETCHED unattested), the visit SUMMARY lines in
-`get_service_history` (report detail through another door), and the session's
-recent-texts block (not fetched at all without it). Enforced in
+`get_service_history` (report detail through another door), the session's
+recent-texts block, and the session's recent-emails block (last 30 days, up to
+3 messages: date, direction, and `voiceSafeText`-scrubbed subject/body — URLs,
+tokens, PANs, access codes, and prompt-injection lines stripped — injected strictly
+in the user-role `dataTurn`, never in `system`; full-tier + STIR/SHAKEN attestation A
+only, single-recipient non-CC/BCC correspondence with an email uniquely owned by this
+active account, Gmail `SENT`-without-`INBOX` plus direct customer linkage or exclusive
+predating customer thread ownership required for staff replies (withholding any reply whose
+account ownership is uncertain after email reassignment), strict `hasAlignedAuth` + allowed
+classification + direct customer linkage on inbound mail, excluding `DRAFT`/`SPAM`/`TRASH`,
+and not fetched at all without full-tier attestation). Enforced in
 `relay-tools.ATTESTATION_ONLY_TOOLS` BEFORE the tool runs, so a new sensitive
 tool cannot be added without deciding which side of the line it is on; fails
 closed on a missing flag. When gating a read, gate EVERY reader of the same

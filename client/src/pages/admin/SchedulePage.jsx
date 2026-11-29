@@ -64,7 +64,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
-import AutoDispatchLockBox, { autoDispatchLockSeed } from "../../components/schedule/AutoDispatchLockBox";
+import AutoDispatchLockBox, { autoDispatchLockSaveValue, autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
 import { elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
@@ -3266,6 +3266,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       currentWindowStart !== initialWindowStart) &&
     !!currentWindowStart;
   const moveNotifyOffered = scheduleMoved;
+  const autoDispatchCovered = isCoveredByAskedTime(service, {
+    moveNotifyOffered,
+    customerAskedTime,
+    hasWindowStart: Boolean(currentWindowStart),
+  });
 
   // See lineDiscountSaveBlocked's own comment for the compounding hazard
   // this guards against. Also the ONE condition (interaction between the
@@ -3598,7 +3603,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         body: JSON.stringify({
           ...form,
           // The auto-dispatch box and the value it opened with; the server acts only on a flip.
-          autoDispatchLocked,
+          autoDispatchLocked: autoDispatchLockSaveValue(autoDispatchLocked, autoDispatchLockedSeed, autoDispatchCovered),
           autoDispatchLockedWas: autoDispatchLockedSeed,
           // A shared stop: the server runs the choice in this one request.
           comboMove: comboSlotChanged ? comboMove : undefined,
@@ -6247,6 +6252,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 onChange={setAutoDispatchLocked}
                 disabled={saving}
                 helperColor={D.muted}
+                coveredByAskedTime={autoDispatchCovered}
                 rowProps={{ style: { marginBottom: 14 } }}
               />
               <div
