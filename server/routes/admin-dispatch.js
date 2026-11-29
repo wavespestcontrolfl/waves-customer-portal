@@ -7359,6 +7359,19 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
   return out;
 }
 
+const TERMINAL_DISPATCH_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show']);
+
+async function plannedArrivalForJobRow(row) {
+  if (!row || TERMINAL_DISPATCH_STATUSES.has(row.status) || !row.tech_id || !row.window_start || !row.scheduled_date) {
+    return { planned_arrival_min: null, planned_minutes: null };
+  }
+  const jobDateStr = row.scheduled_date instanceof Date
+    ? row.scheduled_date.toISOString().slice(0, 10)
+    : String(row.scheduled_date).slice(0, 10);
+  const plannedMap = await loadPlannedArrivalsForTechDay(row.tech_id, jobDateStr);
+  return plannedMap.get(String(row.job_id)) || { planned_arrival_min: null, planned_minutes: null };
+}
+
 // GET /api/admin/dispatch/jobs/:id — drawer hydration.
 //
 // Richer payload than dispatch:job_update (the broadcast event):
@@ -7428,14 +7441,7 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
 
     const lat = row.svc_lat == null ? (row.cust_lat == null ? null : Number(row.cust_lat)) : Number(row.svc_lat);
     const lng = row.svc_lng == null ? (row.cust_lng == null ? null : Number(row.cust_lng)) : Number(row.svc_lng);
-    const jobDateStr = row.scheduled_date instanceof Date
-      ? row.scheduled_date.toISOString().slice(0, 10)
-      : (row.scheduled_date ? String(row.scheduled_date).slice(0, 10) : null);
-    const terminalJobStatus = ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'].includes(row.status);
-    const plannedMap = !terminalJobStatus && row.tech_id && jobDateStr && row.window_start
-      ? await loadPlannedArrivalsForTechDay(row.tech_id, jobDateStr)
-      : new Map();
-    const planned = plannedMap.get(String(row.job_id)) || null;
+    const planned = await plannedArrivalForJobRow(row);
 
     return res.json({
       id: row.job_id,
@@ -7454,8 +7460,8 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       scheduled_date: row.scheduled_date,
       window_start: row.window_start || null,
       window_end: row.window_end || null,
-      planned_arrival_min: planned ? planned.planned_arrival_min : null,
-      planned_minutes: planned ? planned.planned_minutes : null,
+      planned_arrival_min: planned.planned_arrival_min,
+      planned_minutes: planned.planned_minutes,
       notes: row.notes || null,
       internal_notes: row.internal_notes || null,
       updated_at: row.updated_at,

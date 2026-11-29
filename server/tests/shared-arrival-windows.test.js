@@ -383,7 +383,6 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       jest.resetModules();
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       const a = makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 });
-      const b = makeStop('b', '09:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2 });
 
       jest.doMock('../services/rebooker', () => ({
         probeMoveConflicts: jest.fn().mockResolvedValue({

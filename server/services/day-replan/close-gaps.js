@@ -201,12 +201,9 @@ function hourFree(input, hour) {
     if (blocked.has(h)) return false;
     needHours.push(h);
   }
-  if (maxPerHour <= 1) {
-    const held = new Set();
-    for (const g of groups) if (g !== group) for (const r of g) for (const h of rowHours(r)) held.add(h);
-    return needHours.every((h) => !held.has(h));
-  }
-  return hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour);
+  if (maxPerHour > 1) return hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour);
+  const held = new Set(groups.filter((g) => g !== group).flatMap((g) => g.flatMap((r) => rowHours(r))));
+  return needHours.every((h) => !held.has(h));
 }
 
 function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {

@@ -286,6 +286,16 @@ function candidateSequences(physicalStops, allowEqualHourPermutations) {
   return seqs;
 }
 
+function evaluateSharedSequence(seq, { origin, departureMin, marginMin, blockedIntervals, returnByMin }) {
+  const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, seq, {
+    startMin: departureMin, origin, end: origin, reportLate: true, blockedIntervals,
+  });
+  if (!sim) return { ok: false, reason: 'simulation_failed' };
+  if (!arrivalsKeepMargin(sim, seq, marginMin)) return { ok: false, reason: 'arrival_margin_exceeded' };
+  if (returnByMin != null && sim.returnAtMin > returnByMin) return { ok: false, reason: 'past_return_cutoff' };
+  return { ok: true, sim, seq };
+}
+
 /**
  * Certify that a technician-day's stops satisfy every Phase 1 shared-window
  * invariant under the free GPS-fitted drive clock (zero Google calls).
@@ -303,21 +313,16 @@ function routeFitsSharedHour({
   if (!Array.isArray(stops) || stops.length === 0) return { fits: false, reason: 'no_stops' };
   const precheck = precheckStopsForSharedRoute(stops);
   if (precheck) return { fits: false, reason: precheck };
-  const ordered = currentOrder(stops);
-  const physical = collapsePhysicalStops(ordered);
+  const physical = collapsePhysicalStops(currentOrder(stops));
   const occ = checkSharedHourOccupancy(physical, { maxPerHour });
   if (!occ.ok) return { fits: false, reason: occ.reason, hour: occ.hour };
-  const seqs = candidateSequences(physical, allowEqualHourPermutations);
+  const simOpts = { origin, departureMin, marginMin, blockedIntervals, returnByMin };
   let best = null;
   let lastFail = 'arrival_margin_exceeded';
-  for (const seq of seqs) {
-    const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, seq, {
-      startMin: departureMin, origin, end: origin, reportLate: true, blockedIntervals,
-    });
-    if (!sim) { lastFail = 'simulation_failed'; continue; }
-    if (!arrivalsKeepMargin(sim, seq, marginMin)) { lastFail = 'arrival_margin_exceeded'; continue; }
-    if (returnByMin != null && sim.returnAtMin > returnByMin) { lastFail = 'past_return_cutoff'; continue; }
-    if (!best || sim.travelMin < best.sim.travelMin) best = { sim, seq };
+  for (const seq of candidateSequences(physical, allowEqualHourPermutations)) {
+    const verdict = evaluateSharedSequence(seq, simOpts);
+    if (!verdict.ok) { lastFail = verdict.reason; continue; }
+    if (!best || verdict.sim.travelMin < best.sim.travelMin) best = verdict;
   }
   if (!best) return { fits: false, reason: lastFail };
   return {
