@@ -206,6 +206,7 @@ describe('standard job costing', () => {
       for (const name of [
         'Rodent Control Service', 'Rodent Pest Control', 'Rodent Trapping & Sanitation Service',
         'Rodent Sanitation', 'Attic Sanitation', 'Rodent Trapping & Attic Cleanup',
+        'Rodent Bait Station Setup Fee', 'Termite Bait Station Setup',
         'Termite Inspection', 'Termite Bait Station Inspection', 'Pest Control Inspection',
         'WDO Renewal', 'Bed Bug Treatment', 'Wildlife Exclusion', 'Rodent Exclusion',
         'Termite Bait System Installation', 'Mosquito Misting System Installation',
