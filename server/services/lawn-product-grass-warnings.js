@@ -26,7 +26,11 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     pattern: '\\bcelsius\\b',
     restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass. Do not spray on Bahia or carpetgrass patches.',
+    restrictedMessage: 'Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.',
+    restrictedByGrass: Object.freeze({
+      bahia: 'Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.',
+      carpetgrass: 'Celsius WG kills carpetgrass. Do not spray on carpetgrass patches.',
+    }),
     cautionMessage: '',
     unknownGrassMessage: 'Check grass first: Celsius WG is NOT labeled for Bahiagrass and kills carpetgrass.',
   }),
@@ -82,7 +86,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     pattern: '\\brecognition\\b',
     restrictOn: Object.freeze(['bahia']),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia']),
-    restrictedMessage: 'Recognition: not in Waves Bahia program — verify turf label before using on Bahiagrass.',
+    restrictedMessage: 'Recognition (Waves policy): do not use on Bahiagrass (not in Waves Bahia program).',
     cautionByGrass: Object.freeze({
       st_augustine: 'Recognition: do NOT use on ProVista, Captiva, or Seville St. Augustine cultivars; pair with Fusilade II only for eligible bermuda-suppression accounts.',
       bermuda: 'Recognition: safe alone per label, EXCEPT do NOT tank-mix with Fusilade II on Bermudagrass (the tank mix suppresses/kills Bermuda).',
@@ -163,7 +167,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     cautionOn: Object.freeze(['bermuda']),
     restrictedMessage: '',
     cautionMessage: 'Headway (liquid) on Bermudagrass: label max is 3 fl oz per 1,000 sq ft every 30 days (avoid spraying >90°F on stressed turf).',
-    unknownGrassMessage: '',
+    unknownGrassMessage: 'Check grass first: Headway (liquid) on Bermudagrass is max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf).',
   }),
   Object.freeze({
     key: 'dismiss',
@@ -251,7 +255,9 @@ function grassBriefWarnings({ grassType = null, otherGrasses = [] } = {}) {
 
 function messageForGrass(rule, grass) {
   if (!grass) return '';
-  if (rule.restrictOn.includes(grass) && rule.restrictedMessage) return rule.restrictedMessage;
+  if (rule.restrictOn.includes(grass)) {
+    return rule.restrictedByGrass?.[grass] || rule.restrictedMessage || '';
+  }
   if (rule.cautionOn.includes(grass)) return rule.cautionByGrass?.[grass] || rule.cautionMessage || '';
   return '';
 }
@@ -299,13 +305,20 @@ function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
 }
 
 async function visitMatchesProfileAddress(svc, knex) {
-  if (!svc?.service_address_line1) return true;
+  if (!svc?.service_address_line1 && !svc?.source_estimate_id) return true;
   if (typeof knex !== 'function') return false;
-  const { visitAtCustomerHome } = require('./stamped-address');
+  const linkage = require('./estimate-property-linkage');
+  const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
+  let failed = false;
+  const scope = await resolveVisitPropertyScope(svc, knex, { onLookupFailure: () => { failed = true; } });
+  if (failed) return false;
+  if (!scope?.hasEvidence) return true;
+  if (!scope.key) return false;
   const ref = svc.property_id
     ? await knex('customer_properties').where({ id: svc.property_id }).first('address_line1', 'address_line2', 'city', 'zip')
     : await knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
-  return Boolean(ref && visitAtCustomerHome({ ...svc, ...ref }));
+  const refKey = ref ? linkage.normalizedStampedStreet(ref.address_line1, ref.address_line2, ref.city, ref.zip) : null;
+  return Boolean(refKey && !linkage.scopeKeyLacksLocality(refKey) && sameResolvedProperty(scope.key, refKey));
 }
 
 async function loadVisitGrassProfile(svc, knex) {

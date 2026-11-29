@@ -46,6 +46,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     }
     expect(matchMessages(ctx.rules, 'Certainty Turf Herbicide')[0]).toMatch(/Waves policy/i);
     expect(matchMessages(ctx.rules, 'Certainty Turf Herbicide')[0]).not.toMatch(/NOT labeled for Bahiagrass/i);
+    expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/Waves policy.*do not use on Bahiagrass/i);
   });
 
   test('Bermuda lawns warn on Waves-policy Atrazine, Recognition + Fusilade tank mix, Fusilade II, Segment II, and liquid Headway 30-day cap without flagging Headway G or Monument/Tribute Total', () => {
@@ -103,6 +104,8 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
       expect(matchMessages(ctx.rules, 'Drive XLR8')[0]).toMatch(/Check grass first/i);
       expect(matchMessages(ctx.rules, 'Recognition')[0]).toMatch(/Fusilade II on Bermudagrass/i);
       expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue/i);
+      expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
+      expect(matchMessages(ctx.rules, 'Headway G')).toEqual([]);
       expect(matchMessages(ctx.rules, 'Dismiss 64 oz')[0]).toMatch(/85°F/i);
     }
   });
@@ -142,21 +145,31 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(ctx.rules.length).toBeGreaterThan(5);
   });
 
-  test('stamped visit address at another property falls back to unknown-grass warnings', async () => {
+  test('stamped visit address or source_estimate_id at another property falls back to unknown-grass warnings', async () => {
     loadLawnLimitFlags.mockResolvedValue({ grassKey: 'st_augustine', otherGrasses: [] });
-    const mockKnex = jest.fn(() => ({
+    const mockKnex = jest.fn((table) => ({
       where: () => ({
-        first: async () => ({ address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34231' }),
+        first: async () => (table === 'estimates'
+          ? { address: '999 Oak Ave, Sarasota, FL 34231' }
+          : { address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34231' }),
       }),
     }));
-    const ctx = await buildGrassProductWarningContext({
+    const stamped = await buildGrassProductWarningContext({
       id: 'v-other',
       customer_id: 'c1',
       service_address_line1: '999 Oak Ave',
       service_address_city: 'Sarasota',
       service_address_zip: '34231',
     }, mockKnex);
-    expect(ctx.grassLabel).toBe('Unknown');
-    expect(matchMessages(ctx.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
+    expect(stamped.grassLabel).toBe('Unknown');
+    expect(matchMessages(stamped.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
+
+    const est = await buildGrassProductWarningContext({
+      id: 'v-est',
+      customer_id: 'c1',
+      source_estimate_id: 'est-99',
+    }, mockKnex);
+    expect(est.grassLabel).toBe('Unknown');
+    expect(matchMessages(est.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
   });
 });

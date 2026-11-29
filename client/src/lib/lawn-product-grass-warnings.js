@@ -10,8 +10,13 @@ function matchesRule(rule, productName) {
   }
 }
 
-function shouldSkipCarpetgrass(rule, message, skipCarpetgrass) {
-  return Boolean(skipCarpetgrass && rule.key === 'celsius_wg' && /carpetgrass/i.test(message) && !/bahiagrass/i.test(message));
+function dedupeCarpetgrassMessage(rule, message, skipCarpetgrass) {
+  if (!skipCarpetgrass || rule.key !== 'celsius_wg') return message;
+  return message
+    .replace(/\s*Celsius WG kills carpetgrass\. Do not spray on carpetgrass patches\.\s*/gi, ' ')
+    .replace(/\s*and kills carpetgrass\b/gi, '')
+    .replace(/\s+([.,])/g, '$1')
+    .trim();
 }
 
 export function grassWarningsForProduct(grassProductWarnings, productName, { skipCarpetgrass = false } = {}) {
@@ -23,8 +28,8 @@ export function grassWarningsForProduct(grassProductWarnings, productName, { ski
   const messages = [];
   for (const rule of rules) {
     if (!matchesRule(rule, productName)) continue;
-    const msg = String(rule.message).trim();
-    if (!msg || seen.has(msg) || shouldSkipCarpetgrass(rule, msg, skipCarpetgrass)) continue;
+    const msg = dedupeCarpetgrassMessage(rule, String(rule.message).trim(), skipCarpetgrass);
+    if (!msg || seen.has(msg)) continue;
     seen.add(msg);
     messages.push(msg);
   }

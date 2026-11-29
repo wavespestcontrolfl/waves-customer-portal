@@ -38,13 +38,22 @@ describe('grassWarningsForProduct', () => {
     expect(grassWarningsForProduct(sampleRules, '')).toEqual([]);
   });
 
-  it('keeps bahia warning even if carpetgrassCelsiusWarning is shown separately, and skips pure carpetgrass duplicate when skipCarpetgrass is set', () => {
+  it('deduplicates carpetgrass warning when carpetgrassCelsiusWarning is shown separately, while preserving Bahia caution', () => {
     const carpetOnly = {
-      rules: [{ key: 'celsius_wg', pattern: '\\bcelsius\\b', message: 'Celsius WG kills carpetgrass.' }],
+      rules: [{ key: 'celsius_wg', pattern: '\\bcelsius\\b', message: 'Celsius WG kills carpetgrass. Do not spray on carpetgrass patches.' }],
+    };
+    const both = {
+      rules: [{ key: 'celsius_wg', pattern: '\\bcelsius\\b', message: 'Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia. Celsius WG kills carpetgrass. Do not spray on carpetgrass patches.' }],
+    };
+    const unknownBoth = {
+      rules: [{ key: 'celsius_wg', pattern: '\\bcelsius\\b', message: 'Check grass first: Celsius WG is NOT labeled for Bahiagrass and kills carpetgrass.' }],
     };
     expect(grassWarningsForProduct(carpetOnly, 'Celsius WG', { skipCarpetgrass: true })).toEqual([]);
-    expect(grassWarningsForProduct(sampleRules, 'Celsius WG', { skipCarpetgrass: true })).toEqual([
-      'Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass.',
+    expect(grassWarningsForProduct(both, 'Celsius WG', { skipCarpetgrass: true })).toEqual([
+      'Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.',
+    ]);
+    expect(grassWarningsForProduct(unknownBoth, 'Celsius WG', { skipCarpetgrass: true })).toEqual([
+      'Check grass first: Celsius WG is NOT labeled for Bahiagrass.',
     ]);
   });
 
