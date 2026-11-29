@@ -61,21 +61,21 @@
     "recurring": {
       "tier": "Platinum",
       "discount": 0.2,
-      "annualBeforeDiscount": 2922,
+      "annualBeforeDiscount": 2889,
       "annualAfterDiscount": 2337.6,
       "monthlyTotal": 194.8,
-      "savings": 584.4,
+      "savings": 551.4,
       "serviceCount": 4
     },
     "results": {
       "lawn": [
         {
-          "mo": 51.56,
+          "mo": 50,
           "recommended": false,
           "name": "9x applications/yr"
         },
         {
-          "mo": 68.75,
+          "mo": 66,
           "recommended": true,
           "name": "12x applications/yr"
         }

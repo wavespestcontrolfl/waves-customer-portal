@@ -277,7 +277,7 @@ function MinimumPerApplicationNote({ amount }) {
   if (!(amount > 0)) return null;
   const shown = Number.isInteger(amount) ? `$${amount}` : fmtMoney(amount);
   return (
-    <div data-testid="minimum-after-discount-note" style={{ fontSize: 13, color: CUSTOMER_SURFACE.muted, marginTop: 6 }}>
+    <div data-testid="minimum-after-discount-note" style={{ fontSize: 14, color: CUSTOMER_SURFACE.muted, marginTop: 6 }}>
       {`${shown}/application minimum applies`}
     </div>
   );
