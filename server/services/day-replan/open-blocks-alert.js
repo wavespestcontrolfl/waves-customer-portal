@@ -386,7 +386,7 @@ async function closeEarlier(conn, keepKey) {
   return closeAdminAlertKeys(conn, keys, 'next_morning_replaces', { resolution: 'A newer morning\'s open blocks replaced it.' });
 }
 
-async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
+async function buildOpenBlocksSnapshot({ conn = db, now = new Date() } = {}) {
   const fresh = await latestRows(conn, now);
   // No fresh run: the hour-grid days are still counted; the detail says the planned days are missing.
   if (!fresh) logger.warn('[open-blocks] no fresh re-plan run with close-gaps numbers; only days with no stop or one are counted');
@@ -406,6 +406,14 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
   }
   const names = await techNamesFor(conn, [...new Set([...planned, ...unplanned].map((r) => String(r.technician_id)))]);
   const sum = summarize(planned, names, unplanned);
+  const listed = sum.blocks.slice(0, MAX_DETAIL_BLOCKS);
+  const rain = sum.biggest ? await rainFor(now) : null;
+  const fill = sum.biggest ? await fillFor(conn, listed, now, rulesRead, rain) : null;
+  return { fresh, sum, listed, rain, fill, rulesRead };
+}
+
+async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
+  const { fresh, sum, listed, rain, fill, rulesRead } = await buildOpenBlocksSnapshot({ conn, now });
   const key = `${KEY_PREFIX}${etDateString(now)}`;
   if (!sum.biggest) {
     // "No open hour" is a finding only when the day rules were read: else nothing was measured, so the earlier rows
@@ -414,9 +422,6 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
     const closed = await closeEarlier(conn, null);
     return { status: 'no_open_hours', closed, ...(fresh ? {} : { noRun: true }) };
   }
-  const listed = sum.blocks.slice(0, MAX_DETAIL_BLOCKS);
-  const rain = await rainFor(now);
-  const fill = await fillFor(conn, listed, now, rulesRead, rain);
   const detail = detailText(sum, fill, rain);
   const posted = await raiseAdminAlert('schedule', alertSpec(sum, fill), {
     bell: true,
@@ -433,5 +438,6 @@ async function runOpenBlocksAlert({ conn = db, now = new Date() } = {}) {
 
 module.exports = {
   runOpenBlocksAlert,
+  buildOpenBlocksSnapshot,
   _internals: { summarize, alertSpec, detailText, fillSummary, fillMetadata, rainLines, rainMetadata, dayLabel, clock, span, freedMin, standing, hourGridBlocks, unplannedDays, eligibility, workable, KEY_PREFIX },
 };

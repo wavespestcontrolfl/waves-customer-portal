@@ -1,0 +1,86 @@
+const { getOpenHoursBoard, _internals } = require('../services/day-replan/open-hours-board');
+
+jest.mock('../services/day-replan/open-blocks-alert', () => {
+  const actual = jest.requireActual('../services/day-replan/open-blocks-alert');
+  return {
+    ...actual,
+    buildOpenBlocksSnapshot: jest.fn(),
+  };
+});
+
+const { buildOpenBlocksSnapshot } = require('../services/day-replan/open-blocks-alert');
+
+function mockConn({ estimates = [], leads = [], visits = [] } = {}) {
+  const rowsByTable = { estimates, leads, scheduled_services: visits };
+  return (tableRaw) => {
+    const table = String(tableRaw).split(' ')[0];
+    const rows = rowsByTable[table] || [];
+    const chain = {
+      leftJoin: () => chain,
+      whereIn: () => chain,
+      select: async () => rows,
+    };
+    return chain;
+  };
+}
+
+describe('open-hours-board', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('enriches matched estimates, leads, and movable visits with customer contact, price, and Waves-only draftText', async () => {
+    buildOpenBlocksSnapshot.mockResolvedValue({
+      fresh: [{ run_id: 'r1' }],
+      sum: { totalMin: 180, slots: 2, blocks: [{ day: '2026-11-30', techId: 't1', techName: 'Adam', start: 600, end: 780, min: 180, source: 'plan' }] },
+      listed: [{ day: '2026-11-30', techId: 't1', techName: 'Adam', start: 600, end: 780, min: 180, source: 'plan' }],
+      fill: {
+        checked: 2,
+        fitted: 1,
+        leads: { checked: 1, fitted: 1 },
+        visits: { checked: 1, fitted: 1, remindersOff: 0, sharedDay: 0 },
+        rain: { checked: true, leftOut: 0 },
+        byBlock: [[
+          { kind: 'estimate', id: 'est-1', name: 'Sam Taylor', label: 'Quarterly Pest', length: 60, onSiteMin: 25, addedDriveMin: 4, windowStart: '10:00', startMin: 600, endMin: 660 },
+          { kind: 'visit', id: 'vis-1', name: 'Pat Lee', label: 'Bi-Monthly Pest', length: 60, onSiteMin: 25, addedDriveMin: 6, windowStart: '11:00', startMin: 660, endMin: 720, from: { day: '2026-12-03', start: 780 } },
+        ]],
+      },
+    });
+
+    const conn = mockConn({
+      estimates: [{ id: 'est-1', customer_id: 'cust-1', token: 'tok1', monthly_total: 40, onetime_total: 99, cust_phone: '+19415550100', cust_city: 'Bradenton' }],
+      visits: [{ id: 'vis-1', customer_id: 'cust-2', price: 115, cust_phone: '+19415550200', cust_city: 'Sarasota' }],
+    });
+
+    const board = await getOpenHoursBoard({ conn, now: new Date('2026-11-29T12:00:00Z') });
+
+    expect(board.totalOpenHours).toBe(3);
+    expect(board.slots).toBe(2);
+    expect(board.blocks).toHaveLength(1);
+    expect(board.blocks[0].candidates).toHaveLength(2);
+
+    const [est, visit] = board.blocks[0].candidates;
+    expect(est.customerId).toBe('cust-1');
+    expect(est.priceDollars).toBe(139);
+    expect(est.draftText).toContain('Waves');
+    expect(est.draftText).not.toMatch(/Waves Pest Control|Adam/i);
+
+    expect(visit.customerId).toBe('cust-2');
+    expect(visit.priceDollars).toBe(115);
+    expect(visit.from.day).toBe('2026-12-03');
+    expect(visit.draftText).toContain('move your Bi-Monthly Pest up');
+  });
+
+  test('returns empty candidates safely when no fill matches or blocks exist', async () => {
+    buildOpenBlocksSnapshot.mockResolvedValue({
+      fresh: null,
+      sum: { totalMin: 0, slots: 0, blocks: [] },
+      listed: [],
+      fill: null,
+    });
+    const board = await getOpenHoursBoard({ conn: mockConn(), now: new Date('2026-11-29T12:00:00Z') });
+    expect(board.blocks).toEqual([]);
+    expect(board.totalOpenMin).toBe(0);
+    expect(_internals.estimatePriceDollars({ monthly_total: 0, annual_total: 480 })).toBe(480);
+  });
+});

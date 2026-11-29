@@ -1,0 +1,153 @@
+/**
+ * Interactive Fill Open Hours board (admin-only, read-only, $0/mo).
+ *
+ * Consumes the shared morning snapshot (`open-blocks-alert.js` + `fill-list.js`)
+ * and enriches each fitted candidate with customer contact, price, and a
+ * Waves-only prefill SMS draft for the Communications composer. Zero paid map
+ * calls, zero automatic customer messages, and zero visit moves.
+ */
+const db = require('../../models/db');
+const { buildOpenBlocksSnapshot, _internals: { dayLabel, clock, span } } = require('./open-blocks-alert');
+
+const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
+
+function estimatePriceDollars(row) {
+  const rec = Number(row?.monthly_total || 0) || Number(row?.annual_total || 0);
+  const one = Number(row?.onetime_total || 0);
+  const total = rec + one;
+  return total > 0 ? Math.round(total) : null;
+}
+
+function servicePriceDollars(row) {
+  const n = Number(row?.price);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+function buildDraftText(item, block) {
+  const hi = firstName(item.name) ? `Hi ${firstName(item.name)}, ` : 'Hi, ';
+  const day = dayLabel(block.day);
+  const time = item.windowStart ? clock(Number(item.windowStart.slice(0, 2)) * 60 + Number(item.windowStart.slice(3, 5))) : clock(block.start);
+  if (item.kind === 'visit') {
+    return `${hi}this is Waves. We have an opening near you on ${day} around ${time} if you want to move your ${item.label || 'visit'} up. Want that spot?`;
+  }
+  if (item.kind === 'lead') {
+    return `${hi}this is Waves. We have an opening near you on ${day} around ${time} for your free Waves Assessment. Want us to hold that hour?`;
+  }
+  return `${hi}this is Waves. We have an opening near you on ${day} around ${time} to start your ${item.label || 'service'}. Want that spot?`;
+}
+
+async function loadCandidateContext(conn, items) {
+  const estimateIds = [...new Set(items.filter((i) => i.kind === 'estimate').map((i) => i.id))];
+  const leadIds = [...new Set(items.filter((i) => i.kind === 'lead').map((i) => i.id))];
+  const visitIds = [...new Set(items.filter((i) => i.kind === 'visit').map((i) => i.id))];
+
+  const [estimates, leads, visits] = await Promise.all([
+    estimateIds.length
+      ? conn('estimates as e')
+        .leftJoin('customers as c', 'c.id', 'e.customer_id')
+        .whereIn('e.id', estimateIds)
+        .select('e.id', 'e.customer_id', 'e.token', 'e.customer_phone', 'e.monthly_total', 'e.annual_total', 'e.onetime_total', 'c.phone as cust_phone', 'c.city as cust_city')
+      : [],
+    leadIds.length
+      ? conn('leads as l')
+        .leftJoin('customers as c', 'c.id', 'l.customer_id')
+        .whereIn('l.id', leadIds)
+        .select('l.id', 'l.customer_id', 'l.phone', 'l.city', 'c.phone as cust_phone', 'c.city as cust_city')
+      : [],
+    visitIds.length
+      ? conn('scheduled_services as ss')
+        .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+        .whereIn('ss.id', visitIds)
+        .select('ss.id', 'ss.customer_id', 'ss.price', 'c.phone as cust_phone', 'c.city as cust_city')
+      : [],
+  ]);
+
+  return {
+    estimate: new Map(estimates.map((r) => [String(r.id), r])),
+    lead: new Map(leads.map((r) => [String(r.id), r])),
+    visit: new Map(visits.map((r) => [String(r.id), r])),
+  };
+}
+
+function fromSummary(from) {
+  if (!from) return null;
+  return {
+    day: from.day,
+    dayLabel: dayLabel(from.day),
+    startMin: from.start,
+    startLabel: from.start == null ? null : clock(from.start),
+  };
+}
+
+function priceForItem(kind, row) {
+  if (kind === 'estimate') return estimatePriceDollars(row);
+  return kind === 'visit' ? servicePriceDollars(row) : null;
+}
+
+function formatItem(item, block, ctxMap) {
+  const row = ctxMap[item.kind]?.get(String(item.id)) || null;
+  return {
+    kind: item.kind,
+    id: item.id,
+    name: item.name || 'No name on file',
+    label: item.label,
+    lengthMin: item.length,
+    onSiteMin: item.onSiteMin || item.length,
+    addedDriveMin: item.addedDriveMin,
+    windowStart: item.windowStart,
+    startMin: item.startMin,
+    endMin: item.endMin,
+    inRain: Boolean(item.inRain),
+    from: fromSummary(item.from),
+    customerId: row?.customer_id || null,
+    phone: row?.cust_phone || row?.phone || row?.customer_phone || null,
+    city: row?.cust_city || row?.city || null,
+    priceDollars: priceForItem(item.kind, row),
+    estimateToken: item.kind === 'estimate' ? row?.token || null : null,
+    draftText: buildDraftText(item, block),
+  };
+}
+
+async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
+  const { fresh, sum, listed, fill } = await buildOpenBlocksSnapshot({ conn, now });
+  const rawByBlock = fill && !fill.error && Array.isArray(fill.byBlock) ? fill.byBlock : listed.map(() => []);
+  const allItems = rawByBlock.flat();
+  const ctxMap = allItems.length ? await loadCandidateContext(conn, allItems) : { estimate: new Map(), lead: new Map(), visit: new Map() };
+
+  const blocks = listed.map((block, i) => ({
+    day: block.day,
+    dayLabel: dayLabel(block.day),
+    techId: block.techId,
+    techName: block.techName || 'Technician',
+    startMin: block.start,
+    startLabel: clock(block.start),
+    endMin: block.end,
+    endLabel: clock(block.end),
+    openMin: block.min,
+    openSpan: span(block.min),
+    source: block.source || null,
+    candidates: (rawByBlock[i] || []).map((item) => formatItem(item, block, ctxMap)),
+  }));
+
+  return {
+    generatedAt: now.toISOString(),
+    hasNightPlan: Boolean(fresh),
+    totalOpenMin: sum.totalMin,
+    totalOpenHours: Number((sum.totalMin / 60).toFixed(1)),
+    slots: sum.slots,
+    blockCount: sum.blocks.length,
+    fillError: fill?.error || null,
+    summary: fill && !fill.error ? {
+      estimatesChecked: fill.checked,
+      estimatesFitted: fill.fitted,
+      leadsChecked: fill.leads.checked,
+      leadsFitted: fill.leads.fitted,
+      visitsChecked: fill.visits.checked,
+      visitsFitted: fill.visits.fitted,
+      rainLeftOut: fill.rain?.leftOut || 0,
+    } : null,
+    blocks,
+  };
+}
+
+module.exports = { getOpenHoursBoard, _internals: { buildDraftText, formatItem, estimatePriceDollars, servicePriceDollars } };

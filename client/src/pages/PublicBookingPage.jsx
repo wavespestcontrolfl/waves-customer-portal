@@ -311,6 +311,7 @@ export default function PublicBookingPage() {
     setRankedSlots([]);
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     setSearchResult(null);
     setBrowseDays(null);
     // Bump the same sequence the address edit uses: any IN-FLIGHT
@@ -327,6 +328,8 @@ export default function PublicBookingPage() {
   const [rankedSlots, setRankedSlots] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const [slotMovedNotice, setSlotMovedNotice] = useState('');
+  const appliedSlotParamRef = useRef(false);
   const [contact, setContact] = useState({ firstName: '', lastName: '', phone: '', email: '' });
   const [notes, setNotes] = useState('');
   const [existingCustomerId, setExistingCustomerId] = useState(null);
@@ -403,6 +406,7 @@ export default function PublicBookingPage() {
     setRankedSlots([]);
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     setExistingCustomerId(null);
     setAddressMayMatchCustomer(false);
     setContact({ firstName: '', lastName: '', phone: '', email: '' });
@@ -566,6 +570,38 @@ export default function PublicBookingPage() {
   useEffect(() => {
     if (step === 2) loadAvailability();
   }, [step, loadAvailability]);
+
+  // Restore ?slot=YYYY-MM-DD|HH:MM from abandoned-booking recovery links once
+  // availability loads; if that hour filled, move to the next open slot at or after it.
+  useEffect(() => {
+    if (appliedSlotParamRef.current || !availability.length) return;
+    appliedSlotParamRef.current = true;
+    const raw = searchParams.get('slot');
+    if (!raw) return;
+    const [wantDate, wantTime] = raw.split('|');
+    if (!wantDate || !wantTime) return;
+    const normalizeHHMM = (t) => String(t || '').trim().slice(0, 5);
+    const day = availability.find((d) => d.date === wantDate);
+    const exact = day?.slots?.find((s) => normalizeHHMM(s.start_time) === normalizeHHMM(wantTime));
+    if (exact) {
+      setSelectedDate(day.date);
+      setSelectedSlot({ ...exact, date: day.date, fullDate: day.fullDate });
+      setSlotMovedNotice('');
+      return;
+    }
+    const openings = availability.flatMap((d) => (d.slots || []).map((sl) => ({ day: d, slot: sl })));
+    const later = openings.find(({ day: d, slot: sl }) => (
+      d.date > wantDate || (d.date === wantDate && normalizeHHMM(sl.start_time) >= normalizeHHMM(wantTime))
+    ));
+    const pick = later || openings[0];
+    if (pick) {
+      setSelectedDate(pick.day.date);
+      setSelectedSlot({ ...pick.slot, date: pick.day.date, fullDate: pick.day.fullDate });
+      setSlotMovedNotice(later
+        ? 'Your earlier time just filled, so we picked the next open slot.'
+        : 'Your earlier time just filled, so we picked the earliest open slot.');
+    }
+  }, [availability, searchParams]);
 
   // Detect existing customer by phone on step 3
   const checkExistingCustomer = useCallback(async (phone) => {
@@ -841,7 +877,7 @@ export default function PublicBookingPage() {
   const browseMin = etDateString(new Date());
   const browseMax = etDateString(addETDays(new Date(), 90));
 
-  const selectSlot = (date, slot) => { setSelectedDate(date); setSelectedSlot({ ...slot, date }); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
+  const selectSlot = (date, slot) => { setSelectedDate(date); setSelectedSlot({ ...slot, date }); setSlotMovedNotice(''); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
 
   const slotSearchBody = () => ({
     ...bookingOfferAddress(address),
@@ -890,6 +926,7 @@ export default function PublicBookingPage() {
     setBrowseError('');
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     if (!date) {
       setBrowseLoading(false);
       return;
@@ -1270,6 +1307,11 @@ export default function PublicBookingPage() {
                 full window. */}
             {!loading && (
               <>
+                {slotMovedNotice ? (
+                  <div role="status" style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', border: '1px solid #BFDBFE', color: COLORS.glassNavy, fontSize: 14 }}>
+                    {slotMovedNotice}
+                  </div>
+                ) : null}
                 <SchedulePicker
                   availability={pickedDayObj ? { days: [pickedDayObj] } : searchResult ? { days: searchResult.days } : { days: availability }}
                   rankedSlots={pickedDayObj ? null : searchResult ? searchResult.slots : rankedSlots}
