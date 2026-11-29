@@ -4600,7 +4600,7 @@ function mergeSupplementalRecurringRow(existing = {}, supplemental = {}) {
   return merged;
 }
 
-function recurringServicesWithSupplements(estResult = {}, estData = null) {
+function recurringServicesWithSupplements(estResult = {}, estData) {
   const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(estData || estResult).legacyTermiteBaitPercentDiscount === true;
   const recurring = estResult.recurring || {};
   const resultStats = estResult.results || {};
