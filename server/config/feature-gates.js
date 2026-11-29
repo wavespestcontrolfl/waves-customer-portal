@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ADS_ROUTE_FILL_LIVE=true (owner 2026-11-29: enables once-daily deterministic Google Ads Route Fill ZIP target and budget pushes from server/services/ads/route-fill.js for active route-marked Google Search campaigns; Meta Ads stays strictly read-only. Requires GATE_ADS_BUDGET_LIVE_PUSH=true too so disabling live ad pushes kills this as well. Enforces active-only, max 1 push per ET calendar day per campaign via system_settings ads.route_fill.last_push_date, Search + PRESENCE pre-flight checks, no-op suppression, fail-closed ZIP sync before raising budget, and 1% stop floor without emptying locations. Has a gate because it mutates live Google Ads spend and geo targets. Read at call time via adsRouteFillLive(), strict 'true', dark by default. Off = 100% byte-identical shadow record-only with zero Google Ads writes. Kill = unset.)
  *   GATE_ESTIMATE_SECOND_LOOK=true (owner 2026-11-29 "do these 4", Decision 4: enables approve-first sending of weekly "Second-Look" check-in emails for eligible expired residential non-termite estimates — silently extends each approved quote by 14 days [zero SMS] and sends the estimate.second_look email via EmailTemplateLibrary. Has a gate because it emails prospective customers and reopens expired quotes. Read at call time via estimateSecondLookLive(), strict 'true', dark by default. Off = preview-only GET /api/admin/estimates/second-look works, POST /api/admin/estimates/second-look/approve refuses 409 with zero emails sent and zero extensions. Kill = unset.)
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (gates the server-side GA4 Measurement Protocol offline conversion helper in server/services/analytics/ga4-measurement-protocol.js — phone_booking, estimate_accepted, job_completed_revenue — using GA4_MEASUREMENT_ID and GA4_API_SECRET with strict client_id and allowlisted non-PII params. Helper-only foundation: no booking/estimate/job producer is wired yet. Has a gate as a named instant kill switch for outbound third-party analytics calls. Read at call time via isGa4MeasurementProtocolLive(), strict 'true', dark by default. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.)
  *   GATE_CALL_PROMISE_AUTO_FULFILL=true (owner 2026-11-28 "ok go", Wave 1C: email-only [$0, no SMS] fulfillment of grounded open waves call_commitments of kind 'send_appointment_confirmation' [unambiguous single upcoming visit via canonical appointment-email.js] and 'send_report' [unambiguous single recent completed non-WDO/non-termite service report via canonical service-report/email-delivery.js], honoring cross-call DNC opt-outs [call-dnc.js], requiring strict ISO-with-zone CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER, and closing the promise ONLY on verified provider-accepted email_messages send proof via canonical refreshFulfillment. Has a gate because it emails customers. Read at call time via callPromiseAutoFulfillLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
@@ -9537,3 +9538,13 @@ function referralCreditNoticesLive() {
 }
 // GATE_REFERRAL_CREDIT_NOTICES reader, on its own line so gate PRs never conflict.
 module.exports.referralCreditNoticesLive = referralCreditNoticesLive;
+
+// GATE_ADS_ROUTE_FILL_LIVE read at CALL time (owner 2026-11-29): strict 'true', dark by default.
+// Enables once-daily deterministic Google Ads Route Fill ZIP target + budget pushes in server/services/ads/route-fill.js
+// (also requires GATE_ADS_BUDGET_LIVE_PUSH=true; Meta Ads stays strictly read-only).
+// Has a gate because it mutates live Google Ads spend and geo targets. Off = 100% byte-identical shadow record-only. Kill = unset.
+function adsRouteFillLive() {
+  return process.env.GATE_ADS_ROUTE_FILL_LIVE === 'true';
+}
+// GATE_ADS_ROUTE_FILL_LIVE reader, on its own line so gate PRs never conflict.
+module.exports.adsRouteFillLive = adsRouteFillLive;
