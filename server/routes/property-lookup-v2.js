@@ -5651,7 +5651,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   const boraCareSurfaceLinearFt = measurementValue(o.boracareSurfaceLinearFt, o.boraCareSurfaceLinearFt, o.surfaceLinearFt, o.boracareWallLinearFt, o.boraCareWallLinearFt, o.wallLinearFt);
   const boraCareSurfaceHeightFt = measurementValue(o.boracareSurfaceHeightFt, o.boraCareSurfaceHeightFt, o.surfaceHeightFt, o.boracareWallHeightFt, o.boraCareWallHeightFt, o.wallHeightFt);
   const boraCareMeasurements = {
-    atticSqFt: measurementValue(o.boracareSqft, o.boraCareSqFt, o.atticSqFt, o.rawWoodSqFt),
+    atticSqFt: measurementValue(o.boracareSqft, o.boraCareSqFt, o.atticSqFt),
+    rawWoodSqFt: measurementValue(o.rawWoodSqFt),
     surfaceLinearFt: boraCareSurfaceLinearFt,
     surfaceHeightFt: boraCareSurfaceHeightFt,
   };
@@ -5923,6 +5924,9 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       atticSqFt: o.boracareSqft,
       surfaceLinearFt: boraCareSurfaceLinearFt,
       surfaceHeightFt: boraCareSurfaceHeightFt,
+      treatmentType: o.boracareTreatmentType || o.boraCareTreatmentType,
+      atticHeight: o.boracareAtticHeight || o.boraCareAtticHeight,
+      atticDifficulty: o.boracareAtticDifficulty || o.boraCareAtticDifficulty,
       measurements: boraCareMeasurements,
     };
   }
@@ -6583,6 +6587,9 @@ router.post('/calculate-estimate', async (req, res) => {
     // even with no property lookup on this estimate. Present only while the gate
     // is on, so gate-off shapes are unchanged. Never a price field.
     if (cageTwoSizesLive()) mapped.poolCageTwoSizes = true;
+    // GATE_BORACARE_ATTIC_V2: separate live gate flag so the estimator knows the
+    // server gate state independently of whether a reopened quote replayed legacy.
+    if (require('../config/feature-gates').boraCareAtticV2Live?.() === true) mapped.boraCareAtticV2 = true;
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.
