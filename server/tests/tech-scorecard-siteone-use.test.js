@@ -127,7 +127,7 @@ describe('tech-scorecard-siteone-use', () => {
   });
 
   describe('readSiteOneProductUse', () => {
-    test('resolves catalog service labels, scales area via usageAmountForArea, and converts gallons to fl_oz', async () => {
+    test('resolves catalog service labels, service-specific area dimensions, and lawn protocol windows', async () => {
       const mockConn = {
         raw: jest.fn()
           .mockResolvedValueOnce({
@@ -136,13 +136,34 @@ describe('tech-scorecard-siteone-use', () => {
                 visit_key: 'visit-1',
                 service_type: 'Bora-Care Treatment Service',
                 service_key_snapshot: 'bora_care',
-                treatment_area_sqft: 2000,
+                lawn_protocol_key: null,
+                lawn_protocol_window_key: null,
+                home_sqft: 2000,
+                lot_sqft: 10000,
+                bed_sqft: 500,
+                lawn_sqft: 6000,
               },
               {
                 visit_key: 'visit-2',
-                service_type: 'Cockroach Treatment Service',
-                service_key_snapshot: null,
-                treatment_area_sqft: 1800,
+                service_type: 'Mosquito Treatment',
+                service_key_snapshot: 'mosquito',
+                lawn_protocol_key: null,
+                lawn_protocol_window_key: null,
+                home_sqft: 2000,
+                lot_sqft: 10000, // Mosquito uses lotSqFt (10,000), not home_sqft (2,000)
+                bed_sqft: 500,
+                lawn_sqft: 6000,
+              },
+              {
+                visit_key: 'visit-3',
+                service_type: 'Lawn Care',
+                service_key_snapshot: 'lawn_care',
+                lawn_protocol_key: 'st_augustine_annual',
+                lawn_protocol_window_key: 'round_2',
+                home_sqft: 2000,
+                lot_sqft: 10000,
+                bed_sqft: 500,
+                lawn_sqft: 5000,
               },
             ],
           })
@@ -161,13 +182,26 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
-                service_type: 'Cockroach Treatment',
+                service_type: 'Mosquito Treatment - Essential Barrier',
                 product_id: 'prod-2',
-                product_name: 'Tekko Pro',
+                product_name: 'Talak 7.9 F',
                 inventory_unit: 'fl_oz',
                 cost_per_unit: '2.00',
                 cost_unit: 'fl_oz',
-                usage_amount: '2',
+                usage_amount: '1',
+                usage_unit: 'fl_oz',
+                usage_per_1000sf: '0.5', // 0.5 * 10 = 5 fl_oz on 10,000 sq ft lot
+                notes: null,
+              },
+              {
+                // Flat Lawn Care seasonal mapping must NOT be applied to lawn visits
+                service_type: 'Lawn Care',
+                product_id: 'prod-seasonal',
+                product_name: 'April-Only Acelepryn',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '10.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '4',
                 usage_unit: 'fl_oz',
                 usage_per_1000sf: null,
                 notes: null,
@@ -177,17 +211,23 @@ describe('tech-scorecard-siteone-use', () => {
           .mockResolvedValueOnce({
             rows: [
               {
-                product_id: 'prod-1',
-                unit: 'gal',
-                bought_qty: '7.28',
-                buy_count: 2,
+                protocol_key: 'st_augustine_annual',
+                window_key: 'round_2',
+                product_id: 'prod-lawn',
+                product_name: 'LESCO 10-0-22',
+                inventory_unit: 'lb',
+                cost_per_unit: '1.00',
+                cost_unit: 'lb',
+                rate_per_1000: '4', // 4 lb/1000 * 5 = 20 lb
+                rate_unit: 'lb',
               },
-              {
-                product_id: 'prod-2',
-                unit: 'fl_oz',
-                bought_qty: '2',
-                buy_count: 1,
-              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            rows: [
+              { product_id: 'prod-1', unit: 'gal', bought_qty: '7.28', buy_count: 2 },
+              { product_id: 'prod-2', unit: 'fl_oz', bought_qty: '5', buy_count: 1 },
+              { product_id: 'prod-lawn', unit: 'lb', bought_qty: '20', buy_count: 1 },
             ],
           }),
       };
@@ -195,16 +235,15 @@ describe('tech-scorecard-siteone-use', () => {
       const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
       expect(res.status).toBe('scored');
       expect(res.score).toBe(100);
-      expect(res.totals.serviceCount).toBe(2);
-      const bora = res.products.find((p) => p.productId === 'prod-1');
-      const tekko = res.products.find((p) => p.productId === 'prod-2');
-      expect(bora.expectedQty).toBe(931.84);
-      expect(bora.actualQty).toBe(931.84);
-      expect(tekko.expectedQty).toBe(2);
-      expect(tekko.actualQty).toBe(2);
+      expect(res.totals.serviceCount).toBe(3);
+      expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
+      expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
+      expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
+      expect(res.products.find((p) => p.productId === 'prod-lawn').expectedQty).toBe(20);
 
-      // Verify visit SQL uses primary-property fallback and scopes ctp.lawn_sqft to primary property
+      // Verify canonical visit CTE runs before technician/date filters and scopes turf profile to primary
       const visitSql = mockConn.raw.mock.calls[0][0];
+      expect(visitSql).toContain('WITH canonical_records AS');
       expect(visitSql).toContain('customer_properties cp_prim');
       expect(visitSql).toContain('WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE');
     });

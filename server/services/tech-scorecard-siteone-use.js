@@ -280,11 +280,32 @@ function indexUsageRows(usageRows) {
   return byLabel;
 }
 
+function resolveServiceKey(visit) {
+  const snap = String(visit.service_key_snapshot || '').trim().toLowerCase();
+  if (snap && SERVICE_MAP[snap]) return snap;
+  return keyFromName(String(visit.service_type || '').trim());
+}
+
+function isLawnServiceKey(serviceKey) {
+  return serviceKey === 'lawn_care' || serviceKey === 'one_time_lawn';
+}
+
+function areaForVisit(visit, serviceKey) {
+  const areaField = serviceKey && SERVICE_MAP[serviceKey] ? SERVICE_MAP[serviceKey].areaField : 'homeSqFt';
+  if (areaField === 'lotSqFt') return Number(visit.lot_sqft || 0);
+  if (areaField === 'bedArea') return Number(visit.bed_sqft || 0);
+  if (areaField === 'lawnSqFt') return Number(visit.lawn_sqft || 0);
+  return Number(visit.home_sqft || 0);
+}
+
 /**
- * Resolve a visit's catalog service name / service key to its service_product_usage rows:
+ * Resolve a non-lawn visit's catalog service name / service key to its service_product_usage rows:
  * 1) exact lowercase match, 2) trailing " Service" stripped, 3) SERVICE_MAP[key].serviceTypes.
  */
 function resolveUsageRowsForVisit(visit, usageByLabel) {
+  const serviceKey = resolveServiceKey(visit);
+  if (isLawnServiceKey(serviceKey)) return [];
+
   const rawName = String(visit.service_type || '').trim();
   const exact = usageByLabel.get(rawName.toLowerCase());
   if (exact) return exact;
@@ -295,7 +316,6 @@ function resolveUsageRowsForVisit(visit, usageByLabel) {
     if (strippedMatch) return strippedMatch;
   }
 
-  const serviceKey = visit.service_key_snapshot || keyFromName(rawName);
   const mapEntry = serviceKey ? SERVICE_MAP[serviceKey] : null;
   if (!mapEntry) return [];
   for (const label of mapEntry.serviceTypes) {
@@ -303,6 +323,41 @@ function resolveUsageRowsForVisit(visit, usageByLabel) {
     if (found) return found;
   }
   return [];
+}
+
+function indexLawnProtocolProducts(rows) {
+  const byWindow = new Map();
+  for (const row of rows) {
+    const key = `${String(row.protocol_key || '').toLowerCase()}::${String(row.window_key || '').toLowerCase()}`;
+    const list = byWindow.get(key) || [];
+    list.push(row);
+    byWindow.set(key, list);
+  }
+  return byWindow;
+}
+
+function accumulateExpectedProduct(byProduct, distinctVisits, visitKey, row, visitUsage, usageUnit) {
+  if (!(visitUsage > 0)) return;
+  const pid = String(row.product_id);
+  const existing = byProduct.get(pid);
+  const canonicalUnit = existing?.unit || row.inventory_unit || usageUnit;
+  const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(usageUnit), baseQuantityUnit(canonicalUnit));
+  if (converted == null) return;
+  if (visitKey) distinctVisits.add(String(visitKey));
+  const entry = existing || {
+    productId: pid,
+    name: row.product_name,
+    unit: canonicalUnit,
+    costPerUnit: row.cost_per_unit,
+    costUnit: row.cost_unit,
+    expectedQty: 0,
+    actualQty: 0,
+    serviceCount: 0,
+    buyCount: 0,
+  };
+  entry.expectedQty += converted;
+  entry.serviceCount += 1;
+  byProduct.set(pid, entry);
 }
 
 /**
@@ -314,43 +369,47 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   const technicianId = requireTechnician(rawTechnicianId);
   const { from, to } = requireWindow(window);
 
-  // 1. Completed non-callback visits with primary-scoped turf area and primary-property fallback
+  // 1. Canonical completed record per visit FIRST, then filter by technician, date, and performed non-callback
   const visitRows = (await conn.raw(
-    `SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
-            COALESCE(sr.scheduled_service_id::text, sr.id::text) AS visit_key,
-            COALESCE(ss.service_type, sr.service_type) AS service_type,
+    `WITH canonical_records AS (
+       SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
+              sr.*,
+              COALESCE(sr.scheduled_service_id::text, sr.id::text) AS visit_key
+         FROM service_records sr
+        WHERE sr.status = 'completed'
+        ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC, sr.id DESC
+     )
+     SELECT cr.visit_key,
+            COALESCE(ss.service_type, cr.service_type) AS service_type,
             ss.service_key_snapshot,
+            ss.lawn_protocol_key,
+            ss.lawn_protocol_window_key,
+            COALESCE(cp.property_sqft, cp_prim.property_sqft, 0) AS home_sqft,
+            COALESCE(cp.lot_sqft, cp_prim.lot_sqft, 0) AS lot_sqft,
+            COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft,
             CASE
-              WHEN COALESCE(ss.service_type, sr.service_type) ILIKE '%lawn%'
-                OR COALESCE(ss.service_type, sr.service_type) ILIKE '%fertiliz%'
-                OR COALESCE(ss.service_type, sr.service_type) ILIKE '%weed%'
-              THEN CASE
-                WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE
-                  THEN COALESCE(ctp.lawn_sqft, cp.property_sqft, cp_prim.property_sqft, 0)
-                ELSE COALESCE(cp.property_sqft, 0)
-              END
-              ELSE COALESCE(cp.property_sqft, cp_prim.property_sqft, 0)
-            END AS treatment_area_sqft
-       FROM service_records sr
-       LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
-       LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = sr.customer_id
+              WHEN ss.property_id IS NULL OR cp.is_primary IS TRUE
+                THEN COALESCE(ctp.lawn_sqft, cp.property_sqft, cp_prim.property_sqft, 0)
+              ELSE COALESCE(cp.property_sqft, 0)
+            END AS lawn_sqft
+       FROM canonical_records cr
+       LEFT JOIN scheduled_services ss ON ss.id = cr.scheduled_service_id
+       LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = cr.customer_id
        LEFT JOIN customer_properties cp_prim
          ON ss.property_id IS NULL
-        AND cp_prim.customer_id = sr.customer_id
+        AND cp_prim.customer_id = cr.customer_id
         AND cp_prim.is_primary IS TRUE
         AND cp_prim.active IS TRUE
-       LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = sr.customer_id
-      WHERE sr.technician_id = ?
-        AND sr.status = 'completed'
-        AND NOT ${VISIT_IS_CALLBACK_SQL('sr')}
-        AND ${PERFORMED_OUTCOME_SQL('sr')}
-        AND NOT (${internalTestVisitSql('sr')})
-        AND sr.service_date >= ?::date AND sr.service_date <= ?::date
-      ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC`,
+       LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = cr.customer_id
+      WHERE cr.technician_id = ?
+        AND NOT ${VISIT_IS_CALLBACK_SQL('cr')}
+        AND ${PERFORMED_OUTCOME_SQL('cr')}
+        AND NOT (${internalTestVisitSql('cr')})
+        AND cr.service_date >= ?::date AND cr.service_date <= ?::date`,
     [technicianId, from, to],
   )).rows;
 
-  // 2. Service-to-product protocol mappings
+  // 2. Non-lawn service-to-product protocol mappings
   const usageRows = (await conn.raw(
     `SELECT spu.service_type,
             spu.product_id,
@@ -367,6 +426,30 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
       WHERE (spu.usage_amount IS NOT NULL AND spu.usage_amount > 0)
          OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
   )).rows;
+
+  // 2b. Protocol-window products for lawn visits with an assigned protocol window
+  const hasLawnWindowVisits = visitRows.some((v) => v.lawn_protocol_key && v.lawn_protocol_window_key);
+  const lawnProtocolRows = hasLawnWindowVisits
+    ? (await conn.raw(
+      `SELECT lp.protocol_key,
+              lpw.window_key,
+              lpp.product_id,
+              pc.name AS product_name,
+              pc.inventory_unit,
+              pc.cost_per_unit,
+              pc.cost_unit,
+              lpp.rate_per_1000,
+              lpp.rate_unit
+         FROM lawn_protocol_products lpp
+         JOIN lawn_protocol_windows lpw ON lpw.id = lpp.lawn_protocol_window_id
+         JOIN lawn_protocols lp ON lp.id = lpw.lawn_protocol_id
+         JOIN products_catalog pc ON pc.id = lpp.product_id
+        WHERE lp.status = 'active'
+          AND lpp.default_in_plan IS TRUE
+          AND lpp.product_id IS NOT NULL
+          AND lpp.rate_per_1000 IS NOT NULL AND lpp.rate_per_1000 > 0`,
+    )).rows
+    : [];
 
   // 3. SiteOne restock movements attributed to this technician in the same ET window
   const buyRows = (await conn.raw(
@@ -390,35 +473,25 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   )).rows;
 
   const usageByLabel = indexUsageRows(usageRows);
+  const lawnByWindow = indexLawnProtocolProducts(lawnProtocolRows);
   const byProduct = new Map();
   const distinctVisits = new Set();
 
   for (const visit of visitRows) {
-    const matchedMappings = resolveUsageRowsForVisit(visit, usageByLabel);
-    const areaSqFt = Number(visit.treatment_area_sqft || 0);
-    for (const row of matchedMappings) {
-      const pid = String(row.product_id);
-      const existing = byProduct.get(pid);
-      const canonicalUnit = existing?.unit || row.inventory_unit || row.usage_unit;
+    const serviceKey = resolveServiceKey(visit);
+    const areaSqFt = areaForVisit(visit, serviceKey);
+    if (isLawnServiceKey(serviceKey)) {
+      if (!visit.lawn_protocol_key || !visit.lawn_protocol_window_key || !(areaSqFt > 0)) continue;
+      const winKey = `${String(visit.lawn_protocol_key).toLowerCase()}::${String(visit.lawn_protocol_window_key).toLowerCase()}`;
+      for (const row of lawnByWindow.get(winKey) || []) {
+        const visitUsage = (Number(row.rate_per_1000) * areaSqFt) / 1000;
+        accumulateExpectedProduct(byProduct, distinctVisits, visit.visit_key, row, visitUsage, row.rate_unit);
+      }
+      continue;
+    }
+    for (const row of resolveUsageRowsForVisit(visit, usageByLabel)) {
       const visitUsage = usageAmountForArea(row, areaSqFt);
-      if (!(visitUsage > 0)) continue;
-      const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(row.usage_unit), baseQuantityUnit(canonicalUnit));
-      if (converted == null) continue;
-      if (visit.visit_key) distinctVisits.add(String(visit.visit_key));
-      const entry = existing || {
-        productId: pid,
-        name: row.product_name,
-        unit: canonicalUnit,
-        costPerUnit: row.cost_per_unit,
-        costUnit: row.cost_unit,
-        expectedQty: 0,
-        actualQty: 0,
-        serviceCount: 0,
-        buyCount: 0,
-      };
-      entry.expectedQty += converted;
-      entry.serviceCount += 1;
-      byProduct.set(pid, entry);
+      accumulateExpectedProduct(byProduct, distinctVisits, visit.visit_key, row, visitUsage, row.usage_unit);
     }
   }
 
