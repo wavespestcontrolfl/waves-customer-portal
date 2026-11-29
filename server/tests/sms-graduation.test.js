@@ -503,5 +503,45 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
       forRetention: true,
     });
     expect(qualified.eligible).toBe(true);
+
+    // Under GRAD_COHORT_VERSIONS=all_live, historical grades pass 95% (49/50)
+    // but if the active prompt itself has 0 observations, eligibility blocks.
+    const prevCohortEnv = process.env.GRAD_COHORT_VERSIONS;
+    process.env.GRAD_COHORT_VERSIONS = 'all_live';
+    try {
+      let judgeCalls = 0;
+      const allLiveDb = Object.assign((table) => {
+        const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+        const chain = new Proxy({}, {
+          get(_, prop) {
+            if (prop === 'first') return async () => (t === 'voice_profiles' ? { version: 1 } : null);
+            if (prop === 'then') {
+              let out = [];
+              if (t === 'shadow_draft_judgments') {
+                judgeCalls += 1;
+                // First call = all_live cohort (passes 49/50); later call = active prompt alone (0 rows)
+                out = judgeCalls === 1
+                  ? [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.5', graded_accepted: 49, graded_corrected: 1 }]
+                  : [];
+              }
+              return (resolve) => Promise.resolve(out).then(resolve);
+            }
+            return () => chain;
+          },
+        });
+        return chain;
+      }, { with: () => ({ from() { return this; }, where() { return this; }, groupBy() { return this; }, select() { return this; }, then(r) { return Promise.resolve([]).then(r); } }), raw: () => ({}) });
+
+      const noOwn = await evaluateAutoSendEligibility({
+        intent: 'GENERAL',
+        dbi: allLiveDb,
+        voiceProfileVersion: 1,
+      });
+      expect(noOwn.eligible).toBe(false);
+      expect(noOwn.blockers.join(' ')).toMatch(/no live graded or decided observations/i);
+    } finally {
+      if (prevCohortEnv === undefined) delete process.env.GRAD_COHORT_VERSIONS;
+      else process.env.GRAD_COHORT_VERSIONS = prevCohortEnv;
+    }
   });
 });

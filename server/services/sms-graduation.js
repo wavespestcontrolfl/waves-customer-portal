@@ -853,68 +853,71 @@ async function finalizeEligibilityQualification({ eligible, forRetention, cohort
   return hasOwn;
 }
 
-/**
- * Server-enforced auto_send eligibility for ONE intent — the gate the executor
- * and the manual mode-flip BOTH consult. Re-runs the suggest → auto_send rung
- * from LIVE data every call (independent of the stored mode), so a quality
- * regression after the flip STOPS auto-send. Fail closed: escalation intents,
- * and any signal-fetch error, return not-eligible.
- */
+async function fetchEligibilitySignals({ intent, dbi, cohort, voiceProfileVersion }) {
+  try {
+    const pin = voiceProfileVersion !== undefined ? voiceProfileVersion : await resolveVoiceProfilePin({ dbi });
+    const signals = await fetchLiveJudgeSignals(dbi, { cohortVersions: cohort, voiceProfileVersion: pin });
+    const judge = signals.get(intent) || {
+      judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0,
+      gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0,
+    };
+    const suggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: cohort, voiceProfileVersion: pin });
+    return { ok: true, pin, judge, suggest };
+  } catch (err) {
+    logger.warn(`[sms-graduation] auto-send eligibility fetch failed (${intent}): ${err.message}; blocking`);
+    return { ok: false, blockers: ['Live readiness signal unavailable — auto-send blocked.'] };
+  }
+}
+
 async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersion, gratitudeSourceDigest = null, forRetention = false, draftPromptVersion = null } = {}) {
   if (intent === GRATITUDE_INTENT) {
     return require('./sms-gratitude-qualification').evaluateGratitudeQualification({
       dbi, voiceProfileVersion, sourceDigest: gratitudeSourceDigest,
     });
   }
-  const { isEscalationIntent } = require('./sms-suggest-mode');
-  if (isEscalationIntent(intent)) {
+  if (require('./sms-suggest-mode').isEscalationIntent(intent)) {
     return { eligible: false, blockers: ['Escalation intent — never auto-sends.'] };
   }
-  // Pin BOTH the active drafter prompt version and cohort pool ONCE before
-  // querying judge + suggest signals so a prompt switch under all_live or a
-  // pooled override can never reuse its predecessor's qualification.
   const activePromptVersion = resolveActivePromptVersion();
   if (draftPromptVersion && draftPromptVersion !== activePromptVersion) {
     return { eligible: false, blockers: ['Draft prompt version does not match active drafter version — auto-send blocked.'] };
   }
   const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
   const cohortKey = cohortKeyFrom(cohort, activePromptVersion);
-  let judge;
-  let suggest;
-  let pin;
-  try {
-    pin = voiceProfileVersion !== undefined ? voiceProfileVersion : await resolveVoiceProfilePin({ dbi });
-    const signals = await fetchLiveJudgeSignals(dbi, { cohortVersions: cohort, voiceProfileVersion: pin });
-    judge = signals.get(intent) || { judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0, gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0 };
-    suggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: cohort, voiceProfileVersion: pin });
-  } catch (err) {
-    logger.warn(`[sms-graduation] auto-send eligibility fetch failed (${intent}): ${err.message}; blocking`);
-    return { eligible: false, blockers: ['Live readiness signal unavailable — auto-send blocked.'] };
-  }
+  const fetched = await fetchEligibilitySignals({ intent, dbi, cohort, voiceProfileVersion });
+  if (!fetched.ok) return { eligible: false, blockers: fetched.blockers };
+  const { pin, judge, suggest } = fetched;
+  const pinStr = pin == null ? '__none__' : String(pin);
 
-  const cohortQualified = forRetention
-    && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
+  const cohortQualified = forRetention && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
   const verdict = buildEligibilityVerdict({ judge, suggest, cohortQualified });
   if (forRetention && verdict.shouldDemote) {
     await demoteSingleIntentOnFailure({ intent, activePromptVersion, pin, blockers: verdict.blockers, dbi });
   }
   const examBlockers = await checkSealedExamBlockers({ intent, dbi });
-  if (examBlockers && examBlockers.length) {
+  if (examBlockers?.length) {
     return { eligible: false, basis: null, blockers: [...verdict.blockers, ...examBlockers], judge, suggest };
   }
 
-  const eligible = verdict.eligible && verdict.nextRung === 'auto_send';
-  const canRecordQualification = await finalizeEligibilityQualification({
-    eligible, forRetention, cohortQualified, intent, activePromptVersion, cohort, cohortKey, pin, dbi,
-  });
+  let eligible = verdict.eligible && verdict.nextRung === 'auto_send';
+  const blockers = [...verdict.blockers];
+  if (eligible) {
+    const hasOwn = await finalizeEligibilityQualification({
+      eligible, forRetention, cohortQualified, intent, activePromptVersion, cohort, cohortKey, pin, dbi,
+    });
+    if (!hasOwn) {
+      eligible = false;
+      blockers.push('Active drafter prompt has no live graded or decided observations yet — auto-send blocked.');
+    }
+  }
   return {
     eligible,
     basis: eligible ? (verdict.basis ?? null) : null,
-    blockers: verdict.blockers,
+    blockers,
     judge,
     suggest,
-    cohortKey: canRecordQualification ? cohortKey : null,
-    voiceProfilePin: pin == null ? '__none__' : String(pin),
+    cohortKey: eligible ? cohortKey : null,
+    voiceProfilePin: pinStr,
   };
 }
 
