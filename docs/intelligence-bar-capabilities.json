@@ -1685,7 +1685,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "ev2-y4phAs1tN_KlQhozVZtE--XlgEeUrBIgibivQmI",
       "exception": {
-        "review": "PR #4725: admin Communications “Analyze photos” dialog (AnalyzePhotosDialog inside CommunicationsPageV2.jsx) pulls inbound MMS photos from the open SMS thread and posts them to the existing admin-created photo-assessment endpoint via the new message_photos request shape.",
+        "review": "PR #4725: admin Communications \u201cAnalyze photos\u201d dialog (AnalyzePhotosDialog inside CommunicationsPageV2.jsx) pulls inbound MMS photos from the open SMS thread and posts them to the existing admin-created photo-assessment endpoint via the new message_photos request shape.",
         "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js, requireAdmin) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second admin-only UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
       }
     },
@@ -1947,7 +1947,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of emailBatch: the ranking's own POST …/digest (the owner ops digest to contact@ under the monthly tick's lock; already-sent / lock-held / delivery-failed answers mapped to feedback). Route tests on the parent; client test covers sent / already_sent / 409.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of emailBatch: the ranking's own POST \u2026/digest (the owner ops digest to contact@ under the monthly tick's lock; already-sent / lock-held / delivery-failed answers mapped to feedback). Route tests on the parent; client test covers sent / already_sent / 409.",
         "reason": "Internal ops digest to the owner's inbox only; never a customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -2748,7 +2748,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of openLetter: the letter preview route does not exist yet (the comms lane adds it); the page shows 'Letter preview arrives with the comms PR' on 404 and renders returned HTML only inside a sandboxed iframe. Client test covers the 404 path. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of openLetter: the letter preview route does not exist yet (the comms lane adds it); the page shows 'Letter preview arrives with the comms PR' on 404 and renders returned HTML only inside a sandboxed iframe. Client test covers the 404 path. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Read-only staff preview of a customer letter; no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -3027,7 +3027,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "PptM7St8F0X3JJ8iucsGYRIrdm9Pi3AJ7epvXdprvuM",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -3803,7 +3803,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "ZxFyUjf-Gpr1EPMSoCeKCTTb1x-27-nH2v9NBZYsRwM",
       "exception": {
-        "review": "Add accounts on the Plaid live bank feeds panel (/admin/tax → Bank Import, PR #6617): after a Link update-mode session with account selection, the panel posts /admin/tax/bank-import/plaid/items/:id/accounts-changed (refreshAccounts: a newly shared account is registered off and the connection waits for the operator to confirm it; an imported account the bank no longer shares is reported). Admin-only, behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-sync.pg.test.js and client/src/pages/admin/AdminFinanceFoundation.test.jsx.",
+        "review": "Add accounts on the Plaid live bank feeds panel (/admin/tax \u2192 Bank Import, PR #6617): after a Link update-mode session with account selection, the panel posts /admin/tax/bank-import/plaid/items/:id/accounts-changed (refreshAccounts: a newly shared account is registered off and the connection waits for the operator to confirm it; an imported account the bank no longer shares is reported). Admin-only, behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-sync.pg.test.js and client/src/pages/admin/AdminFinanceFoundation.test.jsx.",
         "reason": "It only completes a Plaid Link session in the operator's own browser (bank login, OAuth account selection) and cannot be driven from the Intelligence Bar. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -4130,7 +4130,7 @@
       "reviewedFingerprint": "njSgYoHZ0Wk2ID0lqFbY8Uai6KikhTgXeLprc1gvQBE",
       "exception": {
         "review": "PR #4201 (fix/nav-token-hygiene-audit-batch): UI audit F0550, Codex review rounds on the navigation batch",
-        "reason": "Not an operator action and not a request: useRenderedTabBeacon reports the Staff hub's rendered tab to the admin usage log (trackAdminPageView), the same authoritative page-view beacon EquipmentPage, CompliancePage and the other self-reporting hubs already emit and the census records as unmapped baseline rows. Telemetry only — no domain read or write, nothing for the Intelligence Bar to expose."
+        "reason": "Not an operator action and not a request: useRenderedTabBeacon reports the Staff hub's rendered tab to the admin usage log (trackAdminPageView), the same authoritative page-view beacon EquipmentPage, CompliancePage and the other self-reporting hubs already emit and the census records as unmapped baseline rows. Telemetry only \u2014 no domain read or write, nothing for the Intelligence Bar to expose."
       }
     },
     {
@@ -5007,7 +5007,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "LZHXT_MABK4O5OKLitHDDVBNy3Psxq6KSBc_zYf-BHM",
       "exception": {
-        "review": "PR #6578 (pretreat-13692-check): owner 2026-10-24 \"DO WHATEVE YOU RECCOMEND\" on Q1/Q2 — the New Construction Termite Warranty reads the signed FDACS-13692 consumer notice on file (Rule 5E-14.105(1)); the office may upload a paper scan.",
+        "review": "PR #6578 (pretreat-13692-check): owner 2026-10-24 \"DO WHATEVE YOU RECCOMEND\" on Q1/Q2 \u2014 the New Construction Termite Warranty reads the signed FDACS-13692 consumer notice on file (Rule 5E-14.105(1)); the office may upload a paper scan.",
         "reason": "Staff stores the office's scan of a paper FDACS-13692 and its signed date (POST /admin/customers/:customerId/consumer-notices/paper; JPG, PNG or PDF, 10 MB). It sends nothing to the customer, calls no AI, and grants no Intelligence Bar tool; this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -5406,7 +5406,7 @@
       "reviewedFingerprint": "g9evLWjoeuOQbbhihcJLXnAZ-y50TrQpklFG34ExGiA",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -6343,7 +6343,7 @@
       "reviewedFingerprint": "DswrU7u15qxT6adnHp49VmD6bdFC0EuKpK8ItjSJz4I",
       "exception": {
         "review": "Invoice first-delivery pay-link protection lane, PR #4633; server/tests/admin-invoices-delivery-guards.test.js and AdminInvoicesFoundation.test.jsx cover the new request contract",
-        "reason": "The create-and-send POST now states firstDelivery: true instead of an empty body — the same endpoint, method and admin auth guard; the added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of duplicating a pay link. Intelligence Bar capability parity remains unsupported/unverified."
+        "reason": "The create-and-send POST now states firstDelivery: true instead of an empty body \u2014 the same endpoint, method and admin auth guard; the added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of duplicating a pay link. Intelligence Bar capability parity remains unsupported/unverified."
       }
     },
     {
@@ -6570,7 +6570,7 @@
           "reason": "Not offered by reprice_future_visits: the bar changes only the price. The box sets scheduled_services.auto_dispatch_locked through this same save only when its value differs from the value the sheet opened with; it stays on the sheet."
         },
         {
-          "scope": "the sheet’s \"Apply price change to\" choice on a recurring-series visit (priceServiceScope this_only or following; dark behind GATE_SERVICE_SHEET_PRICE_SCOPE + GATE_EDIT_APPT_PRICE_SERVICE_SCOPE)",
+          "scope": "the sheet\u2019s \"Apply price change to\" choice on a recurring-series visit (priceServiceScope this_only or following; dark behind GATE_SERVICE_SHEET_PRICE_SCOPE + GATE_EDIT_APPT_PRICE_SERVICE_SCOPE)",
           "reason": "Not offered by reprice_future_visits: the bar reprices the listed visits one by one and leaves series templates alone (named, not changed). The series scope stays on the sheet and on Edit appointment; the sheet posts it only while series-summary answers canScopeSheetPrice and the price differs from the one the sheet opened with."
         }
       ],
@@ -6746,7 +6746,7 @@
       "reviewedFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -7347,7 +7347,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "pUllq4wU1e8lrO9GDtkl6OvbzLZbIY2dR_skx8By0J8",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -8352,7 +8352,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of the batch list / batch detail reads (adminAuthenticate + requireAdmin; rows carry customer display names for the owner's screen) plus route tests (gate off 404, 401/403, key validation) and client tests (render, filters, deep link ?batch=). Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of the batch list / batch detail reads (adminAuthenticate + requireAdmin; rows carry customer display names for the owner's screen) plus route tests (gate off 404, 401/403, key validation) and client tests (render, filters, deep link ?batch=). Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Read-only staff view of the ranked rate review batch. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -8808,7 +8808,7 @@
       "reviewedFingerprint": "-m7TzWPIXjzm0gp6w2RynHMpGFhFNBYOb-2cCa7Bms4",
       "exception": {
         "review": "PR #4682 (ADMIN-BUG-R47: the charge-card-on-file sheet now shows the exact amount before charging).",
-        "reason": "New call to the pre-existing read-only pricing preview (POST /admin/invoices/:id/charge-card-quote, technician-reachable, already used by CreateProjectModal.jsx against the same endpoint) — quotes the funding-aware card fee and post-credit total; moves no money and creates no records. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
+        "reason": "New call to the pre-existing read-only pricing preview (POST /admin/invoices/:id/charge-card-quote, technician-reachable, already used by CreateProjectModal.jsx against the same endpoint) \u2014 quotes the funding-aware card fee and post-credit total; moves no money and creates no records. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
       }
     },
     {
@@ -9922,7 +9922,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "n7PdjJ2RaXhNiDQyt92TR67x0pGC8urgxjKjKMhnjnI",
       "exception": {
-        "review": "PR #6548 (misting PR 2b, dark behind GATE_MOSQUITO_MISTING): owner 2026-10-23 \"build dark\" / \"go\" — staff estimator inputs for the mosquito misting system.",
+        "review": "PR #6548 (misting PR 2b, dark behind GATE_MOSQUITO_MISTING): owner 2026-10-23 \"build dark\" / \"go\" \u2014 staff estimator inputs for the mosquito misting system.",
         "reason": "Read-only availability read: the estimator reads the mosquito_misting_pricing row's featureAvailable flag plus tier/solution labels and input limits (no price), to show or hide the misting inputs. It writes nothing, sends nothing, calls no AI, and grants no Intelligence Bar tool; this surface remains unsupported/unverified in the capability denominator."
       },
       "tools": [],
@@ -10238,7 +10238,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of the batch list / batch detail reads (adminAuthenticate + requireAdmin; rows carry customer display names for the owner's screen) plus route tests (gate off 404, 401/403, key validation) and client tests (render, filters, deep link ?batch=). Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of the batch list / batch detail reads (adminAuthenticate + requireAdmin; rows carry customer display names for the owner's screen) plus route tests (gate off 404, 401/403, key validation) and client tests (render, filters, deep link ?batch=). Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Read-only staff view of the ranked rate review batch. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -10559,7 +10559,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "YbKHnedSxewlyR4VUMyeP-5GbgEQuCwOMwFSEp9dwk8",
       "exception": {
-        "review": "Visit brief 'Customer texts · last 7 days' (GATE_TECH_VISIT_TEXTS, owner 2026-11-26): GET /api/admin/schedule/:id/visit-texts (read only) returns the visit customer's texts from 7 days before the visit date up to now, with the customer's photos as signed links. Money texts and unlisted outbound types are held back and only counted. A technician reaches only a visit assigned to them (same scope as the visit brief, 404 otherwise); the request names the customer id and date the screen shows and a mismatch is 404; gate off = 404 and nothing is read. No call words, no model call, nothing sent. Covered by tech-visit-texts.test.js, tech-visit-texts-route.test.js and VisitTextsSection.test.jsx.",
+        "review": "Visit brief 'Customer texts \u00b7 last 7 days' (GATE_TECH_VISIT_TEXTS, owner 2026-11-26): GET /api/admin/schedule/:id/visit-texts (read only) returns the visit customer's texts from 7 days before the visit date up to now, with the customer's photos as signed links. Money texts and unlisted outbound types are held back and only counted. A technician reaches only a visit assigned to them (same scope as the visit brief, 404 otherwise); the request names the customer id and date the screen shows and a mismatch is 404; gate off = 404 and nothing is read. No call words, no model call, nothing sent. Covered by tech-visit-texts.test.js, tech-visit-texts-route.test.js and VisitTextsSection.test.jsx.",
         "reason": "Field read of raw customer texts on a technician's own visit screen: customer free text must never be placed in an LLM prompt, and the office reads the same texts in Communications; no Intelligence Bar tool reads it."
       }
     },
@@ -10653,7 +10653,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "BTqOxBoNDpB9InUW9Icqu-ewjn0QpCb9We0qj5aIUg0",
       "exception": {
-        "review": "PR #6578 (pretreat-13692-check): owner 2026-10-24 \"DO WHATEVE YOU RECCOMEND\" on Q1/Q2 — the New Construction Termite Warranty reads the signed FDACS-13692 consumer notice on file (Rule 5E-14.105(1)); the office may upload a paper scan.",
+        "review": "PR #6578 (pretreat-13692-check): owner 2026-10-24 \"DO WHATEVE YOU RECCOMEND\" on Q1/Q2 \u2014 the New Construction Termite Warranty reads the signed FDACS-13692 consumer notice on file (Rule 5E-14.105(1)); the office may upload a paper scan.",
         "reason": "Read-only: fetches a 5-minute signed link to an uploaded paper FDACS-13692 scan (GET /admin/customers/:customerId/consumer-notices/paper/:recordId/file) so staff can open it. It writes nothing, sends nothing, calls no AI, and grants no Intelligence Bar tool; this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -11790,7 +11790,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "jxoSPpYkU4gmU4e4F2dEzsTGIKYWj7Ty7a9xKCPV6OY",
       "exception": {
-        "review": "consultation-link lane (PR #4709, pre-push Codex P2 on round 2): the Leads page's loadConsultationLink loader fetches AVAILABILITY only for an expanded row's Send consultation link button (server: consultationLinkAvailable, no short code minted) — the mint itself moved to the new POST of the same path below.",
+        "review": "consultation-link lane (PR #4709, pre-push Codex P2 on round 2): the Leads page's loadConsultationLink loader fetches AVAILABILITY only for an expanded row's Send consultation link button (server: consultationLinkAvailable, no short code minted) \u2014 the mint itself moved to the new POST of the same path below.",
         "reason": "Read-only GET scoped to one lead id, behind the same admin auth as the rest of the Leads page; no Intelligence Bar tool or verified capability is introduced. This site remains unsupported/unverified."
       }
     },
@@ -12331,7 +12331,7 @@
       "reviewedFingerprint": "qUHWaWIvbEtjvhYkKRZS7mtLlAm76QFiWOi91HenxYE",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -13026,7 +13026,7 @@
         "client/src/components/admin/RateReviewSendPanel.test.jsx"
       ],
       "exception": {
-        "review": "Rate review → Send letters panel: Send posts the send preview's digest to POST /admin/rate-review/batches/:key/send after a confirm dialog; the server refuses (409) on digest drift or a missing cost block, sends one email letter + the existing SMS pointer per customer, stamps delivery. adminAuthenticate + requireAdmin, gate 404. Approval and send happen only here, never by email reply (CLAUDE.md rule 14).",
+        "review": "Rate review \u2192 Send letters panel: Send posts the send preview's digest to POST /admin/rate-review/batches/:key/send after a confirm dialog; the server refuses (409) on digest drift or a missing cost block, sends one email letter + the existing SMS pointer per customer, stamps delivery. adminAuthenticate + requireAdmin, gate 404. Approval and send happen only here, never by email reply (CLAUDE.md rule 14).",
         "reason": "Owner-only customer send of an approved batch from the authenticated admin screen; a model must never send customer rate letters, so no Intelligence Bar tool is intended."
       }
     },
@@ -13444,7 +13444,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "SfkZlAqYtNFJXloH_803Bxr5_T1LZLu0E5WuTn8F_oc",
       "exception": {
-        "review": "Citations editor on /admin/seo → Backlinks → Citations (PR #5355, AI-search plan step 2 Track A; split out of BacklinksTab into CitationsPanel in the #5355 follow-up; draft/save/error state in the BacklinksTab-owned useCitationEditor hook): admin-only per-row edit of a directory listing — record/clear its public listing URL, pick the office (location_id from config/locations.js), or mark it missing / back to unverified — via the existing PUT /admin/seo/citations/:id (server-validated: http(s) URL, one of the four office ids, status only missing|unverified), then re-reads GET /admin/seo/backlinks. Reviewed with server/tests/citation-auditor.test.js.",
+        "review": "Citations editor on /admin/seo \u2192 Backlinks \u2192 Citations (PR #5355, AI-search plan step 2 Track A; split out of BacklinksTab into CitationsPanel in the #5355 follow-up; draft/save/error state in the BacklinksTab-owned useCitationEditor hook): admin-only per-row edit of a directory listing \u2014 record/clear its public listing URL, pick the office (location_id from config/locations.js), or mark it missing / back to unverified \u2014 via the existing PUT /admin/seo/citations/:id (server-validated: http(s) URL, one of the four office ids, status only missing|unverified), then re-reads GET /admin/seo/backlinks. Reviewed with server/tests/citation-auditor.test.js.",
         "reason": "Recording which directory URL is our listing is a staff bookkeeping step done while looking at the directory site in a browser; the weekly citation audit (GATE_CITATION_AUDIT) does the checking. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -14220,7 +14220,7 @@
         "server/tests/lawn-visit-confirm-route.db.test.js"
       ],
       "exception": {
-        "review": "PR #4500: saved technician review controls; request payload tests, immutable confirmation review, and synthetic desktop/mobile browser verification. PR #4774: owner ruling 2026-09-24 — lawn scores are read-only from photos; the drawer posts only technician-typed AI-blank fills; server ignores overrides on AI-known keys. Route + client tests cover typed-only payloads, reload editability, and legacy calibration.",
+        "review": "PR #4500: saved technician review controls; request payload tests, immutable confirmation review, and synthetic desktop/mobile browser verification. PR #4774: owner ruling 2026-09-24 \u2014 lawn scores are read-only from photos; the drawer posts only technician-typed AI-blank fills; server ignores overrides on AI-known keys. Route + client tests cover typed-only payloads, reload editability, and legacy calibration.",
         "reason": "The existing staff confirmation POST now supplies reviewedFindings, addedDetails, and observationEdit only for persisted visit runs. Legacy requests, score handling, and server authorization remain unchanged. Finding IDs and rename intent are retained; finalized reviews are read-only. This implements technician UI review, not an Intelligence Bar tool; capability parity remains unsupported/unverified and in the mapping backlog. adjustedScores now carries only typed keys; authorization unchanged."
       }
     },
@@ -14517,7 +14517,7 @@
       "remainingScopes": [
         {
           "scope": "billing address, terms other than due on receipt, PO requirement, tax exemption",
-          "reason": "The page's New payer form does not set them either; Finance → Payers edits them."
+          "reason": "The page's New payer form does not set them either; Finance \u2192 Payers edits them."
         },
         {
           "scope": "a customer with open invoices or an open checkout, or one that already has a payer",
@@ -15479,8 +15479,8 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "iaz3jPg2o83DmoX84A_2K49x8yN40goc00Dq2nQov10",
       "exception": {
-        "review": "PR #4725: after “Analyze photos” creates an assessment, AnalyzePhotosDialog's onCreated calls the router's client-side navigate(`/admin/lawn-assessments?open=${type}:${id}`) so the operator lands on the new row's detail sheet.",
-        "reason": "This is a client-side React Router navigation, not an HTTP request — the census's literal-path matcher flags any string argument containing \"/admin/\". No network call, Intelligence Bar tool, or verified capability is introduced."
+        "review": "PR #4725: after \u201cAnalyze photos\u201d creates an assessment, AnalyzePhotosDialog's onCreated calls the router's client-side navigate(`/admin/lawn-assessments?open=${type}:${id}`) so the operator lands on the new row's detail sheet.",
+        "reason": "This is a client-side React Router navigation, not an HTTP request \u2014 the census's literal-path matcher flags any string argument containing \"/admin/\". No network call, Intelligence Bar tool, or verified capability is introduced."
       }
     },
     {
@@ -15905,10 +15905,10 @@
         "server/tests/admin-customer-geocodes.test.js"
       ],
       "permission": "Existing adminAuthenticate + requireAdmin",
-      "approval": "Administrator explicitly selects exactly one action per submit for one queued or profile-scoped record: verify_pin (confirmed evidence + a placed pin required), outside_service_area (confirmed evidence required, no pin, no corrected address or coordinates), retry (no input, re-attempts the saved address), or revoke (no input; a single click, gated behind a client-side window.confirm) — outside_service_area and revoke are equally destructive: both unconditionally clear the customer's, primary property's, and matching visits' and recurring templates' stored coordinates (see inputsAndEffects)",
-      "inputsAndEffects": "Customer UUID, current revision, and the chosen action. verify_pin additionally takes an optional corrected primary address plus coordinates, source, evidence, and confirmed=true, and atomically updates the primary address location, its review record, and any matching future visit's (and matching recurring-template's) address and pin in one transaction. outside_service_area takes NO corrected address or coordinates — only confirmed=true, a reviewed source, and evidence — marks the location outside the service area, and unconditionally clears the customer's and primary property's stored coordinate mirrors, every primary-linked future visit's pin (even one whose own lat/lng currently differs), and matching recurring-template locations (clearMatchingPins with clearMirrors:true). retry takes no input, resets the review to pending, and re-invokes the address geocoder against the saved address AFTER that transaction commits — not an atomic address update, and can itself fail asynchronously. revoke takes only the customer UUID/revision and applies the SAME unconditional clearing as outside_service_area — customer, primary property, every primary-linked future visit (even one that currently differs), and matching recurring-template locations — then resets the review status to needs_pin",
+      "approval": "Administrator explicitly selects exactly one action per submit for one queued or profile-scoped record: verify_pin (confirmed evidence + a placed pin required), outside_service_area (confirmed evidence required, no pin, no corrected address or coordinates), retry (no input, re-attempts the saved address), or revoke (no input; a single click, gated behind a client-side window.confirm) \u2014 outside_service_area and revoke are equally destructive: both unconditionally clear the customer's, primary property's, and matching visits' and recurring templates' stored coordinates (see inputsAndEffects)",
+      "inputsAndEffects": "Customer UUID, current revision, and the chosen action. verify_pin additionally takes an optional corrected primary address plus coordinates, source, evidence, and confirmed=true, and atomically updates the primary address location, its review record, and any matching future visit's (and matching recurring-template's) address and pin in one transaction. outside_service_area takes NO corrected address or coordinates \u2014 only confirmed=true, a reviewed source, and evidence \u2014 marks the location outside the service area, and unconditionally clears the customer's and primary property's stored coordinate mirrors, every primary-linked future visit's pin (even one whose own lat/lng currently differs), and matching recurring-template locations (clearMatchingPins with clearMirrors:true). retry takes no input, resets the review to pending, and re-invokes the address geocoder against the saved address AFTER that transaction commits \u2014 not an atomic address update, and can itself fail asynchronously. revoke takes only the customer UUID/revision and applies the SAME unconditional clearing as outside_service_area \u2014 customer, primary property, every primary-linked future visit (even one that currently differs), and matching recurring-template locations \u2014 then resets the review status to needs_pin",
       "exception": {
-        "review": "Interactive address-review slice: focused client action, conflict, stale-request, and recovery tests plus fully intercepted desktop/mobile verification and conflict browser checks. This one manifest row still covers all four resolve actions (verify_pin/outside_service_area/retry/revoke) — the census keys one row per source call site, and all four share the single adminFetch call in `resolve`; approval/inputsAndEffects above spell out each action's distinct contract and blast radius individually rather than blurring them into one description.",
+        "review": "Interactive address-review slice: focused client action, conflict, stale-request, and recovery tests plus fully intercepted desktop/mobile verification and conflict browser checks. This one manifest row still covers all four resolve actions (verify_pin/outside_service_area/retry/revoke) \u2014 the census keys one row per source call site, and all four share the single adminFetch call in `resolve`; approval/inputsAndEffects above spell out each action's distinct contract and blast radius individually rather than blurring them into one description.",
         "reason": "Staff-only resolution of one primary service location through the revision-guarded review endpoint. It creates no customer communication or automated action and introduces no Intelligence Bar tool or claimed parity; this mutation remains unsupported/unverified in the capability denominator."
       }
     },
@@ -16033,7 +16033,7 @@
       "reviewedFingerprint": "G6uDOk8L7kgiysT4WLnX3D4P_jRnmJ0wFsDZB9dNYE4",
       "exception": {
         "review": "Invoice first-delivery pay-link protection lane, PR #4633; server/tests/admin-invoices-delivery-guards.test.js and AdminInvoicesFoundation.test.jsx cover the new request contract",
-        "reason": "The schedule-failure Send-now retry POST now states firstDelivery: true instead of an empty body — the same endpoint, method and admin auth guard; the added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of duplicating a pay link. Intelligence Bar capability parity remains unsupported/unverified."
+        "reason": "The schedule-failure Send-now retry POST now states firstDelivery: true instead of an empty body \u2014 the same endpoint, method and admin auth guard; the added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of duplicating a pay link. Intelligence Bar capability parity remains unsupported/unverified."
       }
     },
     {
@@ -17773,7 +17773,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "WzadEDaSB5XygJ_H0ZnZ4pvWehYu1WQzQrXMHmoE0ZA",
       "exception": {
-        "review": "PR #4786 quarterly Tree & Shrub retirement (Codex r29 P2): AnnualPrepayServiceFields loads GET /admin/services/dropdown with sellable=true and sellable_customer_id=<customer> so both annual-prepay dialogs offer only plans their save accepts — the retired-for-sale row (tree_shrub_quarterly) appears only for the customer already on that plan; same read-only catalog read for label selection, two query flags added.",
+        "review": "PR #4786 quarterly Tree & Shrub retirement (Codex r29 P2): AnnualPrepayServiceFields loads GET /admin/services/dropdown with sellable=true and sellable_customer_id=<customer> so both annual-prepay dialogs offer only plans their save accepts \u2014 the retired-for-sale row (tree_shrub_quarterly) appears only for the customer already on that plan; same read-only catalog read for label selection, two query flags added.",
         "reason": "GET-only catalog read for a label selector; the annual-prepay routes independently refuse a retired plan for a non-holder (annualPrepayRetiredPlanLabels over retiredServicesNotHeldBy), so the filter only spares the operator a 409. No Intelligence Bar tool or verified domain capability is added; parity remains unsupported and unverified."
       }
     },
@@ -19384,7 +19384,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "RV-dvNFtCZML-4jQdHP5zVZguDHTGA1zbaOT-X3dZec",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -20054,7 +20054,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "-n4mgu4aSzJucF3kCFCEv7ZNhkOXmKr7kGldBomUO_k",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js. Add accounts (PR #6617): the same call opens Link update mode with account selection (addAccounts: true, existing connection only); also reviewed with client/src/pages/admin/AdminFinanceFoundation.test.jsx.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js. Add accounts (PR #6617): the same call opens Link update mode with account selection (addAccounts: true, existing connection only); also reviewed with client/src/pages/admin/AdminFinanceFoundation.test.jsx.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -22355,7 +22355,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "GpgUKG90_b3ANLS92Wg9vEB1TCfeBSDo99hW7OqYPN0",
       "exception": {
-        "review": "Consultations analytics panel (Leads → Analytics tab, PR after #4841): admin-only aggregate read of the existing consultation outcomes stats. Reviewed with server/tests/admin-consultations-routes.test.js, server/tests/consultation-outcomes.test.js, server/tests/consultation-outcomes-stats-postgres.test.js, and the new client/src/pages/admin/ConsultationStatsPanel.test.jsx (numbers/rates, zero/empty state, error state).",
+        "review": "Consultations analytics panel (Leads \u2192 Analytics tab, PR after #4841): admin-only aggregate read of the existing consultation outcomes stats. Reviewed with server/tests/admin-consultations-routes.test.js, server/tests/consultation-outcomes.test.js, server/tests/consultation-outcomes-stats-postgres.test.js, and the new client/src/pages/admin/ConsultationStatsPanel.test.jsx (numbers/rates, zero/empty state, error state).",
         "reason": "Read-only: loads the existing GET /admin/consultations/stats aggregate (adminAuthenticate + requireAdmin) to render booked/showed/won counts, close rates, still-open warm/cold, lost-by-reason, won-by-via, median days to close, and per-technician/per-lead-source breakdowns. No mutation, no customer send, no new backend route. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -22568,7 +22568,7 @@
         "client/src/components/admin/RateReviewSendPanel.test.jsx"
       ],
       "exception": {
-        "review": "Rate review → Send letters panel (annual rate review comms lane, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off and the panel hides). Source review of the send preview read: adminAuthenticate + requireAdmin; returns who would get a letter, the channels on file, suppressions with reasons, and the digest the send must match. Route + service + client tests.",
+        "review": "Rate review \u2192 Send letters panel (annual rate review comms lane, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off and the panel hides). Source review of the send preview read: adminAuthenticate + requireAdmin; returns who would get a letter, the channels on file, suppressions with reasons, and the digest the send must match. Route + service + client tests.",
         "reason": "Read-only staff preview before a customer send; no mutation. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -22937,7 +22937,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "iPd3D4c2W9Z0buPT5KQ7ayLcxuBseIcAYX6gpKtl8HM",
       "exception": {
-        "review": "Citations editor on /admin/seo → Backlinks → Citations (PR #5355, AI-search plan step 2 Track A; split out of BacklinksTab into CitationsPanel in the #5355 follow-up; draft/save/error state in the BacklinksTab-owned useCitationEditor hook): admin-only per-row edit of a directory listing — record/clear its public listing URL, pick the office (location_id from config/locations.js), or mark it missing / back to unverified — via the existing PUT /admin/seo/citations/:id (server-validated: http(s) URL, one of the four office ids, status only missing|unverified), then re-reads GET /admin/seo/backlinks. Reviewed with server/tests/citation-auditor.test.js.",
+        "review": "Citations editor on /admin/seo \u2192 Backlinks \u2192 Citations (PR #5355, AI-search plan step 2 Track A; split out of BacklinksTab into CitationsPanel in the #5355 follow-up; draft/save/error state in the BacklinksTab-owned useCitationEditor hook): admin-only per-row edit of a directory listing \u2014 record/clear its public listing URL, pick the office (location_id from config/locations.js), or mark it missing / back to unverified \u2014 via the existing PUT /admin/seo/citations/:id (server-validated: http(s) URL, one of the four office ids, status only missing|unverified), then re-reads GET /admin/seo/backlinks. Reviewed with server/tests/citation-auditor.test.js.",
         "reason": "Recording which directory URL is our listing is a staff bookkeeping step done while looking at the directory site in a browser; the weekly citation audit (GATE_CITATION_AUDIT) does the checking. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -23223,7 +23223,7 @@
       "reviewedFingerprint": "kzmYvFII2LBaEweiJZwAmhKVtCwsGYzGsZwiM4E7DKM",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -24717,7 +24717,7 @@
       ],
       "permission": "Authenticated technicians and admins via adminAuthenticate + requireTechOrAdmin.",
       "approval": "Read-only prefill lookup for the completion panel product list; no write occurs on this request.",
-      "inputsAndEffects": "Accepts the path serviceId and returns the protocol-resolved default products (or an empty list) for the Complete Service drawer to prefill; the products are only recorded when the tech submits the completion, which is a separate governed action. Tree and shrub and palm visits also return the booked property’s fertilizer zone and whether a NutriRoot soil-test entry is eligible on the scheduled date.",
+      "inputsAndEffects": "Accepts the path serviceId and returns the protocol-resolved default products (or an empty list) for the Complete Service drawer to prefill; the products are only recorded when the tech submits the completion, which is a separate governed action. Tree and shrub and palm visits also return the booked property\u2019s fertilizer zone and whether a NutriRoot soil-test entry is eligible on the scheduled date.",
       "exception": {
         "review": "PR #5049 completion-product-defaults capability review: traced CompletionPanel's protocolCompletionDefaults fetch effect through GET /admin/dispatch/:serviceId/default-products to resolveCompletionProductDefaults (server/services/completion-product-defaults.js), which is fail-soft end to end. PR #5089 adds the gated Tree & Shrub due-product projection to the same single read: source review plus completion UI, resolver, route authorization and isolated PostgreSQL checks.",
         "reason": "Read-only prefill lookup for the completion panel's product list; no write, no customer effect; the products are only recorded when the tech submits the completion. Tree & Shrub suggestions additionally require exact verified catalog identities and due-history checks; staff authentication and current-visit ownership are enforced before resolving products or property history. No customer communications or application writes occur in this request."
@@ -26439,7 +26439,7 @@
       "reviewedFingerprint": "6jEY5JnE-wJqLrunzeRUAfUGgXX2IdwmkRc23i4OIHI",
       "exception": {
         "review": "GitHub round 4 structural fix on PR #4656 (slice 6 of #4405, blocked push 2 audit item 2): debounced dry-run preview POST /admin/schedule/preview (server/routes/admin-schedule.js), calling the literal same buildAppointmentPricing the creation route posts through; covered by server/tests/admin-schedule-preview-route.test.js and the request-parity tests in CreateAppointmentModal.address-warning.test.jsx.",
-        "reason": "A POST but a dry run — requireAdmin, no DB writes, no customer communication. Verifies the discount-stacking regime a group's displayed total was computed under before that group's real POST; the creation route independently rejects a live-regime mismatch with its own retryable 409 (server/routes/admin-schedule.js, GitHub round 4 P0) regardless of what this preview returned, so a failed or stale preview fetch degrades to Submit staying held, never a wrong-regime write. No Intelligence Bar tool or outcome-parity evidence is provided by this verification call; this capability remains unsupported/unverified."
+        "reason": "A POST but a dry run \u2014 requireAdmin, no DB writes, no customer communication. Verifies the discount-stacking regime a group's displayed total was computed under before that group's real POST; the creation route independently rejects a live-regime mismatch with its own retryable 409 (server/routes/admin-schedule.js, GitHub round 4 P0) regardless of what this preview returned, so a failed or stale preview fetch degrades to Submit staying held, never a wrong-regime write. No Intelligence Bar tool or outcome-parity evidence is provided by this verification call; this capability remains unsupported/unverified."
       }
     },
     {
@@ -26726,7 +26726,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "6hSxVHTsfgWWUNBMIlUIMvBGSPWGkArdarCwqesUwa0",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -27126,7 +27126,7 @@
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
       "reviewedFingerprint": "h2NmifS62fFD4xgPULGgTm4H_4jMDfN5JrKD-IjUtek",
       "exception": {
-        "review": "Round 14 (P2) on PR #4657 (discount-stacking split, #4405 slice 7): PUT /admin/schedule/:id/update-details, the existing EditServiceModal save. The request body now posts an explicit null for discountType / discountAmount / discountId when the operator clears a stored appointment discount (storedDiscountCleared), where it previously posted undefined (\"leave it\") and the stored stamp could never be removed from this modal. Same endpoint, method, auth and CAS/retry semantics; the server already treated null as \"remove\" for these three fields. Client pinned in SchedulePage.edit-modal client tests (preview and save post the same explicit nulls); server behavior pinned in server/tests/admin-schedule-discount-provenance-fields.test.js. Round 15 (P1, :3019): the body now also carries expectedTotal, the server preview's confirmed total, which the route compares against its own planned total and refuses with the existing 409 VISIT_CHANGED_RETRY on drift; no new endpoint or capability. Merge of main #4674: primaryLinePrice is now posted on every save (not only with add-on lines) so the server reads the caller's gross convention from the field's presence; same endpoint, no new capability. Round 20 (P1, :3330): expectedTotal is now three-state — an explicit null when the server preview confirmed an unpriced visit, a number when it confirmed a total, absent otherwise; same endpoint, no new capability. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5759 + #5838 (owner rulings 2026-10-03, Edit appointment can move a combo stop): on a stop shared by two or more services a date, time or technician change sends comboMove (together | separate) in this same PUT. The server checks the whole-stop move before any write, saves the other fields, then moves the stop and sends the one customer text (together), or splits the service off first (separate); the answer carries comboMove { moved, warnings, notificationSent }. Covered by SchedulePage.edit-shell.test.jsx and schedule-update-details-combo-move.test.js. PR #6108 (owner ruling 2026-10-07, auto-dispatch lock box on the appointment edit forms): the body now also carries autoDispatchLocked and autoDispatchLockedWas, the \"Keep auto-dispatch off this visit\" box and the value the form opened with. The route sets scheduled_services.auto_dispatch_locked only when the two differ (services/auto-dispatch/staff-edit-lock.js autoDispatchBoxPatch); same endpoint, method and auth (requireAdmin), no new endpoint or capability. Pinned in SchedulePage.edit-shell.test.jsx, MobileServiceEditModal.test.jsx and server/tests/auto-dispatch-staff-edit-lock.test.js. GATE_DAY_ONLY_PROMISE part E (owner 2026-11-05 \"D2 a\", 2026-11-06 \"office\"): a save that moves the visit, with the gate on (flag day_only_promise), now also posts customerAskedTime (true or false), the \"Customer asked for this time\" box pre-filled from the stored choice; gate off or no move: the field is absent and the body is unchanged. The route already accepted it (part B2, recordOfficeMoveIntent); same endpoint, method and auth, no new endpoint or capability. Pinned in SchedulePage.day-only-promise.test.jsx and day-only-promise-b2-office.test.js. GATE_DAY_ONLY_PROMISE removal (gate on in production since 2026-11-08): the save now always passes the box through askedTimeMoveFields(moveNotifyOffered, customerAskedTime) and the useFeatureFlag read of day_only_promise is gone; same endpoint, method, auth and body shape (customerAskedTime is posted only on a moving save with notify offered, as before with the gate on); no new capability.",
+        "review": "Round 14 (P2) on PR #4657 (discount-stacking split, #4405 slice 7): PUT /admin/schedule/:id/update-details, the existing EditServiceModal save. The request body now posts an explicit null for discountType / discountAmount / discountId when the operator clears a stored appointment discount (storedDiscountCleared), where it previously posted undefined (\"leave it\") and the stored stamp could never be removed from this modal. Same endpoint, method, auth and CAS/retry semantics; the server already treated null as \"remove\" for these three fields. Client pinned in SchedulePage.edit-modal client tests (preview and save post the same explicit nulls); server behavior pinned in server/tests/admin-schedule-discount-provenance-fields.test.js. Round 15 (P1, :3019): the body now also carries expectedTotal, the server preview's confirmed total, which the route compares against its own planned total and refuses with the existing 409 VISIT_CHANGED_RETRY on drift; no new endpoint or capability. Merge of main #4674: primaryLinePrice is now posted on every save (not only with add-on lines) so the server reads the caller's gross convention from the field's presence; same endpoint, no new capability. Round 20 (P1, :3330): expectedTotal is now three-state \u2014 an explicit null when the server preview confirmed an unpriced visit, a number when it confirmed a total, absent otherwise; same endpoint, no new capability. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5759 + #5838 (owner rulings 2026-10-03, Edit appointment can move a combo stop): on a stop shared by two or more services a date, time or technician change sends comboMove (together | separate) in this same PUT. The server checks the whole-stop move before any write, saves the other fields, then moves the stop and sends the one customer text (together), or splits the service off first (separate); the answer carries comboMove { moved, warnings, notificationSent }. Covered by SchedulePage.edit-shell.test.jsx and schedule-update-details-combo-move.test.js. PR #6108 (owner ruling 2026-10-07, auto-dispatch lock box on the appointment edit forms): the body now also carries autoDispatchLocked and autoDispatchLockedWas, the \"Keep auto-dispatch off this visit\" box and the value the form opened with. The route sets scheduled_services.auto_dispatch_locked only when the two differ (services/auto-dispatch/staff-edit-lock.js autoDispatchBoxPatch); same endpoint, method and auth (requireAdmin), no new endpoint or capability. Pinned in SchedulePage.edit-shell.test.jsx, MobileServiceEditModal.test.jsx and server/tests/auto-dispatch-staff-edit-lock.test.js. GATE_DAY_ONLY_PROMISE part E (owner 2026-11-05 \"D2 a\", 2026-11-06 \"office\"): a save that moves the visit, with the gate on (flag day_only_promise), now also posts customerAskedTime (true or false), the \"Customer asked for this time\" box pre-filled from the stored choice; gate off or no move: the field is absent and the body is unchanged. The route already accepted it (part B2, recordOfficeMoveIntent); same endpoint, method and auth, no new endpoint or capability. Pinned in SchedulePage.day-only-promise.test.jsx and day-only-promise-b2-office.test.js. GATE_DAY_ONLY_PROMISE removal (gate on in production since 2026-11-08): the save now always passes the box through askedTimeMoveFields(moveNotifyOffered, customerAskedTime) and the useFeatureFlag read of day_only_promise is gone; same endpoint, method, auth and body shape (customerAskedTime is posted only on a moving save with notify offered, as before with the gate on); no new capability.",
         "reason": "Payload-shape change to an existing unmapped write (three fields gain an explicit-null form the server already accepted). It adds no Intelligence Bar tool, no new endpoint and no new domain capability; the IB status of this save stays unsupported/unverified and in the mapping backlog."
       }
     },
@@ -27342,8 +27342,8 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "KZuEePySq-cxkXLabdDnJPqtOIcM7KuUZ6w4JMOWwUc",
       "exception": {
-        "review": "Structural round on PR #4657 (discount-stacking split, #4405 slice 7): POST /admin/schedule/:id/update-details/preview, a dry-run of the PUT .../update-details save path’s own financial resolution (computeUpdateDetailsFinancialPlan, shared verbatim with the save route) — no writes, no CAS. EditServiceModal debounces a call here on every discount-relevant edit so its money summary and Save-gating come from the server’s own dry-run instead of a client re-derivation. Structural round 3: the request now spreads the full edit form (...form, isRecurring) so a primary-service/cadence change can’t diverge from what Save persists, and the debounce runs unconditionally (no longer gated on “is a discount in play”) since this is the modal’s only money source now. Round 14 (P2): the preview body now mirrors the save's explicit-null clear of a stored appointment discount (discountType / discountAmount / discountId post null, not undefined, when storedDiscountCleared) so the dry-run reports the removal the save will persist. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5838 (one-request combo save): the read-only money preview also posts comboMove \"together\" so it plans on the stop's current date exactly as the save does (planComboEditMove takes the date off the body). No write. Covered by SchedulePage.edit-shell.test.jsx. Misting PR 2c (#6559, GATE_MOSQUITO_MISTING): the preview body now also carries propertyId (the re-picked Service address), so the dry run can refuse a misting refill that would move house; still no write, no CAS, no tool.",
-        "reason": "Read-only preview of a save this same modal already performs through PUT .../update-details (an existing reviewed_unmapped action in this file). It adds no Intelligence Bar tool, no write, and no new domain capability beyond that existing save path — it only reports what that save would compute. Outcome-parity is covered by server/tests/admin-schedule-discount-provenance-fields.test.js’s preview==save pinned scenarios, not by Intelligence Bar tool evidence; this capability remains unsupported/unverified for IB purposes."
+        "review": "Structural round on PR #4657 (discount-stacking split, #4405 slice 7): POST /admin/schedule/:id/update-details/preview, a dry-run of the PUT .../update-details save path\u2019s own financial resolution (computeUpdateDetailsFinancialPlan, shared verbatim with the save route) \u2014 no writes, no CAS. EditServiceModal debounces a call here on every discount-relevant edit so its money summary and Save-gating come from the server\u2019s own dry-run instead of a client re-derivation. Structural round 3: the request now spreads the full edit form (...form, isRecurring) so a primary-service/cadence change can\u2019t diverge from what Save persists, and the debounce runs unconditionally (no longer gated on \u201cis a discount in play\u201d) since this is the modal\u2019s only money source now. Round 14 (P2): the preview body now mirrors the save's explicit-null clear of a stored appointment discount (discountType / discountAmount / discountId post null, not undefined, when storedDiscountCleared) so the dry-run reports the removal the save will persist. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5838 (one-request combo save): the read-only money preview also posts comboMove \"together\" so it plans on the stop's current date exactly as the save does (planComboEditMove takes the date off the body). No write. Covered by SchedulePage.edit-shell.test.jsx. Misting PR 2c (#6559, GATE_MOSQUITO_MISTING): the preview body now also carries propertyId (the re-picked Service address), so the dry run can refuse a misting refill that would move house; still no write, no CAS, no tool.",
+        "reason": "Read-only preview of a save this same modal already performs through PUT .../update-details (an existing reviewed_unmapped action in this file). It adds no Intelligence Bar tool, no write, and no new domain capability beyond that existing save path \u2014 it only reports what that save would compute. Outcome-parity is covered by server/tests/admin-schedule-discount-provenance-fields.test.js\u2019s preview==save pinned scenarios, not by Intelligence Bar tool evidence; this capability remains unsupported/unverified for IB purposes."
       }
     },
     {
@@ -28383,7 +28383,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "zSvfLrgR71Mu1boB5hWdSAc4kZv2udFjb4TNqhc0ASc",
       "exception": {
-        "review": "Holiday closures (PR #6404, owner 2026-10-22: \"add 14 for now, and make them all open as default in the admin portal\"): the owner-only Settings → Scheduling → Blackouts list saves which of the 14 Google-listed Florida holidays are closed (PUT /admin/schedule/blackout-dates/holidays, the whole list of closed keys, under the exclusive closure-state lock), like the weekly days-off buttons. Tests: server schedule-holidays.test.js, holiday-closures.test.js, schedule-update-details-recurring-count.test.js (handler order, key validation, refresh dates); client SettingsPage.foundation.test.jsx (open by default, saves a closure).",
+        "review": "Holiday closures (PR #6404, owner 2026-10-22: \"add 14 for now, and make them all open as default in the admin portal\"): the owner-only Settings \u2192 Scheduling \u2192 Blackouts list saves which of the 14 Google-listed Florida holidays are closed (PUT /admin/schedule/blackout-dates/holidays, the whole list of closed keys, under the exclusive closure-state lock), like the weekly days-off buttons. Tests: server schedule-holidays.test.js, holiday-closures.test.js, schedule-update-details-recurring-count.test.js (handler order, key validation, refresh dates); client SettingsPage.foundation.test.jsx (open by default, saves a closure).",
         "reason": "An owner-only scheduling setting with the same permission and effect shape as the weekly days-off toggle (PUT /admin/schedule/blackout-dates/weekly, unmapped in the baseline). Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -29068,7 +29068,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of the batch list / batch detail reads (adminAuthenticate + requireAdmin; rows carry customer display names for the owner's screen) plus route tests (gate off 404, 401/403, key validation) and client tests (render, filters, deep link ?batch=). Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of the batch list / batch detail reads (adminAuthenticate + requireAdmin; rows carry customer display names for the owner's screen) plus route tests (gate off 404, 401/403, key validation) and client tests (render, filters, deep link ?batch=). Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Read-only staff view of the ranked rate review batch. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -29127,7 +29127,7 @@
       ],
       "exception": {
         "review": "PR #6683 night-tool day rules (GATE_AUTO_DISPATCH_DAY_RULES, dark): source review plus route tests (06:00-08:00 in 15-minute steps, invalid input 400 with no write, requireAdmin), departure-time service tests (gate off reads nothing, broken or failed read = 08:00) and SettingsPage foundation tests (load, edit, save body, refusal shown); ui-verify screenshots at 1440 and 390 on the PR.",
-        "reason": "Read-only: loads the van departure time (system_settings schedule_departure_time) for the owner-only Settings → Scheduling → Day start tab; no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+        "reason": "Read-only: loads the van departure time (system_settings schedule_departure_time) for the owner-only Settings \u2192 Scheduling \u2192 Day start tab; no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
     {
@@ -29922,7 +29922,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "GG1Wam9GyqxsK85eiz4PIVwmmLVYkttVbrYbOqSDP0s",
       "exception": {
-        "review": "Service-line sheet price scope (GATE_SERVICE_SHEET_PRICE_SCOPE, dark; owner 2026-10-26, bug 4 of the 10-24 price audit): source review plus client/src/components/schedule/MobileServiceEditModal.test.jsx (visibility matrix, scope payload, summary-failure parity) and server/tests/edit-appt-price-service-scope.test.js (series-summary canScopeSheetPrice for each gate combination; the sheet’s save body against migrated PostgreSQL).",
+        "review": "Service-line sheet price scope (GATE_SERVICE_SHEET_PRICE_SCOPE, dark; owner 2026-10-26, bug 4 of the 10-24 price audit): source review plus client/src/components/schedule/MobileServiceEditModal.test.jsx (visibility matrix, scope payload, summary-failure parity) and server/tests/edit-appt-price-service-scope.test.js (series-summary canScopeSheetPrice for each gate combination; the sheet\u2019s save body against migrated PostgreSQL).",
         "reason": "Read-only: on open for a base-series visit the sheet reads the existing GET /admin/schedule/:id/series-summary (technician-or-admin router guard plus the technician ownership check) only for canScopeSheetPrice, which decides whether \"Apply price change to\" is offered. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -29962,7 +29962,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "aiuiZjxd26Ovv1-obKxNp9kz2NlF-gNgwzmkopcIpns",
       "exception": {
-        "review": "Settings → Advanced → Features gate switch (GATE_SETTINGS_GATE_FLIP, owner 2026-11-06): exact request reviewed with server/routes/admin-settings.js, server/tests/admin-settings-gates-route.test.js and client SettingsPage.foundation.test.jsx.",
+        "review": "Settings \u2192 Advanced \u2192 Features gate switch (GATE_SETTINGS_GATE_FLIP, owner 2026-11-06): exact request reviewed with server/routes/admin-settings.js, server/tests/admin-settings-gates-route.test.js and client SettingsPage.foundation.test.jsx.",
         "reason": "Owner-only (requireFullAccess) page path over the SAME write the Intelligence Bar already offers as set_railway_gate (ops-tools.js): preview records a set_railway_gate pending action, commit claims it with PendingActions.claimForConfirm and runs the bar executor. Parity is the existing set_railway_gate tool."
       }
     },
@@ -30297,7 +30297,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "GK2iDbS-JvLKqrOaC-LEkXZ0M-Phla11GqGnNE7eisU",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -30486,7 +30486,7 @@
       "reviewedFingerprint": "_iz4Sqf6Ubklr74h9p9xd2vzcWks0BE4CAxJpltg04A",
       "exception": {
         "review": "PR #4802 (V1/V2 email-disagreement hold, round 5): a new single-card action lets staff confirm the correct spelling on a card carrying an unresolved V1/V2 disagreement (a radio choice among the card's candidates, or a typed address), the one in-band way to satisfy the server's confirmation guard.",
-        "reason": "Same shape as this file's other single-card triage actions (Resolve, Dismiss, Apply property roles): a version-bound POST to a dedicated admin-triage endpoint that retargets the hold, corrects the customer/lead record where one exists, and resolves the card in the same request. No new Intelligence Bar tool or verified domain capability is introduced — this site remains unsupported/unverified."
+        "reason": "Same shape as this file's other single-card triage actions (Resolve, Dismiss, Apply property roles): a version-bound POST to a dedicated admin-triage endpoint that retargets the hold, corrects the customer/lead record where one exists, and resolves the card in the same request. No new Intelligence Bar tool or verified domain capability is introduced \u2014 this site remains unsupported/unverified."
       }
     },
     {
@@ -31076,7 +31076,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "tj9OJHTzBV9xrIpnx7gW7pFbkkV8aFmYgzmZ_xI-_kU",
       "exception": {
-        "review": "Settings → Advanced → Features gate switch (GATE_SETTINGS_GATE_FLIP, owner 2026-11-06): exact request reviewed with server/routes/admin-settings.js, server/tests/admin-settings-gates-route.test.js and client SettingsPage.foundation.test.jsx.",
+        "review": "Settings \u2192 Advanced \u2192 Features gate switch (GATE_SETTINGS_GATE_FLIP, owner 2026-11-06): exact request reviewed with server/routes/admin-settings.js, server/tests/admin-settings-gates-route.test.js and client SettingsPage.foundation.test.jsx.",
         "reason": "Owner-only (requireFullAccess) page path over the SAME write the Intelligence Bar already offers as set_railway_gate (ops-tools.js): preview records a set_railway_gate pending action, commit claims it with PendingActions.claimForConfirm and runs the bar executor. Parity is the existing set_railway_gate tool."
       }
     },
@@ -31150,7 +31150,7 @@
       "reviewedFingerprint": "ELgZqqKl-uqkP8VPAoy_ZWd82rHFzkr4sFxBijdW7SE",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -31258,7 +31258,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "Aar0xjcsn6-GQo76H9gsbfi0tUqu1bsC1anRAZQnwi8",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -32189,7 +32189,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of updateRow: proposed amount in whole dollars never below the current rate (and ≤2× it), green ↔ skipped, an exception joins only with includeException; refused once the batch has a sent row or on an approved row; recomputes delta/annual/status; audit_log row (critical). Route + service + client tests. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of updateRow: proposed amount in whole dollars never below the current rate (and \u22642\u00d7 it), green \u2194 skipped, an exception joins only with includeException; refused once the batch has a sent row or on an approved row; recomputes delta/annual/status; audit_log row (critical). Route + service + client tests. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Admin edit of a snapshot row before approval; writes no rate and sends nothing. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -32333,7 +32333,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "xeCg2zzg2Gwct6PAhD-h_mdQW0n077O9ON6ihdylIEs",
       "exception": {
-        "review": "Estimate tool customer lookup (owner 2026-10-04): the search box also reads GET /admin/leads?status=open&estimate_attachable=1&search=… so a lead with no customer record can be found and linked to a new draft. Tests: EstimateToolViewV2.customer-search.test.jsx, admin-leads-estimate-attachable-filter.test.js.",
+        "review": "Estimate tool customer lookup (owner 2026-10-04): the search box also reads GET /admin/leads?status=open&estimate_attachable=1&search=\u2026 so a lead with no customer record can be found and linked to a new draft. Tests: EstimateToolViewV2.customer-search.test.jsx, admin-leads-estimate-attachable-filter.test.js.",
         "reason": "A read-only type-ahead lookup inside the estimate form. Not an operator action for the Intelligence Bar to map."
       }
     },
@@ -33035,7 +33035,7 @@
         "client/src/components/admin/RateReviewSendPanel.test.jsx"
       ],
       "exception": {
-        "review": "Rate review → Send letters panel: Prepare N notices calls the apply lane's existing POST /admin/rate-review/batches/:key/schedule (draft notice rows for approved rows; NOTHING is sent). adminAuthenticate + requireAdmin, gate 404.",
+        "review": "Rate review \u2192 Send letters panel: Prepare N notices calls the apply lane's existing POST /admin/rate-review/batches/:key/schedule (draft notice rows for approved rows; NOTHING is sent). adminAuthenticate + requireAdmin, gate 404.",
         "reason": "Admin bookkeeping step before the send; no customer effect. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -33974,7 +33974,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "MoiNaxB1K3Nba5zy-NheLh31RjfwT91P2486IV3C63w",
       "exception": {
-        "review": "PR #4786 quarterly Tree & Shrub retirement (Codex r28 P2): MobileServicePickerSheet loads GET /admin/services with sellable=true and, when the checkout knows its customer, sellable_customer_id, so the retired-for-sale row is offered only to the customer already on that plan — the same customer-scoped filter the desktop pickers read; still a read-only catalog load.",
+        "review": "PR #4786 quarterly Tree & Shrub retirement (Codex r28 P2): MobileServicePickerSheet loads GET /admin/services with sellable=true and, when the checkout knows its customer, sellable_customer_id, so the retired-for-sale row is offered only to the customer already on that plan \u2014 the same customer-scoped filter the desktop pickers read; still a read-only catalog load.",
         "reason": "GET-only catalog read for the mobile checkout picker; the schedule write routes independently refuse a retired row for a non-holder (retiredServicesNotHeldBy), so the filter only prevents an offer the save would reject. No Intelligence Bar tool or verified domain capability is added; parity remains unsupported and unverified."
       }
     },
@@ -35413,7 +35413,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of approveBatch: green rows → 'approved' with approved_at/by against an expectedDigest of (row ids, proposed cents, statuses); stale digest 409; NO customer send and no rate write; audit_log row (critical). Route + service + client dialog tests. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of approveBatch: green rows \u2192 'approved' with approved_at/by against an expectedDigest of (row ids, proposed cents, statuses); stale digest 409; NO customer send and no rate write; audit_log row (critical). Route + service + client dialog tests. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Owner decision on a batch, recorded only; the notices are sent by the comms lane. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -36185,7 +36185,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "x5et4pX89huqVV1OfkNZSJbW-joe1bcPz8N_hHXClpg",
       "exception": {
-        "review": "consultation-link lane (PR #4709, pre-push Codex P2 on round 2): the actual consultation-link mint (a real short_codes insert handing out a live 14-day bearer token) now fires only from the Send consultation link click, never from expanding the lead row — split out of the GET above, which is now availability-only.",
+        "review": "consultation-link lane (PR #4709, pre-push Codex P2 on round 2): the actual consultation-link mint (a real short_codes insert handing out a live 14-day bearer token) now fires only from the Send consultation link click, never from expanding the lead row \u2014 split out of the GET above, which is now availability-only.",
         "reason": "Existing admin-authenticated route (server/routes/admin-leads.js), same lead-scoped auth as the GET above; no Intelligence Bar tool or verified capability is introduced by this new call site. This capability remains unsupported/unverified."
       }
     },
@@ -37029,7 +37029,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "dBP0xD0gvZkzcIQV2KViYSw2P9l9oPb5Q3Ax3jNOnNw",
       "exception": {
-        "review": "Plaid live bank feeds panel on /admin/tax → Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
+        "review": "Plaid live bank feeds panel on /admin/tax \u2192 Bank Import (PR feat/plaid-bank-sync): admin-only calls to the new /admin/tax/bank-import/plaid/* routes (status, link token, connect, per-connection setup/sync/reconnected/disconnect), dark behind GATE_BANK_IMPORT + GATE_PLAID_SYNC. Reviewed with server/tests/admin-tax-plaid-routes.test.js, server/tests/plaid-client.test.js and server/tests/plaid-sync.pg.test.js.",
         "reason": "Connecting a bank runs through Plaid Link's own browser window (bank login, OAuth) and cannot be driven from the Intelligence Bar; the sync/setup actions are part of that same staff-only setup flow. No Intelligence Bar tool is intended for this surface."
       }
     },
@@ -37667,7 +37667,7 @@
       "reviewedFingerprint": "hUL_UvVckgQMzY4LXpzQvtDoYUk6sBMjM1BlZ8qXF1M",
       "exception": {
         "review": "PR #4122 (Codex review)",
-        "reason": "Advisory dispatcher-only SMS segment counter for the Quick Move sheet (custom-preview renamed to sms-preview so the preset-note cap shares it): a read-only render of the notice the move would text, no side effects, and commit() re-measures fail-closed — a UI affordance, not an operation for the Intelligence Bar. The move itself (POST rain-out) stays recorded as unsupported."
+        "reason": "Advisory dispatcher-only SMS segment counter for the Quick Move sheet (custom-preview renamed to sms-preview so the preset-note cap shares it): a read-only render of the notice the move would text, no side effects, and commit() re-measures fail-closed \u2014 a UI affordance, not an operation for the Intelligence Bar. The move itself (POST rain-out) stays recorded as unsupported."
       }
     },
     {
@@ -37709,7 +37709,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "g4MBLuWpT4GxRPhwqW2o_LS8JBdhnByZTD3Ghu_VP20",
       "exception": {
-        "review": "PR #6515 (pretreat-new-home-warranty): owner 2026-10-23 \"ok go and build this\" — New Construction Termite Warranty (Rule 5E-14.105(3)) issued from a pre-treat certificate.",
+        "review": "PR #6515 (pretreat-new-home-warranty): owner 2026-10-23 \"ok go and build this\" \u2014 New Construction Termite Warranty (Rule 5E-14.105(3)) issued from a pre-treat certificate.",
         "reason": "Read-only preview: staff read the full warranty text the issue route would create, and that route refuses text whose hash differs. It writes nothing, sends nothing, calls no AI, and grants no Intelligence Bar tool; this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -37917,7 +37917,7 @@
       "reviewedFingerprint": "NUjVvK50EEph_yIMzyNvQDfWdX9jQOZktz_DWsFFJqQ",
       "exception": {
         "review": "Invoice first-delivery pay-link protection lane, PR #4633; server/tests/admin-invoices-delivery-guards.test.js and client/src/components/schedule/MobilePaymentSheet.test.jsx cover the new request contract",
-        "reason": "The mobile checkout Invoice tender's send POST now states firstDelivery: true instead of an empty body — the same endpoint, method and admin auth guard; no internal legacy no-body request shape survives (AGENTS.md). The added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of re-texting a pay link. Intelligence Bar capability parity remains unsupported/unverified."
+        "reason": "The mobile checkout Invoice tender's send POST now states firstDelivery: true instead of an empty body \u2014 the same endpoint, method and admin auth guard; no internal legacy no-body request shape survives (AGENTS.md). The added flag lets claimInvoiceForSend refuse an already-delivered/parked row atomically instead of re-texting a pay link. Intelligence Bar capability parity remains unsupported/unverified."
       }
     },
     {
@@ -38814,7 +38814,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "m5P4L_umri-N7W8dTlqXDai7segYD5dVQg0pNg7o1Dc",
       "exception": {
-        "review": "PR #6515 (pretreat-new-home-warranty): owner 2026-10-23 \"ok go and build this\" — New Construction Termite Warranty (Rule 5E-14.105(3)) issued from a pre-treat certificate.",
+        "review": "PR #6515 (pretreat-new-home-warranty): owner 2026-10-23 \"ok go and build this\" \u2014 New Construction Termite Warranty (Rule 5E-14.105(3)) issued from a pre-treat certificate.",
         "reason": "Staff creates the e-sign link for a regulated warranty contract through the existing document-template issue route. It sends nothing to the customer (delivery stays the office action in Document Requests), calls no AI, and grants no Intelligence Bar tool; this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -39950,7 +39950,7 @@
       "reviewedFingerprint": "Qtqx8kcFVfOCd7eD0_2u1eZ4jiDEQonBj2UhjVyzqRY",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -40521,7 +40521,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "MM3YdlyHC1MHzpvyHVJ1usdpG28jbUpZBQEvZ8_Y7Rs",
       "exception": {
-        "review": "PR #6578 (pretreat-13692-check): owner 2026-10-24 \"DO WHATEVE YOU RECCOMEND\" on Q1/Q2 — the New Construction Termite Warranty reads the signed FDACS-13692 consumer notice on file (Rule 5E-14.105(1)); the office may upload a paper scan.",
+        "review": "PR #6578 (pretreat-13692-check): owner 2026-10-24 \"DO WHATEVE YOU RECCOMEND\" on Q1/Q2 \u2014 the New Construction Termite Warranty reads the signed FDACS-13692 consumer notice on file (Rule 5E-14.105(1)); the office may upload a paper scan.",
         "reason": "Read-only list of the customer's signed FDACS-13692 notices (GET /admin/customers/:customerId/consumer-notices) that the warranty issue dialog shows. It writes nothing, sends nothing, calls no AI, and grants no Intelligence Bar tool; this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -40680,7 +40680,7 @@
         "client/src/pages/admin/PricingHubPage.test.jsx"
       ],
       "exception": {
-        "review": "Rate review admin screen (Pricing hub → Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of updateConfig: validated partial patch of the rate_review_config knobs + the owner's plain-text cost block (bounds, whole numbers, B tolerance ≤ C max), audit_log row with before/after (critical). Route + service + client tests. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
+        "review": "Rate review admin screen (Pricing hub \u2192 Rate review, dark behind GATE_RATE_REVIEW; the route answers 404 while the gate is off). Source review of updateConfig: validated partial patch of the rate_review_config knobs + the owner's plain-text cost block (bounds, whole numbers, B tolerance \u2264 C max), audit_log row with before/after (critical). Route + service + client tests. Re-reviewed after the Codex rounds on #5492 (stale-selection guards, durable approve, reload-failure reporting): same request, same auth, same effects.",
         "reason": "Admin-only settings edit; applies to the next batch build only; no customer effect. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -42244,7 +42244,7 @@
       "reviewedFingerprint": "UU1wbuIXseNIYNV4G_LA-N94KNACXg_-wHfEkIcty8k",
       "exception": {
         "review": "PR #6529 (tax ledger phase 1: rules + Inbox, GATE_TAX_LEDGER removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-tax-ledger-routes.test.js + client LedgerInboxTab.test.jsx",
-        "reason": "New admin Tax → Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
+        "reason": "New admin Tax \u2192 Inbox request site (ledger status/inbox/decide/rules under /admin/tax/bank-import/ledger, or the expense-categories read it shares with the Tax page). The Intelligence Bar has no ledger tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT."
       }
     },
     {
@@ -42543,6 +42543,56 @@
       "exception": {
         "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
         "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "462eaf5b1f424bea6bc5d69f",
+      "module": "EstimateSecondLookPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
+        "line": 43,
+        "handler": "fetchSecondLookQueue"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/second-look",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Cu0STuh-s35_IGMy-7BQqKo5wPYAbvxXR8Jx2OAhl10",
+      "evidence": [
+        "server/tests/estimate-second-look.test.js",
+        "server/tests/estimate-second-look-postgres.test.js",
+        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look queue preview (owner 2026-11-29 \"do these 4\", GATE_ESTIMATE_SECOND_LOOK dark): lazy-loaded admin-only GET /api/admin/estimates/second-look protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Read-only ranked list; sends nothing and changes nothing.",
+        "reason": "Admin-only read-only preview for the weekly approve-first expired quote queue on EstimatesPageV2. Introduces no Intelligence Bar tool and claims no IB parity."
+      }
+    },
+    {
+      "id": "51d88e037f3ee26f9259f0f4",
+      "module": "EstimateSecondLookPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
+        "line": 51,
+        "handler": "approveSecondLookQueue"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/estimates/second-look/approve",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Q0cj7sloDUaT-EGGeTPstzfehrtvsfHq3TkZoiIxmmM",
+      "evidence": [
+        "server/tests/estimate-second-look.test.js",
+        "server/tests/estimate-second-look-postgres.test.js",
+        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look approve-and-send (owner 2026-11-29 \"do these 4\", 100% dark behind GATE_ESTIMATE_SECOND_LOOK): admin-only POST /api/admin/estimates/second-look/approve protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Refuses 409 while gate is off; when live, requires explicit checkbox selection + inline confirmation, atomically claims rows, silently extends 14 days (zero SMS), and sends estimate.second_look via EmailTemplateLibrary.",
+        "reason": "Owner approve-first bulk customer email send stays explicitly on the Second-Look review panel with price-review flags and inline confirmation; never exposed as an Intelligence Bar action."
       }
     }
   ],
