@@ -355,11 +355,15 @@ function isMemberLike(node) {
 }
 
 function isNamedProp(node, name) {
-  return isMemberLike(node) && !node.computed && node.property?.type === 'Identifier' && node.property.name === name;
+  if (!isMemberLike(node)) return false;
+  if (!node.computed) return node.property?.type === 'Identifier' && node.property.name === name;
+  return staticStringValue(node.property) === name;
 }
 
 function isZeroIndex(node) {
-  return isMemberLike(node) && node.computed && node.property?.type === 'NumericLiteral' && node.property.value === 0;
+  if (!isMemberLike(node) || !node.computed) return false;
+  return (node.property?.type === 'NumericLiteral' && node.property.value === 0)
+    || staticStringValue(node.property) === '0';
 }
 
 const ANTHROPIC_FILE_SIGNAL_RX = /(?:@anthropic-ai\/sdk|\bAnthropic\b|\bcreateIbMessage\b|llm\/(?:call|deep)\b)/;
@@ -751,15 +755,25 @@ function getHelperCache(cacheMap, fnNode) {
 }
 
 function recordObjectPatternContent(pattern, scopesOrScope, useOwners, recordHit, node) {
+  const ownerFor = (name) => (useOwners ? findBindingScope(scopesOrScope, name) : scopesOrScope);
+  let extractedContent = false;
+  let restName = null;
   for (const prop of pattern.properties || []) {
+    if (prop.type === 'RestElement') {
+      if (prop.argument?.type === 'Identifier') restName = prop.argument.name;
+      continue;
+    }
     if (prop.type !== 'ObjectProperty' || propKeyName(prop) !== 'content') continue;
+    extractedContent = true;
     const target = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
     if (target?.type === 'Identifier') {
-      const scope = useOwners ? findBindingScope(scopesOrScope, target.name) : scopesOrScope;
-      scope.rawContentArrays.set(target.name, true);
+      ownerFor(target.name).rawContentArrays.set(target.name, true);
     } else if (target?.type === 'ArrayPattern' && target.elements?.[0] && recordHit) {
       recordHit(node);
     }
+  }
+  if (restName && !extractedContent) {
+    ownerFor(restName).rawResponses.set(restName, true);
   }
 }
 
@@ -1106,7 +1120,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const res = fnCache.get(sig);
     if (!fnNode.generator) recordCallReturnOrigin(callReturnOrigins, callNode, res);
     if (propagateEffects) {
-      const isDeferred = Boolean(fnNode.generator || (fnNode.async && (!callNode || !awaitedCalls.has(callNode))));
+      const isDeferred = propagateEffects === 'deferred'
+        || Boolean(fnNode.generator || (fnNode.async && (!callNode || !awaitedCalls.has(callNode))));
       applyHelperEffects(res, entry.depth, isDeferred);
     }
   };
@@ -1125,7 +1140,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     );
   };
 
-  const analyzePromiseCallback = (cb, argExprs, callNode) => {
+  const analyzePromiseCallback = (cb, argExprs, callNode, recordReturn = true) => {
     if (!cb) return;
     if (cb.type === 'ArrowFunctionExpression' || cb.type === 'FunctionExpression') {
       const taint = argExprs.length
@@ -1137,12 +1152,13 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       for (const p of (cb.params || [])) bindPatternClean(p, fnScope);
       if (taint) applyHelperParamTaint(taint, fnScope, recordHit);
       const res = runIsolatedFnBody(isolated, null, cb.body, scopes.length);
-      recordCallReturnOrigin(callReturnOrigins, callNode, res);
+      if (recordReturn) recordCallReturnOrigin(callReturnOrigins, callNode, res);
+      applyHelperEffects(res, scopes.length, true);
       return;
     }
     if (cb.type === 'Identifier') {
       for (const entry of lookupLocalFnEntries(scopes, cb.name)) {
-        invokeLocalHelper(entry, argExprs, false, callNode);
+        invokeLocalHelper(entry, argExprs, 'deferred', recordReturn ? callNode : null);
       }
     }
   };
@@ -1150,7 +1166,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   const walkPromiseThen = (callNode) => {
     const isThen = isNamedProp(callNode.callee, 'then');
     const isCatch = isNamedProp(callNode.callee, 'catch');
-    if (!isThen && !isCatch) return;
+    const isFinally = isNamedProp(callNode.callee, 'finally');
+    if (!isThen && !isCatch && !isFinally) return;
+    if (isFinally) {
+      analyzePromiseCallback(callNode.arguments?.[0], [], callNode, false);
+      return;
+    }
     const receiver = callNode.callee.object;
     const recordReceiverPassthrough = () => recordCallReturnOrigin(callReturnOrigins, callNode, {
       returnsRawResp: isRawResponseExpr(receiver, scopes, hasAnthropicSignal, callReturnOrigins),
@@ -1158,16 +1179,16 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     });
     if (isCatch) {
       recordReceiverPassthrough();
-      analyzePromiseCallback(callNode.arguments?.[0], [], callNode);
+      analyzePromiseCallback(callNode.arguments?.[0], [], callNode, true);
       return;
     }
     const onFulfilled = callNode.arguments?.[0];
     if (!onFulfilled || onFulfilled.type === 'NullLiteral' || isUndefinedExpr(onFulfilled)) {
       recordReceiverPassthrough();
     } else {
-      analyzePromiseCallback(onFulfilled, [receiver], callNode);
+      analyzePromiseCallback(onFulfilled, [receiver], callNode, true);
     }
-    if (callNode.arguments?.[1]) analyzePromiseCallback(callNode.arguments[1], [], callNode);
+    if (callNode.arguments?.[1]) analyzePromiseCallback(callNode.arguments[1], [], callNode, true);
   };
 
   const walkFunction = (node) => {
@@ -1752,6 +1773,24 @@ function evalCronKind(expr, scopes, callReturnKinds = null) {
   return CRON_NONE;
 }
 
+function recordCronObjectPattern(pattern, ownerFor) {
+  let extractedSchedule = false;
+  let restName = null;
+  for (const prop of pattern.properties || []) {
+    if (prop.type === 'RestElement') {
+      if (prop.argument?.type === 'Identifier') restName = prop.argument.name;
+      continue;
+    }
+    if (prop.type !== 'ObjectProperty' || propKeyName(prop) !== 'schedule') continue;
+    extractedSchedule = true;
+    const target = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+    if (target?.type === 'Identifier') ownerFor(target.name).bindings.set(target.name, CRON_FN);
+  }
+  if (restName && !extractedSchedule) {
+    ownerFor(restName).bindings.set(restName, CRON_OBJ);
+  }
+}
+
 function recordCronBinding(id, kind, scopeOrScopes, useOwners) {
   const ownerFor = (name) => (useOwners ? findCronOwnerScope(scopeOrScopes, name) : scopeOrScopes);
   for (const name of collectPatternIdentifiers(id)) {
@@ -1763,12 +1802,7 @@ function recordCronBinding(id, kind, scopeOrScopes, useOwners) {
     ownerFor(id.name).bindings.set(id.name, kind);
     return;
   }
-  if (id?.type !== 'ObjectPattern' || !(kind & CRON_OBJ)) return;
-  for (const prop of id.properties || []) {
-    if (prop.type !== 'ObjectProperty' || propKeyName(prop) !== 'schedule') continue;
-    const target = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
-    if (target?.type === 'Identifier') ownerFor(target.name).bindings.set(target.name, CRON_FN);
-  }
+  if (id?.type === 'ObjectPattern' && (kind & CRON_OBJ)) recordCronObjectPattern(id, ownerFor);
 }
 
 function checkCronTimezone(file, src, ast) {
@@ -2257,7 +2291,7 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
-  const invokeCronHelper = (entry, args, callNode) => {
+  const invokeCronHelper = (entry, args, callNode, effectMode = true) => {
     const fnNode = entry.node;
     if (activeHelpers.has(fnNode)) return;
     const params = fnNode.params || [];
@@ -2298,10 +2332,11 @@ function checkCronTimezone(file, src, ast) {
       }
     }
     const res = fnCache.get(sig);
-    if (!fnNode.generator && res?.returnKind) {
+    if (callNode && !fnNode.generator && res?.returnKind) {
       callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | res.returnKind);
     }
-    const isDeferred = Boolean(fnNode.generator || (fnNode.async && (!callNode || !awaitedCalls.has(callNode))));
+    const isDeferred = effectMode === 'deferred'
+      || Boolean(fnNode.generator || (fnNode.async && (!callNode || !awaitedCalls.has(callNode))));
     applyCronHelperEffects(res, entry.depth, isDeferred);
   };
 
@@ -2319,6 +2354,40 @@ function checkCronTimezone(file, src, ast) {
     );
   };
 
+  const analyzeCronPromiseCb = (cb, callNode, recordReturn) => {
+    if (!cb) return;
+    if (cb.type === 'ArrowFunctionExpression' || cb.type === 'FunctionExpression') {
+      const isolated = cloneCronScopes(scopes);
+      const fnScope = newCronScope(true);
+      isolated.push(fnScope);
+      for (const p of (cb.params || [])) bindCronPatternClean(p, fnScope);
+      const res = runIsolatedCronBody(isolated, null, cb.body, scopes.length);
+      if (recordReturn && res?.returnKind) {
+        callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | res.returnKind);
+      }
+      applyCronHelperEffects(res, scopes.length, true);
+      return;
+    }
+    if (cb.type === 'Identifier') {
+      for (const entry of lookupLocalFnEntries(scopes, cb.name)) {
+        invokeCronHelper(entry, [], recordReturn ? callNode : null, 'deferred');
+      }
+    }
+  };
+
+  const walkCronPromiseReaction = (callNode) => {
+    const isThen = isNamedProp(callNode.callee, 'then');
+    const isCatch = isNamedProp(callNode.callee, 'catch');
+    const isFinally = isNamedProp(callNode.callee, 'finally');
+    if (!isThen && !isCatch && !isFinally) return;
+    if (isThen) {
+      analyzeCronPromiseCb(callNode.arguments?.[0], callNode, true);
+      if (callNode.arguments?.[1]) analyzeCronPromiseCb(callNode.arguments[1], callNode, true);
+      return;
+    }
+    analyzeCronPromiseCb(callNode.arguments?.[0], callNode, isCatch);
+  };
+
   const walkCronAwait = (node) => {
     markAwaitedCalls(node.argument, awaitedCalls);
     visitChildren(node);
@@ -2332,6 +2401,7 @@ function checkCronTimezone(file, src, ast) {
       recordCronHit(node);
     }
     walkCronHelperCall(node);
+    walkCronPromiseReaction(node);
     if (beforeOpt) {
       const comb = combineBranches({ scopes: beforeOpt, terminated: false }, { scopes, terminated }, joinCronScopes);
       scopes = comb.scopes;
@@ -2403,9 +2473,12 @@ function relativeModuleExists(spec, fromFile) {
 
 function moduleExistsOnDisk(spec, fromFile) {
   const isRelative = spec.startsWith('./') || spec.startsWith('../') || spec === '.' || spec === '..';
-  if (isRelative) return relativeModuleExists(spec, fromFile);
+  if (isRelative && relativeModuleExists(spec, fromFile)) return true;
+  const paths = isRelative
+    ? [path.dirname(fromFile)]
+    : [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT];
   try {
-    require.resolve(spec, { paths: [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT] });
+    require.resolve(spec, { paths });
     return true;
   } catch {
     return false;
@@ -2413,7 +2486,7 @@ function moduleExistsOnDisk(spec, fromFile) {
 }
 
 function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
-  if (!VIRTUAL_OPT_PRECHECK_RX.test(src) || !src.includes('jest.mock')) return [];
+  if (!VIRTUAL_OPT_PRECHECK_RX.test(src) || !src.includes('jest')) return [];
   const ast = parseAst(src, file);
   if (!ast) return matchLines(src, /\bvirtual\s*:\s*true\b/).map((h) => ({ ...h, spec: '<unparsed>' }));
   const lines = src.split('\n');
@@ -2421,7 +2494,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   walkAst(ast, (node) => {
     if (node.type !== 'CallExpression') return;
     const c = node.callee;
-    if (c?.type !== 'MemberExpression' || c.computed || c.object?.name !== 'jest' || c.property?.name !== 'mock') return;
+    if (!isNamedProp(c, 'mock') || c.object?.type !== 'Identifier' || c.object.name !== 'jest') return;
     const spec = staticStringValue(node.arguments[0]);
     if (!spec) return;
     const opts = node.arguments[2] || (node.arguments[1]?.type === 'ObjectExpression' ? node.arguments[1] : null);

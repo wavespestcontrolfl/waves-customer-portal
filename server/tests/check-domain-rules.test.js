@@ -1561,6 +1561,83 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/awaited-then-binding-effect.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          let response = createDeepMessage({});
+          await Promise.resolve().then(async () => {
+            response = await client.messages.create({ model: 'x', messages: [] });
+          });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/catch-skipped-normalization.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          await Promise.resolve().catch(() => {
+            response = stripThinkingBlocks(response);
+          });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-rest-retains-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const { usage, ...response } = raw;
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-rest-assign-retains-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          let response;
+          ({ usage: _, ...response } = raw);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/object-rest-excludes-content.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const { content: _c, ...meta } = raw;
+          return meta.content?.[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/object-rest-sanitized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const clean = stripThinkingBlocks(await client.messages.create({ model: 'x', messages: [] }));
+          const { usage, ...response } = clean;
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/computed-prop-anthropic.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages['create']({ model: 'x', messages: [] });
+          return response['content']['0'].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -1961,18 +2038,45 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           alias();
         }
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-computed-prop.js', `
+        const cron = require('node-cron');
+        cron['schedule']('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-object-rest.js', `
+        const { validate, ...cronCopy } = require('node-cron');
+        cronCopy.schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-object-rest-excluded.js', `
+        const { schedule, ...other } = require('node-cron');
+        other.schedule('0 8 * * *', () => {});
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-awaited-then-binding.js', `
+        let sched = () => {};
+        async function run() {
+          await Promise.resolve().then(() => {
+            sched = require('node-cron').schedule;
+          });
+          sched('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
   describe('no-virtual-mock-real-module', () => {
     const sampleTestPath = path.join(__dirname, 'sample-virtual.test.js');
 
-    test('flags { virtual: true } on real installed packages, relative JS, and extensionless JSX modules', () => {
+    test('flags { virtual: true } on real installed packages, relative JS, package entry points, and extensionless JSX modules', () => {
       const hits = checkVirtualMocksInSource(sampleTestPath, `
         jest.mock('@anthropic-ai/sdk', () => jest.fn(), { virtual: true });
         jest.mock('../utils/date-only', () => ({}), { virtual: true });
+        jest.mock('../../packages/blog-schema', () => ({}), { virtual: true });
       `);
-      expect(hits.map((h) => h.spec)).toEqual(['@anthropic-ai/sdk', '../utils/date-only']);
+      expect(hits.map((h) => h.spec)).toEqual(['@anthropic-ai/sdk', '../utils/date-only', '../../packages/blog-schema']);
 
       const clientSampleTest = path.join(__dirname, '../../client/src/lib/sample.test.js');
       const jsxHits = checkVirtualMocksInSource(clientSampleTest, `
