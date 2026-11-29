@@ -157,10 +157,11 @@ const BANNED_VENDOR_ENV_KEYS = /\bMAKE_(?:WEBHOOK|API|SCENARIO)[A-Z_]*\b/g;
 const SERVER_TIMEZONE_SPEC_RX = /(?:^|\/)(?:datetime-et(?:\.[cm]?js)?|server\/utils(?:\/|$))/;
 const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
+const RELATIVE_SPEC_PRECHECK_RX = /['"`](\.\.?(?:\/[^'"`]*)?)['"`]/g;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
 const CONTENT_PRECHECK_RX = /\bcontent\b/;
 const RAW_ANTHROPIC_PRECHECK_RX = /(?:\bmessages\b[\s\S]{0,40}\b(?:create|stream)\b|\bfinalMessage\b|\bcreateIbMessage\b)/;
-const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
+const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|\[['"`]schedule['"`]\]|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
 const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
 const ET_TIMEZONE = 'America/New_York';
@@ -279,13 +280,24 @@ function checkClientServerTimezoneImport(file, src, ast) {
 function resolvesToComponentsUi(relPath, spec) {
   if (!spec) return false;
   if (COMPONENTS_UI_SPEC_RX.test(spec)) return true;
-  if (!spec.startsWith('./') && !spec.startsWith('../')) return false;
+  if (spec !== '.' && spec !== '..' && !spec.startsWith('./') && !spec.startsWith('../')) return false;
   const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(relPath), spec));
   return COMPONENTS_UI_SPEC_RX.test(resolved);
 }
 
+function mayImportComponentsUi(relPath, src) {
+  if (UI_IMPORT_PRECHECK_RX.test(src)) return true;
+  if (!COMPONENTS_UI_SPEC_RX.test(relPath)) return false;
+  RELATIVE_SPEC_PRECHECK_RX.lastIndex = 0;
+  let m;
+  while ((m = RELATIVE_SPEC_PRECHECK_RX.exec(src)) !== null) {
+    if (resolvesToComponentsUi(relPath, m[1])) return true;
+  }
+  return false;
+}
+
 function checkStyleSystemMixing(file, src, ast) {
-  if (!UI_IMPORT_PRECHECK_RX.test(src) || !/\bD\b/.test(src)) return [];
+  if (!mayImportComponentsUi(file, src) || !/\bD\b/.test(src)) return [];
   const lines = src.split('\n');
   if (!ast) {
     return /\bconst\s+D\s*=\s*(?:Object\.freeze\s*\(\s*)?\{/.test(src)
@@ -729,9 +741,44 @@ function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins =
   return false;
 }
 
+function arrayExprHasRawFirst(expr, scopes, hasAnthropicSignal, callReturnOrigins) {
+  const first = expr.elements?.[0];
+  return Boolean(first?.type === 'SpreadElement' && isRawContentExpr(first.argument, scopes, hasAnthropicSignal, callReturnOrigins));
+}
+
+function isArrayFromOrConcatRaw(expr, scopes, hasAnthropicSignal, callReturnOrigins) {
+  if (isNamedProp(expr.callee, 'concat')) {
+    const recv = expr.callee.object;
+    if (isRawContentExpr(recv, scopes, hasAnthropicSignal, callReturnOrigins)) return true;
+    const isEmptyArr = recv?.type === 'ArrayExpression' && !(recv.elements && recv.elements.length);
+    return Boolean(isEmptyArr && expr.arguments?.[0] && isRawContentExpr(expr.arguments[0], scopes, hasAnthropicSignal, callReturnOrigins));
+  }
+  if (
+    isNamedProp(expr.callee, 'from')
+    && expr.callee.object?.type === 'Identifier'
+    && expr.callee.object.name === 'Array'
+    && expr.arguments?.length === 1
+  ) {
+    return isRawContentExpr(expr.arguments[0], scopes, hasAnthropicSignal, callReturnOrigins);
+  }
+  return false;
+}
+
+function isRawArrayCopyCall(expr, scopes, hasAnthropicSignal, callReturnOrigins) {
+  if (!isCallLike(expr)) return false;
+  if (isNamedProp(expr.callee, 'slice')) {
+    const arg0 = expr.arguments?.[0];
+    if (arg0 && (arg0.type !== 'NumericLiteral' || arg0.value !== 0)) return false;
+    return isRawContentExpr(expr.callee.object, scopes, hasAnthropicSignal, callReturnOrigins);
+  }
+  return isArrayFromOrConcatRaw(expr, scopes, hasAnthropicSignal, callReturnOrigins);
+}
+
 function isRawContentExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
   if (!expr) return false;
   if (callOriginFlag(callReturnOrigins, expr, 'isRawContent')) return true;
+  if (expr.type === 'ArrayExpression') return arrayExprHasRawFirst(expr, scopes, hasAnthropicSignal, callReturnOrigins);
+  if (isRawArrayCopyCall(expr, scopes, hasAnthropicSignal, callReturnOrigins)) return true;
   const step = unwrapPromiseStep(expr);
   if (step !== expr) return isRawContentExpr(step, scopes, hasAnthropicSignal, callReturnOrigins);
   const branchHit = matchesBranchExpr(expr, (sub) => isRawContentExpr(sub, scopes, hasAnthropicSignal, callReturnOrigins));
@@ -2428,13 +2475,23 @@ function checkCronTimezone(file, src, ast) {
     );
   };
 
-  const analyzeCronPromiseCb = (cb, callNode, recordReturn) => {
+  const bindCronCbParams = (cb, fnScope, snap0) => {
+    for (const p of (cb.params || [])) bindCronPatternClean(p, fnScope);
+    if (!snap0 || !cb.params?.length) return;
+    const p0 = cb.params[0];
+    const target = p0.type === 'AssignmentPattern' ? p0.left : p0;
+    const taint = cronTaintFromKind(target, 0, snap0.kind);
+    if (taint) recordCronBinding(taint.pattern, taint.kind, fnScope, false);
+    if (target?.type === 'Identifier' && snap0.fns.length) addLocalFns(fnScope, target.name, snap0.fns);
+  };
+
+  const analyzeCronPromiseCb = (cb, argSnaps, callNode, recordReturn) => {
     if (!cb) return;
     if (cb.type === 'ArrowFunctionExpression' || cb.type === 'FunctionExpression') {
       const isolated = cloneCronScopes(scopes);
       const fnScope = newCronScope(true);
       isolated.push(fnScope);
-      for (const p of (cb.params || [])) bindCronPatternClean(p, fnScope);
+      bindCronCbParams(cb, fnScope, argSnaps[0] || null);
       const res = runIsolatedCronBody(isolated, null, cb.body, scopes.length);
       if (recordReturn && res?.returnKind) {
         callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | res.returnKind);
@@ -2444,22 +2501,46 @@ function checkCronTimezone(file, src, ast) {
     }
     if (cb.type === 'Identifier') {
       for (const entry of lookupLocalFnEntries(scopes, cb.name)) {
-        invokeCronHelper(entry, [], recordReturn ? callNode : null, 'deferred');
+        invokeCronHelper(entry, argSnaps, recordReturn ? callNode : null, 'deferred');
       }
     }
   };
 
-  const walkCronPromiseReaction = (callNode) => {
+  const snapshotCronPromiseReceiver = (callee) => {
+    if (!isNamedProp(callee, 'then') && !isNamedProp(callee, 'catch') && !isNamedProp(callee, 'finally')) return null;
+    const recv = callee.object;
+    return {
+      expr: recv,
+      kind: evalCronKind(recv, scopes, callReturnKinds),
+      fns: resolveFnNodes(recv, scopes),
+    };
+  };
+
+  const walkCronPromiseReaction = (callNode, receiverSnap) => {
+    if (!receiverSnap) return;
     const isThen = isNamedProp(callNode.callee, 'then');
     const isCatch = isNamedProp(callNode.callee, 'catch');
     const isFinally = isNamedProp(callNode.callee, 'finally');
-    if (!isThen && !isCatch && !isFinally) return;
-    if (isThen) {
-      analyzeCronPromiseCb(callNode.arguments?.[0], callNode, true);
-      if (callNode.arguments?.[1]) analyzeCronPromiseCb(callNode.arguments[1], callNode, true);
+    if (isFinally) {
+      analyzeCronPromiseCb(callNode.arguments?.[0], [], callNode, false);
       return;
     }
-    analyzeCronPromiseCb(callNode.arguments?.[0], callNode, isCatch);
+    const recordReceiverPassthrough = () => {
+      if (receiverSnap.kind) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | receiverSnap.kind);
+    };
+    if (isCatch) {
+      recordReceiverPassthrough();
+      analyzeCronPromiseCb(callNode.arguments?.[0], [], callNode, true);
+      return;
+    }
+    if (!isThen) return;
+    const onFulfilled = callNode.arguments?.[0];
+    if (!onFulfilled || onFulfilled.type === 'NullLiteral' || isUndefinedExpr(onFulfilled)) {
+      recordReceiverPassthrough();
+    } else {
+      analyzeCronPromiseCb(onFulfilled, [receiverSnap], callNode, true);
+    }
+    if (callNode.arguments?.[1]) analyzeCronPromiseCb(callNode.arguments[1], [], callNode, true);
   };
 
   const walkCronAwait = (node) => {
@@ -2471,6 +2552,7 @@ function checkCronTimezone(file, src, ast) {
     walk(node.callee);
     const calleeKind = evalCronKind(node.callee, scopes, callReturnKinds);
     const calleeEntries = node.callee?.type === 'Identifier' ? lookupLocalFnEntries(scopes, node.callee.name) : [];
+    const receiverSnap = snapshotCronPromiseReceiver(node.callee);
     const beforeOpt = node.type === 'OptionalCallExpression' ? cloneCronScopes(scopes) : null;
     const argSnaps = [];
     for (const arg of node.arguments || []) {
@@ -2485,7 +2567,7 @@ function checkCronTimezone(file, src, ast) {
       recordCronHit(node);
     }
     walkCronHelperCall(node, calleeEntries, argSnaps);
-    walkCronPromiseReaction(node);
+    walkCronPromiseReaction(node, receiverSnap);
     if (beforeOpt) {
       const comb = combineBranches({ scopes: beforeOpt, terminated: false }, { scopes, terminated }, joinCronScopes);
       scopes = comb.scopes;
@@ -2706,7 +2788,7 @@ function needsAstForFile(relPath, src) {
   if (relPath.startsWith('client/src/')) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
-      || (UI_IMPORT_PRECHECK_RX.test(src) && /\bD\b/.test(src))
+      || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }
   return RETIRED_COMPANY_NAME_RX.test(src)

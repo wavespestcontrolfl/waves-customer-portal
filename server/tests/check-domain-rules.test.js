@@ -65,9 +65,15 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const D = { bg: '#0b0c0e' };
         export default function MixedRelativeUiIndex() { return <Button style={{ background: D.bg }}>Go</Button>; }
       `)).toEqual(['no-style-system-mixing']);
+
+      expect(ruleIds('client/src/components/ui/MixedSiblingUi.jsx', `
+        import { Button } from './Button';
+        const D = { text: '#111' };
+        export default function MixedSiblingUi() { return <Button style={{ color: D.text }}>Save</Button>; }
+      `)).toEqual(['no-style-system-mixing']);
     });
 
-    test('allows pure V2 components/ui files and pure legacy D files', () => {
+    test('allows pure V2 components/ui files, pure legacy D files, and non-UI relative imports inside ui', () => {
       expect(ruleIds('client/src/pages/admin/PureV2.jsx', `
         import { Button } from '../../components/ui/button';
         export default function PureV2() { return <Button className="text-sm">Go</Button>; }
@@ -76,6 +82,12 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
       expect(ruleIds('client/src/pages/admin/PureLegacy.jsx', `
         const D = { bg: '#0b0c0e' };
         export default function PureLegacy() { return <div style={{ background: D.bg }} />; }
+      `)).toEqual([]);
+
+      expect(ruleIds('client/src/components/ui/NonUiRelative.jsx', `
+        import { helper } from '../../lib/helper';
+        const D = { text: '#111' };
+        export default function NonUiRelative() { return <div style={{ color: D.text }}>{helper()}</div>; }
       `)).toEqual([]);
     });
   });
@@ -1693,6 +1705,41 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero', 'no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-spread-raw-content.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const content = [...raw.content];
+          return content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-shallow-copies-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const a = raw.content.slice();
+          const b = Array.from(raw.content);
+          const first = a[0].text;
+          const second = b[0].text;
+          return first + second;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero', 'no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-spread-sanitized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const clean = [...stripThinkingBlocks(raw).content];
+          const prepended = [{ type: 'text', text: 'ok' }, ...raw.content];
+          return clean[0].text + prepended[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -2145,6 +2192,25 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         function register(fn, ignored) { fn('0 8 * * *', () => {}); }
         register(schedule, schedule = () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-promise-then-passthrough.js', `
+        const cron = require('node-cron');
+        async function run() {
+          const schedule = await Promise.resolve(cron.schedule).then(s => s);
+          schedule('0 8 * * *', () => {});
+          await Promise.resolve(cron).then(({ schedule: s }) => s('0 8 * * *', () => {}));
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone', 'node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-promise-then-cleared.js', `
+        const cron = require('node-cron');
+        async function run() {
+          const schedule = await Promise.resolve(cron.schedule).then(() => () => {});
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
