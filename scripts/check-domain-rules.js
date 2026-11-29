@@ -158,7 +158,7 @@ const SERVER_TIMEZONE_SPEC_RX = /(?:^|\/)(?:datetime-et(?:\.[cm]?js)?|server\/ut
 const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
 const CONTENT_ZERO_PRECHECK_RX = /\.content\??\.?\[0\]/;
-const CRON_SCHEDULE_PRECHECK_RX = /\.schedule\s*\(/;
+const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
 const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
 const ET_TIMEZONE = 'America/New_York';
@@ -443,13 +443,36 @@ function collectParamContentReads(fnNode) {
   return reads;
 }
 
+function collectHoistedHelpers(ast) {
+  const fnParamReads = new Map();
+  const add = (name, fnNode) => {
+    const reads = collectParamContentReads(fnNode);
+    if (!reads.length) return;
+    if (!fnParamReads.has(name)) fnParamReads.set(name, []);
+    fnParamReads.get(name).push(...reads);
+  };
+  walkAst(ast.program, (node) => {
+    if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier') add(node.id.name, node);
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init && FUNCTION_TYPES.has(node.init.type)) {
+      add(node.id.name, node.init);
+    }
+  });
+  return fnParamReads;
+}
+
+const BRANCH_TYPES = new Set([
+  'IfStatement', 'ConditionalExpression', 'SwitchStatement', 'TryStatement',
+  'ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement',
+  'LogicalExpression',
+]);
+
 function checkBlindAnthropicContentZero(file, src, ast) {
   if (!CONTENT_ZERO_PRECHECK_RX.test(src) || !src.includes('.messages.create')) return [];
   const lines = src.split('\n');
   if (!ast) return matchLines(src, /\.content\??\.?\[0\]\??\.text\b/);
 
   const scopeStack = [];
-  const fnParamReads = new Map();
+  const fnParamReads = collectHoistedHelpers(ast);
   const seenLines = new Set();
   const hits = [];
 
@@ -459,14 +482,18 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
   };
 
-  const setBinding = (name, state, declare = false) => {
+  const setBinding = (name, state, declare, inBranch) => {
     const scope = declare
       ? scopeStack[scopeStack.length - 1]
       : (scopeStack.slice().reverse().find((s) => s.has(name)) || scopeStack[scopeStack.length - 1]);
     if (!scope) return;
     const prev = scope.get(name);
-    if (prev === 'raw' && state !== 'safe') return;
-    scope.set(name, prev === 'raw' && state === 'safe' ? 'raw' : state);
+    if (state === 'safe') {
+      scope.set(name, prev === 'raw' && inBranch ? 'raw' : 'safe');
+      return;
+    }
+    if (prev === 'raw' && state !== 'raw') return;
+    scope.set(name, state);
   };
 
   const lookupState = (name) => {
@@ -474,18 +501,6 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       if (scopeStack[i].has(name)) return scopeStack[i].get(name);
     }
     return 'other';
-  };
-
-  const registerHelper = (name, fnNode) => {
-    const reads = collectParamContentReads(fnNode);
-    if (reads.length) fnParamReads.set(name, reads);
-  };
-
-  const registerFunctionNode = (node) => {
-    if (node.id?.type === 'Identifier') registerHelper(node.id.name, node);
-    for (const p of node.params || []) {
-      for (const name of patternIdentifiers(p)) setBinding(name, 'other', true);
-    }
   };
 
   const checkHelperCalls = (node) => {
@@ -497,180 +512,121 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
-  const inspectNode = (node) => {
-    if (FUNCTION_TYPES.has(node.type)) registerFunctionNode(node);
-    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init && FUNCTION_TYPES.has(node.init.type)) {
-      registerHelper(node.id.name, node.init);
+  const inspectNode = (node, inBranch) => {
+    if (FUNCTION_TYPES.has(node.type)) {
+      for (const p of node.params || []) {
+        for (const name of patternIdentifiers(p)) setBinding(name, 'other', true, false);
+      }
     }
     const update = bindingUpdateFromNode(node);
     if (update) {
       const state = isSafeAnthropicCall(update.expr)
         ? 'safe'
         : isRawAnthropicExpr(update.expr, lookupState) ? 'raw' : 'other';
-      setBinding(update.name, state, node.type === 'VariableDeclarator');
+      setBinding(update.name, state, node.type === 'VariableDeclarator', inBranch);
     }
     const receiver = isContentZeroTextMember(node);
     if (receiver && isRawAnthropicExpr(receiver, lookupState)) recordHit(node.loc?.start?.line || 1);
     checkHelperCalls(node);
   };
 
-  function visitNode(node) {
+  function visitNode(node, inBranch) {
     const opensScope = SCOPE_TYPES.has(node.type);
     if (opensScope) scopeStack.push(new Map());
-    inspectNode(node);
+    inspectNode(node, inBranch);
+    const childInBranch = FUNCTION_TYPES.has(node.type) ? false : (inBranch || BRANCH_TYPES.has(node.type));
     for (const key of Object.keys(node)) {
       if (SKIP_AST_KEYS.has(key)) continue;
-      visitScoped(node[key]);
+      visitScoped(node[key], childInBranch);
     }
     if (opensScope) scopeStack.pop();
   }
 
-  function visitScoped(node) {
+  function visitScoped(node, inBranch) {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      for (const child of node) visitScoped(child);
+      for (const child of node) visitScoped(child, inBranch);
       return;
     }
-    visitNode(node);
+    visitNode(node, inBranch);
   }
 
-  visitScoped(ast.program);
+  visitScoped(ast.program, false);
   return hits;
 }
 
-const UNKNOWN_TZ = Symbol('unknown-tz');
-
-function lookupScoped(stack, name) {
-  for (let i = stack.length - 1; i >= 0; i -= 1) {
-    if (stack[i].has(name)) return stack[i].get(name);
-  }
-  return undefined;
-}
-
-function resolveTimezoneValue(valNode, stringStack) {
-  const sVal = staticStringValue(valNode);
-  if (sVal !== null) return sVal;
-  if (valNode?.type === 'Identifier') {
-    const found = lookupScoped(stringStack, valNode.name);
-    if (typeof found === 'string') return found;
-  }
-  return UNKNOWN_TZ;
-}
-
-function resolveObjectTimezone(objNode, stringStack, objectStack, seen = new Set()) {
-  if (!objNode || objNode.type !== 'ObjectExpression' || seen.has(objNode)) return UNKNOWN_TZ;
-  seen.add(objNode);
-  let tz;
+// Strict inline check: every cron schedule call must pass an inline object
+// literal `{ timezone: 'America/New_York' }` with no spreads, so options cannot
+// be overridden or mutated to UTC elsewhere.
+function inlineObjectHasEtTimezone(objNode) {
+  if (!objNode || objNode.type !== 'ObjectExpression') return false;
+  let finalTz = null;
   for (const prop of objNode.properties) {
-    if (prop.type === 'SpreadElement') {
-      const spreadObj = prop.argument?.type === 'Identifier' ? lookupScoped(objectStack, prop.argument.name) : prop.argument;
-      const spreadTz = resolveObjectTimezone(spreadObj, stringStack, objectStack, seen);
-      if (spreadTz !== undefined) tz = spreadTz;
-      continue;
-    }
+    if (prop.type === 'SpreadElement') return false;
     if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'timezone') {
-      tz = resolveTimezoneValue(prop.value, stringStack);
+      finalTz = staticStringValue(prop.value);
     }
   }
-  seen.delete(objNode);
-  return tz;
+  return finalTz === ET_TIMEZONE;
+}
+
+function recordCronImport(node, cronObjects, scheduleFns) {
+  if (!CRON_MODULE_SPEC_RX.test(node.source?.value || '')) return;
+  for (const s of node.specifiers) {
+    if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') cronObjects.add(s.local.name);
+    else if (s.type === 'ImportSpecifier' && (s.imported?.name === 'schedule' || s.imported?.value === 'schedule')) {
+      scheduleFns.add(s.local.name);
+    }
+  }
+}
+
+function recordCronDeclarator(node, cronObjects, scheduleFns) {
+  if (!node.init || !CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(node.init) || '')) return;
+  if (node.id?.type === 'Identifier') {
+    cronObjects.add(node.id.name);
+    return;
+  }
+  if (node.id?.type !== 'ObjectPattern') return;
+  for (const prop of node.id.properties) {
+    if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'schedule' && prop.value?.type === 'Identifier') {
+      scheduleFns.add(prop.value.name);
+    }
+  }
+}
+
+function collectCronBindings(ast) {
+  const cronObjects = new Set(['cron']);
+  const scheduleFns = new Set();
+  walkAst(ast.program, (node) => {
+    if (node.type === 'ImportDeclaration') recordCronImport(node, cronObjects, scheduleFns);
+    else if (node.type === 'VariableDeclarator') recordCronDeclarator(node, cronObjects, scheduleFns);
+  });
+  return { cronObjects, scheduleFns };
+}
+
+function isCronScheduleCall(node, cronObjects, scheduleFns) {
+  if (node.type !== 'CallExpression') return false;
+  const callee = node.callee;
+  if (callee?.type === 'Identifier' && scheduleFns.has(callee.name)) return true;
+  if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'schedule') return false;
+  return (callee.object?.type === 'Identifier' && cronObjects.has(callee.object.name))
+    || CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(callee.object) || '');
 }
 
 function checkCronTimezone(file, src, ast) {
-  if (!CRON_SCHEDULE_PRECHECK_RX.test(src) || (!src.includes('cron') && !src.includes('node-cron'))) return [];
+  if (!CRON_PRECHECK_RX.test(src)) return [];
   const lines = src.split('\n');
-  if (!ast) return matchLines(src, /\bcron\.schedule\s*\(/);
+  if (!ast) return matchLines(src, /\b(?:cron\.)?schedule\s*\(/);
 
-  const cronNames = new Set(['cron']);
-  const stringStack = [];
-  const objectStack = [];
+  const { cronObjects, scheduleFns } = collectCronBindings(ast);
   const hits = [];
-
-  const bindInCurrentScope = (name, initNode, isConst) => {
-    const sTop = stringStack[stringStack.length - 1];
-    const oTop = objectStack[objectStack.length - 1];
-    const sVal = isConst ? staticStringValue(initNode) : null;
-    sTop.set(name, sVal !== null ? sVal : UNKNOWN_TZ);
-    oTop.set(name, isConst && initNode?.type === 'ObjectExpression' ? initNode : null);
-  };
-
-  const invalidateBinding = (name) => {
-    for (let i = stringStack.length - 1; i >= 0; i -= 1) {
-      if (stringStack[i].has(name)) { stringStack[i].set(name, UNKNOWN_TZ); break; }
-    }
-    for (let i = objectStack.length - 1; i >= 0; i -= 1) {
-      if (objectStack[i].has(name)) { objectStack[i].set(name, null); break; }
-    }
-  };
-
-  function recordDeclarations(node) {
-    if (node.type === 'ImportDeclaration' && CRON_MODULE_SPEC_RX.test(node.source?.value || '')) {
-      for (const s of node.specifiers) {
-        if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') cronNames.add(s.local.name);
-      }
-    }
-    if (node.type === 'VariableDeclaration') {
-      const isConst = node.kind === 'const';
-      for (const decl of node.declarations) {
-        if (decl.id?.type !== 'Identifier') continue;
-        if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(decl.init) || '')) cronNames.add(decl.id.name);
-        bindInCurrentScope(decl.id.name, decl.init, isConst);
-      }
-    }
-    if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier') {
-      invalidateBinding(node.left.name);
-    }
-  }
-
-  function checkCall(node) {
-    if (node.type !== 'CallExpression') return;
-    const callee = node.callee;
-    if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'schedule') return;
-    const isCronObj = (callee.object?.type === 'Identifier' && cronNames.has(callee.object.name))
-      || CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(callee.object) || '');
-    if (!isCronObj) return;
-
-    const opts = node.arguments[2];
-    const resolvedOpts = opts?.type === 'Identifier' ? lookupScoped(objectStack, opts.name) : opts;
-    if (resolveObjectTimezone(resolvedOpts, stringStack, objectStack) !== ET_TIMEZONE) {
+  walkAst(ast.program, (node) => {
+    if (!isCronScheduleCall(node, cronObjects, scheduleFns)) return;
+    if (!inlineObjectHasEtTimezone(node.arguments[2])) {
       const line = node.loc?.start?.line || 1;
       hits.push({ line, excerpt: lineExcerpt(lines, line) });
     }
-  }
-
-  function visitNode(node) {
-    const opensScope = SCOPE_TYPES.has(node.type);
-    if (opensScope) {
-      stringStack.push(new Map());
-      objectStack.push(new Map());
-    }
-    if (FUNCTION_TYPES.has(node.type)) {
-      for (const p of node.params || []) {
-        for (const name of patternIdentifiers(p)) bindInCurrentScope(name, null, false);
-      }
-    }
-    recordDeclarations(node);
-    checkCall(node);
-    for (const key of Object.keys(node)) {
-      if (SKIP_AST_KEYS.has(key)) continue;
-      visitScoped(node[key]);
-    }
-    if (opensScope) {
-      stringStack.pop();
-      objectStack.pop();
-    }
-  }
-
-  function visitScoped(node) {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const child of node) visitScoped(child);
-      return;
-    }
-    visitNode(node);
-  }
-
-  visitScoped(ast.program);
+  });
   return hits;
 }
 
@@ -816,7 +772,7 @@ const RULES = [
     id: 'node-cron-requires-et-timezone',
     scope: 'server',
     message:
-      'cron.schedule() must pass { timezone: "America/New_York" } — Railway runs TZ=UTC and the portal is Eastern-only.',
+      'cron.schedule() must pass an inline { timezone: "America/New_York" } literal — Railway runs TZ=UTC and the portal is Eastern-only.',
     allowlist: new Set(['server/utils/scheduled-cron.js']),
     check(file, src, ast) {
       return checkCronTimezone(file, src, ast);
@@ -839,8 +795,8 @@ function needsAstForFile(relPath, src) {
       || RETIRED_COMPANY_NAME_RX.test(src);
   }
   return RETIRED_COMPANY_NAME_RX.test(src)
-    || (CONTENT_ZERO_PRECHECK_RX.test(src) && (src.includes('@anthropic-ai/sdk') || src.includes('.messages.create')))
-    || (CRON_SCHEDULE_PRECHECK_RX.test(src) && (src.includes('cron') || src.includes('node-cron')));
+    || (CONTENT_ZERO_PRECHECK_RX.test(src) && src.includes('.messages.create'))
+    || CRON_PRECHECK_RX.test(src);
 }
 
 function checkSource(relPath, src) {

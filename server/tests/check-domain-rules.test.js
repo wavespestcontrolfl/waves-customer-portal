@@ -187,10 +187,45 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
     });
+    test('flags hoisted helpers reading content[0].text and conditional thinking-block stripping', () => {
+      expect(ruleIds('server/services/hoisted-helper.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ messages: [] });
+          return readLater(raw);
+        }
+        function readLater(resp) {
+          return resp.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/conditional-strip.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, shouldStrip) {
+          let resp = await client.messages.create({ messages: [] });
+          if (shouldStrip) resp = stripThinkingBlocks(resp);
+          return resp.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/unconditional-strip.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let resp = await client.messages.create({ messages: [] });
+          resp = stripThinkingBlocks(resp);
+          return resp.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
+    });
   });
 
   describe('node-cron-requires-et-timezone', () => {
-    test('flags cron.schedule without { timezone: "America/New_York" }', () => {
+    test('flags missing timezone, non-ET timezone, destructured schedule, and non-literal or spread options', () => {
       expect(ruleIds('server/services/jobs.js', `
         const cron = require('../utils/scheduled-cron');
         cron.schedule('0 8 * * *', () => {});
@@ -201,42 +236,31 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         nodeCron.schedule('0 8 * * *', () => {}, { timezone: 'UTC' });
       `)).toEqual(['node-cron-requires-et-timezone']);
 
-      expect(ruleIds('server/services/jobs-override-spread.js', `
-        const cron = require('../utils/scheduled-cron');
-        const utcOpts = { timezone: 'UTC' };
-        cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', ...utcOpts });
+      expect(ruleIds('server/services/jobs-destructured.js', `
+        const { schedule } = require('node-cron');
+        schedule('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
 
-      expect(ruleIds('server/services/jobs-unknown-spread.js', `
+      expect(ruleIds('server/services/jobs-spread.js', `
         const cron = require('../utils/scheduled-cron');
-        function reg(extra) {
-          cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', ...extra });
-        }
-        module.exports = reg;
+        const extra = { timezone: 'UTC' };
+        cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', ...extra });
       `)).toEqual(['node-cron-requires-et-timezone']);
 
-      expect(ruleIds('server/services/jobs-scoped-shadow.js', `
+      expect(ruleIds('server/services/jobs-mutated-opts.js', `
         const cron = require('../utils/scheduled-cron');
-        function badJob() {
-          const opts = { timezone: 'UTC' };
-          cron.schedule('0 8 * * *', () => {}, opts);
-        }
-        function goodJob() {
-          const opts = { timezone: 'America/New_York' };
-          cron.schedule('0 9 * * *', () => {}, opts);
-        }
-        module.exports = { badJob, goodJob };
+        const opts = { timezone: 'America/New_York' };
+        opts.timezone = 'UTC';
+        cron.schedule('0 8 * * *', () => {}, opts);
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
-    test('allows explicit America/New_York timezone even after safe spreads and the scheduled-cron wrapper', () => {
+    test('allows inline { timezone: "America/New_York" } on member or destructured calls and the scheduled-cron wrapper', () => {
       expect(ruleIds('server/services/jobs-ok.js', `
         const cron = require('../utils/scheduled-cron');
-        const ET = 'America/New_York';
-        const base = { scheduled: true };
+        const { schedule } = require('node-cron');
         cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
-        cron.schedule('0 9 * * *', () => {}, { ...base, timezone: ET });
-        cron.schedule('0 10 * * *', () => {}, { timezone: 'America/New_York', ...base });
+        schedule('0 9 * * *', () => {}, { timezone: 'America/New_York', scheduled: true });
       `)).toEqual([]);
 
       expect(ruleIds('server/utils/scheduled-cron.js', `
