@@ -362,6 +362,13 @@ function isSafeAnthropicCall(node) {
   return isNamedProp(expr.callee, 'stripThinkingBlocks') || isNamedProp(expr.callee, 'createDeepMessage');
 }
 
+function isStripThinkingBlocksCallee(callee) {
+  return Boolean(
+    (callee?.type === 'Identifier' && callee.name === 'stripThinkingBlocks')
+    || isNamedProp(callee, 'stripThinkingBlocks'),
+  );
+}
+
 function isMemberLike(node) {
   return Boolean(node && (node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression'));
 }
@@ -2713,6 +2720,28 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (targetEntries.length) recordCallReturnFns(callReturnFns, callNode, bindLocalFnEntries(targetEntries, argSnaps.slice(1)));
   };
 
+  const applyStripThinkingMutation = (calleeTarget, effectiveArgSnaps) => {
+    if (!isStripThinkingBlocksCallee(calleeTarget)) return;
+    const argExpr = effectiveArgSnaps[0]?.expr;
+    if (!argExpr) return;
+    if (argExpr.type === 'Identifier') {
+      findBindingScope(scopes, argExpr.name).rawResponses.set(argExpr.name, false);
+      recordPossibleThrow();
+      return;
+    }
+    const elemIdx = staticArrayIndex(argExpr);
+    if (elemIdx >= 0 && argExpr.object?.type === 'Identifier') {
+      const owner = findBindingScope(scopes, argExpr.object.name);
+      const prev = owner.indexedOrigins.get(argExpr.object.name);
+      if (prev && elemIdx < prev.length && !prev[elemIdx]?.isTailSummary) {
+        const next = prev.slice();
+        next[elemIdx] = { ...next[elemIdx], isRawResp: false };
+        owner.indexedOrigins.set(argExpr.object.name, next);
+        recordPossibleThrow();
+      }
+    }
+  };
+
   const walkCall = (node) => {
     walk(node.callee);
     const indirectKind = indirectCallKind(node.callee);
@@ -2731,6 +2760,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     applyObjectAssignMutation(node, rawArgSnaps);
     applyArrayPushMutation(node, rawArgSnaps);
     applyLocalFnBind(node, rawArgSnaps);
+    applyStripThinkingMutation(calleeTarget, effectiveArgSnaps);
     walkHelperCall(node, calleeEntries, effectiveArgSnaps);
     walkPromiseThen(node, receiverSnap);
     if (beforeOpt) {

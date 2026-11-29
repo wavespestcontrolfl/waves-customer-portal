@@ -936,10 +936,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
       // Class static initialization blocks propagate enclosing raw assignment and normalization.
       expect(ruleIds('server/services/static-block-raw.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           const raw = await client.messages.create({ model: 'x', messages: [] });
-          let response = stripThinkingBlocks(raw);
+          let response = await createDeepMessage(client, {});
           class Helper {
             static {
               response = raw;
@@ -2251,10 +2251,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('server/services/array-element-assign-raw.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           const raw = await client.messages.create({ model: 'x', messages: [] });
-          const responses = [stripThinkingBlocks(raw)];
+          const responses = [await createDeepMessage(client, {})];
           responses[0] = raw;
           return responses[0].content[0].text;
         }
@@ -2354,10 +2354,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('server/services/array-element-snapshot-before-mutation-raw.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           let raw = await client.messages.create({ model: 'x', messages: [] });
-          const responses = [raw, raw = stripThinkingBlocks(raw)];
+          const responses = [raw, raw = await createDeepMessage(client, {})];
           return responses[0].content[0].text;
         }
         module.exports = run;
@@ -2365,10 +2365,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('server/services/array-element-snapshot-second-slot-safe.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/deep');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           let raw = await client.messages.create({ model: 'x', messages: [] });
-          const responses = [raw, raw = stripThinkingBlocks(raw)];
+          const responses = [raw, raw = await createDeepMessage(client, {})];
           return responses[1].content[0].text;
         }
         module.exports = run;
@@ -2424,10 +2424,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('server/services/push-after-safe.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/call');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           const raw = await client.messages.create({ model: 'x', messages: [] });
-          const responses = [stripThinkingBlocks(raw)];
+          const responses = [await createDeepMessage(client, {})];
           responses.push(raw);
           return responses[0].content[0].text;
         }
@@ -2436,10 +2436,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('server/services/push-after-safe-read-1.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/call');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           const raw = await client.messages.create({ model: 'x', messages: [] });
-          const responses = [stripThinkingBlocks(raw)];
+          const responses = [await createDeepMessage(client, {})];
           responses.push(raw);
           return responses[1].content[0].text;
         }
@@ -2473,10 +2473,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('server/services/default-param-safe-var.js', `
         const Anthropic = require('@anthropic-ai/sdk');
-        const { stripThinkingBlocks } = require('./llm/call');
+        const { createDeepMessage } = require('./llm/deep');
         async function run(client) {
           const raw = await client.messages.create({ model: 'x', messages: [] });
-          const value = stripThinkingBlocks(raw);
+          const value = await createDeepMessage(client, {});
           function read(response = raw) {
             return response.content[0].text;
           }
@@ -2650,6 +2650,41 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           }
           const response = get(flag);
           return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/strip-thinking-in-place-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          stripThinkingBlocks(raw);
+          return raw.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/strip-thinking-array-elem-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          stripThinkingBlocks(responses[0]);
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/strip-thinking-stale-content-alias-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/call');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const blocks = raw.content;
+          stripThinkingBlocks(raw);
+          return blocks[0].text;
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
