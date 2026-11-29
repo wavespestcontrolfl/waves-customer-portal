@@ -25,7 +25,7 @@ const IbThreads = require('../services/intelligence-bar/threads');
 const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
-const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive } = require('../config/feature-gates');
+const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
 const HISTORY_TOOL_NAMES = new Set(HISTORY_TOOLS.map(t => t.name));
@@ -770,11 +770,11 @@ async function resolveReplyViaSmsRecipient({ email_id, customer_id, customer_nam
   }
   if (email) {
     if (email.customer_id) {
-      const c = await db('customers').where('id', email.customer_id).first('id', 'first_name', 'last_name', 'phone');
+      const c = await db('customers').where('id', email.customer_id).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone');
       if (c) return c;
     }
     if (email.from_address) {
-      const c = await db('customers').where('email', email.from_address).first('id', 'first_name', 'last_name', 'phone');
+      const c = await db('customers').where('email', email.from_address).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone');
       if (c) return c;
     }
     return null;
@@ -2393,9 +2393,9 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     params.invoice_id = String(preview.invoice_id);
     delete params.invoice_number;
   }
-  // send_invoice: the stored approval names the invoice the preview resolved,
+  // Invoice tools: the stored approval names the invoice the preview resolved,
   // never the number the model sent.
-  if (['send_invoice', 'record_payment', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan'].includes(toolUse.name) && preview?.preview === true && preview.invoice_id) {
+  if (['send_invoice', 'record_payment', 'void_invoice', 'resend_receipt', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan'].includes(toolUse.name) && preview?.preview === true && preview.invoice_id) {
     params.invoice_id = String(preview.invoice_id);
     delete params.invoice_number;
   }
@@ -3629,6 +3629,12 @@ async function liveTeamPrompt() {
   }
 }
 
+function sendInvoicePromptText() {
+  return ibInvoiceEmailLive()
+    ? 'it can text the customer one pay-link text (channel "text", default) OR email the invoice with PDF and pay link (channel "email", with optional single cc_email)'
+    : 'it texts the customer one pay-link text (no email)';
+}
+
 const SYSTEM_PROMPT = `You are the Waves Intelligence Bar — a natural language command center for Waves Pest Control's admin portal. You help the operator (owner/admin) query, analyze, and take action on their business data.
 
 BUSINESS CONTEXT:
@@ -3658,7 +3664,7 @@ RULES:
 - Follow next_offset / has_more when a complete list is requested. Report coverage and returned_count separately from total_matching.
 - En-route is not by itself a blanket prohibition on edits. Explain actual tool restrictions, and mention navigation coordination separately without inventing another approval requirement.
 - For write operations, prepare the required confirmation card; only the operator's approval can execute the proposed effects
-- Invoices: send_invoice (when it is in your tools) acts only on an EXISTING invoice — it texts the customer one pay-link text (no email). void_invoice (when it is in your tools) voids ONE invoice that has collected nothing and never deletes it; "delete" or "cancel" an invoice means void. create_invoice (when it is in your tools) creates ONE new DRAFT invoice for a named customer and never sends it; the operator uses send_invoice to send. Never change an amount on an existing invoice, apply account credit, charge a card or refund from the bar; for those, say so and point the operator to that invoice on the Invoices page.
+- Invoices: send_invoice (when it is in your tools) acts only on an EXISTING invoice — __SEND_INVOICE_CHANNELS__. void_invoice (when it is in your tools) voids ONE invoice that has collected nothing and never deletes it; "delete" or "cancel" an invoice means void. create_invoice (when it is in your tools) creates ONE new DRAFT invoice for a named customer and never sends it; the operator uses send_invoice to send. Never change an amount on an existing invoice, apply account credit, charge a card or refund from the bar; for those, say so and point the operator to that invoice on the Invoices page.
 - Invoice edits (each only when it is in your tools, each its own confirmation card; none sends a message, charges a card or refunds): edit_invoice changes an unpaid invoice's title, notes or due date only (never a line item, the tax rate or the total: those stay on the Invoices page; it does not resend the invoice); archive_invoice / unarchive_invoice hide or restore a voided invoice in the list; unvoid_invoice turns a voided invoice back into a draft. Anything else on an invoice stays on the Invoices page.
 - Bill-To: set_customer_bill_to (when it is in your tools) sets the Bill-To payer for FUTURE billing on a customer who pays for themselves today and has no open unpaid invoice or checkout; no existing invoice moves. When the payer is not set up yet, pass new_payer_name (with new_payer_company, new_payer_email and new_payer_phone when known) to the same tool: its card adds the payer, as the customer page's New payer form does, then sets it. Renaming the customer is not a Bill-To. A customer with open invoices, moving existing invoices to a payer, or changing or removing an existing payer stays on the customer page. There is no per-invoice Bill-To: the payer is set on the account.
 - Extra contacts: set_customer_service_contact (when it is in your tools) adds, changes or removes ONE of the up to three contacts on a customer account besides the holder (a spouse, an authorized family member, a tenant, an on-site manager). Linking two customer profiles as one family for the multi-home discount is link_customer_family, not this tool.
@@ -3890,7 +3896,9 @@ async function runQuery(req, res, next) {
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
     // Build context-aware system prompt
-    let systemPrompt = context === 'tech' ? TECH_SYSTEM_PROMPT : SYSTEM_PROMPT;
+    let systemPrompt = context === 'tech'
+      ? TECH_SYSTEM_PROMPT
+      : SYSTEM_PROMPT.replace('__SEND_INVOICE_CHANNELS__', sendInvoicePromptText());
     if (context && CONTEXT_PROMPTS[context]) {
       // The lawn track list follows GATE_LAWN_V13 (bahia has no v13 program), read per request.
       systemPrompt += '\n\n' + CONTEXT_PROMPTS[context].replace('__LAWN_TRACKS__', lawnTracksPromptText());
@@ -4789,7 +4797,72 @@ async function startFreshWhenThreadIdle(req, res, next) {
   next();
 }
 
-router.post('/query', startFreshWhenThreadIdle, runQuery);
+const rateLimit = require('express-rate-limit');
+const { rateLimitKey } = require('../middleware/rate-limit-key');
+
+// Per-actor query rate limit and in-flight concurrency guard on POST /query.
+// Tighter for technicians, generous for admin/owner.
+const IB_QUERY_WINDOW_MS = 15 * 60 * 1000;
+const IB_QUERY_LIMIT_ADMIN = 120;
+const IB_QUERY_LIMIT_TECH = 30;
+const IB_QUERY_MAX_CONCURRENT_ADMIN = 3;
+const IB_QUERY_MAX_CONCURRENT_TECH = 2;
+const ibQueryLimiterStore = typeof rateLimit.MemoryStore === 'function' ? new rateLimit.MemoryStore() : undefined;
+
+function ibQueryActorKey(req) {
+  return req.technicianId ? `ib:${req.technicianId}` : rateLimitKey(req);
+}
+
+const ibQueryLimiter = rateLimit({
+  windowMs: IB_QUERY_WINDOW_MS,
+  limit: (req) => (req.techRole === 'admin' ? IB_QUERY_LIMIT_ADMIN : IB_QUERY_LIMIT_TECH),
+  ...(ibQueryLimiterStore ? { store: ibQueryLimiterStore } : {}),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: ibQueryActorKey,
+  skip: () => process.env.NODE_ENV === 'test' && process.env.IB_QUERY_RATE_LIMIT_TEST !== 'true',
+  message: { error: 'Too many Intelligence Bar queries. Wait a moment and try again.', code: 'ib_rate_limited' },
+});
+
+const ibInFlightByActor = new Map();
+
+function acquireIbQuerySlot(req) {
+  const actorKey = ibQueryActorKey(req);
+  const cap = req.techRole === 'admin' ? IB_QUERY_MAX_CONCURRENT_ADMIN : IB_QUERY_MAX_CONCURRENT_TECH;
+  const current = ibInFlightByActor.get(actorKey) || 0;
+  if (current >= cap) return { ok: false };
+  ibInFlightByActor.set(actorKey, current + 1);
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      const remaining = (ibInFlightByActor.get(actorKey) || 1) - 1;
+      if (remaining <= 0) ibInFlightByActor.delete(actorKey);
+      else ibInFlightByActor.set(actorKey, remaining);
+    },
+  };
+}
+
+async function runQueryWithConcurrency(req, res, next) {
+  const slot = acquireIbQuerySlot(req);
+  if (!slot.ok) {
+    return res.status(429).json({
+      error: 'Too many Intelligence Bar requests in progress. Wait for the current question to finish.',
+      code: 'ib_concurrency_limit',
+    });
+  }
+  try {
+    return await runQuery(req, res, next);
+  } catch (err) {
+    return next(err);
+  } finally {
+    slot.release();
+  }
+}
+
+router.post('/query', ibQueryLimiter, startFreshWhenThreadIdle, runQueryWithConcurrency);
 
 // Operator-chosen knowledge gap: the client offers this after a knowledge
 // search came back empty, with the search text in an editable box. Nothing
@@ -5805,3 +5878,7 @@ module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((too
 module.exports.getToolsForContext = getToolsForContext;
 module.exports.confirmationDisplayParams = confirmationDisplayParams;
 module.exports.sendModelFailureTask = sendModelFailureTask;
+module.exports._ibQueryLimiterStore = ibQueryLimiterStore;
+module.exports._ibQueryLimits = {
+  IB_QUERY_LIMIT_ADMIN, IB_QUERY_LIMIT_TECH, IB_QUERY_MAX_CONCURRENT_ADMIN, IB_QUERY_MAX_CONCURRENT_TECH,
+};

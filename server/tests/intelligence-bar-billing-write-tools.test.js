@@ -389,8 +389,9 @@ describe('correct_invoice_address', () => {
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
-  test('invoice_number resolves the invoice; exactly one identifier is required', async () => {
+  test('invoice_number resolves the invoice (case-insensitive); exactly one identifier is required', async () => {
     expect((await run('correct_invoice_address', { invoice_number: ' WPC-2099-0001 ', ...NEW })).invoice_id).toBe(INV);
+    expect((await run('correct_invoice_address', { invoice_number: ' wpc-2099-0001 ', ...NEW })).invoice_id).toBe(INV);
     expect(await run('correct_invoice_address', { ...NEW })).toMatchObject({ error: 'Give exactly one of invoice_id or invoice_number.' });
     expect(await prev({ invoice_number: 'WPC-2099-0001' })).toMatchObject({ error: 'Give exactly one of invoice_id or invoice_number.' });
     tables.invoices = [];

@@ -532,6 +532,88 @@ describe('reconcilePendingDrafts', () => {
     expect(system).toContain('NEW CUSTOMER INQUIRY');
     expect(system).toContain('Greeting name: there.');
   });
+
+  test('pending_auto_send recovers lead contact from newer SENT even when an operator also started a DRAFT', async () => {
+    const leadLink = require('../services/lead-estimate-link');
+    const spy = jest.spyOn(leadLink, 'markLeadContactedFromEvidence').mockResolvedValueOnce({ updated: true });
+    try {
+      const sentMs = Date.parse('2026-07-28T10:05:00Z');
+      const state = setupDb(
+        { leads: [{ id: 'lead-auto-1', customer_id: null }] },
+        {
+          emails: [[{
+            ...EMAIL,
+            id: 'e-auto-both',
+            gmail_thread_id: 't-auto-both',
+            classification: 'lead_inquiry',
+            from_address: 'prospect@example.com',
+            auto_action: 'lead_created',
+            lead_id: 'lead-auto-1',
+            draft_gmail_id: 'pending_auto_send',
+            received_at: '2026-07-28T10:00:00Z',
+          }]],
+        },
+      );
+      gmailClient.getThread.mockResolvedValueOnce({
+        messages: [
+          {
+            id: 'sent-msg-1',
+            labelIds: ['SENT'],
+            internalDate: String(sentMs),
+            payload: {
+              headers: [
+                { name: 'To', value: 'prospect@example.com' },
+                { name: 'In-Reply-To', value: '<msg-1@example.com>' },
+              ],
+            },
+          },
+          { id: 'draft-msg-2', labelIds: ['DRAFT'], internalDate: String(sentMs + 60000) },
+        ],
+      });
+      const counts = await reconcilePendingDrafts(new Date('2026-07-28T12:00:00Z'));
+      expect(counts).toEqual({ settled: 1, released: 0, redrafted: 0 });
+      expect(state.updates.find((u) => u.table === 'emails')?.patch?.draft_gmail_id).toBe('reconciled_replied');
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({
+        leadId: 'lead-auto-1',
+        evidenceType: 'lead_email_auto_reply',
+        evidenceId: 'sent-msg-1',
+        respondedAt: new Date(sentMs),
+      }));
+
+      // Operator forwarding the thread to a colleague does NOT credit automated prospect contact
+      spy.mockClear();
+      setupDb(
+        { leads: [{ id: 'lead-auto-2', customer_id: null }] },
+        {
+          emails: [[{
+            ...EMAIL,
+            id: 'e-auto-fwd',
+            gmail_thread_id: 't-auto-fwd',
+            classification: 'lead_inquiry',
+            from_address: 'prospect@example.com',
+            auto_action: 'lead_created',
+            lead_id: 'lead-auto-2',
+            draft_gmail_id: 'pending_auto_send',
+            received_at: '2026-07-28T10:00:00Z',
+          }]],
+        },
+      );
+      gmailClient.getThread.mockResolvedValueOnce({
+        messages: [
+          {
+            id: 'fwd-msg-1',
+            labelIds: ['SENT'],
+            internalDate: String(sentMs),
+            payload: { headers: [{ name: 'To', value: 'colleague@wavespestcontrol.com' }] },
+          },
+        ],
+      });
+      await reconcilePendingDrafts(new Date('2026-07-28T12:00:00Z'));
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('draftReplyForEmail (GATE_EMAIL_AUTO_DRAFTS)', () => {

@@ -110,6 +110,10 @@ function joinMulti(value) {
   return clean(value);
 }
 
+function isTreatedAtInspection(findings) {
+  return clean(findings?.treated_at_inspection).toLowerCase() === 'yes';
+}
+
 /**
  * Build the field value map: FDACS AcroForm field name -> value/instruction.
  * Text fields take a string. Checkboxes/radios are handled separately below.
@@ -120,6 +124,8 @@ function buildTextValues({ findings, customer, project, applicator }) {
     || [customer?.address_line1, [customer?.city, customer?.state].filter(Boolean).join(', '), customer?.zip]
       .filter(Boolean).join(' ');
   const inspectionDate = displayDate(findings.inspection_date || project?.project_date || project?.created_at);
+  const treated = isTreatedAtInspection(findings);
+  const isSpotTreatment = treated && clean(findings.treatment_method).toLowerCase().includes('spot');
 
   return {
     // Section 1 — inspection company / inspector
@@ -145,17 +151,21 @@ function buildTextValues({ findings, customer, project, applicator }) {
     // template's AcroForm):
     //   - "A Notice of Inspection has been affixed to the structure at: ___"
     //     is the field auto-named from the sentence that FOLLOWS the blank
-    //     ("should be contacted ..."). Rule 5E-14.142 requires this location.
+    //     ("should be contacted ..."). Rule 5E-14.142 requires this location
+    //     regardless of whether treatment occurred.
     //   - "Specify Treatment Notice Location: ___" is 'undefined_9'.
     //   - 'locationtreatment' is the description blank after the "Spot
-    //     treatment" checkbox; the findings collect no spot-treatment
-    //     description, so it intentionally stays blank.
+    //     treatment" checkbox; populated only when treated at inspection with
+    //     spot treatment.
+    // All treatment-at-inspection fields are gated on treated_at_inspection=Yes
+    // so stale edits can never stamp treatment details alongside "[x] No".
     'should be contacted for information on treatment history and any warranty or service agreement which may be in place':
       clean(findings.notice_location),
-    'undefined_9': clean(findings.treatment_notice_location),
-    'comorgtreated': joinMulti(findings.organism_treated),
-    'pesticideused': clean(findings.pesticide_used),
-    'termscondtreat': clean(findings.treatment_terms),
+    'undefined_9': treated ? clean(findings.treatment_notice_location) : '',
+    'locationtreatment': isSpotTreatment ? clean(findings.spot_treatment_location) : '',
+    'comorgtreated': treated ? joinMulti(findings.organism_treated) : '',
+    'pesticideused': treated ? clean(findings.pesticide_used) : '',
+    'termscondtreat': treated ? clean(findings.treatment_terms) : '',
 
     'Date': inspectionDate,
 
@@ -287,14 +297,15 @@ function inaccessibleTickedKeys(findings) {
   if (!inacc) return [];
   const keys = [];
   if (inacc.includes('attic')) keys.push('attic');
-  if (inacc.includes('interior')) keys.push('interior');
+  if (inacc.includes('interior') || /\bgarage\b/.test(inacc)) keys.push('interior');
   if (inacc.includes('exterior')) keys.push('exterior');
   if (inacc.includes('crawl')) keys.push('crawlspace');
   if (inacc.includes('other') || !keys.length) keys.push('other');
   return keys;
 }
 
-// Findings-driven single-blank fields: fitted at FORM_FONT_FLOOR with overflow
+// Findings-driven single-blank fields: fitted at FORM_FONT_FLOOR (or an
+// explicit minFontSize floor for ultra-narrow Section 4 blanks) with overflow
 // onto the continuation page. Value `null` = fit/truncate but don't record a
 // continuation entry (footer duplicates of fields recorded once already).
 const FITTED_FIELDS = {
@@ -303,12 +314,15 @@ const FITTED_FIELDS = {
   'Structures on Property Inspected': { label: 'Section 1 - Structure(s) on property inspected', order: 11 },
   'Name and Contact Information': { label: 'Section 1 - Inspection and report requested by', order: 12 },
   'Name and Contact Information if different from above': { label: 'Section 1 - Report sent to requestor and to', order: 13 },
+  'Print Name': { label: 'Section 1 - Inspector printed name', order: 14, minFontSize: 7 },
+  'ID Card No': { label: 'Section 1 - Inspector ID card number', order: 15, minFontSize: 7 },
   'should be contacted for information on treatment history and any warranty or service agreement which may be in place':
     { label: 'Section 4 - Notice of Inspection affixed to the structure at', order: 41 },
   'comorgtreated': { label: 'Section 4 - Common name of organism treated', order: 42 },
-  'pesticideused': { label: 'Section 4 - Name of pesticide used', order: 43 },
-  'termscondtreat': { label: 'Section 4 - Terms and conditions of treatment', order: 44 },
-  'undefined_9': { label: 'Section 4 - Treatment notice location', order: 45 },
+  'pesticideused': { label: 'Section 4 - Name of pesticide used', order: 43, minFontSize: 6.5 },
+  'termscondtreat': { label: 'Section 4 - Terms and conditions of treatment', order: 44, minFontSize: 6.5 },
+  'locationtreatment': { label: 'Section 4 - Spot treatment location', order: 45 },
+  'undefined_9': { label: 'Section 4 - Treatment notice location', order: 46 },
 };
 
 // Every FDACS field is a single-line text box, so newlines from the findings
@@ -356,10 +370,10 @@ function fieldLineWidth(field) {
 // Drop trailing words until `text + suffix` fits the width at the floor size,
 // trying each suffix candidate in order (longest first); a single over-wide
 // token falls back to a character cut with the shortest suffix.
-function cutToFit(text, font, maxWidth, suffixes) {
+function cutToFit(text, font, maxWidth, suffixes, fontSize = FORM_FONT_FLOOR) {
   for (const suffix of suffixes) {
     let cut = text;
-    while (cut && font.widthOfTextAtSize(`${cut} ${suffix}`, FORM_FONT_FLOOR) > maxWidth) {
+    while (cut && font.widthOfTextAtSize(`${cut} ${suffix}`, fontSize) > maxWidth) {
       const shorter = cut.replace(/\s*\S+$/, '');
       if (shorter === cut) { cut = ''; break; }
       cut = shorter;
@@ -368,14 +382,14 @@ function cutToFit(text, font, maxWidth, suffixes) {
   }
   const suffix = suffixes[suffixes.length - 1];
   let cut = text;
-  while (cut.length > 1 && font.widthOfTextAtSize(`${cut} ${suffix}`, FORM_FONT_FLOOR) > maxWidth) {
+  while (cut.length > 1 && font.widthOfTextAtSize(`${cut} ${suffix}`, fontSize) > maxWidth) {
     cut = cut.slice(0, -1);
   }
   return cut ? `${cut} ${suffix}` : suffix;
 }
 
 // Fill a single blank, guaranteeing at-least-floor rendering: if the value
-// doesn't fit on the line at FORM_FONT_FLOOR, the line ends with a
+// doesn't fit on the line at the field's font floor, the line ends with a
 // continuation marker and the full value is recorded for the continuation
 // page. `spec` null = unlabeled footer duplicate: it truncates with a plain
 // ellipsis — never an attached-page promise, because no continuation entry is
@@ -391,16 +405,17 @@ function fillFittedText(form, font, name, value, spec, overflows) {
     logger.warn(`[wdo-pdf] text field skipped "${name}": ${err.message}`);
     return;
   }
+  const floor = spec?.minFontSize || FORM_FONT_FLOOR;
   const maxWidth = fieldLineWidth(field);
-  if (font.widthOfTextAtSize(text, FORM_FONT_FLOOR) <= maxWidth) {
+  if (font.widthOfTextAtSize(text, floor) <= maxWidth) {
     field.setText(text);
     return;
   }
   if (!spec) {
-    field.setText(cutToFit(text, font, maxWidth, PLAIN_SUFFIXES));
+    field.setText(cutToFit(text, font, maxWidth, PLAIN_SUFFIXES, floor));
     return;
   }
-  field.setText(cutToFit(text, font, maxWidth, CONTINUATION_SUFFIXES));
+  field.setText(cutToFit(text, font, maxWidth, CONTINUATION_SUFFIXES, floor));
   overflows.push({ label: spec.label, order: spec.order, text });
 }
 
@@ -519,20 +534,23 @@ function applyCheckboxes(form, findings) {
     checkBox(form, INACCESSIBLE_ROWS.find((r) => r.key === key).checkbox);
   }
 
-  // Treatment method
-  const method = clean(findings.treatment_method).toLowerCase();
-  if (method.includes('whole')) checkBox(form, 'Whole structure');
-  if (method.includes('spot')) checkBox(form, 'Spot treatment');
-
   // Previous treatment evidence (Yes/No radio)
   const prev = clean(findings.previous_treatment_evidence).toLowerCase();
   if (prev === 'yes') selectRadio(form, 'evidprevtreat', 'Yes');
   else if (prev === 'no') selectRadio(form, 'evidprevtreat', 'No');
 
-  // Treated at time of inspection (Yes_2/No_2 radio)
+  // Treated at time of inspection (Yes_2/No_2 radio) + treatment method
+  // checkboxes gated strictly on treated === 'yes' so stale method values
+  // never tick "[x] Spot treatment" or "[x] Whole structure" beside "[x] No".
   const treated = clean(findings.treated_at_inspection).toLowerCase();
-  if (treated === 'yes') selectRadio(form, 'cotreatatinspect', 'Yes_2');
-  else if (treated === 'no') selectRadio(form, 'cotreatatinspect', 'No_2');
+  if (treated === 'yes') {
+    selectRadio(form, 'cotreatatinspect', 'Yes_2');
+    const method = clean(findings.treatment_method).toLowerCase();
+    if (method.includes('whole')) checkBox(form, 'Whole structure');
+    if (method.includes('spot')) checkBox(form, 'Spot treatment');
+  } else if (treated === 'no') {
+    selectRadio(form, 'cotreatatinspect', 'No_2');
+  }
 }
 
 /**
@@ -635,13 +653,14 @@ async function buildWdoReportPDFBuffer({ project, customer, applicator: applicat
   }
 
   // Append the Supplemental Photo Addendum (2 captioned photos per page).
+  // Fail closed if the photo addendum fails to render or embeds zero photos
+  // when photos were supplied — never silently email a signed legal filing
+  // missing its entire photo addendum.
   if (Array.isArray(photos) && photos.length) {
     await appendPhotoAddendum(pdfDoc, {
       photos,
       feeValues,
       propertyAddress: clean(textValues['Address of Property Inspected']),
-    }).catch((err) => {
-      logger.warn(`[wdo-pdf] photo addendum failed for project ${project.id}: ${err.message}`);
     });
   }
 
@@ -831,6 +850,7 @@ async function appendPhotoAddendum(pdfDoc, { photos, propertyAddress, feeValues 
   const captionH = 28;
 
   let photoNum = 0;
+  let embeddedCount = 0;
   let addendumPage = 0;
   for (let i = 0; i < photos.length; i += 2) {
     addendumPage += 1;
@@ -858,7 +878,6 @@ async function appendPhotoAddendum(pdfDoc, { photos, propertyAddress, feeValues 
       if (!photo) break;
       photoNum += 1;
       const slotTop = headerBottom - s * slotH;
-      const imgTop = slotTop;
       const imgBottom = slotTop - imgBoxH;
 
       try {
@@ -868,6 +887,7 @@ async function appendPhotoAddendum(pdfDoc, { photos, propertyAddress, feeValues 
         const w = img.width * scale;
         const h = img.height * scale;
         page.drawImage(img, { x: (PAGE_W - w) / 2, y: imgBottom + (imgBoxH - h), width: w, height: h });
+        embeddedCount += 1;
       } catch (err) {
         logger.warn(`[wdo-pdf] could not embed addendum photo ${photoNum}: ${err.message}`);
         page.drawText(`[Photo ${photoNum} unavailable]`, { x: MARGIN, y: imgBottom + imgBoxH / 2, size: 10, font, color: gray });
@@ -887,6 +907,9 @@ async function appendPhotoAddendum(pdfDoc, { photos, propertyAddress, feeValues 
         cy -= 11;
       }
     }
+  }
+  if (photos.length > 0 && embeddedCount === 0) {
+    throw new Error('WDO photo addendum could not embed any inspection photos');
   }
 }
 

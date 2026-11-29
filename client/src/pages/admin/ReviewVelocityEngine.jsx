@@ -35,7 +35,18 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const text = await r.text();
-    const data = text ? JSON.parse(text) : {};
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(
+          r.ok
+            ? "Unexpected non-JSON response from server"
+            : `HTTP ${r.status}`,
+        );
+      }
+    }
     if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
     return data;
   });
@@ -615,6 +626,36 @@ function Btn({ variant = "ghost", onClick, disabled, children }) {
     </Button>
   );
 }
+const SENTIMENT_TAGS = {
+  happy: "grn",
+  issue: "red",
+  neutral: "org",
+};
+
+function buildSentCustomerPatch(customer, opts = {}) {
+  const isNoLinkCheckIn =
+    Boolean(opts.templateId) &&
+    TEMPLATES.some(
+      (t) => t.id === opts.templateId && !t.body.includes("{review_url}"),
+    );
+  const newAsk = (customer.askCount || 0) + 1;
+  const newStage = newAsk >= 2 ? "reminded" : "sms_sent";
+  return {
+    askCount: newAsk,
+    lastAsked: fmtDate(new Date()),
+    stage: newStage,
+    seqStep: Math.min((customer.seqStep || 0) + 1, 3),
+    ...(isNoLinkCheckIn
+      ? {}
+      : {
+          sendable: false,
+          eligibilityReasons: Array.from(
+            new Set([...(customer.eligibilityReasons || []), "cooldown"]),
+          ),
+        }),
+  };
+}
+
 function SectionLabel({ children }) {
   return (
     <div className="text-ui-body font-medium text-zinc-900 mb-[6px]">
@@ -633,6 +674,7 @@ export default function ReviewVelocityEngine() {
   const [loadError, setLoadError] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [currentFilter, setCurrentFilter] = useState("all");
+  const [locationFilter, setLocationFilter] = useState("all");
   const [pipeSearch, setPipeSearch] = useState("");
   // Server-backed activity feed + funnel analytics (audit O1/O3). The old
   // localStorage "wrev_activity_log" was per-browser and never reflected real
@@ -646,9 +688,21 @@ export default function ReviewVelocityEngine() {
   // GATE_REVIEW_SEQUENCES && GATE_CRON_JOBS as the candidates response reports
   // them; null until known.
   const [sequencesEnabled, setSequencesEnabled] = useState(null);
-  const [drawerCust, setDrawerCust] = useState(null);
+  const [drawerCustId, setDrawerCustId] = useState(null);
+  const [sendingRowIds, setSendingRowIds] = useState({});
+  const sendingRowIdsRef = useRef(new Set());
+  const [startingCadenceIds, setStartingCadenceIds] = useState({});
+  const startingCadenceIdsRef = useRef(new Set());
+  const batchRefreshSuppressedRef = useRef(false);
   const [toast, setToast] = useState("");
   const [batchModal, setBatchModal] = useState(false);
+  const drawerCust = useMemo(
+    () =>
+      drawerCustId
+        ? customers.find((c) => c.id === drawerCustId) || null
+        : null,
+    [customers, drawerCustId],
+  );
   const activityRequest = useRef(0);
   const loadActivity = useCallback(() => {
     const request = ++activityRequest.current;
@@ -790,18 +844,14 @@ export default function ReviewVelocityEngine() {
         // deliver a new ask, so don't optimistically inflate askCount/stage —
         // the row reflects reality on the next candidate reload.
         if (res?.success) {
-          const newAsk = (customer.askCount || 0) + 1;
-          const newStage = newAsk >= 2 ? "reminded" : "sms_sent";
-          updateCustomer(customer.id, {
-            askCount: newAsk,
-            lastAsked: fmtDate(new Date()),
-            stage: newStage,
-            seqStep: Math.min((customer.seqStep || 0) + 1, 3),
-          });
+          updateCustomer(customer.id, buildSentCustomerPatch(customer, opts));
         }
-        // Re-pull the authoritative funnel + feed.
-        loadAnalytics();
-        loadActivity();
+        // Re-pull the authoritative funnel + feed (suppressed inside batch loops
+        // so N sends reload once at the end instead of N×2 requests).
+        if (!batchRefreshSuppressedRef.current) {
+          loadAnalytics();
+          loadActivity();
+        }
         if (res?.success)
           return {
             ok: true,
@@ -889,6 +939,8 @@ export default function ReviewVelocityEngine() {
   // ── Pipeline filtered list ──
   const pipelineList = useMemo(() => {
     let list = customers.filter((c) => !c.suppressed);
+    if (locationFilter !== "all")
+      list = list.filter((c) => c.gbpId === locationFilter);
     if (currentFilter === "hot")
       list = list.filter((c) => c.score >= 70 && c.stage === "not_contacted");
     else if (currentFilter === "winback")
@@ -896,16 +948,18 @@ export default function ReviewVelocityEngine() {
     else if (currentFilter !== "all")
       list = list.filter((c) => c.stage === currentFilter);
     if (pipeSearch) {
-      const q = pipeSearch.toLowerCase();
-      list = list.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.addr.toLowerCase().includes(q) ||
-          c.lastSvc.toLowerCase().includes(q),
-      );
+      const q = pipeSearch.trim().toLowerCase();
+      if (q) {
+        list = list.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.addr.toLowerCase().includes(q) ||
+            c.lastSvc.toLowerCase().includes(q),
+        );
+      }
     }
     return list.sort((a, b) => b.score - a.score);
-  }, [customers, currentFilter, pipeSearch]);
+  }, [customers, locationFilter, currentFilter, pipeSearch]);
   const tabs = [
     {
       key: "dashboard",
@@ -924,6 +978,7 @@ export default function ReviewVelocityEngine() {
 
   // ── Actions ──
   const quickSend = async (id) => {
+    if (sendingRowIdsRef.current.has(id)) return;
     const c = customers.find((x) => x.id === id);
     if (!c) return;
     if (!c.sendable) {
@@ -932,37 +987,60 @@ export default function ReviewVelocityEngine() {
       );
       return;
     }
+    sendingRowIdsRef.current.add(id);
+    setSendingRowIds((prev) => ({ ...prev, [id]: true }));
     showToast(`Sending to ${c.name}...`);
-    const result = await sendReviewRequest(c);
-    if (result.ok) {
-      if (result.deferred) {
-        addLog("stage", `Queued for ${c.name} → ${c.gbpName}`);
-        showToast(
-          result.message ||
-            `Queued for ${c.name} — sends automatically on retry`,
-        );
-      } else if (result.queued) {
-        addLog("stage", `Queued for retry: ${c.name}`);
-        showToast(result.message || `Queued for retry: ${c.name}`);
+    try {
+      const result = await sendReviewRequest(c);
+      if (result.ok) {
+        if (result.deferred) {
+          addLog("stage", `Queued for ${c.name} → ${c.gbpName}`);
+          showToast(
+            result.message ||
+              `Queued for ${c.name} — sends automatically on retry`,
+          );
+        } else if (result.queued) {
+          addLog("stage", `Queued for retry: ${c.name}`);
+          showToast(result.message || `Queued for retry: ${c.name}`);
+        } else {
+          addLog("sms", `Review request sent to ${c.name} → ${c.gbpName}`);
+          showToast(`SMS sent to ${c.name}`);
+        }
       } else {
-        addLog("sms", `Review request sent to ${c.name} → ${c.gbpName}`);
-        showToast(`SMS sent to ${c.name}`);
+        addLog("stage", `Failed to send to ${c.name}: ${result.error}`);
+        showToast(`Failed: ${result.error}`);
       }
-    } else {
-      addLog("stage", `Failed to send to ${c.name}: ${result.error}`);
-      showToast(`Failed: ${result.error}`);
+    } finally {
+      sendingRowIdsRef.current.delete(id);
+      setSendingRowIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
   const quickStartSequence = async (id) => {
+    if (startingCadenceIdsRef.current.has(id)) return;
     const c = customers.find((x) => x.id === id);
     if (!c) return;
+    startingCadenceIdsRef.current.add(id);
+    setStartingCadenceIds((prev) => ({ ...prev, [id]: true }));
     showToast(`Starting cadence for ${c.name}...`);
-    const result = await startSequence(c);
-    if (result.ok) {
-      addLog("batch", `Started review cadence for ${c.name}`);
-      showToast(`Cadence started for ${c.name}`);
-    } else {
-      showToast(`Couldn't start: ${result.error}`);
+    try {
+      const result = await startSequence(c);
+      if (result.ok) {
+        addLog("batch", `Started review cadence for ${c.name}`);
+        showToast(`Cadence started for ${c.name}`);
+      } else {
+        showToast(`Couldn't start: ${result.error}`);
+      }
+    } finally {
+      startingCadenceIdsRef.current.delete(id);
+      setStartingCadenceIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
   return (
@@ -1011,7 +1089,10 @@ export default function ReviewVelocityEngine() {
           analytics={analytics}
           analyticsError={analyticsError}
           onRetryAnalytics={loadAnalytics}
-          setPage={setPage}
+          onSelectLocation={(locId) => {
+            setLocationFilter(locId);
+            setPage("pipeline");
+          }}
         />
       )}
       {page === "pipeline" && (
@@ -1021,12 +1102,16 @@ export default function ReviewVelocityEngine() {
           setSelectedIds={setSelectedIds}
           currentFilter={currentFilter}
           setCurrentFilter={setCurrentFilter}
+          locationFilter={locationFilter}
+          setLocationFilter={setLocationFilter}
           pipeSearch={pipeSearch}
           setPipeSearch={setPipeSearch}
           quickSend={quickSend}
           quickStartSequence={quickStartSequence}
+          sendingRowIds={sendingRowIds}
+          startingCadenceIds={startingCadenceIds}
           sequencesEnabled={sequencesEnabled}
-          setDrawerCust={setDrawerCust}
+          setDrawerCust={(c) => setDrawerCustId(c ? c.id : null)}
           setBatchModal={setBatchModal}
           addLog={addLog}
           showToast={showToast}
@@ -1043,7 +1128,7 @@ export default function ReviewVelocityEngine() {
       {drawerCust && (
         <CustomerDrawer
           customer={drawerCust}
-          onClose={() => setDrawerCust(null)}
+          onClose={() => setDrawerCustId(null)}
           addLog={addLog}
           showToast={showToast}
           sendReviewRequest={sendReviewRequest}
@@ -1061,6 +1146,14 @@ export default function ReviewVelocityEngine() {
           showToast={showToast}
           setSelectedIds={setSelectedIds}
           sendReviewRequest={sendReviewRequest}
+          onBatchStart={() => {
+            batchRefreshSuppressedRef.current = true;
+          }}
+          onBatchEnd={() => {
+            batchRefreshSuppressedRef.current = false;
+            loadAnalytics();
+            loadActivity();
+          }}
         />
       )}
       {/* Toast */}
@@ -1088,7 +1181,7 @@ function Dashboard({
   analytics,
   analyticsError,
   onRetryAnalytics,
-  setPage,
+  onSelectLocation,
 }) {
   // Real funnel from /outreach-analytics (audit O1) — no longer derived from the
   // candidate pool (which structurally never contains a reviewed customer, so
@@ -1340,7 +1433,7 @@ function Dashboard({
             return (
               <Card
                 key={loc.id}
-                onClick={() => setPage("pipeline")}
+                onClick={() => onSelectLocation(loc.id)}
                 className="cursor-pointer p-[14px] sm:p-[18px]"
               >
                 {" "}
@@ -1480,6 +1573,40 @@ function VelocityChart({ velocity }) {
   );
 }
 
+function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
+  if (!customer) return null;
+  return (
+    <Dialog
+      open
+      onClose={() => {
+        if (!busy) onCancel();
+      }}
+      size="sm"
+      className="admin-shell-v2 font-sans"
+    >
+      <DialogHeader>
+        <DialogTitle>Send review request SMS?</DialogTitle>
+      </DialogHeader>
+      <DialogBody>
+        <p className="text-ui-body text-zinc-900">
+          Send an immediate review-request SMS to{" "}
+          <strong>{customer.name}</strong>
+          {customer.phoneF ? ` at ${customer.phoneF}` : ""} for{" "}
+          <strong>{customer.gbpName}</strong>?
+        </p>
+      </DialogBody>
+      <DialogFooter>
+        <Btn onClick={onCancel} disabled={busy}>
+          Cancel
+        </Btn>
+        <Btn variant="success" onClick={onConfirm} disabled={busy}>
+          {busy ? "Sending…" : "Send SMS"}
+        </Btn>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
 // ══════════════════════════════════════════════════════════════
 // PIPELINE
 // ══════════════════════════════════════════════════════════════
@@ -1489,14 +1616,23 @@ function Pipeline({
   setSelectedIds,
   currentFilter,
   setCurrentFilter,
+  locationFilter,
+  setLocationFilter,
   pipeSearch,
   setPipeSearch,
   quickSend,
   quickStartSequence,
+  sendingRowIds,
+  startingCadenceIds,
   sequencesEnabled,
   setDrawerCust,
   setBatchModal,
 }) {
+  const [confirmSendId, setConfirmSendId] = useState(null);
+  const confirmSendCust = confirmSendId
+    ? customers.find((c) => c.id === confirmSendId) || null
+    : null;
+  const confirmSendBusy = Boolean(confirmSendId && sendingRowIds[confirmSendId]);
   const filters = [
     {
       key: "all",
@@ -1539,12 +1675,19 @@ function Pipeline({
       return next;
     });
   };
+  const allVisibleSelected =
+    customers.length > 0 && customers.every((c) => selectedIds.has(c.id));
   const toggleAll = (checked) => {
     if (checked) {
       setSelectedIds(new Set(customers.map((c) => c.id)));
     } else {
       setSelectedIds(new Set());
     }
+  };
+  const handleConfirmSend = async () => {
+    if (!confirmSendCust) return;
+    await quickSend(confirmSendCust.id);
+    setConfirmSendId(null);
   };
   return (
     <div>
@@ -1559,6 +1702,19 @@ function Pipeline({
           placeholder="Search customers..."
           className="flex-[1] min-w-[200px]"
         />{" "}
+        <Select
+          aria-label="Filter by location"
+          value={locationFilter}
+          onChange={(e) => setLocationFilter(e.target.value)}
+          className="w-full sm:!w-auto sm:min-w-[160px]"
+        >
+          <option value="all">All Locations</option>
+          {GBP_LOCATIONS.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </Select>
         <div className="flex gap-[4px] flex-wrap">
           {filters.map((f) => (
             <Button
@@ -1593,6 +1749,9 @@ function Pipeline({
             <TR>
               <TH>
                 <Checkbox
+                  checked={allVisibleSelected}
+                  disabled={customers.length === 0}
+                  aria-label="Select all customers"
                   onChange={(e) => toggleAll(e.target.checked)}
                   className="cursor-pointer"
                 />
@@ -1610,15 +1769,21 @@ function Pipeline({
           <TBody>
             {customers.map((c) => {
               const isSelected = selectedIds.has(c.id);
+              const isSending = Boolean(sendingRowIds[c.id]);
+              const isStartingCadence = Boolean(startingCadenceIds[c.id]);
               return (
                 <TR
                   key={c.id}
                   onDoubleClick={() => setDrawerCust(c)}
                   className={`cursor-pointer${isSelected ? " bg-zinc-100" : ""}`}
                 >
-                  <TD>
+                  <TD
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
                     <Checkbox
                       checked={isSelected}
+                      onClick={(e) => e.stopPropagation()}
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
@@ -1644,17 +1809,7 @@ function Pipeline({
                     </div>
                   </TD>
                   <TD>
-                    <Tag
-                      type={
-                        c.sentiment === "happy"
-                          ? "grn"
-                          : c.sentiment === "issue"
-                            ? "red"
-                            : c.sentiment === "neutral"
-                              ? "org"
-                              : "acc"
-                      }
-                    >
+                    <Tag type={SENTIMENT_TAGS[c.sentiment] || "acc"}>
                       {c.sentiment}
                     </Tag>
                   </TD>
@@ -1748,7 +1903,7 @@ function Pipeline({
                           suppressed, already in a cadence). */}
                       <Button
                         type="button"
-                        disabled={!c.sendable}
+                        disabled={!c.sendable || isSending}
                         title={
                           c.sendable
                             ? "Send a review request now"
@@ -1756,16 +1911,17 @@ function Pipeline({
                         }
                         onClick={(e) => {
                           e.stopPropagation();
-                          quickSend(c.id);
+                          setConfirmSendId(c.id);
                         }}
                         variant="primary"
                         className=" whitespace-nowrap"
                       >
-                        Send
+                        {isSending ? "Sending…" : "Send"}
                       </Button>
                       {sequencesEnabled && c.cadenceable && !c.sequence && (
                         <Button
                           type="button"
+                          disabled={isStartingCadence}
                           title="Start a Day 0/3/4 review cadence"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1774,7 +1930,7 @@ function Pipeline({
                           variant="secondary"
                           className=" whitespace-nowrap"
                         >
-                          Cadence
+                          {isStartingCadence ? "Starting…" : "Cadence"}
                         </Button>
                       )}
                       <Button
@@ -1801,6 +1957,12 @@ function Pipeline({
           </div>
         )}
       </div>{" "}
+      <ConfirmSendSmsDialog
+        customer={confirmSendCust}
+        busy={confirmSendBusy}
+        onCancel={() => setConfirmSendId(null)}
+        onConfirm={handleConfirmSend}
+      />
     </div>
   );
 }
@@ -2075,10 +2237,10 @@ function CustomerDrawer({
             </span>{" "}
           </Card>{" "}
         </DrawerSection>
-        {/* Service History */}
-        <DrawerSection title="Service history">
-          {c.jobs.length > 0 ? (
-            c.jobs.map((j, i) => (
+        {/* Service History — only render when populated on the payload */}
+        {c.jobs.length > 0 && (
+          <DrawerSection title="Service history">
+            {c.jobs.map((j, i) => (
               <div
                 key={i}
                 className="border-b border-hairline border-zinc-200 py-[6px] text-ui-body"
@@ -2098,15 +2260,13 @@ function CustomerDrawer({
                   {j.tech} · ${j.revenue}
                 </div>{" "}
               </div>
-            ))
-          ) : (
-            <p className="text-zinc-900 text-ui-body">No service records</p>
-          )}
-        </DrawerSection>
-        {/* Recent SMS */}
-        <DrawerSection title="Recent SMS">
-          {c.sms.length > 0 ? (
-            c.sms.slice(-5).map((m, i) => (
+            ))}
+          </DrawerSection>
+        )}
+        {/* Recent SMS — only render when populated on the payload */}
+        {c.sms.length > 0 && (
+          <DrawerSection title="Recent SMS">
+            {c.sms.slice(-5).map((m, i) => (
               <Card key={i} className="mb-1 px-[10px] py-2 text-ui-body">
                 {" "}
                 <div className="text-ui-body text-zinc-900 mb-[2px]">
@@ -2114,11 +2274,9 @@ function CustomerDrawer({
                 </div>
                 {m.text}
               </Card>
-            ))
-          ) : (
-            <p className="text-zinc-900 text-ui-body">No SMS history</p>
-          )}
-        </DrawerSection>
+            ))}
+          </DrawerSection>
+        )}
         {/* Send Review Request */}
         <DrawerSection title="Send review request">
           {" "}
@@ -2146,8 +2304,8 @@ function CustomerDrawer({
             />{" "}
             <div className="text-ui-body text-zinc-900 mt-[6px]">
               The selected template (with your edits) is what sends. The
-              {" {review_url}"} resolves to a rating link that routes happy
-              customers to Google and issues to a private recovery inbox.
+              {" {review_url}"} token resolves to a tracked link that opens the
+              customer&apos;s Google review page directly.
             </div>{" "}
             {!c.sendable && !selectedIsNoLink && (
               <div className="text-ui-body text-zinc-900 mt-[6px] font-medium">
@@ -2251,18 +2409,24 @@ function BatchModal({
   showToast,
   setSelectedIds,
   sendReviewRequest,
+  onBatchStart,
+  onBatchEnd,
 }) {
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState({
     done: 0,
     total: 0,
   });
+  const eligibleTargets = [...selectedIds]
+    .map((id) => customers.find((x) => x.id === id))
+    .filter((c) => c && c.sendable && c.phone);
+  const skippedCount = selectedIds.size - eligibleTargets.length;
   const confirm = async () => {
     const targets = [...selectedIds]
       .map((id) => customers.find((x) => x.id === id))
-      .filter((c) => c && c.phone);
+      .filter((c) => c && c.sendable && c.phone);
     if (targets.length === 0) {
-      showToast("No eligible customers with phone");
+      showToast("No eligible customers to send");
       return;
     }
     setSending(true);
@@ -2270,18 +2434,23 @@ function BatchModal({
       done: 0,
       total: targets.length,
     });
+    onBatchStart?.();
     let ok = 0,
       fail = 0;
-    for (let i = 0; i < targets.length; i++) {
-      const result = await sendReviewRequest(targets[i]);
-      if (result.ok) ok++;
-      else fail++;
-      setProgress({
-        done: i + 1,
-        total: targets.length,
-      });
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const result = await sendReviewRequest(targets[i]);
+        if (result.ok) ok++;
+        else fail++;
+        setProgress({
+          done: i + 1,
+          total: targets.length,
+        });
+      }
+    } finally {
+      onBatchEnd?.();
+      setSending(false);
     }
-    setSending(false);
     addLog("batch", `Batch review request — ${ok} sent, ${fail} failed`);
     showToast(
       fail === 0 ? `${ok} review requests sent` : `${ok} sent · ${fail} failed`,
@@ -2304,8 +2473,13 @@ function BatchModal({
       <DialogBody>
         <p className="text-ui-body text-zinc-900 mb-[14px]">
           You're about to send the canonical review-request SMS to{" "}
-          <strong>{selectedIds.size}</strong>customers. The server enforces the
-          already-reviewed flag, 30-day cooldown, and 3-request cap.
+          <strong>{eligibleTargets.length}</strong>{" "}
+          {eligibleTargets.length === 1 ? "customer" : "customers"}
+          {skippedCount > 0
+            ? ` (${skippedCount} ineligible selected ${skippedCount === 1 ? "customer" : "customers"} will be skipped)`
+            : ""}
+          . The server enforces the already-reviewed flag, 30-day cooldown, and
+          3-request cap.
         </p>
         {sending && (
           <div className="mt-2 rounded-md bg-white px-3 py-[10px] text-ui-body text-zinc-900">
@@ -2317,7 +2491,11 @@ function BatchModal({
           <Btn onClick={onClose} disabled={sending}>
             Cancel
           </Btn>{" "}
-          <Btn variant="success" onClick={confirm} disabled={sending}>
+          <Btn
+            variant="success"
+            onClick={confirm}
+            disabled={sending || eligibleTargets.length === 0}
+          >
             {sending ? "Sending…" : "Confirm & Send"}
           </Btn>{" "}
         </DialogFooter>

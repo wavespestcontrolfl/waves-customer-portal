@@ -8,6 +8,7 @@ jest.mock('../services/email/email-sync', () => ({
 jest.mock('../services/google-business', () => ({
   syncAllReviews: jest.fn(() => Promise.resolve({ synced: 2, new: 1 })),
   syncSingleReview: jest.fn(() => Promise.resolve({ synced: 1, new: 1 })),
+  syncLocationRecentReviews: jest.fn(() => Promise.resolve({ synced: 1, new: 1, errors: [] })),
   _getClient: jest.fn(),
 }));
 
@@ -19,13 +20,15 @@ jest.mock('../services/email/gmail-client', () => ({
 const emailSync = require('../services/email/email-sync');
 const googleBusiness = require('../services/google-business');
 const gmailClient = require('../services/email/gmail-client');
+const { WAVES_LOCATIONS } = require('../config/locations');
+const googlePubsubAlerts = require('../services/google-pubsub-alerts');
 const {
   verifyPubSubPushRequest,
   handlePubSubPush,
   renewGmailWatch,
   configureGbpNotifications,
   resetCooldowns,
-} = require('../services/google-pubsub-alerts');
+} = googlePubsubAlerts;
 const webhookRouter = require('../routes/webhooks-google-pubsub');
 
 function encodeEnvelope(obj) {
@@ -67,9 +70,11 @@ describe('google-pubsub-alerts', () => {
     emailSync.syncEmails.mockResolvedValue({ newEmails: 1 });
     googleBusiness.syncAllReviews.mockResolvedValue({ synced: 2, new: 1 });
     googleBusiness.syncSingleReview.mockResolvedValue({ synced: 1, new: 1 });
+    googleBusiness.syncLocationRecentReviews.mockResolvedValue({ synced: 1, new: 1, errors: [] });
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     resetCooldowns();
   });
 
@@ -358,6 +363,268 @@ describe('google-pubsub-alerts', () => {
       expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
       expect(googleBusiness.syncSingleReview).not.toHaveBeenCalled();
     });
+
+    test('short-circuits concurrent Gmail burst pushes while sync is in flight with 429 (no stampede, no 500)', async () => {
+      let resolveFirst;
+      emailSync.syncEmails.mockImplementationOnce(() => new Promise((resolve) => {
+        resolveFirst = resolve;
+      }));
+
+      const envelope = encodeEnvelope({
+        emailAddress: 'contact@wavespestcontrol.com',
+        historyId: '300',
+      });
+      const firstPromise = handlePubSubPush(envelope, { now: 10_000, cooldownMs: 5000 });
+      // Wait a tick so first sync is actively in flight
+      await Promise.resolve();
+
+      const concurrent = await handlePubSubPush(
+        encodeEnvelope({ emailAddress: 'contact@wavespestcontrol.com', historyId: '301' }),
+        { now: 10_500, cooldownMs: 5000 }
+      );
+      expect(concurrent).toEqual({
+        ok: false,
+        status: 429,
+        error: 'Sync already in progress — retry',
+        retryAfterSec: 5,
+        inFlight: true,
+      });
+      expect(emailSync.syncEmails).toHaveBeenCalledTimes(1);
+
+      resolveFirst({ newEmails: 1 });
+      const firstResult = await firstPromise;
+      expect(firstResult).toEqual({ ok: true, kind: 'gmail', triggered: true });
+    });
+
+    test('stamps post-completion Date.now() so a slow (>5s) Gmail sync still enforces full cooldown afterward', async () => {
+      let currentTime = 100_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => currentTime);
+
+      emailSync.syncEmails.mockImplementationOnce(async () => {
+        // Simulate a 6-second sync (longer than the 5-second cooldown window)
+        currentTime += 6_000;
+        return { newEmails: 1 };
+      });
+
+      const envelope = encodeEnvelope({
+        emailAddress: 'contact@wavespestcontrol.com',
+        historyId: '400',
+      });
+      const first = await handlePubSubPush(envelope, { cooldownMs: 5000 });
+      expect(first).toEqual({ ok: true, kind: 'gmail', triggered: true });
+
+      // 1 second after completion (7s after start): cooldown must STILL be active!
+      currentTime += 1_000;
+      const duringCooldown = await handlePubSubPush(envelope, { cooldownMs: 5000 });
+      expect(duringCooldown).toEqual({
+        ok: false,
+        status: 429,
+        error: 'Sync cooldown active — retry',
+        retryAfterSec: 4,
+      });
+      expect(emailSync.syncEmails).toHaveBeenCalledTimes(1);
+
+      // 5.001 seconds after completion: cooldown expires and next sync proceeds
+      currentTime += 4_001;
+      const afterCooldown = await handlePubSubPush(envelope, { cooldownMs: 5000 });
+      expect(afterCooldown).toEqual({ ok: true, kind: 'gmail', triggered: true });
+      expect(emailSync.syncEmails).toHaveBeenCalledTimes(2);
+    });
+
+    test('short-circuits concurrent GBP bursts, stamps post-completion cooldown after >5s sync, and releases lock on failure', async () => {
+      const bradenton = WAVES_LOCATIONS.find((l) => l.id === 'bradenton');
+      const reviewA = `${bradenton.googleLocationResourceName}/reviews/revA`;
+      const reviewB = `${bradenton.googleLocationResourceName}/reviews/revB`;
+
+      let currentTime = 200_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => currentTime);
+
+      let resolveSync;
+      googleBusiness.syncSingleReview.mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSync = resolve;
+      }));
+
+      const firstPromise = handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewA }),
+        { cooldownMs: 5000 }
+      );
+      await Promise.resolve();
+
+      // Concurrent GBP push while first is in flight -> 429 inFlight (no duplicate sync)
+      currentTime += 500;
+      const concurrent = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewB }),
+        { cooldownMs: 5000 }
+      );
+      expect(concurrent).toEqual({
+        ok: false,
+        status: 429,
+        error: 'Sync already in progress — retry',
+        retryAfterSec: 5,
+        inFlight: true,
+      });
+      expect(googleBusiness.syncSingleReview).toHaveBeenCalledTimes(1);
+
+      // Concurrent Gmail push is an independent kind and is NOT blocked by in-flight GBP sync
+      const gmailDuringGbp = await handlePubSubPush(
+        encodeEnvelope({ emailAddress: 'contact@wavespestcontrol.com', historyId: '500' }),
+        { cooldownMs: 5000 }
+      );
+      expect(gmailDuringGbp).toEqual({ ok: true, kind: 'gmail', triggered: true });
+
+      // First GBP sync finishes after 6.5s (> 5s cooldown)
+      currentTime += 6_000;
+      resolveSync({ synced: 1, new: 1, errors: [] });
+      expect(await firstPromise).toMatchObject({ ok: true, kind: 'gbp_review', triggered: true });
+
+      // 2s after completion -> cooldown still active (retryAfterSec: 3)
+      currentTime += 2_000;
+      const cooled = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewB }),
+        { cooldownMs: 5000 }
+      );
+      expect(cooled).toEqual({
+        ok: false,
+        status: 429,
+        error: 'Sync cooldown active — retry',
+        retryAfterSec: 3,
+      });
+
+      // After cooldown expires, a failed sync releases in-flight lock without stamping cooldown
+      currentTime += 3_001;
+      googleBusiness.syncSingleReview.mockRejectedValueOnce(new Error('transient 503'));
+      const failed = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewB }),
+        { cooldownMs: 5000 }
+      );
+      expect(failed).toEqual({ ok: false, status: 500, error: 'GBP review sync failed' });
+
+      // Immediate retry succeeds without cooldown delay
+      const retry = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewB }),
+        { cooldownMs: 5000 }
+      );
+      expect(retry).toMatchObject({ ok: true, kind: 'gbp_review', triggered: true });
+    });
+
+    test('falls back to location recent-review list sync when syncSingleReview returns Google 404 for a valid location', async () => {
+      const parrish = WAVES_LOCATIONS.find((l) => l.id === 'parrish');
+      const reviewName = `${parrish.googleLocationResourceName}/reviews/brandNew404`;
+      const err404 = Object.assign(new Error('GBP getReview 404 NOT_FOUND'), { googleStatus: 404 });
+      googleBusiness.syncSingleReview.mockRejectedValueOnce(err404);
+      googleBusiness.syncLocationRecentReviews.mockResolvedValueOnce({ synced: 1, new: 1, errors: [] });
+
+      const res = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewName }),
+        { now: 50_000, cooldownMs: 5000 }
+      );
+
+      expect(res).toEqual({
+        ok: true,
+        kind: 'gbp_review',
+        eventType: 'NEW_REVIEW',
+        review: reviewName,
+        triggered: true,
+        fallback: 'location_list',
+      });
+      expect(googleBusiness.syncSingleReview).toHaveBeenCalledWith(reviewName);
+      expect(googleBusiness.syncLocationRecentReviews).toHaveBeenCalledWith(
+        'parrish',
+        expect.objectContaining({ reviewResourceName: reviewName })
+      );
+      expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
+    });
+
+    test('does NOT fall back on non-404 syncSingleReview errors or unknown locations, and retries 500 when fallback finds nothing', async () => {
+      const venice = WAVES_LOCATIONS.find((l) => l.id === 'venice');
+      const veniceReview = `${venice.googleLocationResourceName}/reviews/rev500`;
+
+      // Non-404 error (500) -> no fallback
+      googleBusiness.syncSingleReview.mockRejectedValueOnce(
+        Object.assign(new Error('GBP getReview 500 INTERNAL'), { googleStatus: 500 })
+      );
+      const res500 = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: veniceReview }),
+        { now: 60_000, cooldownMs: 0 }
+      );
+      expect(res500).toEqual({ ok: false, status: 500, error: 'GBP review sync failed' });
+      expect(googleBusiness.syncLocationRecentReviews).not.toHaveBeenCalled();
+      expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
+
+      // 404 on unknown location -> no fallback
+      googleBusiness.syncSingleReview.mockRejectedValueOnce(
+        Object.assign(new Error('GBP getReview 404 NOT_FOUND'), { googleStatus: 404 })
+      );
+      const resUnknown = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: 'accounts/999/locations/888/reviews/unknown1' }),
+        { now: 60_001, cooldownMs: 0 }
+      );
+      expect(resUnknown).toEqual({ ok: false, status: 500, error: 'GBP review sync failed' });
+      expect(googleBusiness.syncLocationRecentReviews).not.toHaveBeenCalled();
+      expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
+
+      // 404 on valid location, but target review not yet in list (synced: 0) -> retryable 500
+      googleBusiness.syncSingleReview.mockRejectedValueOnce(
+        Object.assign(new Error('GBP getReview 404 NOT_FOUND'), { googleStatus: 404 })
+      );
+      googleBusiness.syncLocationRecentReviews.mockResolvedValueOnce({ synced: 0, new: 0, errors: [] });
+      const resNotInList = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: veniceReview }),
+        { now: 60_002, cooldownMs: 0 }
+      );
+      expect(resNotInList).toEqual({ ok: false, status: 500, error: 'GBP review sync incomplete' });
+      expect(googleBusiness.syncLocationRecentReviews).toHaveBeenCalledTimes(1);
+    });
+
+    test('bounds single-review 404 fallback by the same awaitBounded timeout budget and aborts signal', async () => {
+      const sarasota = WAVES_LOCATIONS.find((l) => l.id === 'sarasota');
+      const reviewName = `${sarasota.googleLocationResourceName}/reviews/slow404`;
+      let observedSignal = null;
+
+      googleBusiness.syncSingleReview.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        throw Object.assign(new Error('GBP getReview 404 NOT_FOUND'), { googleStatus: 404 });
+      });
+      googleBusiness.syncLocationRecentReviews.mockImplementationOnce((_locId, { signal }) => {
+        observedSignal = signal;
+        return new Promise((resolve) => {
+          const t = setTimeout(() => resolve({ synced: 1, new: 1, errors: [] }), 200);
+          signal?.addEventListener('abort', () => {
+            clearTimeout(t);
+            resolve({ synced: 0, new: 0, errors: [] });
+          }, { once: true });
+        });
+      });
+
+      const res = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewName }),
+        { now: 70_000, cooldownMs: 0, ackTimeoutMs: 75 }
+      );
+
+      expect(res).toEqual({ ok: false, status: 500, error: 'GBP review sync failed' });
+      expect(observedSignal).not.toBeNull();
+      expect(observedSignal.aborted).toBe(true);
+    });
+
+    test('does not launch an orphaned location fallback if syncSingleReview rejects with 404 after timeout abort', async () => {
+      const bradenton = WAVES_LOCATIONS.find((l) => l.id === 'bradenton');
+      const reviewName = `${bradenton.googleLocationResourceName}/reviews/late404`;
+      let rejectSingle;
+      googleBusiness.syncSingleReview.mockImplementationOnce(() => new Promise((_, reject) => {
+        rejectSingle = reject;
+      }));
+
+      const res = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: reviewName }),
+        { now: 71_000, cooldownMs: 0, ackTimeoutMs: 30 }
+      );
+      expect(res).toEqual({ ok: false, status: 500, error: 'GBP review sync failed' });
+
+      rejectSingle(Object.assign(new Error('GBP getReview 404 NOT_FOUND'), { googleStatus: 404 }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(googleBusiness.syncLocationRecentReviews).not.toHaveBeenCalled();
+      expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
+    });
   });
 
   describe('POST /api/webhooks/google-pubsub route', () => {
@@ -485,6 +752,63 @@ describe('google-pubsub-alerts', () => {
       expect(res.status).toBe(400);
       expect(res.body.ok).toBe(false);
     });
+
+    test('catches unexpected async rejections from verifyPubSubPushRequest and handlePubSubPush with 500 JSON and privacy headers', async () => {
+      process.env.GOOGLE_PUBSUB_VERIFICATION_TOKEN = 'valid-secret';
+      process.env.GATE_GOOGLE_PUBSUB_ALERTS = 'true';
+
+      jest.spyOn(googlePubsubAlerts, 'verifyPubSubPushRequest').mockRejectedValueOnce(new Error('secret internal crash'));
+      const authBoom = await postWebhook('', {
+        headers: { 'x-goog-pubsub-token': 'valid-secret' },
+        body: encodeEnvelope({ emailAddress: 'contact@wavespestcontrol.com', historyId: '900' }),
+      });
+      expect(authBoom.status).toBe(500);
+      expect(authBoom.body).toEqual({ ok: false, error: 'Internal server error' });
+      expect(authBoom.headers.get('cache-control')).toBe('no-store');
+      expect(authBoom.headers.get('x-robots-tag')).toBe('noindex');
+      expect(authBoom.headers.get('referrer-policy')).toBe('no-referrer');
+
+      jest.spyOn(googlePubsubAlerts, 'handlePubSubPush').mockRejectedValueOnce(new Error('unexpected push crash'));
+      const pushBoom = await postWebhook('', {
+        headers: { 'x-goog-pubsub-token': 'valid-secret' },
+        body: encodeEnvelope({ emailAddress: 'contact@wavespestcontrol.com', historyId: '901' }),
+      });
+      expect(pushBoom.status).toBe(500);
+      expect(pushBoom.body).toEqual({ ok: false, error: 'Internal server error' });
+      expect(pushBoom.headers.get('cache-control')).toBe('no-store');
+      expect(pushBoom.headers.get('x-robots-tag')).toBe('noindex');
+      expect(pushBoom.headers.get('referrer-policy')).toBe('no-referrer');
+    });
+
+    test('returns 429 with Retry-After header when a concurrent burst push arrives while sync is in flight', async () => {
+      process.env.GOOGLE_PUBSUB_VERIFICATION_TOKEN = 'valid-secret';
+      process.env.GATE_GOOGLE_PUBSUB_ALERTS = 'true';
+
+      let resolveSync;
+      emailSync.syncEmails.mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSync = resolve;
+      }));
+
+      const firstReq = postWebhook('', {
+        headers: { 'x-goog-pubsub-token': 'valid-secret' },
+        body: encodeEnvelope({ emailAddress: 'contact@wavespestcontrol.com', historyId: '902' }),
+      });
+      // Give the first HTTP request a moment to reach emailSync.syncEmails
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const burstReq = await postWebhook('', {
+        headers: { 'x-goog-pubsub-token': 'valid-secret' },
+        body: encodeEnvelope({ emailAddress: 'contact@wavespestcontrol.com', historyId: '903' }),
+      });
+      expect(burstReq.status).toBe(429);
+      expect(burstReq.headers.get('retry-after')).toBeTruthy();
+      expect(burstReq.headers.get('cache-control')).toBe('no-store');
+      expect(burstReq.body.ok).toBe(false);
+
+      resolveSync({ newEmails: 1 });
+      const firstRes = await firstReq;
+      expect(firstRes.status).toBe(200);
+    });
   });
 
   describe('renewGmailWatch', () => {
@@ -530,9 +854,11 @@ describe('google-pubsub-alerts', () => {
   });
 
   describe('configureGbpNotifications', () => {
+    const bradentonAccount = `accounts/${WAVES_LOCATIONS.find((l) => l.id === 'bradenton').googleAccountId}`;
+
     test('no-ops when gate is off', async () => {
       const res = await configureGbpNotifications({
-        accountName: 'accounts/12345',
+        accountName: bradentonAccount,
         topicName: 'projects/waves/topics/gbp',
       });
       expect(res).toEqual({ ok: false, skipped: 'gate_off' });
@@ -548,6 +874,85 @@ describe('google-pubsub-alerts', () => {
       expect(res).toEqual({ ok: false, skipped: 'missing_or_invalid_config' });
     });
 
+    test('resolves locationId from accountName for every Waves office instead of defaulting to bradenton', async () => {
+      process.env.GATE_GOOGLE_PUBSUB_ALERTS = 'true';
+
+      for (const loc of WAVES_LOCATIONS) {
+        const accountName = `accounts/${loc.googleAccountId}`;
+        const clientGetToken = jest.fn().mockResolvedValue({ token: `tok-${loc.id}` });
+        const gbpStub = {
+          _getClient: jest.fn().mockResolvedValue({ getAccessToken: clientGetToken }),
+        };
+        const fetchMock = jest.fn()
+          .mockResolvedValueOnce({
+            ok: false,
+            status: 404,
+            text: async () => '',
+          })
+          .mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              name: `${accountName}/notificationSetting`,
+              pubsubTopic: 'projects/waves/topics/gbp',
+              notificationTypes: ['NEW_REVIEW', 'UPDATED_REVIEW'],
+            }),
+          });
+
+        const res = await configureGbpNotifications({
+          accountName,
+          topicName: 'projects/waves/topics/gbp',
+          googleBusiness: gbpStub,
+          fetchImpl: fetchMock,
+        });
+
+        expect(res.ok).toBe(true);
+        expect(res.locationId).toBe(loc.id);
+        expect(gbpStub._getClient).toHaveBeenCalledWith(loc.id);
+        expect(fetchMock).toHaveBeenNthCalledWith(
+          1,
+          `https://mybusinessnotifications.googleapis.com/v1/${accountName}/notificationSetting`,
+          expect.objectContaining({
+            headers: expect.objectContaining({ Authorization: `Bearer tok-${loc.id}` }),
+          })
+        );
+      }
+    });
+
+    test('fails closed for unknown GBP accounts and mismatched explicit locationId', async () => {
+      process.env.GATE_GOOGLE_PUBSUB_ALERTS = 'true';
+      const fetchMock = jest.fn();
+      const gbpStub = { _getClient: jest.fn() };
+
+      const unknownRes = await configureGbpNotifications({
+        accountName: 'accounts/999999999999999999999',
+        topicName: 'projects/waves/topics/gbp',
+        googleBusiness: gbpStub,
+        fetchImpl: fetchMock,
+      });
+      expect(unknownRes).toEqual({
+        ok: false,
+        error: 'Unknown GBP account: accounts/999999999999999999999',
+      });
+      expect(gbpStub._getClient).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const parrish = WAVES_LOCATIONS.find((l) => l.id === 'parrish');
+      const mismatchRes = await configureGbpNotifications({
+        accountName: `accounts/${parrish.googleAccountId}`,
+        locationId: 'bradenton',
+        topicName: 'projects/waves/topics/gbp',
+        googleBusiness: gbpStub,
+        fetchImpl: fetchMock,
+      });
+      expect(mismatchRes).toEqual({
+        ok: false,
+        error: `GBP account accounts/${parrish.googleAccountId} does not match location bradenton`,
+      });
+      expect(gbpStub._getClient).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     test('reads existing setting, merges notificationTypes, and PATCHes when topic matches or is unset', async () => {
       process.env.GATE_GOOGLE_PUBSUB_ALERTS = 'true';
       const fetchMock = jest.fn()
@@ -555,7 +960,7 @@ describe('google-pubsub-alerts', () => {
           ok: true,
           status: 200,
           text: async () => JSON.stringify({
-            name: 'accounts/12345/notificationSetting',
+            name: `${bradentonAccount}/notificationSetting`,
             pubsubTopic: 'projects/waves/topics/gbp',
             notificationTypes: ['NEW_QUESTION'],
           }),
@@ -564,14 +969,14 @@ describe('google-pubsub-alerts', () => {
           ok: true,
           status: 200,
           text: async () => JSON.stringify({
-            name: 'accounts/12345/notificationSetting',
+            name: `${bradentonAccount}/notificationSetting`,
             pubsubTopic: 'projects/waves/topics/gbp',
             notificationTypes: ['NEW_QUESTION', 'NEW_REVIEW', 'UPDATED_REVIEW'],
           }),
         });
 
       const res = await configureGbpNotifications({
-        accountName: 'accounts/12345',
+        accountName: bradentonAccount,
         topicName: 'projects/waves/topics/gbp',
         accessToken: 'gbp-access-token',
         fetchImpl: fetchMock,
@@ -579,22 +984,23 @@ describe('google-pubsub-alerts', () => {
 
       expect(fetchMock).toHaveBeenNthCalledWith(
         1,
-        'https://mybusinessnotifications.googleapis.com/v1/accounts/12345/notificationSetting',
+        `https://mybusinessnotifications.googleapis.com/v1/${bradentonAccount}/notificationSetting`,
         expect.objectContaining({ method: 'GET' })
       );
       expect(fetchMock).toHaveBeenNthCalledWith(
         2,
-        'https://mybusinessnotifications.googleapis.com/v1/accounts/12345/notificationSetting?updateMask=pubsubTopic,notificationTypes',
+        `https://mybusinessnotifications.googleapis.com/v1/${bradentonAccount}/notificationSetting?updateMask=pubsubTopic,notificationTypes`,
         expect.objectContaining({
           method: 'PATCH',
           body: JSON.stringify({
-            name: 'accounts/12345/notificationSetting',
+            name: `${bradentonAccount}/notificationSetting`,
             pubsubTopic: 'projects/waves/topics/gbp',
             notificationTypes: ['NEW_QUESTION', 'NEW_REVIEW', 'UPDATED_REVIEW'],
           }),
         })
       );
       expect(res.ok).toBe(true);
+      expect(res.locationId).toBe('bradenton');
     });
 
     test('refuses to overwrite a different existing pubsubTopic without forceOverwriteTopic', async () => {
@@ -603,14 +1009,14 @@ describe('google-pubsub-alerts', () => {
         ok: true,
         status: 200,
         text: async () => JSON.stringify({
-          name: 'accounts/12345/notificationSetting',
+          name: `${bradentonAccount}/notificationSetting`,
           pubsubTopic: 'projects/other/topics/existing',
           notificationTypes: ['NEW_QUESTION'],
         }),
       });
 
       const res = await configureGbpNotifications({
-        accountName: 'accounts/12345',
+        accountName: bradentonAccount,
         topicName: 'projects/waves/topics/gbp',
         accessToken: 'gbp-access-token',
         fetchImpl: fetchMock,
@@ -633,7 +1039,7 @@ describe('google-pubsub-alerts', () => {
       });
 
       const res = await configureGbpNotifications({
-        accountName: 'accounts/12345',
+        accountName: bradentonAccount,
         topicName: 'projects/waves/topics/gbp',
         accessToken: 'gbp-access-token',
         fetchImpl: fetchMock,
