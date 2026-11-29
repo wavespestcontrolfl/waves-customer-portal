@@ -167,6 +167,23 @@ describe('move-rules 15-minute optional arrival buffer', () => {
     expect(forced.qualifies).toBe(true);
     expect(forced.tightArrivalBlocked).toBe(false);
     expect(forced.best).toMatchObject({ date: '2026-12-29', arrival_margin_minutes: 8 });
+    expect(forced.movesWithoutConflict).toBe(false);
+    expect(forced.normalBest).toBeUndefined();
+
+    const forcedWithSafe = rankCandidates({
+      service: SERVICE,
+      current: { ...CURRENT, conflict: { kind: 'overlap' } },
+      currentScore: CURRENT_SCORE,
+      scored: [
+        { cand: tightCand, sc: GOOD_SCORE },
+        { cand: safeCand, sc: GOOD_SCORE },
+      ],
+      threshold: 15,
+      config: { ...CONFIG, conflictMaxAddedDriveMinutes: 30 },
+    });
+    expect(forcedWithSafe.best).toMatchObject({ date: '2026-12-29', arrival_margin_minutes: 8 });
+    expect(forcedWithSafe.movesWithoutConflict).toBe(true);
+    expect(forcedWithSafe.normalBest).toMatchObject({ date: '2026-12-30', arrival_margin_minutes: 25 });
   });
 });
 

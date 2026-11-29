@@ -216,7 +216,7 @@ function scoreCandidateRow({ cand, sc }, index, {
   const ceilingOk = !conflict || withinConflictCeiling({ current, cand, config });
   const dayMove = isDayMove(current, cand);
   const bounceBlocked = dayMove && isBounceBackDate(recentLeftDates, cand.date);
-  const tightArrival = arrivalMarginTooTight({ cand, forced });
+  const tightArrival = arrivalMarginTooTight({ cand });
   const breaksCoVisit = breaksSameTechCoVisit({ current, cand });
   const rawMinutesOk = normalFloorOk && gain < threshold
     && minutesRuleOk({ service, current, cand, currentScore, candScore: sc, gain, config });
