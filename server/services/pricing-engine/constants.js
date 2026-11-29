@@ -2139,6 +2139,24 @@ const SPECIALTY = {
     // 0.25 hr); that job lands ~$263 instead of the attic-floored $808.
     minJobPrice: 150,
     surfaceLaborSqFtPerHour: 640,
+    // Bora-Care attic v2 constants (GATE_BORACARE_ATTIC_V2, owner 2026-11-28):
+    // Nisus label: 400 sq ft bare wood surface per finished gal of solution.
+    // Attic floor-to-wood surface multipliers: <=6 ft peak = 3.5x, >6 ft peak = 4.5x.
+    // Curative spray (1:1) = 2 parts finished per gal concentrate (800 wood sq ft/gal).
+    // Preventative spray (5:1) = 6 parts finished per gal concentrate (2,400 wood sq ft/gal).
+    atticV2: {
+      finishedSqFtPerGal: 400,
+      woodMultiplierStandard: 3.5,
+      woodMultiplierTall: 4.5,
+      solutionPartsCurative: 2,
+      solutionPartsPreventative: 6,
+      difficultyLaborMultiplier: 1.4,
+      tankSizeGal: 4,
+      baseTankCount: 3,
+      refillHrsPerTank: 0.25,
+      maxLaborHrsStandard: 8,
+      maxLaborHrsMultiDay: 12,
+    },
   },
   preSlabTermidor: {
     bottleCost: 152.10,

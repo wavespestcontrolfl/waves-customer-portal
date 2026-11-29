@@ -651,11 +651,51 @@ function mistingRowMatchesInput(row, rawInputOpt) {
   ].every(Boolean);
 }
 
+function normBoraCareV2Token(raw, fallback) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  return s || fallback;
+}
+
+function rawBoraCareV2Option(primary, opts, extra, keys) {
+  for (const src of [opts, extra, primary]) {
+    if (!src || typeof src !== 'object') continue;
+    for (const k of keys) {
+      const v = src[k];
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        return String(v).trim().toLowerCase();
+      }
+    }
+  }
+  return null;
+}
+
+function boraCareV2OptionsFrom(primary, opts, extra = {}) {
+  return {
+    treatmentType: rawBoraCareV2Option(primary, opts, extra, ['treatmentType', 'boracareTreatmentType', 'boraCareTreatmentType']),
+    atticHeight: rawBoraCareV2Option(primary, opts, extra, ['atticHeight', 'boracareAtticHeight', 'boraCareAtticHeight']),
+    atticDifficulty: rawBoraCareV2Option(primary, opts, extra, ['atticDifficulty', 'boracareAtticDifficulty', 'boraCareAtticDifficulty']),
+  };
+}
+
 function boraCareScopeMatchesInput(row, v1Input, boraCareInput, storedEstimateData) {
   const prior = boraCareStoredScope(row, storedEstimateData);
   if (prior.pinnedAtticSqFt === undefined && prior.pinnedSurfaceSqFt === undefined) return false;
   const next = boraCareScopeFromInputs(v1Input, plainRecord(boraCareInput));
-  return prior.pinnedAtticSqFt === next.pinnedAtticSqFt && prior.pinnedSurfaceSqFt === next.pinnedSurfaceSqFt;
+  if (prior.pinnedAtticSqFt !== next.pinnedAtticSqFt || prior.pinnedSurfaceSqFt !== next.pinnedSurfaceSqFt) {
+    return false;
+  }
+  const k = row.pricingKnobs && typeof row.pricingKnobs === 'object' ? row.pricingKnobs : null;
+  const nextV2 = boraCareV2OptionsFrom(v1Input, plainRecord(boraCareInput));
+  const priorTreatment = normBoraCareV2Token(row.treatmentType ?? k?.treatmentType, 'curative');
+  const priorHeight = normBoraCareV2Token(row.atticHeight ?? k?.atticHeight, 'standard');
+  const priorDiff = normBoraCareV2Token(row.atticDifficulty ?? k?.atticDifficulty, 'standard');
+  // Only treat a V2 option as changed when the revision request explicitly
+  // supplies it; when the gate is off, the UI omits V2 fields on reopen and
+  // an unrelated revision must preserve the stored V2 quote verbatim.
+  if (nextV2.treatmentType !== null && priorTreatment !== nextV2.treatmentType) return false;
+  if (nextV2.atticHeight !== null && priorHeight !== nextV2.atticHeight) return false;
+  if (nextV2.atticDifficulty !== null && priorDiff !== nextV2.atticDifficulty) return false;
+  return true;
 }
 
 function storedRowTrustedForRevisionReuse(storedRow) {

@@ -867,7 +867,8 @@ const PROPERTY_FORM_FIELDS = [
   "termiteFootprintSqFt", "termitePerimeterLF", "trenchingPerimeterLF",
   "trenchingConcreteLF", "trenchingDirtLF", "boracareSqft", "boracareSurfaceLinearFt",
   "trenchingConcretePct", "trenchingEstimateFromFootprint", "trenchingLabelConfirmed",
-  "boracareSurfaceHeightFt", "preslabSqft", "preslabLabelConfirmed", "plugArea",
+  "boracareSurfaceHeightFt", "boracareTreatmentType", "boracareAtticHeight", "boracareAtticDifficulty",
+  "preslabSqft", "preslabLabelConfirmed", "plugArea",
   "topDressArea", "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
   // Area add-on tiers follow the property's measurements, so they clear with it,
   // and so does the one visit choice for the group.
@@ -2012,6 +2013,9 @@ export default function EstimateToolViewV2({
     boracareSqft: "",
     boracareSurfaceLinearFt: "",
     boracareSurfaceHeightFt: "",
+    boracareTreatmentType: "curative",
+    boracareAtticHeight: "standard",
+    boracareAtticDifficulty: "standard",
     preslabSqft: "",
     preslabProductKey: "termidor_sc",
     preslabLabelConfirmed: false,
@@ -3782,6 +3786,9 @@ export default function EstimateToolViewV2({
   // failure / older server all keep the option hidden rather than offering
   // a control the engine would reject with a 400.
   const [bermudaSuppressionAvailable, setBermudaSuppressionAvailable] = useState(false);
+  // Bora-Care attic v2 availability (GATE_BORACARE_ATTIC_V2, owner 2026-11-28).
+  // Read from the same lawn_pricing_v2 startup fetch; explicit true only.
+  const [boraCareAtticV2Available, setBoraCareAtticV2Available] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -3813,6 +3820,7 @@ export default function EstimateToolViewV2({
           // The same row carries the pest cage gate (GATE_CAGE_TWO_SIZES): only ever sets true here;
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
+          if (row?.boraCareAtticV2 === true) setBoraCareAtticV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4851,6 +4859,11 @@ export default function EstimateToolViewV2({
         boracareSqft: boracareSqftRaw,
         boracareSurfaceLinearFt,
         boracareSurfaceHeightFt,
+        ...(boraCareAtticV2Available ? {
+          boracareTreatmentType: form.boracareTreatmentType || "curative",
+          boracareAtticHeight: form.boracareAtticHeight || "standard",
+          boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
+        } : {}),
         preslabSqft,
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -5175,6 +5188,25 @@ export default function EstimateToolViewV2({
         alert("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
         return null;
       }
+
+      // Stale Bora-Care v2 gate check: uses the server's live boraCareAtticV2 flag
+      // (independent of whether a reopened legacy quote replayed on pre-gate knobs).
+      // If the tab loaded with GATE_BORACARE_ATTIC_V2 on and the gate was flipped off
+      // mid-session, hide the V2 controls, reset to defaults, and require regeneration.
+      const serverBoraCareV2Live = result?.boraCareAtticV2 === true;
+      if (boraCareAtticV2Available && !serverBoraCareV2Live && selectedServices.includes("BORACARE")) {
+        setBoraCareAtticV2Available(false);
+        setForm((f) => ({
+          ...f,
+          boracareTreatmentType: "curative",
+          boracareAtticHeight: "standard",
+          boracareAtticDifficulty: "standard",
+        }));
+        setEstimate(null);
+        alert("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
+        return null;
+      }
+      setBoraCareAtticV2Available(serverBoraCareV2Live);
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
@@ -5527,6 +5559,9 @@ export default function EstimateToolViewV2({
       boracareSqft: "",
       boracareSurfaceLinearFt: "",
       boracareSurfaceHeightFt: "",
+      boracareTreatmentType: "curative",
+      boracareAtticHeight: "standard",
+      boracareAtticDifficulty: "standard",
       preslabSqft: "",
       preslabProductKey: "termidor_sc",
       preslabLabelConfirmed: false,
@@ -6301,6 +6336,9 @@ export default function EstimateToolViewV2({
                       boracareSqft: "",
                       boracareSurfaceLinearFt: "",
                       boracareSurfaceHeightFt: "",
+                      boracareTreatmentType: "curative",
+                      boracareAtticHeight: "standard",
+                      boracareAtticDifficulty: "standard",
                       preslabSqft: "",
                       trenchingPerimeterLF: "",
                       trenchingConcreteLF: "",
@@ -8028,27 +8066,64 @@ export default function EstimateToolViewV2({
                   )}
                   {form.svcBoracare && (
                     <>
-                      <Field label="Attic / Raw Wood Sq Ft" id="estimate-boracareSqft" className="mb-4">
+                      {boraCareAtticV2Available && (
+                        <>
+                          <Field label="Treatment Type" id="estimate-boracareTreatmentType" className="mb-4">
+                            <SelectV2
+                              k="boracareTreatmentType"
+                              options={[
+                                { value: "curative", label: "Curative Spray" },
+                                { value: "preventative", label: "Preventative Spray" },
+                              ]}
+                            />
+                          </Field>
+                          {(String(form.boracareSqft || "").trim() !== "" || String(form.boracareSurfaceLinearFt || "").trim() === "") && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <Field label="Attic Peak Height" id="estimate-boracareAtticHeight" className="mb-4">
+                                <SelectV2
+                                  k="boracareAtticHeight"
+                                  options={[
+                                    { value: "standard", label: "6 ft or shorter" },
+                                    { value: "tall", label: "Taller than 6 ft" },
+                                  ]}
+                                />
+                              </Field>
+                              <Field label="Attic Access / Insulation" id="estimate-boracareAtticDifficulty" className="mb-4">
+                                <SelectV2
+                                  k="boracareAtticDifficulty"
+                                  options={[
+                                    { value: "standard", label: "Standard" },
+                                    { value: "difficult", label: "Tight pitch / heavy insulation" },
+                                  ]}
+                                />
+                              </Field>
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <Field label={boraCareAtticV2Available ? "Attic Floor Sq Ft" : "Attic / Raw Wood Sq Ft"} id="estimate-boracareSqft" className="mb-4">
                         <InputV2
                           k="boracareSqft"
                           type="number"
-                          placeholder="Admin-entered"
+                          placeholder={boraCareAtticV2Available ? "Attic floor sq ft" : "Admin-entered"}
                         />
                       </Field>
-                      <Field label="Surface Linear Ft" id="estimate-boracareSurfaceLinearFt" className="mb-4">
+                      <Field label="Wall / Surface Linear Ft" id="estimate-boracareSurfaceLinearFt" className="mb-4">
                         <InputV2
                           k="boracareSurfaceLinearFt"
                           type="number"
-                          placeholder="Linear ft of surface"
+                          placeholder="Linear ft of wall or framing"
                         />
                       </Field>
-                      <Field label="Surface Height (ft)" id="estimate-boracareSurfaceHeightFt" className="mb-4">
-                        <InputV2
-                          k="boracareSurfaceHeightFt"
-                          type="number"
-                          placeholder="Default 8"
-                        />
-                      </Field>
+                      {(String(form.boracareSurfaceLinearFt || "").trim() !== "" || String(form.boracareSurfaceHeightFt || "").trim() !== "") && (
+                        <Field label="Wall / Surface Height (ft)" id="estimate-boracareSurfaceHeightFt" className="mb-4">
+                          <InputV2
+                            k="boracareSurfaceHeightFt"
+                            type="number"
+                            placeholder="Default 8 (walls only)"
+                          />
+                        </Field>
+                      )}
                     </>
                   )}
                   {form.svcPreslab && (
