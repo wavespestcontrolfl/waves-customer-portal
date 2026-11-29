@@ -4682,7 +4682,7 @@ const {
 // Extracted VERBATIM to the shared util (pre-push P1 PR #3303 r20) — the
 // attribution retire path mirrors this exact gate on customer-less
 // phone-matched successors; never re-inline or duplicate it.
-const { hasWorkableLeadSignal } = require('../utils/workable-lead-signal');
+const { hasWorkableLeadSignal, concreteServiceText } = require('../utils/workable-lead-signal');
 // Distinct counts for a bulk run. Extracted so the rule is testable without
 // standing up the pending-query builder — the counting, not the SQL, is what
 // the admin toast reports.
@@ -5037,7 +5037,7 @@ function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, 
     .join(' ');
   return {
     name: name || null,
-    service: extracted.matched_service || extracted.requested_service || null,
+    service: concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service) || null,
     phone: vmPhone,
   };
 }
@@ -11177,7 +11177,7 @@ async function writeCallDisposition({ callId, disposition, reason, callSid, prio
 // disposition layer stamps the terminal enum on call_log.disposition; the
 // enrichment writer persists gate codes / pets / internal color. Order
 // matters: the classifier verdict feeds the disposition decision.
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration, spoofCallback }) {
   try {
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
@@ -11218,6 +11218,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
           appointmentPendingReview,
           customerId: customerId || null,
           isKnownCustomer: !!call.customer_id || !!customerId,
+          spoofCallback: Boolean(spoofCallback),
         },
       });
       decidedDisposition = disposition;
@@ -13610,6 +13611,14 @@ const CallRecordingProcessor = {
     if (voicemailChannel) extracted.is_voicemail = true;
     else if (holdVoicemail) extracted.is_voicemail = false; // an answered call; see voicemailChannelFor
 
+    // Spoofed-number callback voicemail (owner 2026-11-29): an unknown caller
+    // returning a spoofed call with zero prior Waves contact and no service
+    // request closes as wrong_number (no lead, quote SMS, bell, or press-1 strike).
+    const spoofCallbackVoicemail = await require('./call-hygiene-guards').applySpoofCallbackVoicemailOverride({
+      db, call, extracted, transcript: transcription, knownCaller, knownCallerLookupFailed,
+      voicemailChannel, outbound: isOutboundCall(call), maskedCallSid: maskSid(callSid),
+    });
+
     // A voicemail from a NEW prospect with a callback number and concrete
     // service intent is a workable lead, not a skip: it continues into the
     // normal pipeline and lands as a customer-less UNqualified Needs-Review
@@ -13686,9 +13695,8 @@ const CallRecordingProcessor = {
         terminalUpdate.call_outcome = 'voicemail';
       }
       const v1Timings = v1BackupTimingsJson(stageTimings, { processingStartedAt, procGeneration });
-      if (v1Timings) {
-        terminalUpdate.metadata = db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true)", [v1Timings]);
-      }
+      const terminalMeta = require('./call-hygiene-guards').buildTerminalMetadataUpdate(db, v1Timings, spoofCallbackVoicemail);
+      if (terminalMeta) terminalUpdate.metadata = terminalMeta;
       // Fenced like the finalization write, and BEFORE the shadow/triage
       // side effects (pre-push P1 r2): the settle above is not an
       // ownership guarantee — it returns true with nothing to clear, and
@@ -13833,7 +13841,11 @@ const CallRecordingProcessor = {
       // verdicts + terminal dispositions — it's the population the live
       // accrual exists to measure. Customer resolution hasn't run on this
       // path; enrichment keys on the webhook's pre-linked customer if any.
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, procGeneration });
+      await applyZeroTriageLayers({
+        call, callSid, contactPhone, extracted, v2Result,
+        customerId: call.customer_id || null, transcript: transcription, procGeneration,
+        spoofCallback: spoofCallbackVoicemail,
+      });
 
       // An applicant's voicemail (name + callback
       // number, no service ask) ends on this path too; the step skips spam and

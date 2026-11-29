@@ -12,9 +12,20 @@
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Non-service placeholders (e.g. V2 `primary_service_category: "other"` before
+// V1-retirement normalization) carry no pest/lawn service intent and must never
+// promote a vague or spoof-callback voicemail into a new_inquiry lead.
+const NON_SERVICE_PLACEHOLDERS = new Set(['other', 'none', 'unknown', 'n/a', 'na']);
+
+function concreteServiceText(value) {
+  const trimmed = String(value == null ? '' : value).trim();
+  if (!trimmed) return '';
+  return NON_SERVICE_PLACEHOLDERS.has(trimmed.toLowerCase()) ? '' : trimmed;
+}
+
 function hasWorkableLeadSignal({ extracted = {}, phone = null, voicemail = false } = {}) {
   const text = (v) => String(v == null ? '' : v).trim();
-  const hasServiceIntent = !!(text(extracted.matched_service) || text(extracted.requested_service));
+  const hasServiceIntent = !!(concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service));
   // V1/V2 email DISAGREEMENT (owner ruling 2026-09-25): adoptV2PrimaryFields
   // nulls extracted.email pending office read-back when the two call
   // extractors captured different spellings, stamping BOTH raw candidates
@@ -46,4 +57,4 @@ function hasWorkableLeadSignal({ extracted = {}, phone = null, voicemail = false
   return hasServiceIntent && (hasReachback || voicemail === true || callerIdReachback);
 }
 
-module.exports = { EMAIL_RE, hasWorkableLeadSignal };
+module.exports = { EMAIL_RE, concreteServiceText, hasWorkableLeadSignal };
