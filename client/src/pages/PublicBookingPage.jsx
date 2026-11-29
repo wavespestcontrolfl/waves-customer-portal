@@ -1248,7 +1248,20 @@ export default function PublicBookingPage() {
               <div role="alert" style={{
                 background: '#FEF2F2', border: '1px solid #FECACA',
                 borderRadius: 10, padding: 14, fontSize: 14, color: '#991B1B', marginBottom: 16,
-              }}>{error}</div>
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+              }}>
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => { void loadAvailability(); }}
+                  style={{
+                    background: '#fff', border: '1px solid #FCA5A5', color: '#991B1B',
+                    borderRadius: 8, padding: '8px 14px', minHeight: 44, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
             )}
 
             {/* The shared picker (best times → day grid → the day's windows).
@@ -1286,7 +1299,8 @@ export default function PublicBookingPage() {
                       setAiSession((n) => n + 1);
                     }}
                     style={{
-                      background: 'transparent', border: 'none', padding: 0, marginBottom: 16,
+                      background: 'transparent', border: 'none', padding: '10px 4px', minHeight: 44, marginBottom: 16,
+                      display: 'inline-flex', alignItems: 'center',
                       color: COLORS.wavesBlue, fontSize: 14, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline',
                     }}
                   >

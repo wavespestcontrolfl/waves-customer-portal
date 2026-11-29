@@ -107,7 +107,12 @@ export default function TechMyHoursCard() {
       </button>
       {open && (
         <div style={{ marginTop: 10 }}>
-          {error && <div role="alert" style={{ color: P.red, fontSize: 14, marginBottom: 8 }}>{error}</div>}
+          {error && (
+            <div role="alert" style={{ color: P.red, fontSize: 14, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span>{error}</span>
+              <button type="button" disabled={loading} onClick={() => load(data?.weekStart)} style={{ ...actionStyle(loading), flex: '0 0 auto' }}>Retry</button>
+            </div>
+          )}
           {loading && !data && <div role="status" style={{ color: P.muted, fontSize: 14 }}>Loading hours…</div>}
           {data && (
             <>

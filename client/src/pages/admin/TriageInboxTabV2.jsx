@@ -1625,8 +1625,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       )}
 
       {error && (
-        <div className="flex items-center gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
-          <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
+        <div role="alert" className="flex items-center justify-between gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2 flex-wrap">
+          <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}</span>
+          <Button type="button" variant="secondary" density="comfortable" onClick={() => load(mode, status)}>
+            Retry
+          </Button>
         </div>
       )}
 
@@ -1643,6 +1646,15 @@ export default function TriageInboxTabV2({ isAdmin }) {
         <CardBody>
           {loading ? (
             <div className="p-8 text-center text-ink-tertiary text-14">Loading…</div>
+          ) : error && items.length === 0 ? (
+            <div className="p-10 text-center">
+              <div className="text-14 text-ink-secondary">Could not load this list.</div>
+              <div className="mt-3">
+                <Button type="button" variant="secondary" density="comfortable" onClick={() => load(mode, status)}>
+                  Try again
+                </Button>
+              </div>
+            </div>
           ) : items.length === 0 ? (
             <div className="p-10 text-center">
               <Inbox size={28} strokeWidth={1.5} className="mx-auto text-ink-disabled mb-2" aria-hidden />

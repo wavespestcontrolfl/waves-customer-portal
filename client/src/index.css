@@ -43,6 +43,15 @@ body {
    then hit the exact same stuck-zoom bug on iPhone — admin/tech sheets
    portal to <body>, so any container scope leaves holes. Desktop is
    untouched (pointer: coarse only). */
+button,
+a,
+[role="button"],
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
 @media (pointer: coarse) {
   input,
   textarea,
@@ -50,14 +59,11 @@ body {
     font-size: 16px !important;
   }
 
-  /* Safari home-screen admin: 16px prevents focus zoom, while a 44px control
-     box keeps fields and portaled-dialog actions usable above the home
-     indicator. html.admin-app is mounted by AdminSafariShell (App.jsx) for
-     the whole /admin/* tree, including /admin/login, so this also covers
-     React portals rendered as direct body children. */
-  html.admin-app input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]),
-  html.admin-app textarea,
-  html.admin-app select {
+  /* Touch devices: 16px prevents iOS focus zoom and 44px min-height keeps
+     controls usable across booking, estimate, tech, and admin surfaces. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]),
+  textarea,
+  select {
     min-height: max(44px, var(--ui-control-height, 44px)) !important;
     font-size: 16px !important;
   }
