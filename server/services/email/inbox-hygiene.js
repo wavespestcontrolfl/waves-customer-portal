@@ -816,32 +816,36 @@ function redraftEligible(row) {
 }
 
 async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNewerSent }) {
+  const claimState = row.draft_gmail_id || 'pending';
   const recoverAutoReply = !hasDraft && hasNewerSent
-    && row.auto_action === 'lead_auto_reply_attempt' && Boolean(row.lead_id);
+    && claimState === 'pending_auto_send' && Boolean(row.lead_id);
   if (!recoverAutoReply) {
     return db('emails')
-      .where({ id: row.id, draft_gmail_id: 'pending' })
+      .where({ id: row.id, draft_gmail_id: claimState })
       .where('draft_claimed_at', '<', staleCutoff)
       .update({ ...patch, updated_at: new Date() });
   }
+  const { markLeadContactedFromEvidence } = require('../lead-estimate-link');
   const runTx = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
   return runTx(async (trx) => {
     const n = await trx('emails')
-      .where({ id: row.id, draft_gmail_id: 'pending' })
+      .where({ id: row.id, draft_gmail_id: claimState })
       .where('draft_claimed_at', '<', staleCutoff)
-      .update({ ...patch, auto_action: 'lead_auto_replied', updated_at: new Date() });
+      .update({ ...patch, updated_at: new Date() });
     if (!n) return 0;
-    await trx('leads').where({ id: row.lead_id, status: 'new' })
-      .update({ status: 'contacted', updated_at: new Date() });
-    const existing = await trx('lead_activities')
-      .where({ lead_id: row.lead_id, activity_type: 'auto_replied' })
-      .first('id');
-    if (!existing) {
-      await trx('lead_activities').insert({
-        lead_id: row.lead_id,
-        activity_type: 'auto_replied',
-        description: `Lead email auto-reply reconciled from Gmail thread (email ${row.id})`,
-        performed_by: 'Email Auto-Reply',
+    const leadRow = await trx('leads')
+      .where({ id: row.lead_id })
+      .whereNull('deleted_at')
+      .first('customer_id');
+    if (leadRow) {
+      await markLeadContactedFromEvidence({
+        database: trx,
+        leadId: row.lead_id,
+        customerId: leadRow.customer_id ?? null,
+        evidenceType: 'lead_email_auto_reply',
+        evidenceId: String(row.id),
+        performedBy: 'Email Auto-Reply',
+        identity: { email: String(row.from_address || '').trim().toLowerCase() },
       });
     }
     return n;
@@ -851,9 +855,9 @@ async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNew
 async function reconcilePendingDrafts(now = new Date()) {
   const staleCutoff = new Date(now.getTime() - 3600000);
   const rows = await db('emails')
-    .where('draft_gmail_id', 'pending')
+    .whereIn('draft_gmail_id', ['pending', 'pending_auto_send'])
     .where('draft_claimed_at', '<', staleCutoff)
-    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'classification', 'extracted_data', 'message_id', 'reply_to', 'received_at', 'authentication_results', 'customer_id', 'auto_action', 'lead_id');
+    .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address', 'bcc_address', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'classification', 'extracted_data', 'message_id', 'reply_to', 'received_at', 'authentication_results', 'customer_id', 'auto_action', 'lead_id', 'draft_gmail_id');
   const counts = { settled: 0, released: 0, redrafted: 0 };
   for (const row of rows) {
     try {

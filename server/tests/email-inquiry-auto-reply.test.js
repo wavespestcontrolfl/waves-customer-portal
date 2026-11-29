@@ -20,21 +20,36 @@ jest.mock('../services/llm/call', () => ({
   dispatchWithFallback: (...args) => mockDispatchWithFallback(...args),
 }));
 
+const mockMarkLeadContactedFromEvidence = jest.fn(async () => ({ contacted: true, responseMinutes: 2 }));
+jest.mock('../services/lead-estimate-link', () => ({
+  ...jest.requireActual('../services/lead-estimate-link'),
+  markLeadContactedFromEvidence: (...args) => mockMarkLeadContactedFromEvidence(...args),
+}));
+
 let mockDbOps = [];
 let mockLeadRow = null;
 let mockEmailRow = null;
+let mockLeadWhereNullCols = [];
 const mockDb = Object.assign(
   jest.fn((table) => {
     const t = String(table);
     const chain = {
       where: jest.fn(() => chain),
-      whereNull: jest.fn(() => chain),
+      whereIn: jest.fn(() => chain),
+      whereNull: jest.fn((col) => {
+        if (t === 'leads') mockLeadWhereNullCols.push(col);
+        return chain;
+      }),
       whereNotNull: jest.fn(() => chain),
       whereNotExists: jest.fn(() => chain),
       whereRaw: jest.fn(() => chain),
       select: jest.fn(() => chain),
+      forUpdate: jest.fn(() => chain),
       first: jest.fn(async () => {
-        if (t === 'leads') return mockLeadRow;
+        if (t === 'leads') {
+          if (mockLeadRow && mockLeadRow.deleted_at) return null;
+          return mockLeadRow;
+        }
         if (t === 'emails') return mockEmailRow;
         return null;
       }),
@@ -51,7 +66,7 @@ const mockDb = Object.assign(
   }),
   {
     raw: jest.fn(async () => ({ rows: [] })),
-    transaction: jest.fn(async (fn) => fn(mockDb)),
+    transaction: jest.fn(async (fn) => fn(Object.assign(mockDb, { isTransaction: true }))),
   },
 );
 jest.mock('../models/db', () => mockDb);
@@ -95,7 +110,8 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDbOps = [];
-    mockLeadRow = { status: 'new', service_interest: 'General pest control' };
+    mockLeadWhereNullCols = [];
+    mockLeadRow = { status: 'new', service_interest: 'General pest control', customer_id: null, deleted_at: null };
     mockEmailRow = null;
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
@@ -261,20 +277,25 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(res).toBe('auto_sent:sent-999');
     expect(mockGmail.sendMessage).toHaveBeenCalledTimes(1);
     expect(mockGmail.createDraft).not.toHaveBeenCalled();
+    expect(mockLeadWhereNullCols).toContain('deleted_at');
+    expect(mockDbOps).toContainEqual(expect.objectContaining({
+      op: 'update',
+      table: 'emails',
+      patch: expect.objectContaining({ draft_gmail_id: 'pending_auto_send' }),
+    }));
     expect(mockDbOps).toContainEqual(expect.objectContaining({
       op: 'update',
       table: 'emails',
       patch: expect.objectContaining({ draft_gmail_id: 'auto_sent:sent-999' }),
     }));
-    expect(mockDbOps).toContainEqual(expect.objectContaining({
-      op: 'update',
-      table: 'leads',
-      patch: expect.objectContaining({ status: 'contacted' }),
-    }));
-    expect(mockDbOps).toContainEqual(expect.objectContaining({
-      op: 'insert',
-      table: 'lead_activities',
-      row: expect.objectContaining({ lead_id: 'lead-1', activity_type: 'auto_replied' }),
+    // Never overwrites emails.auto_action (preserves 'lead_created' reporting & retry eligibility)
+    expect(mockDbOps.some((op) => op.table === 'emails' && op.patch && 'auto_action' in op.patch)).toBe(false);
+    expect(mockMarkLeadContactedFromEvidence).toHaveBeenCalledWith(expect.objectContaining({
+      leadId: 'lead-1',
+      customerId: null,
+      evidenceType: 'lead_email_auto_reply',
+      evidenceId: 'sent-999',
+      performedBy: 'Email Auto-Reply',
     }));
   });
 
@@ -331,5 +352,25 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     });
     expect(unthreadedRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Concrete ungrounded appointment claim ("Your first visit is tomorrow at 10 am") → downgrade to draft
+    mockDispatchWithFallback.mockResolvedValueOnce({
+      ok: true,
+      text: 'Hi there,\n\nYour first visit is tomorrow at 10 am for your home in Lakewood Ranch.',
+    });
+    const apptClaimRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(apptClaimRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Soft-deleted lead → excluded from auto-send and never marked contacted
+    mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: '2026-12-01T14:30:00Z' };
+    const deletedRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(deletedRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+    expect(mockMarkLeadContactedFromEvidence).not.toHaveBeenCalled();
   });
 });

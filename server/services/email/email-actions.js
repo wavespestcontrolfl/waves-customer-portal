@@ -1612,7 +1612,8 @@ const LEAD_AUTO_REPLY_ISO_WITH_ZONE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(
 const SINGLE_PLAIN_MAILBOX_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const LEAD_AUTO_REPLY_HOLD_RE = /\b(termite|termites|wdo|wood[\s-]?destroying|subterranean|drywood|tenting|fumigation|bora[\s-]?care|sentricon|trelona|commercial|business|company|office|facility|building|shop|store|suite|restaurant|warehouse|property\s+management|hoa|condo|apartment|multi[\s-]?family|hotel|motel|resort|church|school|daycare|clinic|salon|retail|storefront|plaza|strip\s+mall|storage\s+facility|industrial|factory|bid|rfp|proposal)\b/i;
 const LEAD_AUTO_REPLY_RESIDENTIAL_RE = /\b(home|house|residential|homeowner|residence|single[\s-]?family|townhome|townhouse|villa|yard|lawn|lanai|pool\s*cage|attic|driveway|my\s+place|our\s+home|our\s+house)\b/i;
-const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /(\$\s*\d|\b\d+\s*(?:dollars|bucks|\/\s*(?:mo|month|yr|year|quarter|visit))\b|\b(?:booked|scheduled|confirmed|reserved)\s+(?:you|your|for|an?\s+appointment)\b|\b(?:we(?:'ll|\s+will)\s+(?:be\s+there|come\s+out|arrive|see\s+you)\s+(?:on|at|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b)/i;
+const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /(\$\s*\d|\b\d+\s*(?:dollars|bucks|\/\s*(?:mo|month|yr|year|quarter|visit))\b|\b(?:booked|scheduled|confirmed|reserved)\s+(?:you|your|for|an?\s+appointment)\b|\b(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b(?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)/i;
+const PENDING_DRAFT_STATES = ['pending', 'pending_auto_send'];
 
 function stripHtmlForScreening(html) {
   return String(html || '')
@@ -1721,12 +1722,15 @@ async function loadSavedLeadEmailEvidence(email, classification, extracted) {
 async function checkLeadOpenForFirstTouch(effectiveLeadId, emailId) {
   if (!effectiveLeadId) return { ok: false, reason: 'missing_lead_id' };
   try {
-    const leadRow = await db('leads').where({ id: effectiveLeadId }).first('status', 'service_interest');
+    const leadRow = await db('leads')
+      .where({ id: effectiveLeadId })
+      .whereNull('deleted_at')
+      .first('status', 'service_interest', 'customer_id');
     if (!leadRow || leadRow.status !== 'new') return { ok: false, reason: 'lead_already_contacted_or_missing' };
     if (leadRow.service_interest && LEAD_AUTO_REPLY_HOLD_RE.test(String(leadRow.service_interest))) {
       return { ok: false, reason: 'termite_or_commercial_hold' };
     }
-    return { ok: true };
+    return { ok: true, customerId: leadRow.customer_id ?? null };
   } catch (err) {
     logger.warn(`[email-actions] lead check failed for email ${emailId} — downgrading to draft: ${err.message}`);
     return { ok: false, reason: 'lead_hold_lookup_failed' };
@@ -1745,22 +1749,26 @@ async function resolveLeadAutoSendPermission({ email, tone, extracted, classific
   });
   if (!base.eligible) return base;
   const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email.id);
-  return leadCheck.ok ? base : { eligible: false, reason: leadCheck.reason };
+  return leadCheck.ok
+    ? { ...base, leadCustomerId: leadCheck.customerId }
+    : { eligible: false, reason: leadCheck.reason };
 }
 
-async function settleAutoSentLeadEmail({ emailId, marker, sentId, effectiveLeadId }) {
+async function settleAutoSentLeadEmail({ email, marker, sentId, effectiveLeadId, leadCustomerId = null }) {
+  const { markLeadContactedFromEvidence } = require('../lead-estimate-link');
   const runTx = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
   await runTx(async (trx) => {
-    await trx('emails').where({ id: emailId, draft_gmail_id: 'pending' })
-      .update({ draft_gmail_id: marker, auto_action: 'lead_auto_replied', updated_at: new Date() });
+    await trx('emails').where({ id: email.id, draft_gmail_id: 'pending_auto_send' })
+      .update({ draft_gmail_id: marker, updated_at: new Date() });
     if (effectiveLeadId) {
-      await trx('leads').where({ id: effectiveLeadId, status: 'new' })
-        .update({ status: 'contacted', updated_at: new Date() });
-      await trx('lead_activities').insert({
-        lead_id: effectiveLeadId,
-        activity_type: 'auto_replied',
-        description: `Lead email inquiry auto-replied via Gmail (${sentId})`,
-        performed_by: 'Email Auto-Reply',
+      await markLeadContactedFromEvidence({
+        database: trx,
+        leadId: effectiveLeadId,
+        customerId: leadCustomerId ?? null,
+        evidenceType: 'lead_email_auto_reply',
+        evidenceId: String(sentId),
+        performedBy: 'Email Auto-Reply',
+        identity: { email: String(email.from_address || '').trim().toLowerCase() },
       });
     }
   });
@@ -1795,21 +1803,24 @@ async function verifyReplyForDelivery({ replyText, firstName, email, unifiedOn, 
   return { abort: false, autoSend };
 }
 
-async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend, leadId }) {
+async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend, leadId, leadCustomerId = null }) {
   const effectiveLeadId = leadId || email.lead_id || null;
   const canSendSingle = autoSend
     && Boolean(inReplyTo && email.gmail_thread_id)
     && SINGLE_PLAIN_MAILBOX_RE.test(String(replyAddress || '').trim());
   if (canSendSingle) {
-    // Mark attempt BEFORE calling Gmail so if DB settlement crashes after Gmail
-    // accepts the message, reconcilePendingDrafts can distinguish an auto-reply
-    // from a manual staff reply and commit email + lead + activity atomically.
+    // Flip claim from 'pending' -> 'pending_auto_send' BEFORE calling Gmail
+    // (preserving emails.auto_action = 'lead_created' for reporting and retry
+    // eligibility). If DB settlement fails after Gmail accepts the send,
+    // reconcilePendingDrafts sees 'pending_auto_send' + live SENT and finishes
+    // settlement + markLeadContactedFromEvidence atomically without resending.
     try {
-      await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
-        .update({ auto_action: 'lead_auto_reply_attempt', updated_at: new Date() });
+      const armed = await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
+        .update({ draft_gmail_id: 'pending_auto_send', updated_at: new Date() });
+      if (!armed) return null;
     } catch (markErr) {
-      logger.warn(`[email-actions] could not record auto-reply attempt (email ${email.id}) — downgrading to draft: ${markErr.message}`);
-      return deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend: false, leadId });
+      logger.warn(`[email-actions] could not arm pending_auto_send (email ${email.id}) — downgrading to draft: ${markErr.message}`);
+      return deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend: false, leadId, leadCustomerId });
     }
     let sent;
     try {
@@ -1824,7 +1835,7 @@ async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, html
     }
     const marker = `auto_sent:${sent.id}`;
     try {
-      await settleAutoSentLeadEmail({ emailId: email.id, marker, sentId: sent.id, effectiveLeadId });
+      await settleAutoSentLeadEmail({ email, marker, sentId: sent.id, effectiveLeadId, leadCustomerId });
     } catch (settleErr) {
       logger.warn(`[email-actions] lead auto-reply ${sent.id} sent but transactional settle failed (email ${email.id}) — claim retained for reconcile: ${settleErr.message}`);
     }
@@ -1891,7 +1902,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
         trx('emails as e2')
           .select(trx.raw('1'))
           .whereRaw('e2.gmail_thread_id = ?', [email.gmail_thread_id])
-          .where('e2.draft_gmail_id', 'pending')
+          .whereIn('e2.draft_gmail_id', PENDING_DRAFT_STATES)
           .where('e2.draft_claimed_at', '>=', staleCutoff)
       )
       .update({ draft_gmail_id: 'pending', draft_claimed_at: new Date(), updated_at: new Date() });
@@ -1900,7 +1911,8 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     // DEDICATED draft_claimed_at stamp — updated_at is refreshed by
     // ordinary label/read syncs and would keep a dead claim young forever.
     return trx('emails')
-      .where({ id: email.id, draft_gmail_id: 'pending' })
+      .where({ id: email.id })
+      .whereIn('draft_gmail_id', PENDING_DRAFT_STATES)
       .where('draft_claimed_at', '<', staleCutoff)
       .whereNotExists(
         // Same active-claim guard as the fresh path, minus this row: a
@@ -1911,7 +1923,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
           .select(trx.raw('1'))
           .whereRaw('e2.gmail_thread_id = ?', [email.gmail_thread_id])
           .whereRaw('e2.id <> ?', [email.id])
-          .where('e2.draft_gmail_id', 'pending')
+          .whereIn('e2.draft_gmail_id', PENDING_DRAFT_STATES)
           .where('e2.draft_claimed_at', '>=', staleCutoff)
       )
       .update({ draft_gmail_id: 'pending', draft_claimed_at: new Date(), updated_at: new Date() });
@@ -2043,6 +2055,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
       inReplyTo,
       autoSend: deliveryCheck.autoSend,
       leadId: effectiveLeadId,
+      leadCustomerId: autoReplyEligibility.leadCustomerId ?? null,
     });
   } catch (e) {
     // ALL failure paths keep the 'pending' claim — the daily reconciler is
