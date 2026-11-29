@@ -222,6 +222,17 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
       expect.arrayContaining(['Snapshot 2.5TG', 'LESCO 8-0-12 #511542']),
     );
 
+    const palm = lookupWavesProtocol('palm_injection');
+    const palmJet = palm.approvedProducts.find((p) => p.name === 'Arborjet Palm-Jet Palm Nutrition');
+    expect(palmJet).toBeDefined();
+    expect(palmJet.where).toMatch(/max 3 a year/i);
+    expect(palmJet.where).toMatch(/not above 90/i);
+    expect(palmJet.limit).toMatch(/max 3 a year/i);
+    expect(palmJet.limit).toMatch(/not above 90/i);
+    const imaJet = palm.approvedProducts.find((p) => p.name === 'Arborjet Ima-Jet 10');
+    expect(imaJet).toBeDefined();
+    expect(imaJet.limit).toMatch(/365 days/i);
+
     const lawn = lookupWavesProtocol('lawn', 'st_augustine');
     expect(lawn.subkey).toBe('st_augustine');
     expect(lawn.title).toMatch(/St\. Augustine/i);

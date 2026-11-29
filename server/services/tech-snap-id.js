@@ -201,21 +201,30 @@ function collectDefaultProducts(visits, products, seen) {
   }
 }
 
+const LINE_RESTRICTION_RE = /\b(only|never|no|not|max|commercial|residential|restricted|bulletin|last resort)\b/i;
+
 function extractLineSiteRestriction(lineText) {
   const clean = typeof lineText === 'string' ? lineText.trim() : '';
   if (!clean) return { where: null, limit: null };
-  const colonIdx = clean.indexOf(':');
-  const prefix = colonIdx > 0 && colonIdx <= 60 ? clean.slice(0, colonIdx).trim() : '';
-  const restricted = /\b(only|never|do not|not for|commercial|residential|restricted)\b/i.test(prefix || clean);
-  if (restricted) {
-    return {
-      where: clean.slice(0, 160),
-      limit: (prefix || clean).slice(0, 160),
-    };
+
+  const sentences = clean.split(/(?<=\.)\s+/).map((s) => s.trim()).filter(Boolean);
+  const restrictionParts = [];
+  for (let i = 0; i < sentences.length; i += 1) {
+    const sentence = sentences[i];
+    if (i === 0) {
+      const colonIdx = sentence.indexOf(':');
+      const prefix = colonIdx > 0 && colonIdx <= 80 ? sentence.slice(0, colonIdx).trim() : '';
+      const rest = colonIdx > 0 && colonIdx <= 80 ? sentence.slice(colonIdx + 1).trim() : sentence;
+      if (prefix && LINE_RESTRICTION_RE.test(prefix)) restrictionParts.push(prefix);
+      if (LINE_RESTRICTION_RE.test(rest)) restrictionParts.push(rest.replace(/\.$/, ''));
+    } else if (LINE_RESTRICTION_RE.test(sentence)) {
+      restrictionParts.push(sentence.replace(/\.$/, ''));
+    }
   }
+
   return {
-    where: (prefix || clean).slice(0, 160),
-    limit: null,
+    where: clean.slice(0, 320),
+    limit: restrictionParts.length ? restrictionParts.join('; ').slice(0, 320) : null,
   };
 }
 
