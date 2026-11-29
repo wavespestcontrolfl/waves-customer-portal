@@ -27,6 +27,8 @@ jest.mock('../services/audit-log', () => ({
 }));
 
 const migration = require('../models/migrations/20261129010000_refresh_cost_models_and_recipes');
+const crosscheckTankMigration = require('../models/migrations/20261126220000_pest_crosscheck_tank_amount');
+const quarterlyFollowupMigration = require('../models/migrations/20261129020000_refresh_quarterly_pest_recipe');
 
 function createFakeKnex(initial) {
   const tables = JSON.parse(JSON.stringify(initial));
@@ -246,5 +248,65 @@ describe('20261129010000_refresh_cost_models_and_recipes migration', () => {
     const lawn = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Lawn Care');
     expect(lawn).toHaveLength(3);
     expect(lawn.some((r) => r.product_id === ID.custom)).toBe(true);
+  });
+});
+
+describe('20261129020000_refresh_quarterly_pest_recipe follow-up migration', () => {
+  beforeEach(() => { auditEvents.length = 0; });
+
+  test('audit_log.action strings fit varchar(96)', () => {
+    expect(quarterlyFollowupMigration.ACTION.length).toBeLessThanOrEqual(96);
+    expect(quarterlyFollowupMigration.ROLLBACK_ACTION.length).toBeLessThanOrEqual(96);
+  });
+
+  test('runs sequentially after 20261126220000 + 20261129010000, preserves 2.5 fl oz Crosscheck, is idempotent, and down() restores cleanly', async () => {
+    const knex = createFakeKnex(seedState());
+
+    // Step 1: 20261126220000 lowers Quarterly Crosscheck from 4 -> 2.5 fl_oz (live production state)
+    await crosscheckTankMigration.up(knex);
+    const afterTank = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Quarterly Pest Control');
+    expect(afterTank.find((r) => r.product_id === ID.cross).usage_amount).toBe(2.5);
+
+    // Step 2: frozen 20261129010000 skips Quarterly Pest Control because Crosscheck is 2.5
+    await migration.up(knex);
+    const afterFrozen = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Quarterly Pest Control');
+    expect(afterFrozen).toHaveLength(3);
+    expect(afterFrozen.find((r) => r.product_id === ID.taurus).usage_amount).toBe(1.6);
+
+    // Step 3: follow-up 20261129020000 matches the post-20261126220000 2.5 fl_oz recipe,
+    // upgrades Taurus to 4 fl_oz, adds Antapex 10 g, and preserves Crosscheck 2.5 fl_oz
+    await quarterlyFollowupMigration.up(knex);
+    const afterFollowup = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Quarterly Pest Control');
+    expect(afterFollowup).toHaveLength(4);
+    expect(afterFollowup.find((r) => r.product_id === ID.taurus).usage_amount).toBe(4);
+    expect(afterFollowup.find((r) => r.product_id === ID.cross).usage_amount).toBe(2.5);
+    expect(afterFollowup.find((r) => r.product_id === ID.antapex).usage_amount).toBe(10);
+    expect(afterFollowup.find((r) => r.product_id === ID.surf).usage_amount).toBe(0.25);
+
+    // Idempotent second run writes no new audit events
+    const auditBeforeSecond = knex.__tables.audit_log.length;
+    await quarterlyFollowupMigration.up(knex);
+    expect(knex.__tables.audit_log.length).toBe(auditBeforeSecond);
+
+    // Lossless down() restores the exact post-20261126220000 3-row recipe
+    await quarterlyFollowupMigration.down(knex);
+    const afterDown = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Quarterly Pest Control');
+    expect(afterDown).toHaveLength(3);
+    expect(afterDown.find((r) => r.product_id === ID.taurus).usage_amount).toBe(1.6);
+    expect(afterDown.find((r) => r.product_id === ID.cross).usage_amount).toBe(2.5);
+    for (const evt of knex.__tables.audit_log) {
+      expect(evt.resource_id).toMatch(UUID_RE);
+    }
+  });
+
+  test('also corrects Crosscheck from 4 -> 2.5 fl_oz if 20261129010000 already ran on a 4 fl_oz database', async () => {
+    const knex = createFakeKnex(seedState());
+    await migration.up(knex);
+    expect(knex.__tables.service_product_usage.find((r) => r.service_type === 'Quarterly Pest Control' && r.product_id === ID.cross).usage_amount).toBe(4);
+
+    await quarterlyFollowupMigration.up(knex);
+    const rows = knex.__tables.service_product_usage.filter((r) => r.service_type === 'Quarterly Pest Control');
+    expect(rows).toHaveLength(4);
+    expect(rows.find((r) => r.product_id === ID.cross).usage_amount).toBe(2.5);
   });
 });
