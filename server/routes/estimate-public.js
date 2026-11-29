@@ -157,6 +157,7 @@ const {
   estimateLawnFloorArmed,
   lawnRowsShowFloorEnforcement,
   savedFloorReplaySignals,
+  savedLegacyTermiteBaitPercentDiscountSignal,
   savedOneTimePestRuleLegacy,
 } = require('../services/estimate-floor-signal-replay');
 const featureGates = require('../config/feature-gates');
@@ -3302,9 +3303,23 @@ function resolveExplicitDiscountableMonthly(explicit, nonDiscountableMonthly, es
   return explicit;
 }
 
+// Excluded-only recurring mixes whose rows are explicitly listed in
+// recurring.services or lineItems (e.g. mosquito_misting, fresh termite_bait,
+// or termite_bait + termite_bond) already include their own revenue inside
+// recurring.annualBeforeDiscount — falling back to engineDerived would
+// double-count them. Supplement-only legacy shapes (recurring.services = []
+// with palmInjectionMo/rodentBaitMo outside annualBeforeDiscount) still need
+// the fallback for the missing base services.
+function isExcludedOnlyRecurringMix(estResult, recurringServices, nonDiscountableMonthly) {
+  if (!(nonDiscountableMonthly > 0) || !recurringServices.length) return false;
+  const hasExplicitRows = (Array.isArray(estResult?.recurring?.services) && estResult.recurring.services.length > 0)
+    || (Array.isArray(estResult?.lineItems) && estResult.lineItems.length > 0);
+  return hasExplicitRows && recurringServices.every((svc) => !recurringServiceReceivesTierDiscount(svc));
+}
+
 function resolveRecurringMonthlyParts(estimate, parsedData) {
   const estResult = parsedData?.result || parsedData || {};
-  const recurringServices = recurringServicesWithSupplements(estResult);
+  const recurringServices = recurringServicesWithSupplements(estResult, parsedData);
   const serviceParts = recurringServices.reduce((parts, svc) => {
     const monthly = monthlyValueForRecurringService(svc);
     if (!(monthly > 0)) return parts;
@@ -3319,11 +3334,8 @@ function resolveRecurringMonthlyParts(estimate, parsedData) {
   const engineDerived = Number(estResult?.recurring?.annualBeforeDiscount || 0) / 12;
   const nonDiscountableMonthly = serviceParts.nonDiscountableMonthly;
   const discountableFromServices = serviceParts.discountableBaseMonthly;
-  // Misting plan rows alone leave no discountable base: the engine total IS that plan (already counted as non-discountable),
-  // so the engine-derived fallback would count the plan a second time and show savings that do not exist. An empty list never
-  // reaches the summed return below, so `every` alone decides it.
-  const mistingPlanOnly = recurringServices.every((svc) => recurringServiceKey(svc) === 'mosquito_misting');
-  const discountableFromFallback = mistingPlanOnly
+  const excludedOnly = isExcludedOnlyRecurringMix(estResult, recurringServices, nonDiscountableMonthly);
+  const discountableFromFallback = excludedOnly
     ? 0
     : (engineDerived > 0
       ? engineDerived
@@ -4156,8 +4168,25 @@ function recurringServiceReceivesTierDiscount(svc = {}) {
     && svc.perApplicationBilled !== true
     && !(Number(svc.stations) > 0)) return false;
   if (key === 'palm_injection') return false;
+  if (key === 'termite_bait' && svc.legacyTermiteBaitPercentDiscount === true) return true;
   if (serviceExcludedFromPercentDiscount(key)) return false;
   return serviceCountsTowardWaveGuardTier(key);
+}
+
+function annotateLegacyTermiteBaitRow(row, legacyTermiteBait) {
+  if (!legacyTermiteBait || !row || recurringServiceKey(row) !== 'termite_bait') return row;
+  if (typeof row.legacyTermiteBaitPercentDiscount === 'boolean' || lineFlagsBlockPercentDiscount(row)) return row;
+  return { ...row, legacyTermiteBaitPercentDiscount: true };
+}
+
+function copyAnnotatedRecurringServices(list, legacyTermiteBait) {
+  return Array.isArray(list) ? list.map((svc) => annotateLegacyTermiteBaitRow(svc, legacyTermiteBait)) : [];
+}
+
+function legacyTermiteBaitStampProp(row) {
+  return typeof row?.legacyTermiteBaitPercentDiscount === 'boolean'
+    ? { legacyTermiteBaitPercentDiscount: row.legacyTermiteBaitPercentDiscount }
+    : {};
 }
 
 function recurringServiceReceivesManualDiscount(svc = {}) {
@@ -4563,6 +4592,7 @@ function mergeSupplementalRecurringRow(existing = {}, supplemental = {}) {
       'discountable',
       'discountEligible',
       'excludeFromPctDiscount',
+      'legacyTermiteBaitPercentDiscount',
       'discount',
       'pricingVersion',
       'pricingSource',
@@ -4575,10 +4605,11 @@ function mergeSupplementalRecurringRow(existing = {}, supplemental = {}) {
   return merged;
 }
 
-function recurringServicesWithSupplements(estResult = {}) {
+function recurringServicesWithSupplements(estResult = {}, estData) {
+  const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(estData || estResult).legacyTermiteBaitPercentDiscount === true;
   const recurring = estResult.recurring || {};
   const resultStats = estResult.results || {};
-  const services = Array.isArray(recurring.services) ? recurring.services.slice() : [];
+  const services = copyAnnotatedRecurringServices(recurring.services, legacyTermiteBait);
   const indexByKey = new Map();
   services.forEach((svc, index) => {
     const key = recurringServiceKey(svc);
@@ -4631,6 +4662,7 @@ function recurringServicesWithSupplements(estResult = {}) {
         ? { ...(item.discount || {}), discountable: true }
         : item.discount;
       if (key === 'lawn_care' && itemDiscount) delete itemDiscount.policy;
+        const lineItem = annotateLegacyTermiteBaitRow(item, legacyTermiteBait);
       upsertSupplement(key, {
         service: key,
         // item.name carries the cadence for foam ("Recurring Foam Treatment
@@ -4668,13 +4700,14 @@ function recurringServicesWithSupplements(estResult = {}) {
         // Bond riders are hard-coded out of tier counting and the bundle %
         // discount — the raw engine line only carries discountable:false, so
         // the generic !== false defaults below would tier-count it.
-        waveGuardDiscountEligible: (isBondLine || isRentalLine || isMistingLine) ? false : recurringServiceReceivesTierDiscount(item),
-        waveGuardTierEligible: (isBondLine || isRentalLine || isMistingLine) ? false : (item.waveGuardTierEligible !== false && item.countsTowardWaveGuardTier !== false),
-        countsTowardWaveGuardTier: (isBondLine || isRentalLine || isMistingLine) ? false : (item.countsTowardWaveGuardTier !== false),
-        ...(isMistingLine ? { misting: mistingCustomerFacts(item) } : {}),
-        discountable: key === 'lawn_care' ? true : (isMistingLine ? false : (item.discountable ?? item.discount?.discountable)),
-        discountEligible: key === 'lawn_care' ? true : (isMistingLine ? false : item.discountEligible),
-        excludeFromPctDiscount: item.excludeFromPctDiscount,
+        waveGuardDiscountEligible: (isBondLine || isRentalLine || isMistingLine) ? false : recurringServiceReceivesTierDiscount(lineItem),
+        waveGuardTierEligible: (isBondLine || isRentalLine || isMistingLine) ? false : (lineItem.waveGuardTierEligible !== false && lineItem.countsTowardWaveGuardTier !== false),
+        countsTowardWaveGuardTier: (isBondLine || isRentalLine || isMistingLine) ? false : (lineItem.countsTowardWaveGuardTier !== false),
+        ...(isMistingLine ? { misting: mistingCustomerFacts(lineItem) } : {}),
+        discountable: key === 'lawn_care' ? true : (isMistingLine ? false : (lineItem.discountable ?? lineItem.discount?.discountable)),
+        discountEligible: key === 'lawn_care' ? true : (isMistingLine ? false : lineItem.discountEligible),
+        excludeFromPctDiscount: lineItem.excludeFromPctDiscount,
+        ...legacyTermiteBaitStampProp(lineItem),
         // Billing-unit marker (2026-08-29): new rodent bait lines bill per
         // application; legacy lines never carry it and stay monthly-billed.
         ...(item.perApplicationBilled === true ? { perApplicationBilled: true } : {}),
@@ -20948,9 +20981,11 @@ function shapeFrequencyEntry(ladder, engineResult, engineInputs) {
       default: return svc;
     }
   };
+  const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(engineResult).legacyTermiteBaitPercentDiscount === true;
   const perServiceTreatments = lineItems
     .filter((li) => li && RECURRING_LINE_SERVICES.has(li.service))
-    .map((li) => {
+    .map((rawLi) => {
+      const li = annotateLegacyTermiteBaitRow(rawLi, legacyTermiteBait);
       const visits = Number(li.visitsPerYear ?? li.visits ?? li.frequency ?? li.appsPerYear);
       const netAnnual = firstPositiveNumber(li.annualAfterCredits, li.annualAfterDiscount, li.annual);
       const netPerTreatment = Number.isFinite(visits) && visits > 0 && netAnnual
@@ -24087,7 +24122,7 @@ function readV1Shape(estData) {
     : (Array.isArray(result.pestTiers) ? result.pestTiers : []);
 
   const recurring = result.recurring || {};
-  const services = recurringServicesWithSupplements(result);
+  const services = recurringServicesWithSupplements(result, estData);
   if (pestTiers.length === 0 && services.length === 0) return null;
   return {
     pestTiers,
@@ -27173,7 +27208,7 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
   return fallback ? [fallback] : [];
 }
 
-function buildServiceSection({ key, category, label, isRecurring, isPest, frequencies, setupFee, oneTimeBreakdown, quoteRequired, memberKeys }) {
+function buildServiceSection({ key, category, label, isRecurring, isPest, frequencies, setupFee, oneTimeBreakdown, quoteRequired, memberKeys, excludeFromPctDiscount }) {
   const shapedFrequencies = (Array.isArray(frequencies) ? frequencies : [])
     .map((frequency) => shapeServiceFrequency(frequency, { allowAddOns: isPest && isRecurring }));
   const sectionQuoteRequired = quoteRequired === true || shapedFrequencies.some((frequency) => frequency.quoteRequired === true);
@@ -27189,7 +27224,7 @@ function buildServiceSection({ key, category, label, isRecurring, isPest, freque
     waveGuardTierEligible: sectionTierEligibleFromKeys(isRecurring, normalizedMemberKeys),
     memberKeys: normalizedMemberKeys,
     isWaveGuardQualifier: serviceCountsTowardWaveGuardTier(key),
-    excludeFromPctDiscount: serviceExcludedFromPercentDiscount(key),
+    excludeFromPctDiscount: typeof excludeFromPctDiscount === 'boolean' ? excludeFromPctDiscount : serviceExcludedFromPercentDiscount(key),
     defaultFrequencyKey: defaultFrequencyKeyFor(shapedFrequencies),
     frequencies: shapedFrequencies,
     setupFee: setupFee || null,
@@ -27774,9 +27809,13 @@ function resolvePricingEstResult(estData = {}) {
   return estData?.result || estData?.engineResult || estData || {};
 }
 
+function termiteBaitExclusionProp(key, row) {
+  return key === 'termite_bait' ? { excludeFromPctDiscount: !recurringServiceReceivesTierDiscount(row) } : {};
+}
+
 function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
   const estResult = resolvePricingEstResult(estData);
-  const recurringServices = recurringServicesWithSupplements(estResult);
+  const recurringServices = recurringServicesWithSupplements(estResult, estData);
   const oneTimeBreakdown = payload.oneTimeBreakdown || normalizeOneTimeBreakdown(estData);
   const oneTimeItems = Array.isArray(oneTimeBreakdown?.items) ? oneTimeBreakdown.items : [];
   const serviceCategory = deriveServiceCategory(estData, recurringServices, oneTimeItems);
@@ -27846,10 +27885,11 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
     // display pricing and the "Billed $X/mo" clarification. The misting plan
     // is the other fixed-cadence service: its one monthly entry is built the
     // same way, from its own row.
+    const soloRow = (recurringRows.find(([rowKey]) => rowKey === key) || [])[1] || {};
     const soloTermiteFrequencies = (key === 'termite_bait' || key === 'mosquito_misting')
       ? sectionFrequenciesForRecurringService(
         key,
-        (recurringRows.find(([rowKey]) => rowKey === key) || [])[1] || {},
+        soloRow,
         frequencies,
         recurringDiscount,
       )
@@ -27867,6 +27907,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
       setupFee: (key === 'pest_control' || key === 'mosquito') ? waveGuardSetupFee : null,
       oneTimeBreakdown,
       quoteRequired: payload.quoteRequired === true,
+      ...termiteBaitExclusionProp(key, soloRow),
     })];
   }
 
@@ -27924,6 +27965,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
           setupFee: key === 'pest_control' ? waveGuardSetupFee : null,
           oneTimeBreakdown,
           quoteRequired: payload.quoteRequired === true,
+          ...termiteBaitExclusionProp(key, recurringService),
         });
       }).filter(Boolean);
 
