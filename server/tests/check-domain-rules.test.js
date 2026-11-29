@@ -212,9 +212,48 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/renamed-destructured-content.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const { content: blocks } = await client.messages.create({ messages: [] });
+          return blocks[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/assigned-content-alias.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ messages: [] });
+          const blocks = response.content;
+          return blocks[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
 
-    test('allows normalized createDeepMessage() and stripThinkingBlocks() responses even alongside raw SDK calls', () => {
+    test('allows normalized createDeepMessage() and stripThinkingBlocks() responses and ignores Twilio calls', () => {
+      expect(ruleIds('server/services/twilio-sender.js', `
+        const twilio = require('twilio');
+        async function sendSms(items) {
+          const client = twilio('AC123', 'tok');
+          await client.messages.create({ to: '+15550001111', from: '+15550002222', body: items.content[0]?.text || 'hi' });
+        }
+        module.exports = sendSms;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/safe-renamed-deep.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        const { anthropicText } = require('./llm/call');
+        async function run(client) {
+          const { content: blocks } = await createDeepMessage(client, { messages: [] });
+          const raw = await client.messages.create({ messages: [] });
+          return (blocks[0]?.text || '') + anthropicText(raw);
+        }
+        module.exports = run;
+      `)).toEqual([]);
       expect(ruleIds('server/services/safe-strip.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         const { stripThinkingBlocks } = require('./llm/deep');

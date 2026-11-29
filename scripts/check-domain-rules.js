@@ -358,17 +358,53 @@ function isZeroIndex(node) {
   return isMemberLike(node) && node.computed && node.property?.type === 'NumericLiteral' && node.property.value === 0;
 }
 
-function astHasRawAnthropicCall(ast) {
+const ANTHROPIC_FILE_SIGNAL_RX = /(?:@anthropic-ai\/sdk|\bAnthropic\b|\bcreateIbMessage\b|llm\/(?:call|deep)\b)/;
+const TWILIO_OBJ_KEY_NAMES = new Set(['to', 'from', 'body', 'messagingServiceSid']);
+const ANTHROPIC_OBJ_KEY_NAMES = new Set(['model', 'messages', 'max_tokens', 'system']);
+
+function callArgObjectKeys(callNode) {
+  const firstArg = callNode.arguments?.[0];
+  if (!firstArg || firstArg.type !== 'ObjectExpression') return null;
+  const keys = new Set();
+  for (const prop of firstArg.properties) {
+    if (prop.type === 'ObjectProperty') {
+      const k = propKeyName(prop);
+      if (k) keys.add(k);
+    }
+  }
+  return keys;
+}
+
+function isTwilioMessagesCreate(callNode) {
+  const recv = callNode.callee?.object?.object;
+  if (recv?.type === 'Identifier' && /twilio/i.test(recv.name)) return true;
+  const keys = callArgObjectKeys(callNode);
+  if (!keys) return false;
+  let hasTwilioKey = false;
+  let hasAnthropicKey = false;
+  for (const k of keys) {
+    if (TWILIO_OBJ_KEY_NAMES.has(k)) hasTwilioKey = true;
+    if (ANTHROPIC_OBJ_KEY_NAMES.has(k)) hasAnthropicKey = true;
+  }
+  return hasTwilioKey && !hasAnthropicKey;
+}
+
+function astHasRawAnthropicCall(ast, src) {
+  const hasAnthropicSignal = ANTHROPIC_FILE_SIGNAL_RX.test(src);
   let found = false;
   walkAst(ast.program, (node) => {
-    if (found) return false;
-    if (node.type !== 'CallExpression') return undefined;
+    if (found || node.type !== 'CallExpression') return undefined;
     const callee = node.callee;
     if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') { found = true; return false; }
-    if (isNamedProp(callee, 'createIbMessage') || isNamedProp(callee, 'finalMessage')) { found = true; return false; }
-    if ((isNamedProp(callee, 'create') || isNamedProp(callee, 'stream')) && isNamedProp(callee.object, 'messages')) {
-      found = true;
-      return false;
+    if (isNamedProp(callee, 'createIbMessage')) { found = true; return false; }
+    if (hasAnthropicSignal && isNamedProp(callee, 'finalMessage')) { found = true; return false; }
+    if (isNamedProp(callee, 'stream') && isNamedProp(callee.object, 'messages')) { found = true; return false; }
+    if (isNamedProp(callee, 'create') && isNamedProp(callee.object, 'messages') && !isTwilioMessagesCreate(node)) {
+      const keys = callArgObjectKeys(node);
+      if (hasAnthropicSignal || (keys && (keys.has('model') || keys.has('messages') || keys.has('max_tokens')))) {
+        found = true;
+        return false;
+      }
     }
     return undefined;
   });
@@ -422,30 +458,36 @@ function isUnsafeContentSource(expr, scopes, mutated) {
   if (expr?.type === 'Identifier' && expr.name === 'content') {
     return !lookupScopeFlag(scopes, 'safeContentArrays', 'content');
   }
+  if (expr?.type === 'Identifier') {
+    return lookupScopeFlag(scopes, 'unsafeContentArrays', expr.name);
+  }
   return false;
 }
 
 function newAnthropicScope() {
-  return { safeResponses: new Map(), safeContentArrays: new Map() };
+  return { safeResponses: new Map(), safeContentArrays: new Map(), unsafeContentArrays: new Map() };
 }
 
 function bindPatternUnsafe(pattern, scope) {
   for (const name of collectPatternIdentifiers(pattern)) {
     scope.safeResponses.set(name, false);
     scope.safeContentArrays.set(name, false);
+    scope.unsafeContentArrays.set(name, false);
   }
 }
 
-function recordSafeConstBinding(decl, scopes, mutated) {
-  const cur = scopes[scopes.length - 1];
-  if (decl.id?.type === 'Identifier' && isSafeAnthropicCall(decl.init) && !mutated.has(decl.id.name)) {
-    cur.safeResponses.set(decl.id.name, true);
+function recordContentBinding(decl, cur, { isSafeCall, isUnsafeContent, isSafeObj }) {
+  if (!decl.init) return;
+  if (decl.id?.type === 'Identifier') {
+    if (isSafeCall) cur.safeResponses.set(decl.id.name, true);
+    else if (isUnsafeContent) cur.unsafeContentArrays.set(decl.id.name, true);
     return;
   }
-  if (decl.id?.type !== 'ObjectPattern' || !isSafeAnthropicResponse(decl.init, scopes, mutated)) return;
+  if (decl.id?.type !== 'ObjectPattern') return;
   for (const prop of decl.id.properties) {
     if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'content' && prop.value?.type === 'Identifier') {
-      cur.safeContentArrays.set(prop.value.name, true);
+      if (isSafeObj) cur.safeContentArrays.set(prop.value.name, true);
+      else cur.unsafeContentArrays.set(prop.value.name, true);
     }
   }
 }
@@ -466,7 +508,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   if (!CONTENT_PRECHECK_RX.test(src) || !RAW_ANTHROPIC_PRECHECK_RX.test(src)) return [];
   const lines = src.split('\n');
   if (!ast) return matchLines(src, /\bcontent\??\.?\[0\]/);
-  if (!astHasRawAnthropicCall(ast)) return [];
+  if (!astHasRawAnthropicCall(ast, src)) return [];
 
   const mutated = collectMutatedContentReceivers(ast);
   const scopes = [newAnthropicScope()];
@@ -497,8 +539,13 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       if (decl.id?.type === 'ArrayPattern' && decl.id.elements?.[0] && isUnsafeContentSource(decl.init, scopes, mutated)) {
         recordHit(decl);
       }
+      const flags = {
+        isSafeCall: node.kind === 'const' && decl.id?.type === 'Identifier' && isSafeAnthropicCall(decl.init) && !mutated.has(decl.id.name),
+        isUnsafeContent: Boolean(decl.init) && isUnsafeContentSource(decl.init, scopes, mutated),
+        isSafeObj: node.kind === 'const' && decl.id?.type === 'ObjectPattern' && isSafeAnthropicResponse(decl.init, scopes, mutated),
+      };
       bindPatternUnsafe(decl.id, cur);
-      if (node.kind === 'const' && decl.init) recordSafeConstBinding(decl, scopes, mutated);
+      recordContentBinding(decl, cur, flags);
       walk(decl.id);
     }
   };
@@ -528,8 +575,13 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (SCOPE_BLOCK_TYPES.has(node.type)) { walkScopeBlock(node); return; }
     if (node.type === 'VariableDeclaration') { walkVarDecl(node); return; }
 
-    const isArrayAssign = node.type === 'AssignmentExpression' && node.left?.type === 'ArrayPattern' && node.left.elements?.[0];
-    if (isArrayAssign && isUnsafeContentSource(node.right, scopes, mutated)) recordHit(node);
+    if (node.type === 'AssignmentExpression') {
+      if (node.left?.type === 'ArrayPattern' && node.left.elements?.[0] && isUnsafeContentSource(node.right, scopes, mutated)) {
+        recordHit(node);
+      } else if (node.left?.type === 'Identifier' && isUnsafeContentSource(node.right, scopes, mutated)) {
+        scopes[scopes.length - 1].unsafeContentArrays.set(node.left.name, true);
+      }
+    }
     if (isZeroIndex(node) && isUnsafeContentSource(node.object, scopes, mutated)) recordHit(node);
     visitChildren(node);
   };
