@@ -1182,6 +1182,50 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      // Invoked local helpers propagate captured-binding updates (both raw and normalized) to caller.
+      expect(ruleIds('server/services/helper-effect-assign-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          let response = await createDeepMessage(client, {});
+          async function load() {
+            response = await client.messages.create({ model: 'x', messages: [] });
+          }
+          await load();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-effect-normalize-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          function normalize() {
+            response = stripThinkingBlocks(response);
+          }
+          normalize();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/helper-effect-early-return-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, early) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          function maybeNormalize() {
+            if (early) return;
+            response = stripThinkingBlocks(response);
+          }
+          maybeNormalize();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -1375,9 +1419,26 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         run(cron.schedule);
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-helper-effect-cron.js', `
+        let schedule = () => {};
+        function load() {
+          schedule = require('node-cron').schedule;
+        }
+        load();
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
     test('allows inline { timezone: "America/New_York" } on member or destructured calls, shadowed locals, and the scheduled-cron wrapper', () => {
+      expect(ruleIds('server/services/jobs-helper-effect-clear.js', `
+        let schedule = require('node-cron').schedule;
+        function clear() {
+          schedule = () => {};
+        }
+        clear();
+        schedule('0 8 * * *', () => {});
+      `)).toEqual([]);
       expect(ruleIds('server/services/jobs-captured-shadow-safe.js', `
         function outer(flag) {
           let schedule = () => {};

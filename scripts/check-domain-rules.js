@@ -601,15 +601,13 @@ function hoistBlockFunctions(stmts, scope) {
   }
 }
 
-function markHelperChecked(cacheMap, fnNode, sig) {
-  let seen = cacheMap.get(fnNode);
-  if (!seen) {
-    seen = new Set();
-    cacheMap.set(fnNode, seen);
+function getHelperCache(cacheMap, fnNode) {
+  let cache = cacheMap.get(fnNode);
+  if (!cache) {
+    cache = new Map();
+    cacheMap.set(fnNode, cache);
   }
-  if (seen.has(sig)) return true;
-  seen.add(sig);
-  return false;
+  return cache;
 }
 
 function recordObjectPatternContent(pattern, scopesOrScope, useOwners, recordHit, node) {
@@ -769,10 +767,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   if (!astHasRawAnthropicCall(ast, src)) return [];
 
   const checkedHelperArgs = new Map();
+  const activeHelpers = new Set();
   let scopes = [newAnthropicScope(true)];
   let terminated = false;
   let breakTargets = [];
   let tryThrowStack = [];
+  let returnCollector = null;
   let pendingLabel = null;
   const hits = [];
   const seenLines = new Set();
@@ -816,25 +816,36 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const walkInScopes = (node, startScopes) => walkWithStatus(node, startScopes).scopes;
 
-  const runIsolatedFnBody = (fnScopes, setupParams, body) => {
+  const runIsolatedFnBody = (fnScopes, setupParams, body, captureDepth = 0) => {
     const savedScopes = scopes;
     const savedTerm = terminated;
     const savedBreaks = breakTargets;
     const savedTry = tryThrowStack;
+    const savedRet = returnCollector;
     const savedLabel = pendingLabel;
     scopes = fnScopes;
     terminated = false;
     breakTargets = [];
-    tryThrowStack = [];
+    tryThrowStack = captureDepth > 0
+      ? [{ baseLen: captureDepth, state: cloneScopes(fnScopes.slice(0, captureDepth)) }]
+      : [];
+    returnCollector = captureDepth > 0 ? { baseLen: captureDepth, state: null } : null;
     pendingLabel = null;
     try {
       if (setupParams) setupParams();
       walk(body);
+      if (captureDepth <= 0) return null;
+      const fallthrough = terminated ? null : cloneScopes(scopes.slice(0, captureDepth));
+      return {
+        normalOut: joinOptionalScopes(returnCollector.state, fallthrough),
+        throwOut: tryThrowStack[0].state,
+      };
     } finally {
       scopes = savedScopes;
       terminated = savedTerm;
       breakTargets = savedBreaks;
       tryThrowStack = savedTry;
+      returnCollector = savedRet;
       pendingLabel = savedLabel;
     }
   };
@@ -866,8 +877,23 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
-  const invokeLocalHelper = (entry, args) => {
+  const applyHelperEffects = (res, depth) => {
+    if (!res) return;
+    if (res.throwOut && tryThrowStack.length) {
+      const outerTop = tryThrowStack[tryThrowStack.length - 1];
+      outerTop.state = joinScopes(outerTop.state, res.throwOut.slice(0, outerTop.baseLen));
+    }
+    if (res.normalOut) {
+      scopes = [...cloneScopes(res.normalOut), ...scopes.slice(depth)];
+      recordPossibleThrow();
+    } else {
+      terminated = true;
+    }
+  };
+
+  const invokeLocalHelper = (entry, args, propagateEffects) => {
     const fnNode = entry.node;
+    if (activeHelpers.has(fnNode)) return;
     const tainted = [];
     args.forEach((arg, idx) => {
       const taint = collectHelperParamTaint(fnNode.params?.[idx], arg, idx, scopes, hasAnthropicSignal);
@@ -875,20 +901,28 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     });
     const captured = cloneScopes(scopes.slice(0, entry.depth));
     const capSig = capturedRawSignature(captured);
-    if (!tainted.length && !capSig) return;
+    if (!propagateEffects && !tainted.length && !capSig) return;
     const sig = `${tainted.map((t) => `${t.idx}:${t.kind}`).join(',')}|${capSig}`;
-    if (markHelperChecked(checkedHelperArgs, fnNode, sig)) return;
-    const fnScope = newAnthropicScope(true);
-    captured.push(fnScope);
-    for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
-    for (const t of tainted) applyHelperParamTaint(t, fnScope, recordHit);
-    runIsolatedFnBody(captured, null, fnNode.body);
+    const fnCache = getHelperCache(checkedHelperArgs, fnNode);
+    if (!fnCache.has(sig)) {
+      const fnScope = newAnthropicScope(true);
+      captured.push(fnScope);
+      for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
+      for (const t of tainted) applyHelperParamTaint(t, fnScope, recordHit);
+      activeHelpers.add(fnNode);
+      try {
+        fnCache.set(sig, runIsolatedFnBody(captured, null, fnNode.body, entry.depth));
+      } finally {
+        activeHelpers.delete(fnNode);
+      }
+    }
+    if (propagateEffects) applyHelperEffects(fnCache.get(sig), entry.depth);
   };
 
   const walkHelperCall = (callNode) => {
     if (callNode.callee?.type !== 'Identifier') return;
     const entry = lookupLocalFnEntry(scopes, callNode.callee.name);
-    if (entry) invokeLocalHelper(entry, callNode.arguments || []);
+    if (entry) invokeLocalHelper(entry, callNode.arguments || [], true);
   };
 
   const walkPromiseThen = (callNode) => {
@@ -908,7 +942,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
     if (onFulfilled.type === 'Identifier') {
       const entry = lookupLocalFnEntry(scopes, onFulfilled.name);
-      if (entry) invokeLocalHelper(entry, [receiver]);
+      if (entry) invokeLocalHelper(entry, [receiver], false);
     }
   };
 
@@ -1050,7 +1084,11 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const walkReturnOrThrow = (node) => {
     if (node.argument) walk(node.argument);
-    if (node.type === 'ThrowStatement') recordPossibleThrow();
+    if (node.type === 'ReturnStatement' && returnCollector) {
+      returnCollector.state = joinOptionalScopes(returnCollector.state, cloneScopes(scopes.slice(0, returnCollector.baseLen)));
+    } else if (node.type === 'ThrowStatement') {
+      recordPossibleThrow();
+    }
     terminated = true;
   };
 
@@ -1107,9 +1145,22 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
+  const applyFinalizerToReturns = (savedRet, finalizer, before) => {
+    if (!returnCollector) return;
+    const tryRet = returnCollector.state;
+    returnCollector.state = savedRet;
+    if (tryRet) {
+      const postRet = runFinalizerOnJump(tryRet, returnCollector.baseLen, finalizer, before);
+      returnCollector.state = joinOptionalScopes(returnCollector.state, postRet);
+    }
+  };
+
   const walkTry = (node) => {
     const before = cloneScopes(scopes);
     const outerJumps = node.finalizer ? detachOuterJumps() : null;
+    const hasRetFin = Boolean(node.finalizer && returnCollector);
+    const savedRet = hasRetFin ? returnCollector.state : null;
+    if (hasRetFin) returnCollector.state = null;
     const throwEntry = { baseLen: before.length, state: cloneScopes(before) };
     tryThrowStack.push(throwEntry);
     let tryRes;
@@ -1136,6 +1187,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       return;
     }
     applyFinalizerToOuterJumps(outerJumps, node.finalizer, before);
+    if (hasRetFin) applyFinalizerToReturns(savedRet, node.finalizer, before);
     if (!node.handler && tryThrowStack.length) {
       const outerTop = tryThrowStack[tryThrowStack.length - 1];
       const throwFin = walkWithStatus(node.finalizer, cloneScopes(throwEntry.state));
@@ -1460,10 +1512,12 @@ function checkCronTimezone(file, src, ast) {
   const root = newCronScope(true);
   root.bindings.set('cron', CRON_OBJ);
   const checkedHelpers = new Map();
+  const activeHelpers = new Set();
   let scopes = [root];
   let terminated = false;
   let breakTargets = [];
   let tryThrowStack = [];
+  let returnCollector = null;
   let pendingLabel = null;
   const hits = [];
   const seenLines = new Set();
@@ -1512,25 +1566,36 @@ function checkCronTimezone(file, src, ast) {
 
   const walkCronInScopes = (node, startScopes) => walkCronWithStatus(node, startScopes).scopes;
 
-  const runIsolatedCronBody = (fnScopes, setupParams, body) => {
+  const runIsolatedCronBody = (fnScopes, setupParams, body, captureDepth = 0) => {
     const savedScopes = scopes;
     const savedTerm = terminated;
     const savedBreaks = breakTargets;
     const savedTry = tryThrowStack;
+    const savedRet = returnCollector;
     const savedLabel = pendingLabel;
     scopes = fnScopes;
     terminated = false;
     breakTargets = [];
-    tryThrowStack = [];
+    tryThrowStack = captureDepth > 0
+      ? [{ baseLen: captureDepth, state: cloneCronScopes(fnScopes.slice(0, captureDepth)) }]
+      : [];
+    returnCollector = captureDepth > 0 ? { baseLen: captureDepth, state: null } : null;
     pendingLabel = null;
     try {
       if (setupParams) setupParams();
       walk(body);
+      if (captureDepth <= 0) return null;
+      const fallthrough = terminated ? null : cloneCronScopes(scopes.slice(0, captureDepth));
+      return {
+        normalOut: joinOptionalScopes(returnCollector.state, fallthrough, joinCronScopes),
+        throwOut: tryThrowStack[0].state,
+      };
     } finally {
       scopes = savedScopes;
       terminated = savedTerm;
       breakTargets = savedBreaks;
       tryThrowStack = savedTry;
+      returnCollector = savedRet;
       pendingLabel = savedLabel;
     }
   };
@@ -1650,7 +1715,11 @@ function checkCronTimezone(file, src, ast) {
 
   const walkCronReturnOrThrow = (node) => {
     if (node.argument) walk(node.argument);
-    if (node.type === 'ThrowStatement') recordPossibleThrow();
+    if (node.type === 'ReturnStatement' && returnCollector) {
+      returnCollector.state = joinOptionalScopes(returnCollector.state, cloneCronScopes(scopes.slice(0, returnCollector.baseLen)), joinCronScopes);
+    } else if (node.type === 'ThrowStatement') {
+      recordPossibleThrow();
+    }
     terminated = true;
   };
 
@@ -1703,7 +1772,17 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
-  const finishCronTry = (node, before, throwEntry, outerJumps) => {
+  const applyCronFinalizerToReturns = (savedRet, finalizer, before) => {
+    if (!returnCollector) return;
+    const tryRet = returnCollector.state;
+    returnCollector.state = savedRet;
+    if (tryRet) {
+      const postRet = runCronFinalizerOnJump(tryRet, returnCollector.baseLen, finalizer, before);
+      returnCollector.state = joinOptionalScopes(returnCollector.state, postRet, joinCronScopes);
+    }
+  };
+
+  const finishCronTry = (node, before, throwEntry, outerJumps, hasRetFin, savedRet) => {
     if (!node.finalizer) {
       if (!node.handler && tryThrowStack.length) {
         const outerTop = tryThrowStack[tryThrowStack.length - 1];
@@ -1712,6 +1791,7 @@ function checkCronTimezone(file, src, ast) {
       return;
     }
     applyCronFinalizerToOuterJumps(outerJumps, node.finalizer, before);
+    if (hasRetFin) applyCronFinalizerToReturns(savedRet, node.finalizer, before);
     if (!node.handler && tryThrowStack.length) {
       const outerTop = tryThrowStack[tryThrowStack.length - 1];
       const throwFin = walkCronWithStatus(node.finalizer, cloneCronScopes(throwEntry.state));
@@ -1729,6 +1809,9 @@ function checkCronTimezone(file, src, ast) {
   const walkCronTry = (node) => {
     const before = cloneCronScopes(scopes);
     const outerJumps = node.finalizer ? detachCronOuterJumps() : null;
+    const hasRetFin = Boolean(node.finalizer && returnCollector);
+    const savedRet = hasRetFin ? returnCollector.state : null;
+    if (hasRetFin) returnCollector.state = null;
     const throwEntry = { baseLen: before.length, state: cloneCronScopes(before) };
     tryThrowStack.push(throwEntry);
     let tryRes;
@@ -1746,7 +1829,7 @@ function checkCronTimezone(file, src, ast) {
       scopes = tryRes.scopes;
       terminated = tryRes.terminated;
     }
-    finishCronTry(node, before, throwEntry, outerJumps);
+    finishCronTry(node, before, throwEntry, outerJumps, hasRetFin, savedRet);
   };
 
   const runCronSwitchCase = (stmts, startScopes) => {
@@ -1859,11 +1942,26 @@ function checkCronTimezone(file, src, ast) {
     recordPossibleThrow();
   };
 
+  const applyCronHelperEffects = (res, depth) => {
+    if (!res) return;
+    if (res.throwOut && tryThrowStack.length) {
+      const outerTop = tryThrowStack[tryThrowStack.length - 1];
+      outerTop.state = joinCronScopes(outerTop.state, res.throwOut.slice(0, outerTop.baseLen));
+    }
+    if (res.normalOut) {
+      scopes = [...cloneCronScopes(res.normalOut), ...scopes.slice(depth)];
+      recordPossibleThrow();
+    } else {
+      terminated = true;
+    }
+  };
+
   const walkCronHelperCall = (callNode) => {
     if (callNode.callee?.type !== 'Identifier') return;
     const entry = lookupLocalFnEntry(scopes, callNode.callee.name);
     if (!entry) return;
     const fnNode = entry.node;
+    if (activeHelpers.has(fnNode)) return;
     const tainted = [];
     (callNode.arguments || []).forEach((arg, idx) => {
       const taint = collectCronParamTaint(fnNode.params?.[idx], arg, idx, scopes);
@@ -1871,14 +1969,21 @@ function checkCronTimezone(file, src, ast) {
     });
     const captured = cloneCronScopes(scopes.slice(0, entry.depth));
     const capSig = capturedCronSignature(captured);
-    if (!tainted.length && !capSig) return;
     const sig = `${tainted.map((t) => `${t.idx}:${t.kind}`).join(',')}|${capSig}`;
-    if (markHelperChecked(checkedHelpers, fnNode, sig)) return;
-    const fnScope = newCronScope(true);
-    captured.push(fnScope);
-    for (const p of (fnNode.params || [])) bindCronPatternClean(p, fnScope);
-    for (const t of tainted) recordCronBinding(t.pattern, t.kind, fnScope, false);
-    runIsolatedCronBody(captured, null, fnNode.body);
+    const fnCache = getHelperCache(checkedHelpers, fnNode);
+    if (!fnCache.has(sig)) {
+      const fnScope = newCronScope(true);
+      captured.push(fnScope);
+      for (const p of (fnNode.params || [])) bindCronPatternClean(p, fnScope);
+      for (const t of tainted) recordCronBinding(t.pattern, t.kind, fnScope, false);
+      activeHelpers.add(fnNode);
+      try {
+        fnCache.set(sig, runIsolatedCronBody(captured, null, fnNode.body, entry.depth));
+      } finally {
+        activeHelpers.delete(fnNode);
+      }
+    }
+    applyCronHelperEffects(fnCache.get(sig), entry.depth);
   };
 
   const walkCronCall = (node) => {
