@@ -379,6 +379,17 @@ function isNamedProp(node, name) {
   return staticStringValue(node.property) === name;
 }
 
+const ARRAY_ITER_METHODS = new Set([
+  'forEach', 'map', 'flatMap', 'filter', 'find', 'findLast', 'some', 'every', 'findIndex', 'findLastIndex',
+]);
+const ARRAY_REDUCE_METHODS = new Set(['reduce', 'reduceRight']);
+
+function memberPropName(node) {
+  if (!isMemberLike(node)) return null;
+  if (!node.computed) return node.property?.type === 'Identifier' ? node.property.name : null;
+  return staticStringValue(node.property);
+}
+
 function isZeroIndex(node) {
   if (!isMemberLike(node) || !node.computed) return false;
   return (node.property?.type === 'NumericLiteral' && node.property.value === 0)
@@ -1666,10 +1677,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   const checkedHelperArgs = new Map();
   const activeHelpers = new Set();
   const awaitedCalls = new WeakSet();
-  const callReturnOrigins = new WeakMap();
-  const arrayElementSnaps = new WeakMap();
+  let callReturnOrigins = new WeakMap();
+  let arrayElementSnaps = new WeakMap();
   callReturnOrigins.arraySnaps = arrayElementSnaps;
-  const callReturnFns = new WeakMap();
+  let callReturnFns = new WeakMap();
   let scopes = [newAnthropicScope(true)];
   let terminated = false;
   let breakTargets = [];
@@ -1725,6 +1736,9 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const savedTry = tryThrowStack;
     const savedRet = returnCollector;
     const savedLabel = pendingLabel;
+    const savedOrigins = callReturnOrigins;
+    const savedArraySnaps = arrayElementSnaps;
+    const savedRetFns = callReturnFns;
     scopes = fnScopes;
     terminated = false;
     breakTargets = [];
@@ -1735,6 +1749,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       ? { baseLen: captureDepth, state: null, returnsRawResp: false, returnsRawContent: false, returnFns: [], returnIndexed: null }
       : null;
     pendingLabel = null;
+    callReturnOrigins = new WeakMap();
+    arrayElementSnaps = new WeakMap();
+    callReturnOrigins.arraySnaps = arrayElementSnaps;
+    callReturnFns = new WeakMap();
     try {
       if (setupParams) setupParams();
       walk(body);
@@ -1777,6 +1795,9 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       tryThrowStack = savedTry;
       returnCollector = savedRet;
       pendingLabel = savedLabel;
+      callReturnOrigins = savedOrigins;
+      arrayElementSnaps = savedArraySnaps;
+      callReturnFns = savedRetFns;
     }
   };
 
@@ -2742,6 +2763,72 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
+  const buildAnthropicMapOut = (method, cbRet, cbFns) => {
+    if (method === 'flatMap' && cbRet?.indexed?.length) {
+      return { ...mergeIterableElementSnaps(cbRet.indexed), isTailSummary: true };
+    }
+    return {
+      isRawResp: Boolean(cbRet?.isRawResp),
+      isRawContent: Boolean(cbRet?.isRawContent),
+      isTailSummary: true,
+      fns: cbFns,
+      indexed: cbRet?.indexed || null,
+    };
+  };
+
+  const recordAnthropicIterReturn = (method, callNode, elemSnap, cbKey) => {
+    if (method === 'filter') {
+      recordCallReturnOrigin(callReturnOrigins, callNode, { returnIndexed: [{ ...elemSnap, isTailSummary: true }] });
+      return;
+    }
+    if (method === 'find' || method === 'findLast') {
+      recordCallReturnOrigin(callReturnOrigins, callNode, {
+        returnsRawResp: elemSnap.isRawResp,
+        returnsRawContent: elemSnap.isRawContent,
+        returnIndexed: elemSnap.indexed,
+      });
+      recordCallReturnFns(callReturnFns, callNode, elemSnap.fns);
+      return;
+    }
+    const cbRet = callReturnOrigins.get(cbKey);
+    const cbFns = callReturnFns.get(cbKey) || [];
+    if (method === 'map' || method === 'flatMap') {
+      const outSnap = buildAnthropicMapOut(method, cbRet, cbFns);
+      if (hasInterestingSnap([outSnap])) recordCallReturnOrigin(callReturnOrigins, callNode, { returnIndexed: [outSnap] });
+      return;
+    }
+    if (ARRAY_REDUCE_METHODS.has(method)) {
+      recordCallReturnOrigin(callReturnOrigins, callNode, {
+        returnsRawResp: Boolean(cbRet?.isRawResp),
+        returnsRawContent: Boolean(cbRet?.isRawContent),
+        returnIndexed: cbRet?.indexed || null,
+      });
+      recordCallReturnFns(callReturnFns, callNode, cbFns);
+    }
+  };
+
+  const walkArrayIterCall = (callNode, rawArgSnaps) => {
+    const method = memberPropName(callNode.callee);
+    const isIter = ARRAY_ITER_METHODS.has(method);
+    const isReduce = ARRAY_REDUCE_METHODS.has(method);
+    if (!isIter && !isReduce) return;
+    const elemSnaps = collectArrayElementSnaps(
+      callNode.callee.object,
+      makeAnthropicSnap,
+      (n) => lookupIndexedList(scopes, n),
+      callReturnOrigins,
+    );
+    if (!elemSnaps.length) return;
+    const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(elemSnaps));
+    const arrSnap = { fns: [], indexed: boundIndexedOrigins(elemSnaps) };
+    const cbKey = {};
+    const cbArgs = isReduce
+      ? [rawArgSnaps[1] ? mergeTwoSnaps(toCleanIndexedSnap(rawArgSnaps[1]), elemSnap) : elemSnap, elemSnap, { fns: [] }, arrSnap]
+      : [elemSnap, { fns: [] }, arrSnap];
+    for (const entry of (rawArgSnaps[0]?.fns || [])) invokeLocalHelper(entry, cbArgs, 'deferred', cbKey);
+    recordAnthropicIterReturn(method, callNode, elemSnap, cbKey);
+  };
+
   const walkCall = (node) => {
     walk(node.callee);
     const indirectKind = indirectCallKind(node.callee);
@@ -2762,6 +2849,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     applyLocalFnBind(node, rawArgSnaps);
     applyStripThinkingMutation(calleeTarget, effectiveArgSnaps);
     walkHelperCall(node, calleeEntries, effectiveArgSnaps);
+    walkArrayIterCall(node, rawArgSnaps);
     walkPromiseThen(node, receiverSnap);
     if (beforeOpt) {
       const comb = combineBranches({ scopes: beforeOpt, terminated: false }, { scopes, terminated });
@@ -3112,10 +3200,10 @@ function checkCronTimezone(file, src, ast) {
   const checkedHelpers = new Map();
   const activeHelpers = new Set();
   const awaitedCalls = new WeakSet();
-  const callReturnKinds = new WeakMap();
-  const callReturnFns = new WeakMap();
-  const callReturnIndexed = new WeakMap();
-  const arrayElementSnaps = new WeakMap();
+  let callReturnKinds = new WeakMap();
+  let callReturnFns = new WeakMap();
+  let callReturnIndexed = new WeakMap();
+  let arrayElementSnaps = new WeakMap();
   callReturnIndexed.arraySnaps = arrayElementSnaps;
   callReturnKinds.indexed = callReturnIndexed;
   let scopes = [root];
@@ -3178,6 +3266,10 @@ function checkCronTimezone(file, src, ast) {
     const savedTry = tryThrowStack;
     const savedRet = returnCollector;
     const savedLabel = pendingLabel;
+    const savedKinds = callReturnKinds;
+    const savedRetFns = callReturnFns;
+    const savedRetIdx = callReturnIndexed;
+    const savedArraySnaps = arrayElementSnaps;
     scopes = fnScopes;
     terminated = false;
     breakTargets = [];
@@ -3188,6 +3280,12 @@ function checkCronTimezone(file, src, ast) {
       ? { baseLen: captureDepth, state: null, returnKind: CRON_NONE, returnFns: [], returnIndexed: null }
       : null;
     pendingLabel = null;
+    callReturnKinds = new WeakMap();
+    callReturnFns = new WeakMap();
+    callReturnIndexed = new WeakMap();
+    arrayElementSnaps = new WeakMap();
+    callReturnIndexed.arraySnaps = arrayElementSnaps;
+    callReturnKinds.indexed = callReturnIndexed;
     try {
       if (setupParams) setupParams();
       walk(body);
@@ -3228,6 +3326,10 @@ function checkCronTimezone(file, src, ast) {
       tryThrowStack = savedTry;
       returnCollector = savedRet;
       pendingLabel = savedLabel;
+      callReturnKinds = savedKinds;
+      callReturnFns = savedRetFns;
+      callReturnIndexed = savedRetIdx;
+      arrayElementSnaps = savedArraySnaps;
     }
   };
 
@@ -4114,6 +4216,61 @@ function checkCronTimezone(file, src, ast) {
     if (nextKind) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | nextKind);
   };
 
+  const buildCronMapOut = (method, cbKind, cbFns, cbIdx) => {
+    if (method === 'flatMap' && cbIdx?.length) {
+      return { ...mergeIterableElementSnaps(cbIdx), isTailSummary: true };
+    }
+    return { isTailSummary: true, kind: cbKind, fns: cbFns, indexed: cbIdx };
+  };
+
+  const recordCronIterReturn = (method, callNode, elemSnap, cbKey) => {
+    if (method === 'filter') {
+      recordCallReturnIndexed(callReturnIndexed, callNode, [{ ...elemSnap, isTailSummary: true }]);
+      return;
+    }
+    if (method === 'find' || method === 'findLast') {
+      if (elemSnap.kind) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | elemSnap.kind);
+      recordCallReturnFns(callReturnFns, callNode, elemSnap.fns);
+      recordCallReturnIndexed(callReturnIndexed, callNode, elemSnap.indexed);
+      return;
+    }
+    const cbKind = callReturnKinds.get(cbKey) || CRON_NONE;
+    const cbFns = callReturnFns.get(cbKey) || [];
+    const cbIdx = callReturnIndexed.get(cbKey) || null;
+    if (method === 'map' || method === 'flatMap') {
+      const outSnap = buildCronMapOut(method, cbKind, cbFns, cbIdx);
+      if (hasInterestingSnap([outSnap])) recordCallReturnIndexed(callReturnIndexed, callNode, [outSnap]);
+      return;
+    }
+    if (ARRAY_REDUCE_METHODS.has(method)) {
+      if (cbKind) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | cbKind);
+      recordCallReturnFns(callReturnFns, callNode, cbFns);
+      recordCallReturnIndexed(callReturnIndexed, callNode, cbIdx);
+    }
+  };
+
+  const walkCronArrayIterCall = (callNode, rawArgSnaps) => {
+    const method = memberPropName(callNode.callee);
+    const isIter = ARRAY_ITER_METHODS.has(method);
+    const isReduce = ARRAY_REDUCE_METHODS.has(method);
+    if (!isIter && !isReduce) return;
+    const elemSnaps = collectArrayElementSnaps(
+      callNode.callee.object,
+      makeCronSnap,
+      (n) => lookupIndexedList(scopes, n),
+      callReturnIndexed,
+    );
+    if (!elemSnaps.length) return;
+    const elemSnap = toCleanIndexedSnap(mergeIterableElementSnaps(elemSnaps));
+    const arrSnap = { fns: [], indexed: boundIndexedOrigins(elemSnaps) };
+    const cbKey = {};
+    const cbArgs = isReduce
+      ? [rawArgSnaps[1] ? mergeTwoSnaps(toCleanIndexedSnap(rawArgSnaps[1]), elemSnap) : elemSnap, elemSnap, { fns: [] }, arrSnap]
+      : [elemSnap, { fns: [] }, arrSnap];
+    for (const entry of (rawArgSnaps[0]?.fns || [])) invokeCronHelper(entry, cbArgs, cbKey, 'deferred');
+    recordCronIterReturn(method, callNode, elemSnap, cbKey);
+  };
+
   const walkCronCall = (node) => {
     walk(node.callee);
     const indirectKind = indirectCallKind(node.callee);
@@ -4137,6 +4294,7 @@ function checkCronTimezone(file, src, ast) {
       recordCronHit(node);
     }
     walkCronHelperCall(node, calleeEntries, effectiveArgSnaps);
+    walkCronArrayIterCall(node, rawArgSnaps);
     walkCronPromiseReaction(node, receiverSnap);
     if (beforeOpt) {
       const comb = combineBranches({ scopes: beforeOpt, terminated: false }, { scopes, terminated }, joinCronScopes);
