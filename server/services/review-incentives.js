@@ -23,6 +23,10 @@ const DEFAULT_POLICY = {
   programStartsAt: null,
   // Reviews a technician can be paid for in one ET calendar month (owner 2026-11-20 D4: 15). null = no cap.
   monthlyCapCount: null,
+  // Monthly step-up rate (owner 2026-11-27: at 8+ reviews in a month, every counted review pays $20).
+  // Both null = step disabled until configured.
+  stepThresholdCount: null,
+  stepAmountCents: null,
 };
 
 const PAYOUT_ELIGIBLE_SOURCES = ['google_review'];
@@ -90,6 +94,29 @@ function normalizeMonthlyCap(value) {
   return Number.isInteger(value) && value >= 1 && value <= 1000 ? value : null;
 }
 
+function normalizeStepThreshold(value) {
+  return Number.isInteger(value) && value >= 2 && value <= 1000 ? value : null;
+}
+
+function normalizeStepAmount(value) {
+  return Number.isInteger(value) && value >= 1 && value <= 2147483647 ? value : null;
+}
+
+function normalizeStepPair(thresholdRaw, amountRaw, amountCents, monthlyCapCount) {
+  const stepThresholdCount = normalizeStepThreshold(thresholdRaw);
+  const stepAmountCents = normalizeStepAmount(amountRaw);
+  if (stepThresholdCount === null || stepAmountCents === null) {
+    return { stepThresholdCount: null, stepAmountCents: null };
+  }
+  if (stepAmountCents <= amountCents) {
+    return { stepThresholdCount: null, stepAmountCents: null };
+  }
+  if (monthlyCapCount !== null && stepThresholdCount > monthlyCapCount) {
+    return { stepThresholdCount: null, stepAmountCents: null };
+  }
+  return { stepThresholdCount, stepAmountCents };
+}
+
 function parsePolicy(value) {
   if (!value) return { ...DEFAULT_POLICY };
   try {
@@ -97,14 +124,18 @@ function parsePolicy(value) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ...DEFAULT_POLICY };
     }
+    const amountCents = Math.max(0, toInt(parsed.amountCents, DEFAULT_POLICY.amountCents));
+    const monthlyCapCount = normalizeMonthlyCap(parsed.monthlyCapCount);
+    const step = normalizeStepPair(parsed.stepThresholdCount, parsed.stepAmountCents, amountCents, monthlyCapCount);
     return {
       ...DEFAULT_POLICY,
       ...parsed,
-      amountCents: Math.max(0, toInt(parsed.amountCents, DEFAULT_POLICY.amountCents)),
+      amountCents,
       minRating: Math.max(1, Math.min(5, toInt(parsed.minRating, DEFAULT_POLICY.minRating))),
       eligibleSources: PAYOUT_ELIGIBLE_SOURCES,
       programStartsAt: normalizedIsoDate(parsed.programStartsAt) || null,
-      monthlyCapCount: normalizeMonthlyCap(parsed.monthlyCapCount),
+      monthlyCapCount,
+      ...step,
     };
   } catch {
     return { ...DEFAULT_POLICY };
@@ -219,6 +250,8 @@ const POLICY_FIELD_CHECKS = {
   requireCustomerMatchForGoogle: (v) => typeof v === 'boolean',
   programStartsAt: (v) => v === null || (typeof v === 'string' && normalizedIsoDate(v) !== null),
   monthlyCapCount: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1000),
+  stepThresholdCount: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 2 && v <= 1000),
+  stepAmountCents: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 2147483647),
 };
 
 /** Checks the fields present in `fields` and returns them normalized; throws a 422 on any bad one. */
@@ -240,7 +273,97 @@ function checkPolicyFields(fields) {
 
 /** A whole policy: absent fields take the defaults, every present field must be valid. Throws on a bad one. */
 function validatePolicyStrict(fields) {
-  return { ...DEFAULT_POLICY, ...checkPolicyFields(fields), eligibleSources: PAYOUT_ELIGIBLE_SOURCES };
+  const merged = { ...DEFAULT_POLICY, ...checkPolicyFields(fields), eligibleSources: PAYOUT_ELIGIBLE_SOURCES };
+  const hasThreshold = merged.stepThresholdCount !== null;
+  const hasStepAmount = merged.stepAmountCents !== null;
+  if (hasThreshold !== hasStepAmount) {
+    throw operationalError(
+      'The review bonus settings "stepThresholdCount" and "stepAmountCents" must be set together',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  if (hasThreshold && merged.stepAmountCents <= merged.amountCents) {
+    throw operationalError(
+      'The review bonus setting "stepAmountCents" must be greater than "amountCents"',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  if (hasThreshold && merged.monthlyCapCount !== null && merged.stepThresholdCount > merged.monthlyCapCount) {
+    throw operationalError(
+      'The review bonus setting "stepThresholdCount" must not exceed "monthlyCapCount"',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  return merged;
+}
+
+function comparePayoutOrder(a, b) {
+  const aPaid = a.status === 'paid' ? 1 : 0;
+  const bPaid = b.status === 'paid' ? 1 : 0;
+  if (aPaid !== bPaid) return bPaid - aPaid;
+  const aTime = a.earned_at ? new Date(a.earned_at).getTime() : 0;
+  const bTime = b.earned_at ? new Date(b.earned_at).getTime() : 0;
+  if (aTime !== bTime) return aTime - bTime;
+  return String(a.id || '').localeCompare(String(b.id || ''));
+}
+
+/**
+ * Pure monthly review step-tier calculator (owner 2026-11-27: $15/review, stepping to
+ * $20 for EVERY counted review once a tech reaches 8 confirmed Google reviews in a month,
+ * capped at monthlyCapCount e.g. 15 = $300/month max).
+ *
+ * Computes the effective rate, total owed, and any retroactive step-up owed on reviews
+ * already paid at the lower base rate earlier in the same month.
+ */
+function computeMonthlyReviewStepSummary({ payouts, policy }) {
+  if (!Array.isArray(payouts)) {
+    throw operationalError('payouts must be an array', 422, 'review_step_invalid');
+  }
+  const validPolicy = validatePolicyStrict(policy || {});
+  const eligible = payouts
+    .filter((p) => p && PAYOUT_ELIGIBLE_SOURCES.includes(p.source) && (p.status === 'earned' || p.status === 'paid'))
+    .sort(comparePayoutOrder);
+
+  const cap = validPolicy.monthlyCapCount;
+  const counted = cap !== null ? eligible.slice(0, cap) : eligible;
+  const stepReached = Boolean(
+    validPolicy.stepThresholdCount !== null
+    && validPolicy.stepAmountCents !== null
+    && counted.length >= validPolicy.stepThresholdCount,
+  );
+  const effectiveRateCents = stepReached ? validPolicy.stepAmountCents : validPolicy.amountCents;
+
+  let alreadyPaidCents = 0;
+  let earnedUnpaidCents = 0;
+  let retroactiveStepUpCents = 0;
+
+  for (const row of counted) {
+    const rowCents = Math.max(0, toInt(row.amount_cents, validPolicy.amountCents));
+    if (row.status === 'paid') {
+      alreadyPaidCents += rowCents;
+      if (stepReached && rowCents < effectiveRateCents) {
+        retroactiveStepUpCents += effectiveRateCents - rowCents;
+      }
+    } else {
+      earnedUnpaidCents += stepReached ? Math.max(rowCents, effectiveRateCents) : rowCents;
+    }
+  }
+
+  return {
+    totalReviews: eligible.length,
+    countedReviews: counted.length,
+    overCapReviews: eligible.length - counted.length,
+    stepReached,
+    effectiveRateCents,
+    totalOwedCents: counted.length * effectiveRateCents,
+    alreadyPaidCents,
+    earnedUnpaidCents,
+    retroactiveStepUpCents,
+    remainingToPayCents: earnedUnpaidCents + retroactiveStepUpCents,
+  };
 }
 
 /**
@@ -1972,6 +2095,7 @@ module.exports = {
   isOverMonthlyCap,
   getPolicyStrict,
   validatePolicyStrict,
+  computeMonthlyReviewStepSummary,
   getPolicyForPayment,
   lockPolicy,
   lockPayoutRows,
