@@ -95,9 +95,9 @@ function btn(bg, fg = D.white, disabled = false) {
   };
 }
 const inputStyle = {
-  width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '0 12px',
+  width: '100%', minWidth: 0, boxSizing: 'border-box', minHeight: 44, padding: '0 12px',
   background: D.sunk, border: `1px solid ${D.border}`, borderRadius: 4,
-  color: D.text, fontSize: 15, fontFamily: BODY, outline: 'none',
+  color: D.text, fontSize: 16, fontFamily: BODY, outline: 'none',
 };
 
 function Card({ children, style }) {
@@ -257,12 +257,12 @@ export default function TechLawnDiagnosticPage() {
     <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
       <input style={inputStyle} placeholder="Name" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} />
       <input style={inputStyle} placeholder="Email" type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} />
-      <input style={inputStyle} placeholder="Phone" type="tel" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
+      <input style={inputStyle} placeholder="Phone" type="tel" inputMode="tel" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
       <input style={inputStyle} placeholder="Street address" value={address.line1} onChange={(e) => setAddress({ ...address, line1: e.target.value })} />
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 72px 104px', gap: 8 }}>
         <input style={inputStyle} placeholder="City" value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} />
         <input style={inputStyle} placeholder="State" value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })} />
-        <input style={inputStyle} placeholder="ZIP" value={address.zip} onChange={(e) => setAddress({ ...address, zip: e.target.value })} />
+        <input style={inputStyle} placeholder="ZIP" inputMode="numeric" maxLength={10} value={address.zip} onChange={(e) => setAddress({ ...address, zip: e.target.value })} />
       </div>
     </div>
   );
@@ -289,7 +289,9 @@ export default function TechLawnDiagnosticPage() {
                   <div key={p.id} style={{ position: 'relative' }}>
                     <img src={p.dataUrl} alt="lawn" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} />
                     <button onClick={() => setPhotos((arr) => arr.filter((x) => x.id !== p.id))} aria-label="Remove photo"
-                      style={{ position: 'absolute', top: 4, right: 4, width: 24, height: 24, borderRadius: 999, border: 'none', background: 'rgba(0,0,0,0.6)', color: '#fff', cursor: 'pointer', fontSize: 14, lineHeight: '24px', padding: 0 }}>×</button>
+                      style={{ position: 'absolute', top: 0, right: 0, width: 44, height: 44, display: 'inline-flex', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 4, border: 'none', background: 'transparent', cursor: 'pointer' }}>
+                      <span style={{ width: 24, height: 24, borderRadius: 999, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 14, lineHeight: '24px', textAlign: 'center' }}>×</span>
+                    </button>
                   </div>
                 ))}
               </div>

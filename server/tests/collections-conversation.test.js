@@ -1882,4 +1882,27 @@ describe('prb-r19', () => {
     expect(spoken).toContain(script.callbackNumberOnly());
     expect(spoken).not.toContain(script.callbackPromise());
   });
+
+  test('gates thinking: disabled on !MODELS.anthropicThinkingAlwaysOn(MODEL)', async () => {
+    const MODELS = require('../config/models');
+    const spy = jest.spyOn(MODELS, 'anthropicThinkingAlwaysOn');
+    try {
+      spy.mockReturnValue(false);
+      const { convo: c1 } = makeConvo();
+      mockScriptedMessages.push(endTurn('Hello, is this Pat?'));
+      await turn(c1, 'hello');
+      expect(mockStreamCalls).toHaveLength(1);
+      expect(mockStreamCalls[0].thinking).toEqual({ type: 'disabled' });
+
+      setDb();
+      spy.mockReturnValue(true);
+      const { convo: c2 } = makeConvo();
+      mockScriptedMessages.push(endTurn('Hello, is this Pat?'));
+      await turn(c2, 'hello');
+      expect(mockStreamCalls).toHaveLength(2);
+      expect(mockStreamCalls[1]).not.toHaveProperty('thinking');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

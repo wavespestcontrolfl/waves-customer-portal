@@ -1335,6 +1335,7 @@ module.exports = {
   sendReceiptEmail,
   resolveReceiptEmailRecipient,
   loadInvoiceEmailContext,
+  freshInvoiceEmailAddress,
   invoiceRecipientFor,
   invoiceCcList,
   INVOICE_EMAIL_PAY_LINK_TOKEN,

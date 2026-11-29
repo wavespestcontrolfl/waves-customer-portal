@@ -933,6 +933,11 @@ function scopeRevision(priorSendSnapshot, scope, deliveredAt) {
   return { scope, scopeHistory: [...prior, { deliveredAt, scope }].slice(-DELIVERY_HISTORY_MAX) };
 }
 
+function mergeSnapshotBooleanStamp(target, key, value) {
+  if (typeof value !== 'boolean') return;
+  target.sendSnapshot = { ...(target.sendSnapshot || {}), [key]: value };
+}
+
 async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { delivered = true, deliveredAt = null } = {}) {
   const estimateData = parseEstimateData(estimate.estimate_data) || {};
   const estimateDataForBundle = { ...estimateData };
@@ -967,15 +972,13 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // quote saved before the rule, on a first send and a resend alike.
   const priorWholeHomeSizing = require('../services/estimate-floor-signal-replay').savedLegacyWholeHomeSizingSignal(estimateData).legacyWholeHomeSizing;
   if (typeof priorWholeHomeSizing === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyWholeHomeSizing: priorWholeHomeSizing };
-  // The same for the one lawn price lane (new quotes only, owner 2026-11-26) and termite bait % discount exclusion (owner 2026-11-28).
-  const floorReplay = require('../services/estimate-floor-signal-replay');
-  const priorLawnOneLane = floorReplay.savedLegacyLawnOneLaneSignal(estimateData).legacyLawnOneLane;
-  const priorTermiteBaitPct = floorReplay.savedLegacyTermiteBaitPercentDiscountSignal(estimateData).legacyTermiteBaitPercentDiscount;
-  const recentRuleFlags = floorReplay.pickBooleanRuleStamps(
-    { legacyLawnOneLane: priorLawnOneLane, legacyTermiteBaitPercentDiscount: priorTermiteBaitPct },
-    ['legacyLawnOneLane', 'legacyTermiteBaitPercentDiscount'],
-  );
-  if (Object.keys(recentRuleFlags).length) estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), ...recentRuleFlags };
+  // The same for the one lawn price lane (new quotes only, owner 2026-11-26): its own stamp, read before the snapshot is dropped. An
+  // unstamped estimate that kept only its inputs and asks for lawn is a quote saved before the rule, on a first send and a resend alike.
+  const priorLawnOneLane = require('../services/estimate-floor-signal-replay').savedLegacyLawnOneLaneSignal(estimateData).legacyLawnOneLane;
+  if (typeof priorLawnOneLane === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyLawnOneLane: priorLawnOneLane };
+  // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): same replay freeze.
+  const priorTermiteBaitPct = require('../services/estimate-floor-signal-replay').savedLegacyTermiteBaitPercentDiscountSignal(estimateData).legacyTermiteBaitPercentDiscount;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyTermiteBaitPercentDiscount', priorTermiteBaitPct);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
   // recomputes them from those rows and its own answer stands.

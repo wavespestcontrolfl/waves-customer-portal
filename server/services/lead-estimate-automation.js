@@ -611,13 +611,16 @@ function compactLineItem(item = {}) {
   return {
     service: item.service,
     name: item.name || item.label || item.displayName,
-    // Which price rules priced this line: the saved-estimate reader replays under them.
+    // Which price rules priced this line (the 2026-11-26 fixes): the saved-estimate reader replays under them.
     ...(typeof item.legacyPricingRules === 'boolean' ? { legacyPricingRules: item.legacyPricingRules } : {}),
-    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, [
-      'legacyTwoStoryRoof', 'legacyWdoFlat', 'legacyOneTimePestBuffer',
-      'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126',
-      'legacyTermiteBaitPercentDiscount',
-    ]),
+    ...(typeof item.legacyTwoStoryRoof === 'boolean' ? { legacyTwoStoryRoof: item.legacyTwoStoryRoof } : {}),
+    ...(typeof item.legacyWdoFlat === 'boolean' ? { legacyWdoFlat: item.legacyWdoFlat } : {}),
+    ...(typeof item.legacyOneTimePestBuffer === 'boolean' ? { legacyOneTimePestBuffer: item.legacyOneTimePestBuffer } : {}),
+    ...(typeof item.legacyPestAboveTable === 'boolean' ? { legacyPestAboveTable: item.legacyPestAboveTable } : {}),
+    ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
+    ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
+    ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
+    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount']),
     annual: item.annualAfterDiscount ?? item.annual ?? null,
     monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
     price: item.priceAfterDiscount ?? item.price ?? null,
@@ -902,9 +905,10 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
               ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean'
                 ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane }
                 : {}),
-              ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, [
-                'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount',
-              ]),
+              ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean'
+                ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
+                : {}),
+              ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount']),
               ...year1PrepayMetadataStamp(estimate.pricingMetadata),
             } }
             : {}),

@@ -328,6 +328,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
 | GET | `/api/tech/payroll/checks` | tech-payroll |
 | GET | `/api/tech/payroll/checks/:id/stub` | tech-payroll |
+| POST | `/api/tech/pest-id` | tech-pest-id |
 | GET | `/api/tech/rewards-scoreboard` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/availability` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/year-statement` | tech-rewards-scoreboard |
@@ -358,6 +359,8 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/social/locations` | tech-social |
 | POST | `/api/tech/social/publish` | tech-social |
 | POST | `/api/tech/social/validate` | tech-social |
+| POST | `/api/tech/sos/alert` | tech-sos |
+| POST | `/api/tech/sos/field-flag` | tech-sos |
 | GET | `/api/tech/staff-documents` | tech-staff-documents |
 | GET | `/api/tech/staff-documents/:id` | tech-staff-documents |
 | GET | `/api/tech/staff-documents/:id/pdf` | tech-staff-documents |

@@ -3303,6 +3303,20 @@ function resolveExplicitDiscountableMonthly(explicit, nonDiscountableMonthly, es
   return explicit;
 }
 
+// Excluded-only recurring mixes whose rows are explicitly listed in
+// recurring.services or lineItems (e.g. mosquito_misting, fresh termite_bait,
+// or termite_bait + termite_bond) already include their own revenue inside
+// recurring.annualBeforeDiscount — falling back to engineDerived would
+// double-count them. Supplement-only legacy shapes (recurring.services = []
+// with palmInjectionMo/rodentBaitMo outside annualBeforeDiscount) still need
+// the fallback for the missing base services.
+function isExcludedOnlyRecurringMix(estResult, recurringServices, nonDiscountableMonthly) {
+  if (!(nonDiscountableMonthly > 0) || !recurringServices.length) return false;
+  const hasExplicitRows = (Array.isArray(estResult?.recurring?.services) && estResult.recurring.services.length > 0)
+    || (Array.isArray(estResult?.lineItems) && estResult.lineItems.length > 0);
+  return hasExplicitRows && recurringServices.every((svc) => !recurringServiceReceivesTierDiscount(svc));
+}
+
 function resolveRecurringMonthlyParts(estimate, parsedData) {
   const estResult = parsedData?.result || parsedData || {};
   const recurringServices = recurringServicesWithSupplements(estResult, parsedData);
@@ -3320,12 +3334,7 @@ function resolveRecurringMonthlyParts(estimate, parsedData) {
   const engineDerived = Number(estResult?.recurring?.annualBeforeDiscount || 0) / 12;
   const nonDiscountableMonthly = serviceParts.nonDiscountableMonthly;
   const discountableFromServices = serviceParts.discountableBaseMonthly;
-  // Excluded-only recurring mixes (e.g. mosquito_misting, fresh termite_bait,
-  // palm_injection, or combinations thereof) leave no discountable base: the
-  // engine total IS those excluded rows (already counted in nonDiscountableMonthly),
-  // so the engine-derived fallback would double-count them and invent savings.
-  const excludedOnly = nonDiscountableMonthly > 0
-    && recurringServices.every((svc) => !recurringServiceReceivesTierDiscount(svc));
+  const excludedOnly = isExcludedOnlyRecurringMix(estResult, recurringServices, nonDiscountableMonthly);
   const discountableFromFallback = excludedOnly
     ? 0
     : (engineDerived > 0

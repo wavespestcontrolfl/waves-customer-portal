@@ -86,13 +86,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The checker's record types in the ledger's own record_type spelling (the Owed tab reads these), and back.
 // The sms_log row of a thread confirmation is cited as a plain text.
 const LEDGER_RECORD_TYPE = { sms: 'sms_log', call: 'call_log', visit: 'scheduled_service', estimate: 'estimate',
-  email_reply: 'email', email_delivery: 'email_message' };
+  email_reply: 'email', email_delivery: 'email_message', invoice: 'invoice' };
 const CHECKER_TYPE = Object.fromEntries(Object.entries(LEDGER_RECORD_TYPE).map(([checker, ledger]) => [ledger, checker]));
 
 // The stored proof keeps a record type, id and short label, never the model's quote: the Owed feed
 // (/commitments/auto-closed) is readable by every active technician, and a quoted line can carry a private
 // link, a card number or a gate/lockbox code that no scrubber reliably catches. Staff open the record itself.
-const RECORD_LABEL = { sms_log: 'text', call_log: 'call', scheduled_service: 'visit', estimate: 'estimate', email: 'email', email_message: 'email' };
+const RECORD_LABEL = { sms_log: 'text', call_log: 'call', scheduled_service: 'visit', estimate: 'estimate', email: 'email', email_message: 'email', invoice: 'invoice' };
 
 const callEnd = (call) => require('./call-booking-link-text').callEndFor(call);
 const CALL_TIMING = ['created_at', 'bridged_at', 'duration_seconds', 'recording_duration_seconds', 'direction', 'metadata'];
@@ -219,6 +219,15 @@ function sayWavesWords(verdict, evidence) {
   return turns && said && turns.agent.some((turn) => turn.includes(said)) ? verdict : { verdict: 'uncertain', reason: 'not_waves_words' };
 }
 
+const isClosableRecord = (verdict) => UUID_RE.test(String(verdict?.record_id)) && Boolean(LEDGER_RECORD_TYPE[verdict?.record_type]);
+
+// A fulfilled verdict whose record type or id closeOnVerdict can never close must be downgraded and cached here:
+// storeCache strips fulfilled verdicts (so a lost race retries), which would otherwise re-call the model on every pass.
+function closableRecord(verdict) {
+  if (verdict.verdict !== 'fulfilled' || isClosableRecord(verdict)) return verdict;
+  return { verdict: 'uncertain', reason: 'unsupported_record_type' };
+}
+
 // The row's cached AI-close verdicts for this VERSION, or null (judgeCandidate reads them, storeCache compares).
 function cachedAiClose(row) {
   const prior = parsed(row.contact_check)?.ai_close;
@@ -278,10 +287,10 @@ async function judgeCandidate(conn, row, { now, budget, cap, verify = verifySmsF
     const { evidenceHash } = fulfillmentFingerprint(current, evidence);
     if (!laterTexts.cacheFresh(current.sms_context.fulfillment_check, evidenceHash, now) && !(await take())) return { outcome: 'deferred', reason: 'budget' };
     checked = await verify(current, evidence, { now, requireModel: true });
-    verdict = sayWavesWords(checked, evidence);
-    // A fulfilled verdict the speaker check downgraded is cached as the downgrade, with its evidence hash: the same
-    // evidence is not judged again on every pass (storeCache never keeps a fulfilled one).
-    if (verdict !== checked) checked = { ...verdict, evidence_hash: checked.evidence_hash, retry_after: null };
+    verdict = closableRecord(sayWavesWords(checked, evidence));
+    // A fulfilled verdict the speaker or record-type check downgraded is cached as the downgrade, with its evidence
+    // hash: the same evidence is not judged again on every pass (storeCache never keeps a fulfilled one).
+    if (verdict !== checked) checked = { ...verdict, evidence_hash: checked.evidence_hash ?? evidenceHash, retry_after: null };
   }
   // The later-text verdict rides along when the row has one; storeCache writes that key only then.
   const result = { outcome: 'judged', verdict, current, message, evidence, model,
@@ -306,8 +315,9 @@ async function judgeCandidate(conn, row, { now, budget, cap, verify = verifySmsF
   const thread = await verifyThread(conn, current, message, now, { mayCall: take }).catch((err) => { logger.warn(`[call-promise-ai-close] thread check failed for ${row.id}: ${err.code || err.name}`); return null; });
   result.model = model;
   if (thread) {
-    result.cache.thread_check = thread;
-    if (thread.verdict === 'fulfilled') return { ...result, verdict: thread, readThrough: result.readThrough ?? await latestHumanMessage(conn, message) };
+    const threadVerdict = closableRecord(thread);
+    result.cache.thread_check = threadVerdict === thread ? thread : { ...threadVerdict, evidence_hash: thread.evidence_hash, retry_after: null };
+    if (threadVerdict.verdict === 'fulfilled') return { ...result, verdict: threadVerdict, readThrough: result.readThrough ?? await latestHumanMessage(conn, message) };
   }
   return result;
 }
@@ -393,7 +403,7 @@ async function closeOnVerdict(conn, row, judged, { now }) {
   // A close must be one the stand check can read again: only a record type the evidence path returns (a payment
   // cannot be cited here at all — a call promise never sets money_answerable — and this keeps it that way).
   const thread = verdict.basis === THREAD_BASIS;
-  if (!UUID_RE.test(String(verdict.record_id)) || !LEDGER_RECORD_TYPE[verdict.record_type]) return false;
+  if (!isClosableRecord(verdict)) return false;
   return conn.transaction(async (trx) => {
     const snapshot = (q) => q.where({ id: row.id, status: 'open' }).whereNull('human_state')
       .whereRaw(...refreshableVerdictSql()).whereRaw("date_trunc('milliseconds', updated_at) = ?", [row.updated_at]);

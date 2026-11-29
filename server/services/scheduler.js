@@ -7912,6 +7912,27 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY AT 10:15 AM ET — Auto-send exact-match completed-visit draft
+  // invoices (owner 2026-11-28 "ok go", Wave 2A). Dark by default behind
+  // GATE_DRAFT_INVOICE_AUTO_SEND; off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('15 10 * * *', async () => {
+    if (!require('../config/feature-gates').draftInvoiceAutoSendLive()) return;
+    await runExclusive('draft_invoice_auto_send', async () => {
+      const {
+        draftInvoiceAutoSendConfigFromEnv,
+        processDraftInvoiceAutoSendBatch,
+      } = require('./draft-invoice-auto-send');
+      const result = await processDraftInvoiceAutoSendBatch({
+        config: draftInvoiceAutoSendConfigFromEnv(),
+      });
+      if (result.scanned || result.sent || result.failed || result.pausedByDailyCap) {
+        logger.info(`[draft-invoice-auto-send] scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} failed=${result.failed} pausedByDailyCap=${result.pausedByDailyCap}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled invoices whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
@@ -11255,6 +11276,24 @@ function initScheduledJobs() {
       }
     } catch (err) {
       logger.error(`[postmaster-tools] daily check tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 5:15 AM ET — Renew Gmail Pub/Sub watch (expires every 7 days)
+  // Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default). Outside all
+  // restart blackout windows (3:50-4:20, 6:40-7:15 Mon, 8:40-9:40).
+  // =========================================================================
+  cron.schedule('15 5 * * *', async () => {
+    const { isGooglePubsubAlertsLive } = require('../config/feature-gates');
+    if (!isGooglePubsubAlertsLive()) return;
+    try {
+      await runExclusive('gmail-pubsub-watch-renew', async () => {
+        const { renewGmailWatch } = require('./google-pubsub-alerts');
+        await renewGmailWatch();
+      });
+    } catch (err) {
+      logger.error(`[google-pubsub] Daily Gmail watch renewal failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

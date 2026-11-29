@@ -50,6 +50,7 @@ const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { normalizeSpokenMoney } = require('../utils/spoken-money');
 const { respellRecordName } = require('../utils/name-spelling');
+const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -130,13 +131,30 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         logger.warn(`[server-dictation] implausible transcript rejected chars=${heard.length} seconds=${durationSeconds}`);
         return res.status(502).json({ error: 'Transcription looked unreliable. Try again or type.' });
       }
+      // Optional smart cleanup (GATE_DICTATION_CLEANUP): strips fillers, fixes punctuation, applies self-corrections.
+      // Skip when the raw transcript carries a spoken dollar amount so the parser's suggestions/flags stay intact.
+      const working = await maybeCleanupTranscript(heard);
       // The on-screen customer's first name in the record's spelling: "Hi Sarah." becomes "Hi Sara." for
       // a customer the record calls Sara (owner 2026-11-06). The log carries the count, never the words.
-      const { text, fixes } = respellRecordName(heard, recordName || {});
+      const { text, fixes } = respellRecordName(working, recordName || {});
       if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
       return res.json(dictationAnswer(text));
     } catch (err) { return next(err); }
   });
+
+const EXPLICIT_MONEY_RE = /\$\s*\d|\b\d+\.\d{2}\b|\b(dollars?|bucks?|cents?|price|charge|quote|invoice|total|credit|refund|balance|paid|pay|owe|cost|fee|rate|bill|billing|per\s+(?:visit|month|year|quarter|treatment))\b/i;
+
+async function maybeCleanupTranscript(heard) {
+  if (!heard || featureGates.dictationCleanupLive?.() !== true) return heard;
+  if (EXPLICIT_MONEY_RE.test(heard)) return heard;
+  const rawMoney = normalizeSpokenMoney(heard);
+  if (rawMoney.changes.length || rawMoney.ambiguous.length) return heard;
+  const resCleanup = await cleanupDictationTranscript(heard);
+  if (resCleanup.cleaned) {
+    logger.info(`[server-dictation] smart cleanup applied rawChars=${heard.length} outChars=${resCleanup.text.length}`);
+  }
+  return resCleanup.text;
+}
 
 // Suggests "$61.33" for "sixty-one thirty-three" where a money cue is next to it, and flags an amount
 // that could be $61.33 or $6,133. The heard text is never rewritten.
