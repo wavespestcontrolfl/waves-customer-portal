@@ -181,14 +181,36 @@ function parsePricingProvenance(row) {
   return parsePricingProvenanceValue(row?.[PRICING_REGIME_COLUMN]);
 }
 
+function termiteBaitPctExcludedOnStoredRow(row) {
+  return parsePricingProvenance(row)?.termite_bait_pct_excluded === true;
+}
+
+// Preserve or stamp termite_bait_pct_excluded on scheduled_services.pricing_provenance
+// without disturbing pricing_regime / engine_version / caps. New bookings (2026-11-28+)
+// stamp true so stored replays & recurring extensions keep Termite Bait out of %
+// appointment discounts; unstamped pre-2026-11-28 stored rows keep their sold % discount.
+function stampTermiteBaitPctExclusion(target, cols, excluded = true) {
+  if (!target || !cols?.[PRICING_REGIME_COLUMN]) return;
+  const existing = parsePricingProvenanceValue(target[PRICING_REGIME_COLUMN]);
+  if (excluded === true) {
+    target[PRICING_REGIME_COLUMN] = { ...(existing || {}), termite_bait_pct_excluded: true };
+    return;
+  }
+  if (!existing || !('termite_bait_pct_excluded' in existing)) return;
+  const { termite_bait_pct_excluded: _drop, ...rest } = existing;
+  target[PRICING_REGIME_COLUMN] = Object.keys(rest).length ? rest : null;
+}
+
 function stampPricingRegimeMarker(target, cols, caps = null) {
   if (!target || !cols?.[PRICING_REGIME_COLUMN]) return;
+  const existing = parsePricingProvenanceValue(target[PRICING_REGIME_COLUMN]);
   target[PRICING_REGIME_COLUMN] = {
     pricing_regime: PRICING_REGIME_VALUE,
     engine_version: PRICING_ENGINE_VERSION,
     caps: caps && typeof caps === 'object'
       ? { line: caps.line ?? null, addons: { ...(caps.addons || {}) } }
       : { line: null, addons: {} },
+    ...(existing?.termite_bait_pct_excluded === true ? { termite_bait_pct_excluded: true } : {}),
   };
 }
 
@@ -228,10 +250,12 @@ function frozenCapsFromRow(row) {
 // without asserting a canonical-pricing fact that isn't true.
 function stampFrozenCapsOnly(target, cols, caps) {
   if (!target || !cols?.[PRICING_REGIME_COLUMN]) return;
+  const existing = parsePricingProvenanceValue(target[PRICING_REGIME_COLUMN]);
   target[PRICING_REGIME_COLUMN] = {
     caps: caps && typeof caps === 'object'
       ? { line: caps.line ?? null, addons: { ...(caps.addons || {}) } }
       : { line: null, addons: {} },
+    ...(existing?.termite_bait_pct_excluded === true ? { termite_bait_pct_excluded: true } : {}),
   };
 }
 
@@ -246,7 +270,10 @@ function stampFrozenCapsOnly(target, cols, caps) {
 // same clearing branch so the two stay in lockstep.
 function clearPricingRegimeMarker(target) {
   if (!target || target[PRICING_REGIME_COLUMN] == null) return;
-  target[PRICING_REGIME_COLUMN] = null;
+  const existing = parsePricingProvenanceValue(target[PRICING_REGIME_COLUMN]);
+  target[PRICING_REGIME_COLUMN] = existing?.termite_bait_pct_excluded === true
+    ? { termite_bait_pct_excluded: true }
+    : null;
 }
 
 // Resolves the caps ONE stored restack must use (GitHub Codex round 1,
@@ -418,6 +445,8 @@ module.exports = {
   restackOccurrenceDiscounts,
   stampPricingRegimeMarker,
   stampFrozenCapsOnly,
+  termiteBaitPctExcludedOnStoredRow,
+  stampTermiteBaitPctExclusion,
   hasPricingRegimeMarker,
   clearPricingRegimeMarker,
   frozenCapsFromRow,

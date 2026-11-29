@@ -573,7 +573,7 @@ describe('admin schedule appointment discount eligibility', () => {
     expect(financials).toEqual({ price: 135, appointmentDiscountDollars: 25 });
   });
 
-  test('keeps termite bait and bond out of the percentage base on stored replays', () => {
+  test('preserves legacy sold termite bait % discount on unstamped stored replays while keeping termite bond excluded', () => {
     const parent = {
       service_id: 'pest-service',
       service_key_snapshot: 'pest_general_quarterly',
@@ -581,6 +581,27 @@ describe('admin schedule appointment discount eligibility', () => {
       line_discount_dollars: 0,
       discount_type: 'percentage',
       discount_amount: 10,
+    };
+    const addons = [
+      { service_id: 'bait-service', service_key_snapshot: 'termite_bait', estimated_price: 105.3 },
+      { service_id: 'bond-service', service_key_snapshot: 'termite_bond_1yr', estimated_price: 60 },
+    ];
+
+    expect(calculateStoredVisitFinancials(parent, addons, addons, null)).toEqual({
+      price: 260.07,
+      appointmentDiscountDollars: 22.23,
+    });
+  });
+
+  test('keeps termite bait and bond out of the percentage base on new-rule stamped stored replays', () => {
+    const parent = {
+      service_id: 'pest-service',
+      service_key_snapshot: 'pest_general_quarterly',
+      primary_line_price: 117,
+      line_discount_dollars: 0,
+      discount_type: 'percentage',
+      discount_amount: 10,
+      pricing_provenance: { termite_bait_pct_excluded: true },
     };
     const addons = [
       { service_id: 'bait-service', service_key_snapshot: 'termite_bait', estimated_price: 105.3 },

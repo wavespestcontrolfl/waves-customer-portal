@@ -691,7 +691,17 @@ function savedFloorReplaySignals(estData) {
   return signals;
 }
 
+function pickBooleanRuleStamps(source, keys) {
+  const out = {};
+  if (!source || typeof source !== 'object') return out;
+  for (const key of keys) {
+    if (typeof source[key] === 'boolean') out[key] = source[key];
+  }
+  return out;
+}
+
 module.exports = {
+  pickBooleanRuleStamps,
   rawEngineInputs,
   estimateLawnFloorArmed,
   savedLawnCostPlusSignal,

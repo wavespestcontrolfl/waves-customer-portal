@@ -335,3 +335,170 @@ describe('migration 20261129050000_termite_bait_exclude_pct_discount_rule', () =
     expect(db.state.service_discount_rules).toHaveLength(0);
   });
 });
+
+describe('PR 1 pre-push Codex regression guards', () => {
+  const {
+    guardTermiteBaitPctExclusionOnClientFallbackSave,
+  } = require('../services/admin-estimate-persistence');
+  const {
+    recurringServicesWithSupplements,
+  } = require('../routes/estimate-public');
+  const {
+    stampTermiteBaitPctExclusion,
+    stampPricingRegimeMarker,
+    clearPricingRegimeMarker,
+    hasPricingRegimeMarker,
+    termiteBaitPctExcludedOnStoredRow,
+  } = require('../services/booking/visit-financial-stamps');
+
+  test('adding termite_bait to a legacy unstamped Pest-only estimate prices termite_bait at 0% and stamps false, while adding mosquito to a legacy Pest+Termite Bait estimate preserves termite_bait %', () => {
+    const baseInput = {
+      ...HOME,
+      services: {
+        pest: { frequency: 'quarterly' },
+        termite: { system: 'trelona' },
+      },
+      legacyTermiteBaitPercentDiscount: true,
+    };
+
+    const addedBait = generateEstimate({ ...baseInput, addedServiceKeys: ['termite_bait'] });
+    const addedBaitLine = addedBait.lineItems.find((li) => li.service === 'termite_bait');
+    expect(addedBaitLine.discount.effectiveDiscount).toBe(0);
+    expect(addedBaitLine.legacyTermiteBaitPercentDiscount).toBe(false);
+    expect(addedBait.pricingMetadata.legacyTermiteBaitPercentDiscount).toBe(false);
+
+    const addedMosquito = generateEstimate({
+      ...baseInput,
+      services: { ...baseInput.services, mosquito: { lotSqFt: 8000 } },
+      addedServiceKeys: ['mosquito'],
+    });
+    const keptBaitLine = addedMosquito.lineItems.find((li) => li.service === 'termite_bait');
+    expect(keptBaitLine.discount.effectiveDiscount).toBe(0.15); // Gold (3 qualifying services)
+    expect(keptBaitLine.legacyTermiteBaitPercentDiscount).toBe(true);
+    expect(addedMosquito.pricingMetadata.legacyTermiteBaitPercentDiscount).toBe(true);
+  });
+
+  test('CLIENT_FALLBACK guard rejects fresh payloads claiming retired termite_bait % discount and keeps legacy stamp server-derived', () => {
+    // 1. Fresh payload with row flag claiming discountable: true -> 409
+    expect(() => guardTermiteBaitPctExclusionOnClientFallbackSave({
+      result: {
+        recurring: {
+          discount: 10,
+          savings: 50,
+          services: [
+            { service: 'pest_control', annual: 500 },
+            { service: 'termite_bait', annual: 420, discountable: true },
+          ],
+        },
+      },
+    })).toThrow(/retired percentage discount/i);
+
+    // 2. Fresh payload without explicit row flags whose recurring.savings includes termite_bait 10% -> 409
+    expect(() => guardTermiteBaitPctExclusionOnClientFallbackSave({
+      result: {
+        recurring: {
+          discount: 10,
+          savings: 92, // 10% of (500 + 420) instead of 10% of 500 (50)
+          services: [
+            { service: 'pest_control', annual: 500 },
+            { service: 'termite_bait', annual: 420 },
+          ],
+        },
+      },
+    })).toThrow(/retired percentage discount/i);
+
+    // 3. Fresh clean payload with forged pricingMetadata.legacyTermiteBaitPercentDiscount: true -> forced false
+    const forgedClean = {
+      result: {
+        pricingMetadata: { legacyTermiteBaitPercentDiscount: true },
+        recurring: {
+          discount: 10,
+          savings: 50,
+          services: [
+            { service: 'pest_control', annual: 500 },
+            { service: 'termite_bait', annual: 420, discountable: false, excludeFromPctDiscount: true },
+          ],
+        },
+      },
+    };
+    guardTermiteBaitPctExclusionOnClientFallbackSave(forgedClean);
+    expect(forgedClean.result.pricingMetadata.legacyTermiteBaitPercentDiscount).toBe(false);
+    expect(forgedClean.result.recurring.services[1].legacyTermiteBaitPercentDiscount).toBe(false);
+
+    // 4. Legacy revision keeps true only when storedEstimateData is legacy
+    const legacyRev = {
+      result: {
+        recurring: {
+          discount: 10,
+          savings: 92,
+          services: [
+            { service: 'pest_control', annual: 500 },
+            { service: 'termite_bait', annual: 420, discountable: true },
+          ],
+        },
+      },
+    };
+    const storedLegacy = {
+      result: {
+        recurring: {
+          services: [{ service: 'pest_control', annual: 500 }, { service: 'termite_bait', annual: 420 }],
+        },
+      },
+    };
+    guardTermiteBaitPctExclusionOnClientFallbackSave(legacyRev, { storedEstimateData: storedLegacy });
+    expect(legacyRev.result.pricingMetadata.legacyTermiteBaitPercentDiscount).toBe(true);
+    expect(legacyRev.result.recurring.services[1].legacyTermiteBaitPercentDiscount).toBe(true);
+  });
+
+  test('raw saved unstamped engineResult.lineItems preserves legacy termite_bait discount eligibility through recurringServicesWithSupplements', () => {
+    const rawSavedLegacy = {
+      engineResult: {
+        lineItems: [
+          { service: 'pest_control', annual: 528, monthly: 44 },
+          { service: 'termite_bait', annual: 420, monthly: 35 },
+        ],
+      },
+    };
+    const rows = recurringServicesWithSupplements(rawSavedLegacy.engineResult, rawSavedLegacy);
+    const bait = rows.find((r) => r.service === 'termite_bait');
+    expect(bait.waveGuardDiscountEligible).toBe(true);
+    expect(bait.legacyTermiteBaitPercentDiscount).toBe(true);
+
+    // Fresh stamped engineResult stays excluded
+    const rawFresh = {
+      engineResult: {
+        pricingMetadata: { legacyTermiteBaitPercentDiscount: false },
+        lineItems: [
+          { service: 'pest_control', annual: 528, monthly: 44 },
+          { service: 'termite_bait', annual: 420, monthly: 35, discountable: false, excludeFromPctDiscount: true, legacyTermiteBaitPercentDiscount: false },
+        ],
+      },
+    };
+    const freshRows = recurringServicesWithSupplements(rawFresh.engineResult, rawFresh);
+    const freshBait = freshRows.find((r) => r.service === 'termite_bait');
+    expect(freshBait.waveGuardDiscountEligible).toBe(false);
+    expect(freshBait.legacyTermiteBaitPercentDiscount).toBe(false);
+  });
+
+  test('visit-financial-stamps preserves termite_bait_pct_excluded across regime stamp and anchored-split clear without forging pricing_regime', () => {
+    const cols = { pricing_provenance: true };
+    const row = {};
+    stampTermiteBaitPctExclusion(row, cols, true);
+    expect(termiteBaitPctExcludedOnStoredRow(row)).toBe(true);
+    expect(hasPricingRegimeMarker(row)).toBe(false);
+
+    stampPricingRegimeMarker(row, cols, { line: null, addons: {} });
+    expect(termiteBaitPctExcludedOnStoredRow(row)).toBe(true);
+    expect(hasPricingRegimeMarker(row)).toBe(true);
+
+    clearPricingRegimeMarker(row);
+    expect(termiteBaitPctExcludedOnStoredRow(row)).toBe(true);
+    expect(hasPricingRegimeMarker(row)).toBe(false);
+
+    // Unstamped row clears to exact null (unchanged)
+    const unstamped = {};
+    stampPricingRegimeMarker(unstamped, cols, { line: null, addons: {} });
+    clearPricingRegimeMarker(unstamped);
+    expect(unstamped.pricing_provenance).toBeNull();
+  });
+});

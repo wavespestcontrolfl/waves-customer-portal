@@ -4162,16 +4162,16 @@ function recurringServiceReceivesTierDiscount(svc = {}) {
   return serviceCountsTowardWaveGuardTier(key);
 }
 
+function annotateLegacyTermiteBaitRow(row, legacyTermiteBait) {
+  if (!legacyTermiteBait || !row || recurringServiceKey(row) !== 'termite_bait') return row;
+  if (typeof row.legacyTermiteBaitPercentDiscount === 'boolean' || lineFlagsBlockPercentDiscount(row)) return row;
+  return { ...row, legacyTermiteBaitPercentDiscount: true };
+}
+
 function withLegacyTermiteBaitFlag(services, estData) {
   if (!Array.isArray(services) || !services.length) return services;
   if (savedLegacyTermiteBaitPercentDiscountSignal(estData).legacyTermiteBaitPercentDiscount !== true) return services;
-  return services.map((svc) => (
-    svc && recurringServiceKey(svc) === 'termite_bait'
-      && typeof svc.legacyTermiteBaitPercentDiscount !== 'boolean'
-      && !lineFlagsBlockPercentDiscount(svc)
-      ? { ...svc, legacyTermiteBaitPercentDiscount: true }
-      : svc
-  ));
+  return services.map((svc) => annotateLegacyTermiteBaitRow(svc, true));
 }
 
 function recurringServiceReceivesManualDiscount(svc = {}) {
@@ -4577,6 +4577,7 @@ function mergeSupplementalRecurringRow(existing = {}, supplemental = {}) {
       'discountable',
       'discountEligible',
       'excludeFromPctDiscount',
+      'legacyTermiteBaitPercentDiscount',
       'discount',
       'pricingVersion',
       'pricingSource',
@@ -4589,10 +4590,13 @@ function mergeSupplementalRecurringRow(existing = {}, supplemental = {}) {
   return merged;
 }
 
-function recurringServicesWithSupplements(estResult = {}) {
+function recurringServicesWithSupplements(estResult = {}, estData = null) {
+  const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(estData || estResult).legacyTermiteBaitPercentDiscount === true;
   const recurring = estResult.recurring || {};
   const resultStats = estResult.results || {};
-  const services = Array.isArray(recurring.services) ? recurring.services.slice() : [];
+  const services = Array.isArray(recurring.services)
+    ? recurring.services.map((svc) => annotateLegacyTermiteBaitRow(svc, legacyTermiteBait))
+    : [];
   const indexByKey = new Map();
   services.forEach((svc, index) => {
     const key = recurringServiceKey(svc);
@@ -4645,6 +4649,7 @@ function recurringServicesWithSupplements(estResult = {}) {
         ? { ...(item.discount || {}), discountable: true }
         : item.discount;
       if (key === 'lawn_care' && itemDiscount) delete itemDiscount.policy;
+        const lineItem = annotateLegacyTermiteBaitRow(item, legacyTermiteBait);
       upsertSupplement(key, {
         service: key,
         // item.name carries the cadence for foam ("Recurring Foam Treatment
@@ -4682,13 +4687,16 @@ function recurringServicesWithSupplements(estResult = {}) {
         // Bond riders are hard-coded out of tier counting and the bundle %
         // discount — the raw engine line only carries discountable:false, so
         // the generic !== false defaults below would tier-count it.
-        waveGuardDiscountEligible: (isBondLine || isRentalLine || isMistingLine) ? false : recurringServiceReceivesTierDiscount(item),
-        waveGuardTierEligible: (isBondLine || isRentalLine || isMistingLine) ? false : (item.waveGuardTierEligible !== false && item.countsTowardWaveGuardTier !== false),
-        countsTowardWaveGuardTier: (isBondLine || isRentalLine || isMistingLine) ? false : (item.countsTowardWaveGuardTier !== false),
-        ...(isMistingLine ? { misting: mistingCustomerFacts(item) } : {}),
-        discountable: key === 'lawn_care' ? true : (isMistingLine ? false : (item.discountable ?? item.discount?.discountable)),
-        discountEligible: key === 'lawn_care' ? true : (isMistingLine ? false : item.discountEligible),
-        excludeFromPctDiscount: item.excludeFromPctDiscount,
+        waveGuardDiscountEligible: (isBondLine || isRentalLine || isMistingLine) ? false : recurringServiceReceivesTierDiscount(lineItem),
+        waveGuardTierEligible: (isBondLine || isRentalLine || isMistingLine) ? false : (lineItem.waveGuardTierEligible !== false && lineItem.countsTowardWaveGuardTier !== false),
+        countsTowardWaveGuardTier: (isBondLine || isRentalLine || isMistingLine) ? false : (lineItem.countsTowardWaveGuardTier !== false),
+        ...(isMistingLine ? { misting: mistingCustomerFacts(lineItem) } : {}),
+        discountable: key === 'lawn_care' ? true : (isMistingLine ? false : (lineItem.discountable ?? lineItem.discount?.discountable)),
+        discountEligible: key === 'lawn_care' ? true : (isMistingLine ? false : lineItem.discountEligible),
+        excludeFromPctDiscount: lineItem.excludeFromPctDiscount,
+        ...(typeof lineItem.legacyTermiteBaitPercentDiscount === 'boolean'
+          ? { legacyTermiteBaitPercentDiscount: lineItem.legacyTermiteBaitPercentDiscount }
+          : {}),
         // Billing-unit marker (2026-08-29): new rodent bait lines bill per
         // application; legacy lines never carry it and stay monthly-billed.
         ...(item.perApplicationBilled === true ? { perApplicationBilled: true } : {}),
@@ -20962,9 +20970,11 @@ function shapeFrequencyEntry(ladder, engineResult, engineInputs) {
       default: return svc;
     }
   };
+  const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(engineResult).legacyTermiteBaitPercentDiscount === true;
   const perServiceTreatments = lineItems
     .filter((li) => li && RECURRING_LINE_SERVICES.has(li.service))
-    .map((li) => {
+    .map((rawLi) => {
+      const li = annotateLegacyTermiteBaitRow(rawLi, legacyTermiteBait);
       const visits = Number(li.visitsPerYear ?? li.visits ?? li.frequency ?? li.appsPerYear);
       const netAnnual = firstPositiveNumber(li.annualAfterCredits, li.annualAfterDiscount, li.annual);
       const netPerTreatment = Number.isFinite(visits) && visits > 0 && netAnnual
@@ -24101,7 +24111,7 @@ function readV1Shape(estData) {
     : (Array.isArray(result.pestTiers) ? result.pestTiers : []);
 
   const recurring = result.recurring || {};
-  const services = withLegacyTermiteBaitFlag(recurringServicesWithSupplements(result), estData);
+  const services = recurringServicesWithSupplements(result, estData);
   if (pestTiers.length === 0 && services.length === 0) return null;
   return {
     pestTiers,
@@ -27788,9 +27798,13 @@ function resolvePricingEstResult(estData = {}) {
   return estData?.result || estData?.engineResult || estData || {};
 }
 
+function termiteBaitExclusionProp(key, row) {
+  return key === 'termite_bait' ? { excludeFromPctDiscount: !recurringServiceReceivesTierDiscount(row) } : {};
+}
+
 function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
   const estResult = resolvePricingEstResult(estData);
-  const recurringServices = withLegacyTermiteBaitFlag(recurringServicesWithSupplements(estResult), estData);
+  const recurringServices = recurringServicesWithSupplements(estResult, estData);
   const oneTimeBreakdown = payload.oneTimeBreakdown || normalizeOneTimeBreakdown(estData);
   const oneTimeItems = Array.isArray(oneTimeBreakdown?.items) ? oneTimeBreakdown.items : [];
   const serviceCategory = deriveServiceCategory(estData, recurringServices, oneTimeItems);
@@ -27882,7 +27896,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
       setupFee: (key === 'pest_control' || key === 'mosquito') ? waveGuardSetupFee : null,
       oneTimeBreakdown,
       quoteRequired: payload.quoteRequired === true,
-      ...(key === 'termite_bait' ? { excludeFromPctDiscount: !recurringServiceReceivesTierDiscount(soloRow) } : {}),
+      ...termiteBaitExclusionProp(key, soloRow),
     })];
   }
 
@@ -27940,7 +27954,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
           setupFee: key === 'pest_control' ? waveGuardSetupFee : null,
           oneTimeBreakdown,
           quoteRequired: payload.quoteRequired === true,
-          ...(key === 'termite_bait' ? { excludeFromPctDiscount: !recurringServiceReceivesTierDiscount(recurringService) } : {}),
+          ...termiteBaitExclusionProp(key, recurringService),
         });
       }).filter(Boolean);
 

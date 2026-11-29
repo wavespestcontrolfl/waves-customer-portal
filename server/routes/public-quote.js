@@ -3437,14 +3437,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
               ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean'
                 ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane }
                 : {}),
-              // Specialty prices (bed bug rooms, mosquito above 2 acres, wasp level; 2026-11-26): ONE stamp.
-              ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean'
-                ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
-                : {}),
-              // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...(typeof estimate.pricingMetadata.legacyTermiteBaitPercentDiscount === 'boolean'
-                ? { legacyTermiteBaitPercentDiscount: estimate.pricingMetadata.legacyTermiteBaitPercentDiscount }
-                : {}),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, [
+                'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount',
+              ]),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3453,14 +3448,11 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             service: item.service,
             name: item.name || item.label || item.displayName,
             ...(typeof item.legacyPricingRules === 'boolean' ? { legacyPricingRules: item.legacyPricingRules } : {}),
-            ...(typeof item.legacyTwoStoryRoof === 'boolean' ? { legacyTwoStoryRoof: item.legacyTwoStoryRoof } : {}),
-            ...(typeof item.legacyWdoFlat === 'boolean' ? { legacyWdoFlat: item.legacyWdoFlat } : {}),
-            ...(typeof item.legacyOneTimePestBuffer === 'boolean' ? { legacyOneTimePestBuffer: item.legacyOneTimePestBuffer } : {}),
-            ...(typeof item.legacyPestAboveTable === 'boolean' ? { legacyPestAboveTable: item.legacyPestAboveTable } : {}),
-            ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
-            ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
-            ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...(typeof item.legacyTermiteBaitPercentDiscount === 'boolean' ? { legacyTermiteBaitPercentDiscount: item.legacyTermiteBaitPercentDiscount } : {}),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, [
+              'legacyTwoStoryRoof', 'legacyWdoFlat', 'legacyOneTimePestBuffer',
+              'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126',
+              'legacyTermiteBaitPercentDiscount',
+            ]),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,
