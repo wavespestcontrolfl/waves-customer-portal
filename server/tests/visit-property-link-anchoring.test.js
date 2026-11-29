@@ -60,6 +60,18 @@ describe('data-hygiene: quote-booked visit links via the quote\'s own address', 
     expect(normalizationCandidatesForScheduledService({ visit: quoteVisit({ quote_address: '17005 1st Dr E, Bradenton' }), properties: SOLE })).toEqual([]);
   });
 
+  test('unit identity is preserved: same unit links, different or missing unit never links', () => {
+    const unitProp = [{ id: 'prop-u4', address_line1: '123 Main Street', address_line2: 'Unit 4', city: 'Bradenton', zip: '34231' }];
+    const q = (addr) => quoteVisit({ quote_address: addr });
+    const same = normalizationCandidatesForScheduledService({ visit: q('123 Main St Apt 4, Bradenton, FL 34231, USA'), properties: unitProp });
+    expect(same).toHaveLength(1);
+    expect(same[0].proposed_value).toBe('prop-u4');
+    expect(normalizationCandidatesForScheduledService({ visit: q('123 Main St Apt 5, Bradenton, FL 34231, USA'), properties: unitProp })).toEqual([]);
+    expect(normalizationCandidatesForScheduledService({ visit: q('123 Main St, Bradenton, FL 34231, USA'), properties: unitProp })).toEqual([]);
+    const noUnitProp = [{ id: 'prop-m', address_line1: '123 Main St', address_line2: null, city: 'Bradenton', zip: '34231' }];
+    expect(normalizationCandidatesForScheduledService({ visit: q('123 Main St Apt 4, Bradenton, FL 34231, USA'), properties: noUnitProp })).toEqual([]);
+  });
+
   test('multi-property customers never link, even on an exact quote match', () => {
     const two = [...SOLE, { id: 'prop-2', address_line1: '900 Gulf Blvd', address_line2: null, city: 'Bradenton', zip: '34212' }];
     expect(normalizationCandidatesForScheduledService({ visit: quoteVisit(), properties: two })).toEqual([]);

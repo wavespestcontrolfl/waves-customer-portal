@@ -480,10 +480,14 @@ function findQuoteAddressMatch({ visit, properties }) {
   const quote = parseQuoteAddress(visit.quote_address);
   if (!quote) return null;
   const [property] = properties;
-  const quoteStreet = streetKey(quote.line1);
   const quoteZip = normalizeZip(quote.zip);
-  if (!quoteStreet || !quoteZip) return null;
-  if (quoteStreet !== streetKey(property.address_line1) || quoteZip !== normalizeZip(property.zip)) return null;
+  const propertyZip = normalizeZip(property.zip);
+  if (!streetKey(quote.line1) || !quoteZip || quoteZip !== propertyZip) return null;
+  // addressKey keeps unit identity (inline "Apt 4" == line2 "Unit 4"), so a
+  // quote for one unit never links to a different unit or a unit-less property.
+  const quoteKey = addressKey({ address_line1: quote.line1, address_line2: null, city: '', zip: quoteZip });
+  const propertyKey = addressKey({ address_line1: property.address_line1, address_line2: property.address_line2, city: '', zip: propertyZip });
+  if (!quoteKey || quoteKey !== propertyKey) return null;
   return { property, match_kind: 'quote_address_sole_property' };
 }
 
