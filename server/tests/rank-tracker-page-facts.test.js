@@ -123,15 +123,22 @@ describe('checkKeyword', () => {
     expect(JSON.parse(mockInserted[0].serp_features)).toEqual({});
   });
 
-  test('finds Waves and rivals through repaired google.com/url?q= wrappers, captures map pack rank, and parses AI Overview references', async () => {
+  test('finds Waves and rivals through repaired google.com/url?q= wrappers, captures map pack rank, and distinguishes AIO citations from top-level references', async () => {
     dataforseo.serpOrganic.mockResolvedValue(page([
       {
         type: 'ai_overview',
         references: [
-          { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/pest-control-bradenton-fl/', title: 'Pest Control in Bradenton, FL' },
           { domain: 'www.orkin.com', url: 'https://www.orkin.com/locations/florida-pest-control', title: 'Orkin FL' },
         ],
-        items: [],
+        items: [
+          {
+            type: 'ai_overview_element',
+            text: 'Local pest control providers in Bradenton include Waves Pest Control.',
+            references: [
+              { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/pest-control-bradenton-fl/', title: 'Pest Control in Bradenton, FL' },
+            ],
+          },
+        ],
       },
       {
         type: 'local_pack',
@@ -163,8 +170,33 @@ describe('checkKeyword', () => {
     expect(mockInserted[0].organic_position).toBe(6);
     expect(mockInserted[0].map_pack_position).toBe(2);
     expect(mockInserted[0].ai_overview_cited).toBe(true);
-    expect(JSON.parse(mockInserted[0].ai_overview_sources)).toHaveLength(2);
+    const savedSources = JSON.parse(mockInserted[0].ai_overview_sources);
+    expect(savedSources).toHaveLength(2);
+    expect(savedSources[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
+    expect(savedSources[1]).toMatchObject({ domain: 'orkin.com', cited: false });
     expect(JSON.parse(mockInserted[0].competitor_positions)).toEqual([{ domain: 'turnerpest.com', position: 3 }]);
+  });
+
+  test('top-level aio.references without an answer-element citation keeps source metadata without marking wavesCited true', () => {
+    const { extractAiOverviewSources } = tracker._private;
+    const res = extractAiOverviewSources({
+      type: 'ai_overview',
+      references: [
+        { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/pest-control-bradenton-fl/', title: 'Waves Bradenton' },
+      ],
+      items: [
+        {
+          type: 'ai_overview_element',
+          text: 'General pest control answer.',
+          references: [{ domain: 'www.orkin.com', url: 'https://www.orkin.com/fl', title: 'Orkin' }],
+        },
+      ],
+    });
+    expect(res.wavesCited).toBe(false);
+    expect(res.sources).toEqual([
+      expect.objectContaining({ domain: 'orkin.com', cited: true }),
+      expect.objectContaining({ domain: 'wavespestcontrol.com', cited: false }),
+    ]);
   });
 
   test('findMapPackPosition supports flat local_pack entries, skips paid ads, and resolves target URLs cleanly', () => {

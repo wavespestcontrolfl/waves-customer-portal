@@ -99,7 +99,7 @@ function findAiOverview(items) {
     || null;
 }
 
-function pushAioSource(seen, sources, raw) {
+function pushAioSource(seen, sources, raw, cited) {
   if (!raw || typeof raw !== 'object') return;
   const url = typeof raw.url === 'string' ? raw.url : null;
   const host = resolveItemHost({ domain: raw.domain, url });
@@ -108,31 +108,40 @@ function pushAioSource(seen, sources, raw) {
   if (seen.has(key)) return;
   seen.add(key);
   const snippet = String(raw.text || raw.snippet || raw.description || raw.title || '').substring(0, 200);
-  sources.push({ domain: host || raw.domain || '', url, snippet });
+  sources.push({ domain: host || raw.domain || '', url, snippet, cited });
+}
+
+function isWavesSource(source) {
+  return domainMatches(source.domain, 'wavespestcontrol.com') || Boolean(source.url && isOwnedUrl(source.url));
 }
 
 function extractAiOverviewSources(aio) {
   if (!aio || typeof aio !== 'object') return { sources: [], wavesCited: false };
   const seen = new Set();
   const sources = [];
-  const addAll = (arr) => {
+  const addAll = (arr, cited) => {
     if (!Array.isArray(arr)) return;
-    for (const r of arr) pushAioSource(seen, sources, r);
+    for (const r of arr) pushAioSource(seen, sources, r, cited);
   };
-  addAll(aio.references);
+  // Walk answer elements first so cited URLs are marked cited: true before
+  // top-level aio.references (potential sources Google may have consulted).
   const walk = (nodes) => {
     if (!Array.isArray(nodes)) return;
     for (const node of nodes) {
       if (!node || typeof node !== 'object') continue;
-      addAll(node.references);
-      addAll(node.links);
-      if (node.domain || node.url) pushAioSource(seen, sources, node);
+      addAll(node.references, true);
+      addAll(node.links, true);
+      addAll(node.images, true);
+      if (node.domain || node.url) pushAioSource(seen, sources, node, true);
       walk(node.items);
       walk(node.components);
     }
   };
   walk(aio.items);
-  const wavesCited = sources.some((s) => domainMatches(s.domain, 'wavespestcontrol.com') || (s.url && isOwnedUrl(s.url)));
+  addAll(aio.references, false);
+  // Match aio-pinned-capture.js / llm-mention-prober.js: only answer-element
+  // citations prove Waves was cited; top-level references stay metadata only.
+  const wavesCited = sources.some((s) => s.cited && isWavesSource(s));
   return { sources, wavesCited };
 }
 

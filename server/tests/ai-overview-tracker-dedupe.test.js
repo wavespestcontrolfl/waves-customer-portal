@@ -64,7 +64,7 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(mockUpdates).toHaveLength(0);
   });
 
-  test('falls back to DataForSEO only when today row is missing and parses aio.references', async () => {
+  test('falls back to DataForSEO only when today row is missing and counts answer-element citations', async () => {
     let calls = 0;
     mockHistoryRow = (whereArg) => {
       if (whereArg && whereArg.check_date) return null; // no row for today
@@ -77,9 +77,15 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
           items: [{
             type: 'ai_overview',
             references: [
-              { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/termite-control-sarasota-fl/', title: 'Termite Control Sarasota' },
+              { domain: 'www.orkin.com', url: 'https://www.orkin.com/fl', title: 'Orkin' },
             ],
-            items: [],
+            items: [{
+              type: 'ai_overview_element',
+              text: 'Waves Pest Control handles Sarasota termites.',
+              references: [
+                { domain: 'www.wavespestcontrol.com', url: 'https://www.wavespestcontrol.com/termite-control-sarasota-fl/', title: 'Termite Control Sarasota' },
+              ],
+            }],
           }],
         }],
       }],
@@ -91,6 +97,6 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(2);
     expect(mockUpdates).toHaveLength(2);
     expect(mockUpdates[0].ai_overview_cited).toBe(true);
-    expect(JSON.parse(mockUpdates[0].ai_overview_sources)[0].domain).toBe('wavespestcontrol.com');
+    expect(JSON.parse(mockUpdates[0].ai_overview_sources)[0]).toMatchObject({ domain: 'wavespestcontrol.com', cited: true });
   });
 });
