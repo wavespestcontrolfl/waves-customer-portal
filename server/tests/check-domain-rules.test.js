@@ -1740,6 +1740,35 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/iife-unsafe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return (r => r.content[0].text)(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/iife-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText } = require('./llm/deep');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return (r => anthropicText(r))(response);
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/iife-ternary-unsafe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText } = require('./llm/deep');
+        async function run(client, flag) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return (flag ? (r => anthropicText(r)) : (r => r.content[0].text))(response);
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -2211,20 +2240,41 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-iife-unsafe.js', `
+        const cron = require('node-cron');
+        (schedule => schedule('0 8 * * *', () => {}))(cron.schedule);
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-iife-safe.js', `
+        const cron = require('node-cron');
+        (schedule => schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' }))(cron.schedule);
+      `)).toEqual([]);
     });
   });
 
   describe('no-virtual-mock-real-module', () => {
     const sampleTestPath = path.join(__dirname, 'sample-virtual.test.js');
 
-    test('flags { virtual: true } on real installed packages, relative JS, package entry points, jest.doMock, and extensionless JSX modules', () => {
+    test('flags { virtual: true } on real installed packages, relative JS, package entry points, jest.doMock, quoted keys, and extensionless JSX modules', () => {
       const hits = checkVirtualMocksInSource(sampleTestPath, `
         jest.mock('@anthropic-ai/sdk', () => jest.fn(), { virtual: true });
         jest.mock('../utils/date-only', () => ({}), { virtual: true });
         jest.doMock('../utils/date-only', () => ({}), { virtual: true });
+        jest.mock('../utils/date-only', () => ({}), { 'virtual': true });
+        jest.mock('../utils/date-only', () => ({}), { "virtual": true });
+        jest.mock('../utils/date-only', () => ({}), { ['virtual']: true });
         jest.mock('../../packages/blog-schema', () => ({}), { virtual: true });
       `);
-      expect(hits.map((h) => h.spec)).toEqual(['@anthropic-ai/sdk', '../utils/date-only', '../utils/date-only', '../../packages/blog-schema']);
+      expect(hits.map((h) => h.spec)).toEqual([
+        '@anthropic-ai/sdk',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../../packages/blog-schema',
+      ]);
 
       const clientSampleTest = path.join(__dirname, '../../client/src/lib/sample.test.js');
       const jsxHits = checkVirtualMocksInSource(clientSampleTest, `

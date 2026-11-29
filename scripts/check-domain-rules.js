@@ -163,7 +163,7 @@ const CONTENT_PRECHECK_RX = /\bcontent\b/;
 const RAW_ANTHROPIC_PRECHECK_RX = /(?:\bmessages\b[\s\S]{0,40}\b(?:create|stream)\b|\bfinalMessage\b|\bcreateIbMessage\b)/;
 const CRON_PRECHECK_RX = /(?:\.schedule\s*\(|\[['"`]schedule['"`]\]|node-cron|scheduled-cron)/;
 const CRON_MODULE_SPEC_RX = /^(?:node-cron|(?:.*\/)?scheduled-cron(?:\.[cm]?js)?)$/;
-const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\s*:/;
+const VIRTUAL_OPT_PRECHECK_RX = /\bvirtual\b/;
 const ET_TIMEZONE = 'America/New_York';
 
 function matchLines(src, regex) {
@@ -1223,27 +1223,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const analyzePromiseCallback = (cb, argSnaps, callNode, recordReturn = true) => {
-    if (!cb) return;
-    if (cb.type === 'ArrowFunctionExpression' || cb.type === 'FunctionExpression') {
-      const p0 = cb.params?.[0];
-      const target = p0?.type === 'AssignmentPattern' ? p0.left : p0;
-      const taint = argSnaps.length
-        ? taintFromOrigins(target, 0, argSnaps[0].isRawResp, argSnaps[0].isRawContent)
-        : null;
-      const isolated = cloneScopes(scopes);
-      const fnScope = newAnthropicScope(true);
-      isolated.push(fnScope);
-      for (const p of (cb.params || [])) bindPatternClean(p, fnScope);
-      if (taint) applyHelperParamTaint(taint, fnScope, recordHit);
-      const res = runIsolatedFnBody(isolated, null, cb.body, scopes.length);
-      if (recordReturn) recordCallReturnOrigin(callReturnOrigins, callNode, res);
-      applyHelperEffects(res, scopes.length, true);
-      return;
-    }
-    if (cb.type === 'Identifier') {
-      for (const entry of lookupLocalFnEntries(scopes, cb.name)) {
-        invokeLocalHelper(entry, argSnaps, 'deferred', recordReturn ? callNode : null);
-      }
+    for (const entry of resolveFnNodes(cb, scopes)) {
+      invokeLocalHelper(entry, argSnaps, 'deferred', recordReturn ? callNode : null);
     }
   };
 
@@ -1663,7 +1644,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const walkCall = (node) => {
     walk(node.callee);
-    const calleeEntries = node.callee?.type === 'Identifier' ? lookupLocalFnEntries(scopes, node.callee.name) : [];
+    const calleeEntries = resolveFnNodes(node.callee, scopes);
     const receiverSnap = snapshotPromiseReceiver(node.callee);
     const beforeOpt = node.type === 'OptionalCallExpression' ? cloneScopes(scopes) : null;
     const argSnaps = [];
@@ -2475,34 +2456,9 @@ function checkCronTimezone(file, src, ast) {
     );
   };
 
-  const bindCronCbParams = (cb, fnScope, snap0) => {
-    for (const p of (cb.params || [])) bindCronPatternClean(p, fnScope);
-    if (!snap0 || !cb.params?.length) return;
-    const p0 = cb.params[0];
-    const target = p0.type === 'AssignmentPattern' ? p0.left : p0;
-    const taint = cronTaintFromKind(target, 0, snap0.kind);
-    if (taint) recordCronBinding(taint.pattern, taint.kind, fnScope, false);
-    if (target?.type === 'Identifier' && snap0.fns.length) addLocalFns(fnScope, target.name, snap0.fns);
-  };
-
   const analyzeCronPromiseCb = (cb, argSnaps, callNode, recordReturn) => {
-    if (!cb) return;
-    if (cb.type === 'ArrowFunctionExpression' || cb.type === 'FunctionExpression') {
-      const isolated = cloneCronScopes(scopes);
-      const fnScope = newCronScope(true);
-      isolated.push(fnScope);
-      bindCronCbParams(cb, fnScope, argSnaps[0] || null);
-      const res = runIsolatedCronBody(isolated, null, cb.body, scopes.length);
-      if (recordReturn && res?.returnKind) {
-        callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | res.returnKind);
-      }
-      applyCronHelperEffects(res, scopes.length, true);
-      return;
-    }
-    if (cb.type === 'Identifier') {
-      for (const entry of lookupLocalFnEntries(scopes, cb.name)) {
-        invokeCronHelper(entry, argSnaps, recordReturn ? callNode : null, 'deferred');
-      }
+    for (const entry of resolveFnNodes(cb, scopes)) {
+      invokeCronHelper(entry, argSnaps, recordReturn ? callNode : null, 'deferred');
     }
   };
 
@@ -2551,7 +2507,7 @@ function checkCronTimezone(file, src, ast) {
   const walkCronCall = (node) => {
     walk(node.callee);
     const calleeKind = evalCronKind(node.callee, scopes, callReturnKinds);
-    const calleeEntries = node.callee?.type === 'Identifier' ? lookupLocalFnEntries(scopes, node.callee.name) : [];
+    const calleeEntries = resolveFnNodes(node.callee, scopes);
     const receiverSnap = snapshotCronPromiseReceiver(node.callee);
     const beforeOpt = node.type === 'OptionalCallExpression' ? cloneCronScopes(scopes) : null;
     const argSnaps = [];
