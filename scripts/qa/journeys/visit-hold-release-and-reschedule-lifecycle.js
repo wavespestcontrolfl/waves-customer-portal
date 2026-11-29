@@ -1,0 +1,123 @@
+'use strict';
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const { etDateString, addETDays } = require('../../../server/utils/datetime-et');
+const { insertVisit } = require('../fixtures');
+
+// Full visit-hold lifecycle against real HTTP + Postgres + reminder sweep:
+// another tech cannot hold someone else's visit; a held visit leaves the active
+// day feed, joins /on-hold, stays quiet during appointment-reminders, refuses
+// release with 409 SLOT_TAKEN when another visit takes its hour, and clears its
+// hold atomically when the office reschedules it to an open slot.
+module.exports = {
+  name: 'visit-hold-release-and-reschedule-lifecycle',
+  async run(ctx) {
+    const { page, db, fixture, baseUrl, json, runJob } = ctx;
+    const adminHeaders = { Authorization: `Bearer ${ctx.adminToken}` };
+    const techHeaders = { Authorization: `Bearer ${ctx.techToken}` };
+    const otherTechHeaders = { Authorization: `Bearer ${ctx.otherTechToken}` };
+
+    const id = fixture.holdAppointmentId;
+    const blockerId = fixture.holdBlockerAppointmentId;
+    // Two days out at 1:00 PM ET sits inside the 72h reminder band (distinct from
+    // reminderAppointmentId at 12:00 PM ET, which already fired in the prior journey).
+    const holdDate = etDateString(addETDays(new Date(), 2));
+
+    await insertVisit(db, fixture, {
+      id,
+      scheduledDate: holdDate,
+      windowStart: '13:00:00',
+      created_at: addETDays(new Date(), -7),
+    });
+
+    // 1. Ownership fence: another technician cannot hold a visit they do not own.
+    const foreignHold = await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold`, {
+      headers: otherTechHeaders,
+      data: { note: 'Unauthorized hold attempt' },
+    });
+    assert.equal(foreignHold.status(), 404, 'Unrelated technician must not hold another tech visit');
+
+    // 2. Owning technician (or office) puts the visit on hold; repeat call is idempotent.
+    const held = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold`, {
+      headers: techHeaders,
+      data: { note: 'Customer will call when ready' },
+    }));
+    assert.equal(held.success, true);
+    assert.equal(held.changed, true);
+    assert.ok(held.heldAt, 'heldAt timestamp must be stamped');
+
+    const heldAgain = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold`, {
+      headers: adminHeaders,
+      data: { note: 'Repeat hold' },
+    }));
+    assert.equal(heldAgain.changed, false, 'Holding an already-held visit must be idempotent');
+
+    const heldRow = await db('scheduled_services').where({ id }).first('status', 'held_at', 'hold_released_at', 'hold_note');
+    assert.equal(heldRow.status, 'confirmed', 'Hold keeps status confirmed so plan counts stay accurate');
+    assert.ok(heldRow.held_at, 'held_at must be populated');
+    assert.equal(heldRow.hold_released_at, null);
+    assert.equal(heldRow.hold_note, 'Customer will call when ready');
+
+    // 3. Held visit appears on /on-hold and disappears from the active day schedule feed.
+    const onHold = await json(await page.request.get(`${baseUrl}/api/admin/schedule/on-hold`, { headers: adminHeaders }));
+    assert.equal(onHold.enabled, true);
+    assert.ok((onHold.visits || []).some((v) => String(v.id) === String(id)), 'Held visit must appear in /on-hold');
+
+    const adminDay = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${holdDate}`, { headers: adminHeaders }));
+    const adminDayRows = Array.isArray(adminDay) ? adminDay : (adminDay.services || adminDay.appointments || []);
+    assert.equal(adminDayRows.some((v) => String(v.id) === String(id)), false, 'Held visit must not appear on admin day feed');
+
+    const techDay = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${holdDate}`, { headers: techHeaders }));
+    const techDayRows = Array.isArray(techDay) ? techDay : (techDay.services || techDay.appointments || []);
+    assert.equal(techDayRows.some((v) => String(v.id) === String(id)), false, 'Held visit must not appear on tech day feed');
+
+    // 4. Held visit receives zero reminder SMS during the reminder job.
+    const readCaptures = () => fs.readFileSync(ctx.captureFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const beforeCount = readCaptures().length;
+    const sweep = await runJob('appointment-reminders');
+    assert.equal(sweep.errors, 0);
+    assert.equal(sweep.sent72h, 0, 'Held visit inside 72h band must not trigger 72h reminder');
+    assert.equal(sweep.sent24h, 0, 'Held visit inside 72h band must not trigger 24h reminder');
+    const newTexts = readCaptures().slice(beforeCount).filter((entry) => entry.kind === 'sms');
+    assert.equal(newTexts.length, 0, 'Zero reminder SMS may be sent for a held visit');
+
+    // 5. Another booking occupies the freed hour -> direct hold release refuses with 409 SLOT_TAKEN.
+    await insertVisit(db, fixture, {
+      id: blockerId,
+      customer_id: fixture.siblingCustomerId,
+      scheduledDate: holdDate,
+      windowStart: '13:00:00',
+    });
+    const blockedRelease = await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold/release`, {
+      headers: adminHeaders,
+    });
+    const blockedBody = await json(blockedRelease, 409);
+    assert.equal(blockedBody.code, 'SLOT_TAKEN', 'Releasing into an occupied slot must fail with SLOT_TAKEN');
+    const stillHeld = await db('scheduled_services').where({ id }).first('held_at');
+    assert.ok(stillHeld.held_at, 'Visit must remain held after SLOT_TAKEN refusal');
+
+    // 6. Office reschedule moves the visit to an open slot and releases the hold atomically.
+    const moved = await json(await page.request.post(`${baseUrl}/api/admin/dispatch/${id}/reschedule`, {
+      headers: adminHeaders,
+      data: { newDate: fixture.nextDate, newWindow: { start: '14:00' }, notifyCustomer: false },
+    }));
+    assert.ok(moved, 'Office reschedule must succeed');
+
+    const afterRow = await db('scheduled_services')
+      .where({ id })
+      .first('held_at', 'hold_released_at', 'window_start', db.raw('scheduled_date::text AS scheduled_date'));
+    assert.equal(afterRow.scheduled_date, fixture.nextDate);
+    assert.equal(afterRow.window_start, '14:00:00');
+    assert.equal(afterRow.held_at, null, 'Office reschedule must clear held_at atomically');
+    assert.ok(afterRow.hold_released_at, 'Office reschedule must stamp hold_released_at');
+
+    const onHoldAfter = await json(await page.request.get(`${baseUrl}/api/admin/schedule/on-hold`, { headers: adminHeaders }));
+    assert.equal((onHoldAfter.visits || []).some((v) => String(v.id) === String(id)), false, 'Rescheduled visit must leave /on-hold');
+
+    return {
+      holdAppointmentId: id,
+      slotTakenCode: blockedBody.code,
+      rescheduledDate: afterRow.scheduled_date,
+    };
+  },
+};
