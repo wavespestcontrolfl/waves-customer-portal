@@ -315,6 +315,26 @@ function neighboursOf(chain, visit, home = HQ) {
   return { prev: (located[at - 1] || { geo: home }).geo, stop: located[at].geo, next: (located[at + 1] || { geo: home }).geo };
 }
 
+function stopIdsOf(stop) {
+  if (!stop) return [];
+  const raw = stop.memberIds || stop.coIds || (stop.id != null ? [stop.id] : []);
+  return raw.filter((id) => id != null).map(String);
+}
+
+// Immediate prev/next stop IDs around `visit` in the placed chain (keeps
+// unlocated stops in place so an unlocated stop between two co-located
+// visits is never silently skipped as adjacent).
+function adjacentRouteStopIds(otherStops, visit) {
+  if (!visit) return { prevIds: [], nextIds: [] };
+  const chain = chainWithVisit(physicalStops(otherStops), visit);
+  const at = chain.findIndex((s) => s.id === visit.id || (s.memberIds || []).includes(visit.id));
+  if (at < 0) return { prevIds: [], nextIds: [] };
+  return {
+    prevIds: stopIdsOf(chain[at - 1]),
+    nextIds: stopIdsOf(chain[at + 1]),
+  };
+}
+
 /**
  * "Same area already on that day" — the share (0..1) of `otherStops` within
  * CLUSTER_RADIUS_MILES of `geo`. Replaces the stop-count density term (same
@@ -341,6 +361,7 @@ module.exports = {
   chainDriveMinutes,
   routeCost,
   routeOrderCovers,
+  adjacentRouteStopIds,
   clusterShare,
   physicalStops,
   _internals: { physicalStops, chainWithVisit, insertByWindow, insertByRouteOrder, groupUnit, sumPlanningMinutes },

@@ -820,6 +820,7 @@ async function createVisitCompletionInvoice(packetId, database = db) {
 module.exports = {
   createVisitCompletionInvoice,
   deferredSetupClaimStillQueued,
+  memberHasUnrecordedChemicalAddOn,
   _test: {
     memberBillingEligibility,
     acceptanceTaxRefusal,
