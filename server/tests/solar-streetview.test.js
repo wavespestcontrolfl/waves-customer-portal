@@ -5,10 +5,29 @@ jest.mock('../services/logger', () => ({
   debug: jest.fn(),
 }));
 
+const mockDbCounts = new Map();
+const mockDbRaw = jest.fn(async (sql, params) => {
+  expect(sql).toContain('INSERT INTO public_llm_daily_usage');
+  expect(sql).toContain('WHERE public_llm_daily_usage.count < ?');
+  const [bucket, day, cap] = params;
+  const key = `${bucket}|${day}`;
+  const current = mockDbCounts.get(key) || 0;
+  if (current >= cap) return { rows: [] };
+  const next = current + 1;
+  mockDbCounts.set(key, next);
+  return { rows: [{ count: next }] };
+});
+
+jest.mock('../models/db', () => ({
+  raw: (...args) => mockDbRaw(...args),
+}));
+
 const {
   SQFT_PER_SQM,
   DEFAULT_SOLAR_MONTHLY_CAP,
   DEFAULT_STREETVIEW_MONTHLY_CAP,
+  SOLAR_QUOTA_BUCKET,
+  STREETVIEW_QUOTA_BUCKET,
   fetchSolarBuildingInsights,
   fetchStreetViewContext,
   getMonthlyUsage,
@@ -18,13 +37,16 @@ const {
 const ORIGINAL_ENV = {
   GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY,
   GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+  NODE_ENV: process.env.NODE_ENV,
 };
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDbCounts.clear();
   _resetMonthlyCounters();
   process.env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
   delete process.env.GOOGLE_API_KEY;
+  process.env.NODE_ENV = 'test';
 });
 
 afterAll(() => {
@@ -251,5 +273,76 @@ describe('fetchStreetViewContext', () => {
     expect(await fetchStreetViewContext(27.3, -82.5, { monthlyCap: 1 })).toBeNull();
     const imageCalls = global.fetch.mock.calls.filter(([u]) => String(u).includes('/maps/api/streetview?'));
     expect(imageCalls).toHaveLength(1);
+  });
+});
+
+describe('persistent monthly quota across restarts and DB failures', () => {
+  it('persists Solar and Street View monthly counts across simulated process restarts', async () => {
+    const fakeJpeg = Buffer.from('img');
+    global.fetch = jest.fn((url) => {
+      const target = String(url);
+      if (target.includes('solar.googleapis.com')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ solarPotential: { wholeRoofStats: { groundAreaMeters2: 150 } } }),
+        });
+      }
+      if (target.includes('/streetview/metadata')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'OK', pano_id: 'p1' }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => fakeJpeg.buffer.slice(fakeJpeg.byteOffset, fakeJpeg.byteOffset + fakeJpeg.byteLength),
+      });
+    });
+
+    const nov = new Date('2026-11-18T12:00:00Z');
+    // Process 1 consumes the full monthly cap for both SKUs
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 1, now: nov })).not.toBeNull();
+    expect(await fetchStreetViewContext(27.3, -82.5, { monthlyCap: 1, now: nov })).not.toBeNull();
+    expect(mockDbCounts.get(`${SOLAR_QUOTA_BUCKET}|2026-11-01`)).toBe(1);
+    expect(mockDbCounts.get(`${STREETVIEW_QUOTA_BUCKET}|2026-11-01`)).toBe(1);
+
+    // Simulate process restart: clear in-memory counters while shared DB retains counts
+    _resetMonthlyCounters();
+    expect(getMonthlyUsage(nov)).toEqual({ monthKey: '2026-11', solar: 0, streetView: 0 });
+
+    // Process 2 must STILL be blocked by the shared DB counter
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 1, now: nov })).toBeNull();
+    expect(await fetchStreetViewContext(27.3, -82.5, { monthlyCap: 1, now: nov })).toBeNull();
+
+    const solarCalls = global.fetch.mock.calls.filter(([u]) => String(u).includes('solar.googleapis.com'));
+    const svImageCalls = global.fetch.mock.calls.filter(([u]) => String(u).includes('/maps/api/streetview?'));
+    expect(solarCalls).toHaveLength(1);
+    expect(svImageCalls).toHaveLength(1);
+  });
+
+  it('falls back to in-memory quota in non-production when DB is unavailable', async () => {
+    const failingDb = { raw: jest.fn().mockRejectedValue(new Error('db offline')) };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ solarPotential: { wholeRoofStats: { groundAreaMeters2: 120 } } }),
+    });
+
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 1, db: failingDb })).not.toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 1, db: failingDb })).toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed in production when DB quota reservation fails', async () => {
+    process.env.NODE_ENV = 'production';
+    const failingDb = { raw: jest.fn().mockRejectedValue(new Error('db offline')) };
+    global.fetch = jest.fn();
+
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 10, db: failingDb })).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 });

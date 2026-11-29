@@ -6,9 +6,13 @@
  * Street View Static (gated behind a free metadata availability preflight).
  *
  * Safety guardrails:
- *  - In-memory monthly per-SKU call caps sit safely below Google Maps Platform's
- *    10,000/month free tiers (default 8,000/month each) so Waves never incurs
- *    surprise charges.
+ *  - Monthly per-SKU call caps sit safely below Google Maps Platform's
+ *    10,000/month free tiers (default 8,000/month each) and are reserved
+ *    atomically in Postgres (`public_llm_daily_usage`, keyed by SKU bucket and
+ *    UTC billing month start date) so counts persist across restarts and
+ *    multiple replicas. In production, DB reservation failures fail closed;
+ *    in non-production/test environments without a live DB, an in-memory
+ *    fallback counter is used.
  *  - Every network call is timeout-guarded and returns `null` on 403/404/429,
  *    quota exhaustion, or transport failure without breaking the quote flow.
  *  - API keys are never logged or returned to callers.
@@ -20,6 +24,13 @@ const SQFT_PER_SQM = 10.7639;
 const DEFAULT_SOLAR_MONTHLY_CAP = 8000;
 const DEFAULT_STREETVIEW_MONTHLY_CAP = 8000;
 const DEFAULT_TIMEOUT_MS = 5000;
+
+const SOLAR_QUOTA_BUCKET = 'google-solar-monthly';
+const STREETVIEW_QUOTA_BUCKET = 'google-streetview-monthly';
+const QUOTA_BUCKETS = {
+  solar: SOLAR_QUOTA_BUCKET,
+  streetView: STREETVIEW_QUOTA_BUCKET,
+};
 
 const SOLAR_ENDPOINT = 'https://solar.googleapis.com/v1/buildingInsights:findClosest';
 const STREETVIEW_METADATA_ENDPOINT = 'https://maps.googleapis.com/maps/api/streetview/metadata';
@@ -37,6 +48,10 @@ function currentMonthKey(now = new Date()) {
   return `${year}-${month}`;
 }
 
+function monthStartDate(now = new Date()) {
+  return `${currentMonthKey(now)}-01`;
+}
+
 function syncMonthBucket(now = new Date()) {
   const key = currentMonthKey(now);
   if (monthlyState.monthKey !== key) {
@@ -46,11 +61,55 @@ function syncMonthBucket(now = new Date()) {
   }
 }
 
-function tryConsumeMonthlyQuota(bucket, cap, now = new Date()) {
+function tryConsumeInMemoryQuota(bucket, cap, now = new Date()) {
+  if (cap <= 0) return false;
   syncMonthBucket(now);
   if (monthlyState[bucket] >= cap) return false;
   monthlyState[bucket] += 1;
   return true;
+}
+
+function resolveDb(options = {}) {
+  if (options.db !== undefined) return options.db;
+  try {
+    return require('../models/db');
+  } catch {
+    return null;
+  }
+}
+
+async function tryConsumeMonthlyQuota(bucket, cap, options = {}) {
+  if (cap <= 0) return false;
+  const now = options.now || new Date();
+  const db = resolveDb(options);
+
+  if (db && typeof db.raw === 'function') {
+    try {
+      const dbBucket = QUOTA_BUCKETS[bucket];
+      const result = await db.raw(
+        `INSERT INTO public_llm_daily_usage (bucket, day, count)
+         VALUES (?, ?::date, 1)
+         ON CONFLICT (bucket, day)
+         DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()
+         WHERE public_llm_daily_usage.count < ?
+         RETURNING count`,
+        [dbBucket, monthStartDate(now), cap],
+      );
+      const count = Number(result?.rows?.[0]?.count);
+      if (!Number.isFinite(count)) return false;
+      syncMonthBucket(now);
+      monthlyState[bucket] = Math.max(monthlyState[bucket], count);
+      return true;
+    } catch (err) {
+      logger.warn(`Solar/StreetView monthly quota DB reservation failed (${bucket}): ${err.message}`);
+      if (process.env.NODE_ENV === 'production') return false;
+    }
+  } else if (process.env.NODE_ENV === 'production') {
+    logger.warn(`Solar/StreetView monthly quota DB unavailable in production (${bucket}); failing closed`);
+    return false;
+  }
+
+  return tryConsumeInMemoryQuota(bucket, cap, now);
 }
 
 function getMonthlyUsage(now = new Date()) {
@@ -158,7 +217,7 @@ async function fetchSolarBuildingInsights(lat, lng, options = {}) {
   if (!coords || !apiKey) return null;
 
   const cap = Number.isFinite(Number(options.monthlyCap)) ? Number(options.monthlyCap) : DEFAULT_SOLAR_MONTHLY_CAP;
-  if (!tryConsumeMonthlyQuota('solar', cap, options.now)) {
+  if (!(await tryConsumeMonthlyQuota('solar', cap, options))) {
     logger.warn('Solar API monthly free-tier safety cap reached; skipping buildingInsights call');
     return null;
   }
@@ -247,7 +306,7 @@ async function fetchStreetViewContext(lat, lng, options = {}) {
   if (meta?.status !== 'OK') return null;
 
   const cap = Number.isFinite(Number(options.monthlyCap)) ? Number(options.monthlyCap) : DEFAULT_STREETVIEW_MONTHLY_CAP;
-  if (!tryConsumeMonthlyQuota('streetView', cap, options.now)) {
+  if (!(await tryConsumeMonthlyQuota('streetView', cap, options))) {
     logger.warn('Street View Static monthly free-tier safety cap reached; skipping image fetch');
     return null;
   }
@@ -267,6 +326,8 @@ module.exports = {
   SQFT_PER_SQM,
   DEFAULT_SOLAR_MONTHLY_CAP,
   DEFAULT_STREETVIEW_MONTHLY_CAP,
+  SOLAR_QUOTA_BUCKET,
+  STREETVIEW_QUOTA_BUCKET,
   fetchSolarBuildingInsights,
   fetchStreetViewContext,
   getMonthlyUsage,

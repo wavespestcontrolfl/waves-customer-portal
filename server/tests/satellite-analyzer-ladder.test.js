@@ -18,6 +18,18 @@ jest.mock('../services/logger', () => ({
   info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),
 }));
 
+const mockDbCounts = new Map();
+jest.mock('../models/db', () => ({
+  raw: jest.fn(async (_sql, [bucket, day, cap]) => {
+    const key = `${bucket}|${day}`;
+    const current = mockDbCounts.get(key) || 0;
+    if (current >= cap) return { rows: [] };
+    const next = current + 1;
+    mockDbCounts.set(key, next);
+    return { rows: [{ count: next }] };
+  }),
+}));
+
 const mockAnthropicCreate = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({
   messages: { create: (...args) => mockAnthropicCreate(...args) },
@@ -91,6 +103,7 @@ function providerCalls(fragment) {
 beforeEach(() => {
   jest.clearAllMocks();
   delete process.env.GATE_PROPERTY_SOLAR_STREETVIEW;
+  mockDbCounts.clear();
   _resetMonthlyCounters();
 });
 
