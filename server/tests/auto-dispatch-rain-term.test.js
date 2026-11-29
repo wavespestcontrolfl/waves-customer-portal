@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 describe('mode', () => {
-  test.each([[undefined], ['true'], ['false'], ['on'], [' shadow'], ['SHADOW']])('%p is off: no forecast call, no state', async (value) => {
+  test.each([[undefined], ['false'], ['on'], [' shadow'], ['SHADOW'], ['TRUE'], [' true']])('%p is off: no forecast call, no state', async (value) => {
     if (value !== undefined) process.env[ENV] = value;
     const read = jest.fn();
     expect(gates.autoDispatchRainTermMode()).toBe('off');
@@ -102,9 +102,11 @@ describe('mode', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  test('exactly shadow records', () => {
+  test('exactly shadow records and exactly true enables live mode', () => {
     process.env[ENV] = 'shadow';
     expect(gates.autoDispatchRainTermMode()).toBe('shadow');
+    process.env[ENV] = 'true';
+    expect(gates.autoDispatchRainTermMode()).toBe('true');
   });
 
   test('off: the hook touches nothing and finish writes nothing', async () => {
@@ -657,6 +659,269 @@ describe('unread inputs never read as verified', () => {
       expect([name, typeof row.status_5day, typeof row.status_73h]).toEqual([name, 'string', 'string']);
     }
     expect(rows.occupancy).toMatchObject({ reason: 'occupancy_unverified', status_5day: 'unverified' });
+  });
+});
+
+describe('live mode (true)', () => {
+  function liveRun(over = {}) {
+    return {
+      runId: 'run-live-1',
+      today: TODAY,
+      nowDate: NOW,
+      lockBoundary: '2026-11-28',
+      config: { mode: 'apply', guardMode: 'flex', maxChangesPerRun: 5, maxSundayMovesPerRun: 1 },
+      totals: { evaluated: 0, skipped: 0, recommended: 0, changed: 0, failed: 0 },
+      claimedPairIds: new Set(),
+      quarantinedIds: new Set(),
+      southDays: { invalidate: jest.fn() },
+      sundays: { holds: jest.fn(() => false), note: jest.fn() },
+      ...over,
+    };
+  }
+
+  function liveHelpers(over = {}) {
+    return {
+      revalidatePlacement: jest.fn(async () => ({ ok: true })),
+      recheckPlannedMove: jest.fn(async () => null),
+      recheckMoveLimit: jest.fn(async () => null),
+      unitMoveSize: jest.fn(async () => 1),
+      checkProofreader: jest.fn(async () => ({ ok: true, checked: { allowed: true, audit: { verdict: 'allow' } } })),
+      applyMove: jest.fn(async () => ({ ok: true, movedCount: 1, pre_status: 'confirmed', post_status: 'confirmed' })),
+      rainRefusal: jest.fn((_checked, err) => (err && err.code === 'SLOT_TAKEN'
+        ? { reason_code: 'SLOT_TAKEN', reason_description: err.message }
+        : null)),
+      logDecision: jest.fn(async () => {}),
+      ...over,
+    };
+  }
+
+  async function liveStateWith(read = async () => hoursFor(WET_DAYS)) {
+    process.env[ENV] = 'true';
+    const readBackup = jest.fn(async () => null);
+    const state = await rainTerm.start(run, { read, readBackup, readAlerts: async () => [] });
+    return { state, readBackup };
+  }
+
+  test('shadow mode moves nothing in applyLiveMoves', async () => {
+    const state = await stateWith(async () => hoursFor(WET_DAYS));
+    const service = visit();
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    await rainTerm.note(state, {
+      service, prefs: {}, ctx: {}, guard: flexGuard(service), evalResult: freshEval(), run,
+    });
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers();
+    expect(rainTerm.hasLiveCandidate(state, service)).toBe(false);
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).not.toHaveBeenCalled();
+    expect(helpers.checkProofreader).not.toHaveBeenCalled();
+    expect(helpers.logDecision).not.toHaveBeenCalled();
+  });
+
+  test('dry_run moves nothing even when GATE_AUTO_DISPATCH_RAIN_TERM=true', async () => {
+    const { state } = await liveStateWith();
+    const service = visit();
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    await rainTerm.note(state, {
+      service, prefs: {}, ctx: {}, guard: flexGuard(service), evalResult: freshEval(), run,
+    });
+    const r = liveRun({ rainTerm: state, config: { mode: 'dry_run', guardMode: 'flex', maxChangesPerRun: 5 } });
+    const helpers = liveHelpers();
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).not.toHaveBeenCalled();
+  });
+
+  test('applies verified 5-day drier-date move silently, never calls paid weather/road APIs, and logs live summary', async () => {
+    const { state, readBackup } = await liveStateWith();
+    const service = visit({ window_start: '09:00:00', window_end: '11:00:00', status: 'confirmed' });
+    const guard = flexGuard(service);
+    const roadTravel = { lookup: jest.fn() };
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02', 't1', '10:00')] });
+    const evalResult = freshEval();
+    await rainTerm.note(state, {
+      service, prefs: { raw_snapshot: { pref: 1 } }, ctx: { roadTravel, tierWindow: guard.window, tierMeta: guard.meta }, guard, evalResult, run,
+    });
+    expect(readBackup).not.toHaveBeenCalled();
+    expect(roadTravel.lookup).not.toHaveBeenCalled();
+    expect(candidateSlots.findValidCandidateSlots.mock.calls[0][2].roadTravel).toBeNull();
+    expect(rainTerm.hasLiveCandidate(state, service)).toBe(true);
+
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers();
+    await rainTerm.applyLiveMoves(r, helpers);
+
+    expect(helpers.checkProofreader).toHaveBeenCalledTimes(1);
+    expect(helpers.applyMove).toHaveBeenCalledTimes(1);
+    expect(helpers.applyMove.mock.calls[0][1]).toMatchObject({ date: '2026-12-02', start_time: '10:00', technician_id: 't1' });
+    expect(r.totals.changed).toBe(1);
+    expect(r.claimedPairIds.has('v1')).toBe(true);
+    expect(r.southDays.invalidate).toHaveBeenCalledTimes(1);
+    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+      action: 'changed',
+      reason_code: 'RAIN_TERM_MOVED',
+      newPlacement: expect.objectContaining({ date: '2026-12-02', window_start: '10:00', technician_id: 't1' }),
+      constraints: expect.objectContaining({
+        rain_term: expect.objectContaining({ mode: 'true', applied: true, apply_status: 'applied' }),
+        proofreader: { verdict: 'allow' },
+      }),
+    }));
+
+    const summary = await rainTerm.finish(state, r);
+    expect(summary).toMatchObject({ mode: 'true', applied: 1 });
+    expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'auto_dispatch.rain_term_live', resource_id: 'run-live-1',
+    }));
+  });
+
+  test('respects proofreader block: does not apply move and logs no_change', async () => {
+    const { state } = await liveStateWith();
+    const service = visit();
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    await rainTerm.note(state, {
+      service, prefs: {}, ctx: {}, guard: flexGuard(service), evalResult: freshEval(), run,
+    });
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers({
+      checkProofreader: jest.fn(async () => ({
+        ok: false,
+        checked: { allowed: false, audit: { verdict: 'hold' } },
+        reason_code: 'PROOFREADER_HOLD',
+        reason_description: 'Proofreader held the move',
+        apply_status: 'proofreader_blocked',
+      })),
+    });
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).not.toHaveBeenCalled();
+    expect(r.totals.changed).toBe(0);
+    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+      action: 'no_change',
+      reason_code: 'PROOFREADER_HOLD',
+      constraints: expect.objectContaining({
+        rain_term: expect.objectContaining({ mode: 'true', applied: false, apply_status: 'proofreader_blocked' }),
+        proofreader: { verdict: 'hold' },
+      }),
+    }));
+  });
+
+  test('respects maxChangesPerRun shared budget', async () => {
+    const { state } = await liveStateWith();
+    const v1 = visit({ id: 'v1' });
+    const v2 = visit({ id: 'v2' });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    await rainTerm.note(state, { service: v1, prefs: {}, ctx: {}, guard: flexGuard(v1), evalResult: freshEval(), run });
+    await rainTerm.note(state, { service: v2, prefs: {}, ctx: {}, guard: flexGuard(v2), evalResult: freshEval(), run });
+    const r = liveRun({
+      rainTerm: state,
+      config: { mode: 'apply', guardMode: 'flex', maxChangesPerRun: 2, maxSundayMovesPerRun: 1 },
+      totals: { evaluated: 2, skipped: 0, recommended: 0, changed: 1, failed: 0 },
+    });
+    const helpers = liveHelpers();
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).toHaveBeenCalledTimes(1);
+    expect(r.totals.changed).toBe(2);
+    expect(r.totals.recommended).toBe(1);
+    const capCall = helpers.logDecision.mock.calls.find((c) => c[1].reason_code === 'MAX_CHANGES_REACHED')[1];
+    expect(capCall).toMatchObject({
+      action: 'recommended',
+      reason_code: 'MAX_CHANGES_REACHED',
+      newPlacement: { date: '2026-12-02', window_start: '09:00', window_end: '10:00', technician_id: 't1' },
+      constraints: expect.objectContaining({
+        rain_term: expect.objectContaining({ mode: 'true', applied: false, apply_status: 'cap_held' }),
+      }),
+    });
+    expect(capCall.scores).toBeUndefined();
+    expect(capCall.routeMetrics).toBeUndefined();
+  });
+
+  test('skips grouped, unverified, drive-time-moved, and already-claimed visits', async () => {
+    const { state } = await liveStateWith();
+    const probe = candidateSlots._internals.filterAndScoreSharedModelCandidates;
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+
+    // 1. Grouped visit -> never queued
+    db.mockImplementation(() => {
+      const chain = {
+        where: (arg) => { if (typeof arg === 'function') arg({ whereNull: () => ({ orWhereNotIn: () => {} }) }); return chain; },
+        whereNot: () => chain,
+        first: async () => ({ id: 'sib' }),
+      };
+      return chain;
+    });
+    const groupedSvc = visit({ id: 'v-grouped', visit_id: 'vis-g' });
+    await rainTerm.note(state, { service: groupedSvc, prefs: {}, ctx: {}, guard: flexGuard(groupedSvc), evalResult: freshEval(), run });
+    expect(rainTerm.hasLiveCandidate(state, groupedSvc)).toBe(false);
+    db.mockReset();
+
+    // 2. Unverified occupancy -> never queued
+    probe.mockRejectedValueOnce(new Error('probe down'));
+    const unvSvc = visit({ id: 'v-unv' });
+    await rainTerm.note(state, { service: unvSvc, prefs: {}, ctx: {}, guard: flexGuard(unvSvc), evalResult: freshEval(), run });
+    expect(rainTerm.hasLiveCandidate(state, unvSvc)).toBe(false);
+
+    // 3. Already qualified for drive-time move -> never queued
+    const dtSvc = visit({ id: 'v-dt' });
+    await rainTerm.note(state, {
+      service: dtSvc, prefs: {}, ctx: {}, guard: flexGuard(dtSvc),
+      evalResult: { kind: 'move', audit: { constraints: {} } }, run,
+    });
+    expect(rainTerm.hasLiveCandidate(state, dtSvc)).toBe(false);
+
+    // 4. Claimed by two-stop-clear -> skipped during applyLiveMoves
+    const claimedSvc = visit({ id: 'v-claimed' });
+    await rainTerm.note(state, { service: claimedSvc, prefs: {}, ctx: {}, guard: flexGuard(claimedSvc), evalResult: freshEval(), run });
+    expect(rainTerm.hasLiveCandidate(state, claimedSvc)).toBe(true);
+    const r = liveRun({ rainTerm: state, claimedPairIds: new Set(['v-claimed']) });
+    const helpers = liveHelpers();
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).not.toHaveBeenCalled();
+  });
+
+  test('never throws on apply error: records refusal or failure on audit row and continues', async () => {
+    const { state } = await liveStateWith();
+    const v1 = visit({ id: 'v1' });
+    const v2 = visit({ id: 'v2' });
+    const v3 = visit({ id: 'v3' });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    for (const s of [v1, v2, v3]) {
+      await rainTerm.note(state, { service: s, prefs: {}, ctx: {}, guard: flexGuard(s), evalResult: freshEval(), run });
+    }
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers({
+      applyMove: jest.fn()
+        .mockRejectedValueOnce(Object.assign(new Error('taken'), { code: 'SLOT_TAKEN' }))
+        .mockRejectedValueOnce(new Error('db timeout'))
+        .mockResolvedValueOnce({ ok: true, movedCount: 1, pre_status: 'confirmed', post_status: 'confirmed' }),
+    });
+    await expect(rainTerm.applyLiveMoves(r, helpers)).resolves.toBeUndefined();
+    expect(r.totals.changed).toBe(1);
+    expect(r.totals.failed).toBe(1);
+    expect(state.counts).toMatchObject({ applied: 1, apply_skipped: 1, apply_errors: 1 });
+    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+      action: 'no_change', reason_code: 'SLOT_TAKEN',
+    }));
+    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+      action: 'failed', reason_code: 'RAIN_TERM_ERROR',
+    }));
+    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+      action: 'changed', reason_code: 'RAIN_TERM_MOVED',
+    }));
+  });
+  test('partial commit failure counts movedCount, invalidates southDays, and quarantines failedMembers', async () => {
+    const { state } = await liveStateWith();
+    const s1 = visit({ id: 'v-partial' });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+    await rainTerm.note(state, { service: s1, prefs: {}, ctx: {}, guard: flexGuard(s1), evalResult: freshEval(), run });
+    const r = liveRun({ rainTerm: state, strandedIds: new Set() });
+    const helpers = liveHelpers({
+      applyMove: jest.fn().mockRejectedValueOnce(Object.assign(new Error('partial'), { movedCount: 1, failedMembers: ['sib-9'] })),
+    });
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(r.totals.changed).toBe(1);
+    expect(r.totals.failed).toBe(1);
+    expect(r.southDays.invalidate).toHaveBeenCalledTimes(1);
+    expect(r.sundays.note).toHaveBeenCalledTimes(1);
+    expect(r.quarantinedIds.has('sib-9')).toBe(true);
+    expect(r.strandedIds.has('sib-9')).toBe(true);
   });
 });
 

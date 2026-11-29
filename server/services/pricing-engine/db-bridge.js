@@ -44,6 +44,31 @@ const RODENT_BRACKET_DEFAULTS = JSON.parse(JSON.stringify({
 const DEAD_ANIMAL_REMOVAL_DEFAULTS = JSON.parse(JSON.stringify(constants.RODENT.deadAnimalRemoval));
 const DEFAULT_BORACARE_ATTIC_V2 = Object.freeze({ ...constants.SPECIALTY.boraCare.atticV2 });
 const DEFAULT_BORACARE_CONSTANTS = Object.freeze({ ...constants.SPECIALTY.boraCare, atticV2: DEFAULT_BORACARE_ATTIC_V2 });
+const DEFAULT_FOAM_DRILL = Object.freeze({
+  canCost: constants.SPECIALTY.foamDrill.canCost,
+  bitsCost: constants.SPECIALTY.foamDrill.bitsCost,
+  floor: constants.SPECIALTY.foamDrill.floor,
+  marginDivisor: constants.SPECIALTY.foamDrill.marginDivisor,
+  linkContainerCostsToCatalog: true,
+});
+const DEFAULT_FOAM_RECURRING_MULTS = Object.freeze({ ...constants.SPECIALTY.foamDrillRecurring.cadenceMultipliers });
+const DEFAULT_PLUGGING = Object.freeze({
+  costPerPlug: constants.SPECIALTY.plugging.costPerPlug,
+  plugsPerTray: constants.SPECIALTY.plugging.plugsPerTray,
+  laborPerPlugs: constants.SPECIALTY.plugging.laborPerPlugs,
+  marginDivisor: constants.SPECIALTY.plugging.marginDivisor,
+  floor: constants.SPECIALTY.plugging.floor,
+});
+const DEFAULT_TOP_DRESSING = Object.freeze({
+  eighth: Object.freeze({ ...constants.SPECIALTY.topDressing.eighth }),
+  quarter: Object.freeze({ ...constants.SPECIALTY.topDressing.quarter }),
+});
+const DEFAULT_DETHATCHING = Object.freeze({
+  floor: constants.SPECIALTY.dethatching.floor,
+  marginDivisor: constants.SPECIALTY.dethatching.marginDivisor,
+  materialPer1K: constants.SPECIALTY.dethatching.materialPer1K,
+  equipCost: constants.SPECIALTY.dethatching.equipCost,
+});
 const r = (val) => Math.round(val * constants.PROCESSING_ADJUSTMENT);
 const money = (val) => Math.round(Number(val) * constants.PROCESSING_ADJUSTMENT * 100) / 100;
 
@@ -1190,6 +1215,146 @@ async function syncTrenchingContainerCostsFromCatalog(db, staged = null) {
   // Publish staged config + catalog costs synchronously in one step AFTER all awaits,
   // so concurrent quote requests never see a transient pre-catalog reset value.
   publishStagedTrenchingCatalogState(targetState);
+}
+
+function parseStrictNumber(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return NaN;
+}
+
+function setPosIfValid(target, key, raw, max = Infinity) {
+  const n = parseStrictNumber(raw);
+  if (Number.isFinite(n) && n > 0 && n <= max) {
+    target[key] = n;
+  }
+}
+
+function setNonNegIfValid(target, key, raw, max = Infinity) {
+  const n = parseStrictNumber(raw);
+  if (Number.isFinite(n) && n >= 0 && n <= max) {
+    target[key] = n;
+  }
+}
+
+function syncFoamConfig(fm) {
+  Object.assign(constants.SPECIALTY.foamDrill, DEFAULT_FOAM_DRILL);
+  constants.SPECIALTY.foamDrillRecurring.cadenceMultipliers = { ...DEFAULT_FOAM_RECURRING_MULTS };
+  if (!fm) return;
+  setPosIfValid(constants.SPECIALTY.foamDrill, 'canCost', fm.can_cost ?? fm.canCost);
+  setNonNegIfValid(constants.SPECIALTY.foamDrill, 'bitsCost', fm.bits_cost ?? fm.bitsCost);
+  setNonNegIfValid(constants.SPECIALTY.foamDrill, 'floor', fm.floor);
+  setPosIfValid(constants.SPECIALTY.foamDrill, 'marginDivisor', fm.margin_divisor ?? fm.marginDivisor, 1);
+  setBoolean(constants.SPECIALTY.foamDrill, 'linkContainerCostsToCatalog', fm.link_container_costs_to_catalog ?? fm.linkContainerCostsToCatalog);
+  const mults = fm.recurring_multipliers || fm.recurringMultipliers;
+  if (mults && typeof mults === 'object') {
+    for (const k of ['quarterly', 'bimonthly', 'monthly']) {
+      setPosIfValid(constants.SPECIALTY.foamDrillRecurring.cadenceMultipliers, k, mults[k], 1);
+    }
+  }
+}
+
+function syncPluggingAndDethatchConfig(pl, dt) {
+  Object.assign(constants.SPECIALTY.plugging, DEFAULT_PLUGGING);
+  if (pl) {
+    setPosIfValid(constants.SPECIALTY.plugging, 'costPerPlug', pl.cost_per_plug ?? pl.costPerPlug);
+    setPosIfValid(constants.SPECIALTY.plugging, 'plugsPerTray', pl.plugs_per_tray ?? pl.plugsPerTray);
+    setPosIfValid(constants.SPECIALTY.plugging, 'laborPerPlugs', pl.labor_per_plugs ?? pl.laborPerPlugs);
+    setPosIfValid(constants.SPECIALTY.plugging, 'marginDivisor', pl.margin_divisor ?? pl.marginDivisor, 1);
+    setNonNegIfValid(constants.SPECIALTY.plugging, 'floor', pl.floor);
+  }
+  Object.assign(constants.SPECIALTY.dethatching, DEFAULT_DETHATCHING);
+  if (dt) {
+    setNonNegIfValid(constants.SPECIALTY.dethatching, 'floor', dt.floor);
+    setPosIfValid(constants.SPECIALTY.dethatching, 'marginDivisor', dt.margin_divisor ?? dt.marginDivisor, 1);
+    setNonNegIfValid(constants.SPECIALTY.dethatching, 'materialPer1K', dt.material_per_1k ?? dt.materialPer1K);
+    setNonNegIfValid(constants.SPECIALTY.dethatching, 'equipCost', dt.equip_cost ?? dt.equipCost);
+  }
+}
+
+function syncTopDressingConfig(td) {
+  constants.SPECIALTY.topDressing.eighth = { ...DEFAULT_TOP_DRESSING.eighth };
+  constants.SPECIALTY.topDressing.quarter = { ...DEFAULT_TOP_DRESSING.quarter };
+  if (!td) return;
+  setPosIfValid(constants.SPECIALTY.topDressing.eighth, 'sandRate', td.eighth_sand_rate ?? td.eighthSandRate);
+  setNonNegIfValid(constants.SPECIALTY.topDressing.eighth, 'deliveryRate', td.eighth_delivery_rate ?? td.eighthDeliveryRate);
+  setPosIfValid(constants.SPECIALTY.topDressing.eighth, 'marginDivisor', td.eighth_margin_divisor ?? td.eighthMarginDivisor, 1);
+  setNonNegIfValid(constants.SPECIALTY.topDressing.eighth, 'floor', td.eighth_floor ?? td.eighthFloor);
+  setPosIfValid(constants.SPECIALTY.topDressing.quarter, 'sandRate', td.quarter_sand_rate ?? td.quarterSandRate);
+  setNonNegIfValid(constants.SPECIALTY.topDressing.quarter, 'deliveryRate', td.quarter_delivery_rate ?? td.quarterDeliveryRate);
+  setPosIfValid(constants.SPECIALTY.topDressing.quarter, 'marginDivisor', td.quarter_margin_divisor ?? td.quarterMarginDivisor, 1);
+  setNonNegIfValid(constants.SPECIALTY.topDressing.quarter, 'floor', td.quarter_floor ?? td.quarterFloor);
+}
+
+function syncSpecialtyOneTimeConfigs(config) {
+  constants.SPECIALTY.boraCare.linkContainerCostsToCatalog = true;
+  if (config.onetime_boracare) {
+    const bc = config.onetime_boracare;
+    setBoolean(constants.SPECIALTY.boraCare, 'linkContainerCostsToCatalog', bc.link_container_costs_to_catalog ?? bc.linkContainerCostsToCatalog);
+  }
+  syncFoamConfig(config.onetime_foam);
+  syncPluggingAndDethatchConfig(config.onetime_plugging, config.onetime_dethatch);
+  syncTopDressingConfig(config.onetime_topdress);
+}
+
+const lastSyncedBoraFoamRatchet = new Map();
+
+function computeUpwardUnitCostRatchet(base, row, expectedUnitOz) {
+  const price = Number(row?.best_price);
+  const actualOz = Number(row?.unit_size_oz);
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(actualOz) || actualOz <= 0) return base;
+  const normalized = Math.round((price * (expectedUnitOz / actualOz)) * 100) / 100;
+  if (Number.isFinite(normalized) && normalized > base && normalized <= base * 2.5) {
+    return normalized;
+  }
+  return base;
+}
+
+// One-way upward catalog cost ratchet for Bora-Care (128 oz gal) and Termidor Foam (21 oz can):
+// deterministic from live DB (Math.max(configBase, oz-normalized catalog price) within 2.5x band)
+// so every worker computes the identical cost across restarts. Retains last synced cost only across
+// transient catalog lookup failures, and returns a commit callback run after validation passes.
+async function syncBoraCareAndFoamCatalogRatchet(db) {
+  const linkBora = constants.SPECIALTY.boraCare.linkContainerCostsToCatalog !== false;
+  const linkFoam = constants.SPECIALTY.foamDrill.linkContainerCostsToCatalog !== false;
+  const staged = new Map();
+  const names = [...(linkBora ? ['Bora-Care'] : []), ...(linkFoam ? ['Termidor Foam'] : [])];
+  if (names.length) {
+    try {
+      const byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
+      if (linkBora) {
+        const next = computeUpwardUnitCostRatchet(Number(constants.SPECIALTY.boraCare.galCost), byName.get('Bora-Care'), 128);
+        constants.SPECIALTY.boraCare.galCost = next;
+        staged.set('Bora-Care', next);
+      }
+      if (linkFoam) {
+        const next = computeUpwardUnitCostRatchet(Number(constants.SPECIALTY.foamDrill.canCost), byName.get('Termidor Foam'), 21);
+        constants.SPECIALTY.foamDrill.canCost = next;
+        staged.set('Termidor Foam', next);
+      }
+    } catch (err) {
+      if (linkBora && lastSyncedBoraFoamRatchet.has('Bora-Care')) {
+        const base = Number(constants.SPECIALTY.boraCare.galCost);
+        const cached = lastSyncedBoraFoamRatchet.get('Bora-Care');
+        if (cached > base && cached <= base * 2.5) constants.SPECIALTY.boraCare.galCost = cached;
+      }
+      if (linkFoam && lastSyncedBoraFoamRatchet.has('Termidor Foam')) {
+        const base = Number(constants.SPECIALTY.foamDrill.canCost);
+        const cached = lastSyncedBoraFoamRatchet.get('Termidor Foam');
+        if (cached > base && cached <= base * 2.5) constants.SPECIALTY.foamDrill.canCost = cached;
+      }
+      console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped (retaining last synced costs):', err.message);
+    }
+  }
+  return () => {
+    if (!linkBora) lastSyncedBoraFoamRatchet.delete('Bora-Care');
+    else if (staged.has('Bora-Care')) lastSyncedBoraFoamRatchet.set('Bora-Care', staged.get('Bora-Care'));
+    if (!linkFoam) lastSyncedBoraFoamRatchet.delete('Termidor Foam');
+    else if (staged.has('Termidor Foam')) lastSyncedBoraFoamRatchet.set('Termidor Foam', staged.get('Termidor Foam'));
+  };
 }
 
 // Catalog rows the pricing engine may price from: ACTIVE, priced rows whose
@@ -2664,12 +2829,15 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       }
     }
 
+    syncSpecialtyOneTimeConfigs(config);
     await syncPreSlabContainerCostsFromCatalog(db);
     await syncTrenchingContainerCostsFromCatalog(db, stagedTrenching);
     await syncTermiteStationCostsFromCatalog(db);
     await syncMosquitoProductCostsFromCatalog(db);
+    const commitBoraFoamRatchet = await syncBoraCareAndFoamCatalogRatchet(db);
 
     assertValidPestPricingConfig(constants);
+    commitBoraFoamRatchet();
 
     _pestPriceRowsComplete = rowsStateRecurringPestPrice(config);
     _lastSync = Date.now();

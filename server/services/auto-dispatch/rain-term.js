@@ -1,15 +1,20 @@
 /**
  * Rain term for the 4:10 AM auto-dispatch night run (owner 2026-11-26,
- * GATE_AUTO_DISPATCH_RAIN_TERM, SHADOW ONLY in this release).
+ * GATE_AUTO_DISPATCH_RAIN_TERM: 'shadow' or 'true').
  *
  * The idea: an outdoor visit that sits on a forecast-wet day 3 to 6 days out
  * should drift to a drier day inside its own legal band, silently, before the
- * 72-hour reminder text. THIS RELEASE MOVES NOTHING. It records, on each
- * evaluated visit's audit row (constraints_checked.rain_term), what it would
- * do, so the owner can read real nights before any move is allowed.
+ * 72-hour reminder text.
  *
- * Mode: exactly 'shadow' records; anything else (unset, 'true', 'off') is off,
- * byte-identical: no forecast call, no extra read, no extra audit field.
+ * Mode:
+ *   - 'shadow': records constraints_checked.rain_term on audit rows only, moves
+ *     nothing, calls no apply.js function.
+ *   - 'true': in apply mode, moves eligible non-grouped outdoor visits that did
+ *     not already move in the drive-time pass to their verified 5-day drier-date
+ *     slot through index.js's applyAutoDispatchMove helper, respecting
+ *     maxChangesPerRun, Sunday budget, and the move proofreader.
+ *   - anything else (unset, 'off'): off, byte-identical: no forecast call, no
+ *     extra read, no extra audit field.
  *
  * Once per run (start): the free NWS hourly forecast is read once per forecast
  * area (scheduling/forecast-zones.js ZONE_COORDS) with getNwsHourlyRainPatient: 10 s
@@ -49,12 +54,14 @@ const { toDateStr, shiftDateStr } = require('./dates');
 const { daysBetween, MIN_DESTINATION_DAYS_OUT } = require('./route-tiers');
 const flexTier = require('./flex-tier');
 const moveRules = require('./move-rules');
+const { isBounceBackDate } = require('./bounce-guard');
 const { DAY_OPEN, DAY_CLOSE } = require('./candidate-slots');
 const { ZONE_COORDS, stopForecastZone } = require('../scheduling/forecast-zones');
 const { getNwsHourlyRain, getNwsHourlyRainPatient } = require('../weather-forecast');
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
 
 const MODE_SHADOW = 'shadow';
+const MODE_LIVE = 'true';
 // Days out of the forecast window the rain term looks at, and how far each lead is trusted.
 const FIRST_LEAD_DAYS = 3;
 const LAST_LEAD_DAYS = 6;
@@ -159,18 +166,19 @@ async function readArea(zone, read) {
 }
 
 /**
- * The run's rain-term state, or null when the mode is not 'shadow' (the one
- * check every later call makes first). Reads the free NWS forecast once per
- * area. Never throws: a failed read leaves the area unread.
+ * The run's rain-term state, or null when the mode is neither 'shadow' nor
+ * 'true' (the one check every later call makes first). Reads the free NWS
+ * forecast once per area. Never throws: a failed read leaves the area unread.
  */
 async function start(run, deps = {}) {
-  if (modeOf() !== MODE_SHADOW) return null;
+  const mode = modeOf();
+  if (mode !== MODE_SHADOW && mode !== MODE_LIVE) return null;
   const read = deps.read || getNwsHourlyRain;
   const dates = [];
   for (let lead = FIRST_LEAD_DAYS; lead <= LAST_LEAD_DAYS; lead++) dates.push(shiftDateStr(run.today, lead));
   const state = {
-    dates, forecast: new Map(), partial: new Set(), unread: [], searches: 0, startedAt: Date.now(),
-    deps, counts: { in_range: 0, out_of_range: 0, errors: 0 },
+    mode, dates, forecast: new Map(), partial: new Set(), unread: [], searches: 0, startedAt: Date.now(),
+    deps, counts: { in_range: 0, out_of_range: 0, errors: 0 }, liveCandidates: new Map(),
   };
   const wf = require('../weather-forecast');
   const readAlertsFn = deps.readAlerts || (typeof wf.getNwsActiveAlerts === 'function'
@@ -327,9 +335,9 @@ async function freeSlots(service, prefs, ctx, bands) {
   };
 }
 
-function rowFor(service, area, lead, wet, extra) {
+function rowFor(service, area, lead, wet, extra, mode = MODE_SHADOW) {
   return {
-    mode: MODE_SHADOW,
+    mode,
     area,
     lead_days: lead,
     current: { date: toDateStr(service.scheduled_date), wetness: wet == null ? null : round2(wet) },
@@ -461,12 +469,13 @@ async function searchVerdict({
   service, prefs, ctx, guard, run,
 }, state, base, area, grouped) {
   const bands = bandsFor(service, guard, run);
-  if (!bands) return { ...base, reason: REASONS.NO_BAND };
-  if (state.searches >= MAX_SEARCHES_PER_RUN) return { ...base, reason: REASONS.BUDGET };
+  if (!bands) return { row: { ...base, reason: REASONS.NO_BAND }, bestSlot: null };
+  if (state.searches >= MAX_SEARCHES_PER_RUN) return { row: { ...base, reason: REASONS.BUDGET }, bestSlot: null };
   const closed = await closedDays(state, run);
   state.searches += 1;
   const found = await freeSlots(service, prefs, ctx, bands);
-  const slots = found.slots.filter((slot) => !closed.has(toDateStr(slot.date)));
+  const recentLeft = state.mode === MODE_LIVE && ctx ? ctx.recentLeftDates : null;
+  const slots = found.slots.filter((slot) => !closed.has(toDateStr(slot.date)) && !isBounceBackDate(recentLeft, slot.date));
   const wetByDate = state.forecast.get(area);
   const common = {
     service, run, currentWet: wetByDate.get(base.current.date), wetByDate,
@@ -481,9 +490,12 @@ async function searchVerdict({
   const opts73 = drierOptions(slots, { ...common, band: bands.pending73h, afterFloor: true });
   if (grouped) {
     // Nothing is vetted: the best slot of each floor stays unverified.
-    return searchRow(base, {
-      r5: opts5.length ? { unverified: opts5[0] } : {}, r73: opts73.length ? { unverified: opts73[0] } : {}, cov5, cov73, grouped,
-    });
+    return {
+      row: searchRow(base, {
+        r5: opts5.length ? { unverified: opts5[0] } : {}, r73: opts73.length ? { unverified: opts73[0] } : {}, cov5, cov73, grouped,
+      }),
+      bestSlot: null,
+    };
   }
   const check = {
     service, ctx, run, memo: new Map(),
@@ -492,9 +504,12 @@ async function searchVerdict({
   let r73 = await firstFree(opts73, check);
   // Any slot valid under the 5-day floor is valid under 73 hours when it also starts 73 hours out.
   if (!r73.opt && r5.opt && startsAfterFloor(r5.opt.slot, run)) r73 = r5;
-  return searchRow(base, {
-    r5, r73, cov5, cov73, grouped,
-  });
+  return {
+    row: searchRow(base, {
+      r5, r73, cov5, cov73, grouped,
+    }),
+    bestSlot: r5.opt ? r5.opt.slot : null,
+  };
 }
 
 async function judge(args, state, lead) {
@@ -502,19 +517,39 @@ async function judge(args, state, lead) {
   const date = toDateStr(service.scheduled_date);
   const area = areaOf(service);
   const wet = area && state.forecast.has(area) ? state.forecast.get(area).get(date) : null;
-  const base = rowFor(service, area || null, lead, wet, {});
-  if (!area) return { row: { ...base, reason: REASONS.NO_AREA } };
-  if (wet == null) return { row: { ...base, reason: REASONS.NO_FORECAST } };
+  const base = rowFor(service, area || null, lead, wet, {}, state.mode);
+  if (!area) return { row: { ...base, reason: REASONS.NO_AREA }, bestSlot: null };
+  if (wet == null) return { row: { ...base, reason: REASONS.NO_FORECAST }, bestSlot: null };
   base.current.score = round2(wet * trustFor(lead));
   if (state.partial.has(`${area}|${date}`)) base.current.partial_forecast = true;
-  if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY } };
-  if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR } };
-  return { row: await searchVerdict(args, state, base, area, await movesWithOthers(service)) };
+  if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null };
+  if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null };
+  return searchVerdict(args, state, base, area, await movesWithOthers(service));
+}
+
+function queueLiveCandidate(state, args, row, bestSlot) {
+  if (state.mode !== MODE_LIVE || !bestSlot || !row.would_move) return;
+  if (args.evalResult.kind !== 'no_change' || args.evalResult.conflict) return;
+  state.liveCandidates.set(String(args.service.id), {
+    service: args.service, prefs: args.prefs, ctx: args.ctx, guard: args.guard, evalResult: args.evalResult, bestSlot, row,
+  });
+}
+
+function tallyVerdict(state, row) {
+  state.counts[row.reason] = (state.counts[row.reason] || 0) + 1;
+  if (row.would_move_73h && !row.would_move) {
+    // 73h-only counts only when the 5-day floor was a verified "no slot"; any doubt is 'uncertain'.
+    const key = row.status_5day === 'none' ? 'would_move_73h_only' : 'uncertain';
+    state.counts[key] = (state.counts[key] || 0) + 1;
+  }
 }
 
 /**
  * The per-visit hook: puts constraints_checked.rain_term on the evaluation's
- * audit. `evalResult.audit.constraints` is the only thing it touches. Never throws.
+ * audit. In 'shadow' mode, `evalResult.audit.constraints` is the only thing it
+ * touches. In 'true' mode, a non-grouped, verified 5-day drier-date slot on a
+ * visit that did not already qualify for a drive-time move is also queued in
+ * `state.liveCandidates` for the post-pass applier. Never throws.
  */
 async function note(state, args) {
   if (!state || !args.evalResult || !args.evalResult.audit) return;
@@ -523,21 +558,203 @@ async function note(state, args) {
   if (lead == null || lead < FIRST_LEAD_DAYS || lead > LAST_LEAD_DAYS) { state.counts.out_of_range += 1; return; }
   state.counts.in_range += 1;
   let row;
+  let bestSlot = null;
   try {
-    row = (await judge(args, state, lead)).row;
+    const verdict = await judge(args, state, lead);
+    row = verdict.row;
+    bestSlot = verdict.bestSlot || null;
   } catch (err) {
     state.counts.errors += 1;
     row = {
-      mode: MODE_SHADOW, lead_days: lead, would_move: false, status_5day: 'unverified', status_73h: 'unverified', reason: REASONS.ERROR, error: err.code || err.name || 'error',
+      mode: state.mode, lead_days: lead, would_move: false, status_5day: 'unverified', status_73h: 'unverified', reason: REASONS.ERROR, error: err.code || err.name || 'error',
     };
   }
-  state.counts[row.reason] = (state.counts[row.reason] || 0) + 1;
-  if (row.would_move_73h && !row.would_move) {
-    // 73h-only counts only when the 5-day floor was a verified "no slot"; any doubt is 'uncertain'.
-    const key = row.status_5day === 'none' ? 'would_move_73h_only' : 'uncertain';
-    state.counts[key] = (state.counts[key] || 0) + 1;
-  }
+  tallyVerdict(state, row);
   args.evalResult.audit.constraints = { ...args.evalResult.audit.constraints, rain_term: row };
+  queueLiveCandidate(state, args, row, bestSlot);
+}
+
+function hasLiveCandidate(state, service) {
+  return Boolean(state && state.mode === MODE_LIVE && service && state.liveCandidates && state.liveCandidates.has(String(service.id)));
+}
+
+function rainConstraints(entry, extra, checked = null) {
+  const base = (entry.evalResult && entry.evalResult.audit && entry.evalResult.audit.constraints) || {};
+  return {
+    ...base,
+    rain_term: { ...entry.row, mode: MODE_LIVE, ...extra },
+    ...(checked ? { proofreader: checked.audit } : {}),
+  };
+}
+
+function sortLiveCandidates(candidates) {
+  return [...candidates].sort((a, b) => (a.row.lead_days - b.row.lead_days)
+    || ((b.row.current.score || 0) - (a.row.current.score || 0))
+    || (((a.row.best_5day && a.row.best_5day.expected) || 0) - ((b.row.best_5day && b.row.best_5day.expected) || 0)));
+}
+
+async function precheckLiveMove(entry, run, helpers) {
+  const live = await helpers.revalidatePlacement(entry.service);
+  if (!live.ok) {
+    return { ok: false, reason_code: 'SUPERSEDED_DURING_RUN', reason_description: `Superseded during the run — ${live.reason}`, apply_status: 'superseded' };
+  }
+  const guardSkip = await helpers.recheckPlannedMove(entry, run);
+  if (guardSkip) {
+    return { ok: false, reason_code: guardSkip.code, reason_description: guardSkip.description, apply_status: 'guard_skip' };
+  }
+  const limited = await helpers.recheckMoveLimit(entry, run);
+  if (limited) {
+    return { ok: false, reason_code: limited.reason_code, reason_description: limited.reason_description, apply_status: 'move_limit' };
+  }
+  if (entry.ctx && entry.ctx.tierWindow
+    && !flexTier.flexWindowAdmits(entry.ctx.tierWindow, toDateStr(entry.service.scheduled_date), toDateStr(entry.bestSlot.date))) {
+    return { ok: false, reason_code: 'RAIN_TERM_WINDOW_CHANGED', reason_description: `Drier date ${toDateStr(entry.bestSlot.date)} is no longer inside the visit's flex window`, apply_status: 'window_changed' };
+  }
+  const unitSize = await helpers.unitMoveSize(entry.service, entry.bestSlot);
+  if (unitSize > 1) {
+    return { ok: false, reason_code: 'RAIN_TERM_GROUPED', reason_description: 'Grouped stop cannot be moved by rain term', apply_status: 'grouped' };
+  }
+  if (run.totals.changed + unitSize > run.config.maxChangesPerRun) {
+    return {
+      ok: false, action: 'recommended', reason_code: 'MAX_CHANGES_REACHED',
+      reason_description: `Per-run change cap ${run.config.maxChangesPerRun} reached (rain move held)`, apply_status: 'cap_held',
+    };
+  }
+  if (run.sundays && run.sundays.holds(entry.service, entry.bestSlot)) {
+    return {
+      ok: false, action: 'recommended', reason_code: 'SUNDAY_CAP_REACHED',
+      reason_description: `Per-run Sunday move cap ${run.config.maxSundayMovesPerRun} reached (rain move held)`, apply_status: 'sunday_cap_held',
+    };
+  }
+  return { ok: true };
+}
+
+function isAlreadyHandled(run, id) {
+  return Boolean((run.quarantinedIds && run.quarantinedIds.has(id)) || (run.claimedPairIds && run.claimedPairIds.has(id)));
+}
+
+function markClaimed(run, id) {
+  if (run.claimedPairIds) run.claimedPairIds.add(id);
+}
+
+function rainPlacementFor(service, bestSlot, statusOverride = null) {
+  const fallbackStatus = service.status === 'pending' ? 'pending' : 'confirmed';
+  return {
+    date: toDateStr(bestSlot.date),
+    window_start: bestSlot.start_time,
+    window_end: bestSlot.end_time,
+    technician_id: bestSlot.technician_id || service.technician_id,
+    status: statusOverride || fallbackStatus,
+  };
+}
+
+async function logLiveBlocked(entry, state, run, helpers, block, checked = null) {
+  markClaimed(run, String(entry.service.id));
+  state.counts.apply_skipped = (state.counts.apply_skipped || 0) + 1;
+  if (block.action === 'recommended') run.totals.recommended += 1;
+  await helpers.logDecision(run.runId, {
+    action: block.action || 'no_change',
+    service: entry.service,
+    reason_code: block.reason_code,
+    reason_description: block.reason_description,
+    newPlacement: rainPlacementFor(entry.service, entry.bestSlot),
+    prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
+    constraints: rainConstraints(entry, { applied: false, apply_status: block.apply_status }, checked),
+  });
+}
+
+async function logLiveApplied(entry, state, run, helpers, result, checked) {
+  markClaimed(run, String(entry.service.id));
+  run.totals.changed += result.movedCount || 1;
+  if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
+  if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
+  state.counts.applied = (state.counts.applied || 0) + 1;
+  const fromDate = toDateStr(entry.service.scheduled_date);
+  const toDate = toDateStr(entry.bestSlot.date);
+  await helpers.logDecision(run.runId, {
+    action: 'changed',
+    service: entry.service,
+    reason_code: 'RAIN_TERM_MOVED',
+    reason_description: `Moved off forecast-wet ${fromDate} to drier ${toDate} (${entry.bestSlot.start_time})`,
+    oldPlacement: {
+      date: fromDate, window_start: entry.service.window_start, window_end: entry.service.window_end,
+      technician_id: entry.service.technician_id, status: result.pre_status || entry.service.status,
+    },
+    newPlacement: rainPlacementFor(entry.service, entry.bestSlot, result.post_status || entry.service.status),
+    prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
+    constraints: rainConstraints(entry, { applied: true, apply_status: 'applied' }, checked),
+    appliedBy: 'auto_dispatch',
+  });
+}
+
+function accountPartialCommit(entry, run, err) {
+  const moved = err && Number(err.movedCount) > 0 ? err.movedCount : 0;
+  if (moved > 0) {
+    run.totals.changed += moved;
+    if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
+    if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
+  }
+  const failedMembers = err && Array.isArray(err.failedMembers) ? err.failedMembers : [];
+  for (const memberId of failedMembers) {
+    if (run.quarantinedIds) run.quarantinedIds.add(String(memberId));
+    if (run.strandedIds) run.strandedIds.add(String(memberId));
+  }
+}
+
+async function logLiveError(entry, state, run, helpers, err, checked) {
+  const id = String(entry.service.id);
+  markClaimed(run, id);
+  accountPartialCommit(entry, run, err);
+  const newPlacement = rainPlacementFor(entry.service, entry.bestSlot);
+  const prefsSnapshot = entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot;
+  const refused = helpers.rainRefusal ? helpers.rainRefusal(checked, err) : null;
+  if (refused) {
+    state.counts.apply_skipped = (state.counts.apply_skipped || 0) + 1;
+    await helpers.logDecision(run.runId, {
+      action: 'no_change', service: entry.service, reason_code: refused.reason_code,
+      reason_description: refused.reason_description, newPlacement, prefsSnapshot,
+      constraints: rainConstraints(entry, { applied: false, apply_status: 'refused', apply_error: refused.reason_code }, checked),
+    }).catch(() => {});
+    return;
+  }
+  state.counts.apply_errors = (state.counts.apply_errors || 0) + 1;
+  run.totals.failed += 1;
+  logger.error(`[auto-dispatch] rain term apply failed for ${id}: ${err.message}`);
+  await helpers.logDecision(run.runId, {
+    action: 'failed', service: entry.service, reason_code: 'RAIN_TERM_ERROR',
+    reason_description: err.message, newPlacement, prefsSnapshot,
+    constraints: rainConstraints(entry, { applied: false, apply_status: 'error', apply_error: err.code || err.name || 'error' }, checked),
+    error: err.message,
+  }).catch(() => {});
+}
+
+async function applyOneLiveMove(entry, state, run, helpers) {
+  if (isAlreadyHandled(run, String(entry.service.id))) return;
+  let checked = null;
+  try {
+    const pre = await precheckLiveMove(entry, run, helpers);
+    if (!pre.ok) { await logLiveBlocked(entry, state, run, helpers, pre); return; }
+    const proof = await helpers.checkProofreader(entry, entry.bestSlot, run);
+    checked = proof.checked || null;
+    if (!proof.ok) { await logLiveBlocked(entry, state, run, helpers, proof, checked); return; }
+    const result = await helpers.applyMove(entry, entry.bestSlot, checked, run);
+    await logLiveApplied(entry, state, run, helpers, result, checked);
+  } catch (err) {
+    await logLiveError(entry, state, run, helpers, err, checked);
+  }
+}
+
+/**
+ * Post-pass live applier for GATE_AUTO_DISPATCH_RAIN_TERM='true'.
+ * Shadow mode ('shadow') and dry_run never enter this pass. Never throws.
+ */
+async function applyLiveMoves(run, helpers) {
+  const state = run && run.rainTerm;
+  if (!state || state.mode !== MODE_LIVE || !run.config || run.config.mode !== 'apply') return;
+  if (!state.liveCandidates || state.liveCandidates.size === 0) return;
+  for (const entry of sortLiveCandidates(state.liveCandidates.values())) {
+    await applyOneLiveMove(entry, state, run, helpers);
+  }
 }
 
 // A planned move's pass-1 rain term, carried to the re-evaluation pass 2 builds,
@@ -556,12 +773,14 @@ function kept(evaluation) {
 
 /**
  * The run's summary, once at the end: one log line and one audit_log row
- * (auto_dispatch.rain_term_shadow). Never throws; null state = nothing.
+ * (auto_dispatch.rain_term_shadow or auto_dispatch.rain_term_live). Never
+ * throws; null state = nothing.
  */
 async function finish(state, run) {
   if (!state) return null;
+  const isLive = state.mode === MODE_LIVE;
   const summary = {
-    mode: MODE_SHADOW,
+    mode: state.mode,
     ...state.counts,
     searches: state.searches,
     areas_read: [...state.forecast.keys()].sort(),
@@ -570,10 +789,11 @@ async function finish(state, run) {
     ms: Date.now() - state.startedAt,
   };
   try {
-    logger.info(`[auto-dispatch] rain term shadow run ${run.runId}: ${JSON.stringify(summary)}`);
+    logger.info(`[auto-dispatch] rain term ${isLive ? 'live' : 'shadow'} run ${run.runId}: ${JSON.stringify(summary)}`);
     const { recordAuditEvent } = require('../audit-log');
     await recordAuditEvent({
-      actor_type: 'system', action: 'auto_dispatch.rain_term_shadow', resource_type: 'auto_dispatch_run', resource_id: run.runId, metadata: summary,
+      actor_type: 'system', action: isLive ? 'auto_dispatch.rain_term_live' : 'auto_dispatch.rain_term_shadow',
+      resource_type: 'auto_dispatch_run', resource_id: run.runId, metadata: summary,
     });
   } catch (err) {
     logger.warn(`[auto-dispatch] rain term summary not recorded: ${err.message}`);
@@ -582,6 +802,6 @@ async function finish(state, run) {
 }
 
 module.exports = {
-  start, note, carry, kept, finish, dayWetness, expectedWetness, modeOf,
-  _test: { drierOptions, dayReading }, MODE_SHADOW, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
+  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf,
+  _test: { drierOptions, dayReading }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
 };

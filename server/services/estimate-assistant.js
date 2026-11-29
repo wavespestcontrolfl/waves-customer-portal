@@ -1,5 +1,6 @@
 const logger = require('./logger');
 const MODELS = require('../config/models');
+const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const db = require('../models/db');
 const { WAVEGUARD } = require('./pricing-engine/constants');
 const { serviceCountsTowardWaveGuardTier } = require('./pricing-engine/discount-engine');
@@ -2100,10 +2101,11 @@ async function answerWithOpenAI(question, context) {
 async function answerWithAnthropic(question, context) {
   if (!Anthropic || !process.env.ANTHROPIC_API_KEY) return null;
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const response = await ledgerCall('anthropic', process.env.ESTIMATE_ASSISTANT_MODEL || MODELS.WORKHORSE, () => client.messages.create({
-    model: process.env.ESTIMATE_ASSISTANT_MODEL || MODELS.WORKHORSE,
-    max_tokens: 420,
-    system: SYSTEM_PROMPT,
+  const model = process.env.ESTIMATE_ASSISTANT_MODEL || MODELS.WORKHORSE;
+  const response = await ledgerCall('anthropic', model, () => client.messages.create({
+    model,
+    max_tokens: anthropicMaxTokens(model, 420),
+    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
     messages: [{
       role: 'user',
       content: buildAssistantUserContent(question, context),
@@ -2127,6 +2129,7 @@ async function answerEstimateQuestion({
   noEstimateWideGuarantee = false,
   commercialScope = false,
   database = db,
+  takeBudget = null,
 } = {}) {
   const cleanQuestion = cleanText(question);
   // A linked customer with no first name must not be addressed by the surname the
@@ -2193,6 +2196,17 @@ async function answerEstimateQuestion({
     return {
       answer: answerEstimateQuestionFallback(cleanQuestion, context),
       source: 'fallback',
+    };
+  }
+
+  // Reserve daily paid-LLM budget only after every deterministic branch above,
+  // immediately before the first paid provider call, so free rule answers never
+  // burn quota and continue working even when the LLM budget is exhausted.
+  if (typeof takeBudget === 'function' && !(await takeBudget())) {
+    return {
+      answer: null,
+      source: 'budget_exhausted',
+      budgetExhausted: true,
     };
   }
 

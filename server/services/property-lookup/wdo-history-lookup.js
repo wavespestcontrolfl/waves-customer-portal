@@ -14,6 +14,7 @@
 
 const logger = require('../logger');
 const MODELS = require('../../config/models');
+const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
 
 const DEFAULT_TIMEOUT_MS = 60000;
@@ -181,7 +182,7 @@ async function lookupWdoHistory(address, options = {}) {
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 });
     const resp = await ledgerCall('anthropic', MODELS.WORKHORSE, () => client.messages.create({
       model: MODELS.WORKHORSE,
-      max_tokens: 1500,
+      max_tokens: anthropicMaxTokens(MODELS.WORKHORSE, 1500),
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: maxSearches }],
       messages: [{ role: 'user', content: buildHistoryPrompt(address) }],
     }, { timeout: timeoutMs }), { laneId: 'wdo_history' });

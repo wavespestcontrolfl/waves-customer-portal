@@ -2077,11 +2077,9 @@ export default function EstimateToolViewV2({
     trapOnlyResponseCallbacksUsed: "0",
     trapOnlyExtraCallbackCount: "0",
     trapOnlyAttachedToCompletedTrappingJob: false,
-    svcRodentWireMesh: false,
     meshLinearFeet: "",
     meshSubstrate: "wood_soft",
     meshMeasuredOrEstimated: "estimated",
-    svcRodentBirdBox: false,
     birdBoxType: "standard_bird_box",
     birdBoxQuantity: "1",
     svcRodentSanitation: false,
@@ -7715,6 +7713,14 @@ export default function EstimateToolViewV2({
                   </Field>{" "}
                 </div>
               )}
+              <details
+                className="my-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50/60 px-3 py-2"
+                open={form.svcPlugging || form.svcTopdress || form.svcDethatch ? true : undefined}
+              >
+                <summary className="cursor-pointer text-14 font-medium text-zinc-700 select-none">
+                  Lawn Renovation (Plugging, Top Dressing, Dethatching)
+                </summary>
+                <div className="mt-2">
               <CheckboxV2 k="svcPlugging" label="Lawn Plugging Service" />
               {form.svcPlugging && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -7854,6 +7860,8 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
+                </div>
+              </details>
               <AreaAddOnsGroup
                 catalog={areaAddOnCatalog}
                 value={form.areaAddOns}
@@ -8221,6 +8229,8 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
+              <div className="my-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Termite Foam</div>
               <CheckboxV2 k="svcFoam" label="Termite Foam Service" />
               {form.svcFoam && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8268,6 +8278,7 @@ export default function EstimateToolViewV2({
                   </div>
                 </div>
               )}
+              </div>
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
               {estimatorNewServicesV1Available && (
@@ -8671,6 +8682,9 @@ export default function EstimateToolViewV2({
                 </div>
               )}
               <SubGroupLabel className="mt-3">Rodent</SubGroupLabel>{" "}
+              <div className="space-y-2">
+              <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Trapping & Removal</div>
               <CheckboxV2 k="svcRodentTrap" label="Rodent Trapping Service" />{" "}
               {form.svcRodentTrap && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8719,6 +8733,9 @@ export default function EstimateToolViewV2({
                 </div>
               )}
               {/* Legacy Wire Mesh / Bird Box checkboxes removed — folded into Rodent Exclusion V2 above */}
+              </div>
+              <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Attic Sanitation</div>
               <CheckboxV2 k="svcRodentSanitation" label="Rodent Sanitation" />
               {form.svcRodentSanitation && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8753,12 +8770,15 @@ export default function EstimateToolViewV2({
                         placeholder="Auto from footprint"
                       />
                     </Field>{" "}
-                    <Field label="Debris Cu Ft" id="estimate-sanitationDebris" className="mb-4">
+                    <Field label="Insulation / Debris Removal (cu ft)" id="estimate-sanitationDebris" className="mb-4">
                       <InputV2 k="sanitationDebris" type="number" min="0" />
                     </Field>{" "}
                   </div>{" "}
                 </div>
               )}
+              </div>
+              <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Exclusion & Guarantee</div>
               {/* New quotes only: hidden while the gate is off, unless this estimate already carries it
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
@@ -8859,6 +8879,8 @@ export default function EstimateToolViewV2({
                   </div>
                 </div>
               )}
+              </div>
+              </div>
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>

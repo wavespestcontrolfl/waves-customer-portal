@@ -141,7 +141,7 @@ Kinds today:
   speaks for, as Done does. It sends no reply and places no call. A follow-up row that is no longer
   call-back only writes `buttons: null`, so a refresh drops the old button. The emitters set the button when they raise the
   row (`closeNoteButtons`), so rows raised before the change carry none.
-- `bid_decision` (`server/services/bid-desk/alert-buttons.js`, `GATE_BID_ALERT_BUTTONS`, a trial;
+- `bid_decision` (`server/services/bid-desk/alert-buttons.js`, always on;
   owner 2026-10-29): **No bid** and **Bid** on a new bid invite's row (`bid-desk:new:<bid>`). Both
   are stored at raise; `visibleItems` serves No bid while the bid is still new, and Bid only once
   its due date is confirmed on the Bid desk (its reminders run on no other date). A tap is the Bid
