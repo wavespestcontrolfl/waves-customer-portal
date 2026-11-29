@@ -55,6 +55,7 @@ const { billByInvoiceInvoice } = require('./bill-by-invoice');
 const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
 const { invoiceRecipientFor } = require('./invoice-email');
 const payerService = require('./payer');
+const { etDateString } = require('../utils/datetime-et');
 
 const SMART_RETRY_OFFSETS_DAYS = Object.freeze([2, 5, 9]);
 const MIN_RETRY_GAP_HOURS = 20;
@@ -225,6 +226,11 @@ function resolveEpisodeWindow(failedRows, createdAfter) {
   };
 }
 
+function etCalendarDayNumber(date) {
+  const [year, month, day] = etDateString(date).split('-').map(Number);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+}
+
 function evaluateRetryDue({ win, retriesDone, declineCode, invoice, now, hasDeliveredFallbackEmail }) {
   if (retriesDone >= SMART_RETRY_OFFSETS_DAYS.length) {
     if (hasDeliveredFallbackEmail) return { action: 'skip', reason: 'pay_link_already_sent' };
@@ -236,9 +242,11 @@ function evaluateRetryDue({ win, retriesDone, declineCode, invoice, now, hasDeli
   if (!Number.isSafeInteger(win.originalBaseCents) || win.originalBaseCents <= 0) {
     return { action: 'skip', reason: 'missing_original_base_amount' };
   }
-  const dueMs = win.firstAt.getTime() + SMART_RETRY_OFFSETS_DAYS[retriesDone] * 86400 * 1000;
+  const etDaysElapsed = etCalendarDayNumber(now) - etCalendarDayNumber(win.firstAt);
   const minGapMs = win.latestAt.getTime() + MIN_RETRY_GAP_HOURS * 3600 * 1000;
-  if (now.getTime() < Math.max(dueMs, minGapMs)) return { action: 'skip', reason: 'not_due_yet' };
+  if (etDaysElapsed < SMART_RETRY_OFFSETS_DAYS[retriesDone] || now.getTime() < minGapMs) {
+    return { action: 'skip', reason: 'not_due_yet' };
+  }
   return {
     action: 'retry_charge',
     rung: retriesDone + 1,
@@ -495,10 +503,56 @@ function resolveChargeVisitScope(invoice) {
   };
 }
 
-function buildLockedRetryStateVerifier({ invoiceId, expectedRung, createdAfter, now }) {
+async function hasEpisodeScaEvidence(database, invoiceId) {
+  const [scaAttempt, scaPayment] = await Promise.all([
+    database('stripe_invoice_charge_attempts')
+      .where({ invoice_id: invoiceId })
+      .whereRaw("LOWER(COALESCE(decline_code, '')) = 'authentication_required'")
+      .first('id'),
+    database('payments')
+      .where({ status: 'failed' })
+      .whereRaw("metadata->>'invoice_id' = ?", [String(invoiceId)])
+      .whereRaw("LOWER(COALESCE(metadata->>'decline_code', '')) = 'authentication_required'")
+      .first('id'),
+  ]);
+  return Boolean(scaAttempt || scaPayment);
+}
+
+function buildLockedRetryStateVerifier({
+  invoiceId,
+  expectedRung,
+  expectedScheduledServiceId = null,
+  expectedServiceRecordId = null,
+  createdAfter,
+  now,
+}) {
   return async (trx) => {
     if (!trx) return;
     const liveCtx = await loadInvoiceEpisodeContext(trx, invoiceId);
+    const liveInv = liveCtx.invoice;
+    const liveVisitId = liveInv?.scheduled_service_id || null;
+    const liveRecordId = liveInv?.service_record_id || null;
+    if (!expectedScheduledServiceId && (liveVisitId || liveRecordId)) {
+      throw Object.assign(
+        new Error('Visit or service record was attached to account-only invoice under lock; skipping charge.'),
+        { code: 'SMART_RETRY_STATE_DRIFT' },
+      );
+    }
+    if (expectedScheduledServiceId && (
+      String(liveVisitId || '') !== String(expectedScheduledServiceId)
+      || String(liveRecordId || '') !== String(expectedServiceRecordId || '')
+    )) {
+      throw Object.assign(
+        new Error('Invoice visit linkage changed under lock; skipping charge.'),
+        { code: 'SMART_RETRY_STATE_DRIFT' },
+      );
+    }
+    if (liveInv && await billByInvoiceInvoice(trx, liveInv)) {
+      throw Object.assign(
+        new Error('Invoice resolves to commercial Net terms under lock; skipping charge.'),
+        { code: 'SMART_RETRY_STATE_DRIFT' },
+      );
+    }
     const liveState = evaluateFailedInvoiceRetryState({
       ...liveCtx,
       hasUnresolvedFence: false, // Stripe holds this attempt's own durable claim inside trx
@@ -529,6 +583,8 @@ function buildSmartRetryChargeOptions(invoice, state, visitScopeOpts, { createdA
     assertBeforeMoneyMoves: buildLockedRetryStateVerifier({
       invoiceId: invoice.id,
       expectedRung: state.rung,
+      expectedScheduledServiceId: invoice.scheduled_service_id || null,
+      expectedServiceRecordId: invoice.service_record_id || null,
       createdAfter,
       now,
     }),
@@ -593,6 +649,9 @@ function buildPayLinkOwnerVerifier(latestAt) {
     }
     if (await hasUnresolvedInvoiceFence(trx, claimedInvoice.id)) {
       return 'Invoice has an unresolved Stripe attempt — pay-link email cancelled.';
+    }
+    if (await hasEpisodeScaEvidence(trx, claimedInvoice.id)) {
+      return 'Invoice requires cardholder authentication (SCA) — pay-link email cancelled.';
     }
     if (await hasActivePlanOrStoppedDunning(trx, claimedInvoice.id)) {
       return 'Invoice has an active payment plan or stopped dunning — pay-link email cancelled.';
@@ -733,21 +792,27 @@ async function candidateFailedCardInvoicePage(database, createdAfter, limit, aft
 
 async function processOneFailedCardInvoice({ database, invoiceId, createdAfter, now, charger, sender, results }) {
   results.scanned += 1;
-  const ctx = await loadInvoiceEpisodeContext(database, invoiceId);
-  const state = evaluateFailedInvoiceRetryState({
-    ...ctx,
-    hasUnresolvedFence: ctx.unresolvedFence,
-    createdAfter,
-    now,
-  });
-  if (state.action === 'retry_charge') {
-    return executeSmartCardRetry({ database, invoice: ctx.invoice, state, createdAfter, now, chargeSavedCard: charger, results });
+  try {
+    const ctx = await loadInvoiceEpisodeContext(database, invoiceId);
+    const state = evaluateFailedInvoiceRetryState({
+      ...ctx,
+      hasUnresolvedFence: ctx.unresolvedFence,
+      createdAfter,
+      now,
+    });
+    if (state.action === 'retry_charge') {
+      return await executeSmartCardRetry({ database, invoice: ctx.invoice, state, createdAfter, now, chargeSavedCard: charger, results });
+    }
+    if (state.action === 'send_pay_link') {
+      return await executePayLinkEmailFallback({ database, invoice: ctx.invoice, state, sendInvoice: sender, results });
+    }
+    results.skipped += 1;
+    return false;
+  } catch (err) {
+    results.failed += 1;
+    logger.warn(`[invoice-card-smart-retry] failed processing invoice ${invoiceId} — continuing batch: ${err.message}`);
+    return false;
   }
-  if (state.action === 'send_pay_link') {
-    return executePayLinkEmailFallback({ database, invoice: ctx.invoice, state, sendInvoice: sender, results });
-  }
-  results.skipped += 1;
-  return false;
 }
 
 async function processFailedCardSmartRetryBatch({

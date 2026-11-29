@@ -157,21 +157,22 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     const invoice = makeInvoice();
     const firstFail = makeFailedRow({ created_at: '2026-12-01T15:00:00Z', amount: '128.63', base_amount_cents: 12500 });
 
-    // Before Day +2 → not due yet
+    // Before Day +2 ET (Day +1 ET) → not due yet
     expect(evaluateFailedInvoiceRetryState({
       invoice,
       failedRows: [firstFail],
       createdAfter: cutoff,
-      now: new Date('2026-12-03T14:59:00Z'),
+      now: new Date('2026-12-02T20:00:00Z'),
     })).toEqual({ action: 'skip', reason: 'not_due_yet' });
 
-    // Exactly Day +2 → rung 1 with BOTH base and total ceilings preserved; ordinary invoice email does NOT cancel soft retry
+    // Afternoon decline on Dec 1 (4 PM ET) IS due on Dec 3 10:25 AM ET (Day +2 ET, > 20h min gap)
+    const afternoonFail = makeFailedRow({ created_at: '2026-12-01T21:00:00Z', amount: '128.63', base_amount_cents: 12500 });
     expect(evaluateFailedInvoiceRetryState({
       invoice,
-      failedRows: [firstFail],
+      failedRows: [afternoonFail],
       hasDeliveredFallbackEmail: true,
       createdAfter: cutoff,
-      now: new Date('2026-12-03T15:00:00Z'),
+      now: new Date('2026-12-03T15:25:00Z'),
     })).toEqual({
       action: 'retry_charge',
       rung: 1,
@@ -467,19 +468,21 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     ]);
   });
 
-  test('buildPayLinkOwnerVerifier refuses paid, ambiguous-payment fenced, Net-terms, payer-billed, holds, and duplicate pay-links', async () => {
+  test('buildPayLinkOwnerVerifier refuses paid, ambiguous-payment fenced, SCA, Net-terms, payer-billed, holds, and duplicate pay-links', async () => {
     const verifier = buildPayLinkOwnerVerifier(new Date('2026-12-01T15:00:00Z'));
-    const makeTrx = ({ priorLink = null, priorEmail = null, ambiguousPayment = null } = {}) => jest.fn((table) => {
+    const makeTrx = ({ priorLink = null, priorEmail = null, ambiguousPayment = null, scaAttempt = null } = {}) => jest.fn((table) => {
+      let sawScaFilter = false;
       const chain = {
         where: jest.fn((a) => { if (typeof a === 'function') a.call(chain, chain); return chain; }),
         whereIn: jest.fn(() => chain),
         whereNull: jest.fn(() => chain),
         orWhereColumn: jest.fn(() => chain),
-        whereRaw: jest.fn(() => chain),
+        whereRaw: jest.fn((sql) => { if (String(sql).includes('authentication_required')) sawScaFilter = true; return chain; }),
         first: jest.fn(async () => {
           if (table === 'audit_log') return priorLink;
           if (table === 'email_messages') return priorEmail;
-          if (table === 'payments') return ambiguousPayment;
+          if (table === 'stripe_invoice_charge_attempts') return sawScaFilter ? scaAttempt : null;
+          if (table === 'payments') return sawScaFilter ? null : ambiguousPayment;
           return null;
         }),
       };
@@ -488,6 +491,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toBeNull();
     expect(await verifier(makeInvoice({ status: 'paid', paid_at: '2026-12-03T00:00:00Z' }), makeTrx())).toMatch(/no longer collectible/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ ambiguousPayment: { id: 'pay-ambig' } }))).toMatch(/unresolved Stripe/i);
+    expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ scaAttempt: { id: 'att-sca' } }))).toMatch(/authentication|SCA/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ priorLink: { id: 'al-1' } }))).toMatch(/already sent/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ priorEmail: { id: 'em-1' } }))).toMatch(/already sent/i);
     mockBillByInvoice.mockResolvedValueOnce(true);
