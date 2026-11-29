@@ -151,7 +151,8 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
       'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
       ...CUSTOMER_PREMISE_ALIASES,
       'scheduled_services.auto_dispatch_locked', 'scheduled_services.auto_dispatch_excluded',
-      'scheduled_services.reservation_expires_at', 'scheduled_services.route_order', 'scheduled_services.created_at',
+      'scheduled_services.reservation_expires_at', 'scheduled_services.reservation_service_mix', 'scheduled_services.reservation_policy_version',
+      'scheduled_services.route_order', 'scheduled_services.created_at',
       // Apply mode's version hash reads these (the shadow plan ignores them).
       'scheduled_services.scheduled_date', 'scheduled_services.customer_confirmed', 'scheduled_services.updated_at',
       // The columns the move's CAS pins (apply mode): the stored location, not the guarded pin the planner reads.
@@ -551,13 +552,12 @@ function plannerStop(group) {
     workMin,
     // The longest stored length of its rows: with the window, the block a shift must hold (planner closeByWork).
     storedMin: Math.max(0, ...group.map((e) => Number(e.row.estimated_duration_minutes) || 0)),
-    shareable: canShareHour({
-      visit_id: lead.visit_id,
-      reservation_expires_at: lead.reservation_expires_at,
-      customer_id: lead.customer_id,
+    // Preserve full row identity (including reservation_service_mix / id) so v2 combined allocations stay exclusive.
+    shareable: group.every((e) => canShareHour({
+      ...e.row,
       slotWidthMin,
       workMin,
-    }),
+    })),
     movable: !conflict && group.every((e) => !e.why),
     pref,
   };

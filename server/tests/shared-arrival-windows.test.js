@@ -520,6 +520,11 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
 
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       expect(await takenHourHandoff({}, candidate, { now })).toBe(false);
+      // Probe-only plan writers do not persist route_order: must certify retained order without permutations.
+      expect(verifySpy).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ allowEqualHourPermutations: false }),
+      );
 
       verifySpy.mockResolvedValueOnce({ fits: false, reason: 'shared_hour_cap_exceeded' });
       expect(await takenHourHandoff({}, candidate, { now })).toBe(true);
@@ -527,6 +532,81 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       verifySpy.mockRestore();
       jest.dontMock('../services/scheduling/window-rules');
       jest.dontMock('../services/auto-dispatch/current-conflict');
+    });
+
+    it('inserts unnumbered candidates at their proposed hour when candidateId is set, while keeping exact currentOrder otherwise', () => {
+      const s09 = makeStop('s09', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1 });
+      const s11 = makeStop('s11', '11:00', { lat: 27.5030, lng: -82.5700, est: 35, routeOrder: 2 });
+      const cand09 = makeStop('cand09', '09:00', { lat: 27.5005, lng: -82.5730, est: 35, routeOrder: null });
+
+      // Without candidateId (retained-order check): unnumbered cand09 sorts after numbered s11 -> misses 09:00-11:00 window!
+      expect(routeFitsSharedHour({ stops: [s09, s11, cand09], origin: HQ, departureMin: 8 * 60 })).toMatchObject({
+        fits: false,
+        reason: 'arrival_margin_exceeded',
+      });
+
+      // With candidateId (for writers that persist route_order): inserts cand09 at 09:00 -> fits cleanly!
+      const inserted = routeFitsSharedHour({
+        stops: [s09, s11, cand09],
+        origin: HQ,
+        departureMin: 8 * 60,
+        allowEqualHourPermutations: true,
+        candidateId: 'cand09',
+      });
+      expect(inserted.fits).toBe(true);
+      expect(inserted.order.indexOf('cand09')).toBeLessThan(inserted.order.indexOf('s11'));
+    });
+
+    it('preserves v2 combined allocation identity in day-replan plannerStop so short allocations stay exclusive', () => {
+      const v2Row = {
+        ...makeStop('alloc-1', '09:00', { est: 30 }),
+        reservation_policy_version: 2,
+        reservation_service_mix: { version: 2, allocatedServiceIds: ['alloc-1', 'alloc-2'] },
+      };
+      expect(canShareHour(v2Row)).toBe(false);
+      const stop = replan.plannerStop([{ row: v2Row, why: null, pref: null }]);
+      expect(stop.shareable).toBe(false);
+    });
+
+    it('loads live technician shift inside verifyTechDaySharedHours to enforce earlier shift return cutoffs', async () => {
+      jest.resetModules();
+      process.env.GATE_TECH_SHIFT_HOURS = 'true';
+      const lateStop = makeStop('late-1', '15:00', { lat: 27.2500, lng: -82.5000, est: 45, routeOrder: 1 });
+      jest.doMock('../services/scheduling/day-stops', () => ({
+        dayStopsQuery: () => ({ whereRaw: () => Promise.resolve([lateStop]) }),
+        guardedCoordSelects: () => [],
+      }));
+      jest.doMock('../services/scheduling/tech-start-point', () => ({
+        loadTechStartPoints: jest.fn().mockResolvedValue(new Map()),
+        homeFromMap: () => HQ,
+      }));
+      jest.doMock('../services/scheduling/departure-time', () => ({
+        dayDepartureMinutes: jest.fn().mockResolvedValue(8 * 60),
+      }));
+      const loadTechShifts = jest.fn().mockResolvedValue(() => ({ startMin: 8 * 60, endMin: 16 * 60 }));
+      jest.doMock('../services/technician-eligibility', () => ({ loadTechShifts }));
+
+      const fakeConn = (table) => ({
+        where: () => ({
+          whereNot: () => ({ where: () => ({ select: () => Promise.resolve([]) }) }),
+          first: () => Promise.resolve(table === 'technicians' ? { role: 'admin' } : null),
+        }),
+      });
+      const { verifyTechDaySharedHours } = require('../services/scheduling/shared-arrival-windows');
+      const verdict = await verifyTechDaySharedHours(fakeConn, {
+        dateStr: '2026-12-05',
+        techId: 'tech-1',
+        enforceReturnBySix: true,
+      });
+      expect(loadTechShifts).toHaveBeenCalledTimes(1);
+      // Even though role='admin', the 16:00 shift end forces returnAtMin <= 16:00; 15:00 + 45m + ~30m drive > 16:00!
+      expect(verdict).toMatchObject({ fits: false, reason: 'past_return_cutoff' });
+
+      delete process.env.GATE_TECH_SHIFT_HOURS;
+      jest.dontMock('../services/scheduling/day-stops');
+      jest.dontMock('../services/scheduling/tech-start-point');
+      jest.dontMock('../services/scheduling/departure-time');
+      jest.dontMock('../services/technician-eligibility');
     });
   });
 });

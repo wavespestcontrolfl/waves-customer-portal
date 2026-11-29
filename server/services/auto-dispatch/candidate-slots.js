@@ -100,6 +100,7 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
+  'scheduled_services.reservation_service_mix',
   'scheduled_services.time_window',
   'scheduled_services.window_start',
   'scheduled_services.window_end',
@@ -150,6 +151,8 @@ function rowToDayStop(r) {
     created_at: r.created_at,
     time_window: r.time_window,
     preserveCapacity: preservesCapacity(r),
+    reservation_policy_version: r.reservation_policy_version ?? null,
+    reservation_service_mix: r.reservation_service_mix ?? null,
     // The co-visit merge (isCoVisitPair) reads the stop's coordinates and
     // premise under the canonical column names.
     lat: geo ? geo.lat : null,
@@ -255,7 +258,7 @@ async function loadDayStopRows(db, { technicianIds, dates, excludeIds }) {
   if (ids.length) query.whereNotIn('scheduled_services.id', ids);
   const rows = await query.select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
   return rows
-    .map((r) => ({ ...rowToDayStop(r), dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
+    .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);
 }
 
@@ -582,6 +585,7 @@ function sharedSlotFits(placement, overlaps, sharedCtx) {
     departureMin,
     returnByMin: policy.returnByMin,
     allowEqualHourPermutations: true,
+    candidateId: candidateStop.id,
   });
   return verdict.fits === true;
 }
@@ -709,16 +713,29 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
  * and re-scores each survivor on the shared model over its technician's day
  * (one batched day-stop read). Nothing here writes.
  */
-async function loadSharedTechRoles(db, techIds) {
+async function loadSharedTechContext(db, techIds, ctx) {
   if (!sharedArrivalWindowsLive()) return null;
   const unique = [...new Set((techIds || []).filter(Boolean).map(String))];
-  if (!unique.length) return new Map();
+  if (!unique.length) return { roles: new Map(), shiftOf: () => null };
+  let roles = new Map();
   try {
     const rows = await db('technicians').whereIn('id', unique).select('id', 'role');
-    return new Map((rows || []).map((r) => [String(r.id), r.role || null]));
+    roles = new Map((rows || []).map((r) => [String(r.id), r.role || null]));
   } catch {
-    return new Map();
+    roles = new Map();
   }
+  let shiftOf = typeof ctx.shiftOf === 'function' ? ctx.shiftOf : null;
+  if (!shiftOf) {
+    try {
+      const { loadTechShifts } = require('../technician-eligibility');
+      shiftOf = await loadTechShifts(db, { technicianIds: unique });
+    } catch {
+      // Fail closed when GATE_TECH_SHIFT_HOURS is active and shifts cannot be read:
+      // omit shared-hour clearance so overlapping slots stay taken.
+      return null;
+    }
+  }
+  return { roles, shiftOf };
 }
 
 async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx, drops) {
@@ -726,10 +743,10 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
   const group = { members: unitMembers(service, siblings), visitWindowStart };
   const dates = candidates.map((c) => c.date);
   const techIds = candidates.map((c) => c.technician_id);
-  const [occupiedByDate, dayStops, techRoles] = await Promise.all([
+  const [occupiedByDate, dayStops, sharedTech] = await Promise.all([
     loadOccupiedSpansByDate(ctx.db, dates, excludeIds),
     loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
-    loadSharedTechRoles(ctx.db, techIds),
+    loadSharedTechContext(ctx.db, techIds, ctx),
   ]);
   await loadStartPoints(ctx, techIds);
   const stopsByTechDay = new Map();
@@ -739,13 +756,13 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     const key = `${cand.technician_id}|${cand.date}`;
     if (!stopsByTechDay.has(key)) stopsByTechDay.set(key, stopsForTechDay(dayStops, cand.technician_id, cand.date));
     const dayStopList = stopsByTechDay.get(key);
-    const sharedCtx = techRoles
+    const sharedCtx = sharedTech
       ? {
         service, geo, cand, dayStopList,
         home: homeFor(ctx, cand.technician_id),
         departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
-        role: techRoles.get(String(cand.technician_id)) ?? null,
-        shift: typeof ctx.shiftOf === 'function' ? ctx.shiftOf(cand.technician_id, cand.date) : null,
+        role: sharedTech.roles.get(String(cand.technician_id)) ?? null,
+        shift: sharedTech.shiftOf(cand.technician_id, cand.date),
       }
       : null;
     if (slotTaken(placement, occupiedByDate.get(cand.date) || [], sharedCtx)) {

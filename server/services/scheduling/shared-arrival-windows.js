@@ -297,6 +297,30 @@ function evaluateSharedSequence(seq, { origin, departureMin, marginMin, blockedI
 }
 
 /**
+ * Order stops for simulation. Already-booked routes use exact `currentOrder(stops)`.
+ * When inserting a new/moved candidate (`candidateId` set, for writers that persist
+ * the resulting `route_order`), keep existing stops in `currentOrder` and insert the
+ * candidate at its proposed chronological hour (right after any existing stop at the
+ * same or earlier hour) so it sits adjacent to its shared-hour partner rather than
+ * at the end of a numbered day.
+ */
+function orderStopsForSharedCheck(stops, candidateId = null) {
+  if (candidateId == null) return currentOrder(stops);
+  const candKey = String(candidateId);
+  const candidate = stops.find((s) => String(s.id) === candKey);
+  if (!candidate) return currentOrder(stops);
+  const existing = currentOrder(stops.filter((s) => String(s.id) !== candKey));
+  const candStart = parseHHMM(candidate.window_start);
+  if (candStart == null) return [...existing, candidate];
+  let insertAt = 0;
+  for (let i = 0; i < existing.length; i += 1) {
+    const sStart = parseHHMM(existing[i].window_start);
+    if (sStart != null && sStart <= candStart) insertAt = i + 1;
+  }
+  return [...existing.slice(0, insertAt), candidate, ...existing.slice(insertAt)];
+}
+
+/**
  * Certify that a technician-day's stops satisfy every Phase 1 shared-window
  * invariant under the free GPS-fitted drive clock (zero Google calls).
  */
@@ -309,11 +333,12 @@ function routeFitsSharedHour({
   blockedIntervals = [],
   returnByMin = null,
   allowEqualHourPermutations = false,
+  candidateId = null,
 } = {}) {
   if (!Array.isArray(stops) || stops.length === 0) return { fits: false, reason: 'no_stops' };
   const precheck = precheckStopsForSharedRoute(stops);
   if (precheck) return { fits: false, reason: precheck };
-  const physical = collapsePhysicalStops(currentOrder(stops));
+  const physical = collapsePhysicalStops(orderStopsForSharedCheck(stops, candidateId));
   const occ = checkSharedHourOccupancy(physical, { maxPerHour });
   if (!occ.ok) return { fits: false, reason: occ.reason, hour: occ.hour };
   const simOpts = { origin, departureMin, marginMin, blockedIntervals, returnByMin };
@@ -381,11 +406,18 @@ function pairIsVerifiedShared(pair, stopById, verifiedHours) {
   return members.every((s) => canShareHour(s));
 }
 
+async function loadLiveShiftForTechDay(conn, techId, dateStr, preloadedShift) {
+  if (preloadedShift !== undefined) return preloadedShift;
+  const { loadTechShifts } = require('../technician-eligibility');
+  const shiftOf = await loadTechShifts(conn, { technicianIds: [techId] });
+  return shiftOf(techId, dateStr);
+}
+
 /**
  * Load one technician's live timed day stops, home point, departure time,
- * schedule blocks, and role for transactional/conflict shared-hour checks.
+ * schedule blocks, role, and live shift for transactional/conflict checks.
  */
-async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses }) {
+async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false }) {
   const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
   const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
   const { dayDepartureMinutes } = require('./departure-time');
@@ -411,7 +443,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
     ],
   }).whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())');
 
-  const [techHomes, departureMin, blockRows, techRow] = await Promise.all([
+  const [techHomes, departureMin, blockRows, techRow, resolvedShift] = await Promise.all([
     loadTechStartPoints(conn, [techId]).catch(() => new Map()),
     dayDepartureMinutes(conn).catch(() => 8 * 60),
     conn('tech_schedule_blocks')
@@ -421,6 +453,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
       .select('start_time', 'end_time')
       .catch(() => []),
     conn('technicians').where({ id: techId }).first('role').catch(() => null),
+    loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null),
   ]);
   const blockedIntervals = (blockRows || [])
     .map((b) => ({ startMin: parseHHMM(b.start_time), endMin: parseHHMM(b.end_time) }))
@@ -431,6 +464,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
     departureMin,
     blockedIntervals,
     role: techRow?.role || null,
+    shift: resolvedShift,
   };
 }
 
@@ -438,27 +472,30 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
  * End-to-end DB-backed verification of one technician's day (optionally with an
  * in-memory candidate stop added or an existing stop replaced at its new slot).
  * Fails closed ({ fits: false }) on any missing coordinate, untimed stop, or
- * read error.
+ * read error (including an unreadable shift when GATE_TECH_SHIFT_HOURS is on).
  */
 async function verifyTechDaySharedHours(conn, {
   dateStr,
   techId,
   candidateStop = null,
+  candidateId = null,
   replaceServiceId = null,
   excludeServiceIds = [],
   excludeStatuses = null,
   enforceReturnBySix = false,
   allowEqualHourPermutations = false,
-  shift = null,
+  shift = undefined,
 } = {}) {
   if (!conn || !dateStr || !techId) return { fits: false, reason: 'missing_context' };
   try {
-    const day = await loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses });
+    const day = await loadTechDayForSharedCheck(conn, {
+      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix,
+    });
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (replaceServiceId != null) excluded.add(String(replaceServiceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
     if (candidateStop) combined.push(candidateStop);
-    const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift }) : null;
+    const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
     return routeFitsSharedHour({
       stops: combined,
       origin: day.origin,
@@ -466,6 +503,7 @@ async function verifyTechDaySharedHours(conn, {
       blockedIntervals: day.blockedIntervals,
       returnByMin: policy ? policy.returnByMin : null,
       allowEqualHourPermutations,
+      candidateId,
     });
   } catch {
     return { fits: false, reason: 'verification_error' };

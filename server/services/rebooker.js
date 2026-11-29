@@ -310,6 +310,7 @@ async function resolveSharedArrivalRebookerClash({
     dateStr: newDateStr,
     techId: keptTechId,
     candidateStop,
+    candidateId: serviceId,
     replaceServiceId: serviceId,
     excludeServiceIds,
     enforceReturnBySix: true,
@@ -2909,9 +2910,10 @@ class SmartRebooker {
           ...(overlapAdvisory === true ? { lateDays: true } : {}),
           ...options.placeInRouteOpts,
         });
-      } else {
-        await persistSharedArrivalRouteOrder(trx, sharedRouteOrder);
       }
+      // When a shared-hour overlap was cleared, persist its certified route_order
+      // unconditionally so the committed board order matches the verified simulation.
+      await persistSharedArrivalRouteOrder(trx, sharedRouteOrder);
 
       if (service.status !== landedStatus) {
         await trx('job_status_history').insert({
