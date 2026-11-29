@@ -7272,6 +7272,24 @@ router.get('/on-hold', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/schedule/open-hours-fill — interactive Fill Open Hours board (read-only, $0).
+router.get('/open-hours-fill', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
+    return res.json(board);
+  } catch (err) { return next(err); }
+});
+
+// POST /api/admin/schedule/open-hours-fill/refresh — same-day re-read after cancellations ($0).
+router.post('/open-hours-fill/refresh', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
+    return res.json(board);
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/schedule/:id/hold { note? } — put one visit on hold.
 router.post('/:id/hold', async (req, res, next) => {
   try {

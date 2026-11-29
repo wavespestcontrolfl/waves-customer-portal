@@ -25,6 +25,7 @@ const { gsmSafeName, normalizeGsmPunctuation } = require('./messaging/gsm-normal
 const { countSegments } = require('./messaging/segment-counter');
 const { isEnabled } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const Experiments = require('./experimentation/growthbook');
 
 // Touch windows (hours from captured_at). The cron runs every 30 min, so the
@@ -382,7 +383,16 @@ function smsServiceLabelOf(intent) {
   return SMS_SERVICE_LABELS[key] || SERVICE_LABELS[key] || 'service';
 }
 
-async function bookingUrlFor(intent) {
+function recoverySlotParam(intent, now = new Date()) {
+  const dateStr = dateOnlyString(intent?.slot_date);
+  const startRaw = String(intent?.slot_start || '').trim();
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(startRaw);
+  if (!validDateOnly(dateStr) || !timeMatch) return null;
+  if (dateStr < etDateString(now)) return null;
+  return `${dateStr}|${timeMatch[1]}:${timeMatch[2]}`;
+}
+
+async function bookingUrlFor(intent, now = new Date()) {
   // Carry the abandoned service so the recovery link preselects it — without
   // ?service=, /book defaults to pest_control, which would mis-route a lawn /
   // mosquito / tree-shrub abandoner into the wrong service flow + recurrence.
@@ -391,6 +401,8 @@ async function bookingUrlFor(intent) {
   // '+' admits composite multi-service ids (a+b+c) so a bundle abandoner
   // recovers into the same bundle, not the default pest flow (#2957).
   if (/^[a-z_+]{1,60}$/.test(sid)) url += `&service=${encodeURIComponent(sid)}`;
+  const slot = recoverySlotParam(intent, now);
+  if (slot) url += `&slot=${encodeURIComponent(slot)}`;
   // Quote→book handoff: re-carry the pricing estimate reference captured with
   // the intent (HMAC-verified at capture), so a booking made from the recovery
   // link still prices from that exact quote (pay-at-visit) instead of landing
@@ -422,11 +434,11 @@ async function bookingUrlFor(intent) {
 // normalizes typographic punctuation first), so a curly quote in an /admin
 // edit does not make every candidate look like three UCS-2 segments.
 const segmentsOf = (body) => countSegments(normalizeGsmPunctuation(body)).segmentCount;
-async function renderOneSegmentSms(intent) {
+async function renderOneSegmentSms(intent, now = new Date()) {
   const vars = {
     first_name: gsmSafeName(firstNameOf(intent)),
     service_type: smsServiceLabelOf(intent),
-    booking_url: await bookingUrlFor(intent),
+    booking_url: await bookingUrlFor(intent, now),
   };
   let body = await renderSms(vars);
   if (!body) return body;
@@ -479,7 +491,7 @@ async function runSmsStage(now, sentPhones) {
       }
       if (await blockedByContactLinkedHandoff(intent)) continue;
       if (await blockedByPreferredTimeRequest(intent)) continue;
-      const body = await renderOneSegmentSms(intent);
+      const body = await renderOneSegmentSms(intent, now);
       if (!body) continue; // missing template — don't claim, retry next tick
 
       if (!(await claimStage(intent.id, 'followup_sms_sent', new Date(nowMs - SMS_MIN_AGE_H * 3600000)))) continue;
@@ -610,7 +622,7 @@ async function runEmailStage(now, sentPhones) {
         logger.info(`[booking-recovery] email skip ${intent.id}: booked after select (pre-send recheck)`);
         continue;
       }
-      const bookingUrl = await bookingUrlFor(intent);
+      const bookingUrl = await bookingUrlFor(intent, now);
       // B11 last look, AFTER the claim and right before dispatch (see the SMS
       // stage): blocked or lookup error → no send, claim released.
       if (await blockedByContactLinkedHandoff(intent)) continue;
@@ -665,5 +677,5 @@ async function checkAbandoned(now = new Date()) {
 
 module.exports = {
   checkAbandoned,
-  _internals: { blockedByContactLinkedHandoff, blockedByPreferredTimeRequest, withLockedRecoveryIntent, hasRepliedRecently, claimStage, runSmsStage, runEmailStage, last10, bookingUrlFor, SERVICE_LABELS, SMS_SERVICE_LABELS, renderOneSegmentSms },
+  _internals: { blockedByContactLinkedHandoff, blockedByPreferredTimeRequest, withLockedRecoveryIntent, hasRepliedRecently, claimStage, runSmsStage, runEmailStage, last10, bookingUrlFor, recoverySlotParam, SERVICE_LABELS, SMS_SERVICE_LABELS, renderOneSegmentSms },
 };
