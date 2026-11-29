@@ -887,7 +887,8 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
       ...(cost ? { detour_minutes: cost.detourMinutes, total_drive_minutes: cost.driveWithMinutes, route_minutes: cost.routeTimeWithMinutes } : {}),
       stops_that_day: stops.length + 1,
       same_area_share: clusterShare(stops, geo),
-      same_tech_co_visit: hasSameTechCoVisit(service, dayTech, stops),
+      // An unassigned visit (technician_id null) is not yet paired with any tech's stop.
+      same_tech_co_visit: service.technician_id ? hasSameTechCoVisit(service, service.technician_id, stops) : false,
       model: 'shared_v1',
       [ROAD_LEGS]: roadLegsOf(cost, dateStr, startMin),
       ...(service.technician_id ? {} : { day_technician_id: dayTech }),

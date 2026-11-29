@@ -149,9 +149,11 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
 // active visit for the same customer at the same premise (e.g. Lawn + T&S on
 // Adam, or Pest + Rodent/Termite on Tech #2) even when straight-line detour
 // savings fall below the ordinary 6-min drive floor or 15-pt score bar — as
-// long as it adds no detour (saving >= 0) and gives up no customer preference,
+// long as roadCheckEnabled is on (real roads must confirm >= 0 saving), it adds
+// no modeled detour (saving >= 0), and gives up no customer preference,
 // technician capability, or day workload. Separate visits/invoices stay intact.
-function coVisitPairingOk({ current, cand, currentScore, candScore }) {
+function coVisitPairingOk({ current, cand, currentScore, candScore, config }) {
+  if (!config || config.roadCheckEnabled !== true) return false;
   if (!current || !cand || !isDayMove(current, cand) || current.grouped || current.detour_group_blind) return false;
   if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true) return false;
   if (isSundayDate(cand.date)) return false;
@@ -161,13 +163,14 @@ function coVisitPairingOk({ current, cand, currentScore, candScore }) {
     && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
 }
 
-// Protect an already-paired visit from ordinary optimization splitting it back
-// onto an unpaired day (zero oscillation). Forced conflict moves still bypass.
+// Protect an already-paired visit from ordinary optimization splitting it off
+// its pair via either a date change OR a same-day technician change (zero
+// oscillation). Forced conflict moves still bypass.
 function breaksSameTechCoVisit({ current, cand }) {
-  return Boolean(current && cand)
-    && isDayMove(current, cand)
-    && current.same_tech_co_visit === true
-    && cand.same_tech_co_visit !== true;
+  if (!current || !cand || current.same_tech_co_visit !== true) return false;
+  const changesDayOrTech = isDayMove(current, cand)
+    || String(cand.technician_id || '') !== String(current.technician_id || '');
+  return changesDayOrTech && cand.same_tech_co_visit !== true;
 }
 
 // A visit that must leave its slot whatever the score says.
@@ -189,7 +192,7 @@ function scoreCandidateRow({ cand, sc }, index, {
   // still uses it for the move it would make once the conflict is gone (normalOk).
   const minutesOk = !breaksCoVisit && normalFloorOk && gain < threshold
     && minutesRuleOk({ service, current, cand, currentScore, candScore: sc, gain, config });
-  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc });
+  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc, config });
   const barOrMinutesOk = !breaksCoVisit && normalFloorOk && (gain >= threshold || minutesOk);
   const pairingOnly = pairingOk && !barOrMinutesOk;
   const byMinutes = !forced && minutesOk;
@@ -256,8 +259,9 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
   const bouncedTop = pickBouncedTop(rows, forced, qualifying, byGain);
   // Nothing qualifies: the audit shows the bounced winner (if any), else the nearest miss.
   const top = qualifying[0] || bouncedTop || rows.slice().sort(byGain)[0] || null;
+  const candWithPairingFlag = (r) => (r.byCoVisitPairing ? { ...r.cand, co_visit_pairing_required: true } : r.cand);
   return {
-    best: top && top.cand,
+    best: top && candWithPairingFlag(top),
     bestScore: top && top.sc,
     gain: top ? top.gain : 0,
     qualifies: qualifying.length > 0,
@@ -272,9 +276,11 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     // ...and the slot it would take then: ranked by gain alone, the order of
     // a visit with no conflict (Codex #6207 r10 P2).
     ...normalBestOf(conflict, rows, service, config),
-    ranked: qualifying.map((r) => r.cand),
+    ranked: qualifying.map(candWithPairingFlag),
     // The same list with each slot's score and gain (road-check.js).
-    rankedRows: qualifying.map((r) => ({ cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.byMinutes, byCoVisitPairing: r.byCoVisitPairing })),
+    rankedRows: qualifying.map((r) => ({
+      cand: candWithPairingFlag(r), sc: r.sc, gain: r.gain, byMinutes: r.byMinutes, byCoVisitPairing: r.byCoVisitPairing, pairingEligible: r.pairingOk,
+    })),
   };
 }
 
@@ -301,11 +307,12 @@ function normalBestOf(conflict, rows, service, config) {
     normalBest: top.cand,
     normalBestScore: top.sc,
     normalRankedRows: sorted.map((r) => ({
-      cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.minutesOk, byCoVisitPairing: r.pairingOnly,
+      cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.minutesOk, byCoVisitPairing: r.pairingOnly, pairingEligible: r.pairingOk,
     })),
     ...(top.minutesOk ? { normalBestMinutesFloor: minutesRuleFloor(service, config) } : {}),
     ...(top.minutesOk && !(top.gain > 0) ? { normalBestNeedsRoad: true } : {}),
     ...(top.pairingOnly ? { normalBestByCoVisitPairing: true } : {}),
+    ...(top.pairingOk ? { normalBestPairingEligible: true } : {}),
   };
 }
 

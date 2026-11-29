@@ -385,6 +385,54 @@ async function assertRainTermOutdoor(trx, row, refuse) {
   }
 }
 
+// Owner 2026-11-28 (same-tech co-visit pairing): a move whose legality relies
+// on pairing with an existing same-tech stop at the same premise must re-verify
+// that partner inside the move transaction (FOR SHARE) before committing — if
+// staff cancelled, completed, held, or reassigned the partner since scoring,
+// refuse the move (fail closed).
+async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse) {
+  if (!best || best.co_visit_pairing_required !== true) return;
+  if (!receiving || !row || !row.customer_id) {
+    throw refuse(row && row.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  const { _internals: { hasSameTechCoVisit } } = require('./candidate-slots');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const customer = await trx('customers')
+    .where('id', row.customer_id)
+    .first('address_line1', 'address_line2', 'city', 'state', 'zip');
+  const customerAddr = {
+    customer_address_line1: customer ? customer.address_line1 : null,
+    customer_address_line2: customer ? customer.address_line2 : null,
+    customer_city: customer ? customer.city : null,
+    customer_state: customer ? customer.state : null,
+    customer_zip: customer ? customer.zip : null,
+  };
+  const query = require('../visit-hold').excludeHeld(trx('scheduled_services')
+    .where('scheduled_services.scheduled_date', best.date)
+    .where('scheduled_services.technician_id', receiving)
+    .where('scheduled_services.customer_id', row.customer_id)
+    .whereNot('scheduled_services.id', row.id)
+    .whereNotIn('scheduled_services.status', ['cancelled', 'completed', 'skipped', 'rescheduled']), 'scheduled_services')
+    .whereNotNull('scheduled_services.window_start');
+  if (row.visit_id != null) {
+    query.where((q) => q.whereNull('scheduled_services.visit_id').orWhereNot('scheduled_services.visit_id', row.visit_id));
+  }
+  const partners = await query
+    .orderBy('scheduled_services.id', 'asc')
+    .forShare()
+    .select(
+      'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
+      'scheduled_services.technician_id', 'scheduled_services.status', 'scheduled_services.window_start',
+      'scheduled_services.reservation_expires_at', 'scheduled_services.service_address_line1',
+      'scheduled_services.service_address_line2', 'scheduled_services.service_address_city',
+      'scheduled_services.service_address_zip',
+    );
+  const active = (partners || []).filter(isActiveRouteStop).map((p) => ({ ...p, ...customerAddr }));
+  if (!hasSameTechCoVisit({ ...row, ...customerAddr }, receiving, active)) {
+    throw refuse(row.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+}
+
 function makeMoveGuard({ service, best, config = {} }) {
   const refuse = (rowId, why) => Object.assign(
     new Error(`Cannot auto-move this stop: service ${rowId} ${why}`),
@@ -414,6 +462,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     // The destination against the customer's blackout dates and mowing rule as saved now.
     await preferences.assertDestinationClear(trx, row, best.date, refuse, [row.service_type]);
     const receiving = best.technician_id || technicianId || row.technician_id || null;
+    await assertCoVisitPartnerActive(trx, row, best, receiving, refuse);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
     // unassigned one. That is the receiving technician and the one this transaction writes (`technicianId`, the
@@ -1415,3 +1464,4 @@ module.exports.assertNotToldOnMove = assertNotToldOnMove;
 // Own lines: the day re-plan writer (services/day-replan/apply.js) runs the same silent reminder sync and pins the same fields.
 module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
+module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
