@@ -94,6 +94,65 @@ describe('Batch 2 — Cadence-aware churn signals & live customer scoping', () =
     expect(predicates).toContainEqual(['whereNull', 'deleted_at']);
     expect(predicates).toContainEqual(['whereIn', 'pipeline_stage', ['active_customer', 'won', 'at_risk']]);
   });
+
+  test('loadActiveCadenceGapDays ignores lapsed historical annual series and keeps active ongoing/upcoming series', async () => {
+    let probeCount = 0;
+    jest.doMock('../models/db', () => {
+      const fn = jest.fn(() => {
+        const qb = {
+          where: () => qb,
+          whereNull: () => qb,
+          whereNotIn: () => qb,
+          whereRaw: () => qb,
+          orWhere: () => qb,
+          first: async () => {
+            probeCount += 1;
+            // First parent (lapsed annual) has no live upcoming visit; second parent (quarterly) has one
+            return probeCount === 1 ? null : { id: 'upcoming-q1' };
+          },
+          then: (res, rej) => Promise.resolve([
+            { id: 'parent-lapsed-annual', is_recurring: true, recurring_pattern: 'annual', recurring_ongoing: false, status: 'completed' },
+            { id: 'parent-active-quarterly', is_recurring: true, recurring_pattern: 'quarterly', recurring_ongoing: false, status: 'completed' },
+          ]).then(res, rej),
+        };
+        return qb;
+      });
+      fn.schema = {
+        hasTable: jest.fn(async () => true),
+        hasColumn: jest.fn(async () => true),
+      };
+      return fn;
+    });
+
+    const { loadActiveCadenceGapDays } = require('../services/customer-health');
+    expect(await loadActiveCadenceGapDays('cust-mixed')).toBe(90);
+
+    // When ONLY the lapsed annual parent exists, cadenceGapDays falls back to null (90d/60d defaults)
+    jest.resetModules();
+    jest.doMock('../models/db', () => {
+      const fn = jest.fn(() => {
+        const qb = {
+          where: () => qb,
+          whereNull: () => qb,
+          whereNotIn: () => qb,
+          whereRaw: () => qb,
+          orWhere: () => qb,
+          first: async () => null,
+          then: (res, rej) => Promise.resolve([
+            { id: 'parent-lapsed-annual', is_recurring: true, recurring_pattern: 'annual', recurring_ongoing: false, status: 'completed' },
+          ]).then(res, rej),
+        };
+        return qb;
+      });
+      fn.schema = {
+        hasTable: jest.fn(async () => true),
+        hasColumn: jest.fn(async () => true),
+      };
+      return fn;
+    });
+    const { loadActiveCadenceGapDays: loadLapsedOnly } = require('../services/customer-health');
+    expect(await loadLapsedOnly('cust-lapsed')).toBeNull();
+  });
 });
 
 describe('Batch 2 — Pre-sale LeadScorer vs existing customer scoring', () => {
@@ -188,10 +247,10 @@ describe('Batch 2 — Reporting 12-stop truck room vs untouched live Google Ads 
     jest.resetModules();
   });
 
-  test('getCapacityForArea uses 12 stops + workDays in reporting mode and keeps 8/5/2 in live push mode', async () => {
+  test('getCapacityForArea uses 12 stops + workDays in reporting mode even when ad_targets seeds max_services_per_tech=8', async () => {
     jest.doMock('../models/db', () => {
       const fn = jest.fn((table) => {
-        if (table === 'ad_targets') return { first: async () => null };
+        if (table === 'ad_targets') return { first: async () => ({ max_services_per_tech: 8 }) };
         if (table === 'scheduled_services') {
           const q = { where: () => q, whereNotIn: () => q, count: () => q, first: async () => ({ count: '4' }) };
           return q;

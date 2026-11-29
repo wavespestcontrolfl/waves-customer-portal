@@ -938,8 +938,9 @@ class BudgetManager {
    */
   async getCapacityForArea(area, dateStr, { reporting = false } = {}) {
     const targets = await db('ad_targets').first();
-    const defaultMax = reporting ? 12 : 8;
-    const maxPerTech = parseInt(targets?.max_services_per_tech || defaultMax);
+    const maxPerTech = reporting
+      ? 12
+      : parseInt(targets?.max_services_per_tech || 8, 10);
 
     // Count booked services for the date
     let query = db('scheduled_services')
