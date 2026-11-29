@@ -28,6 +28,7 @@ const path = require('path');
 const db = require('../../models/db');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
+const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const { stripThinkingBlocks } = require('../llm/deep');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
 
@@ -275,7 +276,7 @@ async function classifyQueryIntent({ queries = [] } = {}) {
     const anthropic = new Anthropic();
     const msg = await ledgerCall('anthropic', MODELS.FAST, () => anthropic.messages.create({
       model: MODELS.FAST,
-      max_tokens: Math.min(2048, batch.length * 20),
+      max_tokens: anthropicMaxTokens(MODELS.FAST, Math.min(2048, batch.length * 20)),
       messages: [{ role: 'user', content: prompt }],
     }), { laneId: 'seo_intent' });
   // Thinking-block guard: WORKHORSE/FAST resolve to a model that can lead
