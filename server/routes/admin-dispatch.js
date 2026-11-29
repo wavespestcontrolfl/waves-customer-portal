@@ -7288,6 +7288,7 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
   if (!techId || !dateStr) return out;
   try {
     const { dayStopsQuery, guardedCoordSelects } = require('../services/scheduling/day-stops');
+    const { bookedVisitOrLiveHold } = require('../services/scheduling/reservation-occupancy');
     const { dayDepartureMinutes } = require('../services/scheduling/departure-time');
     const { loadTechStartPoints, homeFromMap } = require('../services/scheduling/tech-start-point');
     const arrivalRoute = require('../services/scheduling/arrival-route');
@@ -7308,7 +7309,7 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
         ...guardedCoordSelects(db),
       ],
     })
-      .whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())')
+      .where(bookedVisitOrLiveHold)
       .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
     if (!rows.length) return out;
     const services = rows.map((r) => ({

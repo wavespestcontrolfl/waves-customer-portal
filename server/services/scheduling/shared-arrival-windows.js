@@ -452,6 +452,7 @@ async function loadLiveShiftForTechDay(conn, techId, dateStr, preloadedShift) {
 async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false }) {
   const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
   const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
+  const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
   const { dayDepartureMinutes } = require('./departure-time');
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   const statuses = excludeStatuses || [...NOT_A_ROUTE_STOP_STATUSES, 'completed'];
@@ -473,7 +474,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
       'customers.city as customer_city', 'customers.state as customer_state', 'customers.zip as customer_zip',
       ...guardedCoordSelects(conn),
     ],
-  }).whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())');
+  }).where(bookedVisitOrLiveHold);
 
   const { loadTechRampMinutes } = require('./tech-ramp');
   const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await Promise.all([

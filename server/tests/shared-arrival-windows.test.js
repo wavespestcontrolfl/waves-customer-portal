@@ -573,7 +573,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       process.env.GATE_TECH_SHIFT_HOURS = 'true';
       const lateStop = makeStop('late-1', '15:00', { lat: 27.2500, lng: -82.5000, est: 45, routeOrder: 1 });
       jest.doMock('../services/scheduling/day-stops', () => ({
-        dayStopsQuery: () => ({ whereRaw: () => Promise.resolve([lateStop]) }),
+        dayStopsQuery: () => ({ where: () => Promise.resolve([lateStop]) }),
         guardedCoordSelects: () => [],
       }));
       jest.doMock('../services/scheduling/tech-start-point', () => ({
@@ -649,6 +649,53 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       // Non-overlapping 17:00-18:00 far south returns ~18:10 -> taken (blocked) for hired tech, allowed for admin!
       expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, role: 'technician' })).toBe(true);
       expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, role: 'admin' })).toBe(false);
+    });
+
+    it('uses bookedVisitOrLiveHold in loadTechDayForSharedCheck so booked visits with expired hold timestamps stay exclusive', async () => {
+      jest.resetModules();
+      const { bookedVisitOrLiveHold } = require('../services/scheduling/reservation-occupancy');
+      const whereCalls = [];
+      const bookedLongJobWithExpiredHold = {
+        ...makeStop('long-booked', '09:00', { lat: 27.4989, lng: -82.5748, est: 90, windowEnd: '10:30', routeOrder: 1 }),
+        customer_id: 'cust-booked-1',
+        reservation_expires_at: '2026-01-01T00:00:00Z',
+      };
+      jest.doMock('../services/scheduling/day-stops', () => ({
+        dayStopsQuery: () => ({
+          where: (fn) => {
+            whereCalls.push(fn);
+            return Promise.resolve([bookedLongJobWithExpiredHold]);
+          },
+        }),
+        guardedCoordSelects: () => [],
+      }));
+      jest.doMock('../services/scheduling/tech-start-point', () => ({
+        loadTechStartPoints: jest.fn().mockResolvedValue(new Map()),
+        homeFromMap: () => HQ,
+      }));
+      jest.doMock('../services/scheduling/departure-time', () => ({
+        dayDepartureMinutes: jest.fn().mockResolvedValue(8 * 60),
+      }));
+      const fakeConn = (table) => ({
+        where: () => ({
+          whereNot: () => ({ where: () => ({ select: () => Promise.resolve([]) }) }),
+          first: () => Promise.resolve(table === 'technicians' ? { role: 'technician', ramp_extra_minutes: 0 } : null),
+        }),
+      });
+      const { verifyTechDaySharedHours } = require('../services/scheduling/shared-arrival-windows');
+      const incoming = makeStop('cand-short', '09:00', { lat: 27.5005, lng: -82.5730, est: 30, windowEnd: '10:00' });
+      const verdict = await verifyTechDaySharedHours(fakeConn, {
+        dateStr: '2026-12-05',
+        techId: 'tech-1',
+        candidateStop: incoming,
+        candidateId: incoming.id,
+        allowEqualHourPermutations: true,
+      });
+      expect(whereCalls).toContain(bookedVisitOrLiveHold);
+      expect(verdict).toMatchObject({ fits: false, reason: 'exclusive_stop_overlap' });
+      jest.dontMock('../services/scheduling/day-stops');
+      jest.dontMock('../services/scheduling/tech-start-point');
+      jest.dontMock('../services/scheduling/departure-time');
     });
   });
 });
