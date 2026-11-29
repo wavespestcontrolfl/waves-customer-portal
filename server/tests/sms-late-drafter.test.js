@@ -489,4 +489,96 @@ describe('draftPendingPostVisitRevisions ($0 Mac close-out redrafts)', () => {
     }
     expect(lines.join('\n')).toContain('57014');
   });
+
+  test('shares a single cron-lock connection with nested per-candidate locks under a 2-connection pool (DB_POOL_MAX=2)', async () => {
+    const dbMod = require('../models/db');
+    const { runExclusive } = require('../utils/cron-lock');
+    const { draftMacPostVisitRevision } = require('../services/sms-post-visit-redraft');
+
+    let inUse = 0;
+    let peakInUse = 0;
+    const lockKeysHeld = new Set();
+    const acquireConnection = jest.fn(async () => {
+      if (inUse >= 2) throw new Error('pool exhausted (DB_POOL_MAX=2)');
+      inUse += 1;
+      peakInUse = Math.max(peakInUse, inUse);
+      return {
+        query: jest.fn(async (arg) => {
+          const sql = typeof arg === 'string' ? arg : arg.text;
+          const key = typeof arg === 'string' ? null : arg.values?.[0];
+          if (/pg_try_advisory_lock/.test(sql)) {
+            const ok = !lockKeysHeld.has(key);
+            if (ok) lockKeysHeld.add(key);
+            return { rows: [{ locked: ok }] };
+          }
+          if (/pg_advisory_unlock/.test(sql)) {
+            lockKeysHeld.delete(key);
+            return { rows: [{ pg_advisory_unlock: true }] };
+          }
+          return { rows: [] };
+        }),
+      };
+    });
+    const releaseConnection = jest.fn(() => { inUse -= 1; });
+
+    const prevClient = dbMod.client;
+    dbMod.client = { acquireConnection, releaseConnection };
+    try {
+      // Simulate pool query checkout on connection #2 inside the nested per-candidate lock.
+      const runPoolQuery = async (result) => {
+        const c = await acquireConnection();
+        try { return result; } finally { releaseConnection(c); }
+      };
+      const mkQ = ({ first = null, rows = [] } = {}) => {
+        const q = {};
+        ['where', 'whereNull', 'whereIn', 'whereRaw', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+        q.first = jest.fn(() => runPoolQuery(first));
+        q.then = (res, rej) => runPoolQuery(rows).then(res, rej);
+        return q;
+      };
+      const queryQueues = {
+        message_drafts: [mkQ({ first: null })],
+        customers: [mkQ({ rows: [{ id: 'cust-1', phone: '+19415550101' }] })],
+        sms_log: [mkQ({ first: null })],
+      };
+      const poolDbi = jest.fn((t) => queryQueues[t].shift());
+      poolDbi.raw = (sql) => ({ raw: sql });
+
+      const spy = jest.spyOn(featureGates, 'smsPostVisitRedraftLive').mockReturnValue(false);
+      try {
+        const res = await draftPendingPostVisitRevisions({
+          dbi: poolDbi,
+          now: NOW,
+          lockFn: runExclusive,
+          findCandidates: async () => [candidate('sms-pool-2')],
+          draftRevision: ({ candidate: c, dbh }) => draftMacPostVisitRevision({
+            candidate: c,
+            dbh,
+            gates: { smsPostVisitRedraftLive: () => false },
+            draftFn: async () => 'draft-pool-ok',
+            threadHasLiveAnswerFn: async () => null,
+            loadPendingFn: async () => [{ id: 'm1', source: 'canonical', legacy_id: 'sms-pool-2' }],
+          }),
+        });
+        expect(res).toMatchObject({ drafted: 1, skipped: 0, failed: 0 });
+        expect(peakInUse).toBeLessThanOrEqual(2);
+        expect(inUse).toBe(0);
+        expect(lockKeysHeld.size).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      dbMod.client = prevClient;
+    }
+  });
+
+  test('maps a busy outer cron-lock lease to { skipped: "locked" }', async () => {
+    const out = await draftPendingPostVisitRevisions({
+      dbi: fakeDbi(),
+      now: NOW,
+      lockFn: async () => ({ skipped: true, reason: 'lease_held' }),
+      findCandidates: jest.fn(),
+    });
+    expect(out).toEqual({ skipped: 'locked' });
+  });
 });

@@ -316,13 +316,33 @@ async function draftPostVisitBatch(candidates, { dbi, draftRevision }, max, resu
   }
 }
 
+const POST_VISIT_LOCK_NAME = 'sms-late-post-visit';
+
+async function withPostVisitLock(dbi, lockFn, fn) {
+  if (lockFn) {
+    const { wasLockSkipped } = require('../utils/cron-lock');
+    const out = await lockFn(POST_VISIT_LOCK_NAME, fn, { recordHealth: false });
+    if (wasLockSkipped(out)) return { skipped: out.reason === 'lease_held' ? 'locked' : 'lock_error' };
+    return out;
+  }
+  // Test handles without a live pool run unlocked; production uses cron-lock's runExclusive so
+  // nested per-candidate locks in sms-post-visit-redraft share the same pinned connection and
+  // never exhaust DB_POOL_MAX=2.
+  const client = dbi && dbi.client;
+  if (dbi !== db || !client || typeof client.acquireConnection !== 'function') return fn();
+  const { runExclusive, wasLockSkipped } = require('../utils/cron-lock');
+  const out = await runExclusive(POST_VISIT_LOCK_NAME, fn, { recordHealth: false });
+  if (wasLockSkipped(out)) return { skipped: out.reason === 'lease_held' ? 'locked' : 'lock_error' };
+  return out;
+}
+
 /**
  * Draft silent same-day post-visit close-out revisions on this Mac's Max plan ($0) for unanswered
  * inbound texts whose original draft predated a completed visit's service record. Isolated from
  * nightly judging and shadow score totals via `draft_trigger = 'post_visit_closeout'`.
  */
 async function draftPendingPostVisitRevisions({
-  limit = 5, visitDateET, dbi = db, now = new Date(), findCandidates, draftRevision,
+  limit = 5, visitDateET, dbi = db, now = new Date(), findCandidates, draftRevision, lockFn,
 } = {}) {
   const refused = postVisitSilenceRefusal();
   if (refused) {
@@ -335,7 +355,7 @@ async function draftPendingPostVisitRevisions({
   const finder = findCandidates || ((dbh, opts) => postVisit.findPostVisitRedraftCandidates(dbh, opts));
   const drafter = draftRevision || ((opts) => postVisit.draftMacPostVisitRevision(opts));
 
-  return withRunLock(dbi, async () => {
+  return withPostVisitLock(dbi, lockFn, async () => {
     const candidates = await finder(dbi, { visitDateET: targetDay, limit: max });
     const result = { drafted: 0, skipped: 0, failed: 0, examined: candidates.length, skippedReasons: {} };
     const { blocked } = await runWithoutPaidCalls(() => draftPostVisitBatch(candidates, { dbi, draftRevision: drafter }, max, result));

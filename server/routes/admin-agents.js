@@ -1703,7 +1703,7 @@ router.get('/shadow-drafts', async (req, res, next) => {
   }
 });
 
-const ABSTAIN_JUDGMENT_SQL = "(j.verdict = 'draft_abstained' OR (j.draft_was_empty = true AND j.human_replied = true AND jsonb_typeof(md.intended_actions::jsonb) = 'object' AND md.intended_actions::jsonb->>'draft_kind' = 'ABSTAIN'))";
+const ABSTAIN_JUDGMENT_SQL = "COALESCE(j.verdict = 'draft_abstained' OR (j.draft_was_empty = true AND j.human_replied = true AND md.intended_actions IS NOT NULL AND jsonb_typeof(md.intended_actions::jsonb) = 'object' AND COALESCE(md.intended_actions::jsonb->>'draft_kind', '') = 'ABSTAIN'), false)";
 
 function applyShadowReplySplit(bucket, rows) {
   for (const row of rows) {
