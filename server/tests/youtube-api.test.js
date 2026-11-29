@@ -123,6 +123,18 @@ describe('youtube-api service', () => {
         title: 'Ant treatment at 4867 Maple Street',
         description: 'Backyard perimeter check.',
       })).toThrow(/customer PII/i);
+
+      // Customer names in titles and tags without any prefix must be rejected
+      expect(() => validateClipMetadata({
+        title: 'John Smith termite treatment — Waves Pest Control',
+        description: 'Field clip from Sarasota.',
+      })).toThrow(/customer PII \(name\)/i);
+
+      expect(() => validateClipMetadata({
+        title: 'Termite Treatment — Waves Pest Control',
+        description: 'Field clip from Sarasota.',
+        tags: ['John Smith'],
+      })).toThrow(/customer PII \(name\)/i);
     });
 
     test('rejects banned brand names and enforces Waves Pest Control', () => {
@@ -221,7 +233,7 @@ describe('youtube-api service', () => {
 
       const res = await uploadShortClip({
         momentId: 42,
-        title: 'Already Uploaded — Waves Pest Control',
+        title: 'Pest control field clip — Waves Pest Control',
         description: 'Should not duplicate.',
         knex,
         env: {
@@ -385,7 +397,7 @@ describe('youtube-api service', () => {
 
       await expect(uploadShortClip({
         momentId: 42,
-        title: 'Revoked Mid-Flight — Waves Pest Control',
+        title: 'Backyard perimeter clip — Waves Pest Control',
         description: 'Backyard clip.',
         knex,
         loadClipBuffer,
@@ -730,6 +742,42 @@ describe('youtube-api service', () => {
       expect(res.videos).toEqual([]);
       expect(res.videosStatus).toBe('unavailable');
       expect(res.videosError).toMatch(/500/);
+    });
+
+    test('preserves channel totals when the secondary video stats request times out or throws', async () => {
+      const fetchFn = jest.fn()
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: { access_token: 'ya29.stats-token-secret', expires_in: 3600 },
+        }))
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: {
+            columnHeaders: [{ name: 'day' }, { name: 'views' }, { name: 'likes' }],
+            rows: [['2026-11-28', 120, 9]],
+          },
+        }))
+        .mockRejectedValueOnce(new Error('The operation was aborted due to timeout'));
+
+      const res = await fetchYouTubeChannelStats({
+        days: 7,
+        env: {
+          YOUTUBE_CLIENT_ID: 'yt-cid',
+          YOUTUBE_CLIENT_SECRET: 'yt-csec',
+          YOUTUBE_REFRESH_TOKEN: 'yt-rtok',
+        },
+        fetchFn,
+      });
+
+      expect(res.configured).toBe(true);
+      expect(res.totals.views).toBe(120);
+      expect(res.totals.likes).toBe(9);
+      expect(res.daily).toHaveLength(1);
+      expect(res.videos).toEqual([]);
+      expect(res.videosStatus).toBe('unavailable');
+      expect(res.videosError).toMatch(/timeout/i);
     });
 
     test('degrades gracefully on 403 Forbidden from YouTube Analytics without throwing', async () => {

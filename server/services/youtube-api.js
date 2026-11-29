@@ -46,6 +46,9 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const PHONE_RE = /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/;
 const TITLE_NAME_SIGNAL_RE = /\b(?:customer|homeowner|resident|client|mr\.|mrs\.|ms\.)\s+[A-Z][a-z]{1,20}\b/i;
 const STRUCTURED_PII_TYPES = new Set(['phone', 'email', 'address', 'ssn', 'card', 'zip', 'url']);
+// Explicit pest-control & field-clip Title-Case domain terms that are never
+// customer names (e.g., "Fire Ant Mound Treatment", "Mosquito Mist Demo").
+const DOMAIN_TITLE_WORDS_RE = /\b(?:Ant|Ants|Attic|Backyard|Barrier|Bugs|Cage|Chinch|Clip|Clips|Control|Crawl|Demo|Disease|Driveway|Edge|Entry|Exclusion|Field|Fire|Flea|Florida|Front|Fungus|Garage|Gaps|Home|Inspection|Irrigation|Lanai|Lawn|Mist|Mosquito|Mosquitoes|Mound|Nest|Palm|Perimeter|Pest|Pests|Point|Pool|Quick|Roach|Roaches|Rodent|Rodents|Roof|Roofline|Sarasota|Scale|Screen|Seal|Sealing|Service|Short|Shorts|Shrub|Shrubs|Side|Spider|Spiders|Spot|Station|Swarm|Swarmer|Swarmers|Termite|Termites|Tick|Tip|Tips|Trail|Trap|Treatment|Tree|Trees|Turf|Video|Wasp|Wasps|WaveGuard|Waves|Webs|Weed|Weeds|Whitefly|Work|Yard)\b/g;
 const BANNED_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?|pest\s*(?:&|and)\s*lawn(?:\s+care)?)\b/i;
 
 // Safe non-PII columns from visual_service_moments (excludes customer_id,
@@ -143,14 +146,28 @@ function assertNoPiiOrBadBrand(text, fieldName) {
       'METADATA_PII_REJECTED'
     );
   }
-  const pii = detectContentPii(text);
-  const blocked = (pii.findings || []).filter((f) => (
-    fieldName === 'description' ? true : STRUCTURED_PII_TYPES.has(f.type)
-  ));
-  if (blocked.length > 0 || (fieldName !== 'description' && TITLE_NAME_SIGNAL_RE.test(text))) {
-    const types = blocked.length > 0 ? blocked.map((f) => f.type).join(', ') : 'name';
+  // 1. Always check structured PII on the unmodified text.
+  const rawPii = detectContentPii(text);
+  const structuredFindings = (rawPii.findings || []).filter((f) => STRUCTURED_PII_TYPES.has(f.type));
+  if (structuredFindings.length > 0) {
+    const types = structuredFindings.map((f) => f.type).join(', ');
     throw createValidationError(
       `YouTube ${fieldName} must not contain customer PII (${types})`,
+      'METADATA_PII_REJECTED'
+    );
+  }
+
+  // 2. Check customer names across ALL fields (title, description, tags).
+  // For Title-Case titles/tags, lowercase explicit pest-control domain words
+  // so terms like "Fire Ant Mound Treatment" don't false-positive while real
+  // customer names like "John Smith" are still caught and rejected.
+  const nameCheckText = fieldName === 'description'
+    ? text
+    : text.replace(DOMAIN_TITLE_WORDS_RE, (w) => w.toLowerCase());
+  const nameFindings = (detectContentPii(nameCheckText).findings || []).filter((f) => f.type === 'name');
+  if (nameFindings.length > 0 || TITLE_NAME_SIGNAL_RE.test(text)) {
+    throw createValidationError(
+      `YouTube ${fieldName} must not contain customer PII (name)`,
       'METADATA_PII_REJECTED'
     );
   }
@@ -792,13 +809,25 @@ async function fetchYouTubeChannelStats({
     }
 
     const { totals, daily } = parseAnalyticsReport(analyticsRes.body);
-    const { authRejected, videos, videosStatus, videosError } = await fetchRecentVideoStats({
-      accessToken,
-      videoIds,
-      maxVideos: safeMaxVideos,
-      fetchFn,
-    });
-    if (authRejected) {
+    let videoResult;
+    try {
+      videoResult = await fetchRecentVideoStats({
+        accessToken,
+        videoIds,
+        maxVideos: safeMaxVideos,
+        fetchFn,
+      });
+    } catch (videoErr) {
+      const safeErrMsg = redactSecrets(videoErr.message || 'Video stats request failed', { env, extraSecrets: [accessToken] });
+      logger.warn(`[youtube-api] fetchRecentVideoStats transport error: ${safeErrMsg}`);
+      videoResult = {
+        authRejected: false,
+        videos: [],
+        videosStatus: 'unavailable',
+        videosError: safeErrMsg,
+      };
+    }
+    if (videoResult.authRejected) {
       return { configured: false, days: safeDays, totals: null, videos: [] };
     }
 
@@ -809,9 +838,9 @@ async function fetchYouTubeChannelStats({
       endDate,
       totals,
       daily,
-      videos,
-      videosStatus,
-      videosError,
+      videos: videoResult.videos,
+      videosStatus: videoResult.videosStatus,
+      videosError: videoResult.videosError,
     };
   } catch (err) {
     logger.warn(`[youtube-api] fetchYouTubeChannelStats failed: ${redactSecrets(err.message, { env, extraSecrets: [accessToken] })}`);
