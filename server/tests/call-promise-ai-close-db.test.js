@@ -829,18 +829,24 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
     });
 
     test('a fulfilled verdict on an unclosable record type or non-UUID id is downgraded, cached, and never re-billed', async () => {
+      const { loadThreadMessages, threadFingerprint } = require('../services/sms-commitment-thread-close');
       const w = await world();
       await addSms(w);
       const stubVerify = jest.fn(async () => ({ verdict: 'fulfilled', record_type: 'payment', record_id: randomUUID(), matched_at: later().toISOString(), quote: 'Payment received' }));
-      const stubThread = jest.fn(async () => ({ verdict: 'fulfilled', record_type: 'sms', record_id: 'not-a-uuid', matched_at: later(60).toISOString(), quote: 'Done', basis: 'thread_confirmation', witness: 'customer', evidence_hash: 'thread-hash-1' }));
+      const stubThread = jest.fn(async (conn, current, message, now) => {
+        const { records } = await loadThreadMessages(conn, message, now);
+        const { evidenceHash } = threadFingerprint(current, records);
+        return { verdict: 'fulfilled', record_type: 'sms', record_id: 'not-a-uuid', matched_at: later(60).toISOString(), quote: 'Done', basis: 'thread_confirmation', witness: 'customer', evidence_hash: evidenceHash };
+      });
       expect(await run(w, { verify: stubVerify, verifyThread: stubThread })).toMatchObject({ model_calls: 1, closed: 0, lost: 0 });
       const stored = (await row(w.commitment.id)).contact_check.ai_close;
       expect(stored.fulfillment_check).toMatchObject({ verdict: 'uncertain', reason: 'unsupported_record_type', retry_after: null, evidence_hash: expect.any(String) });
-      expect(stored.thread_check).toMatchObject({ verdict: 'uncertain', reason: 'unsupported_record_type', retry_after: null, evidence_hash: 'thread-hash-1' });
+      expect(stored.thread_check).toMatchObject({ verdict: 'uncertain', reason: 'unsupported_record_type', retry_after: null, evidence_hash: expect.any(String) });
       expect((await row(w.commitment.id)).status).toBe('open');
-      // Next pass reuses the cached downgrade for the record check: no second model call.
-      const stubVerifyAgain = jest.fn(async (current) => current.sms_context.fulfillment_check);
-      expect(await run(w, { verify: stubVerifyAgain, verifyThread: jest.fn(async () => null) })).toMatchObject({ model_calls: 0, closed: 0, lost: 0 });
+      // Next pass runs the real verifySmsFulfillment + verifyThreadCompletion: both production cache checks hit with zero model calls.
+      dispatchWithFallback.mockClear();
+      expect(await run(w)).toMatchObject({ model_calls: 0, closed: 0, lost: 0 });
+      expect(dispatchWithFallback).not.toHaveBeenCalled();
     });
   });
 
