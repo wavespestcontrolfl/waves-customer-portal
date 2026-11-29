@@ -4,6 +4,8 @@
 // The server decides every phrase and the quote rule; these tests pin that the
 // client renders what it is given — quote marks only when `quoted` — and that
 // no payload key means nothing new on the page.
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
@@ -180,8 +182,8 @@ describe('ReserviceReportCard: gate off / not applicable renders nothing new', (
 });
 
 describe('print (Codex r1 on #5542)', () => {
-  it('the "Still seeing" action is hidden when the live view is printed', async () => {
-    const { default: src } = await import('./ReportViewPage.jsx?raw');
+  it('the "Still seeing" action is hidden when the live view is printed', () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/ReportViewPage.css'), 'utf8');
     const printBlocks = src.split('@media print').slice(1).map((b) => b.slice(0, 2500));
     expect(printBlocks.some((b) => /\.reservice-card-cta\s*\{\s*display:\s*none;/.test(b))).toBe(true);
   });
