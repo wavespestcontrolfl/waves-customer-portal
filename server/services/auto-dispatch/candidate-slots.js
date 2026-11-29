@@ -426,19 +426,22 @@ async function loadDateOccupiedSpans(db, dateStr, excludeIds) {
     },
     excludeServiceIds: [...excludeIds],
   });
+  const sharedLive = sharedArrivalWindowsLive();
   return occupiedRows(rows)
-    .map((r) => ({
-      startMin: r.startMin,
-      endMin: r.endMin,
-      id: r.id,
-      technician_id: r.technician_id ?? null,
-      visit_id: r.visit_id ?? null,
-      customer_id: r.customer_id ?? null,
-      reservation_expires_at: r.reservation_expires_at ?? null,
-      reservation_service_mix: r.reservation_service_mix ?? null,
-      _interview: r._interview === true,
-      kind: r.kind || null,
-    }))
+    .map((r) => (sharedLive
+      ? {
+        startMin: r.startMin,
+        endMin: r.endMin,
+        id: r.id,
+        technician_id: r.technician_id ?? null,
+        visit_id: r.visit_id ?? null,
+        customer_id: r.customer_id ?? null,
+        reservation_expires_at: r.reservation_expires_at ?? null,
+        reservation_service_mix: r.reservation_service_mix ?? null,
+        _interview: r._interview === true,
+        kind: r.kind || null,
+      }
+      : { startMin: r.startMin, endMin: r.endMin }))
     .filter((r) => r.startMin != null && Number.isFinite(r.endMin));
 }
 

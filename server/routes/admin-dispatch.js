@@ -7359,18 +7359,27 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
   return out;
 }
 
-const TERMINAL_DISPATCH_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show']);
+const PLANNED_ARRIVAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function plannedArrivalForJobRow(row) {
-  if (!row || TERMINAL_DISPATCH_STATUSES.has(row.status) || !row.tech_id || !row.window_start || !row.scheduled_date) {
-    return { planned_arrival_min: null, planned_minutes: null };
+// GET /api/admin/dispatch/planned-arrivals?techId=<uuid>&date=<YYYY-MM-DD>
+// Fail-soft display-only modeled arrival times for dispatch drawers, kept off
+// /jobs/:id and /techs/:id so those IB-cataloged reads stay fast and decoupled
+// from route simulation.
+router.get('/planned-arrivals', requireAdmin, async (req, res, next) => {
+  try {
+    const { validCalendarDate } = require('../utils/datetime-et');
+    const techId = typeof req.query.techId === 'string' ? req.query.techId.trim() : '';
+    const dateStr = typeof req.query.date === 'string' ? req.query.date.trim().slice(0, 10) : '';
+    if (!PLANNED_ARRIVAL_UUID_RE.test(techId) || !validCalendarDate(dateStr)) {
+      return res.json({ arrivals: {} });
+    }
+    const plannedMap = await loadPlannedArrivalsForTechDay(techId, dateStr);
+    return res.json({ arrivals: Object.fromEntries(plannedMap) });
+  } catch (err) {
+    logger.error(`[dispatch/planned-arrivals] lookup failed: ${err.message}`);
+    return next(err);
   }
-  const jobDateStr = row.scheduled_date instanceof Date
-    ? row.scheduled_date.toISOString().slice(0, 10)
-    : String(row.scheduled_date).slice(0, 10);
-  const plannedMap = await loadPlannedArrivalsForTechDay(row.tech_id, jobDateStr);
-  return plannedMap.get(String(row.job_id)) || { planned_arrival_min: null, planned_minutes: null };
-}
+});
 
 // GET /api/admin/dispatch/jobs/:id — drawer hydration.
 //
@@ -7441,7 +7450,6 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
 
     const lat = row.svc_lat == null ? (row.cust_lat == null ? null : Number(row.cust_lat)) : Number(row.svc_lat);
     const lng = row.svc_lng == null ? (row.cust_lng == null ? null : Number(row.cust_lng)) : Number(row.svc_lng);
-    const planned = await plannedArrivalForJobRow(row);
 
     return res.json({
       id: row.job_id,
@@ -7460,8 +7468,6 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       scheduled_date: row.scheduled_date,
       window_start: row.window_start || null,
       window_end: row.window_end || null,
-      planned_arrival_min: planned.planned_arrival_min,
-      planned_minutes: planned.planned_minutes,
       notes: row.notes || null,
       internal_notes: row.internal_notes || null,
       updated_at: row.updated_at,
@@ -7556,9 +7562,6 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
       return `${line1}${line2}${cityState}${stateZip}`.trim();
     }
 
-    const todayStr = today instanceof Date ? today.toISOString().slice(0, 10) : String(today).slice(0, 10);
-    const plannedByJob = routeRows.length ? await loadPlannedArrivalsForTechDay(tech.id, todayStr) : new Map();
-
     return res.json({
       id: tech.id,
       name: tech.name,
@@ -7578,22 +7581,17 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
         total,
         late_count: Number(lateRow?.count) || 0,
       },
-      route: routeRows.map((r) => {
-        const planned = plannedByJob.get(String(r.job_id)) || null;
-        return {
-          job_id: r.job_id,
-          customer_first_name: r.cust_first_name,
-          customer_last_name: r.cust_last_name,
-          address: normalizeAddress(r),
-          service_type: r.service_type || null,
-          scheduled_date: r.scheduled_date,
-          window_start: r.window_start || null,
-          window_end: r.window_end || null,
-          planned_arrival_min: planned ? planned.planned_arrival_min : null,
-          planned_minutes: planned ? planned.planned_minutes : null,
-          status: r.status,
-        };
-      }),
+      route: routeRows.map((r) => ({
+        job_id: r.job_id,
+        customer_first_name: r.cust_first_name,
+        customer_last_name: r.cust_last_name,
+        address: normalizeAddress(r),
+        service_type: r.service_type || null,
+        scheduled_date: r.scheduled_date,
+        window_start: r.window_start || null,
+        window_end: r.window_end || null,
+        status: r.status,
+      })),
     });
   } catch (err) {
     logger.error(`[dispatch/techs/:id] hydration failed: ${err.message}`);
