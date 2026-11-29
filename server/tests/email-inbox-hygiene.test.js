@@ -556,7 +556,17 @@ describe('reconcilePendingDrafts', () => {
       );
       gmailClient.getThread.mockResolvedValueOnce({
         messages: [
-          { id: 'sent-msg-1', labelIds: ['SENT'], internalDate: String(sentMs) },
+          {
+            id: 'sent-msg-1',
+            labelIds: ['SENT'],
+            internalDate: String(sentMs),
+            payload: {
+              headers: [
+                { name: 'To', value: 'prospect@example.com' },
+                { name: 'In-Reply-To', value: '<msg-1@example.com>' },
+              ],
+            },
+          },
           { id: 'draft-msg-2', labelIds: ['DRAFT'], internalDate: String(sentMs + 60000) },
         ],
       });
@@ -569,6 +579,37 @@ describe('reconcilePendingDrafts', () => {
         evidenceId: 'sent-msg-1',
         respondedAt: new Date(sentMs),
       }));
+
+      // Operator forwarding the thread to a colleague does NOT credit automated prospect contact
+      spy.mockClear();
+      setupDb(
+        { leads: [{ id: 'lead-auto-2', customer_id: null }] },
+        {
+          emails: [[{
+            ...EMAIL,
+            id: 'e-auto-fwd',
+            gmail_thread_id: 't-auto-fwd',
+            classification: 'lead_inquiry',
+            from_address: 'prospect@example.com',
+            auto_action: 'lead_created',
+            lead_id: 'lead-auto-2',
+            draft_gmail_id: 'pending_auto_send',
+            received_at: '2026-07-28T10:00:00Z',
+          }]],
+        },
+      );
+      gmailClient.getThread.mockResolvedValueOnce({
+        messages: [
+          {
+            id: 'fwd-msg-1',
+            labelIds: ['SENT'],
+            internalDate: String(sentMs),
+            payload: { headers: [{ name: 'To', value: 'colleague@wavespestcontrol.com' }] },
+          },
+        ],
+      });
+      await reconcilePendingDrafts(new Date('2026-07-28T12:00:00Z'));
+      expect(spy).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();
     }

@@ -1612,7 +1612,7 @@ const LEAD_AUTO_REPLY_ISO_WITH_ZONE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(
 const SINGLE_PLAIN_MAILBOX_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const LEAD_AUTO_REPLY_HOLD_RE = /\b(termite|termites|wdo|wood[\s-]?destroying|subterranean|drywood|tenting|fumigation|bora[\s-]?care|sentricon|trelona|commercial|business|company|office|facility|building|shop|store|suite|restaurant|warehouse|property\s+management|hoa|condo|apartment|multi[\s-]?family|hotel|motel|resort|church|school|daycare|clinic|salon|retail|storefront|plaza|strip\s+mall|storage\s+facility|industrial|factory|bid|rfp|proposal)\b/i;
 const LEAD_AUTO_REPLY_RESIDENTIAL_RE = /\b(home|house|residential|homeowner|residence|single[\s-]?family|townhome|townhouse|villa|yard|lawn|lanai|pool\s*cage|attic|driveway|my\s+place|our\s+home|our\s+house)\b/i;
-const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /(\$\s*\d|\b\d+\s*(?:dollars|bucks|\/\s*(?:mo|month|yr|year|quarter|visit))\b|\b(?:booked|scheduled|confirmed|reserved)\s+(?:you|your|for|an?\s+appointment)\b|\b(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b(?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)/i;
+const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /(\$\s*\d|\b\d+\s*(?:dollars|bucks|\/\s*(?:mo|month|yr|year|quarter|visit))\b|\b(?:booked|scheduled|confirmed|reserved|on\s+the\s+calendar|on\s+our\s+schedule|appointment\s+is\s+set|all\s+set\s+for)\b|\b(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b(?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)/i;
 const PENDING_DRAFT_STATES = ['pending', 'pending_auto_send'];
 
 function stripHtmlForScreening(html) {
@@ -1661,7 +1661,10 @@ function screenLeadSenderForAutoReply({ email, automatedSender, env }) {
   if (automatedSender || isAutomatedSender(email.from_address, email.subject) || isHardSkippedLeadSender(email.from_address, email.subject)) {
     return { eligible: false, reason: 'automated_or_skipped_sender' };
   }
-  if (!senderStrictlyAuthenticatedForReply(email, null)) {
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  const fromNorm = normalizeAddress(email.from_address);
+  if (!fromNorm || normalizeAddress(email.reply_to || email.from_address) !== fromNorm
+    || !hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address), { strict: true, exact: true })) {
     return { eligible: false, reason: 'sender_unauthenticated_or_reply_to_mismatch' };
   }
   return { eligible: true, reason: 'ok' };
@@ -1719,13 +1722,13 @@ async function loadSavedLeadEmailEvidence(email, classification, extracted) {
   }
 }
 
-async function checkLeadOpenForFirstTouch(effectiveLeadId, emailId) {
+async function checkLeadOpenForFirstTouch(effectiveLeadId, email) {
   if (!effectiveLeadId) return { ok: false, reason: 'missing_lead_id' };
   try {
     const leadRow = await db('leads')
       .where({ id: effectiveLeadId })
       .whereNull('deleted_at')
-      .first('status', 'service_interest', 'customer_id', 'is_commercial', 'is_residential');
+      .first('status', 'service_interest', 'customer_id', 'is_commercial', 'is_residential', 'email');
     if (!leadRow || leadRow.status !== 'new') return { ok: false, reason: 'lead_already_contacted_or_missing' };
     if (leadRow.is_commercial === true || leadRow.is_residential === false) {
       return { ok: false, reason: 'termite_or_commercial_hold' };
@@ -1733,9 +1736,14 @@ async function checkLeadOpenForFirstTouch(effectiveLeadId, emailId) {
     if (leadRow.service_interest && LEAD_AUTO_REPLY_HOLD_RE.test(String(leadRow.service_interest))) {
       return { ok: false, reason: 'termite_or_commercial_hold' };
     }
+    const leadEmail = normalizeAddress(leadRow.email);
+    const fromEmail = normalizeAddress(email?.from_address);
+    if (leadEmail && fromEmail && leadEmail !== fromEmail) {
+      return { ok: false, reason: 'lead_email_mismatch' };
+    }
     return { ok: true, customerId: leadRow.customer_id ?? null };
   } catch (err) {
-    logger.warn(`[email-actions] lead check failed for email ${emailId} — downgrading to draft: ${err.message}`);
+    logger.warn(`[email-actions] lead check failed for email ${email?.id} — downgrading to draft: ${err.message}`);
     return { ok: false, reason: 'lead_hold_lookup_failed' };
   }
 }
@@ -1751,10 +1759,37 @@ async function resolveLeadAutoSendPermission({ email, tone, extracted, classific
     email, tone, extracted: evidence.effExtracted, classification: evidence.effClassification, automatedSender,
   });
   if (!base.eligible) return base;
-  const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email.id);
+  const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email);
   return leadCheck.ok
     ? { ...base, leadCustomerId: leadCheck.customerId }
     : { eligible: false, reason: leadCheck.reason };
+}
+
+function rawHeaderValue(msg, headerName) {
+  const headers = msg?.payload?.headers;
+  if (!Array.isArray(headers)) return '';
+  const target = String(headerName || '').toLowerCase();
+  return String(headers.find((h) => String(h?.name || '').toLowerCase() === target)?.value || '').trim();
+}
+
+function threadDowngradesAutoSend(recheckMsgs, email, inboundAt) {
+  const fromNorm = normalizeAddress(email?.from_address);
+  for (const m of recheckMsgs || []) {
+    const labels = m.labelIds || [];
+    if (!labels.includes('SENT') && !labels.includes('DRAFT') && m.id !== email?.gmail_id && Number(m.internalDate || 0) > inboundAt) {
+      return 'newer_inbound_in_thread';
+    }
+    if (m.id === email?.gmail_id) {
+      const rawReplyTo = rawHeaderValue(m, 'Reply-To');
+      if (rawReplyTo) {
+        const stripped = rawReplyTo.includes('<') ? (rawReplyTo.match(/<([^<>]+)>/)?.[1] || '') : rawReplyTo;
+        if (rawReplyTo.includes(',') || rawReplyTo.includes(';') || !SINGLE_PLAIN_MAILBOX_RE.test(stripped.trim()) || normalizeAddress(stripped) !== fromNorm) {
+          return 'raw_reply_to_mismatch_or_multi';
+        }
+      }
+    }
+  }
+  return null;
 }
 
 async function settleAutoSentLeadEmail({ email, marker, sentId, effectiveLeadId, leadCustomerId = null }) {
@@ -1913,9 +1948,11 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     // Same-row stale-claim takeover (crash recovery), judged by the
     // DEDICATED draft_claimed_at stamp — updated_at is refreshed by
     // ordinary label/read syncs and would keep a dead claim young forever.
+    // Never take over 'pending_auto_send' here: leave armed send claims
+    // exclusively to the send-aware reconciler so a Gmail-accepted send
+    // still records lead contact instead of losing its claim marker.
     return trx('emails')
-      .where({ id: email.id })
-      .whereIn('draft_gmail_id', PENDING_DRAFT_STATES)
+      .where({ id: email.id, draft_gmail_id: 'pending' })
       .where('draft_claimed_at', '<', staleCutoff)
       .whereNotExists(
         // Same active-claim guard as the fresh path, minus this row: a
@@ -2030,6 +2067,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     // The LLM call above takes seconds — re-check the LIVE thread before
     // creating anything: an operator draft or reply that appeared
     // mid-generation makes ours a duplicate over stale state.
+    let effectiveAutoSend = deliveryCheck.autoSend;
     try {
       const recheck = await gmailClient.getThread(email.gmail_thread_id);
       const recheckMsgs = recheck?.messages || [];
@@ -2044,6 +2082,11 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
           .update({ draft_gmail_id: 'reconciled_replied', updated_at: new Date() });
         return null;
       }
+      const downgradeReason = effectiveAutoSend ? threadDowngradesAutoSend(recheckMsgs, email, recheckInboundAt) : null;
+      if (downgradeReason) {
+        logger.warn(`[email-actions] live thread check downgraded auto-send to draft (${downgradeReason}, email ${email.id})`);
+        effectiveAutoSend = false;
+      }
     } catch (e) {
       // Can't verify — keep the claim; the daily reconciler settles it.
       logger.warn(`[email-actions] post-LLM thread re-check failed (email ${email.id}) — claim retained: ${e.message}`);
@@ -2056,7 +2099,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
       replySubject,
       htmlWithSignature,
       inReplyTo,
-      autoSend: deliveryCheck.autoSend,
+      autoSend: effectiveAutoSend,
       leadId: effectiveLeadId,
       leadCustomerId: autoReplyEligibility.leadCustomerId,
     });

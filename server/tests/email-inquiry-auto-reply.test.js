@@ -186,6 +186,15 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(leadEmailAutoReplyEligible({ email: makeLeadEmail({ from_address: 'victim@other.example, alex@example.com' }), tone: 'lead' }))
       .toEqual({ eligible: false, reason: 'recipient_not_single_mailbox' });
 
+    // Sibling subdomain DKIM/SPF alignment is rejected — auto-send requires exact domain match
+    expect(leadEmailAutoReplyEligible({
+      email: makeLeadEmail({
+        from_address: 'alex@mail.example.com',
+        authentication_results: 'mx.google.com; dkim=pass header.d=other.example.com; spf=pass smtp.mailfrom=other.example.com',
+      }),
+      tone: 'lead',
+    })).toEqual({ eligible: false, reason: 'sender_unauthenticated_or_reply_to_mismatch' });
+
     // Clean fresh residential inquiry passes
     expect(leadEmailAutoReplyEligible({ email, tone: 'lead' })).toEqual({ eligible: true, reason: 'ok' });
   });
@@ -379,6 +388,59 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
       customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
     });
     expect(commFlagRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Lead email differs from inbound From → downgraded to draft
+    mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, email: 'different@example.com' };
+    const mismatchRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(mismatchRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Standalone booking confirmation ("Your appointment is confirmed.") → downgraded to draft
+    mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, email: 'alex@example.com' };
+    mockDispatchWithFallback.mockResolvedValueOnce({
+      ok: true,
+      text: 'Hi there,\n\nYour appointment is confirmed. Let us know if you need anything else.',
+    });
+    const confirmedRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(confirmedRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Newer inbound message in thread or multi-address raw Reply-To → downgraded to draft
+    mockGmail.getThread
+      .mockResolvedValueOnce({ messages: [] })
+      .mockResolvedValueOnce({
+        messages: [
+          { id: 'gm-1', labelIds: ['INBOX'], internalDate: String(Date.parse('2026-12-01T15:00:00Z')) },
+          { id: 'gm-2', labelIds: ['INBOX'], internalDate: String(Date.parse('2026-12-01T15:05:00Z')) },
+        ],
+      });
+    const newerInRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(newerInRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    mockGmail.getThread
+      .mockResolvedValueOnce({ messages: [] })
+      .mockResolvedValueOnce({
+        messages: [
+          {
+            id: 'gm-1',
+            labelIds: ['INBOX'],
+            internalDate: String(Date.parse('2026-12-01T15:00:00Z')),
+            payload: { headers: [{ name: 'Reply-To', value: 'alex@example.com, other@example.com' }] },
+          },
+        ],
+      });
+    const multiRtRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(multiRtRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 });

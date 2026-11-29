@@ -530,8 +530,10 @@ async function getThread(threadId) {
     userId: 'me',
     id: threadId,
     format: 'metadata',
-    // Message-ID: a reply into the thread names the message it answers (In-Reply-To), so a recipient's client threads it
-    metadataHeaders: ['From', 'Date', 'Message-ID'],
+    // Message-ID / In-Reply-To / To / Reply-To: lets auto-reply screening verify
+    // raw Reply-To headers and lets stale-claim reconciliation match the actual
+    // prospect-addressed reply instead of an operator forward to a colleague.
+    metadataHeaders: ['From', 'To', 'Reply-To', 'Date', 'Message-ID', 'In-Reply-To'],
   });
   return res.data;
 }

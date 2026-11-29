@@ -520,7 +520,8 @@ function hasAlignedAuthStrict(auth, aligned) {
  * have Gmail's phishing verdict reversed automatically.
  */
 // { strict: true } always uses the strict reader, whatever GATE_EMAIL_AUTH_STRICT says.
-function hasAlignedAuth(authResults, fromDomain, { strict = false } = {}) {
+// { exact: true } requires exact domain equality (no sibling-subdomain alignment).
+function hasAlignedAuth(authResults, fromDomain, { strict = false, exact = false } = {}) {
   const auth = String(authResults || '').toLowerCase();
   const domain = String(fromDomain || '').toLowerCase();
   if (!auth || !domain) return false;
@@ -532,8 +533,9 @@ function hasAlignedAuth(authResults, fromDomain, { strict = false } = {}) {
   // no org domain (psl.get → null) and can only align on exact match.
   const orgDomain = (d) => psl.get(String(d || '')) || null;
   const fromOrg = orgDomain(domain);
-  const aligned = (value) => value === domain
-    || (fromOrg !== null && orgDomain(value) === fromOrg);
+  const aligned = exact
+    ? (value) => value === domain
+    : (value) => value === domain || (fromOrg !== null && orgDomain(value) === fromOrg);
   // GATE_EMAIL_AUTH_STRICT: read only real resinfo results (comments and
   // quoted strings dropped), from Google's own authserv-id. Gate off keeps
   // the whole-string match below byte-for-byte.
@@ -815,20 +817,56 @@ function redraftEligible(row) {
   return !isAutomatedSender(row.from_address);
 }
 
-function earliestSentAfter(msgs, inboundAt) {
+function messageHeaderValue(msg, headerName) {
+  const headers = msg?.payload?.headers;
+  if (!Array.isArray(headers)) return '';
+  const target = String(headerName || '').toLowerCase();
+  return String(headers.find((h) => String(h?.name || '').toLowerCase() === target)?.value || '').trim();
+}
+
+function normalizedEmailFromHeader(raw) {
+  const text = String(raw || '').trim();
+  if (!text || text.includes(',') || text.includes(';')) return '';
+  const angle = text.match(/<([^<>]+)>/);
+  const candidate = (angle ? angle[1] : text).trim().toLowerCase();
+  return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(candidate) ? candidate : '';
+}
+
+function sentMatchesProspectReply(msg, row) {
+  const prospect = normalizedEmailFromHeader(row.from_address);
+  if (!prospect) return false;
+  const toVal = normalizedEmailFromHeader(messageHeaderValue(msg, 'To'));
+  if (!toVal || toVal !== prospect) return false;
+  if (row.message_id) {
+    const inReplyTo = messageHeaderValue(msg, 'In-Reply-To');
+    if (!inReplyTo || !inReplyTo.includes(String(row.message_id).trim())) return false;
+  }
+  return true;
+}
+
+function earliestSentAfter(msgs, inboundAt, matcher = null) {
   let earliest = null;
   for (const m of msgs || []) {
     if (!(m.labelIds || []).includes('SENT')) continue;
     const ms = Number(m.internalDate || 0);
-    if (ms > inboundAt && (!earliest || ms < earliest.ms)) earliest = { ms, msg: m };
+    if (ms <= inboundAt) continue;
+    if (matcher && !matcher(m)) continue;
+    if (!earliest || ms < earliest.ms) earliest = { ms, msg: m };
   }
   return earliest;
 }
 
-async function settlePendingDraftRow({ row, staleCutoff, patch, newerSent }) {
+async function settlePendingDraftRow({ row, staleCutoff, hasDraft, hasNewerSent, verifiedAutoReply }) {
   const claimState = row.draft_gmail_id || 'pending';
-  const recoverAutoReply = Boolean(newerSent)
+  const recoverAutoReply = Boolean(verifiedAutoReply)
     && claimState === 'pending_auto_send' && Boolean(row.lead_id);
+  const patch = recoverAutoReply
+    ? { draft_gmail_id: 'reconciled_replied' }
+    : (hasDraft
+      ? { draft_gmail_id: 'reconciled_existing_draft' }
+      : (hasNewerSent
+        ? { draft_gmail_id: 'reconciled_replied' }
+        : { draft_gmail_id: null, draft_claimed_at: null }));
   if (!recoverAutoReply) {
     return db('emails')
       .where({ id: row.id, draft_gmail_id: claimState })
@@ -848,13 +886,13 @@ async function settlePendingDraftRow({ row, staleCutoff, patch, newerSent }) {
       .whereNull('deleted_at')
       .first('customer_id');
     if (leadRow) {
-      const respondedAt = Number.isFinite(newerSent?.ms) ? new Date(newerSent.ms) : null;
+      const respondedAt = Number.isFinite(verifiedAutoReply?.ms) ? new Date(verifiedAutoReply.ms) : null;
       await markLeadContactedFromEvidence({
         database: trx,
         leadId: row.lead_id,
         customerId: leadRow.customer_id ?? null,
         evidenceType: 'lead_email_auto_reply',
-        evidenceId: String(newerSent?.msg?.id || row.id),
+        evidenceId: String(verifiedAutoReply?.msg?.id || row.id),
         performedBy: 'Email Auto-Reply',
         ...(respondedAt ? { respondedAt } : {}),
         identity: { email: String(row.from_address || '').trim().toLowerCase() },
@@ -879,21 +917,15 @@ async function reconcilePendingDrafts(now = new Date()) {
       // A SENT reply newer than the inbound message settles the thread —
       // never release-and-redraft over an operator's own answer.
       const inboundAt = new Date(row.received_at || 0).getTime();
-      const newerSent = earliestSentAfter(msgs, inboundAt);
-      const hasNewerSent = Boolean(newerSent);
-      const patch = (hasNewerSent && row.draft_gmail_id === 'pending_auto_send')
-        ? { draft_gmail_id: 'reconciled_replied' }
-        : (hasDraft
-          ? { draft_gmail_id: 'reconciled_existing_draft' }
-          : (hasNewerSent
-            ? { draft_gmail_id: 'reconciled_replied' }
-            : { draft_gmail_id: null, draft_claimed_at: null }));
+      const hasNewerSent = Boolean(earliestSentAfter(msgs, inboundAt));
+      const verifiedAutoReply = earliestSentAfter(msgs, inboundAt, (m) => sentMatchesProspectReply(m, row));
       // Re-assert STALENESS in the update — a concurrent draftReplyForEmail
       // takeover refreshes draft_claimed_at, and releasing that ACTIVE claim
       // would let another worker mint a duplicate draft mid-flight. When an
       // auto-reply attempt crashed after Gmail accepted the send, commit email
-      // settlement + lead status + activity together inside one transaction.
-      const n = await settlePendingDraftRow({ row, staleCutoff, patch, newerSent });
+      // settlement + lead status + activity together inside one transaction
+      // ONLY when the SENT reply matches the prospect recipient and In-Reply-To.
+      const n = await settlePendingDraftRow({ row, staleCutoff, hasDraft, hasNewerSent, verifiedAutoReply });
       if (n) counts[(hasDraft || hasNewerSent) ? 'settled' : 'released'] += 1;
       // A release is only useful if something retries — classification and
       // auto-actions ran once at insert, so re-draft eligible rows here
