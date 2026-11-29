@@ -2,6 +2,7 @@ const db = require('../../models/db');
 const contextAggregator = require('../context-aggregator');
 const { extractTopReplyText, htmlReplyToText } = require('../newsletter-proof');
 const { normalizeAddress, domainFromAddress } = require('./spam-blocker');
+const { parseReplyToHeaders } = require('./reply-to-parser');
 const { hasAlignedAuth } = require('./inbox-hygiene');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { savepointRead } = require('../../utils/savepoint-read');
@@ -105,8 +106,8 @@ function hasVerifiedSingleRecipientHeaders(row) {
 function hasMatchingReplyTo(row, sender) {
   if (row?.reply_to_invalid !== false) return false;
   if (row?.reply_to == null || String(row.reply_to).trim() === '') return true;
-  const replyAddresses = addressesOf(row.reply_to);
-  return replyAddresses.length === 1 && replyAddresses[0] === sender;
+  const { replyTo, replyToInvalid } = parseReplyToHeaders([{ name: 'Reply-To', value: String(row.reply_to) }]);
+  return !replyToInvalid && replyTo != null && normalizeAddress(replyTo) === sender;
 }
 
 function inboundBodyGuard(email) {

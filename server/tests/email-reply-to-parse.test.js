@@ -44,6 +44,20 @@ describe('parseMessage Reply-To validation', () => {
     expect(parseMessage(msgWith('"Doe, Jane" <jane@customer.example>')).reply_to).toBe('jane@customer.example');
   });
 
+  test('preserves valid Reply-To mailboxes with RFC 5322 comments and rejects unclosed comments', () => {
+    const withTrailingComment = parseMessage(msgWith('Support <case@example.test> (ticket desk)'));
+    expect(withTrailingComment.reply_to).toBe('case@example.test');
+    expect(withTrailingComment.reply_to_invalid).toBe(false);
+
+    const bareWithComment = parseMessage(msgWith('case@example.test (Jane)'));
+    expect(bareWithComment.reply_to).toBe('case@example.test');
+    expect(bareWithComment.reply_to_invalid).toBe(false);
+
+    const unclosed = parseMessage(msgWith('Support <case@example.test> (unclosed'));
+    expect(unclosed.reply_to).toBeNull();
+    expect(unclosed.reply_to_invalid).toBe(true);
+  });
+
   test('rejects non-mailbox junk and stays null when absent', () => {
     expect(parseMessage(msgWith('not an address')).reply_to).toBeNull();
     expect(parseMessage(msgWith(null)).reply_to).toBeNull();

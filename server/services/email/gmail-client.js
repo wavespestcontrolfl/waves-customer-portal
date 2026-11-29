@@ -109,27 +109,7 @@ async function getMessage(messageId) {
   return parseMessage(res.data);
 }
 
-function parseReplyToHeaders(headers) {
-  const rawHeaders = headers
-    .filter((h) => h.name.toLowerCase() === 'reply-to')
-    .map((h) => String(h.value ?? ''));
-  if (rawHeaders.length === 0) return { replyTo: null, replyToInvalid: false };
-  if (rawHeaders.length > 1) return { replyTo: null, replyToInvalid: true };
-  const raw = rawHeaders[0].trim();
-  if (!raw) return { replyTo: null, replyToInvalid: true };
-  // Commas inside quoted display names ("Doe, Jane" <j@x>) are legal;
-  // any comma OUTSIDE quotes means more than one mailbox — reject the
-  // whole header before extracting anything.
-  const unquoted = raw.replace(/"(?:\\.|[^"\\])*"/g, '');
-  if (unquoted.includes(',') || unquoted.includes('"')) return { replyTo: null, replyToInvalid: true };
-  const plainRe = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
-  if (plainRe.test(raw)) return { replyTo: raw, replyToInvalid: false };
-  const bracketMatch = unquoted.match(/^([^<>@;]*)<([^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+)>$/);
-  if (bracketMatch && plainRe.test(bracketMatch[2])) {
-    return { replyTo: bracketMatch[2], replyToInvalid: false };
-  }
-  return { replyTo: null, replyToInvalid: true };
-}
+const { parseReplyToHeaders } = require('./reply-to-parser');
 
 function parseMessage(msg) {
   const headers = msg.payload?.headers || [];

@@ -462,6 +462,7 @@ describe('assembleEmailReplyContext', () => {
       for (const badReplyTo of [
         'attacker@evil.test',
         `${CUSTOMER.email}, attacker@evil.test`,
+        `é${CUSTOMER.email}`,
         'not-a-valid-address',
       ]) {
         const db = fakeDatabase();
@@ -547,6 +548,22 @@ describe('assembleEmailReplyContext', () => {
       expect(resLegacy).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
       expect(dbLegacy).not.toHaveBeenCalled();
       expect(aggLegacy.getContextForCustomer).not.toHaveBeenCalled();
+
+      // Thread history also uses whole-mailbox comparison: distinct Unicode local part is excluded.
+      const unicodeThreadRow = {
+        ...EMAIL,
+        id: 'email-unicode-reply-to',
+        received_at: '2026-09-09T12:00:00Z',
+        reply_to: `é${CUSTOMER.email}`,
+        body_text: 'UNICODE REPLY-TO SECRET',
+      };
+      const withUnicodeThread = await assembleEmailReplyContext(EMAIL, {
+        database: fakeDatabase({ emails: [EMAIL, unicodeThreadRow] }),
+        aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext()) },
+        mailboxAddress: MAILBOX,
+      });
+      expect(withUnicodeThread.ok).toBe(true);
+      expect(withUnicodeThread.factsBlock).not.toContain('UNICODE REPLY-TO SECRET');
     } finally {
       if (savedStrict !== undefined) process.env.GATE_EMAIL_AUTH_STRICT = savedStrict;
     }
