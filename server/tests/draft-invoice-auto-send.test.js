@@ -269,10 +269,11 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
   test('buildClaimOwnerVerifier rechecks live payer, visit/record/lane, dispositions, holds, and daily cap inside claim transaction', async () => {
     const now = new Date('2026-12-05T15:00:00Z');
     const cfg = { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, dailyCapMultiplier: 2 };
-    const makeTrx = ({ visitPrice = '95.00', billingMode = 'per_visit', todaySum = 0, visitDisposition = null } = {}) => {
+    const makeTrx = ({ visitPrice = '95.00', billingMode = 'per_visit', todaySum = 0, visitDisposition = null, latestRecordId = 'rec-1', customerEmail = 'homeowner@example.com' } = {}) => {
       let invSumCall = 0;
       return Object.assign(
         jest.fn((table) => {
+          let ordered = false;
           const chain = {
             where: jest.fn((a) => { if (typeof a === 'function') a(chain); return chain; }),
             orWhere: jest.fn((a) => { if (typeof a === 'function') a(chain); return chain; }),
@@ -280,11 +281,16 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
             whereNotNull: jest.fn(() => chain),
             whereNull: jest.fn(() => chain),
             whereNot: jest.fn(() => chain),
+            orderBy: jest.fn(() => { ordered = true; return chain; }),
             sum: jest.fn(() => chain),
             first: jest.fn(async () => {
               if (table === 'scheduled_services') return { status: 'completed', estimated_price: visitPrice, prepaid_method: null, prepaid_amount: null, annual_prepay_term_id: null };
-              if (table === 'service_records') return { status: 'completed', structured_notes: {} };
-              if (table === 'customers') return { email: 'homeowner@example.com', property_type: 'residential', billing_mode: billingMode, waveguard_tier: null, monthly_rate: null, deleted_at: null };
+              if (table === 'service_records') {
+                return ordered
+                  ? { id: latestRecordId, status: 'completed', structured_notes: {} }
+                  : { id: 'rec-1', status: 'completed', structured_notes: {} };
+              }
+              if (table === 'customers') return { email: customerEmail, property_type: 'residential', billing_mode: billingMode, waveguard_tier: null, monthly_rate: null, deleted_at: null };
               if (table === 'annual_prepay_terms') return null;
               if (table === 'visit_billing_dispositions') return visitDisposition;
               if (table === 'invoices') {
@@ -304,6 +310,11 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     // Clean row passes BOTH at claim time (draft) AND at email provider handoff (sending)
     expect(await verifier(makeDraftInvoiceRow({ updated_at: now.toISOString() }), makeTrx())).toBeNull();
     expect(await verifier(makeDraftInvoiceRow({ status: 'sending', updated_at: now.toISOString() }), makeTrx())).toBeNull();
+    // Customer with blank primary email still passes when resolved billing_email is valid
+    mockFreshEmail.mockResolvedValueOnce('billing-only@example.com');
+    expect(await verifier(makeDraftInvoiceRow({ customer_email: null }), makeTrx({ customerEmail: null }))).toBeNull();
+    // Newer closeout record on a reopened visit supersedes the draft → refused under lock
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx({ latestRecordId: 'rec-newer-declined' }))).toMatch(/newer closeout/i);
     // Visit disposition pointing to THIS exact invoice ('billed') is allowed; intentionally_free or billed_elsewhere is refused
     expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitDisposition: { disposition: 'billed', invoice_id: 'inv-1' } }))).toBeNull();
     expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitDisposition: { disposition: 'intentionally_free', invoice_id: null } }))).toMatch(/intentionally_free/);
@@ -354,6 +365,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
             first: jest.fn(async () => {
               if (table === 'annual_prepay_terms') return prepayTerm;
               if (table === 'visit_billing_dispositions') return null;
+              if (table === 'service_records') return { id: 'rec-1' };
               sumCalls += 1;
               return { sum_total: sumCalls % 2 === 1 ? trailing30dSum : todayTotalRef.value };
             }),
