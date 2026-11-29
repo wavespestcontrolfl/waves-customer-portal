@@ -1947,6 +1947,16 @@ describe('customer-contact classes', () => {
         expect(mockResolveChat).toHaveBeenCalledWith(ESC, CUST, 'Answered by text', { notAfter: row.created_at });
       });
 
+      test('refreshed chat bells pass metadata.rungAt (bellEventAt) as the quiet resolution boundary', async () => {
+        const ESC = uid(55);
+        const RUNG_AT = new Date('2026-11-29T04:15:00.000Z');
+        const row = chatBell({ escalationId: ESC, rungAt: RUNG_AT.toISOString(), askedAt: new Date(T0.getTime() - 60000).toISOString() });
+        mockTables.notifications = [row];
+        mockBundles = new Map([[String(row.id), bundle({ textAt: new Date('2026-11-29T04:20:00.000Z') })]]);
+        expect(await runAdminAlertRelevanceSweep({ now: new Date('2026-11-29T04:25:00.000Z') })).toMatchObject({ retired: 1 });
+        expect(mockResolveChat).toHaveBeenCalledWith(ESC, CUST, 'Answered by text', { notAfter: RUNG_AT });
+      });
+
       test('complaint and cancellation chat bells never auto-resolve their escalation quietly; add_service chat bells do; a resolve error warns without undoing the bell close', async () => {
         const ESC_COMP = uid(57);
         const ESC_CANC = uid(58);

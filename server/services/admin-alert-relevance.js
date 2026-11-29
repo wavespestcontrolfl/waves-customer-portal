@@ -1172,7 +1172,7 @@ function resolveRequestOf(bell, note) {
 function resolveChatOf(bell, note) {
   const meta = parseMeta(bell.metadata);
   if (['complaint', 'cancellation'].includes(String(meta.topic || '').toLowerCase())) return Promise.resolve(0);
-  return require('./portal-inbox').resolveChatQuietly(uuidOrNull(meta.escalationId), uuidOrNull(meta.customerId), note, { notAfter: askedAtOf(bell, meta) });
+  return require('./portal-inbox').resolveChatQuietly(uuidOrNull(meta.escalationId), uuidOrNull(meta.customerId), note, { notAfter: bellEventAt(bell) });
 }
 
 // A lead_contacted Leads bell: the emitters promise "done when
