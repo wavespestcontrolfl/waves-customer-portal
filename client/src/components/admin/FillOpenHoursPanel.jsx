@@ -101,6 +101,11 @@ export default function FillOpenHoursPanel() {
               {error}
             </ActionFeedback>
           ) : null}
+          {board?.fillError ? (
+            <ActionFeedback error onRetry={() => void loadBoard("POST")} className="mb-3">
+              Could not match nearby quotes, leads, or visits right now ({board.fillError}).
+            </ActionFeedback>
+          ) : null}
           {loading && !board ? <ActionFeedback>Checking open route hours and nearby matches…</ActionFeedback> : null}
           {board && blocks.length === 0 ? (
             <p className="text-sm text-ink-secondary m-0">No open route blocks of 1+ hour in the next 7 days.</p>
@@ -116,7 +121,9 @@ export default function FillOpenHoursPanel() {
                     <Badge tone="neutral">{block.openSpan} open</Badge>
                   </div>
                   {block.candidates.length === 0 ? (
-                    <p className="text-sm text-ink-secondary m-0">No close fit matched this block yet.</p>
+                    board?.fillError ? null : (
+                      <p className="text-sm text-ink-secondary m-0">No close fit matched this block yet.</p>
+                    )
                   ) : (
                     <div className="space-y-2">
                       {block.candidates.map((item) => (

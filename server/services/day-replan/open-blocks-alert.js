@@ -122,7 +122,7 @@ const workable = (elig, day, techId) => !elig.blackout.has(day) && elig.techIds.
  */
 async function unplannedDays(conn, planned, elig, { includePlannedStopCounts = false } = {}) {
   const { _internals: findTime } = require('../scheduling/find-time');
-  const days = findTime.enumerateDates(elig.from, elig.to);
+  const days = findTime.enumerateDates(elig.from, elig.to, { includeWeekends: includePlannedStopCounts });
   if (!elig.techIds.length || !days.length) return [];
   // Untimed rows are read too: a day with one is left out (it is not empty), and they hold no hour.
   const rows = await require('../visit-hold').excludeHeld(conn('scheduled_services').whereBetween('scheduled_date', [elig.from, elig.to])
@@ -136,9 +136,12 @@ async function unplannedDays(conn, planned, elig, { includePlannedStopCounts = f
   const out = [];
   for (const day of days) {
     const dayRows = rows.filter((r) => r.day === day);
+    const isSunday = new Date(`${day}T12:00:00`).getDay() === 0;
     for (const techId of elig.techIds) {
       if (planned.has(`${day}|${techId}`) || !workable(elig, day, techId)) continue;
       const own = dayRows.filter((r) => String(r.technician_id) === String(techId));
+      // Sundays are excluded unless bookings are already scheduled on that technician-day.
+      if (isSunday && own.length === 0) continue;
       if ((!includePlannedStopCounts && own.length >= 2) || own.some((r) => !r.window_start)) continue;
       const held = new Set([...own.flatMap((r) => replan.rowHours(r)), ...replan.blockedHoursFor(dayRows, techId, techBlind)]);
       for (const b of blocks) {

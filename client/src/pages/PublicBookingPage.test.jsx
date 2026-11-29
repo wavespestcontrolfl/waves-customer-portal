@@ -661,4 +661,34 @@ describe('PublicBookingPage ?service= names', () => {
     expect(screen.queryByText(/No times available in the next 2 weeks/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Continue/ })).toBeEnabled();
   });
+
+  it('ignores slow beyond-window recovery once the customer selects another slot manually', async () => {
+    const farDay = futureDay(40);
+    let resolveFar;
+    const farPromise = new Promise((r) => { resolveFar = r; });
+    const fetchMock = vi.fn(async (url) => {
+      const parsed = new URL(String(url), 'https://portal.test');
+      if (parsed.pathname.endsWith('/booking/config')) return jsonResponse({ enabled: true, multi_service: false });
+      if (parsed.searchParams.has('date_from')) return farPromise;
+      return jsonResponse(availabilityPayload());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt(`/book?slot=${encodeURIComponent(`${farDay}|13:00`)}`);
+    await fillAddress();
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const nineAm = await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
+    fireEvent.click(nineAm);
+    expect(nineAm).toHaveAttribute('aria-pressed', 'true');
+
+    resolveFar(jsonResponse({
+      capture_token: 'capture-2',
+      days: [{ date: farDay, fullDate: 'Saturday, September 5', nearby: false, slots: [{ start_time: '13:00', start_label: '1:00 PM' }] }],
+      slots: [],
+    }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Choose 9:00 AM/ })).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(screen.queryByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ })).not.toBeInTheDocument();
+  });
 });

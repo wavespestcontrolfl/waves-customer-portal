@@ -657,7 +657,7 @@ export default function PublicBookingPage() {
         const params = buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate });
         const res = await fetchBookingOffer(`${API_BASE}/booking/availability?${params}`);
         const data = await res.json().catch(() => ({}));
-        if (cancelled || seq !== addressLookupSeqRef.current) return;
+        if (cancelled || seq !== addressLookupSeqRef.current || appliedSlotParamRef.current) return;
         if (res.ok) {
           if (data.capture_token) captureTokenRef.current = data.capture_token;
           const match = pickSlotFromDay(data.days, wantDate, wantTime);
@@ -671,7 +671,7 @@ export default function PublicBookingPage() {
           }
         }
       } catch { /* fall back to default window below */ }
-      if (!cancelled && seq === addressLookupSeqRef.current) fallbackInWindow();
+      if (!cancelled && seq === addressLookupSeqRef.current && !appliedSlotParamRef.current) fallbackInWindow();
     })();
     return () => { cancelled = true; };
   }, [availability, availabilityLoaded, searchParams, service, address, coords, estimateIdParam, fetchBookingOffer]);
@@ -950,7 +950,7 @@ export default function PublicBookingPage() {
   const browseMin = etDateString(new Date());
   const browseMax = etDateString(addETDays(new Date(), 90));
 
-  const selectSlot = (date, slot) => { setSelectedDate(date); setSelectedSlot({ ...slot, date }); setSlotMovedNotice(''); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
+  const selectSlot = (date, slot) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot({ ...slot, date }); setSlotMovedNotice(''); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
 
   const slotSearchBody = () => ({
     ...bookingOfferAddress(address),
@@ -961,6 +961,7 @@ export default function PublicBookingPage() {
   });
 
   const runAiSearch = async (query) => {
+    appliedSlotParamRef.current = true;
     const seq = addressLookupSeqRef.current;
     setAiSearching(true);
     try {
@@ -988,6 +989,7 @@ export default function PublicBookingPage() {
   };
 
   const onPickDate = async (date) => {
+    appliedSlotParamRef.current = true;
     latestPickedDateRef.current = date;
     // Also bind to the address: a same-date browse started for address A must
     // not restore A's days/capture token after the visitor edits to B.
@@ -1389,7 +1391,7 @@ export default function PublicBookingPage() {
                   availability={pickedDayObj ? { days: [pickedDayObj] } : searchResult ? { days: searchResult.days } : { days: availability }}
                   rankedSlots={pickedDayObj ? null : searchResult ? searchResult.slots : rankedSlots}
                   selectedDate={pickedDayObj ? pickedDayObj.date : selectedDate}
-                  onSelectDay={(date) => { setSelectedDate(date); setSelectedSlot(null); }}
+                  onSelectDay={(date) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot(null); }}
                   selectedSlot={selectedSlot}
                   onSelectSlot={(slot) => (slot ? selectSlot(slot.date, slot) : setSelectedSlot(null))}
                   intro={pickedDayObj && !pickedDayObj.nearby
@@ -1498,7 +1500,7 @@ export default function PublicBookingPage() {
               <Button variant="tertiary" onClick={() => setStep(1)}>← Back</Button>
               <Button
                 variant="primary"
-                onClick={() => { track(FUNNEL_EVENTS.BOOKING_CONTACT_STARTED, { is_existing_customer: !!existingCustomerId }); setStep(3); }}
+                onClick={() => { appliedSlotParamRef.current = true; track(FUNNEL_EVENTS.BOOKING_CONTACT_STARTED, { is_existing_customer: !!existingCustomerId }); setStep(3); }}
                 disabled={continueDisabled}
                 data-glass-accent=""
                 style={{ flex: 1, color: COLORS.glassNavy }}

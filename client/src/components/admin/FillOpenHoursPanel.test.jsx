@@ -95,4 +95,35 @@ describe("FillOpenHoursPanel", () => {
       expect(adminFetch).toHaveBeenCalledWith("/admin/schedule/open-hours-fill/refresh", { method: "POST" });
     });
   });
+
+  test("surfaces fillError with retry feedback instead of saying no matches", async () => {
+    adminFetch.mockResolvedValue({
+      totalOpenHours: 3,
+      slots: 2,
+      fillError: "day rules unread",
+      blocks: [
+        {
+          day: "2026-11-30",
+          dayLabel: "Mon Nov 30",
+          techId: "t1",
+          techName: "Adam",
+          startMin: 600,
+          startLabel: "10:00 AM",
+          endLabel: "1:00 PM",
+          openSpan: "3 h",
+          candidates: [],
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <FillOpenHoursPanel />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Fill Open Hours/i }));
+    expect(await screen.findByText(/Could not match nearby quotes, leads, or visits right now/i)).toBeInTheDocument();
+    expect(screen.queryByText(/No close fit matched this block yet/i)).not.toBeInTheDocument();
+  });
 });
