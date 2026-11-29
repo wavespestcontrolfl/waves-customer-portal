@@ -42,7 +42,7 @@ import CallTranscriptSync, {
 import CallIntelligencePanel from "../../components/admin/CallIntelligencePanel";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import SourceVisitLinks from "../../components/admin/SourceVisitLinks";
-import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "./CommunicationsPage";
+import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatETDate, formatETDateOnly, formatETDateTime, formatETTime } from "../../lib/timezone";
 

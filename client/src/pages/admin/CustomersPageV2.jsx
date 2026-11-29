@@ -8,7 +8,8 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 //   - DELETE /admin/customers/:id
 //   - GET  /admin/customers/pipeline/view
 // Scope: Directory view + header chrome + QuickAddModal redesigned.
-// Map and outreach reuse named exports from CustomersPage.jsx.
+// Map and AI Advisor lazy-load CustomerMap and CustomerIntelligenceTab from
+// client/src/components/admin/ (extracted when V1 CustomersPage.jsx retired).
 // Recorded health and retention segments compose with Directory filters.
 //
 // Daily driver: Virginia (CSR) + the owner. ~700 active customers + ~70
@@ -185,17 +186,27 @@ function loadCustomerPages(isMapLoad, fetchPage, params, isCurrent) {
   return isMapLoad ? fetchMapPages(fetchPage, params, isCurrent) : fetchPage(params);
 }
 
+const CUSTOMER_PANEL_LOADERS = {
+  CustomerMap: () => import("../../components/admin/CustomerMap"),
+  CustomerIntelligenceTab: () => import("../../components/admin/CustomerIntelligenceTab"),
+};
+
 function LegacyCustomersPanel({ exportName, props = {} }) {
   const [Component, setComponent] = useState(null);
   const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
+    const loadPanel = CUSTOMER_PANEL_LOADERS[exportName];
+    if (!loadPanel) {
+      setLoadError(new Error(`Unknown customer panel: ${exportName}`));
+      return undefined;
+    }
     // Counted while on its way: Back can open a customer page meanwhile
     // (lib/staleChunkReload.js).
-    trackStaffImport(() => import("./CustomersPage"))
+    trackStaffImport(loadPanel)
       .then((mod) => {
-        if (!cancelled) setComponent(() => mod[exportName] || null);
+        if (!cancelled) setComponent(() => mod[exportName] || mod.default || null);
       })
       .catch((err) => {
         if (!cancelled) setLoadError(err);

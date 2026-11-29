@@ -17,9 +17,9 @@ import { handleVitePreloadError, notePageInView, resetStaleChunkReloadForTests }
 // throws, so the module loads once first and then becomes a thenable that
 // rejects: a later import() adopts that rejection as is.
 const legacy = vi.hoisted(() => ({ module: {}, error: null }));
-vi.mock('./CustomersPage', () => legacy.module);
+vi.mock('../../components/admin/CustomerMap', () => legacy.module);
 beforeAll(async () => {
-  await import('./CustomersPage');
+  await import('../../components/admin/CustomerMap');
   legacy.module.then = (resolve, reject) => reject(legacy.error);
 });
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({ default: () => null }));
