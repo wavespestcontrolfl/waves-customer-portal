@@ -181,6 +181,17 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     });
     expect(muniRes.items).toHaveLength(1);
     expect(muniRes.items[0].sourceId).toBe('north-port');
+
+    // A North Port customer explicitly asking about Sarasota County gets Sarasota County, NEVER North Port.
+    const crossJurisdictionRes = await bridge.searchCustomerSafeKnowledge({
+      query: 'What are the Sarasota County fertilizer blackout rules?',
+      locationHint: 'North Port, FL',
+      db: makeDb({ jurisdictionRows: [northPortRow, sarasotaCountyRow] }),
+    });
+    expect(crossJurisdictionRes.items).toHaveLength(1);
+    expect(crossJurisdictionRes.items[0].sourceId).toBe('sarasota-county');
+    expect(crossJurisdictionRes.block).toContain('June 1 through September 30');
+    expect(crossJurisdictionRes.block).not.toContain('North Port');
   });
 
   test('never queries kb rows while KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES is empty', async () => {

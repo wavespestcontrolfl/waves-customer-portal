@@ -4,13 +4,16 @@
  * Unified Email Draft Parity Facts — brings unified Email reply drafts
  * (`GATE_EMAIL_UNIFIED_REPLY_CONTEXT=true`) to parity with SMS drafts:
  *   1. Applied-product LABEL FACTS (`sms-label-facts.js`) — verified rainfast &
- *      re-entry sentences frozen on the customer's own performed visit (copy verbatim).
+ *      re-entry sentences frozen on the customer's own performed visit (copy verbatim),
+ *      scoped against the dated email thread shown to the model.
  *   2. Booked/last-visit PREP GUIDE (`sms-staff-facts.loadPrepGuideFacts`) — active
  *      customer prep instructions screened through `company-facts-bank.checkFactText`,
- *      scoped to any service family named in the email.
- *   3. Read-only OPEN APPOINTMENT TIMES (`text-offer-times.resolveTextOfferPin` +
- *      `routes/booking._internals.availabilityForPin`, `paidLookups: false`,
- *      `verifiedOnly: true`), formatted with Waves' canonical 2-hour arrival windows.
+ *      scoped to any service family named in the email and supporting the latest
+ *      completed service day fallback when no upcoming booking exists.
+ *   3. Read-only OPEN APPOINTMENT TIMES (`bookableOfferCustomer` + stored/staff-reviewed
+ *      pin ONLY — zero paid geocoding — + `routes/booking._internals.availabilityForPin`,
+ *      `paidLookups: false`, `verifiedOnly: true`), formatted with Waves' canonical
+ *      2-hour arrival windows.
  *   4. Customer-Safe Local Knowledge (`customer-knowledge-bridge.js`, $0 embeddings).
  *
  * Always placed strictly in the USER-CHANNEL prompt alongside `assembled.factsBlock`
@@ -21,20 +24,24 @@
 const logger = require('../logger');
 const { searchCustomerSafeKnowledge } = require('../customer-knowledge-bridge');
 const { etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../../utils/sms-time-format');
+const { emailPlainText, stripQuotedAndSignature, ownReplySubject } = require('./email-strip');
 
 const PARITY_TIMEOUT_MS = 1500;
 const MAX_PREP_GUIDE_CHARS = 700;
 const MAX_OPEN_SLOTS = 3;
 const MAX_SLOTS_PER_DAY = 2;
+const COMPLETED_SERVICE_HISTORY_LIMIT = 6;
 const CLOSED_VISIT_STATUSES = ['cancelled', 'completed', 'skipped', 'no_show', 'rescheduled'];
 
 const LABEL_INTENT_RE = /\b(?:rain|rainfast|wash(?:ed|ing)?\s+off|dry|drying|wet|pets?|dogs?|cats?|kids?|children|toddler|baby|go\s+out(?:side)?|re-?entry|safe\s+for|lawn|spray(?:ed)?|product|chemical|granules|applied|water(?:ing)?\s+after)\b/i;
 const PREP_INTENT_RE = /\b(?:prep|prepar\w*|get\s+ready|before\s+(?:the\s+)?(?:visit|service|appointment|tech)|what\s+do\s+i\s+need\s+to\s+do|mow(?:ing)?|unlock|gate|put\s+(?:the\s+)?(?:pets?|dogs?)|instructions?\s+before)\b/i;
 const SCHEDULE_INTENT_RE = /\b(?:reschedul\w*|schedul\w*|open\s+times?|availab\w*|next\s+(?:opening|available|slot)|move\s+(?:my|the|our)\s+(?:visit|appointment|service)|change\s+(?:my|the|our)\s+(?:day|time|date|appointment)|book\s+(?:a|an|my)|when\s+can\s+(?:you|someone|a\s+tech)\s+come)\b/i;
+const EXISTING_VISIT_RESCHEDULE_RE = /\b(?:reschedul\w*|move\s+(?:my|the|our)\s+(?:visit|appointment|service|tech)|change\s+(?:my|the|our)\s+(?:day|time|date|appointment|visit)|push\s+(?:my|the|our)\s+(?:visit|appointment)|bump\s+(?:my|the|our)\s+(?:visit|appointment)|different\s+(?:day|time)\s+for\s+(?:my|the|our)\s+(?:visit|appointment))\b/i;
 
 // Non-funnel or specialty work that /book never self-schedules: withhold open times.
-const NON_FUNNEL_SERVICE_RE = /\b(?:flea|bed\s*bugs?|heat\s+treatment|(?:cock)?roach(?:es)?|wdo|wood\s+destroying|termite\s+(?:treatment|bait|liquid|trench|drill|bond|warranty|renewal)|rodent\s+(?:trapping|exclusion|sanitation|bait)|dead\s+(?:rodent|animal)|fungicide|aeration|dethatch\w*|plugging|top\s*dress\w*|palm\s+injection|misting\s+system|event\s+spray|wildlife)\b/i;
+const NON_FUNNEL_SERVICE_RE = /\b(?:flea|bed\s*bugs?|heat\s+treatment|(?:cock)?roach(?:es)?|wdo|wood\s+destroying|termite\s+(?:treatment|bait|liquid|trench|drill|bond|warranty|renewal)|rodent\s+(?:trapping|exclusion|sanitation|bait)|dead\s+(?:rodent|animal)|fungicide|aeration|dethatch\w*|plugging|top\s*dress\w*|palm\s+injection|misting\s+system|event\s+spray|fogging|wildlife)\b/i;
 
 const EXPLICIT_FUNNEL_PATTERNS = [
   { key: 'pest_control', re: /\b(?:general\s+pest|(?<!\blawn\s)(?<!\brodent\s)pest\s+(?:control|service|treatment|visit|appointment)|perimeter\s+(?:pest|spray|treatment)|bug\s+spray)\b/i },
@@ -57,6 +64,30 @@ function withBudget(promise, ms, fallback) {
       .then((val) => { if (!settled) { settled = true; clearTimeout(timer); resolve(val); } })
       .catch(() => { if (!settled) { settled = true; clearTimeout(timer); resolve(fallback); } });
   });
+}
+
+function extractCurrentInboundText(email, threadMessages = []) {
+  const priorSubjects = (Array.isArray(threadMessages) ? threadMessages : [])
+    .filter((m) => m && !m.currentInbound && m.subject)
+    .map((m) => m.subject);
+  const subjectText = ownReplySubject(String(email?.subject || ''), priorSubjects);
+  const plain = emailPlainText(email);
+  const bodyText = stripQuotedAndSignature(plain || String(email?.snippet || ''));
+  return [subjectText, bodyText].filter(Boolean).join('\n').slice(0, 1200).trim();
+}
+
+function buildLabelThreadContext(email, inboundText, threadMessages = []) {
+  const prior = (Array.isArray(threadMessages) ? threadMessages : [])
+    .filter((m) => m && !m.currentInbound)
+    .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+  const msgText = (m) => [m.subject, m.text].filter(Boolean).join('\n').trim();
+  const priorInbound = prior.filter((m) => m.direction !== 'outbound' && msgText(m));
+  const inboundTexts = [inboundText, ...priorInbound.map(msgText)];
+  const inboundDates = [email?.received_at || null, ...priorInbound.map((m) => m.at || null)];
+  const renderedTexts = prior
+    .map((m) => ({ text: msgText(m), date: m.at || null }))
+    .filter((m) => m.text);
+  return { inboundTexts, inboundDates, renderedTexts };
 }
 
 function formatSlotDate(dateStr) {
@@ -100,12 +131,37 @@ function formatAvailableArrivalWindows(availability) {
   return lines;
 }
 
+/**
+ * Resolve a booking pin strictly from stored or staff-reviewed DB records ($0 API spend).
+ * Never calls paid Google Geocoding; withholds open times on a cache miss or review hold.
+ */
+async function resolveCachedCustomerPin(customerId, dbConn) {
+  const booking = require('../../routes/booking')._internals;
+  const eligible = await booking.bookableOfferCustomer(customerId);
+  if (!eligible) return null;
+  const stored = booking.storedBookingPin(eligible);
+  if (stored) return stored;
+  const { reviewedServiceLocation } = require('../customer-geocode-review');
+  const review = await reviewedServiceLocation({
+    customer_id: eligible.id,
+    service_address_line1: eligible.address_line1 || null,
+    service_address_line2: eligible.address_line2 || null,
+    service_address_city: eligible.city || null,
+    service_address_state: eligible.state || null,
+    service_address_zip: eligible.zip || null,
+  }, dbConn);
+  if (!review || !review.location) return null;
+  return booking.storedBookingPin({ latitude: review.location.lat, longitude: review.location.lng });
+}
+
 async function resolveOpenTimesServiceKey(customerId, inboundText, dbConn) {
   if (NON_FUNNEL_SERVICE_RE.test(inboundText)) return '';
   const explicit = EXPLICIT_FUNNEL_PATTERNS.filter(({ re }) => re.test(inboundText)).map(({ key }) => key);
   if (explicit.length > 1) return '';
   if (explicit.length === 1) return explicit[0];
-  if (!dbConn || !customerId) return '';
+  // Only fall back to the customer's existing upcoming appointment when the
+  // email clearly refers to moving/rescheduling an existing visit.
+  if (!EXISTING_VISIT_RESCHEDULE_RE.test(inboundText) || !dbConn || !customerId) return '';
   const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS } = require('../call-booking-source-actions');
   const upcoming = await dbConn('scheduled_services')
     .where({ customer_id: customerId })
@@ -124,17 +180,41 @@ async function resolveOpenTimesServiceKey(customerId, inboundText, dbConn) {
   return keys.size === 1 && onlyKey ? onlyKey : '';
 }
 
-async function loadLabelFactsBlock(customerId, inboundText, dbConn) {
+async function loadLatestCompletedRecords(customerId, dbConn) {
+  if (!customerId || !dbConn) return [];
+  const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+  const rows = await dbConn('service_records')
+    .where({ customer_id: customerId, status: 'completed' })
+    .whereRaw(
+      `COALESCE(structured_notes->>'visitOutcome', '') NOT IN (${NON_PERFORMED_VISIT_OUTCOMES.map(() => '?').join(', ')})`,
+      NON_PERFORMED_VISIT_OUTCOMES,
+    )
+    .orderBy('service_date', 'desc')
+    .limit(COMPLETED_SERVICE_HISTORY_LIMIT)
+    .select('id', 'scheduled_service_id', 'service_type', 'service_date');
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const latestDay = dateOnlyString(rows[0].service_date);
+  if (!latestDay) return [];
+  // Mirror context-aggregator.js: if the entire page falls on the latest day,
+  // more records from that day may exist past the cap -> return null to withhold.
+  if (rows.length >= COMPLETED_SERVICE_HISTORY_LIMIT && rows.every((r) => dateOnlyString(r.service_date) === latestDay)) {
+    return null;
+  }
+  return rows.filter((r) => dateOnlyString(r.service_date) === latestDay);
+}
+
+async function loadLabelFactsBlock(customerId, email, inboundText, threadMessages, dbConn) {
   if (!customerId || !LABEL_INTENT_RE.test(inboundText)) return '';
   try {
     const labelFactsMod = require('../sms-label-facts');
+    const { inboundTexts, inboundDates, renderedTexts } = buildLabelThreadContext(email, inboundText, threadMessages);
     const rawFacts = await labelFactsMod.readLastVisitLabelFacts({
       customerId,
       conn: dbConn,
-      inbound: inboundText,
+      inbound: inboundTexts,
     });
     const scopedFacts = labelFactsMod.labelFactsForInbound
-      ? labelFactsMod.labelFactsForInbound(rawFacts, inboundText)
+      ? labelFactsMod.labelFactsForInbound(rawFacts, inboundTexts, etDateString(), renderedTexts, inboundDates)
       : rawFacts;
     if (!scopedFacts) return '';
     return String(labelFactsMod.renderLabelFactsSection(scopedFacts) || '').trim();
@@ -153,8 +233,9 @@ async function loadPrepGuideBlock(customerId, inboundText, dbConn) {
       : [];
     if (families.length > 1) return '';
     const family = families.length === 1 ? families[0] : null;
+    const lastRecords = await loadLatestCompletedRecords(customerId, dbConn).catch(() => null);
     const { loadPrepGuideFacts } = require('../sms-staff-facts');
-    const guide = await loadPrepGuideFacts(customerId, null, { db: dbConn, family });
+    const guide = await loadPrepGuideFacts(customerId, lastRecords, { db: dbConn, family });
     if (!guide || !Array.isArray(guide.sections) || !guide.sections.length) return '';
     const lines = [`PREP GUIDE (${guide.label || guide.key} — customer-safe published instructions for this booked visit):`];
     let chars = lines[0].length;
@@ -186,8 +267,7 @@ async function loadOpenTimesBlock(customer, inboundText, dbConn) {
     if (!isEnabled('selfBooking')) return '';
     const serviceKey = await resolveOpenTimesServiceKey(customer.id, inboundText, dbConn);
     if (!serviceKey) return '';
-    const { resolveTextOfferPin } = require('../scheduling/text-offer-times');
-    const pin = await resolveTextOfferPin({ customerId: customer.id });
+    const pin = await resolveCachedCustomerPin(customer.id, dbConn);
     if (!pin) return '';
     const booking = require('../../routes/booking')._internals;
     const availability = await booking.availabilityForPin({
@@ -213,17 +293,17 @@ async function loadOpenTimesBlock(customer, inboundText, dbConn) {
  * Load all SMS-parity & local knowledge blocks for an authenticated matched email draft.
  * @returns {Promise<{ block: string, labelFactsSection: string }>}
  */
-async function loadEmailDraftParity({ email, customer, db: dbOverride } = {}) {
+async function loadEmailDraftParity({ email, customer, threadMessages = [], db: dbOverride } = {}) {
   const empty = { block: '', labelFactsSection: '' };
   if (!email || !customer?.id) return empty;
-  const inboundText = `${String(email.subject || '')}\n${String(email.body_text || email.snippet || '')}`.slice(0, 1200).trim();
+  const inboundText = extractCurrentInboundText(email, threadMessages);
   if (!inboundText) return empty;
   const dbConn = dbOverride === undefined ? require('../../models/db') : dbOverride;
   const locationHint = [customer.city, customer.county, customer.zip].filter(Boolean).join(' ');
 
   const work = (async () => {
     const [labelFactsSection, prepGuideBlock, openTimesBlock, knowledge] = await Promise.all([
-      loadLabelFactsBlock(customer.id, inboundText, dbConn),
+      loadLabelFactsBlock(customer.id, email, inboundText, threadMessages, dbConn),
       loadPrepGuideBlock(customer.id, inboundText, dbConn),
       loadOpenTimesBlock(customer, inboundText, dbConn),
       searchCustomerSafeKnowledge({ query: inboundText, locationHint, db: dbConn }).catch(() => ({ items: [], block: '' })),
@@ -245,7 +325,9 @@ async function loadEmailDraftParity({ email, customer, db: dbOverride } = {}) {
 
 module.exports = {
   loadEmailDraftParity,
+  extractCurrentInboundText,
   resolveOpenTimesServiceKey,
+  resolveCachedCustomerPin,
   formatAvailableArrivalWindows,
   LABEL_INTENT_RE,
   PREP_INTENT_RE,

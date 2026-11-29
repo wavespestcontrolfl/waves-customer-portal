@@ -1525,7 +1525,11 @@ async function loadMatchedEmailParity(email, assembled, customer) {
     const matchedCustomer = customer && String(customer.id) === String(assembled.customer.id)
       ? customer
       : assembled.customer;
-    return await require('./email-draft-parity').loadEmailDraftParity({ email, customer: matchedCustomer });
+    return await require('./email-draft-parity').loadEmailDraftParity({
+      email,
+      customer: matchedCustomer,
+      threadMessages: assembled.untrusted?.emailThread?.messages || [],
+    });
   } catch (err) {
     logger.warn(`[email-actions] draft parity context skipped (email ${email.id}): ${err.message}`);
     return { block: '', labelFactsSection: '' };

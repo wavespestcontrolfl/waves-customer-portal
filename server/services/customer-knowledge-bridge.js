@@ -130,14 +130,9 @@ async function lookupApprovedSpecies(query, dbConn) {
   }
 }
 
-function matchJurisdictionRow(rows, query, locationHint) {
-  const haystack = `${String(locationHint || '')} ${String(query || '')}`.toLowerCase();
-  const newest = new Map();
-  for (const r of rows || []) {
-    if (!r || !r.jurisdiction_id || newest.has(r.jurisdiction_id)) continue;
-    newest.set(r.jurisdiction_id, r);
-  }
-  const candidates = [...newest.values()];
+function matchJurisdictionInText(candidates, text) {
+  const haystack = String(text || '').toLowerCase();
+  if (!haystack.trim()) return null;
   // Prefer exact municipality match; fall back ONLY to countywide rows (no municipality).
   const muniMatch = candidates.find((r) => {
     const muni = String(r.municipality || '').trim().toLowerCase();
@@ -149,8 +144,19 @@ function matchJurisdictionRow(rows, query, locationHint) {
     const county = String(r.county || '').trim().toLowerCase();
     return !muni && county && haystack.includes(county);
   });
-  if (countyMatch) return countyMatch;
-  return null;
+  return countyMatch || null;
+}
+
+function matchJurisdictionRow(rows, query, locationHint) {
+  const newest = new Map();
+  for (const r of rows || []) {
+    if (!r || !r.jurisdiction_id || newest.has(r.jurisdiction_id)) continue;
+    newest.set(r.jurisdiction_id, r);
+  }
+  const candidates = [...newest.values()];
+  // Resolve an explicitly named jurisdiction in the question FIRST; fall back to
+  // the customer's service address only when the question leaves location unspecified.
+  return matchJurisdictionInText(candidates, query) || matchJurisdictionInText(candidates, locationHint);
 }
 
 async function lookupPublicJurisdictionRules(query, locationHint, dbConn) {
