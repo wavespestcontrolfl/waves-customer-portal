@@ -13,7 +13,7 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { generateConfirmationCode } = require('../utils/slot-offer-token');
 const { findConflictingVisits, acquireOccupancyLock } = require('./scheduling/occupancy');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
-const { travelGapEnabled, violatesTravelGap, travelGapArrivalGraceMinutes } = require('./scheduling/travel-gap');
+const { travelGapEnabled, violatesTravelGap } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedMinutesSync, expectedServiceMinutes } = require('./scheduling/expected-service-minutes');
 const { loadPackingAnchors, packedBounds } = require('./scheduling/packing-geometry');
 const { pastCustomerLastStart } = require('./scheduling/customer-windows');
@@ -281,16 +281,9 @@ class AvailabilityEngine {
             existing.start = anchor.rawStartMin;
             existing.end = anchor.rawEndMin;
             existing.expectedEndMin = anchor.expectedEndMin;
-            existing.hold = anchor.hold === true;
             continue;
           }
-          const added = {
-            id: anchor.id,
-            start: anchor.rawStartMin,
-            end: anchor.rawEndMin,
-            expectedEndMin: anchor.expectedEndMin,
-            hold: anchor.hold === true,
-          };
+          const added = { id: anchor.id, start: anchor.rawStartMin, end: anchor.rawEndMin, expectedEndMin: anchor.expectedEndMin };
           occupied.push(added);
           if (anchor.id != null) byId.set(String(anchor.id), added);
         }
@@ -357,10 +350,7 @@ class AvailabilityEngine {
       // 2026-09-23, #4663) is an independent axis: it only widens the
       // no-real-stops (packEnds false) walk, so an empty day's choices
       // don't collapse to a single morning slot.
-      const credit = travelMirror ? {
-        expectedMinutes: travelMirror.expectedMinutes,
-        arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
-      } : null;
+      const credit = travelMirror ? { expectedMinutes: travelMirror.expectedMinutes } : null;
       const slots = this.findGaps(occupied, dayStart, dayEnd, slotDuration, buffer, accept, { packEnds: hasRealStops, credit, afternoonStartMin });
 
       if (slots.length > 0) {
@@ -481,7 +471,6 @@ class AvailabilityEngine {
     // (packedBounds' no-credit fallback — no anchor, or one with no known
     // expectedEndMin — degrades to the exact legacy cursor + buffer shape;
     // only ever consumed downstream when the gap's own realBefore is true).
-    const graceMinutes = credit?.arrivalGraceMinutes ?? 0;
     const packedAfterStart = () => {
       if (!prevAnchorBlock) return roundUpToHour(cursor + buffer);
       const { earliestStart } = packedBounds({
@@ -490,12 +479,10 @@ class AvailabilityEngine {
           rawEndMin: prevAnchorBlock.end,
           expectedEndMin: Number.isFinite(prevAnchorBlock.expectedEndMin)
             ? prevAnchorBlock.expectedEndMin : prevAnchorBlock.end,
-          hold: Boolean(prevAnchorBlock.hold),
         },
         next: null,
         durationMinutes: slotDuration,
         buffer,
-        arrivalGraceMinutes: graceMinutes,
       });
       return roundUpToHour(earliestStart);
     };
@@ -506,10 +493,9 @@ class AvailabilityEngine {
       // converts its "latest START" back to the "latest END" boundary this
       // gap object's downstream consumers (offerLatest) already expect.
       const { latestStart } = packedBounds({
-        prev: null, next: { rawStartMin: block.start, hold: Boolean(block.hold) },
+        prev: null, next: { rawStartMin: block.start },
         durationMinutes: slotDuration, expectedMinutes: credit?.expectedMinutes,
         buffer,
-        arrivalGraceMinutes: graceMinutes,
       });
       gaps.push({
         start: packedAfterStart(), end: latestStart + slotDuration,

@@ -1,8 +1,9 @@
 /**
  * Arrival-window grace on customer travel gap (hour / `plan` mode,
- * owner ruling 2026-11-29). Reproduces tight non-overlapping route gaps like
- * Monica Caldwell's Mon Nov 30 10:00 AM window while keeping raw overlaps,
- * rival live holds, and capacity mode strictly isolated.
+ * owner ruling 2026-11-29). Verifies tight non-overlapping route gaps are
+ * admitted across route-checked picker offers and route-verified commits while
+ * keeping raw overlaps, rival live holds, unverified legacy commits, downstream
+ * late arrivals, and capacity mode strictly rejected.
  */
 const {
   travelGapArrivalGraceMinutes,
@@ -13,6 +14,7 @@ const {
 const { packedBounds } = require('../services/scheduling/packing-geometry');
 const { findAvailableSlots } = require('../services/scheduling/find-time');
 const { findConflictingVisits } = require('../services/scheduling/occupancy');
+const arrivalRoute = require('../services/scheduling/arrival-route');
 const db = require('../models/db');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
@@ -23,6 +25,7 @@ const ENV_KEYS = [
   'GATE_SCHEDULING_CAPACITY',
   'GATE_BOOK_ARRIVAL_GRACE',
   'GATE_CUSTOMER_ROUTE_CHECK',
+  'GATE_ADMIN_ARRIVAL_WINDOWS',
   'SELF_SERVE_ARRIVAL_GRACE_MINUTES',
   'SLOT_TRAVEL_BUFFER_MINUTES',
 ];
@@ -32,6 +35,7 @@ function setPlanGraceEnv(grace = '120') {
   process.env.GATE_SCHEDULING_CAPACITY = 'plan';
   process.env.GATE_BOOK_ARRIVAL_GRACE = 'true';
   process.env.GATE_CUSTOMER_ROUTE_CHECK = 'true';
+  process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
   process.env.SELF_SERVE_ARRIVAL_GRACE_MINUTES = String(grace);
   process.env.SLOT_TRAVEL_BUFFER_MINUTES = '15';
 }
@@ -80,7 +84,7 @@ describe('travelGapArrivalGraceMinutes gate and clamp rules', () => {
   });
 });
 
-describe('Monica Caldwell 10:00 AM tight non-overlapping gap + safety invariants', () => {
+describe('Synthetic 10:00 AM tight non-overlapping gap + safety invariants', () => {
   const saved = {};
   beforeEach(() => {
     for (const k of ENV_KEYS) saved[k] = process.env[k];
@@ -93,36 +97,37 @@ describe('Monica Caldwell 10:00 AM tight non-overlapping gap + safety invariants
     }
   });
 
-  // Shim: 09:00-10:00 (Bradenton 34208, expected 35m), Monica: 10:00-11:00 (Parrish 34219, expected 45m),
-  // Chismer: 11:00-12:00 (Parrish 34219, expected 30m). Monica->Chismer is ~17 min vs 15 min effective slack.
-  const shim = {
+  // Synthetic stops: Stop A 09:00-10:00 (35m expected), Candidate 10:00-11:00 (45m expected),
+  // Stop B 11:00-12:00 (30m expected). Candidate->Stop B drive (~17m) exceeds 15m slack by 2m.
+  const stopA = {
     startMin: 9 * 60, endMin: 10 * 60, windowMinutes: 60, expectedMinutes: 35,
-    lat: 27.501658, lng: -82.512440,
+    lat: 27.5000, lng: -82.5100,
   };
-  const chismer = {
+  const stopB = {
     startMin: 11 * 60, endMin: 12 * 60, windowMinutes: 60, expectedMinutes: 30,
-    lat: 27.551519, lng: -82.403023,
+    lat: 27.5420, lng: -82.4000,
   };
-  const monica = {
+  const candidate = {
     startMin: 10 * 60, endMin: 11 * 60, windowMinutes: 60, expectedMinutes: 45,
-    lat: 27.5913957, lng: -82.4543840,
+    lat: 27.5800, lng: -82.4500,
   };
 
-  test('violatesTravelGap and packedBounds fail without grace and admit 10:00 AM with grace', () => {
-    expect(travelGapViolation(monica, chismer)).not.toBeNull();
-    expect(travelGapViolation(monica, chismer, { arrivalGraceMinutes: 120 })).toBeNull();
-    expect(violatesTravelGap(monica, [shim, chismer])).toBe(false);
+  test('violatesTravelGap stays strict by default and admits 10:00 AM only when route-checked grace opts in', () => {
+    expect(travelGapViolation(candidate, stopB)).not.toBeNull();
+    expect(travelGapViolation(candidate, stopB, { arrivalGraceMinutes: 120 })).toBeNull();
+    expect(violatesTravelGap(candidate, [stopA, stopB])).toBe(true);
+    expect(violatesTravelGap(candidate, [stopA, stopB], { arrivalGraceMinutes: 120 })).toBe(false);
 
     const strictBounds = packedBounds({
-      prev: { rawStartMin: shim.startMin, rawEndMin: shim.endMin, expectedEndMin: shim.startMin + 35 },
-      next: { rawStartMin: chismer.startMin, rawEndMin: chismer.endMin, expectedEndMin: chismer.startMin + 30 },
+      prev: { rawStartMin: stopA.startMin, rawEndMin: stopA.endMin, expectedEndMin: stopA.startMin + 35 },
+      next: { rawStartMin: stopB.startMin, rawEndMin: stopB.endMin, expectedEndMin: stopB.startMin + 30 },
       durationMinutes: 60, expectedMinutes: 45, driveIn: 24, driveOut: 17, buffer: 15, arrivalGraceMinutes: 0,
     });
     expect(strictBounds.latestStart).toBeLessThan(600);
 
     const gracedBounds = packedBounds({
-      prev: { rawStartMin: shim.startMin, rawEndMin: shim.endMin, expectedEndMin: shim.startMin + 35 },
-      next: { rawStartMin: chismer.startMin, rawEndMin: chismer.endMin, expectedEndMin: chismer.startMin + 30 },
+      prev: { rawStartMin: stopA.startMin, rawEndMin: stopA.endMin, expectedEndMin: stopA.startMin + 35 },
+      next: { rawStartMin: stopB.startMin, rawEndMin: stopB.endMin, expectedEndMin: stopB.startMin + 30 },
       durationMinutes: 60, expectedMinutes: 45, driveIn: 24, driveOut: 17, buffer: 15, arrivalGraceMinutes: 120,
     });
     expect(gracedBounds.earliestStart).toBeLessThanOrEqual(600);
@@ -130,30 +135,30 @@ describe('Monica Caldwell 10:00 AM tight non-overlapping gap + safety invariants
   });
 
   test('real window overlaps are NEVER waived by grace', () => {
-    const overlapping = { ...chismer, startMin: 10 * 60 + 30, endMin: 11 * 60 + 30 };
-    expect(travelGapViolation(monica, overlapping, { arrivalGraceMinutes: 120 })).not.toBeNull();
-    expect(travelGapConflicts(monica, [overlapping], { arrivalGraceMinutes: 120 })[0]?.reason).toBe('overlap');
-    expect(violatesTravelGap(monica, [overlapping])).toBe(true);
+    const overlapping = { ...stopB, startMin: 10 * 60 + 30, endMin: 11 * 60 + 30 };
+    expect(travelGapViolation(candidate, overlapping, { arrivalGraceMinutes: 120 })).not.toBeNull();
+    expect(travelGapConflicts(candidate, [overlapping], { arrivalGraceMinutes: 120 })[0]?.reason).toBe('overlap');
+    expect(violatesTravelGap(candidate, [overlapping], { arrivalGraceMinutes: 120 })).toBe(true);
   });
 
   test('rival live holds are NEVER waived by grace in packedBounds or travel-gap checks', () => {
-    const heldChismer = { ...chismer, hold: true };
-    expect(travelGapViolation(monica, heldChismer, { arrivalGraceMinutes: 120 })).not.toBeNull();
-    expect(violatesTravelGap(monica, [heldChismer])).toBe(true);
+    const heldStopB = { ...stopB, hold: true };
+    expect(travelGapViolation(candidate, heldStopB, { arrivalGraceMinutes: 120 })).not.toBeNull();
+    expect(violatesTravelGap(candidate, [heldStopB], { arrivalGraceMinutes: 120 })).toBe(true);
 
     const holdBounds = packedBounds({
       prev: null,
-      next: { rawStartMin: chismer.startMin, rawEndMin: chismer.endMin, expectedEndMin: chismer.startMin + 30, hold: true },
+      next: { rawStartMin: stopB.startMin, rawEndMin: stopB.endMin, expectedEndMin: stopB.startMin + 30, hold: true },
       durationMinutes: 60, expectedMinutes: 45, driveIn: 0, driveOut: 17, buffer: 15, arrivalGraceMinutes: 120,
     });
     expect(holdBounds.latestStart).toBeLessThan(600);
   });
 });
 
-describe('findAvailableSlots + findConflictingVisits commit parity under plan-mode grace', () => {
+describe('findAvailableSlots + findConflictingVisits commit safety under plan-mode grace', () => {
   const saved = {};
   const DATE = etDateString(addETDays(new Date(), 3));
-  const TECH = { id: 'tech-1', name: 'Adam', ramp_extra_minutes: 0 };
+  const TECH = { id: 'tech-1', name: 'Tech One', ramp_extra_minutes: 0 };
 
   beforeEach(() => {
     for (const k of ENV_KEYS) saved[k] = process.env[k];
@@ -164,6 +169,7 @@ describe('findAvailableSlots + findConflictingVisits commit parity under plan-mo
       if (saved[k] === undefined) delete process.env[k];
       else process.env[k] = saved[k];
     }
+    jest.restoreAllMocks();
     jest.resetAllMocks();
   });
 
@@ -201,39 +207,64 @@ describe('findAvailableSlots + findConflictingVisits commit parity under plan-mo
     db.raw = jest.fn((sql) => sql);
   }
 
-  test('offers and commits 10:00 AM between Shim and Chismer when grace is on', async () => {
-    const rows = [
-      {
-        id: 'stop-shim', scheduled_date: DATE, technician_id: 'tech-1', customer_id: 'c1',
-        reservation_expires_at: null, window_start: '09:00:00', window_end: '10:00:00',
-        service_type: 'Quarterly Pest Control Service', service_key_snapshot: null,
-        estimated_duration_minutes: 60, is_recurring: true, is_callback: false,
-        first_name: 'Shim', last_name: 'One', city: 'Bradenton',
-        svc_lat: 27.501658, svc_lng: -82.512440, lat: 27.501658, lng: -82.512440,
-      },
-      {
-        id: 'stop-chismer', scheduled_date: DATE, technician_id: 'tech-1', customer_id: 'c2',
-        reservation_expires_at: null, window_start: '11:00:00', window_end: '12:00:00',
-        service_type: 'Lawn Care Re-Service', service_key_snapshot: null,
-        estimated_duration_minutes: 30, is_recurring: false, is_callback: true,
-        first_name: 'Chismer', last_name: 'Two', city: 'Parrish',
-        svc_lat: 27.551519, svc_lng: -82.403023, lat: 27.551519, lng: -82.403023,
-      },
-    ];
-    setupMockDb(rows);
+  const ROWS = [
+    {
+      id: 'stop-a', scheduled_date: DATE, technician_id: 'tech-1', customer_id: 'cust-a',
+      reservation_expires_at: null, window_start: '09:00:00', window_end: '10:00:00',
+      service_type: 'Quarterly Pest Control Service', service_key_snapshot: null,
+      estimated_duration_minutes: 60, is_recurring: true, is_callback: false,
+      first_name: 'Cust', last_name: 'A', city: 'Area One',
+      svc_lat: 27.5000, svc_lng: -82.5100, lat: 27.5000, lng: -82.5100,
+    },
+    {
+      id: 'stop-b', scheduled_date: DATE, technician_id: 'tech-1', customer_id: 'cust-b',
+      reservation_expires_at: null, window_start: '11:00:00', window_end: '12:00:00',
+      service_type: 'Lawn Care Re-Service', service_key_snapshot: null,
+      estimated_duration_minutes: 30, is_recurring: false, is_callback: true,
+      first_name: 'Cust', last_name: 'B', city: 'Area Two',
+      svc_lat: 27.5420, svc_lng: -82.4000, lat: 27.5420, lng: -82.4000,
+    },
+  ];
+
+  test('unverified legacy callers (without allowArrivalGrace) stay strict even when grace gates are on', async () => {
+    setupMockDb(ROWS);
+    const conflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45 },
+    });
+    expect(conflicts.map((c) => c.id)).toEqual(['stop-b']);
+  });
+
+  test('offers 10:00 AM and commits ONLY when whole-route verification passes without making a stop late', async () => {
+    setupMockDb(ROWS);
 
     const offered = await findAvailableSlots({
-      lat: 27.5913957, lng: -82.4543840, durationMinutes: 60,
+      lat: 27.5800, lng: -82.4500, durationMinutes: 60,
       dateFrom: DATE, dateTo: DATE, includeWeekends: true, includeBlackoutDates: true,
       bufferMinutes: 15, packEnds: true, expectedMinutes: 45,
       dayStartHour: 8, dayEndHour: 18,
     });
     expect(offered.slots.some((s) => s.start_time === '10:00')).toBe(true);
 
-    const conflicts = await findConflictingVisits({
-      db, date: DATE, windowStart: '10:00', windowEnd: '11:00',
-      travel: { lat: 27.5913957, lng: -82.4543840, expectedMinutes: 45 },
+    jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({ stub: true });
+    jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({ feasible: true });
+
+    const clearConflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45, allowArrivalGrace: true },
     });
-    expect(conflicts).toEqual([]);
+    expect(clearConflicts).toEqual([]);
+
+    // Cumulative delay making a downstream stop arrive past its 2-hour window must fail closed.
+    arrivalRoute.evaluateArrivalPlacement.mockReturnValue({
+      feasible: false,
+      reason: 'arrival_window',
+      lateness: { newlyLateStopIds: ['stop-b'], targetLate: false },
+    });
+    const lateConflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45, allowArrivalGrace: true },
+    });
+    expect(lateConflicts.map((c) => c.id)).toEqual(['stop-b']);
   });
 });

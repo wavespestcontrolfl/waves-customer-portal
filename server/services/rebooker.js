@@ -375,7 +375,7 @@ async function probeMoveConflicts({
     windowEnd: target.windowEnd,
     excludeServiceIds,
     excludeStatuses: [...NOT_A_ROUTE_STOP_STATUSES, 'completed'],
-    ...(travel !== undefined ? { travel } : {}),
+    ...(travel !== undefined ? { travel: { ...travel, allowArrivalGrace: true, serviceId: target.id } } : {}),
     // Second technician (GATE_MULTI_TECH_CONFIRM, hour or capacity mode, dark; owner
     // 2026-10-03, "Moves"): a move judges the route of the technician the row
     // is SAVED with — every caller builds `target.technicianId` from the

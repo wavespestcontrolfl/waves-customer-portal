@@ -1941,6 +1941,7 @@ async function filterCollidingSlots(slots, {
           : candidateWindow,
       },
       dayRows,
+      { arrivalGraceMinutes: travelGapArrivalGraceMinutes() },
     );
   });
 }

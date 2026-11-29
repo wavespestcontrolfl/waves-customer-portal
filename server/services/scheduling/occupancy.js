@@ -856,6 +856,77 @@ function stopCreditResolver(rows) {
   };
 }
 
+function graceTargetSpec(travel, candidate, candidateWindowMinutes) {
+  if (travel?.serviceId) return { serviceId: travel.serviceId };
+  return {
+    prospective: {
+      lat: candidate.lat,
+      lng: candidate.lng,
+      service_type: travel?.serviceType || null,
+      estimated_duration_minutes: candidateWindowMinutes,
+      is_callback: Boolean(travel?.isCallback),
+    },
+  };
+}
+
+function placementAllowsGrace(result) {
+  if (!result) return false;
+  if (result.feasible === true) return true;
+  if (result.reason !== 'arrival_window') return false;
+  const lateness = result.lateness || {};
+  return !(lateness.newlyLateStopIds && lateness.newlyLateStopIds.length > 0) && !lateness.targetLate;
+}
+
+/**
+ * Whole-route verification before waiving a strict non-overlapping travel_gap
+ * conflict in hour/`plan` mode (Codex P1 guard): pairwise grace alone could
+ * otherwise chain late arrivals beyond a downstream stop's 2-hour arrival window.
+ * Fails closed on any missing route context, unverified route, or newly late stop.
+ */
+async function routeAllowsGracedCandidate({
+  db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate,
+}) {
+  const techId = technicianId ?? travel?.technicianId ?? null;
+  if (!techId || !Number.isFinite(candidate?.lat) || !Number.isFinite(candidate?.lng)) return false;
+  try {
+    const arrivalRoute = require('./arrival-route');
+    if (!arrivalRoute.arrivalWindowRoutingEnabled()) return false;
+    const context = await arrivalRoute.loadArrivalRouteContext({
+      conn: db,
+      date: String(date).split('T')[0],
+      technicianId: techId,
+      excludeServiceIds: excludeIds || [],
+      ...graceTargetSpec(travel, candidate, candidateWindowMinutes),
+    });
+    if (!context) return false;
+    const result = arrivalRoute.evaluateArrivalPlacement(context, {
+      windowStart: String(windowStart).slice(0, 5),
+      windowEnd: String(windowEnd).slice(0, 5),
+      durationMinutes: candidateWindowMinutes,
+      explain: true,
+    });
+    return placementAllowsGrace(result);
+  } catch {
+    return false;
+  }
+}
+
+async function resolveTravelConflicts({
+  db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate, stops,
+}) {
+  const strictConflicts = travelGapConflicts(candidate, stops, { arrivalGraceMinutes: 0 });
+  if (!strictConflicts.length || travel?.allowArrivalGrace !== true) return strictConflicts;
+  const grace = travelGapArrivalGraceMinutes();
+  if (!(grace > 0)) return strictConflicts;
+  if (travelGapConflicts(candidate, stops, { arrivalGraceMinutes: grace }).length > 0) {
+    return strictConflicts;
+  }
+  const routeOk = await routeAllowsGracedCandidate({
+    db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate,
+  });
+  return routeOk ? [] : strictConflicts;
+}
+
 /**
  * Travel-gap variant (GATE_SLOT_TRAVEL_GAP): every occupying row on the date,
  * with divergence-guarded coordinates, filtered in JS to the rows that either
@@ -938,10 +1009,10 @@ async function findConflictingVisitsWithTravel({
       row,
     });
   }
-  const reasonByRow = new Map(
-    travelGapConflicts(candidate, stops, { arrivalGraceMinutes: travelGapArrivalGraceMinutes() })
-      .map(({ stop, reason }) => [stop.row.id, reason]),
-  );
+  const conflicts = await resolveTravelConflicts({
+    db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate, stops,
+  });
+  const reasonByRow = new Map(conflicts.map(({ stop, reason }) => [stop.row.id, reason]));
   // Query order (window_start asc), not conflict order.
   return rows.filter((row) => reasonByRow.has(row.id)).map((row) => ({ ...row, conflict_reason: reasonByRow.get(row.id) }));
 }

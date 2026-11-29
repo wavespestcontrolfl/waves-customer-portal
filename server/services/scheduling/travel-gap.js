@@ -264,11 +264,11 @@ function travelGapConflicts(candidate, stops, opts = {}) {
   return overlaps.concat(neighbours);
 }
 
-/** True when the gate is on and a stop overlaps or a route neighbour sits closer than the required gap. */
+/** True when the gate is on and a stop overlaps or a route neighbour sits closer than the required gap.
+ * Stays strict (0 arrival grace) unless the route-checked caller explicitly passes `{ arrivalGraceMinutes }`. */
 function violatesTravelGap(candidate, stops, opts = null) {
   if (!travelGapEnabled()) return false;
-  const resolvedOpts = opts || { arrivalGraceMinutes: travelGapArrivalGraceMinutes() };
-  return travelGapConflicts(candidate, stops, resolvedOpts).length > 0;
+  return travelGapConflicts(candidate, stops, opts || { arrivalGraceMinutes: 0 }).length > 0;
 }
 
 /**

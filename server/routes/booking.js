@@ -183,6 +183,7 @@ const {
   CUSTOMER_HOUR_GRID, pastCustomerLastStart, customerWindowAdmits, refreshCustomerBookingWindowConfig,
 } = require('../services/scheduling/customer-windows');
 const { violatesSelfServeNotice } = require('../services/scheduling/self-serve-notice');
+const { travelGapArrivalGraceMinutes } = require('../services/scheduling/travel-gap');
 const { reserviceRankAfterNewLive, bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
 const { multiTechConfirmLive } = require('../config/feature-gates');
 const {
@@ -1768,7 +1769,9 @@ function bookSlotGrace(graceBuild, slot) {
 // same rule the commit applies via bookClashesWaivable — everything else is
 // the unchanged strict violatesTravelGap.
 function travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied }) {
-  if (!graceBuild || !(slotGrace > 0)) return violatesTravelGap(candidateEntity, dayOccupied);
+  if (!graceBuild || !(slotGrace > 0)) {
+    return violatesTravelGap(candidateEntity, dayOccupied, { arrivalGraceMinutes: travelGapArrivalGraceMinutes() });
+  }
   return !bookGapAdmits(candidateEntity, dayOccupied, {
     technicianId: slot.technician.id, grace: slotGrace, arrivalDelayMinutes: slot.arrival_delay_minutes,
   });
@@ -4783,6 +4786,9 @@ async function createSelfBooking(payload = {}) {
           // Same credit buildBookingAvailability offered this window under.
           // expectedIdentity: consultation page only (#4737 r1 P2).
           expectedMinutes: await bookingExpectedMinutes(trx, serviceKey, duration, callbackVisit?.expectedIdentity || null),
+          allowArrivalGrace: true,
+          serviceType: resolvedServiceType,
+          isCallback: Boolean(callbackVisit),
         },
       });
       // GATE_BOOK_ARRIVAL_GRACE: waive ONLY the graced offer's previous-side

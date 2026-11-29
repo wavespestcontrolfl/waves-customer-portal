@@ -1750,6 +1750,8 @@ async function reserveSlot({
           travel: {
             ...(holdPin || { lat: null, lng: null }),
             technicianId: techId,
+            allowArrivalGrace: true,
+            serviceType: sameSlotHold?.service_type || null,
             expectedMinutes: candidateExpectedMinutes
               ?? await candidateExpectedMinutesFromRow(trx, sameSlotHold, effectiveDurationMinutes),
           },
@@ -1932,7 +1934,7 @@ async function reserveSlot({
         // above; null → buffer-only, never a skipped check. Same
         // expected-minutes credit find-time/filterCollidingSlots resolved
         // when this window was offered (owner ruling 2026-09-23).
-        travel: { ...(holdPin || { lat: null, lng: null }), technicianId: techId, expectedMinutes: candidateExpectedMinutes },
+        travel: { ...(holdPin || { lat: null, lng: null }), technicianId: techId, allowArrivalGrace: true, expectedMinutes: candidateExpectedMinutes },
       });
       if (committedClash.length) {
         const err = new Error('slot no longer available');
@@ -2497,6 +2499,8 @@ async function commitReservation({
         travel: {
           lat: row.lat ?? null, lng: row.lng ?? null,
           technicianId: row.technician_id,
+          allowArrivalGrace: true,
+          serviceId: row.id,
           expectedMinutes: (await candidateExpectedMinutesFromProfile(client, serviceProfile, probeWindowMinutes))
             ?? (await candidateExpectedMinutesFromRow(client, row, probeWindowMinutes)),
         },
@@ -3179,6 +3183,8 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       travel: {
         lat: row.lat ?? null, lng: row.lng ?? null,
         technicianId: row.technician_id,
+        allowArrivalGrace: true,
+        serviceId: row.id,
         expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes),
       },
     });
