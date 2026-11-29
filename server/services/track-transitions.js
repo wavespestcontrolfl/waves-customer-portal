@@ -536,7 +536,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
         technicianId: svc.technician_id,
         customerId: svc.customer_id,
         serviceId: svc.id,
-        fallbackPosition: opts.fallbackPosition || null,
+        fallbackPosition: opts.fallbackPosition,
       });
 
       // Lease RENEWED atomically under our token IMMEDIATELY before the

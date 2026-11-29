@@ -394,8 +394,12 @@ function parsePhoneAccuracy(value) {
 
 // Parse optional phone GPS sent by the technician's own device on /en-route
 // as a read-only ETA fallback when Bouncie truck GPS is stale/offline.
-// Malformed or coarse values are silently ignored so the tap never fails.
-function parseEnRoutePhoneLocation(raw) {
+// Accepts either the request body ({ phoneLocation }) or a raw phoneLocation
+// object. Malformed or coarse values are silently ignored so the tap never fails.
+function parseEnRoutePhoneLocation(input) {
+  const raw = input && typeof input === 'object' && !Array.isArray(input) && 'phoneLocation' in input
+    ? input.phoneLocation
+    : input;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const coords = parsePhoneCoords(raw);
   if (!coords) return null;
@@ -522,11 +526,10 @@ router.post('/:id/en-route', async (req, res, next) => {
     // We don't roll back the admin-side status flip if this fails;
     // the dispatch board reflecting reality is more important than
     // the customer SMS firing.
-    const fallbackPosition = parseEnRoutePhoneLocation(req.body?.phoneLocation);
     const result = await trackTransitions.markEnRoute(svc.id, {
       actorType: 'tech',
       actorId: req.technicianId,
-      ...(fallbackPosition ? { fallbackPosition } : {}),
+      fallbackPosition: parseEnRoutePhoneLocation(req.body),
       // Stale-heal delegation: this route skipped its own status flip, so
       // the healed re-entry syncs the operational side (confirmed →
       // en_route, with history) itself.
