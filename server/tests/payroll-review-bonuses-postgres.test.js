@@ -833,4 +833,129 @@ postgres('payroll review bonus import', () => {
       expect(await syncEvents()).toHaveLength(1);
     });
   });
+
+  describe('monthly $20 review step at 8+ reviews with weekly catch-up (PR 7)', () => {
+    const W0 = '2026-09-07'; // Mon Sep 7 - Sun Sep 13
+    const catchupLines = () => trx('payroll_pay_lines')
+      .where({ source_type: 'review_incentive_step_catchup' })
+      .orderBy('created_at')
+      .orderBy('id');
+
+    it('pays $15 in weeks 1-2, steps to $20 + $35 catch-up in week 3, pays $20 with $0 duplicate catch-up in week 4, and voids cleanly', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W0);
+      await approvedWeek(id, W1);
+      await approvedWeek(id, W2);
+      await approvedWeek(id, W3);
+
+      // Week 1 (4 reviews @ $15 = $60)
+      for (const day of ['08', '09', '10', '11']) {
+        await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500 });
+      }
+      const r1 = await draft(W0);
+      expect(r1.status).toBe(201);
+      expect(byName(r1.body.run, 'Sample Alpha').reviewBonusCents).toBe(6000);
+      expect(await catchupLines()).toHaveLength(0);
+      expect((await finalize(r1.body.run.id)).status).toBe(200);
+
+      // Week 2 (3 more reviews @ $15 = $45; month total 7 -> still under 8)
+      for (const day of ['15', '16', '17']) {
+        await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500 });
+      }
+      const r2 = await draft(W1);
+      expect(r2.status).toBe(201);
+      expect(byName(r2.body.run, 'Sample Alpha').reviewBonusCents).toBe(4500);
+      expect(await catchupLines()).toHaveLength(0);
+      expect((await finalize(r2.body.run.id)).status).toBe(200);
+
+      // Week 3 (review #8 lands -> #8 pays $20 + $35 retroactive catch-up for #1..#7)
+      const p8 = await payout(id, '2026-09-22T15:00:00Z', { amount_cents: 1500 });
+      const r3 = await draft(W2);
+      expect(r3.status).toBe(201);
+      expect(byName(r3.body.run, 'Sample Alpha').reviewBonusCents).toBe(5500);
+
+      const cuOpen = await catchupLines();
+      expect(cuOpen).toHaveLength(1);
+      expect(cuOpen[0]).toMatchObject({
+        technician_id: id,
+        kind: 'review_bonus',
+        status: 'open',
+        amount_cents: 3500,
+        source_type: 'review_incentive_step_catchup',
+        source_id: `${id}:2026-09`,
+      });
+      const cuSpan = await trx.raw(
+        "select to_char(covers_from, 'YYYY-MM-DD') as cf, to_char(covers_to, 'YYYY-MM-DD') as ct from payroll_pay_lines where id = ?",
+        [cuOpen[0].id],
+      );
+      expect(cuSpan.rows[0]).toEqual({ cf: '2026-09-08', ct: '2026-09-17' });
+
+      expect((await finalize(r3.body.run.id)).status).toBe(200);
+      expect((await payoutRow(p8)).status).toBe('paid');
+
+      // Week 4 (review #9 in September -> pays $20, $0 duplicate catch-up)
+      await payout(id, '2026-09-29T15:00:00Z', { amount_cents: 1500 });
+      const r4 = await draft(W3);
+      expect(r4.status).toBe(201);
+      expect(byName(r4.body.run, 'Sample Alpha').reviewBonusCents).toBe(2000);
+      const cuAll = await catchupLines();
+      expect(cuAll).toHaveLength(1);
+      expect(cuAll[0].status).toBe('paid');
+
+      // Void Week 4 draft? (draft can just stay, void Week 3 after clearing W4 check -> test voiding W3 on a fresh run)
+      const p10 = await payout(id, '2026-09-30T15:00:00Z', { amount_cents: 1500 });
+      expect((await recompute(r4.body.run.id)).status).toBe(200);
+      expect((await finalize(r4.body.run.id)).status).toBe(200);
+      expect((await payoutRow(p10)).status).toBe('paid');
+      expect((await voidRun(r4.body.run.id)).status).toBe(200);
+      expect((await payoutRow(p10)).status).toBe('earned');
+    });
+
+    it('drops open catch-up and reverts open payout lines to $15 if review #8 disappears before finalize, and drops catch-up when gate turns off', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W0);
+      await approvedWeek(id, W1);
+      await approvedWeek(id, W2);
+
+      for (const day of ['08', '09', '10', '11', '15', '16']) {
+        await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500, status: 'paid', paid_at: new Date() });
+      }
+      await payout(id, '2026-09-22T15:00:00Z', { amount_cents: 1500 });
+      const p8 = await payout(id, '2026-09-23T15:00:00Z', { amount_cents: 1500 });
+
+      const r3 = await draft(W2);
+      expect(r3.status).toBe(201);
+      // 6 paid @ $15 -> $30 catch-up + 2 earned @ $20 -> $40 = $70 (7000 cents)
+      expect(byName(r3.body.run, 'Sample Alpha').reviewBonusCents).toBe(7000);
+      expect(await catchupLines()).toHaveLength(1);
+
+      // Remove review #8 -> month drops to 7 reviews -> recompute reverts to 1 earned @ $15 and $0 catch-up
+      await trx('review_incentive_payouts').where({ id: p8 }).del();
+      const rec = await recompute(r3.body.run.id);
+      expect(rec.status).toBe(200);
+      expect(byName(rec.body.run, 'Sample Alpha').reviewBonusCents).toBe(1500);
+      expect(await catchupLines()).toHaveLength(0);
+
+      // Re-add #8, draft again, then turn import gate OFF -> open catch-up line drops cleanly
+      await payout(id, '2026-09-24T15:00:00Z', { amount_cents: 1500 });
+      expect((await recompute(r3.body.run.id)).status).toBe(200);
+      expect(await catchupLines()).toHaveLength(1);
+
+      delete process.env.GATE_PAYROLL_REVIEW_BONUS_IMPORT;
+      expect((await recompute(r3.body.run.id)).status).toBe(200);
+      expect(await catchupLines()).toHaveLength(0);
+    });
+  });
 });
