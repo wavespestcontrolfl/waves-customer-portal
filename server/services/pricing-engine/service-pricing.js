@@ -7691,13 +7691,62 @@ function priceTrenching(property = {}, options = {}, replay) {
   };
 }
 
+const BORACARE_TREATMENT_TYPES = new Set(['curative', 'preventative']);
+const BORACARE_ATTIC_HEIGHTS = new Set(['standard', 'tall']);
+const BORACARE_ATTIC_DIFFICULTIES = new Set(['standard', 'difficult']);
+
+function normalizeBoraCareEnum(raw, allowed, fallback, warningCode, warnings, manualReviewReasons) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const norm = String(raw).trim().toLowerCase();
+  if (allowed.has(norm)) return norm;
+  warnings.push(warningCode);
+  manualReviewReasons.push(warningCode);
+  return fallback;
+}
+
+function normalizeBoraCareAtticV2Options(options = {}) {
+  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const warnings = [];
+  const manualReviewReasons = [];
+  const treatmentType = normalizeBoraCareEnum(
+    options.treatmentType ?? k?.treatmentType,
+    BORACARE_TREATMENT_TYPES,
+    'curative',
+    'invalid_boracare_treatment_type_defaulted',
+    warnings,
+    manualReviewReasons,
+  );
+  const atticHeight = normalizeBoraCareEnum(
+    options.atticHeight ?? k?.atticHeight,
+    BORACARE_ATTIC_HEIGHTS,
+    'standard',
+    'invalid_boracare_attic_height_defaulted',
+    warnings,
+    manualReviewReasons,
+  );
+  const atticDifficulty = normalizeBoraCareEnum(
+    options.atticDifficulty ?? k?.atticDifficulty,
+    BORACARE_ATTIC_DIFFICULTIES,
+    'standard',
+    'invalid_boracare_attic_difficulty_defaulted',
+    warnings,
+    manualReviewReasons,
+  );
+  return { treatmentType, atticHeight, atticDifficulty, warnings, manualReviewReasons };
+}
+
 function resolveBoraCareBasis(options) {
   const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
   const pick = (key, live, allowZero = false) => {
     const v = k ? Number(k[key]) : NaN;
     return Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : live;
   };
-  return {
+  const v2Defaults = SPECIALTY.boraCare.atticV2;
+  // Replay knobs win over the live gate: a pre-gate quote stamped without atticV2
+  // replays on the legacy formula even after GATE_BORACARE_ATTIC_V2 is flipped on,
+  // and a V2 quote replays on V2 even if the gate is flipped off.
+  const atticV2 = k ? k.atticV2 === true : options?.atticV2 === true;
+  const base = {
     galCost: pick('galCost', SPECIALTY.boraCare.galCost),
     coverage: pick('coverage', SPECIALTY.boraCare.coverage),
     equipCost: pick('equipCost', SPECIALTY.boraCare.equipCost, true),
@@ -7705,6 +7754,70 @@ function resolveBoraCareBasis(options) {
     minJobPrice: pick('minJobPrice', SPECIALTY.boraCare.minJobPrice, true),
     surfaceLaborSqFtPerHour: pick('surfaceLaborSqFtPerHour', SPECIALTY.boraCare.surfaceLaborSqFtPerHour),
     laborRate: pick('laborRate', GLOBAL.LABOR_RATE),
+  };
+  if (!atticV2) return base;
+  return {
+    ...base,
+    atticV2: true,
+    finishedSqFtPerGal: pick('finishedSqFtPerGal', v2Defaults.finishedSqFtPerGal),
+    woodMultiplierStandard: pick('woodMultiplierStandard', v2Defaults.woodMultiplierStandard),
+    woodMultiplierTall: pick('woodMultiplierTall', v2Defaults.woodMultiplierTall),
+    solutionPartsCurative: pick('solutionPartsCurative', v2Defaults.solutionPartsCurative),
+    solutionPartsPreventative: pick('solutionPartsPreventative', v2Defaults.solutionPartsPreventative),
+    difficultyLaborMultiplier: pick('difficultyLaborMultiplier', v2Defaults.difficultyLaborMultiplier),
+    tankSizeGal: pick('tankSizeGal', v2Defaults.tankSizeGal),
+    baseTankCount: pick('baseTankCount', v2Defaults.baseTankCount, true),
+    refillHrsPerTank: pick('refillHrsPerTank', v2Defaults.refillHrsPerTank, true),
+    maxLaborHrsStandard: pick('maxLaborHrsStandard', v2Defaults.maxLaborHrsStandard),
+    maxLaborHrsMultiDay: pick('maxLaborHrsMultiDay', v2Defaults.maxLaborHrsMultiDay),
+  };
+}
+
+function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOnly, basis, v2Opts }) {
+  const woodMultiplier = v2Opts.atticHeight === 'tall'
+    ? basis.woodMultiplierTall
+    : basis.woodMultiplierStandard;
+  const solutionParts = v2Opts.treatmentType === 'preventative'
+    ? basis.solutionPartsPreventative
+    : basis.solutionPartsCurative;
+  const difficultyMultiplier = !surfaceOnly && v2Opts.atticDifficulty === 'difficult'
+    ? basis.difficultyLaborMultiplier
+    : 1;
+  const atticWoodSqFt = atticSqFt > 0 ? atticSqFt * woodMultiplier : 0;
+  const surfaceWoodSqFt = surfaceSqFt > 0 ? surfaceSqFt : 0;
+  const woodSurfaceSqFt = Math.round(atticWoodSqFt + surfaceWoodSqFt);
+  const finishedGallons = Math.round((woodSurfaceSqFt / basis.finishedSqFtPerGal) * 100) / 100;
+  const gallonsFloor = surfaceOnly ? 1 : 3;
+  const gallons = Math.max(gallonsFloor, Math.ceil((woodSurfaceSqFt / basis.finishedSqFtPerGal) / solutionParts));
+  const isMultiDay = totalSqFt > 4500;
+  let laborHrs;
+  if (surfaceOnly) {
+    laborHrs = Math.min(6, totalSqFt / basis.surfaceLaborSqFtPerHour);
+  } else {
+    const baseAtticHrs = isMultiDay
+      ? Math.max(6, 1.5 + totalSqFt / 800)
+      : Math.max(2, 1.5 + totalSqFt / 1000);
+    const extraTankRefills = Math.max(0, Math.ceil(finishedGallons / basis.tankSizeGal) - basis.baseTankCount);
+    const refillHrs = extraTankRefills * basis.refillHrsPerTank;
+    const cap = isMultiDay ? basis.maxLaborHrsMultiDay : basis.maxLaborHrsStandard;
+    laborHrs = Math.min(cap, (baseAtticHrs + refillHrs) * difficultyMultiplier);
+  }
+  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const rawPrice = Math.round(cost / basis.marginDivisor);
+  return {
+    gallons,
+    laborHrs,
+    isMultiDay,
+    cost,
+    rawPrice,
+    woodSurfaceSqFt,
+    finishedGallons,
+    stampedKnobs: {
+      ...basis,
+      treatmentType: v2Opts.treatmentType,
+      atticHeight: v2Opts.atticHeight,
+      atticDifficulty: v2Opts.atticDifficulty,
+    },
   };
 }
 
@@ -7732,6 +7845,8 @@ function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, b
 function priceBoraCare(input, options = {}) {
   const measurement = resolveBoraCareSqFt(input, options);
   const surface = resolveBoraCareSurfaceSqFt(input, options);
+  const basis = resolveBoraCareBasis(options);
+  const v2Opts = basis.atticV2 ? normalizeBoraCareAtticV2Options(options) : null;
 
   const hasAttic = measurement.value !== null;
   const hasSurface = surface.surfaceSqFt > 0;
@@ -7747,8 +7862,8 @@ function priceBoraCare(input, options = {}) {
   // still needs review.
   const suppressAtticGaps = hasSurface && atticTrulyMissing;
 
-  const warnings = [...surface.warnings];
-  const manualReviewReasons = [];
+  const warnings = [...surface.warnings, ...(v2Opts ? v2Opts.warnings : [])];
+  const manualReviewReasons = [...(v2Opts ? v2Opts.manualReviewReasons : [])];
   if (!suppressAtticGaps) {
     warnings.push(...measurement.warnings);
     manualReviewReasons.push(...measurement.manualReviewReasons);
@@ -7759,6 +7874,7 @@ function priceBoraCare(input, options = {}) {
   const requiresMeasurement = !hasAttic && !hasSurface;
   const requiresManualReview = surface.invalid
     || surface.heightInvalid
+    || (v2Opts ? v2Opts.manualReviewReasons.length > 0 : false)
     || (!suppressAtticGaps && measurement.requiresManualReview);
 
   const atticSqFt = hasAttic ? measurement.value : null;
@@ -7774,6 +7890,11 @@ function priceBoraCare(input, options = {}) {
     surfaceHeightFt: surface.surfaceHeightFt,
     surfaceSqFt,
     totalSqFt: requiresMeasurement ? null : totalSqFt,
+    ...(v2Opts ? {
+      treatmentType: v2Opts.treatmentType,
+      atticHeight: v2Opts.atticHeight,
+      atticDifficulty: v2Opts.atticDifficulty,
+    } : {}),
     measurements: {
       atticSqFt: measurementObject(atticSqFt, measurement.source),
       surfaceLinearFt: measurementObject(surface.surfaceLinearFt, surface.source),
@@ -7806,8 +7927,24 @@ function priceBoraCare(input, options = {}) {
   // the attic-access overhead the floors were built for, so it prices on actual
   // gallons + actual labor and is floored at minJobPrice instead. Attic jobs
   // (attic-only or attic+surface) keep the proven 3-gallon / 2-hour floors.
-  const basis = resolveBoraCareBasis(options);
   const surfaceOnly = !hasAttic;
+  if (basis.atticV2) {
+    const v2 = computeBoraCareV2Metrics({ atticSqFt: atticSqFt || 0, surfaceSqFt: surfaceSqFt || 0, totalSqFt, surfaceOnly, basis, v2Opts });
+    const { price, pricingKnobs } = finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis: v2.stampedKnobs, rawPrice: v2.rawPrice });
+    return {
+      ...baseResult,
+      woodSurfaceSqFt: v2.woodSurfaceSqFt,
+      finishedGallons: v2.finishedGallons,
+      gallons: v2.gallons,
+      laborHrs: Math.round(v2.laborHrs * 10) / 10,
+      isMultiDay: v2.isMultiDay,
+      cost: Math.round(v2.cost),
+      price,
+      quoteRequired: false,
+      pricingKnobs,
+    };
+  }
+
   const gallonsFloor = surfaceOnly ? 1 : 3;
   const gallons = Math.max(gallonsFloor, Math.ceil(totalSqFt / basis.coverage));
   const isMultiDay = totalSqFt > 4500;

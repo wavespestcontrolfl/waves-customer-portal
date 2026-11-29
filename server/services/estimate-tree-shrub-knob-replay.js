@@ -651,11 +651,47 @@ function mistingRowMatchesInput(row, rawInputOpt) {
   ].every(Boolean);
 }
 
+function normBoraCareV2Token(raw, fallback) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  return s || fallback;
+}
+
+function boraCareV2OptionsFrom(primary, opts, extra = {}) {
+  return {
+    treatmentType: normBoraCareV2Token(
+      opts.treatmentType ?? extra.boracareTreatmentType ?? extra.boraCareTreatmentType
+        ?? primary.boracareTreatmentType ?? primary.boraCareTreatmentType,
+      'curative',
+    ),
+    atticHeight: normBoraCareV2Token(
+      opts.atticHeight ?? extra.boracareAtticHeight ?? extra.boraCareAtticHeight
+        ?? primary.boracareAtticHeight ?? primary.boraCareAtticHeight,
+      'standard',
+    ),
+    atticDifficulty: normBoraCareV2Token(
+      opts.atticDifficulty ?? extra.boracareAtticDifficulty ?? extra.boraCareAtticDifficulty
+        ?? primary.boracareAtticDifficulty ?? primary.boraCareAtticDifficulty,
+      'standard',
+    ),
+  };
+}
+
 function boraCareScopeMatchesInput(row, v1Input, boraCareInput, storedEstimateData) {
   const prior = boraCareStoredScope(row, storedEstimateData);
   if (prior.pinnedAtticSqFt === undefined && prior.pinnedSurfaceSqFt === undefined) return false;
   const next = boraCareScopeFromInputs(v1Input, plainRecord(boraCareInput));
-  return prior.pinnedAtticSqFt === next.pinnedAtticSqFt && prior.pinnedSurfaceSqFt === next.pinnedSurfaceSqFt;
+  if (prior.pinnedAtticSqFt !== next.pinnedAtticSqFt || prior.pinnedSurfaceSqFt !== next.pinnedSurfaceSqFt) {
+    return false;
+  }
+  const k = row.pricingKnobs && typeof row.pricingKnobs === 'object' ? row.pricingKnobs : null;
+  const nextV2 = boraCareV2OptionsFrom(v1Input, plainRecord(boraCareInput));
+  const priorTreatment = normBoraCareV2Token(row.treatmentType ?? k?.treatmentType, 'curative');
+  const priorHeight = normBoraCareV2Token(row.atticHeight ?? k?.atticHeight, 'standard');
+  const priorDiff = normBoraCareV2Token(row.atticDifficulty ?? k?.atticDifficulty, 'standard');
+  if (priorTreatment !== nextV2.treatmentType || priorHeight !== nextV2.atticHeight || priorDiff !== nextV2.atticDifficulty) {
+    return false;
+  }
+  return true;
 }
 
 function storedRowTrustedForRevisionReuse(storedRow) {

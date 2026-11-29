@@ -5923,6 +5923,9 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       atticSqFt: o.boracareSqft,
       surfaceLinearFt: boraCareSurfaceLinearFt,
       surfaceHeightFt: boraCareSurfaceHeightFt,
+      treatmentType: o.boracareTreatmentType || o.boraCareTreatmentType,
+      atticHeight: o.boracareAtticHeight || o.boraCareAtticHeight,
+      atticDifficulty: o.boracareAtticDifficulty || o.boraCareAtticDifficulty,
       measurements: boraCareMeasurements,
     };
   }
