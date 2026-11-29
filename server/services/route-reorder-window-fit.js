@@ -155,12 +155,15 @@ function workDuration(stop, fallback = 60) {
  * via `groupRouteStops`), the stop's physical Month-1 ramp buffer was already
  * charged on the preceding member(s), so charge base work (plus any higher ramp).
  */
-function stepWorkDuration(prevStop, stop, prevVisitRamp = 0, fallback = 60) {
+function visitStepTiming(prevStop, stop, prevVisitRamp = 0, fallback = 60) {
   const sameVisit = prevStop?.visit_id != null && stop?.visit_id != null
     && String(prevStop.visit_id) === String(stop.visit_id);
-  if (!sameVisit) return workDuration(stop, fallback);
-  const ramp = normalizeRampMinutes(stop?.ramp_extra_minutes);
-  return baseWorkDuration(stop, fallback) + Math.max(0, ramp - normalizeRampMinutes(prevVisitRamp));
+  const stopRamp = normalizeRampMinutes(stop?.ramp_extra_minutes);
+  const prevRamp = sameVisit ? normalizeRampMinutes(prevVisitRamp) : 0;
+  return {
+    duration: baseWorkDuration(stop, fallback) + Math.max(0, stopRamp - prevRamp),
+    visitRamp: sameVisit ? Math.max(prevRamp, stopRamp) : stopRamp,
+  };
 }
 
 /**
@@ -415,16 +418,11 @@ function advanceSim(RouteOptimizer, effectiveWindowRange, state, stop, {
   let startMin = departMin + travel;
   const range = effectiveWindowRange(stop);
   if (range) startMin = Math.max(startMin, range.startMin);
-  const stopDur = stepWorkDuration(state.prevStop, stop, state.visitRamp);
+  const { duration: stopDur, visitRamp } = visitStepTiming(state.prevStop, stop, state.visitRamp);
   for (const block of blockedIntervals) {
     if (startMin < block.endMin && startMin + stopDur > block.startMin) startMin = block.endMin;
   }
   if (range && startMin > range.endMin && !reportLate) return null;
-  const sameVisit = state.prevStop?.visit_id != null && stop.visit_id != null
-    && String(state.prevStop.visit_id) === String(stop.visit_id);
-  const visitRamp = sameVisit
-    ? Math.max(normalizeRampMinutes(state.visitRamp), normalizeRampMinutes(stop?.ramp_extra_minutes))
-    : normalizeRampMinutes(stop?.ramp_extra_minutes);
   return {
     clock: startMin + stopDur, prev, prevStop: stop, visited: true, visitRamp,
     travelMin: state.travelMin + travel, arrivalMin: startMin,
@@ -846,7 +844,7 @@ module.exports = {
   computeChronologicalRepair,
   baseWorkDuration,
   workDuration,
-  stepWorkDuration,
+  visitStepTiming,
   isCoVisitPair,
   effectivePremise,
   advanceCoVisit,

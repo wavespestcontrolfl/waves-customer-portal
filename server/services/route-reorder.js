@@ -56,7 +56,7 @@ const {
   loadReminderFreeze, freezeHoursFor, TIER2_MIN_DAYS_OUT,
 } = require('./auto-dispatch/route-tiers');
 const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, baseWorkDuration, workDuration,
-  stepWorkDuration, simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
+  visitStepTiming, simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
   staleOrderReasons, promisedWindowOrder } = require('./route-reorder-window-fit');
 
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('./scheduling/tech-start-point');
@@ -224,10 +224,9 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       if (startMin > range.endMin) return true; // provably misses the promise
       startMin = Math.max(startMin, range.startMin); // waiting for open is fine
     }
-    const stepDur = stepWorkDuration(prevStop, s, visitRamp);
-    const sameVisit = prevStop?.visit_id != null && s.visit_id != null && String(prevStop.visit_id) === String(s.visit_id);
+    const { duration: stepDur, visitRamp: nextVisitRamp } = visitStepTiming(prevStop, s, visitRamp);
     ({ coFloor, coEstimates, coRamp, coMerged } = startCoVisitChain(s));
-    visitRamp = sameVisit ? Math.max(visitRamp, coRamp) : coRamp;
+    visitRamp = nextVisitRamp;
     clock = startMin + stepDur;
     prevStop = s;
     prevArrivalMin = startMin;
