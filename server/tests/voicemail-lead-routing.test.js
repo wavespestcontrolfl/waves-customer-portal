@@ -73,6 +73,18 @@ describe('hasWorkableLeadSignal voicemail waiver', () => {
       phone: PHONE,
       voicemail: true,
     })).toBe(false);
+    for (const placeholder of ['other', 'Other', 'none', 'unknown', 'N/A']) {
+      expect(hasWorkableLeadSignal({
+        extracted: { requested_service: placeholder, matched_service: null },
+        phone: PHONE,
+        voicemail: true,
+      })).toBe(false);
+      expect(hasWorkableLeadSignal({
+        extracted: { requested_service: null, matched_service: placeholder },
+        phone: PHONE,
+        voicemail: true,
+      })).toBe(false);
+    }
   });
 
   test('no callback number and no email, no lead — voicemail or not', () => {

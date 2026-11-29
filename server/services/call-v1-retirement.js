@@ -18,6 +18,7 @@
 
 const { referrerNameFromExtracted } = require('../utils/call-lead-source');
 const { mapSentimentToLegacy } = require('../utils/extraction-compat');
+const { concreteServiceText } = require('../utils/workable-lead-signal');
 const { heardAboutFromCallReferral } = require('./heard-about');
 
 // Only populate legacy `referred_by` from explicit personal-referral evidence
@@ -30,6 +31,22 @@ function personalReferralNameFromV2(v2Extraction) {
   const cleaned = referrerNameFromExtracted({ referred_by: raw });
   if (!cleaned) return null;
   return heardAboutFromCallReferral(cleaned) === 'friend_neighbor' ? cleaned : null;
+}
+
+function resolveV2ConcreteRequestedService(v2Extraction, normalized) {
+  const existing = concreteServiceText(normalized.requested_service);
+  if (existing) return existing;
+  const v2Category = v2Extraction && v2Extraction.service_request
+    ? v2Extraction.service_request.primary_service_category
+    : null;
+  let v2CategoryLabel = null;
+  try {
+    v2CategoryLabel = require('../utils/lead-service-interest').v2PrimaryLabelForCategory(v2Category);
+  } catch { /* coarse matched_service fallback still applies */ }
+  return concreteServiceText(normalized.specific_service_name)
+    || concreteServiceText(v2CategoryLabel)
+    || concreteServiceText(normalized.matched_service)
+    || null;
 }
 
 function synthesizeExtractedFromV2(v2Extraction, {
@@ -46,6 +63,10 @@ function synthesizeExtractedFromV2(v2Extraction, {
     ? normalizeCallExtraction(legacyFlat)
     : { ...legacyFlat };
   delete normalized._v2;
+  // flatView copies V2 `primary_service_category` verbatim into `requested_service`
+  // (e.g. "other" when no service was discussed). Match pre-retirement V1/adopt
+  // behavior by clearing non-service placeholders unless a concrete service label exists.
+  normalized.requested_service = resolveV2ConcreteRequestedService(v2Extraction, normalized);
   // Map V2 superset sentiments (`angry`, `urgent_distress`, `confused`) into the
   // 4-value legacy enum expected by call_log.sentiment and CallRecordingsPanel.jsx.
   const mappedSentiment = mapSentimentToLegacy(v2Extraction.sentiment_and_lead?.sentiment ?? normalized.sentiment);

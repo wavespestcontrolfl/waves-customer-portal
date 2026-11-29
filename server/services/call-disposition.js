@@ -140,8 +140,8 @@ function decideDisposition({ extraction = null, legacy = null, spamVerdict = nul
   //     stands when no usable v2 recommendation contradicts it (r2 P1 —
   //     wrong_number_closed is final for call-intelligence and excluded by
   //     the promised-estimate watcher, so a real lead would vanish).
-  if (nature === 'wrong_number' || (v1.call_type === 'wrong_number' && !modelRecommended)) {
-    return done('wrong_number_closed', 'wrong_number');
+  if (outcome.spoofCallback === true || nature === 'wrong_number' || (v1.call_type === 'wrong_number' && !modelRecommended)) {
+    return done('wrong_number_closed', outcome.spoofCallback === true ? 'spoof_callback' : 'wrong_number');
   }
 
   // 1d. Complaint from a known customer is a hard outcome: a booked-nothing

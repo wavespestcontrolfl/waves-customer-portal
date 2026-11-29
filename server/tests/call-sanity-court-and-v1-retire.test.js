@@ -304,6 +304,23 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
     expect(googleV2.referred_by).toBeUndefined();
     expect(googleV2.sentiment).toBe('neutral');
 
+    // Non-service placeholder ("other") from V2 must NOT leak into requested_service as concrete service intent
+    const otherCatV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'other',
+      service_request: { primary_service_category: 'other', specific_service_name: null, quote_requested: false },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(otherCatV2.requested_service).toBeNull();
+    expect(otherCatV2.matched_service).toBeNull();
+
+    // When specific_service_name is present alongside category "other", keep the concrete service label
+    const specificOtherV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'other', specific_service_name: 'Palm Injection' },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(specificOtherV2.requested_service).toBe('Palm Injection');
+
     // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
     const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');
     const rodentCatalog = [{ id: 's-rodent', name: 'Rodent Trapping', service_key: 'rodent_trapping', base_price: 250, billing_type: 'one_time' }];
