@@ -1,4 +1,4 @@
-// POST /api/admin/compliance/check-limits checks PROPOSED products but names no dose. Under GATE_LAWN_V13 the Arena yearly
+// POST /api/admin/compliance-v2/check-limits checks PROPOSED products but names no dose. Under GATE_LAWN_V13 the Arena yearly
 // amount (0.294 oz per 1,000 sq ft) must count the program's dose (the staged v13 row's 0.147 oz) for such a check, so a
 // proposal after an old 0.29 oz pass reads as over the cap; the compliance page summary stays a status read (no phantom dose).
 // Runs on the migrated test database with synthetic rows, removed afterwards; self-skips without DATABASE_URL.
@@ -22,7 +22,7 @@ describeDb('compliance check-limits: the Arena yearly amount in a proposal check
 
   beforeAll(async () => {
     db = require('../models/db');
-    router = require('../routes/admin-compliance');
+    router = require('../routes/admin-compliance-v2');
     ComplianceService = require('../services/compliance');
     ({ fixture } = require('./helpers/lawn-history-db'));
     arena = await db('products_catalog').where({ name: 'Arena 50 WDG' }).first();

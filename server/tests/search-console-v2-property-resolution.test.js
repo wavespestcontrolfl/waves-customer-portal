@@ -141,4 +141,33 @@ describe('resolveAccessibleProperty', () => {
     await svc.resolveAccessibleProperty('bradentonflpestcontrol.com');
     expect(list).toHaveBeenCalledWith({}, expect.objectContaining({ timeout: expect.any(Number) }));
   });
+
+  test('inspectUrl treats NEUTRAL "Crawled - currently not indexed" as not indexed and PASS as indexed', async () => {
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
+    const svc = loadWithSitesList(jest.fn());
+    const inspect = jest.fn()
+      .mockResolvedValueOnce({
+        data: { inspectionResult: { indexStatusResult: { verdict: 'NEUTRAL', coverageState: 'Crawled - currently not indexed' } } },
+      })
+      .mockResolvedValueOnce({
+        data: { inspectionResult: { indexStatusResult: { verdict: 'PASS', coverageState: 'Submitted and indexed' } } },
+      });
+    svc.webmasters = { urlInspection: { index: { inspect } } };
+
+    const notIndexed = await svc.inspectUrl('https://www.wavespestcontrol.com/blog/test/');
+    expect(notIndexed).toEqual({
+      ok: true,
+      coverageState: 'Crawled - currently not indexed',
+      verdict: 'NEUTRAL',
+      indexed: false,
+    });
+
+    const isIndexed = await svc.inspectUrl('https://www.wavespestcontrol.com/blog/live/');
+    expect(isIndexed).toEqual({
+      ok: true,
+      coverageState: 'Submitted and indexed',
+      verdict: 'PASS',
+      indexed: true,
+    });
+  });
 });

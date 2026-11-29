@@ -128,7 +128,14 @@ export default function TechTimeTrackingCard({ nextStop }) {
   // reload until it settles, at any page move (lib/reloadHolds.js).
   const act = (...args) => holdReloadWhileSending('time-clock', () => sendPunch(...args));
 
-  if (loading) return null;
+  if (loading) {
+    return (
+      <section style={SECTION_STYLE}>
+        <div style={TITLE_STYLE}>Time Clock</div>
+        <div role="status" style={{ color: P.muted, fontSize: 14, marginTop: 4 }}>Loading time clock…</div>
+      </section>
+    );
+  }
   if (!status) {
     return (
       <section style={SECTION_STYLE}>
