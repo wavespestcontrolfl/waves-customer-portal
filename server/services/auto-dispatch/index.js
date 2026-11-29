@@ -151,7 +151,9 @@ function loadEligibleServices(lockBoundary, lookaheadEnd, today) {
       'scheduled_services.*',
       'customers.active as customer_active',
       'customers.address_line1 as customer_address_line1',
+      'customers.address_line2 as customer_address_line2',
       'customers.city as customer_city',
+      'customers.state as customer_state',
       'customers.zip as customer_zip',
       'customers.latitude as customer_latitude',
       'customers.longitude as customer_longitude',
@@ -519,6 +521,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 // failedPlacementAudit), so a fallback slot carries its own answer.
 function minutesRuleNote({ service, current, currentScore, cand, candScore, threshold, config }) {
   if (!config || !cand || !current || !candScore || moveRules.mustMove(service, current)) return {};
+  if (cand.co_visit_pairing_applied === true) return { co_visit_pairing: { saving_floor_minutes: 0 } };
   const gain = moveRules.moveGain({ service, current, currentScore, cand, candScore });
   if (gain >= threshold || !moveRules.minutesRuleOk({ service, current, cand, currentScore, candScore, gain, config })) return {};
   return { minutes_rule: { saving_floor_minutes: moveRules.minutesRuleFloor(service, config) } };
@@ -617,7 +620,8 @@ function ordinaryMoveOf(ranked, { current, prefsSnapshot, ...rest }) {
     improvement, newPlacement, scores, routeMetrics, constraints,
   } = buildPlacementAudit({ ...rest, current: clear, candidate: ranked.normalBest, candidateScore: ranked.normalBestScore });
   // The projected slot may qualify on minutes alone (move-rules.js normalBestOf): the row says so.
-  if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
+  if (ranked.normalBestByCoVisitPairing) constraints.co_visit_pairing = { saving_floor_minutes: 0 };
+  else if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
   return { improvement, best: ranked.normalBest, current: clear, audit: { newPlacement, scores, prefsSnapshot, routeMetrics, constraints } };
 }
 
@@ -715,6 +719,12 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
       reason_description: `Best move returns to ${ranked.best && ranked.best.date}, which auto-dispatch moved this visit off within the last ${config.bounceCooldownDays} days`,
     };
   }
+  if (ranked.pairProtected) {
+    return {
+      reason_code: 'SAME_TECH_CO_VISIT_KEPT',
+      reason_description: 'Kept on the same route day as another visit at this property for the same technician',
+    };
+  }
   if (ranked.floorFailed) {
     return {
       reason_code: 'NO_DRIVE_SAVING',
@@ -791,7 +801,7 @@ function withMinutesRule(built, { service, evaluation, cand, candScore }) {
     service, current: evaluation.current, currentScore: evaluation.currentScore, cand, candScore,
     threshold: evaluation.threshold, config: evaluation.minutesRuleConfig,
   });
-  return note.minutes_rule ? { ...built, constraints: { ...built.constraints, ...note } } : built;
+  return note.minutes_rule || note.co_visit_pairing ? { ...built, constraints: { ...built.constraints, ...note } } : built;
 }
 
 // The `scheduled_date` floor loadEligibleServices() queries with. ROUTE-TIERS
@@ -1687,6 +1697,7 @@ async function applyPlannedMove(pm, run, attempt) {
   // A proofread move has no fallback: only the slot the model read may land.
   const result = await applyAutoDispatchMove(pm.service, fresh.best, runId, {
     ...config, remainingChanges: config.maxChangesPerRun - totals.changed, prefs: pm.prefs, lockBoundary,
+    sourceCoVisitCheck: true,
     // The conflict that lifted the bar for this move; the move guard re-reads
     // it on the move transaction and refuses when it is gone.
     sourceConflict: (fresh.current && fresh.current.conflict) || null,
@@ -1914,6 +1925,7 @@ function pairMoveConfig(entry, evalResult, checked, run) {
     remainingChanges: config.maxChangesPerRun - totals.changed,
     prefs: entry.prefs,
     assertPreferencesUnchanged: true,
+    sourceCoVisitCheck: true,
     lockBoundary,
     sourceConflict: null,
     startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(entry.ctx, technicianId),
@@ -2084,6 +2096,7 @@ function applyRainTermMove(entry, bestSlot, checked, run) {
     remainingChanges: config.maxChangesPerRun - totals.changed,
     prefs: entry.prefs,
     assertPreferencesUnchanged: true,
+    sourceCoVisitCheck: true,
     lockBoundary,
     sourceConflict: null,
     rejectGrouped: true,
