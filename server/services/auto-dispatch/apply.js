@@ -1117,10 +1117,10 @@ async function lockPairSchedulingDays(trx, { sourceTechId, sourceDate, bestA, be
   await lockTechDays(trx, techDays);
 }
 
-async function reschedulePairLeg(pair, spec, trx) {
+async function reschedulePairLeg(pair, spec, trx, extraOptions = {}) {
   try {
     return (await SmartRebooker.reschedule(
-      pair.service.id, pair.best.date, spec.newWindow, 'auto_dispatch', 'auto_dispatch', { ...spec.options, trx },
+      pair.service.id, pair.best.date, spec.newWindow, 'auto_dispatch', 'auto_dispatch', { ...spec.options, ...extraOptions, trx },
     )) || {};
   } catch (err) {
     if (err && typeof err === 'object') err.failedServiceId = String(pair.service.id);
@@ -1129,12 +1129,15 @@ async function reschedulePairLeg(pair, spec, trx) {
 }
 
 /**
- * Commit both visits of a 2-stop light-day clearing move atomically inside ONE
- * transaction. Locks all affected dates/tech-days in canonical order, rechecks
- * exact 2-stop source membership under the lock, and commits both moves or
- * rolls both back together so a failure on B can never leave A stranded.
+ * Commit both visits of a 2-stop light-day clearing move or a 2-way cross-day
+ * swap atomically inside ONE transaction. Locks all affected dates/tech-days
+ * in canonical order, rechecks live state under the lock, and commits both
+ * moves or rolls both back together so a failure on B can never leave A
+ * stranded. When `excludePartnerIds` is true (cross-day swap), each leg
+ * excludes its partner from occupancy checks because both trade slots in the
+ * same transaction.
  */
-async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, sourceDate, verifySourceInTrx } = {}) {
+async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, sourceDate, verifySourceInTrx, excludePartnerIds = false } = {}) {
   const [liveA, liveB] = await Promise.all([
     revalidatePlacement(pairA.service),
     revalidatePlacement(pairB.service),
@@ -1153,8 +1156,24 @@ async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, so
     if (typeof verifySourceInTrx === 'function' && !(await verifySourceInTrx(trx))) {
       throw Object.assign(new Error('Source 2-stop day changed before commit'), { statusCode: 409, code: 'ROUTE_ORDER_CHANGED', failedServiceId: null });
     }
-    const resA = await reschedulePairLeg(pairA, specA, trx);
-    const resB = await reschedulePairLeg(pairB, specB, trx);
+    const deferPlaceA = excludePartnerIds && specA.options.placeInRoute === true;
+    const extraA = excludePartnerIds
+      ? { excludeServiceIds: [String(pairB.service.id)], ...(deferPlaceA ? { placeInRoute: false } : {}) }
+      : {};
+    const extraB = excludePartnerIds ? { excludeServiceIds: [String(pairA.service.id)] } : {};
+    const resA = await reschedulePairLeg(pairA, specA, trx, extraA);
+    const resB = await reschedulePairLeg(pairB, specB, trx, extraB);
+    if (deferPlaceA) {
+      try {
+        await require('../scheduling/arrival-route').placeMovedVisit(trx, {
+          serviceId: pairA.service.id,
+          ...specA.options.placeInRouteOpts,
+        });
+      } catch (err) {
+        if (err && typeof err === 'object') err.failedServiceId = String(pairA.service.id);
+        throw err;
+      }
+    }
     return { moveResultA: resA, moveResultB: resB };
   });
 

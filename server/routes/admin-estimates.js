@@ -1998,47 +1998,52 @@ async function sendEstimateHandler(req, res, next) {
     // took the lock — both then saw the other mid-send and both aborted,
     // delivering nothing. Ungrouped sends keep the standalone claim.
     if (!estimate.estimate_group_id) {
-      const claimed = await db('estimates')
-        .where({ id: estimate.id })
-        // Claim ONLY the membership this send observed (GH codex P1 r8): a
-        // SERVER revision grouping this row between the read above and this
-        // claim would otherwise hand sendEstimateNow a stale ungrouped
-        // object that skips the group claim while the public link renders
-        // every viewable sibling — a fallback sibling included. Zero rows →
-        // 409, the refreshed retry runs the grouped path.
-        .whereNull('estimate_group_id')
-        .whereNull('price_locked_at')
-        // An ARCHIVED row is never claimable for send (codex P0, PR
-        // #3304): linkage invalidation archives stale wrong-lead drafts
-        // atomically, and a send that read the row earlier must not
-        // deliver the old recipient's content after that commit.
-        .whereNull('archived_at')
-        .whereNotIn('status', ['sending', 'accepted', 'declined', 'expired'])
-        // Re-assert the pricing-authority gate ON the claim (pre-push codex
-        // P0): assertEstimateSendable checked the pre-read row, and a revision
-        // committing CLIENT_FALLBACK between that check and this claim must
-        // lose the race — a zero-row claim 409s, and the refreshed retry
-        // meets the gate's own message.
-        .modify((q) => {
-          if (gatedSendAuthorityPredicateApplies()) q.whereRaw(GATED_SEND_AUTHORITY_SQL);
-          if (req.body?.expectedEditVersion || pinnedPalmCount != null) {
-            // CAS the snapshot observed before this claim. The later delivery
-            // verdict also compares content; this pin stops two reviewed
-            // clicks that both pre-read the same sent/draft row from winning
-            // sequentially after the first handoff completes. A typed
-            // satellite palm count was checked on this same snapshot, so a
-            // revision that moves the priced count loses the claim too.
-            q.where('status', estimate.status)
-              .whereRaw("COALESCE(estimate_data, '{}'::jsonb) = ?::jsonb", [JSON.stringify(parseEstimateData(estimate.estimate_data) || {})]);
-          }
-          if (idempotencyKey) q.whereRaw("NOT (COALESCE(estimate_data->'manualSendAttempts', '[]'::jsonb) @> ?::jsonb)", [JSON.stringify([{ key: idempotencyKey }])]);
-          // The county-roll address block is reasserted IN the claim: a
-          // flagged /calculate that refreshed the draft after the
-          // request-time read must not be sent by a caller that omitted
-          // expectedEditVersion (codex #4667 r13 P1).
-          q.whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL);
-        })
-        .update({ status: 'sending', updated_at: db.fn.now() });
+      const { acquireEstimateSendScopeLocks } = require('../services/estimator-engine/call-estimate-auto-send');
+      const runClaim = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
+      const claimed = await runClaim(async (trx) => {
+        await acquireEstimateSendScopeLocks(trx, estimate, parseEstimateData(estimate.estimate_data));
+        return trx('estimates')
+          .where({ id: estimate.id })
+          // Claim ONLY the membership this send observed (GH codex P1 r8): a
+          // SERVER revision grouping this row between the read above and this
+          // claim would otherwise hand sendEstimateNow a stale ungrouped
+          // object that skips the group claim while the public link renders
+          // every viewable sibling — a fallback sibling included. Zero rows →
+          // 409, the refreshed retry runs the grouped path.
+          .whereNull('estimate_group_id')
+          .whereNull('price_locked_at')
+          // An ARCHIVED row is never claimable for send (codex P0, PR
+          // #3304): linkage invalidation archives stale wrong-lead drafts
+          // atomically, and a send that read the row earlier must not
+          // deliver the old recipient's content after that commit.
+          .whereNull('archived_at')
+          .whereNotIn('status', ['sending', 'accepted', 'declined', 'expired'])
+          // Re-assert the pricing-authority gate ON the claim (pre-push codex
+          // P0): assertEstimateSendable checked the pre-read row, and a revision
+          // committing CLIENT_FALLBACK between that check and this claim must
+          // lose the race — a zero-row claim 409s, and the refreshed retry
+          // meets the gate's own message.
+          .modify((q) => {
+            if (gatedSendAuthorityPredicateApplies()) q.whereRaw(GATED_SEND_AUTHORITY_SQL);
+            if (req.body?.expectedEditVersion || pinnedPalmCount != null) {
+              // CAS the snapshot observed before this claim. The later delivery
+              // verdict also compares content; this pin stops two reviewed
+              // clicks that both pre-read the same sent/draft row from winning
+              // sequentially after the first handoff completes. A typed
+              // satellite palm count was checked on this same snapshot, so a
+              // revision that moves the priced count loses the claim too.
+              q.where('status', estimate.status)
+                .whereRaw("COALESCE(estimate_data, '{}'::jsonb) = ?::jsonb", [JSON.stringify(parseEstimateData(estimate.estimate_data) || {})]);
+            }
+            if (idempotencyKey) q.whereRaw("NOT (COALESCE(estimate_data->'manualSendAttempts', '[]'::jsonb) @> ?::jsonb)", [JSON.stringify([{ key: idempotencyKey }])]);
+            // The county-roll address block is reasserted IN the claim: a
+            // flagged /calculate that refreshed the draft after the
+            // request-time read must not be sent by a caller that omitted
+            // expectedEditVersion (codex #4667 r13 P1).
+            q.whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL);
+          })
+          .update({ status: 'sending', updated_at: trx.fn.now() });
+      });
       if (!claimed) {
         return res.status(409).json({
           error: 'This estimate is being sent or is locked right now. Wait a moment and retry.',

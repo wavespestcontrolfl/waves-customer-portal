@@ -458,6 +458,13 @@ function collectPatternIdentifiers(pattern, out = []) {
   return out;
 }
 
+function findBindingScope(scopes, name) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].rawResponses.has(name) || scopes[i].rawContentArrays.has(name)) return scopes[i];
+  }
+  return scopes[scopes.length - 1];
+}
+
 function lookupScopeFlag(scopes, kind, name) {
   for (let i = scopes.length - 1; i >= 0; i -= 1) {
     if (scopes[i][kind].has(name)) return scopes[i][kind].get(name);
@@ -631,11 +638,11 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       return;
     }
     if (node.left?.type !== 'Identifier') return;
-    const cur = scopes[scopes.length - 1];
+    const targetScope = findBindingScope(scopes, node.left.name);
     const isRawResp = isRawResponseExpr(node.right, scopes, hasAnthropicSignal);
     const isRawContent = isRawContentExpr(node.right, scopes, hasAnthropicSignal);
-    cur.rawResponses.set(node.left.name, isRawResp);
-    cur.rawContentArrays.set(node.left.name, isRawContent);
+    targetScope.rawResponses.set(node.left.name, isRawResp);
+    targetScope.rawContentArrays.set(node.left.name, isRawContent);
   };
 
   const walk = (node) => {

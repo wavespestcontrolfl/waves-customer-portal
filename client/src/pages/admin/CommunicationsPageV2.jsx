@@ -12,10 +12,10 @@
 //
 // Scope: Full V2 redesign of all tabs. CallLogTabV2, SmsTemplatesTabV2,
 // CSRCoachTabV2, EmailAutomationsPanelV2, and PushSettingsV2 each
-// render here. The comms-v2 flag and V1 CommunicationsPage default
-// export were retired in the V1→V2 migration; CommunicationsPage.jsx
-// is retained only as a shared-utility module (ALL_NUMBERS,
-// NUMBER_LABEL_MAP) consumed here and by CallLogTabV2.
+// render here. The comms-v2 flag and V1 CommunicationsPage were
+// retired; shared Twilio business-number constants (ALL_NUMBERS,
+// REPLY_LINE_NUMBERS, NUMBER_LABEL_MAP) live in
+// client/src/constants/phoneNumbers.js.
 //
 // Daily driver: Virginia (CSR) — 8 hrs/day. SMS thread view + outbound
 // composer + AI-draft suggestion is the primary workflow. Unread tracking
@@ -85,7 +85,7 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import EmailPage from "./EmailPage";
-import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "./CommunicationsPage";
+import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import CallLogTabV2 from "./CallLogTabV2";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import TriageInboxTabV2 from "./TriageInboxTabV2";

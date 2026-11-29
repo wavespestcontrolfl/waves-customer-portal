@@ -80,6 +80,7 @@ export default function TechProtocolsPage() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
 
   // AbortController-scoped fetch — overlapping tab/filter switches on
   // a slow mobile network can resolve out of order; abort the prior
@@ -138,7 +139,7 @@ export default function TechProtocolsPage() {
       if (!ctrl.signal.aborted) setLoading(false);
     })();
     return () => ctrl.abort();
-  }, [activeTab, serviceFilter]);
+  }, [activeTab, serviceFilter, retryKey]);
 
   return (
     <div style={{ maxWidth: 480, margin: '0 auto' }}>
@@ -146,8 +147,8 @@ export default function TechProtocolsPage() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
         <button onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)} style={{
           background: 'transparent', border: `1px solid ${DARK.border}`,
-          color: DARK.text, padding: '6px 10px', borderRadius: 8,
-          fontSize: 12, cursor: 'pointer',
+          color: DARK.text, padding: '8px 12px', minHeight: 44, borderRadius: 8,
+          fontSize: 13, cursor: 'pointer',
         }}>
           ← Back
         </button>
@@ -169,7 +170,7 @@ export default function TechProtocolsPage() {
             key={t.key}
             onClick={() => setActiveTab(t.key)}
             style={{
-              padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600,
+              padding: '8px 14px', minHeight: 44, borderRadius: 8, fontSize: 13, fontWeight: 600,
               background: activeTab === t.key ? DARK.tealTint : DARK.card,
               border: `1px solid ${activeTab === t.key ? DARK.teal : DARK.border}`,
               color: activeTab === t.key ? DARK.teal : DARK.text,
@@ -191,7 +192,7 @@ export default function TechProtocolsPage() {
             key={f.key || 'all'}
             onClick={() => setServiceFilter(f.key)}
             style={{
-              padding: '6px 12px', borderRadius: 6, fontSize: 12, fontWeight: 600,
+              padding: '8px 12px', minHeight: 44, borderRadius: 6, fontSize: 13, fontWeight: 600,
               background: serviceFilter === f.key ? DARK.amberTint : 'transparent',
               border: `1px solid ${serviceFilter === f.key ? DARK.amber : DARK.border}`,
               color: serviceFilter === f.key ? DARK.amber : DARK.muted,
@@ -209,11 +210,22 @@ export default function TechProtocolsPage() {
           Loading…
         </p>
       ) : err ? (
-        <div style={{
+        <div role="alert" style={{
           background: DARK.redTint, border: `1px solid ${DARK.red}`,
           color: DARK.red, padding: 12, borderRadius: 8, fontSize: 13,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
         }}>
-          {err}
+          <span>{err}</span>
+          <button
+            type="button"
+            onClick={() => setRetryKey((k) => k + 1)}
+            style={{
+              background: 'transparent', border: `1px solid ${DARK.red}`, color: DARK.red,
+              borderRadius: 6, padding: '8px 14px', minHeight: 44, fontSize: 13, fontWeight: 600, cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
         </div>
       ) : items.length === 0 ? (
         <p style={{ color: DARK.muted, fontSize: 13, textAlign: 'center', padding: 30 }}>

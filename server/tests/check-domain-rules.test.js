@@ -240,9 +240,37 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/try-block-assigned-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let response;
+          try {
+            response = await client.messages.create({ model: 'x', messages: [] });
+          } catch (e) {
+            throw e;
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
 
     test('allows normalized responses, Twilio calls, and unrelated req.body.content arrays', () => {
+      expect(ruleIds('server/services/try-block-normalized-response.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          try {
+            response = stripThinkingBlocks(response);
+          } catch (e) {
+            throw e;
+          }
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
       expect(ruleIds('server/services/twilio-sender.js', `
         const twilio = require('twilio');
         async function sendSms(items) {

@@ -139,6 +139,9 @@ async function checkLineType(input, _policy, _contactState) {
   if (cached.state === 'hit') {
     return NON_SMS_LINE_TYPES.has(cached.lineType) ? blockResult(cached.lineType) : { ok: true };
   }
+  // Cache-only callers (e.g. post-call SMS wrap-up) still block cached landlines/fixedVoip
+  // above without incurring a paid Twilio Lookup on a cache miss.
+  if (input.skipPaidLineTypeLookup === true) return { ok: true };
 
   // Confirmed cache miss — the one-time Twilio Lookup.
   const lineType = await lookupLineType(phone);
