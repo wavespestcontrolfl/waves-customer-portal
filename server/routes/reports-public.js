@@ -201,6 +201,7 @@ const {
 const { pestReportV2PdfSignature } = require('../services/service-report/pest-report-v2');
 const { attachTermiteReportV2, termiteReportV2PdfSignature } = require('../services/service-report/termite-report-v2');
 const { cockroachReportV2PdfSignature, cockroachReportV2RenderedSignature, attachCockroachReportV2 } = require('../services/service-report/cockroach-report-v2');
+const { resolveLivingVisualsMeta } = require('../services/service-report/living-visuals-meta');
 const { reserviceReportPdfSignature, reserviceReportRenderedSignature, reserviceTrendsPdfSignature, reserviceReportCopyGateOn } = require('../services/service-report/reservice-report');
 const { reserviceCardRenderFence } = require('../services/service-report/reservice-report-card');
 const { reportPhotoSetPdfSignature } = require('../services/service-report/photo-set-signature');
@@ -714,6 +715,7 @@ async function buildServiceReportV1ResponseData(service, token, {
   // Summary (narrative slot), the What-we-found tiles, and the activity
   // gauge, all of which the dashboard would otherwise suppress. The same
   // classifier drives the PDF cache suffix (pest-report-v2.js).
+  const livingVisuals = await resolveLivingVisualsMeta({ data, service, dynamicContext, mode, preview, knex: db });
   if (needsPestForecast && dynamicContext.premiumExperience) {
     try {
       const pestReportV2 = buildPestReportV2({
@@ -774,6 +776,9 @@ async function buildServiceReportV1ResponseData(service, token, {
         // spider section's residual-evidence check can tell a genuine eave
         // TREATMENT from a sweep.
         actionEntries: completedProtocolActionEntries(service),
+        techCareCard: livingVisuals.techCareCard,
+        protectionStreak: livingVisuals.protectionStreak,
+        fourteenDayTimeline: livingVisuals.fourteenDayTimeline,
       });
       if (pestReportV2) data.pestReportV2 = pestReportV2;
     } catch { /* best-effort — never block the report */ }
@@ -816,6 +821,9 @@ async function buildServiceReportV1ResponseData(service, token, {
         technicianReport: !data.typedReport && data.summarySource === 'technician_report'
           ? data.summary
           : null,
+        techCareCard: livingVisuals.techCareCard,
+        protectionStreak: livingVisuals.protectionStreak,
+        fourteenDayTimeline: livingVisuals.fourteenDayTimeline,
       });
       if (mosquitoReportV2) data.mosquitoReportV2 = mosquitoReportV2;
     } catch { /* best-effort — never block the report */ }
@@ -824,11 +832,16 @@ async function buildServiceReportV1ResponseData(service, token, {
   // Termite Report V2 — station-protection dashboard for termite BAIT
   // STATION visits (flag-gated). ONE composer shared with the queued PDF
   // renderer (pdf-queue.js) — see attachTermiteReportV2.
-  attachTermiteReportV2(data, service);
+  attachTermiteReportV2(data, service, {
+    techCareCard: livingVisuals.techCareCard,
+    protectionStreak: livingVisuals.protectionStreak,
+  });
 
   // Cockroach Report V2 — treatment-program dashboard for cockroach typed
   // primaries (flag-gated). Same ONE-composer contract as termite.
-  attachCockroachReportV2(data, service);
+  attachCockroachReportV2(data, service, {
+    techCareCard: livingVisuals.techCareCard,
+  });
 
   // Product TARGETS are free text from the tech's picker, so a chip can carry
   // a compliance claim the permanent PDF would print verbatim (codex P1
