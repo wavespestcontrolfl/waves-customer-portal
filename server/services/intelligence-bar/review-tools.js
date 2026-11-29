@@ -189,16 +189,17 @@ async function getReviewStats() {
     .where('reviewer_name', '!=', '_stats')
     .whereNull('missing_since');
 
-  const [totals, unresponded, thisMonth, perLocation, breakdown] = await Promise.all([
+  const [totals, unresponded, respondedRow, thisMonth, perLocation, breakdown] = await Promise.all([
     reviews.clone().select(db.raw('COUNT(*) as total'), db.raw('ROUND(AVG(star_rating)::numeric, 1) as avg_rating')).first(),
     reviews.clone().modify(whereNeedsRealReply).modify(whereNotDismissed).count('* as count').first(),
+    reviews.clone().modify(whereHasRealReply).count('* as count').first(),
     reviews.clone().where('review_created_at', '>=', startOfETMonth().toISOString()).count('* as count').first(),
     reviews.clone().select('location_id', db.raw('COUNT(*) as count'), db.raw('ROUND(AVG(star_rating)::numeric, 1) as avg_rating')).groupBy('location_id'),
     reviews.clone().select('star_rating', db.raw('COUNT(*) as count')).groupBy('star_rating').orderBy('star_rating', 'desc'),
   ]);
 
   const total = parseInt(totals?.total || 0);
-  const responded = total - parseInt(unresponded?.count || 0);
+  const responded = parseInt(respondedRow?.count || 0);
   const responseRate = total > 0 ? Math.round(responded / total * 100) : 0;
 
   const starBreakdown = {};

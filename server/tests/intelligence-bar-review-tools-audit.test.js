@@ -85,7 +85,10 @@ jest.mock('../models/db', () => {
           else if (b === '>=') q.filters.push((r) => val(r, a) >= c);
           else if (b === '<') q.filters.push((r) => val(r, a) < c);
           else if (b === '<=') q.filters.push((r) => val(r, a) <= c);
-          else q.filters.push((r) => val(r, a) === c);
+          else if (b === 'not like') {
+            const pfx = String(c).replace(/%$/, '');
+            q.filters.push((r) => !String(val(r, a) || '').startsWith(pfx));
+          } else q.filters.push((r) => val(r, a) === c);
           return api;
         }
         q.filters.push((r) => val(r, a) === b);
@@ -163,7 +166,23 @@ describe('Intelligence Bar review-tools audit fixes', () => {
     const stats = await executeReviewTool('get_review_stats', {});
     expect(stats.total_reviews).toBe(3);
     expect(stats.unresponded).toBe(1);
+    expect(stats.response_rate).toBe(33);
 
+    // Dismissed unanswered review does NOT count as replied in response_rate (1 replied / 2 total = 50%).
+    state.google_reviews = [
+      { id: 'r-dismissed', reviewer_name: 'Hostile', star_rating: 1, review_text: 'No reply wanted', review_reply: null, dismissed: true, missing_since: null, location_id: 'sarasota', review_created_at: nowIso },
+      { id: 'r-replied', reviewer_name: 'Happy', star_rating: 5, review_text: 'Great', review_reply: 'Thanks!', dismissed: false, missing_since: null, location_id: 'sarasota', review_created_at: nowIso },
+    ];
+    const dismissedStats = await executeReviewTool('get_review_stats', {});
+    expect(dismissedStats.total_reviews).toBe(2);
+    expect(dismissedStats.unresponded).toBe(0);
+    expect(dismissedStats.response_rate).toBe(50);
+
+    state.google_reviews = [
+      { id: 'r-rating-only', reviewer_name: 'Star Only', star_rating: 5, review_text: null, review_reply: null, dismissed: false, missing_since: null, location_id: 'sarasota', review_created_at: nowIso },
+      { id: 'r-dismissed', reviewer_name: 'Hostile', star_rating: 1, review_text: 'No reply wanted', review_reply: null, dismissed: true, missing_since: null, location_id: 'sarasota', review_created_at: nowIso },
+      { id: 'r-replied', reviewer_name: 'Happy', star_rating: 5, review_text: 'Great', review_reply: 'Thanks!', dismissed: false, missing_since: null, location_id: 'sarasota', review_created_at: nowIso },
+    ];
     const unresp = await executeReviewTool('get_unresponded_reviews', {});
     expect(unresp.unresponded.map((r) => r.id)).toEqual(['r-rating-only']);
   });
