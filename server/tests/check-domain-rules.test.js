@@ -231,9 +231,18 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/logical-fallback-content.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ messages: [] });
+          return (response.content || [])[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
 
-    test('allows normalized createDeepMessage() and stripThinkingBlocks() responses and ignores Twilio calls', () => {
+    test('allows normalized responses, Twilio calls, and unrelated req.body.content arrays', () => {
       expect(ruleIds('server/services/twilio-sender.js', `
         const twilio = require('twilio');
         async function sendSms(items) {
@@ -241,6 +250,16 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           await client.messages.create({ to: '+15550001111', from: '+15550002222', body: items.content[0]?.text || 'hi' });
         }
         module.exports = sendSms;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/routes/mixed-req-body-content.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText } = require('../services/llm/call');
+        async function handler(req, client) {
+          const raw = await client.messages.create({ messages: [] });
+          return { itemId: req.body.content[0].id, reply: anthropicText(raw) };
+        }
+        module.exports = handler;
       `)).toEqual([]);
 
       expect(ruleIds('server/services/safe-renamed-deep.js', `
@@ -329,6 +348,12 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const cron = require('../utils/scheduled-cron');
         const key = 'timezone';
         cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', [key]: 'UTC' });
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-two-step-destructure.js', `
+        const cron = require('node-cron');
+        const { schedule } = cron;
+        schedule('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
