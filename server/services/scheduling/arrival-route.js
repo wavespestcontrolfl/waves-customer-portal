@@ -153,10 +153,11 @@ function foldVisitUnit(target, stored, siblings) {
   return {
     ...target,
     memberIds: [stored.id, ...siblings.map(row => row.id)],
-    // workDuration as groupRouteStops calls it for any member of a stop:
-    // owner planning minutes apply to the siblings; only the tapped row is
-    // exempt, as every target is.
-    siblingWorkMinutes: siblings.reduce((sum, row) => sum + workDuration(row), 0),
+    // baseWorkDuration as groupRouteStops calls it for any member of a stop:
+    // owner planning minutes apply to the siblings without pre-baking
+    // per-member ramp (evaluateArrivalPlacement attaches ramp once per stop);
+    // only the tapped row is exempt, as every target is.
+    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(row), 0),
     memberServices: [target, ...siblings].map(row => ({ service_type: row.service_type, service_id: row.service_id })),
   };
 }
@@ -416,7 +417,7 @@ function groupRouteStops(rows) {
         startMin = Math.max(startMin, range.startMin - offset);
         endMin = Math.min(endMin, range.endMin - offset);
       }
-      duration += workDuration(member);
+      duration += baseWorkDuration(member);
     }
     if (endMin < startMin) return null;
     result.push({ ...first, memberIds: members.map(row => row.id),
@@ -494,7 +495,7 @@ function buildPlacementTarget(context, windowStart, windowEnd, durationMinutes) 
   // is added to the tapped member's. Zero for every other target.
   const siblingWork = Number(context.target?.siblingWorkMinutes) || 0;
   const allowance = context.prospective ? Number(durationMinutes)
-    : Math.max(workDuration({ ...context.target, planning_exempt: true }), Number(durationMinutes) || 0);
+    : Math.max(baseWorkDuration({ ...context.target, planning_exempt: true }), Number(durationMinutes) || 0);
   // Capacity mode plans the placed visit at the owner table too (owner
   // 2026-10-30) — unless the caller turned planning minutes off for the whole
   // call (the night arrival search) or the table does not apply (null).
