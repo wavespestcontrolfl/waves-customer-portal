@@ -23,7 +23,13 @@ const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-credit');
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
 const { convertInventoryQuantity, baseQuantityUnit } = require('./inventory-units');
-const { usageAmountForArea, usageOncePerPackage } = require('./product-costing');
+const {
+  countUnitsCompatible,
+  normalizeUnit,
+  parsePackCount,
+  usageAmountForArea,
+  usageOncePerPackage,
+} = require('./product-costing');
 const { SERVICE_MAP, keyFromName } = require('./estimate-pricing-audit');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 
@@ -139,6 +145,22 @@ function scoreDeviation(actual, expected, opts = {}) {
   return Number(divideRoundHalfUp(numer, denom)) / 100;
 }
 
+function countNoun(unit) {
+  const raw = String(unit || '').trim().toLowerCase();
+  if (!raw) return '';
+  return parsePackCount(`1 ${raw}`)?.unit || normalizeUnit(raw);
+}
+
+function convertCompatibleQuantity(amount, fromUnit, toUnit) {
+  const baseFrom = baseQuantityUnit(fromUnit);
+  const baseTo = baseQuantityUnit(toUnit);
+  const measured = convertInventoryQuantity(amount, baseFrom, baseTo);
+  if (measured != null) return measured;
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return countUnitsCompatible(countNoun(baseFrom), countNoun(baseTo)) ? n : null;
+}
+
 function unitCostInCanonicalUnit(row) {
   const cost = Number(row.costPerUnit);
   if (!Number.isFinite(cost) || cost <= 0) return null;
@@ -146,7 +168,7 @@ function unitCostInCanonicalUnit(row) {
   const costUnit = row.costUnit || targetUnit;
   if (!targetUnit || !costUnit) return null;
   // Convert 1 canonical unit into costUnit to get cost per 1 canonical unit
-  const oneCanonicalInCostUnit = convertInventoryQuantity(1, baseQuantityUnit(targetUnit), baseQuantityUnit(costUnit));
+  const oneCanonicalInCostUnit = convertCompatibleQuantity(1, targetUnit, costUnit);
   if (oneCanonicalInCostUnit == null) return null;
   return cost * oneCanonicalInCostUnit;
 }
@@ -343,7 +365,7 @@ function accumulateExpectedProduct(byProduct, distinctVisits, visitKey, row, vis
   const pid = String(row.product_id);
   const existing = byProduct.get(pid);
   const canonicalUnit = existing?.unit || row.inventory_unit || usageUnit;
-  const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(usageUnit), baseQuantityUnit(canonicalUnit));
+  const converted = convertCompatibleQuantity(visitUsage, usageUnit, canonicalUnit);
   if (converted == null) return;
   if (visitKey) distinctVisits.add(String(visitKey));
   const entry = existing || {
@@ -388,7 +410,10 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
             ss.followup_source_service_id,
             ss.recurring_parent_id,
             ss.recurring_ongoing,
-            COALESCE(cp.property_sqft, cp_prim.property_sqft, 0) AS home_sqft,
+            -- customer_properties.property_sqft is the treated lawn mirror (lawn-size-sync.js),
+            -- never building square footage; keep home_sqft at 0 so structural/pest usage falls
+            -- back safely to usage_amount rather than scaling by lawn area.
+            0 AS home_sqft,
             COALESCE(cp.lot_sqft, cp_prim.lot_sqft, 0) AS lot_sqft,
             COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft
        FROM canonical_records cr
@@ -440,6 +465,12 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
           m.metadata->>'source' = 'siteone_invoice'
           OR prl.vendor = 'siteone'
         )
+        AND NOT EXISTS (
+          SELECT 1
+            FROM product_inventory_movements u
+           WHERE u.product_id = m.product_id
+             AND u.metadata->>'undoOfMovementId' = m.id::text
+        )
         AND (m.created_at AT TIME ZONE 'America/New_York')::date >= ?::date
         AND (m.created_at AT TIME ZONE 'America/New_York')::date <= ?::date
       GROUP BY m.product_id, m.unit`,
@@ -468,7 +499,7 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
     const pid = String(row.product_id);
     const entry = byProduct.get(pid);
     if (!entry) continue;
-    const converted = convertInventoryQuantity(Number(row.bought_qty), baseQuantityUnit(row.unit), baseQuantityUnit(entry.unit));
+    const converted = convertCompatibleQuantity(Number(row.bought_qty), row.unit, entry.unit);
     if (converted == null) continue;
     entry.actualQty += converted;
     entry.buyCount += Number(row.buy_count);

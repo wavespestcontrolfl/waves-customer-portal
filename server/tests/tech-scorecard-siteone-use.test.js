@@ -174,6 +174,14 @@ describe('tech-scorecard-siteone-use', () => {
                 lot_sqft: 5000,
                 bed_sqft: 200,
               },
+              {
+                visit_key: 'visit-6-termite',
+                service_type: 'Termite Bait',
+                service_key_snapshot: 'termite_bait',
+                home_sqft: 0,
+                lot_sqft: 5000,
+                bed_sqft: 200,
+              },
             ],
           })
           .mockResolvedValueOnce({
@@ -215,6 +223,18 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: '[usage:once_per_package]',
               },
               {
+                service_type: 'Termite Bait',
+                product_id: 'prod-trelona',
+                product_name: 'Trelona ATBS',
+                inventory_unit: 'each',
+                cost_per_unit: '12.00',
+                cost_unit: 'each',
+                usage_amount: '16',
+                usage_unit: 'station',
+                usage_per_1000sf: null,
+                notes: null,
+              },
+              {
                 // Flat Lawn Care seasonal mapping must NOT be applied to lawn visits
                 service_type: 'Lawn Care',
                 product_id: 'prod-seasonal',
@@ -234,6 +254,7 @@ describe('tech-scorecard-siteone-use', () => {
               { product_id: 'prod-1', unit: 'gal', bought_qty: '7.28', buy_count: 2 },
               { product_id: 'prod-2', unit: 'fl_oz', bought_qty: '5', buy_count: 1 },
               { product_id: 'prod-antapex', unit: 'g', bought_qty: '10', buy_count: 1 },
+              { product_id: 'prod-trelona', unit: 'each', bought_qty: '16', buy_count: 1 },
             ],
           }),
       };
@@ -241,17 +262,22 @@ describe('tech-scorecard-siteone-use', () => {
       const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
       expect(res.status).toBe('scored');
       expect(res.score).toBe(100);
-      expect(res.totals.serviceCount).toBe(3);
+      expect(res.totals.serviceCount).toBe(4);
       expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
       expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
       // Only initial flea visit counts once-per-package Antapex (10 g, not 20 g)
       expect(res.products.find((p) => p.productId === 'prod-antapex').expectedQty).toBe(10);
+      // Station item-count unit converts cleanly to catalog 'each'
+      expect(res.products.find((p) => p.productId === 'prod-trelona').expectedQty).toBe(16);
 
-      // Verify canonical visit CTE runs before technician/date filters with primary-property fallback
+      // Verify canonical visit CTE, safe home_sqft (no lawn-mirror alias), and undo exclusion
       const visitSql = mockConn.raw.mock.calls[0][0];
+      const buySql = mockConn.raw.mock.calls[2][0];
       expect(visitSql).toContain('WITH canonical_records AS');
-      expect(visitSql).toContain('customer_properties cp_prim');
+      expect(visitSql).toContain('0 AS home_sqft');
+      expect(visitSql).not.toContain('property_sqft');
+      expect(buySql).toContain('undoOfMovementId');
     });
 
     test('rejects invalid technicianId or inverted window', async () => {
