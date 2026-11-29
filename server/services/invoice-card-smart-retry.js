@@ -65,7 +65,8 @@ const FAILED_CARD_SOURCE = 'card_on_file_failed_attempt';
 const AUDIT_ACTION_RUNG = 'invoice_card_smart_retry_rung';
 const AUDIT_ACTION_PAY_LINK = 'invoice_card_smart_retry_pay_link';
 const RETRYABLE_INVOICE_STATUSES = Object.freeze(['sent', 'viewed', 'overdue']);
-const SENT_EMAIL_STATUSES = Object.freeze(['queued', 'sent', 'delivered', 'opened', 'clicked']);
+// Only provider-accepted statuses count as delivered; 'queued' can fail pre-SendGrid.
+const SENT_EMAIL_STATUSES = Object.freeze(['sent', 'delivered', 'opened', 'clicked']);
 const SIMPLE_EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
 const SOFT_DECLINE_CODES = Object.freeze(new Set([
@@ -172,10 +173,29 @@ function hasAmbiguousAttemptRow(failedRows) {
   return failedRows.some((row) => parseJsonObject(row?.metadata).ambiguous_outcome !== false);
 }
 
-function hasScaAttemptInEpisode(failedRows, chargeAttemptsById, chargeAttemptsByKey) {
+function hasScaAttemptInEpisode(failedRows, chargeAttemptsById, chargeAttemptsByKey, chargeAttempts = []) {
+  if (chargeAttempts.some((att) => normalizeDeclineCode(att?.decline_code) === 'authentication_required')) {
+    return true;
+  }
   return failedRows.some((row) => (
     resolveAttemptDeclineCode(row, chargeAttemptsById, chargeAttemptsByKey) === 'authentication_required'
   ));
+}
+
+function resolveAttemptMethodType(row, methodTypeById) {
+  const metaType = parseJsonObject(row?.metadata).payment_method_type;
+  if (metaType) return String(metaType).trim().toLowerCase();
+  if (row?.payment_method_id && methodTypeById?.has(String(row.payment_method_id))) {
+    return String(methodTypeById.get(String(row.payment_method_id)) || '').trim().toLowerCase();
+  }
+  return null;
+}
+
+function allFailedAttemptsAreCard(failedRows, methodTypeById) {
+  return failedRows.every((row) => {
+    const methodType = resolveAttemptMethodType(row, methodTypeById);
+    return methodType === 'card' && !isBankMethodType(methodType);
+  });
 }
 
 function resolveOriginalBaseCents(firstRow) {
@@ -229,23 +249,32 @@ function evaluateRetryDue({ win, retriesDone, declineCode, invoice, now, hasDeli
   };
 }
 
+function checkEpisodePreconditions({ invoice, failedRows, chargeAttempts, chargeAttemptsById, chargeAttemptsByKey, methodTypeById, hasUnresolvedFence }) {
+  if (!isInvoiceEligibleForSmartRetry(invoice)) return 'invoice_not_collectible';
+  if (!failedRows.length) return 'no_failed_attempts';
+  if (hasUnresolvedFence || hasAmbiguousAttemptRow(failedRows)) return 'unresolved_stripe_fence';
+  if (hasScaAttemptInEpisode(failedRows, chargeAttemptsById, chargeAttemptsByKey, chargeAttempts)) return 'sca_intent_present';
+  if (!allFailedAttemptsAreCard(failedRows, methodTypeById)) return 'non_card_payment_attempt';
+  return null;
+}
+
 function evaluateFailedInvoiceRetryState({
   invoice,
   failedRows = [],
   auditRows = [],
+  chargeAttempts = [],
   chargeAttemptsById = new Map(),
   chargeAttemptsByKey = new Map(),
+  methodTypeById = new Map(),
   hasUnresolvedFence = false,
   hasDeliveredFallbackEmail = false,
   createdAfter = null,
   now = new Date(),
 }) {
-  if (!isInvoiceEligibleForSmartRetry(invoice)) return { action: 'skip', reason: 'invoice_not_collectible' };
-  if (!failedRows.length) return { action: 'skip', reason: 'no_failed_attempts' };
-  if (hasUnresolvedFence || hasAmbiguousAttemptRow(failedRows)) return { action: 'skip', reason: 'unresolved_stripe_fence' };
-  if (hasScaAttemptInEpisode(failedRows, chargeAttemptsById, chargeAttemptsByKey)) {
-    return { action: 'skip', reason: 'sca_intent_present' };
-  }
+  const preErr = checkEpisodePreconditions({
+    invoice, failedRows, chargeAttempts, chargeAttemptsById, chargeAttemptsByKey, methodTypeById, hasUnresolvedFence,
+  });
+  if (preErr) return { action: 'skip', reason: preErr };
 
   const win = resolveEpisodeWindow(failedRows, createdAfter);
   if (win.error) return { action: 'skip', reason: win.error };
@@ -404,6 +433,11 @@ async function loadInvoiceEpisodeContext(database, invoiceId) {
     if (att.id) chargeAttemptsById.set(String(att.id), att);
     if (att.idempotency_key) chargeAttemptsByKey.set(String(att.idempotency_key), att);
   }
+  const pmIds = [...new Set(failedRows.map((r) => r.payment_method_id).filter(Boolean))];
+  const pmRows = pmIds.length
+    ? await database('payment_methods').whereIn('id', pmIds).select('id', 'method_type')
+    : [];
+  const methodTypeById = new Map((pmRows || []).map((pm) => [String(pm.id), pm.method_type]));
   const latestAt = failedRows.length ? new Date(failedRows[failedRows.length - 1].created_at) : null;
   const hasDeliveredFallbackEmail = latestAt && Number.isFinite(latestAt.getTime())
     ? await hasInvoiceEmailDeliveredSince(database, invoiceId, latestAt)
@@ -412,8 +446,10 @@ async function loadInvoiceEpisodeContext(database, invoiceId) {
     invoice: prepayTerm ? { ...invoice, annual_prepay_term_id: prepayTerm.id } : invoice,
     failedRows,
     auditRows,
+    chargeAttempts: chargeAttempts || [],
     chargeAttemptsById,
     chargeAttemptsByKey,
+    methodTypeById,
     unresolvedFence,
     hasDeliveredFallbackEmail,
   };
@@ -454,11 +490,31 @@ function resolveChargeVisitScope(invoice) {
       requireInvoiceScheduledServiceBinding: true,
       requireCompletedVisit: true,
       requirePerformedVisit: true,
+      requireNoUnappliedVisitPrepayment: true,
     },
   };
 }
 
-function buildSmartRetryChargeOptions(invoice, state, visitScopeOpts) {
+function buildLockedRetryStateVerifier({ invoiceId, expectedRung, createdAfter, now }) {
+  return async (trx) => {
+    if (!trx) return;
+    const liveCtx = await loadInvoiceEpisodeContext(trx, invoiceId);
+    const liveState = evaluateFailedInvoiceRetryState({
+      ...liveCtx,
+      hasUnresolvedFence: false, // Stripe holds this attempt's own durable claim inside trx
+      createdAfter,
+      now,
+    });
+    if (liveState.action !== 'retry_charge' || liveState.rung !== expectedRung) {
+      throw Object.assign(
+        new Error(`Retry eligibility changed under lock (${liveState.reason || liveState.action}); skipping charge.`),
+        { code: 'SMART_RETRY_STATE_DRIFT' },
+      );
+    }
+  };
+}
+
+function buildSmartRetryChargeOptions(invoice, state, visitScopeOpts, { createdAfter, now } = {}) {
   return {
     customerInitiated: false,
     skipAccountCreditAutoApply: true,
@@ -470,6 +526,12 @@ function buildSmartRetryChargeOptions(invoice, state, visitScopeOpts) {
     refuseWhenDunningStopped: true,
     refuseWhenActivePaymentPlan: true,
     refuseWhenAutopayOptedOut: true,
+    assertBeforeMoneyMoves: buildLockedRetryStateVerifier({
+      invoiceId: invoice.id,
+      expectedRung: state.rung,
+      createdAfter,
+      now,
+    }),
   };
 }
 
@@ -481,13 +543,17 @@ function didChargeAttemptReachStripe(err) {
   );
 }
 
-async function executeSmartCardRetry({ database, invoice, state, chargeSavedCard, results }) {
+async function executeSmartCardRetry({ database, invoice, state, createdAfter, now, chargeSavedCard, results }) {
   const visitScope = resolveChargeVisitScope(invoice);
   if (visitScope.blocked) { results.skipped += 1; return false; }
   const pm = await loadChargeableSavedCardForInvoice(database, invoice);
   if (!pm) { results.skipped += 1; return false; }
   try {
-    const paid = await chargeSavedCard(invoice.id, pm.id, buildSmartRetryChargeOptions(invoice, state, visitScope.opts));
+    const paid = await chargeSavedCard(
+      invoice.id,
+      pm.id,
+      buildSmartRetryChargeOptions(invoice, state, visitScope.opts, { createdAfter, now }),
+    );
     await recordSmartRetryAudit(database, {
       action: AUDIT_ACTION_RUNG,
       invoiceId: invoice.id,
@@ -599,7 +665,21 @@ async function executePayLinkEmailFallback({ database, invoice, state, sendInvoi
       },
       refusalOnly: true,
     });
-    if (outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER' || !outcome?.email?.ok) {
+    if (outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER') {
+      results.skipped += 1;
+      return false;
+    }
+    if (outcome?.email?.deliveryOutcome === 'uncertain') {
+      // Provider handoff may have succeeded; record durable marker so we never send a duplicate.
+      await recordSmartRetryAudit(database, {
+        action: AUDIT_ACTION_PAY_LINK,
+        invoiceId: invoice.id,
+        metadata: { reason: state.reason, decline_code: state.declineCode || null, outcome: 'uncertain' },
+      });
+      results.skipped += 1;
+      return false;
+    }
+    if (!outcome?.email?.ok) {
       results.skipped += 1;
       return false;
     }
@@ -661,7 +741,7 @@ async function processOneFailedCardInvoice({ database, invoiceId, createdAfter, 
     now,
   });
   if (state.action === 'retry_charge') {
-    return executeSmartCardRetry({ database, invoice: ctx.invoice, state, chargeSavedCard: charger, results });
+    return executeSmartCardRetry({ database, invoice: ctx.invoice, state, createdAfter, now, chargeSavedCard: charger, results });
   }
   if (state.action === 'send_pay_link') {
     return executePayLinkEmailFallback({ database, invoice: ctx.invoice, state, sendInvoice: sender, results });

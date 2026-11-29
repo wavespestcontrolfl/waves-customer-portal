@@ -85,6 +85,7 @@ function makeFailedRow(overrides = {}) {
       invoice_id: 'inv-100',
       source: 'card_on_file_failed_attempt',
       ambiguous_outcome: false,
+      payment_method_type: 'card',
       base_amount_cents: 12500,
       decline_code: 'insufficient_funds',
     },
@@ -183,21 +184,38 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     // Missing base_amount_cents on original attempt → fail closed
     expect(evaluateFailedInvoiceRetryState({
       invoice,
-      failedRows: [makeFailedRow({ base_amount_cents: null, metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
+      failedRows: [makeFailedRow({ base_amount_cents: null, metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', decline_code: 'insufficient_funds' } })],
       createdAfter: cutoff,
       now: new Date('2026-12-04T15:00:00Z'),
     })).toEqual({ action: 'skip', reason: 'missing_original_base_amount' });
+
+    // Non-card (ACH/bank) original attempt → excluded from card recovery
+    expect(evaluateFailedInvoiceRetryState({
+      invoice,
+      failedRows: [makeFailedRow({ metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'us_bank_account', base_amount_cents: 12500, decline_code: 'insufficient_funds' } })],
+      createdAfter: cutoff,
+      now: new Date('2026-12-04T15:00:00Z'),
+    })).toEqual({ action: 'skip', reason: 'non_card_payment_attempt' });
+
+    // Durable chargeAttempts SCA attempt without a failed payment row still parks the whole episode
+    expect(evaluateFailedInvoiceRetryState({
+      invoice,
+      failedRows: [firstFail],
+      chargeAttempts: [{ id: 'att-sca-orphan', decline_code: 'authentication_required' }],
+      createdAfter: cutoff,
+      now: new Date('2026-12-04T15:00:00Z'),
+    })).toEqual({ action: 'skip', reason: 'sca_intent_present' });
 
     // Older authentication_required attempt followed by a soft/hard decline still parks the whole episode
     const scaFirst = makeFailedRow({
       id: 'pay-sca',
       created_at: '2026-12-01T15:00:00Z',
-      metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'authentication_required' },
+      metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', decline_code: 'authentication_required' },
     });
     const laterHard = makeFailedRow({
       id: 'pay-hard',
       created_at: '2026-12-02T15:00:00Z',
-      metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'expired_card' },
+      metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', decline_code: 'expired_card' },
     });
     expect(evaluateFailedInvoiceRetryState({
       invoice,
@@ -227,6 +245,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
         invoice_id: 'inv-100',
         source: 'card_on_file_failed_attempt',
         ambiguous_outcome: false,
+        payment_method_type: 'card',
         saved_card_attempt_id: 'att-hard',
       },
     });
@@ -323,12 +342,12 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       'inv-hold': invoiceHold,
     };
     const failedByInv = {
-      'inv-net': [makeFailedRow({ metadata: { invoice_id: 'inv-net', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
-      'inv-sr-only': [makeFailedRow({ metadata: { invoice_id: 'inv-sr-only', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
-      'inv-soft': [makeFailedRow({ amount: '102.90', base_amount_cents: 10000, metadata: { invoice_id: 'inv-soft', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, base_amount_cents: 10000, decline_code: 'insufficient_funds' } })],
-      'inv-hard': [makeFailedRow({ metadata: { invoice_id: 'inv-hard', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'expired_card' } })],
-      'inv-net-hard': [makeFailedRow({ metadata: { invoice_id: 'inv-net-hard', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'expired_card' } })],
-      'inv-hold': [makeFailedRow({ metadata: { invoice_id: 'inv-hold', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'lost_card' } })],
+      'inv-net': [makeFailedRow({ metadata: { invoice_id: 'inv-net', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', base_amount_cents: 12500, decline_code: 'insufficient_funds' } })],
+      'inv-sr-only': [makeFailedRow({ metadata: { invoice_id: 'inv-sr-only', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', base_amount_cents: 12500, decline_code: 'insufficient_funds' } })],
+      'inv-soft': [makeFailedRow({ amount: '102.90', base_amount_cents: 10000, metadata: { invoice_id: 'inv-soft', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', base_amount_cents: 10000, decline_code: 'insufficient_funds' } })],
+      'inv-hard': [makeFailedRow({ metadata: { invoice_id: 'inv-hard', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', decline_code: 'expired_card' } })],
+      'inv-net-hard': [makeFailedRow({ metadata: { invoice_id: 'inv-net-hard', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', decline_code: 'expired_card' } })],
+      'inv-hold': [makeFailedRow({ metadata: { invoice_id: 'inv-hold', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card', decline_code: 'lost_card' } })],
     };
 
     const mockDb = Object.assign(
@@ -425,9 +444,11 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       requireInvoiceScheduledServiceBinding: true,
       requireCompletedVisit: true,
       requirePerformedVisit: true,
+      requireNoUnappliedVisitPrepayment: true,
       refuseWhenDunningStopped: true,
       refuseWhenActivePaymentPlan: true,
       refuseWhenAutopayOptedOut: true,
+      assertBeforeMoneyMoves: expect.any(Function),
     }));
     // Commercial Net-terms inv-net-hard was skipped on email fallback; inv-hard sent; inv-hold waited
     expect(sendInvoice).toHaveBeenCalledTimes(2);
@@ -482,7 +503,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     expect(stripeSrc).toMatch(/skipAccountCreditAutoApply = false/);
     expect(stripeSrc).toMatch(/if \(!skipAccountCreditAutoApply\s*\n\s*&& require\('\.\.\/config\/feature-gates'\)\.gates\.autoApplyAccountCredit/);
     expect(stripeSrc).toMatch(/base_amount_cents: Number\.isFinite\(base\) \? Math\.round\(base \* 100\) : null/);
-    expect(stripeSrc).toMatch(/source: 'card_on_file_failed_attempt',[\s\S]{0,280}saved_card_attempt_id: chargeAttempt\.id,[\s\S]{0,120}customer_decline: customerDecline,[\s\S]{0,60}decline_code: declineCode/);
+    expect(stripeSrc).toMatch(/source: 'card_on_file_failed_attempt',[\s\S]{0,280}saved_card_attempt_id: chargeAttempt\.id,[\s\S]{0,260}customer_decline: customerDecline,[\s\S]{0,60}decline_code: declineCode/);
     expect(stripeSrc).toMatch(/maybeSupersedeFailedCardAttemptsAfterPaid/);
     expect(stripeSrc).toMatch(/failedCardSmartRetryLive\(\)/);
 

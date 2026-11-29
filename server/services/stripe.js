@@ -3117,7 +3117,7 @@ const StripeService = {
           // charge (the termite renewal) re-asserts it immediately before
           // each money-moving step inside this flow — here the credit
           // apply (a throw rolls this transaction back, nothing applied).
-          if (typeof assertBeforeMoneyMoves === 'function') assertBeforeMoneyMoves();
+          if (typeof assertBeforeMoneyMoves === 'function') await assertBeforeMoneyMoves(trx);
           const { applyAccountCreditToInvoice } = require('./customer-credit');
           await applyAccountCreditToInvoice({ invoiceId }, trx).catch((e) =>
             logger.warn(`[stripe] charge-time account-credit apply skipped for invoice ${invoiceId}: ${e.message}`));
@@ -3239,7 +3239,7 @@ const StripeService = {
         // Codex #4971 r29 P1: ...and again right before the submission
         // boundary — a throw here lands BEFORE the durable submission marker,
         // so the claim stays releasable and nothing reached Stripe.
-        if (typeof assertBeforeMoneyMoves === 'function') assertBeforeMoneyMoves();
+        if (typeof assertBeforeMoneyMoves === 'function') await assertBeforeMoneyMoves(trx);
         // This durable marker is the fail-closed submission boundary. It is
         // written immediately before the synchronous SDK invocation: claims
         // abandoned earlier remain releasable, while any process death from
@@ -3469,6 +3469,7 @@ const StripeService = {
               ambiguous_outcome: false,
               idempotency_key: idempotencyKey || null,
               saved_card_attempt_id: chargeAttempt.id,
+              payment_method_type: card.method_type || null,
               base_amount_cents: Number.isFinite(base) ? Math.round(base * 100) : null,
               customer_decline: customerDecline,
               decline_code: declineCode,
