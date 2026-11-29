@@ -239,6 +239,11 @@ const LANE_RUNTIME = {
   // draft_for_human + offline: the cron cut job (scheduler recap tick) picks a window for a clip the tech approves inside the recap before the
   // customer sees it; the tick passes no timeoutMs and a miss falls to the middle window, so no interactive hard timeout applies.
   recap_clip_pick: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
+  // read_only + interactive: tech-facing 1-tap photo ID (pest/weed/label/gate code) with deterministic protocols.json lookup; 25s timeoutMs via dispatchWithFallback, stores nothing.
+  tech_snap_id: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id' },
+  // Payday truck photo check (tech-truck-photo-check.js, Scorecard PR 4, dark: GATE_TECH_TRUCK_PHOTO_CHECK): saves a
+  // pass/fail verdict that feeds the monthly scorecard; the owner can override it on appeal, so internal_write.
+  truck_photo_check: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id' },
   // offline + M3 (Codex r22): sweepUnscoredOutcomes is a scheduled batch that retries a pair up to 3 attempts, then applies the verdict,
   // score, attempt count and terminal stamp to treatment_outcomes with no human step.
   vision_delta: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id', maturity: 'M3' },

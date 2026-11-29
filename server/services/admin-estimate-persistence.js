@@ -1506,6 +1506,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   // persist a client-forged Year-1 prepay stamp.
   if (quoteRequired) {
     stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
+    stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
 
@@ -1604,6 +1605,8 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
   // A lawn care or one-time lawn row is refused the same way (one lawn price lane, see the function).
   guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData });
+  // Termite bait % discount exclusion (owner 2026-11-28): refuse stale browser previews that apply a retired % discount to termite bait, and keep legacyTermiteBaitPercentDiscount server-derived.
+  guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { storedEstimateData });
   // No server price, so the client's totals are stored: the returning-customer rule only confirms what those
   // totals already say (returningWaiverForUnpricedSave). A result priced without the fee by the rule (a fresh
   // preview, or a reopened estimate's stored result), for a customer the rule no longer waives, would store
@@ -2407,6 +2410,97 @@ function guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData
   for (const container of containers.length ? containers : [estimateData]) {
     container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), legacyLawnOneLane: legacy };
   }
+}
+
+function isTermiteBaitSaveRow(row) {
+  if (!isPlainRecord(row)) return false;
+  const key = String(row.service || row.key || '').trim().toLowerCase();
+  if (key === 'termite_bait') return true;
+  const name = String(row.name || row.label || row.displayName || '').trim().toLowerCase();
+  return name.includes('termite') && name.includes('bait');
+}
+
+function termiteBaitRowsInEstimateSave(estimateData) {
+  if (!isPlainRecord(estimateData)) return [];
+  const containers = [estimateData.result, estimateData.engineResult, estimateData].filter(isPlainRecord);
+  const out = [];
+  for (const c of containers) {
+    for (const list of [c.lineItems, c.recurring?.services]) {
+      for (const row of Array.isArray(list) ? list : []) {
+        if (isTermiteBaitSaveRow(row)) out.push(row);
+      }
+    }
+  }
+  return out;
+}
+
+function discountableRecurringRowAnnual(svc) {
+  if (!isPlainRecord(svc) || isTermiteBaitSaveRow(svc)) return 0;
+  if (svc.discountable === false || svc.waveGuardDiscountEligible === false || svc.excludeFromPctDiscount === true) return 0;
+  const annual = Number(svc.annual ?? svc.ann ?? (Number(svc.mo ?? svc.monthly) * 12));
+  return Number.isFinite(annual) && annual > 0 ? annual : 0;
+}
+
+function recurringContainerDiscountsTermiteBait(container) {
+  const rec = container?.recurring;
+  const pct = Number(rec?.discount);
+  const savings = Number(rec?.savings);
+  if (!(pct > 0) || !(savings > 0) || !Array.isArray(rec?.services)) return false;
+  if (!rec.services.some(isTermiteBaitSaveRow)) return false;
+  // Both calculateEstimate and mapV1ToLegacyShape store recurring.discount as a
+  // fraction (e.g. 0.10), while some legacy callers store whole percents (10).
+  const rate = pct > 1 ? pct / 100 : pct;
+  const otherEligibleAnnual = rec.services.reduce((sum, svc) => sum + discountableRecurringRowAnnual(svc), 0);
+  return savings - (otherEligibleAnnual * rate) > 0.05;
+}
+
+function saveClaimsRetiredTermiteBaitPctDiscount(estimateData) {
+  const rows = termiteBaitRowsInEstimateSave(estimateData);
+  if (rows.some((row) => row.discountable === true
+    || row.waveGuardDiscountEligible === true
+    || row.excludeFromPctDiscount === false
+    || row.legacyTermiteBaitPercentDiscount === true)) {
+    return true;
+  }
+  return [estimateData?.result, estimateData].some((c) => isPlainRecord(c) && recurringContainerDiscountsTermiteBait(c));
+}
+
+function stampTermiteBaitPctExclusionFlag(estimateData, legacy) {
+  if (!isPlainRecord(estimateData)) return;
+  const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
+  for (const container of containers.length ? containers : [estimateData]) {
+    container.pricingMetadata = {
+      ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}),
+      legacyTermiteBaitPercentDiscount: legacy,
+    };
+  }
+  for (const row of termiteBaitRowsInEstimateSave(estimateData)) {
+    row.legacyTermiteBaitPercentDiscount = legacy;
+    if (!legacy) {
+      row.discountable = false;
+      row.waveGuardDiscountEligible = false;
+      row.excludeFromPctDiscount = true;
+    }
+  }
+}
+
+function stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData = null } = {}) {
+  const legacy = !!storedEstimateData
+    && require('./estimate-floor-signal-replay').savedLegacyTermiteBaitPercentDiscountSignal(storedEstimateData).legacyTermiteBaitPercentDiscount === true;
+  stampTermiteBaitPctExclusionFlag(estimateData, legacy);
+}
+
+// Termite bait % discount exclusion (owner 2026-11-28, new quotes only):
+// On CLIENT_FALLBACK saves, legacyTermiteBaitPercentDiscount is server-owned (derived solely from storedEstimateData).
+// Fresh/non-legacy fallback payloads claiming a retired % discount on termite_bait are refused with 409 so a stale
+// browser bundle or tampered payload can never persist a retired termite bait % discount.
+function guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  const legacy = !!storedEstimateData
+    && require('./estimate-floor-signal-replay').savedLegacyTermiteBaitPercentDiscountSignal(storedEstimateData).legacyTermiteBaitPercentDiscount === true;
+  if (!legacy && saveClaimsRetiredTermiteBaitPctDiscount(estimateData)) {
+    throw errorWithStatus('This preview applied a retired percentage discount to Termite Bait — reload the page and regenerate the estimate before saving.', 409);
+  }
+  stampTermiteBaitPctExclusionFlag(estimateData, legacy);
 }
 
 // Client-priced saves can't server-recompute (the legacy builder ships no
@@ -4635,3 +4729,4 @@ module.exports.revisionGroupLockIds = revisionGroupLockIds;
 module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFallbackSave;
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
+module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;

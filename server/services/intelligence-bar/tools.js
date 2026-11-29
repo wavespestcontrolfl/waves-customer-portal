@@ -29,7 +29,7 @@ const { whereNotSandboxCall } = require('../voice-agent/relay-protocol');
 const { resolveCloseCatalogService } = require('./booking-service-match');
 const { loadServiceRecordFacts } = require('./service-record-facts');
 const { resolveBillingLane } = require('../billing-lane');
-const { stampPrimaryLineDiscount, stampPricingRegimeMarker, capsSnapshotFromPricing } = require('../booking/visit-financial-stamps');
+const { stampPrimaryLineDiscount, stampPricingRegimeMarker, stampTermiteBaitPctExclusion, capsSnapshotFromPricing } = require('../booking/visit-financial-stamps');
 const { discountStackingLive } = require('../../config/feature-gates');
 const {
   etDateString, addETDays, validScheduleDate, sameDayWindowElapsed, dateOnlyString,
@@ -3518,6 +3518,7 @@ async function bookingDiscountStamps(trx, pricing) {
   const stamps = {};
   stampPrimaryLineDiscount(stamps, pricing, cols);
   if (discountStackingLive()) stampPricingRegimeMarker(stamps, cols, capsSnapshotFromPricing(pricing));
+  stampTermiteBaitPctExclusion(stamps, cols, true);
   return stamps;
 }
 

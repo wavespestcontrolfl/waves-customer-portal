@@ -6,6 +6,18 @@ import { MemoryRouter } from 'react-router-dom';
 import TechIntelligenceBar from './TechIntelligenceBar';
 import { reloadHoldNames } from '../../lib/reloadHolds';
 
+vi.mock('../../utils/ibImages', () => ({
+  MAX_ATTACHMENTS: 4,
+  filesToImageParts: vi.fn(async (files) => ({
+    parts: Array.from(files || []).map((f) => ({
+      mediaType: 'image/jpeg',
+      data: 'QUJD',
+      name: f.name,
+      previewUrl: 'data:image/jpeg;base64,QUJD',
+    })),
+  })),
+}));
+
 function ok(body) {
   return { ok: true, json: async () => body };
 }
@@ -259,4 +271,65 @@ it('an unsent question holds the reload of an out-of-date tab until it is cleare
   fireEvent.change(box, { target: { value: "What's my next stop?" } });
   cleanup();
   expect(reloadHoldNames()).not.toContain('ask-draft');
+});
+
+describe('submit guard, epoch guard, and error-path draft retention (P2-9)', () => {
+  it('ignores a rapid double Enter before React re-renders so only one /query fires', async () => {
+    const box = await mount();
+    fireEvent.change(box, { target: { value: 'Double tap test' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(queryResolvers).toHaveLength(1);
+    await act(async () => { queryResolvers[0](ok({ response: 'Answered once.', conversationHistory: [] })); });
+    expect(await screen.findByText('Answered once.')).toBeInTheDocument();
+  });
+
+  it('retains prompt and attached photos on network/server error and clears them on success', async () => {
+    const box = await mount();
+    const fileInput = document.querySelector('input[type="file"]');
+    fireEvent.change(fileInput, { target: { files: [new File(['img'], 'lawn.jpg', { type: 'image/jpeg' })] } });
+    expect(await screen.findByAltText('lawn.jpg')).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: 'Identify this turf issue' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(queryResolvers).toHaveLength(1));
+
+    // Simulate LTE/503 failure.
+    await act(async () => { queryResolvers[0]({ ok: false, status: 503, json: async () => ({ error: 'Network hiccup' }) }); });
+    expect(await screen.findByText('Error: Network hiccup')).toBeInTheDocument();
+    // Draft text and photo are preserved so the tech can retry.
+    expect(box).toHaveValue('Identify this turf issue');
+    expect(screen.getByAltText('lawn.jpg')).toBeInTheDocument();
+
+    // Retry succeeds -> clears prompt and attachments.
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+    await act(async () => { queryResolvers[1](ok({ response: 'Looks like chinch bugs.', conversationHistory: [] })); });
+    expect(await screen.findByText('Looks like chinch bugs.')).toBeInTheDocument();
+    expect(box).toHaveValue('');
+    expect(screen.queryByAltText('lawn.jpg')).not.toBeInTheDocument();
+  });
+
+  it('Clear while a request is in flight resets loading and invalidates the late response', async () => {
+    const box = await mount();
+    fireEvent.change(box, { target: { value: 'Slow LTE question' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(queryResolvers).toHaveLength(1));
+    expect(screen.getByText('...')).toBeInTheDocument();
+
+    // Tap Clear (✕) while the query is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: '✕' }));
+    expect(screen.queryByText('...')).not.toBeInTheDocument();
+
+    // Start a fresh question immediately after Clear; late first response must be dropped.
+    fireEvent.change(box, { target: { value: 'Fresh question' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+
+    await act(async () => { queryResolvers[0](ok({ response: 'Stale first answer', conversationHistory: [] })); });
+    expect(screen.queryByText('Stale first answer')).not.toBeInTheDocument();
+    expect(screen.getByText('...')).toBeInTheDocument();
+
+    await act(async () => { queryResolvers[1](ok({ response: 'Current second answer', conversationHistory: [] })); });
+    expect(await screen.findByText('Current second answer')).toBeInTheDocument();
+  });
 });

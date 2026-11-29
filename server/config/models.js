@@ -834,6 +834,15 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.GEMINI, model: process.env.GEMINI_VISION_MODEL || GEMINI_VISION_BEST }),
     fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISION }),
   }),
+  techSnapId: Object.freeze({
+    name: 'techSnapId',
+    // Tech Vision "Snap-to-ID" button (services/tech-snap-id.js, laneId 'tech_snap_id',
+    // GATE_TECH_SNAP_ID): identifies pests, weeds/lawn issues, chemical labels, or gate codes
+    // from one field photo. Same shape as photoCaptions/recapClipPick: Gemini vision first,
+    // Claude VISION fallback only when Gemini misses. Honors GEMINI_VISION_MODEL override.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: process.env.GEMINI_VISION_MODEL || GEMINI_VISION_BEST }),
+    fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISION }),
+  }),
   truckPhotoCheck: Object.freeze({
     name: 'truckPhotoCheck',
     // Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: "ok Gemini 4 Carbon for the truck check").
