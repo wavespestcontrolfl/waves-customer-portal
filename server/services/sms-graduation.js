@@ -504,8 +504,19 @@ function collectRetentionRegressions({ judge = {}, suggest = {}, retain = THRESH
   ];
 }
 
+function canonicalCohortKey(rawKey) {
+  const s = String(rawKey || '');
+  const sep = s.indexOf('|');
+  if (sep < 0) return s;
+  const current = s.slice(0, sep);
+  const pool = s.slice(sep + 1);
+  if (!pool || pool === 'all_live') return `${current}|all_live`;
+  const sorted = [...new Set(pool.split(',').map((v) => v.trim()).filter(Boolean))].sort().join(',');
+  return `${current}|${sorted}`;
+}
+
 function cohortKeyFrom(versions, activePromptVersion) {
-  const pool = Array.isArray(versions) ? versions.join(',') : 'all_live';
+  const pool = Array.isArray(versions) ? [...new Set(versions)].sort().join(',') : 'all_live';
   const current = activePromptVersion || resolveActivePromptVersion();
   return `${current}|${pool}`;
 }
@@ -520,7 +531,8 @@ async function cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin, dbi = 
     if (!row?.metadata) return false;
     const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
     const pinStr = voiceProfilePin == null ? '__none__' : String(voiceProfilePin);
-    return meta.qualified_cohort === cohortKey && String(meta.qualified_voice_profile ?? '__none__') === pinStr;
+    return canonicalCohortKey(meta.qualified_cohort) === canonicalCohortKey(cohortKey)
+      && String(meta.qualified_voice_profile ?? '__none__') === pinStr;
   } catch {
     return false;
   }
@@ -806,6 +818,20 @@ function buildEligibilityVerdict({ judge, suggest, cohortQualified }) {
   return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
 }
 
+async function activePromptHasOwnEvidence({ intent, activePromptVersion, cohort, pin, dbi }) {
+  // When cohort is already solely the active prompt, the passing verdict itself
+  // proves the active prompt has 50+ passing grades. Under all_live or a pooled
+  // cohort, verify the active prompt itself has live observations before
+  // stamping it as qualified for the 90% retention window.
+  if (Array.isArray(cohort) && cohort.length === 1 && cohort[0] === activePromptVersion) return true;
+  const ownSignals = await fetchLiveJudgeSignals(dbi, { cohortVersions: [activePromptVersion], voiceProfileVersion: pin });
+  const ownJudge = ownSignals.get(intent) || {};
+  const ownGraded = (ownJudge.gradedAccepted || 0) + (ownJudge.gradedCorrected || 0);
+  if (ownGraded > 0) return true;
+  const ownSuggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: [activePromptVersion], voiceProfileVersion: pin });
+  return ((ownSuggest.accepted || 0) + (ownSuggest.corrected || 0) + (ownSuggest.ignored || 0)) > 0;
+}
+
 /**
  * Server-enforced auto_send eligibility for ONE intent — the gate the executor
  * and the manual mode-flip BOTH consult. Re-runs the suggest → auto_send rung
@@ -852,7 +878,8 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
 
   const eligible = verdict.eligible && verdict.nextRung === 'auto_send';
   if (eligible && forRetention && !cohortQualified) {
-    await recordCohortQualification({ intent, cohortKey, voiceProfilePin: pin, dbi });
+    const hasOwn = await activePromptHasOwnEvidence({ intent, activePromptVersion, cohort, pin, dbi }).catch(() => false);
+    if (hasOwn) await recordCohortQualification({ intent, cohortKey, voiceProfilePin: pin, dbi });
   }
   return {
     eligible,

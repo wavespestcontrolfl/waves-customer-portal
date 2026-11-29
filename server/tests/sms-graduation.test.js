@@ -456,8 +456,9 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(fresh.updates).toHaveLength(0);
   });
 
-  test('replacement cohort stays paused at 46/50 (92%) until earning 95%, and cohortKey pins active prompt even under all_live', async () => {
+  test('replacement cohort stays paused at 46/50 (92%) until earning 95%, and cohortKey pins active prompt and ignores version order', async () => {
     expect(cohortKeyFrom(null, 'prompt_v1')).not.toBe(cohortKeyFrom(null, 'prompt_v2'));
+    expect(cohortKeyFrom(['v2', 'v1'], 'v2')).toBe(cohortKeyFrom(['v1', 'v2'], 'v2'));
     const cohortKey = cohortKeyFrom(resolveCohortVersions());
     const makeEligDb = (qualifiedMeta) => {
       const makeChain = (table) => {
