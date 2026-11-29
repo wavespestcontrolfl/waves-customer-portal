@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
+
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const CATALOG = [
+  { id: 'celsius', name: 'Celsius WG', category: 'herbicide', formulation: 'WG' },
+  { id: 'talak', name: 'Talak 7.9%', category: 'insecticide', formulation: 'SC' },
+];
+
+const CONTEXT = {
+  enabled: true,
+  eligible: true,
+  reason: null,
+  service: {
+    id: 'svc-lawn',
+    customerId: 'cust-1',
+    propertyId: 'prop-1',
+    catalogServiceId: 'cat-lawn',
+    serviceKey: 'lawn_re_service',
+    serviceType: 'Lawn Care Re-Service',
+    scheduledDate: '2026-10-04',
+    address: { line1: '123 Main St' },
+    status: 'confirmed',
+  },
+  customerRequest: { text: 'Weeds back.', pests: ['Weeds'] },
+  products: CATALOG,
+  methods: [
+    { value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false },
+  ],
+  lawnSqft: 6400,
+  lastVisit: {
+    serviceRecordId: 'rec-1',
+    serviceDate: '2026-09-20',
+    serviceType: 'Lawn Care',
+    products: [
+      { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null },
+      { productId: 'talak', name: 'Talak 7.9%', totalAmount: 4, amountUnit: 'fl_oz', method: 'spot_treatment', areaValue: null, areaUnit: null },
+    ],
+  },
+  grassProductWarnings: {
+    grassType: 'bahia',
+    grassLabel: 'Bahia',
+    otherGrasses: [],
+    rules: [
+      {
+        key: 'celsius_wg',
+        pattern: '\\bcelsius\\b',
+        message: 'Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass. Do not spray on Bahia or carpetgrass patches.',
+        severity: 'warning',
+      },
+    ],
+  },
+};
+
+describe('FastCompleteLawnReserviceSheet grass & product warnings', () => {
+  it('preserves grassProductWarnings from fast-context and renders the warning inside ProductEditor when activated', async () => {
+    const request = vi.fn(async (reqPath) => (reqPath.endsWith('/lawn-reservice/fast-context') ? CONTEXT : {}));
+    render(
+      <FastCompleteLawnReserviceSheet
+        service={{ id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Lawn Re-Service', address: '123 Main St', timeLabel: '2:00 PM' }}
+        request={request}
+        onClose={() => {}}
+      />,
+    );
+
+    const celsiusTile = await screen.findByRole('button', { name: /^Celsius WG/ });
+    fireEvent.click(celsiusTile);
+    fireEvent.click(screen.getByRole('button', { name: /^Talak 7\.9%/ }));
+
+    const warningText = 'Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass. Do not spray on Bahia or carpetgrass patches.';
+    expect(within(screen.getByRole('group', { name: 'Celsius WG' })).getByText(warningText)).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Talak 7.9%' })).queryByText(warningText)).toBeNull();
+  });
+});

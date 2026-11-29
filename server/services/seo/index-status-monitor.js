@@ -18,7 +18,7 @@
  *     we declared?
  *
  * Auth: reuses GOOGLE_SERVICE_ACCOUNT_JSON env (already set up for
- * the existing search-console.js service). Requires the
+ * the existing search-console-v2.js service). Requires the
  * `https://www.googleapis.com/auth/webmasters.readonly` scope —
  * grant the service account that scope + add it as Owner in
  * Search Console (one-time operator task).
@@ -44,13 +44,13 @@ function getGoogle() {
   return google;
 }
 
-// Reuse the same auth pattern as search-console.js so a single
+// Reuse the same auth pattern as search-console-v2.js so a single
 // credential path serves both. If the existing service module is
 // available, delegate auth to it.
 let _searchConsole;
 function getSearchConsoleAuth() {
   if (_searchConsole !== undefined) return _searchConsole;
-  try { _searchConsole = require('./search-console'); }
+  try { _searchConsole = require('./search-console-v2'); }
   catch { _searchConsole = null; }
   return _searchConsole;
 }
@@ -138,7 +138,7 @@ class IndexStatusMonitor {
     const saEnv = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
     if (!saEnv) return null;
     try {
-      // Mirror search-console.js: accept raw JSON (Railway) OR file
+      // Mirror search-console-v2.js: accept raw JSON (Railway) OR file
       // path (local dev). The keyFile-only fallback previously failed
       // on Railway with no_access_token because the env var holds the
       // JSON body, not a path.
