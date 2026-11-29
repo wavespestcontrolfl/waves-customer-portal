@@ -905,10 +905,12 @@ async function routeAllowsGracedCandidate({
       ...graceTargetSpec(travel, candidate, candidateWindowMinutes),
     });
     if (!context) return false;
+    const reinsertUnnumbered = context?.target?.route_order == null;
     const result = arrivalRoute.evaluateArrivalPlacement(context, {
       windowStart: String(windowStart).slice(0, 5),
       windowEnd: String(windowEnd).slice(0, 5),
       durationMinutes: candidateWindowMinutes,
+      ...(reinsertUnnumbered ? { place: true } : {}),
       explain: true,
     });
     return placementAllowsGrace(result);

@@ -387,4 +387,23 @@ describe('findAvailableSlots + findConflictingVisits commit safety under plan-mo
     const placedWebRes = await probeMoveConflicts({ ...baseArgs, options: { placeInRoute: true } });
     expect(placedWebRes.rows).toEqual([]);
   });
+
+  test('reinsert unnumbered holds (route_order null) with place=true during grace revalidation', async () => {
+    setupMockDb(ROWS);
+    jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({
+      target: { id: 'hold-1', route_order: null },
+      rows: [],
+    });
+    const evalSpy = jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({ feasible: true });
+
+    const conflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45, allowArrivalGrace: true, serviceId: 'hold-1' },
+    });
+    expect(conflicts).toEqual([]);
+    expect(evalSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ target: expect.objectContaining({ id: 'hold-1' }) }),
+      expect.objectContaining({ place: true }),
+    );
+  });
 });
