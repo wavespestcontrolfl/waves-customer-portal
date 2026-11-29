@@ -38,14 +38,19 @@ jest.mock('../services/logger', () => ({
   warn: jest.fn(),
   error: jest.fn(),
 }));
-jest.mock('../services/estimate-service-lines', () => ({
-  inferEstimateServiceLines: jest.fn(() => [{ key: 'pest' }]),
-  parseEstimateData: jest.fn((raw) => {
-    if (!raw) return null;
-    if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return null; } }
-    return typeof raw === 'object' ? raw : null;
-  }),
-}));
+jest.mock('../services/estimate-service-lines', () => {
+  const actual = jest.requireActual('../services/estimate-service-lines');
+  return {
+    inferEstimateServiceLines: jest.fn(() => [{ key: 'pest' }]),
+    oneTimeServicesFromData: actual.oneTimeServicesFromData,
+    serviceKeysFromText: actual.serviceKeysFromText,
+    parseEstimateData: jest.fn((raw) => {
+      if (!raw) return null;
+      if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return null; } }
+      return typeof raw === 'object' ? raw : null;
+    }),
+  };
+});
 jest.mock('../services/estimate-conversion-guard', () => ({
   customerConvertedSince: jest.fn(async () => ({ converted: false })),
 }));
@@ -1499,6 +1504,56 @@ describe('processDueJobs', () => {
     expect(expExtra.estimate_not_ready_url).toBe('https://portal.wavespestcontrol.com/l/nrd');
     expect(expExtra.estimate_not_ready_url).not.toContain('/l/view?');
   });
+
+  test('when GATE_ESTIMATE_SOFT_EXIT is off, estimate_not_ready_url is neither minted nor passed in payload', async () => {
+    isEnabled.mockImplementation((key) => key !== 'sendRequiresServerPricing' && key !== 'estimateSoftExit');
+
+    enqueueProcessorHappyPath();
+    const quietRes = await Engine.processDueJobs(NOW);
+    expect(quietRes.sent).toBe(1);
+    const quietExtra = followupShared.estimateEmailPayload.mock.calls.at(-1)[3];
+    expect(quietExtra).not.toHaveProperty('estimate_not_ready_url');
+    expect(followupShared.mintStageLinks).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('_not_ready'),
+      expect.anything(),
+    );
+
+    const expires = new Date(NOW.getTime() + 1 * 86400000);
+    enqueue('estimate_followup_jobs', { rows: [pendingJob({ rule_key: 'expiring_engaged' })] });
+    enqueue('estimate_followup_rules', { rows: [EXPIRING_RULE] });
+    enqueue('estimates', { first: baseEstimate({ expires_at: expires }) });
+    enqueue('estimate_followup_sends', { first: undefined });
+    enqueue('notification_prefs', { first: { email_enabled: true } });
+    enqueue('estimates', { first: { expires_at: expires } });
+    const expRes = await Engine.processDueJobs(NOW);
+    expect(expRes.sent).toBe(1);
+    const expExtra = followupShared.estimateEmailPayload.mock.calls.at(-1)[3];
+    expect(expExtra).not.toHaveProperty('estimate_not_ready_url');
+    expect(followupShared.mintStageLinks).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('_not_ready'),
+      expect.anything(),
+    );
+  });
+
+  test('non-target templates (e.g. return_visit_hot) never mint or pass estimate_not_ready_url even when soft-exit is live', async () => {
+    enqueueProcessorHappyPath({
+      job: pendingJob({ rule_key: 'return_visit_hot' }),
+      est: baseEstimate({ last_viewed_at: new Date(NOW.getTime() - 5 * MIN) }),
+    });
+
+    const result = await Engine.processDueJobs(NOW);
+
+    expect(result.sent).toBe(1);
+    const extra = followupShared.estimateEmailPayload.mock.calls.at(-1)[3];
+    expect(extra).not.toHaveProperty('estimate_not_ready_url');
+    expect(followupShared.mintStageLinks).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('_not_ready'),
+      expect.anything(),
+    );
+  });
 });
 
 describe('categoryEligible & non-termite residential scope (Decision 2)', () => {
@@ -1561,9 +1616,120 @@ describe('categoryEligible & non-termite residential scope (Decision 2)', () => 
     ['estimate_data.isCommercial=true', { estimate_data: { isCommercial: true } }],
     ['estimate_data.propertyType=commercial (JSON string)', { estimate_data: JSON.stringify({ propertyType: 'commercial' }) }],
     ['estimate_data.inputs.category=commercial', { estimate_data: { inputs: { category: 'commercial' } } }],
+    ['nested engineResults commercialSubtype', { estimate_data: { engineResults: [{ commercialSubtype: 'hoa' }] } }],
+    ['nested recurring.services commercial flag', { estimate_data: { result: { recurring: { services: [{ name: 'Pest Control', mo: 75, isCommercial: true }] } } } }],
+    ['nested engineResult.lineItems commercial_ service', { estimate_data: { engineResult: { lineItems: [{ service: 'commercial_pest', monthly: 150 }] } } }],
   ])('fails closed on commercial estimate (%s) even when inferred lines are residential', (_label, overrides) => {
     inferEstimateServiceLines.mockReturnValue([{ key: 'pest' }]);
     expect(categoryEligible(baseEstimate(overrides), defaultRule)).toBe(false);
+  });
+
+  test('strictly rejects termite, commercial_*, and unknown even if a DB rule widens eligibleCategories, while still honoring admin narrowing', () => {
+    const widenedRule = { params: { eligibleCategories: ['pest', 'termite', 'commercial_pest', 'unknown'] } };
+    for (const forbidden of ['termite', 'commercial_pest', 'unknown']) {
+      inferEstimateServiceLines.mockReturnValue([{ key: forbidden }]);
+      expect(categoryEligible(baseEstimate(), widenedRule)).toBe(false);
+    }
+    const narrowedRule = { params: { eligibleCategories: ['pest'] } };
+    inferEstimateServiceLines.mockReturnValue([{ key: 'pest' }]);
+    expect(categoryEligible(baseEstimate(), narrowedRule)).toBe(true);
+    inferEstimateServiceLines.mockReturnValue([{ key: 'lawn' }]);
+    expect(categoryEligible(baseEstimate(), narrowedRule)).toBe(false);
+  });
+
+  describe('real unmocked inference on stored mixed recurring + one-time estimates', () => {
+    const actualServiceLines = jest.requireActual('../services/estimate-service-lines');
+
+    beforeEach(() => {
+      inferEstimateServiceLines.mockImplementation(actualServiceLines.inferEstimateServiceLines);
+    });
+
+    test('rejects a recurring residential quote paired with one-time termite trenching', () => {
+      const est = baseEstimate({
+        estimate_data: {
+          result: {
+            recurring: {
+              monthlyTotal: 79,
+              services: [{ service: 'mosquito', name: 'Mosquito Control', mo: 79 }],
+            },
+            oneTime: {
+              total: 1200,
+              items: [{ service: 'trenching', name: 'Termite Trenching', price: 1200 }],
+            },
+          },
+        },
+      });
+      expect(categoryEligible(est, defaultRule)).toBe(false);
+    });
+
+    test('rejects a recurring pest quote paired with one-time WDO inspection in specItems', () => {
+      const est = baseEstimate({
+        estimate_data: {
+          result: {
+            recurring: {
+              monthlyTotal: 45,
+              services: [{ service: 'pest_control', name: 'Pest Control', mo: 45 }],
+            },
+            oneTime: {
+              total: 150,
+              specItems: [{ service: 'wdo_inspection', name: 'WDO Inspection', price: 150 }],
+            },
+          },
+        },
+      });
+      expect(categoryEligible(est, defaultRule)).toBe(false);
+    });
+
+    test('rejects a recurring pest quote with a quote-required termite item', () => {
+      const est = baseEstimate({
+        estimate_data: {
+          result: {
+            recurring: {
+              monthlyTotal: 45,
+              services: [{ service: 'pest_control', name: 'Pest Control', mo: 45 }],
+            },
+            quoteRequiredItems: [{ service: 'bora_care', name: 'Bora-Care Wood Treatment Service', quoteRequired: true }],
+          },
+        },
+      });
+      expect(categoryEligible(est, defaultRule)).toBe(false);
+    });
+
+    test('rejects a recurring pest quote paired with an unclassifiable one-time item', () => {
+      const est = baseEstimate({
+        estimate_data: {
+          result: {
+            recurring: {
+              monthlyTotal: 45,
+              services: [{ service: 'pest_control', name: 'Pest Control', mo: 45 }],
+            },
+            oneTime: {
+              total: 350,
+              items: [{ service: 'custom_misc', name: 'Special Property Work', price: 350 }],
+            },
+          },
+        },
+      });
+      expect(categoryEligible(est, defaultRule)).toBe(false);
+    });
+
+    test('admits a recurring mosquito quote paired with a residential one-time mosquito installation', () => {
+      const est = baseEstimate({
+        estimate_data: {
+          result: {
+            recurring: {
+              monthlyTotal: 115,
+              services: [{ service: 'mosquito_misting', name: 'Mosquito Misting Service Plan', mo: 115 }],
+            },
+            oneTime: {
+              total: 3200,
+              items: [{ service: 'mosquito_misting_installation', name: 'Mosquito Misting System Installation', price: 3200 }],
+            },
+          },
+        },
+      });
+      expect(categoryEligible(est, defaultRule)).toBe(true);
+    });
   });
 });
 

@@ -43,7 +43,8 @@ const { estimateDeliverableUnderGate } = require('./pricing-authority-gate');
 // re-evaluation would never come).
 const PRICING_AUTHORITY_RECHECK_MS = 6 * 60 * 60 * 1000;
 const { sessionsForEstimate, SESSION_GAP_MINUTES } = require('./estimate-engagement-sessions');
-const { inferEstimateServiceLines } = require('./estimate-service-lines');
+const serviceLines = require('./estimate-service-lines');
+const { isCommercialEstimateData } = require('./estimate-delivery-options');
 const { customerConvertedSince } = require('./estimate-conversion-guard');
 const { followupEmailVars } = require('./estimate-followup-copy');
 // gone_quiet's own "Rather have us come look first?" link (owner ruling
@@ -57,6 +58,13 @@ const {
 const followupShared = require('./estimate-follow-up')._private;
 
 const GONE_QUIET_RULE_KEY = 'viewed_gone_quiet_72h';
+// Templates whose body carries an optional {{estimate_not_ready_url}} link
+// opening the "Not ready yet?" soft-exit sheet (owner 2026-11-29). Other rules
+// never mint a short code or include the variable.
+const NOT_READY_LINK_TEMPLATES = new Set([
+  'estimate.engage_gone_quiet',
+  'estimate.engage_expiring',
+]);
 // The one estimate column the last read before an offer-carrying send
 // ignores: updated_at moves with any write, and a real change shows in its
 // own column. The follow-up counters are NOT ignored — the job's own heal
@@ -90,7 +98,8 @@ const ENGINE_LIMITS = {
 };
 
 // Non-termite residential service lines eligible for engagement follow-ups
-// (owner 2026-11-29). Termite, commercial, and unknown stay excluded.
+// (owner 2026-11-29). Termite, commercial, and unknown stay excluded even if
+// a DB rule row widens params.eligibleCategories.
 const NON_TERMITE_RESIDENTIAL_CATEGORIES = Object.freeze([
   'pest',
   'lawn',
@@ -99,6 +108,7 @@ const NON_TERMITE_RESIDENTIAL_CATEGORIES = Object.freeze([
   'palm_injection',
   'rodent',
 ]);
+const ALLOWED_RESIDENTIAL_CATEGORIES = new Set(NON_TERMITE_RESIDENTIAL_CATEGORIES);
 
 // Code defaults per rule — the DB row's params override key-by-key, so an
 // admin edit can never leave a rule missing a knob.
@@ -153,37 +163,72 @@ function parseEstimateDataSafe(raw) {
   return typeof raw === 'object' ? raw : null;
 }
 
-function hasCommercialMarker(obj) {
-  if (!obj || typeof obj !== 'object') return false;
-  if (obj.isCommercial === true || obj.commercialEstimatedPricing === true) return true;
-  const kind = String(obj.propertyType || obj.category || '').trim().toLowerCase();
-  return kind === 'commercial';
-}
-
-function isCommercialEstimate(est) {
+function isCommercialEstimate(est, data) {
   if (String(est?.category || '').trim().toLowerCase() === 'commercial') return true;
   if (est?.commercial_flag === true) return true;
-  const data = parseEstimateDataSafe(est?.estimate_data);
-  return hasCommercialMarker(data) || hasCommercialMarker(data?.inputs);
+  return !!(data && isCommercialEstimateData(data));
 }
 
-// Category filter (owner 2026-11-29): fails closed on commercial rows and
-// requires EVERY resolved service line to be in rule.params.eligibleCategories.
-// 'termite', 'commercial_*', and 'unknown' (or unresolvable lines) fail closed
-// — shadow-visible in job outcome_reason, never sending residential copy to
-// commercial or termite quotes.
+function extraOneTimeLines(data) {
+  if (!data) return [];
+  const oneTime = typeof serviceLines.oneTimeServicesFromData === 'function'
+    ? (serviceLines.oneTimeServicesFromData(data) || [])
+    : [];
+  const quoteItems = [
+    ...(Array.isArray(data?.result?.quoteRequiredItems) ? data.result.quoteRequiredItems : []),
+    ...(Array.isArray(data?.engineResult?.quoteRequiredItems) ? data.engineResult.quoteRequiredItems : []),
+  ];
+  if (!quoteItems.length || typeof serviceLines.serviceKeysFromText !== 'function') return oneTime;
+  const quoteLines = quoteItems.map((item) => {
+    const keys = serviceLines.serviceKeysFromText(item?.service, item?.name, item?.label, item?.detail);
+    return { key: keys[0] || 'unknown' };
+  });
+  return [...oneTime, ...quoteLines];
+}
+
+function isAllowedResidentialKey(key, ruleAllowed) {
+  return typeof key === 'string'
+    && key !== 'unknown'
+    && !key.startsWith('commercial_')
+    && ALLOWED_RESIDENTIAL_CATEGORIES.has(key)
+    && ruleAllowed.has(key);
+}
+
+// Category filter (owner 2026-11-29): fails closed on row-level and nested
+// commercial markers, inspects BOTH inferred lines AND one-time/quote-required
+// items (so a recurring residential quote paired with one-time termite/WDO or
+// an unclassifiable item is never admitted), and caps every key to BOTH
+// NON_TERMITE_RESIDENTIAL_CATEGORIES and rule.params.eligibleCategories.
 function categoryEligible(est, rule) {
-  if (!est || isCommercialEstimate(est)) return false;
-  const allowed = new Set(rule?.params?.eligibleCategories || []);
-  if (!allowed.size) return false;
+  if (!est) return false;
+  const data = parseEstimateDataSafe(est.estimate_data ?? est.estimateData);
+  if (isCommercialEstimate(est, data)) return false;
+  const ruleAllowed = new Set(rule?.params?.eligibleCategories || []);
+  if (!ruleAllowed.size) return false;
   let lines = [];
+  let oneTimeLines = [];
   try {
-    lines = inferEstimateServiceLines(est) || [];
+    lines = serviceLines.inferEstimateServiceLines(est) || [];
+    oneTimeLines = extraOneTimeLines(data);
   } catch {
     return false;
   }
   if (!lines.length) return false;
-  return lines.every((line) => allowed.has(line?.key));
+  return [...lines, ...oneTimeLines].every((line) => isAllowedResidentialKey(line?.key, ruleAllowed));
+}
+
+// Soft-exit ("Not ready yet?") link variant (owner 2026-11-29): minted and
+// passed ONLY when GATE_ESTIMATE_SOFT_EXIT is live AND the rule's template
+// carries the optional {{estimate_not_ready_url}} link block. When off or on
+// other rules, omit the variable so no unused short code is minted and the
+// optional link block drops cleanly.
+async function notReadyLinkPayloadOverride(est, rule) {
+  if (!NOT_READY_LINK_TEMPLATES.has(rule?.template_key)) return {};
+  if (typeof isEnabled !== 'function' || !isEnabled('estimateSoftExit')) return {};
+  const { emailUrl } = await followupShared.mintStageLinks(
+    est, `estimate_engage_${rule.rule_key}_not_ready`, { query: 'action=not-ready', emailOnly: true },
+  );
+  return { estimate_not_ready_url: emailUrl };
 }
 
 // Durable per-estimate opt-out from ALL engagement automation. Set at mint
@@ -859,13 +904,7 @@ async function processDueBatch(now = new Date()) {
       const { emailUrl: acceptUrl } = await followupShared.mintStageLinks(
         est, `estimate_engage_${rule.rule_key}_accept`, { query: 'intent=accept', emailOnly: true },
       );
-      // Soft-exit ("Not ready yet?") link variant (owner 2026-11-29): same
-      // tokened page with ?action=not-ready, which opens the "Not ready yet?"
-      // sheet on load (zero state mutation on GET). Minted from the canonical
-      // full URL before shortening so we never mutate a /l/:code short URL.
-      const { emailUrl: notReadyUrl } = await followupShared.mintStageLinks(
-        est, `estimate_engage_${rule.rule_key}_not_ready`, { query: 'action=not-ready', emailOnly: true },
-      );
+      const notReadyOverride = await notReadyLinkPayloadOverride(est, rule);
       // After the claim: mint the link (the one write this offer adds), then
       // judge everything the send depends on as the last step before sending
       // — the estimate row, the customer's email opt-out, and the offer's
@@ -932,7 +971,7 @@ async function processDueBatch(now = new Date()) {
             ...followupEmailVars(est),
             ...(typeof emailedName === 'string' ? { service_label: emailedName } : {}),
             estimate_accept_url: acceptUrl,
-            estimate_not_ready_url: notReadyUrl,
+            ...notReadyOverride,
             ...(isGoneQuiet ? { consultation_url: consultationUrl } : {}),
             ...(expiringLifecycle ? {
               expires_date: expiringLifecycle.toLocaleDateString('en-US', {
