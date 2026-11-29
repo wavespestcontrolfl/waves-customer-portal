@@ -342,6 +342,16 @@ function hasPersistedSourceEvidence(extractedData) {
 
 const UNKNOWN = () => evidence('unknown', 'Source unknown', null, 'No verified source evidence was captured for this lead.');
 
+const GOOGLE_SOURCE_TYPES = new Map([
+  ['google_ads', { label: 'Google Ads', fallback: 'Paid search', basis: 'The recorded lead source is a Google Ads source.' }],
+  ['google_lsa', { label: 'Google Local Services Ads', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
+]);
+
+const DIRECT_SOURCE_TYPES = new Map([
+  ['referral', { kind: 'referral', label: 'Referral', basis: 'The recorded lead source is a customer referral.' }],
+  ['email', { kind: 'email', label: 'Email inquiry', basis: 'The lead was received through the recorded email inquiry source.' }],
+]);
+
 /** Present persisted evidence, with conservative historical fallbacks. */
 function sourceEvidenceForLead(lead = {}) {
   const extracted = parseExtracted(lead.extracted_data);
@@ -364,12 +374,9 @@ function sourceEvidenceForLead(lead = {}) {
   const channel = normalized(lead.source_channel);
   const sourceName = text(lead.source_name);
   const contact = normalized(lead.first_contact_channel);
-  if (type === 'google_ads') return evidence('google_ads', 'Google Ads', sourceName || 'Paid search', 'The recorded lead source is a Google Ads source.');
-  if (type === 'google_lsa') {
-    const detail = sourceName && !/^google local services( ads)?$/i.test(sourceName)
-      ? sourceName
-      : 'Paid local services call';
-    return evidence('google_ads', 'Google Local Services Ads', detail, 'The recorded lead source is Google Local Services Ads.');
+  const googleSource = GOOGLE_SOURCE_TYPES.get(type);
+  if (googleSource) {
+    return evidence('google_ads', googleSource.label, googleSource.detail || sourceName || googleSource.fallback, googleSource.basis);
   }
   if (type === 'gbp' || (type === 'website_organic' && /google business/i.test(sourceName))) {
     return evidence('google_business', 'Google Business Profile', sourceName || null, 'The recorded lead source is a Google Business Profile.');
@@ -388,8 +395,8 @@ function sourceEvidenceForLead(lead = {}) {
   if (websiteSource) {
     return evidence('website', 'Website', sourceName || 'Website intake', 'The recorded lead source is a Waves website.');
   }
-  if (type === 'referral') return evidence('referral', 'Referral', sourceName || null, 'The recorded lead source is a customer referral.');
-  if (type === 'email') return evidence('email', 'Email inquiry', sourceName || null, 'The lead was received through the recorded email inquiry source.');
+  const directSource = DIRECT_SOURCE_TYPES.get(type);
+  if (directSource) return evidence(directSource.kind, directSource.label, sourceName || null, directSource.basis);
   if (['vehicle', 'walk_in'].includes(type) || channel === 'offline') {
     return evidence('offline', sourceName || 'Offline', null, 'The recorded lead source is an offline channel.');
   }

@@ -405,7 +405,7 @@ describe('persistence and sorting helpers', () => {
     })).toMatchObject({
       kind: 'google_ads',
       label: 'Google Local Services Ads',
-      detail: 'Google LSA — Local Services profile line',
+      detail: 'Paid local services call',
     });
 
     const db = { raw: jest.fn((sql, bindings) => ({ sql, bindings })) };
