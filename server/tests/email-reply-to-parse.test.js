@@ -56,6 +56,22 @@ describe('parseMessage Reply-To validation', () => {
     const unclosed = parseMessage(msgWith('Support <case@example.test> (unclosed'));
     expect(unclosed.reply_to).toBeNull();
     expect(unclosed.reply_to_invalid).toBe(true);
+
+    // Quoted local parts (both bare and angle-bracketed) are preserved rather than stripped.
+    const quotedBare = parseMessage(msgWith('"support"@example.test'));
+    expect(quotedBare.reply_to).toBe('"support"@example.test');
+    expect(quotedBare.reply_to_invalid).toBe(false);
+
+    const quotedAngle = parseMessage(msgWith('Support <"billing,desk"@example.test> (ticket desk)'));
+    expect(quotedAngle.reply_to).toBe('"billing,desk"@example.test');
+    expect(quotedAngle.reply_to_invalid).toBe(false);
+
+    // Linear-time guard: adversarial dotted domain must reject quickly without ReDoS backtracking.
+    const t0 = Date.now();
+    const evilDotted = parseMessage(msgWith(`a@${'a.'.repeat(500)}!`));
+    expect(evilDotted.reply_to).toBeNull();
+    expect(evilDotted.reply_to_invalid).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(100);
   });
 
   test('rejects non-mailbox junk and stays null when absent', () => {

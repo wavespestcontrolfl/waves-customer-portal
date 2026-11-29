@@ -461,6 +461,7 @@ describe('assembleEmailReplyContext', () => {
     try {
       for (const badReplyTo of [
         'attacker@evil.test',
+        '"support"@example.test',
         `${CUSTOMER.email}, attacker@evil.test`,
         `é${CUSTOMER.email}`,
         'not-a-valid-address',
