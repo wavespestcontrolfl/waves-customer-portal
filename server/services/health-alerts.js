@@ -21,10 +21,20 @@ const VERIFIED_DETAIL_KEYS = [
   'growthDetails',
 ];
 
-function hasVerifiedCriticalRiskInputs(data) {
-  if (!data || typeof data.churnRisk !== 'string' || !data.churnRisk) return false;
-  if (data.signalsVerified !== true || typeof data.overall !== 'number' || !Number.isFinite(data.overall)) return false;
+function hasVerifiedCompositeScore(data) {
+  if (!data || data.signalsVerified !== true || typeof data.overall !== 'number' || !Number.isFinite(data.overall)) {
+    return false;
+  }
   return VERIFIED_DETAIL_KEYS.every((k) => data[k]?.verified === true);
+}
+
+function hasVerifiedCriticalRiskInputs(data) {
+  return Boolean(data && typeof data.churnRisk === 'string' && data.churnRisk) && hasVerifiedCompositeScore(data);
+}
+
+function hasVerifiedNewCustomerRiskInputs(data) {
+  const months = data?.loyaltyDetails?.tenureMonths;
+  return typeof months === 'number' && Number.isFinite(months) && hasVerifiedCompositeScore(data);
 }
 
 const ALERT_RULES = [
@@ -120,11 +130,7 @@ const ALERT_RULES = [
       const months = data.loyaltyDetails?.tenureMonths;
       return months !== undefined && months < 6 && data.overall < 50;
     },
-    hasRecoveryData: (data) => typeof data?.loyaltyDetails?.tenureMonths === 'number'
-      && Number.isFinite(data.loyaltyDetails.tenureMonths)
-      && data?.loyaltyDetails?.verified === true
-      && typeof data?.overall === 'number'
-      && Number.isFinite(data.overall),
+    hasRecoveryData: hasVerifiedNewCustomerRiskInputs,
     title: (data) => `New customer at risk: ${fullName(data.customer)}`,
     description: (data) => `Customer joined ${data.loyaltyDetails.tenureMonths} months ago with a score of ${data.overall}. Early intervention recommended.`,
     actions: [

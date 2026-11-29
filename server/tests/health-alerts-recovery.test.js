@@ -99,7 +99,9 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
     };
 
     await generateAlerts('cust-signal-err', signalFailureScore);
-    expect(mockUpdateFilters.map((f) => f.filters[0].alert_type)).not.toContain('critical_risk');
+    const signalResolved = mockUpdateFilters.map((f) => f.filters[0].alert_type);
+    expect(signalResolved).not.toContain('critical_risk');
+    expect(signalResolved).not.toContain('new_customer_risk');
 
     mockUpdateFilters.length = 0;
     await generateAlerts('cust-svc-err', {
@@ -107,7 +109,9 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       signalsVerified: true,
       serviceDetails: { daysSinceLastService: null, verified: false },
     });
-    expect(mockUpdateFilters.map((f) => f.filters[0].alert_type)).not.toContain('critical_risk');
+    const svcResolved = mockUpdateFilters.map((f) => f.filters[0].alert_type);
+    expect(svcResolved).not.toContain('critical_risk');
+    expect(svcResolved).not.toContain('new_customer_risk');
   });
 
   test('does NOT resolve alerts on numeric default fallbacks when queries fail or return unverified defaults', async () => {
