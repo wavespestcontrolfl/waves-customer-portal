@@ -9355,3 +9355,21 @@ function zelleBankReconcileLive(env = process.env) {
   return ['true', '1', 'on'].includes(String(val || '').trim().toLowerCase());
 }
 module.exports.zelleBankReconcileLive = zelleBankReconcileLive;
+
+// GATE_TECH_FIELD_PHOTO_ID read at CALL time (owner 2026-11-28, Field Tech Hub PR 3): strict 'true', dark by default.
+// Gates paid Gemini Vision calls (~$0.002/photo) on POST /api/tech/pest-id inside the Field Tech Hub Help drawer.
+// Off = returns 404 { enabled: false }, zero vision calls, zero spend. Kill = unset (no redeploy).
+function techFieldPhotoIdLive() {
+  return process.env.GATE_TECH_FIELD_PHOTO_ID === 'true';
+}
+// GATE_TECH_FIELD_PHOTO_ID reader, on its own line so gate PRs never conflict.
+module.exports.techFieldPhotoIdLive = techFieldPhotoIdLive;
+
+// GATE_TECH_FIELD_COACH read at CALL time (owner 2026-11-28, Field Tech Hub PR 3): strict 'true', dark by default.
+// Named instant kill switch for the low-cost Field Coach AI inside the Field Tech Hub Help drawer (~$0.33-$1.50/mo
+// on Sonnet/Luna via INTELLIGENCE_BAR_TECH_MODEL). Off = free deterministic chips only. Kill = unset (no redeploy).
+function techFieldCoachLive() {
+  return process.env.GATE_TECH_FIELD_COACH === 'true';
+}
+// GATE_TECH_FIELD_COACH reader, on its own line so gate PRs never conflict.
+module.exports.techFieldCoachLive = techFieldCoachLive;

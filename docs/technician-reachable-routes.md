@@ -325,6 +325,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
 | GET | `/api/tech/payroll/checks` | tech-payroll |
 | GET | `/api/tech/payroll/checks/:id/stub` | tech-payroll |
+| POST | `/api/tech/pest-id` | tech-pest-id |
 | GET | `/api/tech/rewards-scoreboard` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/availability` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/year-statement` | tech-rewards-scoreboard |

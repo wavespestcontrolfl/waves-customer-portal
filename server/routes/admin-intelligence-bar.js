@@ -3956,8 +3956,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, toolSearch })
       : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
 
-    // For tech context, use a simpler model to reduce latency in the field
-    const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.FLAGSHIP) : MODEL;
+    // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)
+    const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.WORKHORSE) : MODEL;
 
     // Build messages array (support multi-turn conversation). Attached photos
     // ride on the current user turn as vision blocks.
