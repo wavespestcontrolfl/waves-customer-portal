@@ -1,0 +1,124 @@
+jest.mock('../services/tech-scorecard-siteone-use', () => ({
+  readSiteOneProductUse: jest.fn(),
+}));
+jest.mock('../services/tech-scorecard-arrival', () => ({
+  readArrivalOnTime: jest.fn(),
+}));
+jest.mock('../services/tech-scorecard-closeout', () => ({
+  readCloseoutInTwoHours: jest.fn(),
+}));
+jest.mock('../services/tech-rewards-scores', () => ({
+  readTruck: jest.fn(),
+}));
+jest.mock('../services/callback-credit', () => ({
+  callbackCreditByTechnician: jest.fn(),
+  PERFORMED_OUTCOME_SQL: () => 'TRUE',
+  VISIT_IS_CALLBACK_SQL: () => 'FALSE',
+}));
+jest.mock('../services/completion-record-invariants', () => ({
+  _private: { internalTestVisitSql: () => 'FALSE' },
+}));
+
+const { readSiteOneProductUse } = require('../services/tech-scorecard-siteone-use');
+const { readArrivalOnTime } = require('../services/tech-scorecard-arrival');
+const { readCloseoutInTwoHours } = require('../services/tech-scorecard-closeout');
+const { readTruck } = require('../services/tech-rewards-scores');
+const { callbackCreditByTechnician } = require('../services/callback-credit');
+const {
+  MonthlyScorecardError,
+  readMonthlyScorecard,
+  readSeasonScorecard,
+} = require('../services/tech-scorecard-v2-monthly');
+
+const TECH_ID = '11111111-1111-4111-8111-111111111111';
+
+describe('tech-scorecard-v2-monthly', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('combines all 6 parts into a Gold monthly score and awards $300 on 3rd straight Gold', async () => {
+    const mockConn = {
+      raw: jest.fn()
+        .mockResolvedValueOnce({ rows: [{ visits: 100 }] }) // rolling callbacks denominator
+        .mockResolvedValueOnce({ rows: [{ total: 5 }] }),   // monthly reviews (4+ -> 100)
+    };
+    callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2/100 -> 100
+    readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 95 });
+    readSiteOneProductUse.mockResolvedValueOnce({ status: 'scored', score: 100 });
+    readTruck.mockResolvedValueOnce(100);
+    readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 90 });
+
+    const res = await readMonthlyScorecard(TECH_ID, '2027-05', { consecutiveGoldPrior: 2 }, mockConn);
+    // (100*25 + 95*20 + 100*20 + 100*15 + 90*10 + 100*10) / 100 = 9800 / 100 = 98
+    expect(res.complete).toBe(true);
+    expect(res.score).toBe(98);
+    expect(res.tier).toBe('gold');
+    expect(res.bonusCents).toBe(30000);
+    expect(res.rollingWindow).toEqual({ month: '2027-05', from: '2027-03-01', to: '2027-05-31' });
+  });
+
+  test('re-weights low_volume productUse and awards 100 for owner_missing closeout', async () => {
+    const mockConn = {
+      raw: jest.fn()
+        .mockResolvedValueOnce({ rows: [{ visits: 50 }] })
+        .mockResolvedValueOnce({ rows: [{ total: 2 }] }), // 2 reviews -> 50
+    };
+    callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 1]])); // 2/100 -> 100
+    readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 80 });
+    readSiteOneProductUse.mockResolvedValueOnce({ status: 'low_volume', score: null });
+    readTruck.mockResolvedValueOnce(null); // low_volume
+    readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'owner_missing', score: null });
+
+    const res = await readMonthlyScorecard(TECH_ID, '2027-03', {}, mockConn);
+    // Active weights: callbacks 25 (100), arrival 20 (80), closeout 10 (100), reviews 10 (50) -> sum = 65
+    // Weighted = 2500 + 1600 + 1000 + 500 = 5600; 5600 / 65 = 86.1538 -> 86.15 (Silver -> $100)
+    expect(res.complete).toBe(true);
+    expect(res.activeWeightSum).toBe(65);
+    expect(res.score).toBe(86.15);
+    expect(res.tier).toBe('silver');
+    expect(res.bonusCents).toBe(10000);
+  });
+
+  test('readSeasonScorecard tracks Gold streak across Mar-Aug and qualifies for $500 top prize at 5+ Gold', async () => {
+    const mockConn = {
+      raw: jest.fn().mockImplementation((sql) => {
+        if (sql.includes('canonical_records')) return Promise.resolve({ rows: [{ visits: 100 }] });
+        return Promise.resolve({ rows: [{ total: 4 }] });
+      }),
+    };
+    callbackCreditByTechnician.mockResolvedValue(new Map([[TECH_ID, 1]]));
+    readArrivalOnTime.mockResolvedValue({ status: 'scored', score: 100 });
+    readSiteOneProductUse.mockResolvedValue({ status: 'scored', score: 100 });
+    readTruck.mockResolvedValue(100);
+    readCloseoutInTwoHours.mockResolvedValue({ status: 'scored', score: 100 });
+
+    const season = await readSeasonScorecard(TECH_ID, 2027, {}, mockConn);
+    expect(season.months).toHaveLength(6);
+    expect(season.months[0].bonusCents).toBe(20000); // Mar: 1st Gold ($200)
+    expect(season.months[1].bonusCents).toBe(20000); // Apr: 2nd Gold ($200)
+    expect(season.months[2].bonusCents).toBe(30000); // May: 3rd straight Gold ($300)
+    expect(season.topPrize).toEqual({
+      qualified: true,
+      goldMonths: 6,
+      scoredMonths: 6,
+      averageScore: 100,
+      prizeCents: 50000,
+      altPaidDaysOff: 2,
+    });
+
+    // Preserving an existing Jan-Feb Gold streak (2 prior) awards $300 in March
+    const carried = await readSeasonScorecard(TECH_ID, 2027, { consecutiveGoldPrior: 2 }, mockConn);
+    expect(carried.months[0].bonusCents).toBe(30000);
+    // Verify review SQL uses earned_at and restricts to PAYOUT_ELIGIBLE_SOURCES
+    const reviewCall = mockConn.raw.mock.calls.find(([sql]) => sql.includes('review_incentive_payouts'));
+    expect(reviewCall[0]).toContain('earned_at');
+    expect(reviewCall[0]).toContain('source = ANY(?)');
+    expect(reviewCall[0]).not.toContain('review_published_at');
+  });
+
+  test('rejects invalid technicianId or year', async () => {
+    await expect(readMonthlyScorecard('bad-id', '2027-03')).rejects.toThrow(MonthlyScorecardError);
+    await expect(readSeasonScorecard(TECH_ID, 1999)).rejects.toThrow(MonthlyScorecardError);
+  });
+});

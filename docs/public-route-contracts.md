@@ -70,7 +70,7 @@ headers" = `Cache-Control: no-store`, `X-Robots-Tag: noindex`,
   - `200 { ok: true, kind, triggered, ... }` — bounded sync completed cleanly (Gmail incremental sync or targeted GBP single-review sync via `syncSingleReview` matching exact location resource and flushing restored/unlinked/low-rating alerts; if `syncSingleReview` returns a Google `404`/`NOT_FOUND` for a known location, falls back within the same 8 s budget to page-1 `syncLocationRecentReviews` returning `fallback: 'location_list'`; falls back to `syncAllReviews` when no review resource name is present), or non-retryable unknown location / unknown payload no-op.
   - `500 { ok: false, error }` — sync rejected, unexpected handler error (`'Internal server error'`), returned an error/skip/incomplete result (including busy location lock or targeted review not yet present on page 1 of `reviews.list`), or exceeded the 8 s ack timeout (retryable by Pub/Sub).
 
-Undecodable token segments (`/api/estimates`, `/api/pay` except `/api/pay/statement`, `/api/public/secure-card`, `/api/public/estimates`, `/api/public/reschedule`, and `/api/public/reservice`): a path segment that does not percent-decode (`/%E0%A4%A`) answers the mount's generic unknown-token 404 (`{ error: 'Estimate not found' }`, `{ error: 'Invoice not found' }` with the `noStore` headers, `{ error: 'Not found' }` on secure-card and the three public picker mounts) from `rejectUndecodablePath` (`server/middleware/reject-undecodable-path.js`, mounted in `server/index.js` before the global `/api/` limiter). It is not counted by any limiter and never reaches the error handler, so the raw segment is not logged. Headers on that answer: `Cache-Control: no-store` and `Referrer-Policy: no-referrer` (a header an earlier guard already stamped stays: the secure-card privacy set, the `noStore` set on pay/reschedule/estimates/reservice, the map proxy set), and never a route's own headers, so a dark route (`darkEstimateRoutePreGuard`, `darkRoutePreGuard`, the secure-card select-plan guard, `reservice` dark guard) and a live one answer an undecodable path identically. A path that decodes but holds a malformed token keeps today's `router.param` / route-level 404 on each mount, unchanged: header-free on `/api/estimates` (except where an earlier guard such as the map proxy stamps its set first), with the `noStore` set on pay/reschedule/estimates/reservice and the privacy set on secure-card. Live behavior change: such a request used to answer 500 from Express's param-decode error, with the raw segment logged. Every other request is untouched.
+Undecodable token segments (`/api/estimates`, `/api/pay` except `/api/pay/statement`, `/api/public/secure-card`, `/api/public/estimates`, `/api/public/reschedule`, `/api/public/reservice`, `/api/rate`, and `/api/review`): a path segment that does not percent-decode (`/%E0%A4%A`) answers the mount's generic unknown-token 404 (`{ error: 'Estimate not found' }`, `{ error: 'Invoice not found' }` with the `noStore` headers, `{ error: 'Not found' }` on secure-card and the three public picker mounts, `{ error: 'Review link not found or expired' }` with the pre-limiter `noStore` headers on `/api/rate` and `/api/review`) from `rejectUndecodablePath` (`server/middleware/reject-undecodable-path.js`, mounted in `server/index.js` before the global `/api/` limiter). It is not counted by any limiter and never reaches the error handler, so the raw segment is not logged. Headers on that answer: `Cache-Control: no-store` and `Referrer-Policy: no-referrer` (a header an earlier guard already stamped stays: the secure-card privacy set, the `noStore` set on pay/reschedule/estimates/reservice/rate/review, the map proxy set), and never a route's own headers, so a dark route (`darkEstimateRoutePreGuard`, `darkRoutePreGuard`, the secure-card select-plan guard, `reservice` dark guard) and a live one answer an undecodable path identically. A path that decodes but holds a malformed token keeps today's `router.param` / route-level 404 (or `/rate` redirect on `/api/rate/:token/go`) on each mount, unchanged: header-free on `/api/estimates` (except where an earlier guard such as the map proxy stamps its set first), with the `noStore` set on pay/reschedule/estimates/reservice/rate/review and the privacy set on secure-card. Live behavior change: such a request used to answer 500 from Express's param-decode error, with the raw segment logged. Every other request is untouched.
 
 Public picker privacy, redaction, rate-limit keys, and slot-route hardening (Phase 2C-2, P1-19):
 - Pre-limiter `noStore` (`Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`) is mounted in `server/index.js` on `/api/public/reschedule` and `/api/public/estimates` ahead of the global `/api/` limiter (alongside `/api/public/reservice`, `/api/public/inspection`, and `/api/public/estimate-assessment`); `estimate-slots-public.js` also stamps `X-Robots-Tag: noindex, nofollow` alongside its existing `Cache-Control: no-cache, no-store, must-revalidate`, `Pragma: no-cache`, and `Referrer-Policy: no-referrer` headers on every response branch.
@@ -9270,19 +9270,21 @@ bad/unknown tokens and while the gate is off. Treat the lead-consultation
 token, the assessment-not-a-win invariant, and the out-of-area/no-booking
 contract as security-critical).
 `/api/reviews/featured` (read-only public featured Google reviews for the
-marketing site — no auth, no token, location filter + limit; reads
+marketing site — no auth, no token, location filter + bounded `limit` clamped to `1..24`, default `6`; reads
 `google_reviews` only).
 `/api/review/:token` (GET + POST; token-gated customer review flow — GET
 returns the review-request context by token. POST is RETIRED (owner ruling
 2026-09-29, the 1-10 rating is gone): it answers 410 Gone with no DB access
 (it used to be an unauthenticated rating write that stamped the click fields and
 fired a referral invite). No auth beyond the review-request token. Baseline guards
-(`server/routes/review-public.js`): `REVIEW_TOKEN_RE` format gate (the
+(`server/index.js` + `server/routes/review-public.js`): pre-limiter `noStore`
+(`no-store`, `noindex`, `no-referrer`) and `rejectUndecodablePath` (generic 404
+`{ error: 'Review link not found or expired' }` for undecodable percent-escape
+segments before Express param decoding or limiters), `REVIEW_TOKEN_RE` format gate (the
 shape `services/review-request.js` mints — 32-64 url-safe chars) via
 `router.param` before any DB read, one generic 404 body for malformed,
-unknown, and expired tokens on GET, a router-wide 30 req/min limiter
-on the shared IPv6-safe `rateLimitKey`, and the shared `noStore` privacy
-headers (`no-store`, `noindex`, `no-referrer`) on every response. The GET
+unknown, and expired tokens on GET, and a router-wide 30 req/min limiter
+on the shared IPv6-safe `rateLimitKey`. The GET
 stamps open state and returns customer name data, so those guards are the
 whole defense.)
 `/api/rate/:token` (+ `/:token/go`) (review-gate; token-scoped thank-you
@@ -9293,12 +9295,18 @@ GATE_REVIEW_DIRECT_LINK says), null for a customer already
 marked as a reviewer — and the page shows one "Open Google" button; going to
 Google is always the customer's own click. `POST /:token/score`, `/:token/submit`
 and `/:token/generate-review` no longer exist (404). Finalized (legacy-rated)
-requests answer `alreadySubmitted` with no button. Router-wide url-safe
-32-64 token param gate (generic 404; malformed tokens on `/go` degrade to
-the /rate page per its every-failure-lands-somewhere contract); the page
-GET carries a 30/min limiter. `/:token/go` is the
+requests answer `alreadySubmitted` with no button. Pre-limiter `noStore`
+(`no-store`, `noindex`, `no-referrer`) and `rejectUndecodablePath` are mounted
+in `server/index.js` before the global `/api/` limiter: undecodable percent-escape
+segments (`/%E0%A4%A`, including on `/go`) return generic `404 { error: 'Review link not found or expired' }`
+with `noStore` headers instead of crashing Express's param decoder with 500 `URIError`
+(explicit undecodable-path exception to the `/go` redirect fallback). For all
+percent-decodable paths, the router-wide url-safe 32-64 token param gate applies
+(generic 404; malformed decodable tokens on `/go` degrade to the `/rate` page per
+its every-failure-lands-somewhere contract); the page GET carries a 30/min limiter
+on `rateLimitKey`. `/:token/go` is the
 tracked redirect (ALWAYS live, not gate-dependent; GATE_REVIEW_DIRECT_LINK now only decides whether ask texts and emails link here or to the /rate thank-you page): the same 32–64 URL-safe token format gate, 30
-req/min per-IP limit, stamps open/click on the review_requests row, stops
+req/min per-IP limit keyed via the shared IPv6-safe `rateLimitKey`, stamps open/click on the review_requests row, stops
 EVERY later review-ask path for the customer in one click (`ReviewService.stopFutureAsks`: the clicked request's cadence and any active/deferred cadence, a cadence parked for visit-summary recovery, queued one-off asks, due Day-3 follow-ups; run best-effort under the per-customer `review-send:<customerId>` lock with a bounded ~2 s wait; the stamp/claim lands first and every review sender re-checks `redirected_at` at SEND time (`services/review-click-guard.js`), so the customer is never kept from Google: `/go` always 302s once the click is recorded. A send already past its guard when the click lands may still deliver that one in-flight text), fire-and-forgets the referral invite
 email on the FIRST tracked click only (`sendReferralInviteEmail`, trigger
 `google_review_click`, once per customer; owner ruling 2026-09-29; never
@@ -9592,7 +9600,8 @@ What the $5 ledger covers: GPT-Live voice minutes only (the session cap plus clo
 usage OpenAI reports). It does NOT count the brain's model requests. Those are separate spend (the text model the brain calls,
 billed by that model's own provider), outside the dollar ledger and not stopped by it: they are bounded only by count, at
 most 15 asks a call and 45 provider requests a call (3 model rounds an ask), and the 20 s hard deadline of each ask. The $5 ledger
-therefore is not a cap on total spend with `GATE_VOICE_GPT_LIVE_TOOLS` on; the brain's requests add on top of it.
+Therefore is not a cap on total spend with `GATE_VOICE_GPT_LIVE_TOOLS` on; the brain's requests add on top of it.
+**Production GPT-Live Marin (`/ws/voice-live/{CallSid}/{token}` with `LIVE_PROD_TOKEN_AUDIENCE`, behind `GATE_VOICE_GPT_LIVE_PRODUCTION` === `'true'`):** Partitioned from the sandbox by token audience (`LIVE_PROD_TOKEN_AUDIENCE` vs `LIVE_TOKEN_AUDIENCE`), `call_log` source (production rejects internal sources `INTERNAL_CALL_SOURCES`), `metadata.gpt_live.mode === 'production'`, and `voice_gpt_live_ledger.mode = 'production'` (migration `20261129040000_voice_gpt_live_ledger_mode`, ET calendar-month cap `VOICE_GPT_LIVE_MONTHLY_BUDGET_USD`, default `$50` under advisory lock `voice_gpt_live_prod_budget`). Upgrade also requires `VOICE_RELAY_ENABLED=true`, `GATE_VOICE_AI_AGENT=true`, `GATE_VOICE_GPT_LIVE_PRODUCTION=true`, and `OPENAI_API_KEY`, then starts `runLiveBridge` with `mode: 'production'` (`sessionKey`/`sessionGeneration` from `parseCallTokenMeta(token)`).
 Reply delay and cost land on `call_log.metadata.gpt_live`; the call's words are never stored.)
 `/api/webhooks/twilio/tech-voice` (POST; machine-to-machine TwiML webhook —
 the voice URL of the staff-only "Waves Tech" voice line, `TECH_VOICE_NUMBER`,
@@ -9736,6 +9745,24 @@ at most ONE SMS through `sendCustomerMessage` (`purpose: 'missed_call_followup'`
 `customerInitiated: true`); off ⇒ zero DB queries and zero sends.
 Any change to the claim, the owner fence, the reconnect fence, the sandbox
 branch, the wrap-up generation/eligibility fence, or what the whisper may speak is security-critical).
+`/api/webhooks/twilio/live-complete` (POST; machine-to-machine TwiML webhook —
+the `<Connect action>` Twilio calls when a production GPT-Live `<Stream>`
+session ends, routed from `/voice` or `/call-complete` under
+`GATE_VOICE_GPT_LIVE_PRODUCTION`). Twilio-signature validated at the
+`/api/webhooks/twilio` mount. Payload: standard Twilio voice-webhook form fields
+(`CallSid`, `ErrorCode`, `SessionStatus`/`StreamStatus`, `CallStatus`).
+Reads the call's persisted `metadata.gpt_live` and `metadata.gpt_live_handoff`
+under a 1.5s deadline (`CallSid` alone controls lookup), and refuses
+`INTERNAL_CALL_SOURCES` / `collections_voice` rows with bare `<Hangup/>`: (1) when
+`gpt_live_handoff.reason === 'transfer'`, hands off cleanly to staff once via
+`appendRelayTransfer` (atomic one-ring claim + owner fence, failing open to
+voicemail when unconfirmed or no staff numbers exist); (2) on Twilio
+stream/error failure, `gpt_live.failed === true`, an unadmitted `in-progress`
+stream, or an unconfirmed row read mid-call, stamps `voicemail` (bounded, never
+clobbering terminal AI outcomes), queues inbox sync, and returns Waves
+voicemail `<Record>` (`?lang=es` preserved); (3) on normal completion, queues
+inbox sync and answers bare `<Response/>` — never invokes
+`confirmRelayCompleteForWrapup` (owner 2026-11-29 ruling).
 `/api/public/secure-card/:token` (+ `/:token/complete`, `/:token/select-plan`, `/:token/replace-intent`) (GET + POST;
 "secure your appointment" card-on-file capture page for the
 appointment-card-request funnel — ALSO serves the standalone "set up

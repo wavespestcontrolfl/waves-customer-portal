@@ -25,7 +25,8 @@
 const logger = require('../logger');
 const {
   RELAY_WS_PATH, parsePrompt, isRelayEnabled, maskPhone, verifyCallToken, CALL_TOKEN_TTL_MS,
-  VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE,
+  VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, isInternalCallSource,
+  LIVE_TOKEN_AUDIENCE, LIVE_PROD_TOKEN_AUDIENCE, parseCallTokenMeta,
 } = require('./relay-protocol');
 
 // VOICE_RELAY_ENABLED check lives in relay-protocol (single source of truth,
@@ -183,7 +184,7 @@ function parseLivePath(pathname) {
   }
 }
 
-// The stamp the cell route wrote on a sandbox-sourced row, or null.
+// The stamp the cell route or webhook wrote on an eligible call_log row, or null.
 // The stamp read is bounded: a stalled pool must not leave the handshake
 // pending (the bridge's own start deadline only begins once the socket is
 // accepted). Past it the upgrade is refused before any token burn.
@@ -203,14 +204,54 @@ async function readLiveStamp(callSid, deadlineMs) {
     clearTimeout(timer);
     read.catch(() => {}); // a late loser never surfaces as unhandled
   }
-  if (!row || row.source !== VOICE_RELAY_SANDBOX_SOURCE) return null;
+  if (!row) return null;
   let meta = row.metadata;
   if (typeof meta === 'string') {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
   const live = meta && meta.gpt_live;
   if (!live || typeof live !== 'object') return null;
-  return { voice: String(live.voice || ''), cell: String(live.cell || ''), tokenDigest: String(live.stream_token_sha256 || '') };
+  const isSandboxRow = row.source === VOICE_RELAY_SANDBOX_SOURCE && live.mode !== 'production';
+  const isProdRow = !isInternalCallSource(row.source) && row.source !== 'collections_voice' && live.mode === 'production';
+  if (!isSandboxRow && !isProdRow) return null;
+  return {
+    mode: isProdRow ? 'production' : 'sandbox',
+    voice: String(live.voice || ''),
+    cell: String(live.cell || ''),
+    language: live.language ? String(live.language) : null,
+    tokenDigest: String(live.stream_token_sha256 || ''),
+  };
+}
+
+function isLiveUpgradeAuthorized(stamp, isProdToken) {
+  if (!stamp) return false;
+  const gates = require('../../config/feature-gates');
+  if (isProdToken) {
+    return stamp.mode === 'production'
+      && isEnabled()
+      && Boolean(gates.isEnabled?.('voiceAiAgent'))
+      && Boolean(gates.voiceGptLiveProductionLive?.())
+      && Boolean(process.env.OPENAI_API_KEY);
+  }
+  return stamp.mode === 'sandbox' && Boolean(gates.voiceGptLiveTestLive?.());
+}
+
+function buildLiveBridgeParams(callSid, stamp, token, isProdToken) {
+  if (!isProdToken) {
+    return { callSid, voice: stamp.voice, cell: stamp.cell };
+  }
+  const tokenMeta = parseCallTokenMeta(token);
+  const sessionKey = (tokenMeta && tokenMeta.nonce) || null;
+  const sessionGeneration = sessionKey ? (parseInt(sessionKey.slice(0, 12), 16) || null) : null;
+  return {
+    callSid,
+    voice: stamp.voice || 'marin',
+    cell: 'prod',
+    mode: 'production',
+    sessionKey,
+    sessionGeneration,
+    language: stamp.language || null,
+  };
 }
 
 // Twilio signs the Media Streams handshake: X-Twilio-Signature over the exact
@@ -248,7 +289,9 @@ async function handleLiveUpgrade(req, socket, head, pathname) {
     logger.warn('[voice-live] rejected ws upgrade: missing/invalid Twilio signature');
     return destroySocket(socket);
   }
-  if (!verifyCallToken(parsed.token, parsed.callSid, { audience: require('./relay-protocol').LIVE_TOKEN_AUDIENCE })) {
+  const isSandboxToken = verifyCallToken(parsed.token, parsed.callSid, { audience: LIVE_TOKEN_AUDIENCE });
+  const isProdToken = !isSandboxToken && verifyCallToken(parsed.token, parsed.callSid, { audience: LIVE_PROD_TOKEN_AUDIENCE });
+  if (!isSandboxToken && !isProdToken) {
     logger.warn('[voice-live] rejected ws upgrade: missing/invalid per-call token');
     return destroySocket(socket);
   }
@@ -260,12 +303,12 @@ async function handleLiveUpgrade(req, socket, head, pathname) {
   const authEnds = Date.now() + LIVE_UPGRADE_AUTH_MS;
   try {
     const stamp = await readLiveStamp(callSid, LIVE_UPGRADE_AUTH_MS);
-    if (!stamp || !require('../../config/feature-gates').voiceGptLiveTestLive()) {
-      logger.warn(`[voice-live] rejected ws upgrade: not a stamped sandbox call, or gate off callSid=${callSid}`);
+    if (!isLiveUpgradeAuthorized(stamp, isProdToken)) {
+      logger.warn(`[voice-live] rejected ws upgrade: mode/gate mismatch or inactive callSid=${callSid}`);
       return destroySocket(socket);
     }
     if (!isStampedToken(stamp, token)) {
-      logger.warn(`[voice-live] rejected ws upgrade: not the token the cell route issued callSid=${callSid}`);
+      logger.warn(`[voice-live] rejected ws upgrade: not the token the route issued callSid=${callSid}`);
       return destroySocket(socket);
     }
     const burnBudget = authEnds - Date.now();
@@ -278,7 +321,8 @@ async function handleLiveUpgrade(req, socket, head, pathname) {
       liveWss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
     }
     const { runLiveBridge } = require('./live-bridge');
-    return liveWss.handleUpgrade(req, socket, head, (ws) => runLiveBridge(ws, { callSid, voice: stamp.voice, cell: stamp.cell }));
+    const bridgeParams = buildLiveBridgeParams(callSid, stamp, token, isProdToken);
+    return liveWss.handleUpgrade(req, socket, head, (ws) => runLiveBridge(ws, bridgeParams));
   } catch (e) {
     logger.warn(`[voice-live] rejected ws upgrade: ${e.message} callSid=${callSid}`);
     return destroySocket(socket);
