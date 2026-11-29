@@ -1768,7 +1768,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
         firstName: prompt.firstName,
         emailId: email.id,
         email,
-        labelFactsSection: prompt.labelFactsSection || '',
+        labelFactsSection: prompt.labelFactsSection,
       });
       if (verdict.refuse) {
         await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })

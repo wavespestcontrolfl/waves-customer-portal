@@ -133,6 +133,56 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     expect(res.block).not.toContain('X99');
   });
 
+  test('restricts county fallback to countywide rows so municipal overrides never leak to countywide inquiries', async () => {
+    jest.spyOn(speciesCatalog, 'resolveName').mockReturnValue(null);
+    const northPortRow = {
+      jurisdiction_id: 'north-port',
+      jurisdiction_name: 'City of North Port',
+      county: 'Sarasota',
+      municipality: 'North Port',
+      version: 2,
+      public_summary: 'North Port municipal fertilizer blackout rule applies inside North Port city limits.',
+    };
+    const sarasotaCountyRow = {
+      jurisdiction_id: 'sarasota-county',
+      jurisdiction_name: 'Sarasota County',
+      county: 'Sarasota',
+      municipality: null,
+      version: 2,
+      public_summary: 'Sarasota County countywide blackout applies June 1 through September 30.',
+    };
+
+    // Municipal row listed BEFORE countywide row: county inquiry must select countywide row, not North Port.
+    const dbBoth = makeDb({ jurisdictionRows: [northPortRow, sarasotaCountyRow] });
+    const countyRes = await bridge.searchCustomerSafeKnowledge({
+      query: 'What are the Sarasota County summer fertilizer blackout rules?',
+      locationHint: 'Sarasota, FL',
+      db: dbBoth,
+    });
+    expect(countyRes.items).toHaveLength(1);
+    expect(countyRes.items[0].sourceId).toBe('sarasota-county');
+    expect(countyRes.block).toContain('Sarasota County countywide blackout');
+    expect(countyRes.block).not.toContain('North Port');
+
+    // When ONLY a municipal row exists (no countywide row), Sarasota County inquiry returns empty instead of leaking North Port.
+    const dbMuniOnly = makeDb({ jurisdictionRows: [northPortRow] });
+    const emptyRes = await bridge.searchCustomerSafeKnowledge({
+      query: 'What are the Sarasota County summer fertilizer blackout rules?',
+      locationHint: 'Sarasota, FL',
+      db: dbMuniOnly,
+    });
+    expect(emptyRes.items).toEqual([]);
+
+    // Explicit North Port inquiry still picks the North Port municipal override.
+    const muniRes = await bridge.searchCustomerSafeKnowledge({
+      query: 'What are the North Port summer fertilizer blackout rules?',
+      locationHint: 'North Port, FL',
+      db: makeDb({ jurisdictionRows: [sarasotaCountyRow, northPortRow] }),
+    });
+    expect(muniRes.items).toHaveLength(1);
+    expect(muniRes.items[0].sourceId).toBe('north-port');
+  });
+
   test('never queries kb rows while KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES is empty', async () => {
     jest.spyOn(speciesCatalog, 'resolveName').mockReturnValue(null);
     const db = makeDb();

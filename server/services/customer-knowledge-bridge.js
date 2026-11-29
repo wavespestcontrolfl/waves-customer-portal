@@ -138,10 +138,17 @@ function matchJurisdictionRow(rows, query, locationHint) {
     newest.set(r.jurisdiction_id, r);
   }
   const candidates = [...newest.values()];
-  // Prefer municipality match, then county match.
-  const muniMatch = candidates.find((r) => r.municipality && haystack.includes(String(r.municipality).toLowerCase()));
+  // Prefer exact municipality match; fall back ONLY to countywide rows (no municipality).
+  const muniMatch = candidates.find((r) => {
+    const muni = String(r.municipality || '').trim().toLowerCase();
+    return muni && haystack.includes(muni);
+  });
   if (muniMatch) return muniMatch;
-  const countyMatch = candidates.find((r) => r.county && haystack.includes(String(r.county).toLowerCase()));
+  const countyMatch = candidates.find((r) => {
+    const muni = String(r.municipality || '').trim();
+    const county = String(r.county || '').trim().toLowerCase();
+    return !muni && county && haystack.includes(county);
+  });
   if (countyMatch) return countyMatch;
   return null;
 }
