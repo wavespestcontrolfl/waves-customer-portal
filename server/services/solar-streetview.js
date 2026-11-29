@@ -9,10 +9,10 @@
  *  - Monthly per-SKU call caps sit safely below Google Maps Platform's
  *    10,000/month free tiers (default 8,000/month each) and are reserved
  *    atomically in Postgres (`public_llm_daily_usage`, keyed by SKU bucket and
- *    UTC billing month start date) so counts persist across restarts and
- *    multiple replicas. In production, DB reservation failures fail closed;
- *    in non-production/test environments without a live DB, an in-memory
- *    fallback counter is used.
+ *    Pacific US billing month start date in `America/Los_Angeles`) so counts
+ *    persist across restarts and multiple replicas. In production, DB
+ *    reservation failures fail closed; in non-production/test environments
+ *    without a live DB, an in-memory fallback counter is used.
  *  - Every network call is timeout-guarded and returns `null` on 403/404/429,
  *    quota exhaustion, or transport failure without breaking the quote flow.
  *  - API keys are never logged or returned to callers.
@@ -43,9 +43,16 @@ const monthlyState = {
   streetView: 0,
 };
 
+const PACIFIC_MONTH_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  year: 'numeric',
+  month: '2-digit',
+});
+
 function currentMonthKey(now = new Date()) {
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const parts = PACIFIC_MONTH_FORMATTER.formatToParts(now);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
   return `${year}-${month}`;
 }
 

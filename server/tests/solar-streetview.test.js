@@ -159,29 +159,37 @@ describe('fetchSolarBuildingInsights', () => {
     expect(await fetchSolarBuildingInsights(27.3, -82.5)).toBeNull();
   });
 
-  it('enforces the free-tier monthly safety cap and resets on a new month', async () => {
+  it('enforces the free-tier monthly safety cap and resets at Pacific midnight (not UTC)', async () => {
     expect(DEFAULT_SOLAR_MONTHLY_CAP).toBeLessThan(10000);
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       status: 200,
       json: async () => ({
-        solarPotential: { wholeRoofStats: { areaMeters2: 100 } },
+        solarPotential: { buildingStats: { groundAreaMeters2: 100 } },
       }),
     });
 
-    const nov = new Date('2026-11-15T12:00:00Z');
-    const dec = new Date('2026-12-01T00:05:00Z');
+    const novMid = new Date('2026-11-15T12:00:00Z');
+    // Dec 1 03:00 UTC is Nov 30 19:00 PST — still Google's November billing month
+    const utcDecBeforePacificMidnight = new Date('2026-12-01T03:00:00Z');
+    // Dec 1 08:05 UTC is Dec 1 00:05 PST — rolled into Google's December billing month
+    const decAfterPacificMidnight = new Date('2026-12-01T08:05:00Z');
 
-    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: nov })).not.toBeNull();
-    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: nov })).not.toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: novMid })).not.toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: novMid })).not.toBeNull();
     // 3rd call in November is blocked before fetch
-    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: nov })).toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: novMid })).toBeNull();
+    // Still blocked after UTC midnight while Pacific time is still Nov 30
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: utcDecBeforePacificMidnight })).toBeNull();
     expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(mockDbCounts.get(`${SOLAR_QUOTA_BUCKET}|2026-11-01`)).toBe(2);
+    expect(mockDbCounts.get(`${SOLAR_QUOTA_BUCKET}|2026-12-01`)).toBeUndefined();
 
-    // Month rollover resets the counter
-    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: dec })).not.toBeNull();
+    // Pacific midnight rollover resets the counter into December
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: decAfterPacificMidnight })).not.toBeNull();
     expect(global.fetch).toHaveBeenCalledTimes(3);
-    expect(getMonthlyUsage(dec).solar).toBe(1);
+    expect(mockDbCounts.get(`${SOLAR_QUOTA_BUCKET}|2026-12-01`)).toBe(1);
+    expect(getMonthlyUsage(decAfterPacificMidnight).solar).toBe(1);
   });
 
   it('returns null without calling fetch when coordinates or API key are missing', async () => {
