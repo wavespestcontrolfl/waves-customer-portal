@@ -146,6 +146,14 @@ function signingLine(agreement) {
   if (agreement.state === 'awaiting') return `Agreement awaiting signature since ${readinessDate(agreement.since)}`;
   return 'Ready: the customer can sign on the proposal page. Agreement not started';
 }
+function termsConflictTarget(agreement) {
+  if (agreement?.signingBlocked !== 'terms_conflict') return null;
+  if (agreement.field === 'buildingUse') {
+    return { section: 'scope', label: 'Fix building use in Scope' };
+  }
+  const fieldLabel = agreement.field === 'paymentTerms' ? 'payment terms' : 'contract terms';
+  return { section: 'terms', label: `Open Terms to fix ${fieldLabel}` };
+}
 function firstVisitLine(firstVisit) {
   if (firstVisit.state === 'online') return 'The customer books it online after signing.';
   if (firstVisit.state === 'booked') {
@@ -2374,6 +2382,21 @@ function CommercialProposalEditor() {
                   <div>
                     <div className="font-medium text-zinc-500">Online signing</div>
                     <div data-testid="proposal-agreement-status" className="text-zinc-900">{signingLine(commercialAgreement)}</div>
+                    {termsConflictTarget(commercialAgreement) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="mt-2"
+                        data-testid="proposal-fix-terms-conflict"
+                        onClick={() => {
+                          const target = termsConflictTarget(commercialAgreement);
+                          if (target) setOpenSections((prev) => ({ ...prev, [target.section]: true }));
+                        }}
+                      >
+                        {termsConflictTarget(commercialAgreement).label}
+                      </Button>
+                    )}
                   </div>
                 )}
                 {firstVisit && (

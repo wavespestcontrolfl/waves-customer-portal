@@ -217,6 +217,7 @@ function EstimateLink({ bid, estimate, busy, save }) {
           </Field>
         </div>
         <Button variant="secondary" disabled={busy || searching || query.trim().length < 2} onClick={search}>Search estimates</Button>
+        <Link className="pb-1 text-ui-body underline" to="/admin/estimates">Create commercial proposal</Link>
       </div>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       {found && found.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
