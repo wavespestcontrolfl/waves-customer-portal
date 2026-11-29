@@ -1297,46 +1297,84 @@ router.post('/sync', async (req, res, next) => {
 // GBP LOCATION DATA — via Places API
 // =========================================================================
 
-// GET /api/admin/reviews/gbp-locations — all location details from Places API
+async function resolvePlacesPhoto(photo, apiKey) {
+  if (!photo?.name) return null;
+  try {
+    const mediaRes = await fetch(
+      `https://places.googleapis.com/v1/${photo.name}/media?maxWidthPx=800&skipHttpRedirect=true`,
+      { headers: { 'X-Goog-Api-Key': apiKey } }
+    );
+    if (!mediaRes.ok) return null;
+    const media = await mediaRes.json();
+    if (!media?.photoUri) return null;
+    return {
+      url: media.photoUri,
+      width: photo.widthPx,
+      height: photo.heightPx,
+      attributions: photo.authorAttributions || [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+// GET /api/admin/reviews/gbp-locations — all location details from Places API (New)
 router.get('/gbp-locations', async (req, res, next) => {
   try {
     const GOOGLE_KEY = process.env.GOOGLE_MAPS_API_KEY;
     if (!GOOGLE_KEY) return res.status(503).json({ error: 'GOOGLE_MAPS_API_KEY not configured' });
-    const fields = 'name,formatted_address,formatted_phone_number,opening_hours,website,photos,types,business_status,url,rating,user_ratings_total';
+    const fieldMask = [
+      'displayName',
+      'formattedAddress',
+      'nationalPhoneNumber',
+      'regularOpeningHours',
+      'currentOpeningHours',
+      'websiteUri',
+      'photos',
+      'types',
+      'businessStatus',
+      'googleMapsUri',
+      'rating',
+      'userRatingCount',
+    ].join(',');
 
     const locations = [];
     for (const loc of WAVES_LOCATIONS) {
       if (!loc.googlePlaceId) continue;
       try {
-        const r = await fetch(`https://maps.googleapis.com/maps/api/place/details/json?place_id=${loc.googlePlaceId}&fields=${fields}&key=${GOOGLE_KEY}`);
-        const data = await r.json();
-        if (data.status !== 'OK') continue;
-        const p = data.result;
+        const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(loc.googlePlaceId)}`, {
+          headers: {
+            'X-Goog-Api-Key': GOOGLE_KEY,
+            'X-Goog-FieldMask': fieldMask,
+          },
+        });
+        if (!r.ok) continue;
+        const p = await r.json();
 
-        // Build photo URLs
-        const photos = (p.photos || []).map(photo => ({
-          url: `https://maps.googleapis.com/maps/api/place/photo?maxwidth=800&photo_reference=${photo.photo_reference}&key=${GOOGLE_KEY}`,
-          width: photo.width,
-          height: photo.height,
-          attributions: photo.html_attributions,
-        }));
+        // Resolve photo media server-side (skipHttpRedirect=true) so the server
+        // API key is never exposed in photo URLs returned to the browser.
+        const resolvedPhotos = await Promise.all(
+          (p.photos || []).map(photo => resolvePlacesPhoto(photo, GOOGLE_KEY))
+        );
+        const photos = resolvedPhotos.filter(Boolean);
 
         // Parse hours
-        const hours = (p.opening_hours?.weekday_text || []);
+        const hours = p.regularOpeningHours?.weekdayDescriptions || [];
+        const openNow = p.currentOpeningHours?.openNow ?? p.regularOpeningHours?.openNow;
 
         locations.push({
           id: loc.id,
-          name: p.name,
-          address: p.formatted_address,
-          phone: p.formatted_phone_number,
-          website: p.website,
-          mapsUrl: p.url,
-          status: p.business_status,
+          name: p.displayName?.text || null,
+          address: p.formattedAddress,
+          phone: p.nationalPhoneNumber,
+          website: p.websiteUri,
+          mapsUrl: p.googleMapsUri,
+          status: p.businessStatus,
           rating: p.rating,
-          totalReviews: p.user_ratings_total,
+          totalReviews: p.userRatingCount,
           types: p.types,
           hours,
-          openNow: p.opening_hours?.open_now,
+          openNow,
           photos,
           reviewUrl: loc.googleReviewUrl,
           placeId: loc.googlePlaceId,
