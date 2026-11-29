@@ -1094,6 +1094,9 @@ app.use('/api/leads', leadIntakeLimiter, require('./routes/lead-webhook'));
 // Bilingual AI voice agent posts captured leads here (fail-closed shared-secret
 // auth inside the route). JSON body — mounted after express.json above.
 app.use('/api/webhooks/voice-agent', require('./routes/webhooks-voice-agent'));
+// Google Cloud Pub/Sub push webhook for Gmail & GBP instant alerts (fail-closed
+// token auth inside the route, gated by GATE_GOOGLE_PUBSUB_ALERTS).
+app.use('/api/webhooks/google-pubsub', require('./routes/webhooks-google-pubsub'));
 app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);

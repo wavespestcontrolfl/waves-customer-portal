@@ -11219,6 +11219,24 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // =========================================================================
+  // DAILY 5:15 AM ET — Renew Gmail Pub/Sub watch (expires every 7 days)
+  // Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default). Outside all
+  // restart blackout windows (3:50-4:20, 6:40-7:15 Mon, 8:40-9:40).
+  // =========================================================================
+  cron.schedule('15 5 * * *', async () => {
+    const { isGooglePubsubAlertsLive } = require('../config/feature-gates');
+    if (!isGooglePubsubAlertsLive()) return;
+    try {
+      await runExclusive('gmail-pubsub-watch-renew', async () => {
+        const { renewGmailWatch } = require('./google-pubsub-alerts');
+        await renewGmailWatch();
+      });
+    } catch (err) {
+      logger.error(`[google-pubsub] Daily Gmail watch renewal failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   logger.info('Scheduled jobs initialized');
 }
 
