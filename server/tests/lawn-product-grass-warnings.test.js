@@ -3,6 +3,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/lawn-grass-context', () => ({
   grassTypeLabel: (t) => ({ st_augustine: 'St. Augustine', bermuda: 'Bermuda', zoysia: 'Zoysia', bahia: 'Bahia' }[t] || null),
+  recordedGrassNamesBahia: (p, l) => [p?.grass_type, p?.track_key, l].some((v) => /bahia/i.test(String(v || ''))),
 }));
 jest.mock('../services/estimate-lawn-limits', () => ({
   loadLawnLimitFlags: jest.fn(),
@@ -60,17 +61,19 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(ctx.rules, 'Tribute Total WDG')).toEqual([]);
   });
 
-  test('Zoysia lawns warn on Waves-policy Atrazine, Segment II, and Zoysia-specific Fusilade II / Recognition 2(ee) cautions', () => {
+  test('Zoysia lawns warn on Waves-policy Atrazine, Segment II, Dismiss Zoysia cultivars, and Zoysia-specific Fusilade II / Recognition 2(ee) cautions', () => {
     const ctx = activeGrassProductRules({ grassType: 'zoysia' });
     expect(matchMessages(ctx.rules, 'Atrazine 4L')[0]).toMatch(/Zoysia/i);
     expect(matchMessages(ctx.rules, 'Segment II Herbicide')[0]).toMatch(/Zoysia/i);
+    expect(matchMessages(ctx.rules, 'Dismiss 64 oz')[0]).toMatch(/Zoysia/i);
     expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/Zoysiagrass/i);
     expect(matchMessages(ctx.rules, 'Fusilade II Post Emergent Liquid Herbicide')[0]).toMatch(/injure Zoysia if used alone.*2\(ee\)/i);
   });
 
-  test('St. Augustine warns on Drive XLR8, Monument, Tribute Total, Segment II, SpeedZone Floratam/Bitterblue cultivars, and Recognition/Fusilade; Celsius warns ONLY when carpetgrass is noted', () => {
+  test('St. Augustine warns on Drive XLR8, Monument, Tribute Total, Segment II, SpeedZone Floratam/Bitterblue cultivars, and Recognition/Fusilade; Celsius and Blindside warn when carpetgrass is noted', () => {
     const clean = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: [] });
     expect(matchMessages(clean.rules, 'Celsius WG')).toEqual([]);
+    expect(matchMessages(clean.rules, 'Blindside Herbicide')).toEqual([]);
     expect(matchMessages(clean.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Monument 75WG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Tribute Total WDG')[0]).toMatch(/St\. Augustine/i);
@@ -81,6 +84,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
 
     const carpetgrass = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: ['carpetgrass'] });
     expect(matchMessages(carpetgrass.rules, 'Celsius WG')[0]).toMatch(/carpetgrass/i);
+    expect(matchMessages(carpetgrass.rules, 'Blindside Herbicide')[0]).toMatch(/carpetgrass/i);
   });
 
   test('Mixed-lawn patches propagate Drive XLR8 + Celsius warnings on Bermuda with carpetgrass and Zoysia with bahiagrass', () => {
@@ -197,5 +201,16 @@ describe('grassBriefWarnings & DB loaders', () => {
     }, multiPrimaryKnex);
     expect(multiMatched.grassLabel).toBe('St. Augustine');
     expect(loadLawnLimitFlags).toHaveBeenLastCalledWith('c1', 'prop-primary', multiPrimaryKnex);
+
+    loadLawnLimitFlags.mockResolvedValue({ grassKey: 'st_augustine', otherGrasses: [] });
+    const conflictingBahiaKnex = jest.fn((table) => ({
+      where: () => ({
+        first: async () => (table === 'customer_turf_profiles' ? { grass_type: 'st_augustine', track_key: 'bahia' } : null),
+      }),
+    }));
+    const conflictCtx = await buildGrassProductWarningContext({ id: 'v-conflict', customer_id: 'c1' }, conflictingBahiaKnex);
+    expect(conflictCtx.otherGrasses).toContain('bahiagrass');
+    expect(matchMessages(conflictCtx.rules, 'Celsius WG')[0]).toMatch(/Bahia/i);
+    expect(matchMessages(conflictCtx.rules, 'Drive XLR8')[0]).toMatch(/St\. Augustine/i);
   });
 });

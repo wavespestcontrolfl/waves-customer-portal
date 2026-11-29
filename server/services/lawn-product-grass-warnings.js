@@ -13,7 +13,7 @@
  */
 
 const logger = require('./logger');
-const { grassTypeLabel } = require('./lawn-grass-context');
+const { grassTypeLabel, recordedGrassNamesBahia } = require('./lawn-grass-context');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
 const { loadLawnLimitFlags } = require('./estimate-lawn-limits');
 
@@ -48,11 +48,15 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     key: 'blindside',
     shortName: 'Blindside',
     pattern: '\\bblindside\\b',
-    restrictOn: Object.freeze(['bahia']),
+    restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
     restrictedMessage: 'Blindside: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.',
+    restrictedByGrass: Object.freeze({
+      bahia: 'Blindside: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.',
+      carpetgrass: 'Blindside: NOT labeled for carpetgrass (severe turf injury). Do not spray on carpetgrass patches.',
+    }),
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: Blindside is NOT labeled for Bahiagrass.',
+    unknownGrassMessage: 'Check grass first: Blindside is NOT labeled for Bahiagrass or carpetgrass.',
   }),
   Object.freeze({
     key: 'atrazine',
@@ -176,8 +180,11 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
     restrictedMessage: '',
-    cautionMessage: 'Dismiss: apply under 85°F only; can cause temporary discoloration on St. Augustine and Bahia.',
-    unknownGrassMessage: 'Check grass & heat: Dismiss must be applied under 85°F and can discolor St. Augustine or Bahia.',
+    cautionByGrass: Object.freeze({
+      zoysia: 'Dismiss: apply under 85°F only; can cause temporary discoloration on susceptible Zoysia cultivars.',
+    }),
+    cautionMessage: 'Dismiss: apply under 85°F only; can cause temporary discoloration on St. Augustine, susceptible Zoysia cultivars, and Bahia.',
+    unknownGrassMessage: 'Check grass & heat: Dismiss must be applied under 85°F and can discolor St. Augustine, susceptible Zoysia, or Bahia.',
   }),
 ]);
 
@@ -338,16 +345,34 @@ async function resolveVerifiedProfilePropertyId(svc, knex) {
   return { matched, verifiedPropertyId: matched ? verifiedPropertyId : null };
 }
 
+async function mergeConflictingBahiaSignal(customerId, grassType, otherGrasses, knex) {
+  if (grassType === 'bahia' || otherGrasses.includes('bahiagrass') || typeof knex !== 'function') {
+    return { grassType, otherGrasses };
+  }
+  const profile = await knex('customer_turf_profiles')
+    .where({ customer_id: customerId, active: true })
+    .first('grass_type', 'track_key')
+    .catch(() => null);
+  const legacy = profile?.grass_type || profile?.track_key
+    ? null
+    : (await knex('customers').where({ id: customerId }).first('lawn_type').catch(() => null))?.lawn_type;
+  if (!recordedGrassNamesBahia(profile, legacy)) {
+    return { grassType, otherGrasses };
+  }
+  return {
+    grassType: grassType || 'bahia',
+    otherGrasses: grassType ? [...otherGrasses, 'bahiagrass'] : otherGrasses,
+  };
+}
+
 async function loadVisitGrassProfile(svc, knex) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
     const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
     if (!matched) return { grassType: null, otherGrasses: [] };
     const flags = await loadLawnLimitFlags(svc.customer_id, verifiedPropertyId, knex);
-    return {
-      grassType: flags?.grassKey || null,
-      otherGrasses: Array.isArray(flags?.otherGrasses) ? flags.otherGrasses : [],
-    };
+    const otherGrasses = Array.isArray(flags?.otherGrasses) ? flags.otherGrasses : [];
+    return await mergeConflictingBahiaSignal(svc.customer_id, flags?.grassKey || null, otherGrasses, knex);
   } catch (err) {
     logger.warn?.(`[lawn-product-grass-warnings] profile load skipped for visit ${svc?.id}: ${err.message}`);
     return { grassType: null, otherGrasses: [] };
