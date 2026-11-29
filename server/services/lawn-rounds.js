@@ -6,7 +6,8 @@
 // calendar dates that repeat every year; a round ends the day before the next
 // one starts. Rounds 1-8 are 40 days and round 9 is 45 days in a non-leap
 // year; Feb 29 only makes round 2 one day longer.
-const { parseETDateTime, etParts, etDateString, addETDays } = require('../utils/datetime-et');
+const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 
 const LAWN_ROUNDS_9 = 'lawn_rounds_9';
 const ROUNDS_PER_YEAR = 9;
@@ -35,22 +36,30 @@ function dateOnly(value) {
   return String(value).slice(0, 10);
 }
 
-function etNoon(dateStr) {
-  return parseETDateTime(`${dateStr}T12:00`);
+function parseYmdParts(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return [y, m, d];
 }
 
 function addDays(dateStr, days) {
-  return etDateString(addETDays(etNoon(dateStr), days));
+  const [y, m, d] = parseYmdParts(dateStr);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return ymd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+function weekdayOf(dateStr) {
+  const [y, m, d] = parseYmdParts(dateStr);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
 function diffDays(fromStr, toStr) {
-  const [fy, fm, fd] = fromStr.split('-').map(Number);
-  const [ty, tm, td] = toStr.split('-').map(Number);
+  const [fy, fm, fd] = parseYmdParts(fromStr);
+  const [ty, tm, td] = parseYmdParts(toStr);
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
 }
 
 function isValidDateStr(dateStr) {
-  return typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) && !isNaN(etNoon(dateStr).getTime());
+  return validDateOnly(dateStr);
 }
 
 // First day of a round in a program year.
@@ -106,8 +115,8 @@ function lawnRoundDate(anchorDateStr, i = 0) {
   const length = diffDays(start, end) + 1;
 
   const targetStr = addDays(start, Math.min(offset, length - 1));
-  const wantWeekday = etParts(etNoon(anchor)).dayOfWeek;
-  const haveWeekday = etParts(etNoon(targetStr)).dayOfWeek;
+  const wantWeekday = weekdayOf(anchor);
+  const haveWeekday = weekdayOf(targetStr);
   const forward = (wantWeekday - haveWeekday + 7) % 7; // 0..6
   // Nearest weekday; 7 is odd so there is never a true tie, forward wins ties.
   let snapped = addDays(targetStr, forward <= 3 ? forward : forward - 7);

@@ -211,6 +211,23 @@ function predicateLabel(text) {
  * Walk the AST, invoking `visit(node, ctx)` for every node. ctx.topLevel is
  * true only while the current statement is a direct child of Program.
  */
+// Lightweight AST walk for callers that never inspect branch/condition context.
+// Skips predicateLabel() string slicing and conds array copies on every branch.
+function walkPlain(node, visit) {
+  if (!node || typeof node.type !== 'string') return;
+  visit(node);
+  for (const key of Object.keys(node)) {
+    if (key === 'loc' || key === 'start' || key === 'end' || key === 'extra' || key === 'comments'
+      || key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (const child of value) if (child && typeof child.type === 'string') walkPlain(child, visit);
+    } else if (value && typeof value.type === 'string') {
+      walkPlain(value, visit);
+    }
+  }
+}
+
 function walk(node, visit, ctx) {
   if (!node || typeof node.type !== 'string') return;
   visit(node, ctx);
@@ -397,7 +414,7 @@ class ModuleAnalysis {
     // fails closed.
     {
       const stringConsts = new Map(); // name -> value | null (ambiguous)
-      walk(this.ast.program, (n) => {
+      walkPlain(this.ast.program, (n) => {
         if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) {
           const init = unwrapValue(n.init);
           if (init.type === 'StringLiteral' && !stringConsts.has(n.id.name)) stringConsts.set(n.id.name, init.value);
@@ -416,7 +433,7 @@ class ModuleAnalysis {
           // of the RESULT as a registration receiver fails closed below
           // (dynamicRequire bindings + the inline require(x).verb() path).
         }
-      }, { topLevel: true, conds: [], src: this.src });
+      });
     }
     walk(this.ast.program, (node, ctx) => {
       if ((node.type === 'CallExpression' || node.type === 'NewExpression')
@@ -952,7 +969,7 @@ class ModuleAnalysis {
       // `current().get(...)` mutates that module; judged in the sweep, which
       // only fires when the module is a mounted router (config objects with
       // a .get() stay silent).
-      walk(b.node, (n) => {
+      walkPlain(b.node, (n) => {
         if (n.type !== 'ReturnStatement' || !n.argument) return;
         if (isRequireCall(n.argument)) {
           const mod = this.resolveModule(n.argument.arguments[0].value);
@@ -963,7 +980,7 @@ class ModuleAnalysis {
             this.directExternalRegs.push({ module: rb.module, name: rb.kind === 'requireMember' ? rb.name : null, method: cr.method, loc: this.loc(cr.node) });
           }
         }
-      }, { topLevel: false, conds: [], src: this.src });
+      });
     }
     // Object.defineProperty(auth, 'guardA', ...) — a descriptor/property API
     // rewriting an imported module's members is an import write like any
@@ -1155,9 +1172,13 @@ class ModuleAnalysis {
         }
       }
     }
+    const modeledObjectNodes = new Set();
+    for (const b of this.bindings.values()) {
+      if (b.kind === 'object' && b.node) modeledObjectNodes.add(b.node);
+    }
     for (const obj of objectLiterals) {
       if (obj === this.exportObjectNode) continue;
-      const modeled = [...this.bindings.values()].some((b) => b.kind === 'object' && b.node === obj);
+      const modeled = modeledObjectNodes.has(obj);
       for (const p of obj.properties) {
         const v = p.type === 'ObjectProperty' ? p.value : null;
         if (!v || v.type !== 'Identifier' || !this.routers.has(this.canonName(v.name))) continue;
@@ -1320,6 +1341,9 @@ class ModuleAnalysis {
         this.problems.push(`${this.loc(r.node)}: computed method call ${r.object}[...](...) on a router — the scanner cannot tell what it registers; use a literal ${r.object}.<verb>()/use()`);
       }
     }
+    // Release the full Program AST once collection finishes; bindings and
+    // registrations retain only the specific sub-nodes they still need.
+    this.ast = null;
   }
 
   /**
@@ -1551,9 +1575,9 @@ class ModuleAnalysis {
       // cannot prove which, so it refuses the shape.
       if (init && (init.type === 'LogicalExpression' || init.type === 'ConditionalExpression')) {
         let wrapped = null;
-        walk(init, (n) => {
+        walkPlain(init, (n) => {
           if (!wrapped && n.type === 'Identifier' && this.routers.has(this.canonName(n.name))) wrapped = n.name;
-        }, { topLevel: false, conds: [], src: this.src });
+        });
         if (wrapped) {
           this.problems.push(`${this.loc(init)}: router ${wrapped} wrapped in an expression the scanner cannot resolve — alias the router directly`);
         }
@@ -1879,7 +1903,7 @@ class ModuleAnalysis {
           }
         } catch { parts.push(`<unanalyzable:${b.module}>`); }
       };
-      walk(fn, (n) => {
+      walkPlain(fn, (n) => {
         if (n.type === 'MemberExpression' && !n.computed && n.object.type === 'Identifier'
           && n.property.type === 'Identifier') {
           const ob = this.bindings.get(this.canonName(n.object.name));
@@ -1900,7 +1924,7 @@ class ModuleAnalysis {
           seen.add(b.node);
           parts.push(`${n.name}=${this.src.slice(b.node.start, b.node.end).replace(/\s+/g, ' ')}`);
         } else foldImported(b, null);
-      }, { topLevel: false, conds: [], src: this.src });
+      });
     };
     visitFn(fnNode);
     const digest = crypto.createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 8);
@@ -1943,21 +1967,34 @@ class ModuleAnalysis {
    */
   routerReferencedIn(fnNode) {
     const isRouterName = (canon) => this.routers.has(canon) && !this.apps.has(canon) && !APP_IDENTIFIERS.has(canon);
+    if (!this.importedRouterCache) this.importedRouterCache = new Map();
     // An IMPORTED binding counts when its module's export resolves to a
     // router — a wrapper delegating to `require('./hidden')` serves that
     // router's routes; imports of plain services stay ordinary middleware.
     const isImportedRouter = (canon) => {
+      if (this.importedRouterCache.has(canon)) return this.importedRouterCache.get(canon);
       const b = this.bindings.get(canon);
-      if (!b || (b.kind !== 'require' && b.kind !== 'requireMember') || b.module === null) return false;
-      if (!this.scanner.exists(b.module)) return false;
+      if (!b || (b.kind !== 'require' && b.kind !== 'requireMember') || b.module === null || !this.scanner.exists(b.module)) {
+        this.importedRouterCache.set(canon, false);
+        return false;
+      }
       let m;
-      try { m = this.scanner.peekModule(b.module); } catch { return true; } // unanalyzable: fail closed
-      if (b.kind === 'require') return Boolean(m.exportedRouter);
-      const exp = m.exportLookup(b.name);
-      return exp.kind === 'opaque' || (exp.kind === 'ident' && m.routers.has(m.canonName(exp.name)));
+      try { m = this.scanner.peekModule(b.module); } catch {
+        this.importedRouterCache.set(canon, true);
+        return true; // unanalyzable: fail closed
+      }
+      let result;
+      if (b.kind === 'require') {
+        result = Boolean(m.exportedRouter);
+      } else {
+        const exp = m.exportLookup(b.name);
+        result = exp.kind === 'opaque' || (exp.kind === 'ident' && m.routers.has(m.canonName(exp.name)));
+      }
+      this.importedRouterCache.set(canon, result);
+      return result;
     };
     let found = null;
-    walk(fnNode, (n) => {
+    walkPlain(fnNode, (n) => {
       if (found) return;
       if (n.type === 'Identifier') {
         const canon = this.canonName(n.name);
@@ -1967,7 +2004,7 @@ class ModuleAnalysis {
         const t = this.resolveMemberChain(n);
         if (t && (isRouterName(this.canonName(t)) || isImportedRouter(this.canonName(t)))) found = this.src.slice(n.start, n.end);
       }
-    }, { topLevel: false, conds: [], src: this.src });
+    });
     return found;
   }
 
@@ -2011,17 +2048,19 @@ class ModuleAnalysis {
    *                                         included (NOT auth; rejected in
    *                                         use() calls — fail closed)
    */
-  classify(node, depth = 0) {
+  classify(node, depth = 0, opts = null) {
     if (!node) return [{ type: 'opaque', desc: 'hole' }];
     if (depth > 8) return [{ type: 'opaque', desc: 'too-deep' }];
+    const needDetails = !opts || opts.needDetails !== false;
     const registry = this.scanner.registry;
     switch (node.type) {
       case 'SpreadElement':
-        return this.classify(node.argument, depth + 1);
+        return this.classify(node.argument, depth + 1, opts);
       case 'ArrayExpression':
-        return node.elements.flatMap((el) => this.classify(el, depth + 1));
+        return node.elements.flatMap((el) => this.classify(el, depth + 1, opts));
       case 'ArrowFunctionExpression':
       case 'FunctionExpression': {
+        if (!needDetails) return [{ type: 'middleware', desc: 'inline function' }];
         // An inline function is definitionally not a Router instance — but
         // one DELEGATING to a captured router serves that router's routes
         // behind its own identity; never credit it as plain middleware.
@@ -2079,6 +2118,7 @@ class ModuleAnalysis {
           const g = registry.lookup(this.file, canon, { local: true });
           if (g && !g.factory) return [{ type: 'guard', name: g.name, exempts: g.exempts }];
           if (registry.lookupPassthrough(this.file, canon, { local: true })) return [{ type: 'passthrough', name: canon }];
+          if (!needDetails) return [{ type: 'middleware', desc: node.name }];
           // A function declared in this file cannot be a Router instance —
           // but one delegating to a captured router is never plain middleware.
           const delegated = b.node ? this.routerReferencedIn(b.node) : null;
@@ -2375,8 +2415,17 @@ class Scanner {
   peekModule(rel) {
     if (this.modules.has(rel)) return this.modules.get(rel);
     if (!this.peeked) this.peeked = new Map();
-    if (!this.peeked.has(rel)) this.peeked.set(rel, new ModuleAnalysis(rel, this.read(rel), this));
-    return this.peeked.get(rel);
+    if (this.peeked.has(rel)) return this.peeked.get(rel);
+    if (!this.peeking) this.peeking = new Set();
+    if (this.peeking.has(rel)) throw new Error(`circular peek: ${rel}`);
+    this.peeking.add(rel);
+    try {
+      const m = new ModuleAnalysis(rel, this.read(rel), this);
+      this.peeked.set(rel, m);
+      return m;
+    } finally {
+      this.peeking.delete(rel);
+    }
   }
 
   /** A reference to another module used as a handler: router or opaque. */
@@ -2519,18 +2568,21 @@ class Scanner {
     for (const m of [...this.modules.values()]) flag(m);
     for (const rel of this.listServerFiles()) {
       if (this.modules.has(rel)) continue;
-      let m;
-      try { m = new ModuleAnalysis(rel, this.read(rel), this); } catch (err) {
-        // The sweep exists to catch side-effect installers — a file it
-        // cannot analyze could hide one. Fail closed.
-        this.problems.push(`${rel}: side-effect sweep cannot analyze this file (${err.message}) — fix its shape or move it out of server/`);
-        continue;
+      let m = this.peeked ? this.peeked.get(rel) : null;
+      if (!m) {
+        try { m = new ModuleAnalysis(rel, this.read(rel), this); } catch (err) {
+          // The sweep exists to catch side-effect installers — a file it
+          // cannot analyze could hide one. Fail closed.
+          this.problems.push(`${rel}: side-effect sweep cannot analyze this file (${err.message}) — fix its shape or move it out of server/`);
+          continue;
+        }
       }
       flag(m); // its OTHER problems are ignored — the file is not mounted surface
       // ...except findings that indict the PROCESS, not the module's own
       // mounts: a second served app, dynamic code, a rebound require.
       this.problems.push(...(m.sweepProblems || []));
     }
+    if (this.peeked) this.peeked.clear();
   }
 
   listServerFiles() {
@@ -2633,7 +2685,8 @@ class Scanner {
       // a guard only counts while everything BEFORE it in the argument list
       // is itself a guard or a registered reject-or-next passthrough; the
       // first anything-else voids every later guard in the call.
-      const handlers = args.flatMap((a) => m.classify(a));
+      const classifyOpts = reg.method === 'use' ? null : { needDetails: false };
+      const handlers = args.flatMap((a) => m.classify(a, 0, classifyOpts));
       const ownGuards = [];
       const routerRefs = [];
       const statics = [];
