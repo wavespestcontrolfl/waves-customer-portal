@@ -973,12 +973,36 @@ async function stampPreconnectScreen(callSid, value) {
 // WAVES_VOICEMAIL_GREETING=recorded restores the asset (WAVES_VOICEMAIL_URL);
 // re-record it at ~8s to keep the brand voice AND the short wait.
 const DEFAULT_VOICEMAIL_ASSET = 'https://jet-wolverine-3713.twil.io/assets/waves-voicemail.mp3';
-const VOICEMAIL_SHORT_GREETING = "Thanks for calling Waves Pest Control. We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.";
+const VOICEMAIL_SHORT_BODY = "We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.";
+const VOICEMAIL_SHORT_GREETING = `Thanks for calling Waves Pest Control. ${VOICEMAIL_SHORT_BODY}`;
 function voicemailGreetingMode() {
   return String(process.env.WAVES_VOICEMAIL_GREETING || 'short').trim().toLowerCase() === 'recorded' ? 'recorded' : 'short';
 }
 
-function appendVoicemailRecording(twiml, { language = null } = {}) {
+function spokeVoicemailBrand(numberConfig = null) {
+  const name = numberConfig && typeof numberConfig.spokenName === 'string' ? numberConfig.spokenName.trim() : '';
+  return name || null;
+}
+
+// Spoke-site lines speak their own brand name on voicemail too (owner ruling
+// 2026-11-20/11-29: never "Waves Pest Control" on a spoke line). Waves lines
+// keep the existing Waves Pest Control wording unchanged.
+function voicemailShortGreeting(numberConfig = null) {
+  const brand = spokeVoicemailBrand(numberConfig);
+  return brand ? `Thanks for calling ${brand}. ${VOICEMAIL_SHORT_BODY}` : VOICEMAIL_SHORT_GREETING;
+}
+
+function numberConfigForWebhook(req, fallback = null) {
+  const fallbackPhone = typeof fallback === 'string'
+    ? fallback
+    : (fallback && typeof fallback === 'object' ? fallback.to_phone : null);
+  const raw = (req && req.body && (req.body.To || req.body.Called)) || fallbackPhone || null;
+  if (!raw) return null;
+  return TWILIO_NUMBERS.findByNumber(toE164(raw) || raw);
+}
+
+function appendVoicemailRecording(twiml, { language = null, numberConfig = null } = {}) {
+  const isSpokeBrand = Boolean(spokeVoicemailBrand(numberConfig));
   if (/^es/i.test(String(language || ''))) {
     // Spanish failover (GATE_VOICE_SPANISH_MENU): a caller who chose Spanish
     // never hears English voicemail. The asset is optional — without it the
@@ -986,12 +1010,12 @@ function appendVoicemailRecording(twiml, { language = null } = {}) {
     const spanishAudio = process.env.WAVES_VOICEMAIL_URL_ES;
     if (spanishAudio) twiml.play(spanishAudio);
     twiml.say(SPANISH_SAY, 'Su mensaje será grabado y transcrito.');
-  } else if (voicemailGreetingMode() === 'recorded') {
-    // The recorded brand greeting (21s). The sentence that used to follow it
-    // repeated what the greeting already says and is dropped.
+  } else if (voicemailGreetingMode() === 'recorded' && !isSpokeBrand) {
+    // The recorded brand greeting (21s) names Waves Pest Control, so it plays
+    // on Waves lines only — spoke lines always use their own brand TTS below.
     twiml.play(process.env.WAVES_VOICEMAIL_URL || DEFAULT_VOICEMAIL_ASSET);
   } else {
-    twiml.say({ voice: SAY_VOICE }, VOICEMAIL_SHORT_GREETING);
+    twiml.say({ voice: SAY_VOICE }, voicemailShortGreeting(numberConfig));
   }
   twiml.record({
     maxLength: 120,
@@ -1105,7 +1129,7 @@ async function appendRelayTransfer(req, twiml, callSid, handoff = {}, recoveryFa
       }
       if (recoveryFallback && !(Number(stamped) > 0)) return stamped == null ? 'unconfirmed' : 'bare';
       queueVoiceMessageSync(callSid);
-      appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+      appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req), numberConfig: numberConfigForWebhook(req) });
       return 'voicemail';
     }
   }
@@ -1125,7 +1149,7 @@ async function appendRelayTransfer(req, twiml, callSid, handoff = {}, recoveryFa
       if (recoveryFallback && !(Number(stamped) > 0)) return stamped == null ? 'unconfirmed' : 'bare';
       queueVoiceMessageSync(callSid);
     }
-    appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+    appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req), numberConfig: numberConfigForWebhook(req) });
     return 'voicemail';
   }
   appendStaffRingDial(twiml, forwardNumbers, 30, { language: relayCompleteLanguage(req) });
@@ -1620,7 +1644,7 @@ router.post('/voice', async (req, res) => {
       logger.info(`[preconnect-screen] no key from ${maskPhone(From)} (${maskSid(CallSid)}) — routing to Waves voicemail`);
       const failTwiml = new VoiceResponse();
       failTwiml.play(greetingUrl);
-      appendVoicemailRecording(failTwiml);
+      appendVoicemailRecording(failTwiml, { numberConfig });
       return res.type('text/xml').send(failTwiml.toString());
     }
     if (screenReentry === 'passed') {
@@ -1704,7 +1728,7 @@ router.post('/voice', async (req, res) => {
               const spanishDecision = decideVoiceRoute({ phase: 'initial', gateEnabled: true, config: routingConfig, now: new Date() });
               if (spanishDecision.action === 'agent') {
                 return res.type('text/xml').send(await buildGptLiveFallbackVoicemailTwiml({
-                  callSid: CallSid, greetingUrl: null, language: 'es', playSpanishDisclosure: true,
+                  callSid: CallSid, greetingUrl: null, language: 'es', playSpanishDisclosure: true, numberConfig,
                 }));
               }
             } else {
@@ -1751,7 +1775,7 @@ router.post('/voice', async (req, res) => {
                 .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() }),
             });
             if (live.ok) return res.type('text/xml').send(live.xml);
-            return res.type('text/xml').send(await buildGptLiveFallbackVoicemailTwiml({ callSid: CallSid, greetingUrl }));
+            return res.type('text/xml').send(await buildGptLiveFallbackVoicemailTwiml({ callSid: CallSid, greetingUrl, numberConfig }));
           }
           await db('call_log').where('twilio_call_sid', CallSid)
             .update({ answered_by: 'ai_agent', updated_at: new Date() })
@@ -1803,7 +1827,7 @@ router.post('/voice', async (req, res) => {
         call_outcome: 'voicemail',
         updated_at: new Date(),
       });
-      appendVoicemailRecording(twiml);
+      appendVoicemailRecording(twiml, { numberConfig });
       return res.type('text/xml').send(twiml.toString());
     }
 
@@ -2002,7 +2026,7 @@ router.post('/call-complete', async (req, res) => {
       // voicemail: a transient DB incident must not route a caller who asked
       // for a person back to Sandy (hook P1).
       const transferRow = await withDeadline(
-        db('call_log').where('twilio_call_sid', CallSid).first('metadata', 'call_outcome').then((r) => r || false),
+        db('call_log').where('twilio_call_sid', CallSid).first('metadata', 'call_outcome', 'to_phone').then((r) => r || false),
         STAMP_DEADLINE_MS,
         'unconfirmed',
       );
@@ -2092,7 +2116,12 @@ router.post('/call-complete', async (req, res) => {
       } catch (agentErr) {
         logger.error(`[call-complete] backstop routing failed; using voicemail: ${agentErr.message}`);
       }
-      if (!handedToAgent) appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+      if (!handedToAgent) {
+        appendVoicemailRecording(twiml, {
+          language: relayCompleteLanguage(req),
+          numberConfig: numberConfigForWebhook(req, transferRow),
+        });
+      }
       return res.type('text/xml').send(twiml.toString());
     }
 
@@ -2188,7 +2217,7 @@ router.post('/relay-complete', async (req, res) => {
     if (!sandbox) queueVoiceMessageSync(callSid);
   }
   if (sandbox) twiml.hangup();
-  else appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+  else appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req), numberConfig: numberConfigForWebhook(req) });
   res.type('text/xml').send(twiml.toString());
 });
 
@@ -2231,7 +2260,7 @@ async function handleLiveCompleteWebhook(req, res) {
   const row = callSid
     ? await withDeadline(
       db('call_log').where('twilio_call_sid', callSid)
-        .first('source', 'status', 'answered_by', 'call_outcome', 'metadata')
+        .first('source', 'status', 'answered_by', 'call_outcome', 'metadata', 'to_phone')
         .then((r) => r || false),
       STAMP_DEADLINE_MS,
       null,
@@ -2254,7 +2283,10 @@ async function handleLiveCompleteWebhook(req, res) {
   const outcomeTerminal = Boolean(row && RELAY_TERMINAL_OUTCOMES.includes(row.call_outcome));
   if (shouldFallbackLiveComplete({ row, liveMeta, errorCode, streamStatus, callStatus, outcomeTerminal })) {
     if (callSid) await stampLiveCompleteVoicemail(callSid, RELAY_TERMINAL_OUTCOMES);
-    appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+    appendVoicemailRecording(twiml, {
+      language: relayCompleteLanguage(req),
+      numberConfig: numberConfigForWebhook(req, row && row.to_phone),
+    });
     return res.type('text/xml').send(twiml.toString());
   }
 
@@ -3179,7 +3211,7 @@ async function tryStartProductionGptLive({
   return { ok: false, reason: reserved === 'timeout' ? 'timeout' : 'declined' };
 }
 
-async function buildGptLiveFallbackVoicemailTwiml({ callSid, greetingUrl = null, language = null, playSpanishDisclosure = false }) {
+async function buildGptLiveFallbackVoicemailTwiml({ callSid, greetingUrl = null, language = null, playSpanishDisclosure = false, numberConfig = null }) {
   const { spanishWelcomeGreeting } = require('../services/voice-agent/relay-protocol');
   const twiml = new VoiceResponse();
   if (playSpanishDisclosure) twiml.say(SPANISH_SAY, spanishWelcomeGreeting());
@@ -3194,7 +3226,7 @@ async function buildGptLiveFallbackVoicemailTwiml({ callSid, greetingUrl = null,
     );
     queueVoiceMessageSync(callSid);
   }
-  appendVoicemailRecording(twiml, { language });
+  appendVoicemailRecording(twiml, { language, numberConfig });
   return twiml.toString();
 }
 
@@ -3338,11 +3370,11 @@ router.post('/agent-fallback', async (req, res) => {
           .update({ status: dialStatus || 'no-answer', answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() })
           .catch((e) => logger.warn(`[agent-fallback] call_log update failed: ${e.message}`));
       }
-      appendVoicemailRecording(twiml);
+      appendVoicemailRecording(twiml, { numberConfig: numberConfigForWebhook(req) });
     }
   } catch (err) {
     logger.error(`[agent-fallback] error; falling back to voicemail: ${err.message}`);
-    appendVoicemailRecording(twiml);
+    appendVoicemailRecording(twiml, { numberConfig: numberConfigForWebhook(req) });
   }
   // Re-sync the unified messages row so Customer 360 / comms timeline pick up the
   // final answered_by/status/duration of the AI leg (it was created + synced at
@@ -5330,6 +5362,7 @@ router._test = {
   withDeadline,
   spanishSelected,
   appendVoicemailRecording,
+  voicemailShortGreeting,
   SPANISH_MENU_PROMPT,
   LANGUAGE_MENU_ACTION,
   buildPreconnectChallengeTwiML,
