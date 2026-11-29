@@ -385,6 +385,162 @@ async function assertRainTermOutdoor(trx, row, refuse) {
   }
 }
 
+const CO_VISIT_STOP_COLUMNS = [
+  'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
+  'scheduled_services.visit_id', 'scheduled_services.technician_id', 'scheduled_services.status',
+  'scheduled_services.scheduled_date', 'scheduled_services.window_start', 'scheduled_services.window_end',
+  'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_type',
+  'scheduled_services.route_order', 'scheduled_services.created_at', 'scheduled_services.time_window',
+  'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+  'scheduled_services.reservation_expires_at', 'scheduled_services.lat', 'scheduled_services.lng',
+  'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+  'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+];
+
+async function loadRowForCoVisitGuard(trx, row) {
+  if (!row || !row.id) return null;
+  if (row.customer_id) return row;
+  const loaded = await trx('scheduled_services').where('scheduled_services.id', row.id).first(...CO_VISIT_STOP_COLUMNS);
+  return loaded ? { ...row, ...loaded } : row;
+}
+
+function withCustomerGeoFields(row, customer) {
+  return {
+    ...row,
+    customer_address_line1: customer ? customer.address_line1 : (row.customer_address_line1 ?? null),
+    customer_address_line2: customer ? customer.address_line2 : (row.customer_address_line2 ?? null),
+    customer_city: customer ? customer.city : (row.customer_city ?? null),
+    customer_state: customer ? customer.state : (row.customer_state ?? null),
+    customer_zip: customer ? customer.zip : (row.customer_zip ?? null),
+    customer_latitude: customer ? customer.latitude : (row.customer_latitude ?? null),
+    customer_longitude: customer ? customer.longitude : (row.customer_longitude ?? null),
+  };
+}
+
+function queryDestinationRouteStops(trx, fullRow, best, receiving, allTechDayStops) {
+  const query = require('../visit-hold').excludeHeld(trx('scheduled_services')
+    .where('scheduled_services.scheduled_date', best.date)
+    .where((q) => {
+      if (allTechDayStops) q.where('scheduled_services.technician_id', receiving).orWhereNull('scheduled_services.technician_id');
+      else q.where('scheduled_services.technician_id', receiving);
+    })
+    .whereNot('scheduled_services.id', fullRow.id)
+    .whereNotIn('scheduled_services.status', ['cancelled', 'completed', 'skipped', 'rescheduled']), 'scheduled_services')
+    .whereNotNull('scheduled_services.window_start');
+  if (!allTechDayStops) query.where('scheduled_services.customer_id', fullRow.customer_id);
+  if (fullRow.visit_id != null) {
+    query.where((q) => q.whereNull('scheduled_services.visit_id').orWhereNot('scheduled_services.visit_id', fullRow.visit_id));
+  }
+  return query.orderBy('scheduled_services.id', 'asc').forShare().select(...CO_VISIT_STOP_COLUMNS);
+}
+
+async function loadCustomersById(trx, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const cols = ['id', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'latitude', 'longitude'];
+  if (unique.length === 1) {
+    const row = await trx('customers').where('id', unique[0]).first(...cols);
+    return row ? new Map([[String(row.id || unique[0]), row]]) : new Map();
+  }
+  const rows = await trx('customers').whereIn('id', unique).select(...cols);
+  return new Map((rows || []).map((c) => [String(c.id), c]));
+}
+
+async function assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse) {
+  const {
+    _internals: { rowToDayStop, serviceToRouteStop, candidateRouteOrder, hasAdjacentSameTechCoVisit, hhmmToMin },
+  } = require('./candidate-slots');
+  const { routeCost } = require('./route-model');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const stopRows = await queryDestinationRouteStops(trx, fullRow, best, receiving, true);
+  const custById = await loadCustomersById(trx, [fullRow.customer_id, ...(stopRows || []).map((r) => r.customer_id)]);
+  const moving = withCustomerGeoFields(fullRow, custById.get(String(fullRow.customer_id)));
+  const geo = resolveGeo(moving);
+  const startMin = hhmmToMin(best.start_time || fullRow.window_start);
+  if (!geo || startMin == null) {
+    throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+  }
+  const dayStops = (stopRows || [])
+    .map((r) => ({ ...rowToDayStop(withCustomerGeoFields(r, custById.get(String(r.customer_id)))), technician_id: r.technician_id ?? null }))
+    .filter(isActiveRouteStop);
+  const visitStop = serviceToRouteStop(moving, geo, startMin, [], candidateRouteOrder(moving, best), false, null);
+  const cost = routeCost(dayStops, visitStop);
+  if (!hasAdjacentSameTechCoVisit(moving, receiving, dayStops, visitStop, cost)) {
+    throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+  }
+}
+
+// Owner 2026-11-28 (same-tech co-visit pairing): a move whose legality relies
+// on pairing with an existing same-tech stop at the same premise must re-verify
+// that partner inside the move transaction (FOR SHARE) before committing — if
+// staff cancelled, completed, held, retimed, or reassigned the partner since
+// scoring, refuse the move (fail closed).
+async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config = null) {
+  if (!best || best.co_visit_pairing_required !== true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!receiving || !fullRow || !fullRow.customer_id) {
+    throw refuse(row && row.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  const expected = expectedNeighboursFor(fullRow, best, config);
+  if (best.co_visit_adjacency_required === true && !expected) {
+    await assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse);
+    return;
+  }
+  const { _internals: { isSameTechCoVisitPartner, sameCoords } } = require('./candidate-slots');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const partners = await queryDestinationRouteStops(trx, fullRow, best, receiving, false);
+  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+  const customer = custById.get(String(fullRow.customer_id));
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const matching = (partners || [])
+    .filter(isActiveRouteStop)
+    .map((p) => withCustomerGeoFields(p, customer))
+    .filter((p) => isSameTechCoVisitPartner(moving, receiving, p));
+  if (!matching.length) {
+    throw refuse(fullRow.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  if (best.co_visit_adjacency_required === true && expected) {
+    const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
+    const movingGeo = resolveGeo(moving);
+    const hasCertifiedZeroDetourNeighbor = matching.some((p) => expectedIds.has(String(p.id))
+      && sameCoords(movingGeo, resolveGeo(p)));
+    if (!hasCertifiedZeroDetourNeighbor) {
+      throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+    }
+  }
+}
+
+// Protect pairs formed AFTER scoring (e.g. staff added a matching same-tech
+// visit on the source day while proofreading ran): an ordinary date/tech move
+// to an unpaired destination must not silently split the newly formed pair.
+async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination) {
+  if (!config || config.sourceCoVisitCheck !== true || !destination) return;
+  if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
+  if (best && best.co_visit_pairing_required === true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!fullRow || !fullRow.customer_id || !fullRow.technician_id || !fullRow.scheduled_date) return;
+  const sourceDate = toDateStr(fullRow.scheduled_date);
+  const changesDayOrTech = sourceDate !== best.date
+    || String(fullRow.technician_id) !== String(receiving || '');
+  if (!changesDayOrTech) return;
+  const { _internals: { hasSameTechCoVisit } } = require('./candidate-slots');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const sourcePartners = await queryDestinationRouteStops(
+    trx,
+    fullRow,
+    { date: sourceDate },
+    fullRow.technician_id,
+    false,
+  );
+  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+  const customer = custById.get(String(fullRow.customer_id));
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const active = (sourcePartners || []).filter(isActiveRouteStop).map((p) => withCustomerGeoFields(p, customer));
+  if (hasSameTechCoVisit(moving, fullRow.technician_id, active)) {
+    throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
+  }
+}
+
 function makeMoveGuard({ service, best, config = {} }) {
   const refuse = (rowId, why) => Object.assign(
     new Error(`Cannot auto-move this stop: service ${rowId} ${why}`),
@@ -414,6 +570,8 @@ function makeMoveGuard({ service, best, config = {} }) {
     // The destination against the customer's blackout dates and mowing rule as saved now.
     await preferences.assertDestinationClear(trx, row, best.date, refuse, [row.service_type]);
     const receiving = best.technician_id || technicianId || row.technician_id || null;
+    await assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config);
+    await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
     // unassigned one. That is the receiving technician and the one this transaction writes (`technicianId`, the
@@ -1434,3 +1592,5 @@ module.exports.assertNotToldOnMove = assertNotToldOnMove;
 // Own lines: the day re-plan writer (services/day-replan/apply.js) runs the same silent reminder sync and pins the same fields.
 module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
+module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
+module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;

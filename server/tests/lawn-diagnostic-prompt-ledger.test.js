@@ -224,3 +224,31 @@ describe('runWriter (Stage 3, OpenAI primary) — ledgerCall + empty-summary rej
     expect(ledgerCallRejected).toHaveBeenCalledWith(expect.objectContaining({ id: 'resp_empty' }), 'empty_text');
   });
 });
+
+describe('Anthropic prompt caching — system blocks carry ephemeral cache_control', () => {
+  test('runDiagnosis sends DIAGNOSIS_SYSTEM_PROMPT with cache_control: ephemeral', async () => {
+    mockMessagesCreate.mockResolvedValue(textMessage({ findings: [{ name: 'Browning along the edge', confidence: 'low' }] }));
+    await runDiagnosis({ photos: [{ data: 'ZmFrZQ==', mimeType: 'image/jpeg' }] });
+    expect(mockMessagesCreate.mock.calls[0][0].system).toEqual([
+      { type: 'text', text: expect.any(String), cache_control: { type: 'ephemeral' } },
+    ]);
+  });
+
+  test('runChallenge sends CHALLENGE_SYSTEM_PROMPT with cache_control: ephemeral', async () => {
+    mockMessagesCreate.mockResolvedValue(textMessage({
+      findings: [{ name: 'Browning along the edge', confidence: 'low', severity: 'mild', urgency: 'monitor' }],
+    }));
+    await runChallenge({ observations: [{ area: 'front lawn', color: 'brown', pattern: 'irregular', distribution: 'one section' }] }, {});
+    expect(mockMessagesCreate.mock.calls[0][0].system).toEqual([
+      { type: 'text', text: expect.any(String), cache_control: { type: 'ephemeral' } },
+    ]);
+  });
+
+  test('runNarrative sends NARRATIVE_SYSTEM_PROMPT with cache_control: ephemeral', async () => {
+    mockMessagesCreate.mockResolvedValue(textMessage({ customer_summary: 'A calm, specific summary.' }));
+    await runNarrative({}, {});
+    expect(mockMessagesCreate.mock.calls[0][0].system).toEqual([
+      { type: 'text', text: expect.any(String), cache_control: { type: 'ephemeral' } },
+    ]);
+  });
+});

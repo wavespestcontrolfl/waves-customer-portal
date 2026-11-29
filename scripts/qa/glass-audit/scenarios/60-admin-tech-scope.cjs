@@ -86,6 +86,7 @@ const staticGets = (user) => ({
   '/api/tech/timetracking/pending-signoff': { pending: [], entries: [] },
   '/api/admin/intelligence-bar/quick-actions': { actions: [] },
   '/api/tech/answers': { kinds: [] },
+  '/api/tech/snap-id': { enabled: false, modes: [] },
   '/api/admin/leads/sources': { sources: [] },
   '/api/admin/dispatch/technicians': { technicians: [{ id: TECH_USER.id, name: TECH_USER.name, role: 'technician', active: true }] },
   '/api/admin/dispatch/board': { jobs: [], services: [], technicians: [], unassigned: [], date: null },

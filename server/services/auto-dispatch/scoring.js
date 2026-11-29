@@ -168,6 +168,9 @@ function scoreAppointmentPlacement(p, prefs, ctx = {}) {
   if (!p.is_current && (ctx.changeCount || 0) > 0) {
     stabilityPenalty = Math.min(15, 5 * ctx.changeCount);
   }
+  if (!p.is_current && p.same_tech_co_visit === true) {
+    reasons.push('PAIRED_SAME_TECH_CO_VISIT');
+  }
 
   const raw = routeScore + prefScore + techScore + densityScore + workloadScore + continuityScore - stabilityPenalty;
   const total = clamp(raw, 0, 100);

@@ -15,7 +15,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 
-vi.mock('./WdoIntelligenceBar', () => ({ default: () => null }));
+vi.mock('./WdoIntelligenceBar', () => ({
+  default: (props) => (
+    <div data-testid="wdo-intel-mock" data-project-id={props.projectId || ''}>
+      <button type="button" onClick={() => props.onProfileLoaded?.({ foundationType: 'Slab', yearBuilt: 2015 })}>mock-load-profile</button>
+      <button type="button" onClick={() => props.onHistoryLoaded?.({ previousTreatment: 'no', permits: [] })}>mock-load-history</button>
+    </div>
+  ),
+}));
 // A non-interactive stub: data-disabled mirrors the prop, and a click on it
 // stands in for a transcript chunk arriving from the browser.
 vi.mock('./DictationButton', () => ({
@@ -1393,5 +1400,84 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
       estimatedPrice: 175,
       serviceAddons: [{ estimatedPrice: 0, basePrice: 80 }],
     })).toBe(175);
+  });
+
+  it('hides Section 4 treatment fields unless treated_at_inspection is Yes and reveals spot location only for Spot treatment', async () => {
+    renderWdoSheet();
+    await waitFor(() => expect(field('treated_at_inspection')).toBeTruthy());
+    expect(field('pesticide_used')).toBeNull();
+    expect(field('treatment_method')).toBeNull();
+    expect(field('spot_treatment_location')).toBeNull();
+
+    fireEvent.change(field('treated_at_inspection'), { target: { value: 'Yes' } });
+    expect(field('pesticide_used')).toBeTruthy();
+    expect(field('treatment_method')).toBeTruthy();
+    expect(field('spot_treatment_location')).toBeNull();
+
+    fireEvent.change(field('treatment_method'), { target: { value: 'Spot treatment' } });
+    expect(field('spot_treatment_location')).toBeTruthy();
+  });
+
+  it('blocks saving a contradictory Section 2 finding before POSTing', async () => {
+    renderWdoSheet();
+    await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
+    fireEvent.change(field('wdo_finding'), { target: { value: 'No visible signs of WDO observed' } });
+    fireEvent.change(field('live_wdo'), { target: { value: 'Live swarmers in garage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
+    expect(await screen.findByText(/Section 2 contradiction/i)).toBeTruthy();
+    expect(fetch.mock.calls.filter(([url, opts]) => /\/admin\/projects$/.test(String(url)) && opts?.method === 'POST')).toHaveLength(0);
+  });
+
+  it('persists pre-save property_profile and wdo_history on POST and offers Preview filled PDF + Edit findings on signStep', async () => {
+    let postedBody = null;
+    const openSpy = vi.fn(() => ({ location: '', close: vi.fn() }));
+    const createUrlSpy = vi.fn(() => 'blob:fdacs-preview');
+    const revokeSpy = vi.fn();
+    vi.stubGlobal('open', openSpy);
+    vi.stubGlobal('URL', { ...URL, createObjectURL: createUrlSpy, revokeObjectURL: revokeSpy });
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES });
+      if (u.includes('/estimates-summary')) return jsonResponse({ customer: customerPayload, estimates: [] });
+      if (/\/admin\/projects$/.test(u) && opts.method === 'POST') {
+        postedBody = JSON.parse(opts.body || '{}');
+        return jsonResponse({ project: { id: 'p-1', project_type: 'wdo_inspection' } });
+      }
+      if (/\/admin\/projects\/p-1$/.test(u) && (!opts.method || opts.method === 'GET')) {
+        return jsonResponse({
+          project: {
+            id: 'p-1',
+            project_type: 'wdo_inspection',
+            wdo_applicator: { name: 'Sam Rivera', idCardNo: '', licenseExpired: true, licenseExpiry: '2021-06-30' },
+          },
+        });
+      }
+      if (u.includes('/admin/projects/p-1/fdacs-pdf')) {
+        return Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['%PDF-1.4'], { type: 'application/pdf' })) });
+      }
+      if (/\/admin\/projects\/p-1$/.test(u) && opts.method === 'PUT') {
+        return jsonResponse({ project: { id: 'p-1', project_type: 'wdo_inspection' } });
+      }
+      return jsonResponse({});
+    }));
+
+    renderWdoSheet();
+    await waitFor(() => expect(screen.getByText('mock-load-profile')).toBeTruthy());
+    fireEvent.click(screen.getByText('mock-load-profile'));
+    fireEvent.click(screen.getByText('mock-load-history'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
+
+    expect(await screen.findByRole('button', { name: 'Preview filled PDF' })).toBeTruthy();
+    expect(postedBody.property_profile).toEqual({ foundationType: 'Slab', yearBuilt: 2015 });
+    expect(postedBody.wdo_history).toEqual({ previousTreatment: 'no', permits: [] });
+    expect(screen.getByText(/FDACS license expired on 2021-06-30/i)).toBeTruthy();
+    expect(screen.getByText(/Select an FDACS Section 2 finding before signing/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview filled PDF' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('/admin/projects/p-1/fdacs-pdf'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit findings' }));
+    await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
+    expect(screen.getByTestId('wdo-intel-mock').getAttribute('data-project-id')).toBe('p-1');
   });
 });
