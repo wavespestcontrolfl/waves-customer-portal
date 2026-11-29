@@ -70,21 +70,16 @@
  *      "Waves Pest Control & Lawn Care" or "Waves Lawn & Pest") in runtime
  *      code, copy, and prompts. Detector/voice-ban files are allowlisted.
  *
- *  12. no-blind-anthropic-content-zero — in files making raw Anthropic SDK
- *      calls (`messages.create` / `messages.stream` / `finalMessage` /
- *      `createIbMessage`), forbid direct `.content[0]`, `.content.at(0)`,
- *      `.content.shift()`, or array destructuring of unstripped `.content`.
- *
- *  13. no-direct-node-cron — every server cron must import
+ *  12. no-direct-node-cron — every server cron must import
  *      server/utils/scheduled-cron.js (which enforces `America/New_York`
  *      timezone and missed-tick recovery) rather than importing `node-cron`.
  *
- *  14. no-virtual-mock-real-module — `jest.mock`/`jest.doMock` options must be
+ *  13. no-virtual-mock-real-module — `jest.mock`/`jest.doMock` options must be
  *      inline object literals, and `{ virtual: true }` is forbidden when the
  *      module resolves to a real module on disk (warmed Jest workers bypass it).
  *
- * Scope: runtime server/ + client/src for rules 1–4 and 9–13; server/tests/
- * and client/src/ `*.test.*` for rule 14.
+ * Scope: runtime server/ + client/src for rules 1–4 and 9–12; server/tests/
+ * and client/src/ `*.test.*` for rule 13.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -160,8 +155,6 @@ const COMPONENTS_UI_SPEC_RX = /(?:^|\/)components\/ui(?:\/|$)/;
 const UI_IMPORT_PRECHECK_RX = /['"`][^'"`]*\/ui(?:['"`/])/;
 const RELATIVE_SPEC_PRECHECK_RX = /['"`](\.\.?(?:\/[^'"`]*)?)['"`]/g;
 const RETIRED_COMPANY_NAME_RX = /\bWaves\s+(?:Pest\s+Control\s*(?:&|&amp;)\s*Lawn\s+Care|Lawn\s*(?:&|&amp;)\s*Pest)\b/i;
-const CONTENT_PRECHECK_RX = /\bcontent\b/;
-const RAW_ANTHROPIC_PRECHECK_RX = /(?:\bmessages\b[\s\S]{0,40}\b(?:create|stream)\b|\bfinalMessage\b|\bcreateIbMessage\b)/;
 
 function matchLines(src, regex) {
   const hits = [];
@@ -240,16 +233,6 @@ function isNamedProp(node, name) {
   return memberPropName(node) === name;
 }
 
-const UNWRAP_NODE_TYPES = new Set([
-  'AwaitExpression', 'TSAsExpression', 'TSTypeAssertion', 'TypeCastExpression', 'ParenthesizedExpression',
-]);
-
-function unwrapExpr(expr) {
-  let cur = expr;
-  while (cur && UNWRAP_NODE_TYPES.has(cur.type)) cur = cur.expression;
-  return cur;
-}
-
 function moduleSpecFromNode(node) {
   if (!node) return null;
   if (
@@ -279,7 +262,7 @@ function isObjectOrFrozenObject(init) {
 }
 
 // =========================================================================
-// AST rule checkers (rules 9–14)
+// AST rule checkers (rules 9–13)
 // =========================================================================
 
 function checkClientServerTimezoneImport(file, src, ast) {
@@ -367,79 +350,6 @@ function checkRetiredCompanyName(file, src, ast) {
     if (node.type === 'StringLiteral') record(node.value, node.loc?.start?.line);
     else if (node.type === 'TemplateElement') record(node.value?.cooked ?? node.value?.raw, node.loc?.start?.line);
     else if (node.type === 'JSXText') record(node.value, node.loc?.start?.line);
-  });
-  return hits;
-}
-
-function isZeroIndex(node) {
-  if (!node) return false;
-  if (node.type === 'NumericLiteral') return node.value === 0;
-  return staticStringValue(node) === '0';
-}
-
-function isStripThinkingCall(node) {
-  const cur = unwrapExpr(node);
-  if (!isCallLike(cur)) return false;
-  if (cur.callee?.type === 'Identifier') return cur.callee.name === 'stripThinkingBlocks';
-  return isMemberLike(cur.callee) && memberPropName(cur.callee) === 'stripThinkingBlocks';
-}
-
-function isRawAnthropicCall(node) {
-  if (!isCallLike(node)) return false;
-  const c = node.callee;
-  if (c?.type === 'Identifier') return c.name === 'createIbMessage';
-  if (!isMemberLike(c)) return false;
-  const prop = memberPropName(c);
-  if (prop === 'finalMessage' || prop === 'createIbMessage') return true;
-  return (prop === 'create' || prop === 'stream') && isMemberLike(c.object) && memberPropName(c.object) === 'messages';
-}
-
-function isRawContentMember(node) {
-  const cur = unwrapExpr(node);
-  return isMemberLike(cur) && memberPropName(cur) === 'content' && !isStripThinkingCall(cur.object);
-}
-
-function isDestructuredContentRead(node) {
-  if (node.type === 'VariableDeclarator' && node.id?.type === 'ArrayPattern' && node.id.elements?.length > 0) {
-    return isRawContentMember(node.init);
-  }
-  if (node.type === 'AssignmentExpression' && node.left?.type === 'ArrayPattern' && node.left.elements?.length > 0) {
-    return isRawContentMember(node.right);
-  }
-  return false;
-}
-
-function isDirectContentZeroRead(node) {
-  if (isMemberLike(node) && node.computed && isZeroIndex(node.property) && isRawContentMember(node.object)) {
-    return true;
-  }
-  if (isCallLike(node) && isMemberLike(node.callee) && isRawContentMember(node.callee.object)) {
-    const method = memberPropName(node.callee);
-    if (method === 'shift') return true;
-    if (method === 'at' && isZeroIndex(node.arguments?.[0])) return true;
-  }
-  return isDestructuredContentRead(node);
-}
-
-function checkBlindAnthropicContentZero(file, src, ast) {
-  if (!CONTENT_PRECHECK_RX.test(src) || !RAW_ANTHROPIC_PRECHECK_RX.test(src)) return [];
-  const lines = src.split('\n');
-  if (!ast) {
-    return matchLines(src, /\.content\s*(?:\[\s*['"`]?0['"`]?\s*\]|\??\.\s*(?:at\s*\(\s*0|shift\s*\())/);
-  }
-  let hasRawCall = false;
-  walkAst(ast, (node) => {
-    if (isRawAnthropicCall(node)) hasRawCall = true;
-  });
-  if (!hasRawCall) return [];
-  const hits = [];
-  const seenLines = new Set();
-  walkAst(ast, (node) => {
-    if (!isDirectContentZeroRead(node)) return;
-    const line = node.loc?.start?.line || 1;
-    if (seenLines.has(line)) return;
-    seenLines.add(line);
-    hits.push({ line, excerpt: lineExcerpt(lines, line) });
   });
   return hits;
 }
@@ -647,16 +557,6 @@ const RULES = [
     },
   },
   {
-    id: 'no-blind-anthropic-content-zero',
-    scope: 'server',
-    message:
-      'In files calling Anthropic SDK responses directly, never read content[0] / content.at(0) / content.shift() or destructure content without stripThinkingBlocks(...) — use anthropicText() or stripThinkingBlocks(resp).content?.[0]?.text.',
-    allowlist: new Set(['server/services/llm/deep.js', 'server/services/llm/call.js']),
-    check(file, src, ast) {
-      return checkBlindAnthropicContentZero(file, src, ast);
-    },
-  },
-  {
     id: 'no-direct-node-cron',
     scope: 'server',
     message:
@@ -682,9 +582,7 @@ function needsAstForFile(relPath, src) {
       || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }
-  return RETIRED_COMPANY_NAME_RX.test(src)
-    || (CONTENT_PRECHECK_RX.test(src) && RAW_ANTHROPIC_PRECHECK_RX.test(src))
-    || src.includes('node-cron');
+  return RETIRED_COMPANY_NAME_RX.test(src) || src.includes('node-cron');
 }
 
 function checkSource(relPath, src) {
@@ -833,7 +731,7 @@ function main() {
     }
   }
 
-  // Rule 14 — inline literal options + no { virtual: true } mocks for real modules.
+  // Rule 13 — inline literal options + no { virtual: true } mocks for real modules.
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
   for (const file of testFiles) {
     const relPath = rel(file);

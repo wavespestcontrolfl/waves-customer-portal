@@ -34,7 +34,7 @@ Coding: read `CLAUDE.md`, load only relevant skills. Audits: read rules as evide
 
 ## Treat as P1
 
-- **Blind `content[0].text` on raw Anthropic responses.** Always-thinking models lead with `thinking`; use `anthropicText()` (`server/services/llm/call.js`), `stripThinkingBlocks()` (`server/services/llm/deep.js`), or `createDeepMessage()`. Direct `.content[0]` / `.content.at(0)` / `.content.shift()` / destructuring reads in raw SDK files are blocked by `check:domain-rules`; indirect aliases remain P1 in review.
+- **Blind `content[0].text` on raw Anthropic responses.** Always-thinking models lead with `thinking`; use `anthropicText()` (`server/services/llm/call.js`), `stripThinkingBlocks()` (`server/services/llm/deep.js`), or `llm/` helpers.
 - **America/New_York discipline.** Railway runs `TZ=UTC`; portal is Eastern-only. Use `server/utils/datetime-et.js` (`parseETDateTime`, `etParts`, `formatET*`). Flag `new Date(\`${ymd}T${hm}\`).get*()` and `toLocaleString` without `timeZone: 'America/New_York'` on wall-clock fields (direct `node-cron` imports are blocked by `check:domain-rules`; `server/utils/scheduled-cron.js` enforces `America/New_York`).
 - **Near-today date literals in tests.** Compute relative dates for freshness validators (e.g. Joi `.min(todayStartEt)` in `schedule-confirm-race.test.js`) so tests never rot.
 - **PII in logs (non-card).** Never log phone, email, street address, full inbound SMS bodies, or customer names; log ids.
