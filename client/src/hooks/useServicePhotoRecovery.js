@@ -16,6 +16,7 @@ import {
   persistCurrentPhotoStage,
   photoVisitChanged,
   postServicePhoto,
+  prepareServicePhotoForUpload,
   restoreServicePhoto,
   retainFailedPhoto,
   uploadFailureMessage,
@@ -332,6 +333,13 @@ export default function useServicePhotoRecovery({
               if (stillActive()) onFreshPhotos(current);
             });
             if (!stillActive()) return;
+          }
+          // Shrink giant phone photos once on-device before IndexedDB persistence
+          // and cellular upload; restored/retried drafts skip re-encoding.
+          const prepared = await prepareServicePhotoForUpload(photo);
+          if (!stillActive()) return;
+          if (prepared.shrunk && samePendingPhoto(photo, pendingPhotoRef.current)) {
+            setPendingPhoto({ ...photo });
           }
           deviceSaveStateRef.current = 'saving';
           setDeviceSaveState('saving');

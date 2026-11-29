@@ -125,8 +125,8 @@ const {
   resolveCompletionDeliveryPosture,
 } = require('../services/service-completion-profiles');
 const ActivityIndicators = require('../services/service-report/activity-indicators');
-const { gateEnvValue, tsFastCompleteLive } = require('../config/feature-gates');
-const { lawnReserviceFastCompleteLive, lawnFastCompleteLive, reserviceAsksLive } = require('../config/feature-gates');
+const { gateEnvValue } = require('../config/feature-gates');
+const { lawnFastCompleteLive, reserviceAsksLive } = require('../config/feature-gates');
 const { addressKey } = require('../services/customer-properties');
 const { resolveSeriesTextRelease, COALESCE_SURFACES: SERIES_TEXT_COALESCE_SURFACES, SERIES_TEXT_HOLD_MS, SERIES_TEXT_HELD_WINDOW_MS } = require('../services/series-move-text-coalesce');
 
@@ -4981,12 +4981,11 @@ router.post('/slot-check', async (req, res, next) => {
 // What the Tree & Shrub Fast Complete sheet loads: eligibility, the visit
 // identity (echoed back as `expectedVisit` on /complete), the catalog with
 // per-product compliance flags, the protocol month's suggested products, the
-// last visit's values and the rotation / palm-spacing warnings. Read-only;
-// behind GATE_TS_FAST_COMPLETE alone (owner 2026-10-01: every tech completes
-// T&S here, no per-tech flag). See services/tree-shrub-fast-context.js.
+// last visit's values and the rotation / palm-spacing warnings. Read-only
+// (owner 2026-10-01: every tech completes T&S here, no per-tech flag). See
+// services/tree-shrub-fast-context.js.
 router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
   try {
-    if (!tsFastCompleteLive()) return res.status(404).json({ enabled: false });
     if (!(await assertRecapOwnership(req, res))) return;
     const ctx = await require('../services/tree-shrub-fast-context').buildTreeShrubFastContext(req.params.serviceId);
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
@@ -5002,14 +5001,12 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
 // (echoed back as `expectedVisit` on /complete), the customer's booking words,
 // the active catalog the picker searches, and the property's last completed
 // lawn visit with its products (suggestion tiles, amounts only from what that
-// visit recorded). Read-only; dark behind GATE_LAWN_RESERVICE_FAST_COMPLETE (no
-// per-tech flag). A visit whose live completion profile is not lawn_re_service
-// is refused (409 not_lawn_re_service); any other ineligibility answers 200
-// `eligible: false` with a reason, like the tree-shrub context. See
-// services/lawn-reservice-fast-context.js.
+// visit recorded). Read-only (no per-tech flag). A visit whose live completion
+// profile is not lawn_re_service is refused (409 not_lawn_re_service); any
+// other ineligibility answers 200 `eligible: false` with a reason, like the
+// tree-shrub context. See services/lawn-reservice-fast-context.js.
 router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => {
   try {
-    if (!lawnReserviceFastCompleteLive()) return res.status(404).json({ enabled: false });
     if (!(await assertRecapOwnership(req, res))) return;
     const ctx = await require('../services/lawn-reservice-fast-context').buildLawnReserviceFastContext(req.params.serviceId);
     if (!ctx.ok) {
