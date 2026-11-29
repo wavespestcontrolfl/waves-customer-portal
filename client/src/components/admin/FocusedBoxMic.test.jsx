@@ -230,7 +230,10 @@ describe("FocusedBoxMic", () => {
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
     expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
-    expect(screen.getByTestId("dictation-mic-level")).toBeInTheDocument();
+    const meter = screen.getByTestId("dictation-mic-level");
+    expect(meter).toBeInTheDocument();
+    expect(meter.innerHTML).toContain("bg-zinc-900");
+    expect(meter.innerHTML).not.toContain("bg-red-500");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
     expect(clipRequests).toHaveLength(0);
     expect(screen.getByLabelText("notes")).toHaveValue("Keep me");

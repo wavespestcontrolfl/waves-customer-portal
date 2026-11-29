@@ -57,14 +57,14 @@ function bubbleText(text) {
   return clean.length > BUBBLE_MAX_CHARS ? `…${clean.slice(clean.length - BUBBLE_MAX_CHARS).replace(/^\S*\s/, "")}` : clean;
 }
 
-export function MicLevelBars({ level = 0, dark = false }) {
+export function MicLevelBars({ level = 0, dark = false, migrated = false }) {
   const clamped = Math.max(0, Math.min(1, Number(level) || 0));
   const heights = [
     Math.round(4 + clamped * 10),
     Math.round(6 + clamped * 12),
     Math.round(4 + clamped * 9),
   ];
-  const color = dark ? "bg-white" : "bg-red-500";
+  const color = dark ? "bg-white" : migrated ? "bg-zinc-900" : "bg-red-500";
   return (
     <span className="inline-flex items-end gap-0.5 h-4" aria-hidden="true" data-testid="dictation-mic-level">
       {heights.map((h, i) => (
@@ -86,7 +86,7 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
       onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
     >
-      <MicLevelBars level={audioLevel} />
+      <MicLevelBars level={audioLevel} migrated={migrated} />
       <span>{formatElapsed(elapsedSeconds)}</span>
       {typeof onCancel === "function" ? (
         <button
