@@ -93,6 +93,15 @@ exports.up = async function (knex) {
   });
 };
 
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+
 exports.down = async function (knex) {
   await knex.transaction(async (trx) => {
     if (!(await trx.schema.hasTable('pricing_config'))) return;
@@ -107,7 +116,7 @@ exports.down = async function (knex) {
         if (!audit) continue;
       }
       const current = typeof existing.data === 'string' ? JSON.parse(existing.data) : existing.data;
-      if (JSON.stringify(current) !== JSON.stringify(seed.data)) continue;
+      if (!deepEqual(current, seed.data)) continue;
       await trx('pricing_config').where({ config_key: seed.config_key }).del();
     }
   });

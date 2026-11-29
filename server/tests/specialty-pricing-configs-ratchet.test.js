@@ -115,25 +115,40 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
         { config_key: 'onetime_foam', data: { can_cost: 39.08 } },
       ],
       [
-        { name: 'Bora-Care', best_price: 105.50, best_vendor_pricing_id: 'vp1' },
-        { name: 'Termidor Foam', best_price: 44.25, best_vendor_pricing_id: 'vp2' },
+        { name: 'Bora-Care', best_price: 105.50, unit_size_oz: 128, best_vendor_pricing_id: 'vp1' },
+        { name: 'Termidor Foam', best_price: 44.25, unit_size_oz: 21, best_vendor_pricing_id: 'vp2' },
       ],
     ));
     expect(constants.SPECIALTY.boraCare.galCost).toBe(105.50);
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(44.25);
 
-    // Lower catalog price does NOT auto-lower retail cost basis
+    // 2-can foam pack ($75 for 42 oz -> $37.50/can) does NOT misprice 1 can as $75
     await syncConstantsFromDB(makeRatchetDb(
       [
-        { config_key: 'onetime_boracare', data: { gal_cost: 91.98 } },
+        { config_key: 'onetime_boracare', data: { gal_cost: 91.98, link_container_costs_to_catalog: false } },
         { config_key: 'onetime_foam', data: { can_cost: 39.08 } },
       ],
       [
-        { name: 'Bora-Care', best_price: 88.75, best_vendor_pricing_id: 'vp1' },
-        { name: 'Termidor Foam', best_price: 37.37, best_vendor_pricing_id: 'vp2' },
+        { name: 'Bora-Care', best_price: 115.00, unit_size_oz: 128, best_vendor_pricing_id: 'vp1' },
+        { name: 'Termidor Foam', best_price: 75.00, unit_size_oz: 42, best_vendor_pricing_id: 'vp2' },
       ],
     ));
     expect(constants.SPECIALTY.boraCare.galCost).toBe(91.98);
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(39.08);
+
+    // Lower catalog price does NOT auto-lower retail cost basis
+    await syncConstantsFromDB(makeRatchetDb(
+      [
+        { config_key: 'onetime_boracare', data: { gal_cost: 91.98 } },
+        { config_key: 'onetime_foam', data: { can_cost: 39.08, margin_divisor: true } },
+      ],
+      [
+        { name: 'Bora-Care', best_price: 88.75, unit_size_oz: 128, best_vendor_pricing_id: 'vp1' },
+        { name: 'Termidor Foam', best_price: 37.37, unit_size_oz: 21, best_vendor_pricing_id: 'vp2' },
+      ],
+    ));
+    expect(constants.SPECIALTY.boraCare.galCost).toBe(91.98);
+    expect(constants.SPECIALTY.foamDrill.canCost).toBe(39.08);
+    expect(constants.SPECIALTY.foamDrill.marginDivisor).toBe(0.45);
   });
 });

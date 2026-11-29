@@ -1217,16 +1217,25 @@ async function syncTrenchingContainerCostsFromCatalog(db, staged = null) {
   publishStagedTrenchingCatalogState(targetState);
 }
 
+function parseStrictNumber(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return NaN;
+}
+
 function setPosIfValid(target, key, raw, max = Infinity) {
-  const n = Number(raw);
-  if (raw != null && raw !== '' && Number.isFinite(n) && n > 0 && n <= max) {
+  const n = parseStrictNumber(raw);
+  if (Number.isFinite(n) && n > 0 && n <= max) {
     target[key] = n;
   }
 }
 
 function setNonNegIfValid(target, key, raw, max = Infinity) {
-  const n = Number(raw);
-  if (raw != null && raw !== '' && Number.isFinite(n) && n >= 0 && n <= max) {
+  const n = parseStrictNumber(raw);
+  if (Number.isFinite(n) && n >= 0 && n <= max) {
     target[key] = n;
   }
 }
@@ -1286,26 +1295,29 @@ function syncSpecialtyOneTimeConfigs(config) {
   syncTopDressingConfig(config.onetime_topdress);
 }
 
-function applyUpwardUnitCostRatchet(target, field, row) {
+function applyUpwardUnitCostRatchet(target, field, row, expectedUnitOz) {
   const price = Number(row?.best_price);
+  const actualOz = Number(row?.unit_size_oz);
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(actualOz) || actualOz <= 0) return;
+  const normalizedPrice = price * (expectedUnitOz / actualOz);
   const base = Number(target[field]);
-  if (Number.isFinite(price) && price > base && price <= base * 2.5) {
-    target[field] = Math.round(price * 100) / 100;
+  if (Number.isFinite(normalizedPrice) && normalizedPrice > base && normalizedPrice <= base * 2.5) {
+    target[field] = Math.round(normalizedPrice * 100) / 100;
   }
 }
 
-// One-way upward catalog cost ratchet for Bora-Care and Termidor Foam:
-// raises cost if an approved vendor price climbs above configured unit cost
-// (within a 2.5x sanity ceiling) without auto-lowering retail prices.
+// One-way upward catalog cost ratchet for Bora-Care (128 oz gal) and Termidor Foam (21 oz can):
+// normalizes package price by unit_size_oz, then raises cost if an approved vendor price climbs
+// above configured unit cost (within a 2.5x sanity ceiling) without auto-lowering retail prices.
 async function syncBoraCareAndFoamCatalogRatchet(db) {
   const linkBora = constants.SPECIALTY.boraCare.linkContainerCostsToCatalog !== false;
   const linkFoam = constants.SPECIALTY.foamDrill.linkContainerCostsToCatalog !== false;
   const names = [...(linkBora ? ['Bora-Care'] : []), ...(linkFoam ? ['Termidor Foam'] : [])];
   if (!names.length) return;
   try {
-    const byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'best_vendor_pricing_id']);
-    if (linkBora) applyUpwardUnitCostRatchet(constants.SPECIALTY.boraCare, 'galCost', byName.get('Bora-Care'));
-    if (linkFoam) applyUpwardUnitCostRatchet(constants.SPECIALTY.foamDrill, 'canCost', byName.get('Termidor Foam'));
+    const byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
+    if (linkBora) applyUpwardUnitCostRatchet(constants.SPECIALTY.boraCare, 'galCost', byName.get('Bora-Care'), 128);
+    if (linkFoam) applyUpwardUnitCostRatchet(constants.SPECIALTY.foamDrill, 'canCost', byName.get('Termidor Foam'), 21);
   } catch (err) {
     console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped:', err.message);
   }
@@ -2478,8 +2490,10 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
     // a DB override restores identical behavior across all workers.
     Object.assign(constants.SPECIALTY.boraCare, DEFAULT_BORACARE_CONSTANTS);
     constants.SPECIALTY.boraCare.atticV2 = { ...DEFAULT_BORACARE_ATTIC_V2 };
+    constants.SPECIALTY.boraCare.linkContainerCostsToCatalog = true;
     if (config.onetime_boracare) {
       const bc = config.onetime_boracare;
+      setBoolean(constants.SPECIALTY.boraCare, 'linkContainerCostsToCatalog', bc.link_container_costs_to_catalog ?? bc.linkContainerCostsToCatalog);
       const setPositive = (key, raw, max = Infinity) => {
         const n = Number(raw);
         if (raw != null && raw !== '' && Number.isFinite(n) && n > 0 && n <= max) {
