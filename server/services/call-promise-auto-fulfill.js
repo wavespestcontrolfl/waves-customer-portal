@@ -177,15 +177,34 @@ async function customerHasCallDoNotContact(database, { customerId, callId, phone
   return Boolean(hit);
 }
 
-async function findAcceptedEmailProof(database, { customerId, templatePrefix, after }) {
+function callEvidenceBounds(row) {
+  const fallback = new Date(row.call_created_at || row.created_at);
+  const baseAfter = (typeof callCommitments.callEndedAt === 'function'
+    ? callCommitments.callEndedAt({
+      created_at: row.call_created_at || row.created_at,
+      duration_seconds: row.call_duration_seconds,
+    })
+    : null) || fallback;
+  const after = typeof callCommitments.associationFrom === 'function'
+    ? callCommitments.associationFrom(row, baseAfter)
+    : baseAfter;
+  const until = typeof callCommitments.windowEnd === 'function'
+    ? callCommitments.windowEnd(baseAfter)
+    : null;
+  return { after, until };
+}
+
+async function findAcceptedEmailProof(database, { customerId, templatePrefix, after, until = null }) {
   if (!customerId || !after) return null;
-  return database('email_messages')
+  let query = database('email_messages')
     .where({ recipient_type: 'customer', recipient_id: String(customerId) })
     .where('template_key', 'like', `${templatePrefix}%`)
     .whereIn('status', PROVIDER_ACCEPTED_EMAIL_STATUSES)
-    .where('sent_at', '>', after)
-    .orderBy('sent_at', 'asc')
-    .first('id', 'sent_at');
+    .where('sent_at', '>', after);
+  if (until instanceof Date && Number.isFinite(until.getTime())) {
+    query = query.where('sent_at', '<=', until);
+  }
+  return query.orderBy('sent_at', 'asc').first('id', 'sent_at');
 }
 
 function buildVisitAppointmentTime(visit) {
@@ -249,16 +268,38 @@ async function claimCommitmentAttempt(database, commitmentId, kind) {
       trx('call_commitments').where({ id: commitmentId, status: 'open' }).whereNull('human_state').first('id'),
       trx('audit_log').where({ resource_type: 'call_commitment', resource_id: commitmentId, action: AUDIT_ACTION_ATTEMPT }).first('id'),
     ]);
-    if (!live || prior) return false;
-    await trx('audit_log').insert({
+    if (!live || prior) return null;
+    const inserted = await trx('audit_log').insert({
       actor_type: 'system',
       action: AUDIT_ACTION_ATTEMPT,
       resource_type: 'call_commitment',
       resource_id: commitmentId,
       metadata: JSON.stringify({ kind, channel: 'email' }),
-    });
-    return true;
+    }).returning('id');
+    return { auditId: Array.isArray(inserted) ? inserted[0]?.id || null : null };
   });
+}
+
+async function releaseCommitmentAttempt(database, commitmentId, auditId = null) {
+  const where = auditId
+    ? { id: auditId }
+    : { resource_type: 'call_commitment', resource_id: commitmentId, action: AUDIT_ACTION_ATTEMPT };
+  await database('audit_log').where(where).del();
+}
+
+async function defaultResolveAppointmentDayOnly({ database, customerId, scheduledServiceId, appointmentTime }) {
+  const reminders = require('./appointment-reminders');
+  const [prefs, reminderRow] = await Promise.all([
+    reminders.getReminderPrefs(customerId, { scheduledServiceId, conn: database }).catch(() => ({ unavailable: true })),
+    database('appointment_reminders')
+      .where({ scheduled_service_id: scheduledServiceId, cancelled: false })
+      .orderBy('created_at', 'desc')
+      .first('windows_preclosed')
+      .catch(() => null),
+  ]);
+  if (prefs?.unavailable) return { dayOnly: false, held: true, reason: 'preferences_unavailable' };
+  const dayOnly = await reminders.confirmationDayOnly(reminderRow, { scheduledServiceId, apptTime: appointmentTime, prefs });
+  return { dayOnly: Boolean(dayOnly), held: false };
 }
 
 async function candidateCallPromisePage(database, createdAfter, limit, after = null) {
@@ -294,7 +335,7 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
       'cc.channel', 'cc.evidence', 'cc.due_at', 'cc.due_type', 'cc.created_at',
       database.raw('cc.created_at::text AS created_at_exact'),
       'cl.customer_id', 'cl.direction as call_direction', 'cl.from_phone', 'cl.to_phone',
-      'cl.created_at as call_created_at',
+      'cl.created_at as call_created_at', 'cl.duration_seconds as call_duration_seconds',
       'cu.email as customer_email', 'cu.phone as customer_phone',
       'cu.active as customer_active', 'cu.pipeline_stage as customer_pipeline_stage',
     );
@@ -306,7 +347,7 @@ async function resolvePromiseTarget(database, row, now) {
     : resolveUnambiguousCompletedReport(database, row.customer_id, now);
 }
 
-async function sendPromiseEmail({ row, target, sendConfirmation, sendReport }) {
+async function sendPromiseEmail({ row, target, dayOnly = false, sendConfirmation, sendReport }) {
   if (row.kind === 'send_appointment_confirmation') {
     return sendConfirmation({
       customerId: row.customer_id,
@@ -314,6 +355,7 @@ async function sendPromiseEmail({ row, target, sendConfirmation, sendReport }) {
       appointmentTime: target.appointmentTime,
       serviceLabel: target.visit.service_type || 'service',
       idempotencyKey: `appointment.confirmation:${target.visit.id}:call_promise_${row.id}`,
+      ...(dayOnly ? { dayOnly: true } : {}),
     });
   }
   return sendReport(target.id, {
@@ -323,8 +365,50 @@ async function sendPromiseEmail({ row, target, sendConfirmation, sendReport }) {
   });
 }
 
+async function resolveDeliveryDayOnly({ row, target, database, resolveDayOnly }) {
+  if (row.kind !== 'send_appointment_confirmation') return { dayOnly: false, held: false };
+  return resolveDayOnly({
+    database,
+    customerId: row.customer_id,
+    scheduledServiceId: target.visit.id,
+    appointmentTime: target.appointmentTime,
+  });
+}
+
+async function dispatchAndVerifyPromise({
+  row, target, dayOnly, database, bounds, templatePrefix, sendConfirmation, sendReport, refreshCall, results,
+}) {
+  const claim = await claimCommitmentAttempt(database, row.id, row.kind);
+  if (!claim) { results.skipped += 1; return false; }
+
+  const outcome = await sendPromiseEmail({ row, target, dayOnly, sendConfirmation, sendReport });
+  if (!outcome?.ok) {
+    if (outcome?.held === true || outcome?.deferred === true) {
+      await releaseCommitmentAttempt(database, row.id, claim.auditId);
+      results.skipped += 1;
+      logger.info(`[call-promise-auto-fulfill] ${row.kind} deferred (${outcome.reason || 'held'}) for commitment ${row.id} — released for retry`);
+      return false;
+    }
+    results.failed += 1;
+    logger.warn(`[call-promise-auto-fulfill] ${row.kind} email not delivered for commitment ${row.id}: ${outcome?.error || outcome?.reason || 'unknown'}`);
+    return false;
+  }
+
+  const loggedProof = await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, after: bounds.after });
+  if (!loggedProof) {
+    results.failed += 1;
+    logger.warn(`[call-promise-auto-fulfill] ${row.kind} email returned ok without logged email_messages proof for commitment ${row.id} — left open`);
+    return false;
+  }
+
+  await refreshCall(database, row.call_log_id);
+  results.fulfilled += 1;
+  logger.info(`[call-promise-auto-fulfill] fulfilled ${row.kind} commitment ${row.id} via email_messages ${loggedProof.id}`);
+  return true;
+}
+
 async function fulfillSingleCallPromise({
-  row, database, now, createdAfter, sendConfirmation, sendReport, refreshCall, results,
+  row, database, now, createdAfter, sendConfirmation, sendReport, resolveDayOnly, refreshCall, results,
 }) {
   if (!commitmentRowEligible(row, createdAfter, now).eligible || !SIMPLE_EMAIL_RE.test(String(row.customer_email || '').trim())) {
     results.skipped += 1;
@@ -341,42 +425,40 @@ async function fulfillSingleCallPromise({
   ]);
   if (dnc || flagged) { results.skipped += 1; return false; }
 
-  const callAt = new Date(row.call_created_at || row.created_at);
+  const bounds = callEvidenceBounds(row);
   const templatePrefix = row.kind === 'send_appointment_confirmation' ? 'appointment.confirmation' : 'service.report';
-  if (await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, after: callAt })) {
+  if (await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, ...bounds })) {
     await refreshCall(database, row.call_log_id);
     results.alreadyFulfilled += 1;
     return false;
   }
 
   const target = await resolvePromiseTarget(database, row, now);
-  if (!target || !(await claimCommitmentAttempt(database, row.id, row.kind))) {
+  if (!target) { results.skipped += 1; return false; }
+
+  const dayDecision = await resolveDeliveryDayOnly({ row, target, database, resolveDayOnly });
+  if (dayDecision?.held) {
     results.skipped += 1;
+    logger.info(`[call-promise-auto-fulfill] ${row.kind} held (${dayDecision.reason || 'day_only_hold'}) for commitment ${row.id} — left eligible for retry`);
     return false;
   }
 
-  const outcome = await sendPromiseEmail({ row, target, sendConfirmation, sendReport });
-  if (!outcome?.ok) {
-    results.failed += 1;
-    logger.warn(`[call-promise-auto-fulfill] ${row.kind} email not delivered for commitment ${row.id}: ${outcome?.error || outcome?.reason || 'unknown'}`);
-    return false;
-  }
-
-  const loggedProof = await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, after: callAt });
-  if (!loggedProof) {
-    results.failed += 1;
-    logger.warn(`[call-promise-auto-fulfill] ${row.kind} email returned ok without logged email_messages proof for commitment ${row.id} — left open`);
-    return false;
-  }
-
-  await refreshCall(database, row.call_log_id);
-  results.fulfilled += 1;
-  logger.info(`[call-promise-auto-fulfill] fulfilled ${row.kind} commitment ${row.id} via email_messages ${loggedProof.id}`);
-  return true;
+  return dispatchAndVerifyPromise({
+    row,
+    target,
+    dayOnly: dayDecision?.dayOnly === true,
+    database,
+    bounds,
+    templatePrefix,
+    sendConfirmation,
+    sendReport,
+    refreshCall,
+    results,
+  });
 }
 
 async function processBatchPage({
-  page, database, now, createdAfter, sendConfirmation, sendReport, refreshCall, results, state,
+  page, database, now, createdAfter, sendConfirmation, sendReport, resolveDayOnly, refreshCall, results, state,
 }) {
   for (const row of page) {
     if (state.actions >= state.maxActions) break;
@@ -384,7 +466,7 @@ async function processBatchPage({
     results.scanned += 1;
     try {
       const sent = await fulfillSingleCallPromise({
-        row, database, now, createdAfter, sendConfirmation, sendReport, refreshCall, results,
+        row, database, now, createdAfter, sendConfirmation, sendReport, resolveDayOnly, refreshCall, results,
       });
       if (sent) state.actions += 1;
     } catch (err) {
@@ -400,6 +482,7 @@ async function processCallPromiseAutoFulfillBatch({
   config = callPromiseAutoFulfillConfigFromEnv(),
   sendConfirmationEmail,
   sendServiceReportEmail,
+  resolveAppointmentDayOnly,
   refreshCallCommitments,
 } = {}) {
   const results = {
@@ -422,6 +505,7 @@ async function processCallPromiseAutoFulfillBatch({
 
   const sendConfirmation = sendConfirmationEmail || ((args) => require('./appointment-email').sendAppointmentConfirmationEmail(args));
   const sendReport = sendServiceReportEmail || ((id, opts) => require('./service-report/email-delivery').sendServiceReportV1Email(id, opts));
+  const resolveDayOnly = resolveAppointmentDayOnly || defaultResolveAppointmentDayOnly;
   const refreshCall = refreshCallCommitments || ((conn, callId) => callCommitments.refreshFulfillment(conn, callId));
   const maxActions = Math.max(1, Number(config.limit || DEFAULT_LIMIT));
   const pageSize = Math.max(maxActions * 2, PAGE_SIZE_FLOOR);
@@ -437,6 +521,7 @@ async function processCallPromiseAutoFulfillBatch({
       createdAfter: config.createdAfter,
       sendConfirmation,
       sendReport,
+      resolveDayOnly,
       refreshCall,
       results,
       state,

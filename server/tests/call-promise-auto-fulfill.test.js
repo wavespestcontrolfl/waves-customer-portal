@@ -45,8 +45,10 @@ function makeQuery(state, tableName) {
   const q = {
     join() { return q; },
     leftJoin() { return q; },
-    where(fnOrObj) {
-      if (typeof fnOrObj === 'function') fnOrObj(q);
+    where(colOrFn, op, val) {
+      if (typeof colOrFn === 'function') colOrFn(q);
+      else if (op !== undefined) state.wherePredicates.push({ table: alias, col: colOrFn, op, val });
+      else state.wherePredicates.push({ table: alias, cond: colOrFn });
       return q;
     },
     whereNull() { return q; },
@@ -73,7 +75,13 @@ function makeQuery(state, tableName) {
     first() { return Promise.resolve(state.first(alias)); },
     insert(row) {
       state.inserts.push({ table: alias, row });
-      return Promise.resolve([row]);
+      const res = Promise.resolve([{ id: `audit-${state.inserts.length}`, ...row }]);
+      res.returning = () => Promise.resolve([{ id: `audit-${state.inserts.length}` }]);
+      return res;
+    },
+    del() {
+      state.deletes.push({ table: alias });
+      return Promise.resolve(1);
     },
   };
   return q;
@@ -92,10 +100,14 @@ function makeMockDb({
   let candidateFetched = false;
   const emailQueue = [...emailProofSequence];
   const inserts = [];
+  const deletes = [];
   const rawQueries = [];
+  const wherePredicates = [];
   const state = {
     inserts,
+    deletes,
     rawQueries,
+    wherePredicates,
     select(tbl) {
       if (tbl === 'call_commitments') {
         if (!candidateFetched) {
@@ -120,7 +132,7 @@ function makeMockDb({
   const dbFn = jest.fn((tbl) => makeQuery(state, tbl));
   dbFn.raw = jest.fn((sql) => ({ __raw: sql }));
   dbFn.transaction = jest.fn(async (fn) => fn(dbFn));
-  return { dbFn, inserts, rawQueries };
+  return { dbFn, inserts, deletes, rawQueries, wherePredicates };
 }
 
 function baseRow(over = {}) {
@@ -346,6 +358,47 @@ describe('processCallPromiseAutoFulfillBatch', () => {
     }
   });
 
+  test('releases audit_log attempt claim when send returns temporary hold, enabling later retry', async () => {
+    const { dbFn, inserts, deletes } = makeMockDb({
+      candidates: [baseRow()],
+      emailProofSequence: [null],
+      upcomingVisits: [{ id: 'visit-99', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest' }],
+    });
+    const sendConf = jest.fn(async () => ({ ok: false, held: true, reason: 'visit_on_hold' }));
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn,
+      now: NOW,
+      sendConfirmationEmail: sendConf,
+      resolveAppointmentDayOnly: async () => ({ dayOnly: false, held: false }),
+    }));
+    expect(res).toMatchObject({ scanned: 1, skipped: 1, failed: 0, fulfilled: 0 });
+    expect(inserts).toHaveLength(1);
+    expect(deletes).toContainEqual({ table: 'audit_log' });
+  });
+
+  test('passes dayOnly: true when confirmation qualifies for day-only promise and matches existing proof against floor & window', async () => {
+    const { dbFn, wherePredicates } = makeMockDb({
+      candidates: [baseRow({ due_at: '2026-11-29T01:00:00Z', due_type: 'floor' })],
+      emailProofSequence: [null, { id: 'em-day-1', sent_at: '2026-11-29T02:00:05Z' }],
+      upcomingVisits: [{ id: 'visit-99', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest' }],
+    });
+    const sendConf = jest.fn(async () => ({ ok: true, messageId: 'em-day-1' }));
+    const refreshCall = jest.fn(async () => ({}));
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn,
+      now: NOW,
+      sendConfirmationEmail: sendConf,
+      resolveAppointmentDayOnly: async () => ({ dayOnly: true, held: false }),
+      refreshCallCommitments: refreshCall,
+    }));
+    expect(res).toMatchObject({ scanned: 1, fulfilled: 1, failed: 0 });
+    expect(sendConf).toHaveBeenCalledWith(expect.objectContaining({ dayOnly: true }));
+    const emailAfter = wherePredicates.find((p) => p.table === 'email_messages' && p.col === 'sent_at' && p.op === '>');
+    expect(emailAfter.val.toISOString()).toBe('2026-11-29T01:00:00.000Z');
+    const emailUntil = wherePredicates.find((p) => p.table === 'email_messages' && p.col === 'sent_at' && p.op === '<=');
+    expect(emailUntil.val).toBeInstanceOf(Date);
+  });
+
   test('fulfills unique appointment confirmation via email only after logged proof', async () => {
     const { dbFn, inserts } = makeMockDb({
       candidates: [baseRow()],
@@ -361,7 +414,11 @@ describe('processCallPromiseAutoFulfillBatch', () => {
     const sendConf = jest.fn(async () => ({ ok: true, messageId: 'em-new-1' }));
     const refreshCall = jest.fn(async () => ({}));
     const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
-      database: dbFn, now: NOW, sendConfirmationEmail: sendConf, refreshCallCommitments: refreshCall,
+      database: dbFn,
+      now: NOW,
+      sendConfirmationEmail: sendConf,
+      resolveAppointmentDayOnly: async () => ({ dayOnly: false, held: false }),
+      refreshCallCommitments: refreshCall,
     }));
     expect(res).toMatchObject({ scanned: 1, fulfilled: 1, failed: 0 });
     expect(inserts).toContainEqual(expect.objectContaining({
@@ -414,10 +471,32 @@ describe('processCallPromiseAutoFulfillBatch', () => {
     const sendConf = jest.fn(async () => ({ ok: true, messageId: 'unlogged' }));
     const refreshCall = jest.fn(async () => ({}));
     const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
-      database: dbFn, now: NOW, sendConfirmationEmail: sendConf, refreshCallCommitments: refreshCall,
+      database: dbFn,
+      now: NOW,
+      sendConfirmationEmail: sendConf,
+      resolveAppointmentDayOnly: async () => ({ dayOnly: false, held: false }),
+      refreshCallCommitments: refreshCall,
     }));
     expect(res).toMatchObject({ scanned: 1, fulfilled: 0, failed: 1 });
     expect(refreshCall).not.toHaveBeenCalled();
+  });
+
+  test('holds confirmation send without claiming when day-only preference lookup is unavailable', async () => {
+    const { dbFn, inserts } = makeMockDb({
+      candidates: [baseRow()],
+      emailProofSequence: [null],
+      upcomingVisits: [{ id: 'visit-99', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest' }],
+    });
+    const sendConf = jest.fn();
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn,
+      now: NOW,
+      sendConfirmationEmail: sendConf,
+      resolveAppointmentDayOnly: async () => ({ dayOnly: false, held: true, reason: 'preferences_unavailable' }),
+    }));
+    expect(res).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0, failed: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+    expect(inserts).toHaveLength(0);
   });
 });
 

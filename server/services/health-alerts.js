@@ -17,6 +17,7 @@ const ALERT_RULES = [
     type: 'score_drop',
     severity: 'high',
     check: (data) => data.scoreChange30d !== null && data.scoreChange30d < -15,
+    hasRecoveryData: (data) => typeof data?.scoreChange30d === 'number' && Number.isFinite(data.scoreChange30d),
     title: (data) => `Health score dropped ${Math.abs(data.scoreChange30d)} points in 30 days`,
     description: (data) => `${fullName(data.customer)}'s score fell from ${data.overall + Math.abs(data.scoreChange30d)} to ${data.overall}. Primary drivers: ${(data.churnSignals || []).map(s => String(s.signal || '').replace(/_/g, ' ')).filter(Boolean).join(', ') || 'general decline'}.`,
     actions: [
@@ -27,6 +28,7 @@ const ALERT_RULES = [
     type: 'critical_risk',
     severity: 'critical',
     check: (data) => data.churnRisk === 'critical',
+    hasRecoveryData: (data) => typeof data?.churnRisk === 'string' && data.churnRisk.length > 0,
     title: (data) => `Critical churn risk: ${fullName(data.customer)}`,
     description: (data) => `Score ${data.overall} (${data.grade}). Probability of churn: ${Math.round((data.churnProbability || 0) * 100)}%. Estimated ${data.daysUntilChurn || '?'} days until churn.`,
     actions: [
@@ -40,6 +42,8 @@ const ALERT_RULES = [
       const days = data.serviceDetails?.daysSinceLastService;
       return days && days > 90;
     },
+    hasRecoveryData: (data) => typeof data?.serviceDetails?.daysSinceLastService === 'number'
+      && Number.isFinite(data.serviceDetails.daysSinceLastService),
     title: (data) => `No service in ${data.serviceDetails.daysSinceLastService} days`,
     description: (data) => `${fullName(data.customer)} hasn't had a service visit in over ${Math.round(data.serviceDetails.daysSinceLastService / 30)} months.`,
     actions: [
@@ -53,6 +57,10 @@ const ALERT_RULES = [
       const details = data.paymentDetails || {};
       return (details.failedCount && details.failedCount >= 2) || data.payment < 30;
     },
+    hasRecoveryData: (data) => typeof data?.payment === 'number'
+      && Number.isFinite(data.payment)
+      && typeof data?.paymentDetails?.failedCount === 'number'
+      && Number.isFinite(data.paymentDetails.failedCount),
     title: (data) => `Payment issues detected for ${fullName(data.customer)}`,
     description: (data) => `Payment score: ${data.payment}. Failed payments: ${data.paymentDetails?.failedCount || 0}. Late payments: ${data.paymentDetails?.lateCount || 0}.`,
     actions: [
@@ -66,6 +74,10 @@ const ALERT_RULES = [
       const days = data.engagementDetails?.daysSinceLastContact;
       return days && days > 60 && data.engagement < 35;
     },
+    hasRecoveryData: (data) => typeof data?.engagement === 'number'
+      && Number.isFinite(data.engagement)
+      && typeof data?.engagementDetails?.daysSinceLastContact === 'number'
+      && Number.isFinite(data.engagementDetails.daysSinceLastContact),
     title: (data) => `Low engagement: ${fullName(data.customer)}`,
     description: (data) => `No contact in ${data.engagementDetails.daysSinceLastContact} days. Engagement score: ${data.engagement}.`,
     actions: [
@@ -76,6 +88,9 @@ const ALERT_RULES = [
     type: 'satisfaction_drop',
     severity: 'high',
     check: (data) => data.satisfaction < 30,
+    hasRecoveryData: (data) => typeof data?.satisfaction === 'number'
+      && Number.isFinite(data.satisfaction)
+      && typeof data?.satisfactionDetails?.complaintCount === 'number',
     title: (data) => `Low satisfaction: ${fullName(data.customer)}`,
     description: (data) => `Satisfaction score: ${data.satisfaction}. Avg rating: ${data.satisfactionDetails?.avgRating || 'N/A'}. Complaints: ${data.satisfactionDetails?.complaintCount || 0}.`,
     actions: [
@@ -89,6 +104,10 @@ const ALERT_RULES = [
       const months = data.loyaltyDetails?.tenureMonths;
       return months !== undefined && months < 6 && data.overall < 50;
     },
+    hasRecoveryData: (data) => typeof data?.loyaltyDetails?.tenureMonths === 'number'
+      && Number.isFinite(data.loyaltyDetails.tenureMonths)
+      && typeof data?.overall === 'number'
+      && Number.isFinite(data.overall),
     title: (data) => `New customer at risk: ${fullName(data.customer)}`,
     description: (data) => `Customer joined ${data.loyaltyDetails.tenureMonths} months ago with a score of ${data.overall}. Early intervention recommended.`,
     actions: [
@@ -97,30 +116,35 @@ const ALERT_RULES = [
   },
 ];
 
+async function autoResolveRecoveredAlert(customerId, alertType) {
+  const now = new Date();
+  const autoResolved = await db('customer_health_alerts')
+    .where({ customer_id: customerId, alert_type: alertType, status: 'new' })
+    .update({
+      status: 'resolved',
+      resolved_at: now,
+      resolution_notes: 'Auto-resolved on health score recovery.',
+      updated_at: now,
+    });
+  if (autoResolved > 0) {
+    logger.info(`[health-alert] Auto-resolved ${autoResolved} recovered "${alertType}" alert(s) for customer ${customerId}`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Generate alerts for a customer
 // ---------------------------------------------------------------------------
 async function generateAlerts(customerId, scoreData) {
   const created = [];
+  if (!scoreData || typeof scoreData !== 'object') return created;
 
   for (const rule of ALERT_RULES) {
     try {
       if (!rule.check(scoreData)) {
-        // Track 5A: when a customer recovers past a rule's threshold on rescore,
-        // auto-resolve untouched 'new' alerts of that rule type so stale churn
-        // cards do not linger forever. Never touch 'acknowledged' rows (a person
-        // already claimed them).
-        const now = new Date();
-        const autoResolved = await db('customer_health_alerts')
-          .where({ customer_id: customerId, alert_type: rule.type, status: 'new' })
-          .update({
-            status: 'resolved',
-            resolved_at: now,
-            resolution_notes: 'Auto-resolved on health score recovery.',
-            updated_at: now,
-          });
-        if (autoResolved > 0) {
-          logger.info(`[health-alert] Auto-resolved ${autoResolved} recovered "${rule.type}" alert(s) for customer ${customerId}`);
+        // Track 5A: auto-resolve untouched 'new' alerts ONLY when known recovery
+        // metrics prove threshold recovery (nullable/errored queries keep alerts open).
+        if (!rule.hasRecoveryData || rule.hasRecoveryData(scoreData)) {
+          await autoResolveRecoveredAlert(customerId, rule.type);
         }
         continue;
       }

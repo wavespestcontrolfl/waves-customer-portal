@@ -40,19 +40,27 @@ beforeEach(() => {
 });
 
 describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', () => {
-  test('only resolves status=new rows when !rule.check(scoreData) and never touches acknowledged', async () => {
+  test('only resolves status=new rows when known metrics establish recovery and preserves acknowledged alerts', async () => {
     const healthyScore = {
       overall: 92,
       grade: 'A',
+      payment: 100,
+      engagement: 85,
+      satisfaction: 95,
+      scoreChange30d: 4,
       churnRisk: 'low',
       churnProbability: 5,
       churnSignals: [],
-      components: { payment: 100 },
+      serviceDetails: { daysSinceLastService: 14 },
+      paymentDetails: { failedCount: 0 },
+      engagementDetails: { daysSinceLastContact: 3 },
+      satisfactionDetails: { complaintCount: 0 },
+      loyaltyDetails: { tenureMonths: 18 },
     };
 
     const created = await generateAlerts('cust-healthy', healthyScore);
     expect(created).toEqual([]);
-    expect(mockUpdateFilters.length).toBeGreaterThanOrEqual(4);
+    expect(mockUpdateFilters).toHaveLength(7);
     for (const entry of mockUpdateFilters) {
       expect(entry.table).toBe('customer_health_alerts');
       expect(entry.filters).toContainEqual({
@@ -68,5 +76,25 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       });
       expect(patch.resolved_at).toBeInstanceOf(Date);
     }
+  });
+
+  test('does NOT resolve alerts when underlying recovery data is missing or nullable fallback (failed DB queries)', async () => {
+    const degradedScore = {
+      overall: 60,
+      payment: 60,
+      engagement: 50,
+      satisfaction: 50,
+      scoreChange30d: null,
+      churnRisk: null,
+      churnSignals: [],
+      serviceDetails: { daysSinceLastService: null },
+      paymentDetails: { failedCount: null },
+      engagementDetails: { daysSinceLastContact: null },
+      satisfactionDetails: { complaintCount: null },
+      loyaltyDetails: { tenureMonths: null },
+    };
+
+    await generateAlerts('cust-errored', degradedScore);
+    expect(mockUpdateFilters).toEqual([]);
   });
 });
