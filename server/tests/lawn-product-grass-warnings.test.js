@@ -88,6 +88,10 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     const zoysiaBahia = activeGrassProductRules({ grassType: 'zoysia', otherGrasses: ['bahiagrass'] });
     expect(matchMessages(zoysiaBahia.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/Bahiagrass/i);
     expect(matchMessages(zoysiaBahia.rules, 'Celsius WG')[0]).toMatch(/Bahiagrass/i);
+
+    const stAugBahia = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: ['bahiagrass'] });
+    expect(matchMessages(stAugBahia.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/ProVista.*Bahia/i);
+    expect(matchMessages(stAugBahia.rules, 'Certainty Turf Herbicide')[0]).toMatch(/Bahia.*Celsius WG/i);
   });
 
   test('Unknown or mixed grass warns tech to check grass first on grass-sensitive herbicides', () => {
@@ -136,5 +140,23 @@ describe('grassBriefWarnings & DB loaders', () => {
     const ctx = await buildGrassProductWarningContext({ id: 'v1', customer_id: 'c1' }, {});
     expect(ctx.grassLabel).toBe('Unknown');
     expect(ctx.rules.length).toBeGreaterThan(5);
+  });
+
+  test('stamped visit address at another property falls back to unknown-grass warnings', async () => {
+    loadLawnLimitFlags.mockResolvedValue({ grassKey: 'st_augustine', otherGrasses: [] });
+    const mockKnex = jest.fn(() => ({
+      where: () => ({
+        first: async () => ({ address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34231' }),
+      }),
+    }));
+    const ctx = await buildGrassProductWarningContext({
+      id: 'v-other',
+      customer_id: 'c1',
+      service_address_line1: '999 Oak Ave',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34231',
+    }, mockKnex);
+    expect(ctx.grassLabel).toBe('Unknown');
+    expect(matchMessages(ctx.rules, 'Celsius WG')[0]).toMatch(/Check grass first/i);
   });
 });

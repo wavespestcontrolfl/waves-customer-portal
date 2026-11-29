@@ -249,6 +249,21 @@ function grassBriefWarnings({ grassType = null, otherGrasses = [] } = {}) {
   };
 }
 
+function messageForGrass(rule, grass) {
+  if (!grass) return '';
+  if (rule.restrictOn.includes(grass) && rule.restrictedMessage) return rule.restrictedMessage;
+  if (rule.cautionOn.includes(grass)) return rule.cautionByGrass?.[grass] || rule.cautionMessage || '';
+  return '';
+}
+
+function patchGrassesOf(known, otherGrasses) {
+  const list = Array.isArray(otherGrasses) ? otherGrasses : [];
+  const patches = [];
+  if (list.includes('carpetgrass')) patches.push('carpetgrass');
+  if (list.includes('bahiagrass') && known !== 'bahia') patches.push('bahia');
+  return patches;
+}
+
 function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {}) {
   const known = normalizedKnownGrass(grassType);
   if (!known) {
@@ -256,19 +271,16 @@ function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {})
       ? { key: rule.key, pattern: rule.pattern, message: rule.unknownGrassMessage, severity: 'warning' }
       : null;
   }
-  const hasCarpetgrass = Array.isArray(otherGrasses) && otherGrasses.includes('carpetgrass');
-  const hasBahiaMix = Array.isArray(otherGrasses) && otherGrasses.includes('bahiagrass');
-  const effectiveRestrict = rule.restrictOn.includes(known)
-    || (hasCarpetgrass && rule.restrictOn.includes('carpetgrass'))
-    || (hasBahiaMix && rule.restrictOn.includes('bahia'));
-  if (effectiveRestrict && rule.restrictedMessage) {
-    return { key: rule.key, pattern: rule.pattern, message: rule.restrictedMessage, severity: 'warning' };
+  const messages = [];
+  const primary = messageForGrass(rule, known);
+  if (primary) messages.push(primary);
+  for (const patch of patchGrassesOf(known, otherGrasses)) {
+    const patchMsg = messageForGrass(rule, patch);
+    if (patchMsg && !messages.includes(patchMsg)) messages.push(patchMsg);
   }
-  const caution = rule.cautionByGrass?.[known] || rule.cautionMessage;
-  if (rule.cautionOn.includes(known) && caution) {
-    return { key: rule.key, pattern: rule.pattern, message: caution, severity: 'warning' };
-  }
-  return null;
+  return messages.length
+    ? { key: rule.key, pattern: rule.pattern, message: messages.join(' '), severity: 'warning' }
+    : null;
 }
 
 function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
@@ -286,9 +298,22 @@ function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
   };
 }
 
+async function visitMatchesProfileAddress(svc, knex) {
+  if (!svc?.service_address_line1) return true;
+  if (typeof knex !== 'function') return false;
+  const { visitAtCustomerHome } = require('./stamped-address');
+  const ref = svc.property_id
+    ? await knex('customer_properties').where({ id: svc.property_id }).first('address_line1', 'address_line2', 'city', 'zip')
+    : await knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+  return Boolean(ref && visitAtCustomerHome({ ...svc, ...ref }));
+}
+
 async function loadVisitGrassProfile(svc, knex) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
+    if (!(await visitMatchesProfileAddress(svc, knex))) {
+      return { grassType: null, otherGrasses: [] };
+    }
     const flags = await loadLawnLimitFlags(svc.customer_id, svc.property_id || null, knex);
     return {
       grassType: flags?.grassKey || null,
