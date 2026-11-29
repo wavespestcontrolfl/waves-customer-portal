@@ -260,7 +260,9 @@ const noteRoute = (picked, pin, fed, path, serviceId) => {
   return !fed && serviceId ? visitNotePath(serviceId) : null;
 };
 
-function useHomeNoteDictation({ customerId, serviceId, pinRef, editSessionRef, onSpoken }) {
+function useHomeNoteDictation({ livePin, loadCustomerId, pickedId, serviceId, pinRef, editSessionRef, onSpoken }) {
+  const activeCustomerId = livePin?.customerId || loadCustomerId || null;
+  const activeServiceId = serviceId || livePin?.memberId || pickedId || null;
   const micButtonRef = useRef(null);
   // Each started recording binds to the exact edit session that launched it, so a cancelled upload's
   // late transcript can never append into a freshly reopened editor for the same customer.
@@ -270,15 +272,15 @@ function useHomeNoteDictation({ customerId, serviceId, pinRef, editSessionRef, o
     [pinRef, editSessionRef],
   );
   const dictationContext = useMemo(() => {
-    if (!customerId && !serviceId) return undefined;
-    return { ...(customerId ? { customerId } : {}), ...(serviceId ? { serviceId } : {}) };
-  }, [customerId, serviceId]);
+    if (!activeCustomerId && !activeServiceId) return undefined;
+    return { ...(activeCustomerId ? { customerId: activeCustomerId } : {}), ...(activeServiceId ? { serviceId: activeServiceId } : {}) };
+  }, [activeCustomerId, activeServiceId]);
   const appendDictated = useCallback((spoken) => {
     if (!sameEditSession()) return;
     onSpoken(spoken);
   }, [sameEditSession, onSpoken]);
   const dictation = useSpeechDictation(appendDictated, {
-    uploadServiceId: serviceId || undefined,
+    uploadServiceId: activeServiceId || undefined,
     dictationContext,
     micRef: micButtonRef,
     resendWanted: sameEditSession,
@@ -356,8 +358,10 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   const prevSourceRef = useRef({ fed, path, serviceId });
   const onSpoken = useCallback((spoken) => setDraft((prev) => appendHomeNoteText(prev, spoken)), []);
   const { dictation, pending: dictationPending, stopRef: stopDictationRef, toggleMic, micButtonRef } = useHomeNoteDictation({
-    customerId: livePin?.customerId || load.customerId || null,
-    serviceId: serviceId || livePin?.memberId || picked?.id || null,
+    livePin,
+    loadCustomerId: load.customerId,
+    pickedId: picked?.id,
+    serviceId,
     pinRef,
     editSessionRef,
     onSpoken,
