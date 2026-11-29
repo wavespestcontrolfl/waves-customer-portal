@@ -9,6 +9,7 @@
 
 const logger = require('./logger');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { concreteServiceText } = require('../utils/workable-lead-signal');
 const { customerPhoneLookupKey, knownCallerPhoneExists } = require('../utils/known-caller-phone');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
@@ -226,7 +227,7 @@ async function phoneHasPriorWavesContact(conn, { raw, last10 }, beforeDate) {
     .first('id');
   if (priorCall) return true;
 
-  const priorSms = await conn('sms_log')
+  const priorSms = await excludeUnresolvedSendReservations(conn('sms_log'))
     .where('direction', 'outbound')
     .where('created_at', '<', beforeDate)
     .whereRaw("right(regexp_replace(COALESCE(to_phone, ''), '\\D', '', 'g'), 10) = ?", [last10])
