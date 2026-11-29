@@ -7,7 +7,7 @@
 // one starts. Rounds 1-8 are 40 days and round 9 is 45 days in a non-leap
 // year; Feb 29 only makes round 2 one day longer.
 const { etDateString } = require('../utils/datetime-et');
-const { validDateOnly } = require('../utils/date-only');
+const { addDateOnlyDays, dateOnlyWeekday, diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 
 const LAWN_ROUNDS_9 = 'lawn_rounds_9';
 const ROUNDS_PER_YEAR = 9;
@@ -36,26 +36,16 @@ function dateOnly(value) {
   return String(value).slice(0, 10);
 }
 
-function parseYmdParts(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return [y, m, d];
-}
-
 function addDays(dateStr, days) {
-  const [y, m, d] = parseYmdParts(dateStr);
-  const dt = new Date(Date.UTC(y, m - 1, d + days));
-  return ymd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  return addDateOnlyDays(dateStr, days);
 }
 
 function weekdayOf(dateStr) {
-  const [y, m, d] = parseYmdParts(dateStr);
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return dateOnlyWeekday(dateStr);
 }
 
 function diffDays(fromStr, toStr) {
-  const [fy, fm, fd] = parseYmdParts(fromStr);
-  const [ty, tm, td] = parseYmdParts(toStr);
-  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
+  return diffDateOnlyDays(fromStr, toStr);
 }
 
 function isValidDateStr(dateStr) {
