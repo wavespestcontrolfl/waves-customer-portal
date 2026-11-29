@@ -4178,12 +4178,6 @@ function legacyTermiteBaitStampProp(row) {
     : {};
 }
 
-function withLegacyTermiteBaitFlag(services, estData) {
-  if (!Array.isArray(services) || !services.length) return services;
-  if (savedLegacyTermiteBaitPercentDiscountSignal(estData).legacyTermiteBaitPercentDiscount !== true) return services;
-  return services.map((svc) => annotateLegacyTermiteBaitRow(svc, true));
-}
-
 function recurringServiceReceivesManualDiscount(svc = {}) {
   return serviceManualRecurringDiscountEligible(recurringServiceKey(svc)) &&
     svc.noRecurringDiscount !== true &&
