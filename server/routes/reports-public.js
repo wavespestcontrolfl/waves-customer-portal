@@ -1204,8 +1204,9 @@ router.get('/project/:token/fdacs-pdf', async (req, res, next) => {
       }
       throw err;
     }
+    const disposition = String(req.query?.download || '') === '1' ? 'attachment' : 'inline';
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'inline; filename="FDACS-13645.pdf"');
+    res.setHeader('Content-Disposition', `${disposition}; filename="FDACS-13645.pdf"`);
     object.Body.on('error', (err) => {
       logger.warn(`[reports-public] FDACS filing stream failed for ${project.id}: ${err.message}`);
       if (!res.headersSent) res.status(502).end();

@@ -9272,7 +9272,8 @@ by geocoded address. The bare `/api/rate` mount is not itself a route — only
 the token-scoped family is public).
 `/api/reports/project/:token/fdacs-pdf` (read-only; streams the filled, signed
 FDACS-13645 PDF for a WDO report so the public report page can show the official
-form instead of a blank template. Same long-lived report token + format gate as
+form instead of a blank template. Optional `?download=1` query param switches
+`Content-Disposition` from `inline` to `attachment` for explicit downloads. Same long-lived report token + format gate as
 the sibling `/api/reports/project/:token/data` viewer
 (`extractProjectReportTokenLookup`), inherits the router-level 20 req/min
 `reportLimiter`, `no-store`/`noindex`/`no-referrer` privacy headers. Serves ONLY

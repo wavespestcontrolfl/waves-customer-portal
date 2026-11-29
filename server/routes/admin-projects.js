@@ -923,6 +923,23 @@ function evaluateProjectSendReadiness({ project, customer, staffSend = false }) 
       { key: 'wdo_finding', label: 'FDACS finding selected', ok: hasMeaningfulValue(findings.wdo_finding) },
       { key: 'wdo_inspection_scope', label: 'Visible/access scope', ok: hasMeaningfulValue(findings.inspection_scope) },
     );
+    if (String(findings.treated_at_inspection || '').trim().toLowerCase() === 'yes') {
+      const method = String(findings.treatment_method || '').trim();
+      const methodOk = hasMeaningfulValue(method) && method.toLowerCase() !== 'not applicable';
+      required.push(
+        { key: 'wdo_treatment_method', label: 'Treatment method', ok: methodOk },
+        { key: 'wdo_organism_treated', label: 'Organism treated', ok: hasMeaningfulValue(findings.organism_treated) },
+        { key: 'wdo_pesticide_used', label: 'Pesticide used', ok: hasMeaningfulValue(findings.pesticide_used) },
+        { key: 'wdo_treatment_notice_location', label: 'Treatment notice location', ok: hasMeaningfulValue(findings.treatment_notice_location) },
+      );
+      if (method.toLowerCase().includes('spot')) {
+        required.push({
+          key: 'wdo_spot_treatment_location',
+          label: 'Spot treatment location / description',
+          ok: hasMeaningfulValue(findings.spot_treatment_location),
+        });
+      }
+    }
   }
 
   if (project?.project_type === 'pre_treatment_termite_certificate') {
@@ -1872,6 +1889,17 @@ router.get('/:id/activity', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function sanitizePreloadedWdoJson(value, maxBytes = 65536) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  try {
+    const serialized = JSON.stringify(value);
+    if (!serialized || serialized.length > maxBytes) return null;
+    return serialized;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // POST /api/admin/projects — create (tech-facing)
 // ---------------------------------------------------------------------------
@@ -1880,6 +1908,7 @@ router.post('/', async (req, res, next) => {
     const {
       customer_id, project_type, title, findings, recommendations,
       service_record_id, scheduled_service_id, project_date,
+      property_profile, wdo_history,
     } = req.body;
 
     if (!customer_id) return res.status(400).json({ error: 'customer_id required' });
@@ -2049,6 +2078,15 @@ router.post('/', async (req, res, next) => {
     const createFeeValues = projectTypeHasInternalFindingKeys(project_type)
       ? projectRecordedFeeValues({ findings: findings || {} })
       : [];
+    const preloadedProfileJson = project_type === 'wdo_inspection'
+      ? sanitizePreloadedWdoJson(property_profile)
+      : null;
+    const preloadedHistoryJson = project_type === 'wdo_inspection'
+      ? sanitizePreloadedWdoJson(wdo_history)
+      : null;
+    const preloadedWdoCols = (preloadedProfileJson || preloadedHistoryJson)
+      ? await db('projects').columnInfo().catch(() => ({}))
+      : {};
     let row;
     try {
       row = await db.transaction(async (trx) => {
@@ -2075,6 +2113,8 @@ router.post('/', async (req, res, next) => {
         // projects.scheduled_service_id — dropping it here would let the same
         // visit mint a duplicate report (Codex round-2 P2).
         scheduled_service_id: linkedScheduledServiceId || null,
+        ...(preloadedProfileJson && preloadedWdoCols.property_profile ? { property_profile: preloadedProfileJson } : {}),
+        ...(preloadedHistoryJson && preloadedWdoCols.wdo_history ? { wdo_history: preloadedHistoryJson } : {}),
         status: 'draft',
         created_by_tech_id: req.technicianId,
       }).returning('*');
@@ -2555,23 +2595,97 @@ function parseFindings(project) {
   catch { return {}; }
 }
 
-// Resolve the FDACS Section-1 inspector identity. The WDO findings don't
-// collect the inspector and a plain db('projects') load has no tech_name, so
-// load the technician who performed the project (created_by_tech_id) and use
-// their name + FL applicator license (the individual's ID-card number). An
-// explicit applicator_* finding still wins if present.
+async function lookupLinkedProjectTechnician(project) {
+  let technicianId = null;
+  if (project.service_record_id) {
+    const rec = await db('service_records').where({ id: project.service_record_id }).first('technician_id');
+    technicianId = rec?.technician_id || null;
+  }
+  if (!technicianId && project.scheduled_service_id) {
+    const svc = await db('scheduled_services').where({ id: project.scheduled_service_id }).first('technician_id');
+    technicianId = svc?.technician_id || null;
+  }
+  technicianId = technicianId || project.created_by_tech_id || null;
+  if (!technicianId) return { technicianId: null, tech: null };
+  const tech = await db('technicians')
+    .where({ id: technicianId })
+    .first('id', 'name', 'applicator_printed_name', 'fl_applicator_license', 'license_expiry');
+  return { technicianId, tech: tech || null };
+}
+
+// Resolve the FDACS Section-1 inspector identity. Prefer the technician on
+// the linked visit (service_record -> scheduled_service -> created_by_tech_id)
+// so admin-created drafts prefill the assigned field tech's legal printed name
+// (applicator_printed_name || name) and active FL applicator license instead
+// of the office staffer's name. Expired license numbers are withheld from
+// auto-fill (same ET calendar-day rule as GET /applicators). An explicit
+// applicator_* finding still wins if present.
 async function resolveProjectApplicator(project) {
   const findings = parseFindings(project);
-  let name = String(findings.applicator_name || project.tech_name || '').trim();
+  let name = String(findings.applicator_name || '').trim();
   let idCardNo = String(findings.applicator_fdacs_id || '').trim();
-  if ((!name || !idCardNo) && project.created_by_tech_id) {
-    const tech = await db('technicians').where({ id: project.created_by_tech_id }).first().catch(() => null);
-    if (tech) {
-      name = name || String(tech.name || '').trim();
-      idCardNo = idCardNo || String(tech.fl_applicator_license || '').trim();
+  let licenseExpired = false;
+  let licenseExpiry = null;
+  let technicianId = null;
+
+  let tech = null;
+  if (!name || !idCardNo) {
+    try {
+      const resolved = await lookupLinkedProjectTechnician(project);
+      technicianId = resolved.technicianId;
+      tech = resolved.tech;
+    } catch {
+      tech = null;
     }
   }
-  return { name, idCardNo };
+  if (tech) {
+    const expiryDate = normalizeDateOnly(tech.license_expiry);
+    licenseExpired = Boolean(expiryDate && expiryDate < etDateString());
+    licenseExpiry = expiryDate;
+    name = name || String(tech.applicator_printed_name || tech.name || '').trim();
+    if (!licenseExpired) idCardNo = idCardNo || String(tech.fl_applicator_license || '').trim();
+  } else if (!name) {
+    name = String(project.tech_name || '').trim();
+  }
+  return { name, idCardNo, licenseExpired, licenseExpiry, technicianId };
+}
+
+// Fail-closed FDACS license expiry check for POST /:id/wdo-signature.
+// Matches the submitted ID card number against technicians first (an active
+// holder of that card passes; only expired matches block). If no technician
+// row carries that card number, checks the signing/assigned technician rows
+// whose own license_expiry is past and carries no different active card.
+async function findExpiredSignerLicense({ signerIdCard, technicianIds = [] }) {
+  const normalizedCard = String(signerIdCard || '').trim().toLowerCase();
+  const todayEt = etDateString();
+  if (normalizedCard) {
+    const byCard = await db('technicians')
+      .whereRaw("LOWER(TRIM(COALESCE(fl_applicator_license, ''))) = ?", [normalizedCard])
+      .select('id', 'name', 'applicator_printed_name', 'fl_applicator_license', 'license_expiry');
+    if (Array.isArray(byCard) && byCard.length) {
+      const hasActive = byCard.some((row) => {
+        const exp = normalizeDateOnly(row?.license_expiry);
+        return !exp || exp >= todayEt;
+      });
+      if (hasActive) return { expired: false, licenseExpiry: null };
+      const firstExpired = byCard.find((row) => normalizeDateOnly(row?.license_expiry));
+      return { expired: true, licenseExpiry: normalizeDateOnly(firstExpired?.license_expiry) };
+    }
+  }
+  const ids = [...new Set(technicianIds.filter(Boolean))];
+  if (!ids.length) return { expired: false, licenseExpiry: null };
+  const byId = await db('technicians')
+    .whereIn('id', ids)
+    .select('id', 'fl_applicator_license', 'license_expiry');
+  const expiredRow = (Array.isArray(byId) ? byId : []).find((row) => {
+    const exp = normalizeDateOnly(row?.license_expiry);
+    if (!exp || exp >= todayEt) return false;
+    const rowCard = String(row?.fl_applicator_license || '').trim().toLowerCase();
+    return !rowCard || rowCard === normalizedCard;
+  });
+  return expiredRow
+    ? { expired: true, licenseExpiry: normalizeDateOnly(expiredRow.license_expiry) }
+    : { expired: false, licenseExpiry: null };
 }
 
 // Read the captured licensee e-signature off the project (JSONB column).
@@ -3032,6 +3146,12 @@ async function buildWdoPdfAttachment(project, customer) {
     throw err;
   }
   const photos = await loadWdoAddendumPhotos(project, photoRows);
+  if (photoRows.length > 0 && photos.length === 0) {
+    const err = new Error('Could not load any inspection photos for the WDO photo addendum — nothing was sent. Try again shortly.');
+    err.code = 'photo_addendum_failed';
+    err.status = 503;
+    throw err;
+  }
   const applicator = applicatorForReport(baseApplicator, signature);
   const buffer = await buildWdoReportPDFBuffer({ project, customer, applicator, signature, photos });
   // Callers need the raw buffer too (to archive the exact emailed bytes), not
@@ -4755,7 +4875,10 @@ async function buildManualSendFiling({ updatedProject, customer, technicianId })
   try {
     wdoPdf = await buildWdoPdfAttachment(updatedProject, customer);
   } catch (e) {
-    return { error: 'Could not generate the FDACS report; nothing was sent.', logMessage: e.message };
+    const error = e?.code === 'photo_addendum_failed'
+      ? e.message
+      : 'Could not generate the FDACS report; nothing was sent.';
+    return { error, logMessage: e.message };
   }
   if (!wdoPdf) return { wdoPdf: null, wdoFiling: null };
   try {
@@ -5117,12 +5240,15 @@ async function recordHeldRelease({ project, invoice, link, channels, source, act
 
 // ---------------------------------------------------------------------------
 // GET /api/admin/projects/:id/fdacs-pdf — preview/download the filled
-// FDACS-13645 WDO inspection report. Admin-only.
+// FDACS-13645 WDO inspection report. Tech or admin (scoped via
+// requireProjectAccess so field inspectors can preview the filled filing
+// before signing).
 // ---------------------------------------------------------------------------
-router.get('/:id/fdacs-pdf', requireAdmin, async (req, res, next) => {
+router.get('/:id/fdacs-pdf', requireTechOrAdmin, async (req, res, next) => {
   try {
     const project = await db('projects').where({ id: req.params.id }).first();
     if (!project) return res.status(404).json({ error: 'Project not found' });
+    if (!(await requireProjectAccess(req, res, project))) return;
     if (project.project_type !== 'wdo_inspection') {
       return res.status(400).json({ error: 'FDACS-13645 PDF is only available for WDO inspections' });
     }
@@ -5134,7 +5260,7 @@ router.get('/:id/fdacs-pdf', requireAdmin, async (req, res, next) => {
       loadWdoAddendumPhotoRows(project),
     ]);
     // Never stamp a signature onto content that isn't sendable — even in this
-    // admin preview, which can be downloaded and filed manually. Render unsigned
+    // preview, which can be downloaded and filed manually. Render unsigned
     // when the signature is stale (findings hash, mutation flag, OR photo-set
     // hash — the same checks the send choke point enforces) or when the
     // Section 2 hard gates (contradiction / incomplete) would 422 the send,
@@ -5146,6 +5272,12 @@ router.get('/:id/fdacs-pdf', requireAdmin, async (req, res, next) => {
     const sendBlocked = wdoSectionTwoContradiction(project) || wdoCoreFindingsIncomplete(project);
     const stampSignature = (fresh && photosFresh && !sendBlocked) ? signature : null;
     const photos = await loadWdoAddendumPhotos(project, photoRows);
+    if (photoRows.length > 0 && photos.length === 0) {
+      return res.status(503).json({
+        error: 'Could not load any inspection photos for the WDO photo addendum — try again shortly.',
+        code: 'photo_addendum_failed',
+      });
+    }
     const applicator = applicatorForReport(baseApplicator, stampSignature);
     const buffer = await buildWdoReportPDFBuffer({ project, customer, applicator, signature: stampSignature, photos });
     res.setHeader('Content-Type', 'application/pdf');
@@ -5226,6 +5358,14 @@ router.post('/:id/wdo-signature', requireTechOrAdmin, async (req, res, next) => 
     const parsed = await parseSignatureImage(req.body?.signature);
     if (!parsed.ok) return res.status(parsed.status).json({ error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
 
+    // Never capture a sworn licensee signature on an incomplete or internally
+    // contradictory Section 2 — catch it here while the inspector is still on
+    // the screen rather than stranding the office at send time.
+    const sectionTwoProblem = wdoSectionTwoContradiction(project) || wdoCoreFindingsIncomplete(project);
+    if (sectionTwoProblem) {
+      return res.status(422).json({ error: sectionTwoProblem, code: 'wdo_section_two_invalid' });
+    }
+
     const applicator = await resolveProjectApplicator(project);
     const feeValues = await resolveProjectRecordedFeeValues(project);
     const signature = {
@@ -5253,6 +5393,18 @@ router.post('/:id/wdo-signature', requireTechOrAdmin, async (req, res, next) => 
       return res.status(400).json({ error: "Inspector's FDACS ID card number is required to sign", code: 'signer_id_required' });
     }
 
+    // Refuse signing with an expired Florida FDACS applicator license.
+    const expiredLicense = await findExpiredSignerLicense({
+      signerIdCard: signature.signer_id_card,
+      technicianIds: [req.technicianId, applicator.technicianId],
+    });
+    if (expiredLicense.expired) {
+      return res.status(422).json({
+        error: `Inspector's FDACS license expired on ${expiredLicense.licenseExpiry} — renew and update the license expiration date in Staff settings before signing.`,
+        code: 'signer_license_expired',
+      });
+    }
+
     // Serialized with photo mutations and sends: the write locks the project
     // row (photo transactions hold the same lock) and rejects mid-send, and
     // the photo-set hash is computed INSIDE the lock — so the signature
@@ -5263,12 +5415,27 @@ router.post('/:id/wdo-signature', requireTechOrAdmin, async (req, res, next) => 
       await db.transaction(async (trx) => {
         // Same lock/guard as photo mutations — including the crashed-claim
         // recovery, so a dead send can't block re-signing indefinitely.
-        await lockProjectForPhotoMutation(project, trx, 'the signature');
+        // Also lock findings + project_date so a concurrent edit cannot race
+        // past the Section 2 check or leave a mismatched content_hash.
+        const locked = await lockProjectForPhotoMutation(
+          project,
+          trx,
+          'the signature',
+          ['wdo_signature', 'delivery_status', 'project_type', 'findings', 'project_date'],
+        );
+        if (locked?.findings !== undefined) {
+          const lockedSectionTwo = wdoSectionTwoContradiction(locked) || wdoCoreFindingsIncomplete(locked);
+          if (lockedSectionTwo) {
+            throw Object.assign(new Error(lockedSectionTwo), { code: 'wdo_section_two_invalid' });
+          }
+          signature.content_hash = wdoContentHash(locked, feeValues);
+        }
         signature.photo_set_hash = wdoPhotoSetHash(await loadWdoAddendumPhotoRows(project, trx));
         await trx('projects').where({ id: project.id }).update({ wdo_signature: JSON.stringify(signature), updated_at: db.fn.now() });
       });
     } catch (e) {
       if (e.code === 'send_in_progress') return res.status(409).json({ error: e.message, code: e.code });
+      if (e.code === 'wdo_section_two_invalid') return res.status(422).json({ error: e.message, code: e.code });
       throw e;
     }
     await logProjectActivity(req, project, 'project_wdo_signed', `WDO report signed by ${signature.signer_name || 'licensee'}`, { signer_name: signature.signer_name });
