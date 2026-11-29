@@ -294,7 +294,7 @@ async function deliverHeldInvoice(call, onConfirmAccepted) {
   }, 'Could not send the WDO report invoice');
   if (!sent.sent) {
     const err = new Error('The invoice was not delivered. Please retry.');
-    err.definiteNotSent = true;
+    if (sent.sent === false) err.definiteNotSent = true;
     throw err;
   }
   return sent;
