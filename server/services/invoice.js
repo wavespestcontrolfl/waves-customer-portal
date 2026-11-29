@@ -6550,16 +6550,10 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
   return { waveguard: false, isRodent, label: null };
 }
 
-function emailOnlyBoundaryGuards(emailOnly, expectedVersion, expectedRecipients) {
+function emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients) {
   if (!emailOnly) return {};
   const guards = {};
-  if (expectedVersion?.emailDigest) {
-    guards.expectedRecipientEmail = expectedRecipients?.email;
-    guards.expectedEmailDigest = expectedVersion.emailDigest;
-    guards.expectedContentHash = expectedVersion.emailContentHash;
-  } else if (expectedRecipients?.email !== undefined) {
-    guards.expectedRecipientEmail = expectedRecipients.email;
-  }
+  if (expectedRecipients?.email !== undefined) guards.expectedRecipientEmail = expectedRecipients.email;
   if (expectedVersion?.verifyOwner) guards.verifyOwner = expectedVersion.verifyOwner;
   return guards;
 }
@@ -9634,9 +9628,15 @@ const InvoiceService = {
         const r = await sendInvoiceEmail(invoiceId, {
           recipientOverride: emailRecipientOverride,
           ...(emailCc ? { cc: emailCc } : {}),
-          // The bar's email card and automated email-only senders: the pinned address, optional
-          // rendered digest/template hash, and live owner check at the provider handoff.
-          ...emailOnlyBoundaryGuards(emailOnly, expectedVersion, expectedRecipients),
+          // The bar's email card: the address, the rendered email and the template it showed, and its live owner check at
+          // the provider handoff (each refuses before anything is sent). Automated email-only senders without an emailDigest
+          // still forward their pinned recipient and live verifyOwner boundary guard via emailOnlyExtraGuards.
+          ...(emailOnly && expectedVersion?.emailDigest ? {
+            expectedRecipientEmail: expectedRecipients?.email,
+            expectedEmailDigest: expectedVersion.emailDigest,
+            expectedContentHash: expectedVersion.emailContentHash,
+            verifyOwner: expectedVersion.verifyOwner,
+          } : emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients)),
           payUrlParams,
           claimToken: claim.invoice.send_claim_token,
           holdExempt,
