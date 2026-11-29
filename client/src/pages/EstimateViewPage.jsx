@@ -5562,6 +5562,7 @@ export function EstimateReferralCard({ referral, token, staffView = false }) {
 export function promoCodeNextStep({
   readOnlyPreview = false,
   submitting = false,
+  ctaPhase = null,
   consumerNoticeBlocked = false,
   canShowSlotPicker = false,
   selectedSlotId = null,
@@ -5569,7 +5570,7 @@ export function promoCodeNextStep({
   onBooking = scrollToBookingSection,
   onPayment = scrollToPaymentSection,
 } = {}) {
-  if (readOnlyPreview || submitting) return null;
+  if (readOnlyPreview || submitting || ctaPhase === 'submitting') return null;
   if (consumerNoticeBlocked) return { label: 'Sign notice to continue', onClick: onBooking };
   if (canShowSlotPicker && !selectedSlotId) return { label: 'Pick your first visit', onClick: onBooking };
   if (hasPaymentSection) return { label: 'Continue to approve', onClick: onPayment };
@@ -11319,16 +11320,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             onApplied={() => setCodeAppliedHere(true)}
             nextStep={promoCodeNextStep({
               readOnlyPreview,
-              submitting: ctaPhase === 'submitting',
+              ctaPhase,
               consumerNoticeBlocked,
               canShowSlotPicker,
               selectedSlotId,
-              hasPaymentSection: Boolean(
-                existingAppointment
-                || invoiceOnlyAccept
-                || (canShowSlotPicker && selectedSlotId)
-                || (manualScheduleAccept && serviceMode !== 'one_time'),
-              ),
+              hasPaymentSection: Boolean(paymentContent),
             })}
           />
 
