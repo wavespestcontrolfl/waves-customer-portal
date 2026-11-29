@@ -496,6 +496,45 @@ describe('assembleEmailReplyContext', () => {
         },
       );
       expect(matchingReplyTo.ok).toBe(true);
+
+      // End-to-end with Gmail parser output: multi-address, malformed, and duplicate Reply-To
+      // headers collapse reply_to to null, so reply_to_invalid must still fail closed.
+      const { parseMessage } = require('../services/email/gmail-client');
+      const gmailRaw = (replyToHeaders) => ({
+        id: 'g-bad-rt',
+        threadId: EMAIL.gmail_thread_id,
+        internalDate: String(new Date(EMAIL.received_at).getTime()),
+        labelIds: ['INBOX'],
+        payload: {
+          headers: [
+            { name: 'From', value: CUSTOMER.email },
+            { name: 'To', value: MAILBOX },
+            { name: 'Subject', value: EMAIL.subject },
+            { name: 'Authentication-Results', value: EMAIL.authentication_results },
+            ...replyToHeaders.map((value) => ({ name: 'Reply-To', value })),
+          ],
+          mimeType: 'text/plain',
+          body: { data: Buffer.from(EMAIL.body_text).toString('base64url') },
+        },
+      });
+      for (const replyHeaders of [
+        [`${CUSTOMER.email}, attacker@evil.test`],
+        ['not-a-valid-address'],
+        [CUSTOMER.email, 'attacker@evil.test'],
+      ]) {
+        const parsed = parseMessage(gmailRaw(replyHeaders));
+        expect(parsed.reply_to).toBeNull();
+        expect(parsed.reply_to_invalid).toBe(true);
+        const dbParsed = fakeDatabase();
+        const aggParsed = { getContextForCustomer: jest.fn() };
+        const resParsed = await assembleEmailReplyContext(
+          { ...EMAIL, reply_to: parsed.reply_to, reply_to_invalid: parsed.reply_to_invalid },
+          { database: dbParsed, aggregator: aggParsed, mailboxAddress: MAILBOX },
+        );
+        expect(resParsed).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+        expect(dbParsed).not.toHaveBeenCalled();
+        expect(aggParsed.getContextForCustomer).not.toHaveBeenCalled();
+      }
     } finally {
       if (savedStrict !== undefined) process.env.GATE_EMAIL_AUTH_STRICT = savedStrict;
     }

@@ -1196,6 +1196,7 @@ function senderOwnsCustomerFacts(email, customer) {
   const { hasAlignedAuth } = require('./inbox-hygiene');
   const from = normalizeAddress(email.from_address);
   if (!from || normalizeAddress(customer.email) !== from) return false;
+  if (email?.reply_to_invalid === true) return false;
   if (normalizeAddress(email.reply_to || email.from_address) !== from) return false;
   // Strict reader whatever GATE_EMAIL_AUTH_STRICT says: the loose whole-string match accepts a forged result quoted
   // inside an SMTP sender address, and these are customer records.
@@ -1351,6 +1352,7 @@ function senderStrictlyAuthenticatedForReply(email, customer) {
   const { hasAlignedAuth } = require('./inbox-hygiene');
   const from = normalizeAddress(email?.from_address);
   if (!from) return false;
+  if (email?.reply_to_invalid === true) return false;
   if (normalizeAddress(email?.reply_to || email?.from_address) !== from) return false;
   if (customer && normalizeAddress(customer.email) !== from) return false;
   return hasAlignedAuth(email?.authentication_results, domainFromAddress(email?.from_address), { strict: true });

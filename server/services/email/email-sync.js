@@ -373,6 +373,11 @@ async function addMissingAttachmentRows(emailId, attachments) {
   });
 }
 
+function resolveReplyToInvalid(existing, parsed) {
+  if (existing.reply_to_invalid != null) return existing.reply_to_invalid;
+  return parsed.reply_to_invalid != null ? Boolean(parsed.reply_to_invalid) : null;
+}
+
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
 
@@ -434,6 +439,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // Validated single-mailbox Reply-To — reply drafts prefer it over a
     // relay's no-reply From address.
     reply_to: parsed.reply_to || null,
+    reply_to_invalid: Boolean(parsed.reply_to_invalid),
     // Gmail's SPF/DKIM verdict — gates the spam-path unsubscribe and the
     // spam-folder rescue (spoof containment).
     authentication_results: parsed.authentication_results || null,
@@ -480,6 +486,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,
       bcc_address: existing.bcc_address ?? parsed.bcc_address ?? null,
       reply_to: parsed.reply_to || existing.reply_to || null,
+      reply_to_invalid: resolveReplyToInvalid(existing, parsed),
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };

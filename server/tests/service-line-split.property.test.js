@@ -255,15 +255,17 @@ describe('Jan 1 Tech #1 vs Tech #2 service-line split properties', () => {
 
     const scenarioArb = fc.record({
       date: date2027Arb,
-      serviceType: fc.constantFrom(
-        'Quarterly Pest Control Service',
-        'Mosquito Control Service',
-        'Annual Termite Bait Station Service',
-        'Rodent Trapping Follow-Up Visit',
-        'Every 6 Weeks Lawn Care Service',
-        'Bi-Monthly Tree & Shrub Care Service',
-        'Rodent Exclusion & Sealing',
-        'Rodent Control',
+      // Expected service line is defined independently of classifyServiceCategory so a classifier
+      // regression (e.g. lawn or exclusion misrouted to general pest) cannot pass by tautology.
+      service: fc.constantFrom(
+        { name: 'Quarterly Pest Control Service', expectedLine: 'general' },
+        { name: 'Mosquito Control Service', expectedLine: 'mosquito' },
+        { name: 'Annual Termite Bait Station Service', expectedLine: 'termite' },
+        { name: 'Rodent Trapping Follow-Up Visit', expectedLine: 'rodent' },
+        { name: 'Every 6 Weeks Lawn Care Service', expectedLine: 'lawn' },
+        { name: 'Bi-Monthly Tree & Shrub Care Service', expectedLine: 'lawn' },
+        { name: 'Rodent Exclusion & Sealing', expectedLine: 'exclusion' },
+        { name: 'Rodent Control', expectedLine: 'exclusion' },
       ),
       tech2Absent: fc.boolean(),
       tech2CapOff: fc.boolean(),
@@ -276,23 +278,24 @@ describe('Jan 1 Tech #1 vs Tech #2 service-line split properties', () => {
         { id: ADAM, name: 'Adam', employment_status: 'active', field_dispatchable: true, work_days: [0, 3, 4, 5, 6] },
         { id: TECH2, name: 'Tech Two', employment_status: sc.tech2Active ? 'active' : 'prospective', field_dispatchable: sc.tech2Active, work_days: [1, 2, 3, 4] },
       ];
-      const line = classifyServiceCategory(sc.serviceType);
+      const expectedLine = sc.service.expectedLine;
       const caps = sc.tech2CapOff
-        ? [{ technician_id: TECH2, service_category: line, capability_level: 'qualified', active: false }]
+        ? [{ technician_id: TECH2, service_category: expectedLine, capability_level: 'qualified', active: false }]
         : [];
       const absences = [];
       if (sc.tech2Absent) absences.push({ technician_id: TECH2, absence_date: sc.date.key, cleared_at: null });
       if (sc.adamAbsent) absences.push({ technician_id: ADAM, absence_date: sc.date.key, cleared_at: null });
 
       const conn = buildFakeKnex({ lineMap, techs, caps, absences });
-      const res = await resolveLineTechnician(conn, { serviceType: sc.serviceType, date: sc.date.key });
+      const res = await resolveLineTechnician(conn, { serviceType: sc.service.name, date: sc.date.key });
+      expect(res.line).toBe(expectedLine);
 
       const tech2WorksDay = [1, 2, 3, 4].includes(sc.date.dow);
       const adamWorksDay = [0, 3, 4, 5, 6].includes(sc.date.dow);
       const tech2Fit = sc.tech2Active && tech2WorksDay && !sc.tech2Absent && !sc.tech2CapOff;
       const adamFit = adamWorksDay && !sc.adamAbsent;
 
-      if (OWNER_LINES.has(line)) {
+      if (OWNER_LINES.has(expectedLine)) {
         // Hard Jan 1 invariant: Tech #2 is NEVER assigned lawn, T&S, or exclusion.
         expect(res.technicianId).not.toBe(TECH2);
         expect(res.technicianId).toBe(adamFit ? ADAM : null);

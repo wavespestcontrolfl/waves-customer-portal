@@ -103,6 +103,7 @@ function hasVerifiedSingleRecipientHeaders(row) {
 }
 
 function hasMatchingReplyTo(row, sender) {
+  if (row?.reply_to_invalid === true) return false;
   if (row?.reply_to == null || String(row.reply_to).trim() === '') return true;
   const replyAddresses = addressesOf(row.reply_to);
   return replyAddresses.length === 1 && replyAddresses[0] === sender;
@@ -195,7 +196,7 @@ async function loadThread(email, database, mailboxAddress, customerId) {
       )
       .orderBy('received_at', 'desc')
       .limit(LIMITS.email + 1)
-      .select('id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to', 'authentication_results', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'received_at', 'customer_id'));
+      .select('id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to', 'reply_to_invalid', 'authentication_results', 'subject', 'body_text', 'body_html', 'snippet', 'label_ids', 'received_at', 'customer_id'));
     const filtered = rows.filter((row) => !labelsOf(row).includes('DRAFT') && belongsToConversation(row, email, mailboxAddress, customerId));
     if (!filtered.some((row) => String(row.id) === String(email.id))) filtered.unshift(email);
     const sourceTruncated = filtered.length > LIMITS.email;

@@ -109,6 +109,30 @@ async function getMessage(messageId) {
   return parseMessage(res.data);
 }
 
+function parseReplyToHeaders(headers) {
+  const values = headers
+    .filter((h) => h.name.toLowerCase() === 'reply-to')
+    .map((h) => (h.value || '').trim())
+    .filter(Boolean);
+  if (values.length === 0) return { replyTo: null, replyToInvalid: false };
+  if (values.length > 1) return { replyTo: null, replyToInvalid: true };
+  const raw = values[0];
+  // Commas inside quoted display names ("Doe, Jane" <j@x>) are legal;
+  // any comma OUTSIDE quotes means more than one mailbox — reject the
+  // whole header before extracting anything.
+  const unquoted = raw.replace(/"[^"]*"/g, '');
+  if (unquoted.includes(',')) return { replyTo: null, replyToInvalid: true };
+  const angleMatches = unquoted.match(/<([^<>]+)>/g) || [];
+  if (angleMatches.length > 1 || (/[<>]/.test(unquoted) && angleMatches.length !== 1)) {
+    return { replyTo: null, replyToInvalid: true };
+  }
+  const addr = (angleMatches.length === 1 ? angleMatches[0].slice(1, -1) : raw).trim();
+  if (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(addr)) {
+    return { replyTo: addr, replyToInvalid: false };
+  }
+  return { replyTo: null, replyToInvalid: true };
+}
+
 function parseMessage(msg) {
   const headers = msg.payload?.headers || [];
   const getHeader = (name) => headers.find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';
@@ -127,19 +151,7 @@ function parseMessage(msg) {
   // list stays null ENTIRELY (extracting just the first address would
   // silently drop the ticketing/audit recipient), as does any other junk —
   // replies then fall back to From.
-  const replyToRaw = getHeader('Reply-To');
-  let replyTo = null;
-  if (replyToRaw) {
-    // Commas inside quoted display names ("Doe, Jane" <j@x>) are legal;
-    // any comma OUTSIDE quotes means more than one mailbox — reject the
-    // whole header before extracting anything.
-    const unquoted = replyToRaw.replace(/"[^"]*"/g, '');
-    if (!unquoted.includes(',')) {
-      const replyToMatch = replyToRaw.match(/<([^>]+)>/);
-      const replyToAddr = (replyToMatch ? replyToMatch[1] : replyToRaw).trim();
-      if (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(replyToAddr)) replyTo = replyToAddr;
-    }
-  }
+  const { replyTo, replyToInvalid } = parseReplyToHeaders(headers);
   // Authentication-Results is only trustworthy when GMAIL wrote it — a
   // sender can inject their own copy claiming dkim=pass. Take the first
   // instance whose authserv-id is Google's receiving MX.
@@ -176,6 +188,7 @@ function parseMessage(msg) {
     // draft to join the source thread.
     message_id: getHeader('Message-ID') || null,
     reply_to: replyTo,
+    reply_to_invalid: replyToInvalid,
     // RFC 8058 one-click consent — POST is only allowed when the sender
     // explicitly declared it.
     list_unsubscribe_post: listUnsubscribePost || null,

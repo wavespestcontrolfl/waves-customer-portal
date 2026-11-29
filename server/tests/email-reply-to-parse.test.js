@@ -48,6 +48,37 @@ describe('parseMessage Reply-To validation', () => {
     expect(parseMessage(msgWith('not an address')).reply_to).toBeNull();
     expect(parseMessage(msgWith(null)).reply_to).toBeNull();
   });
+
+  test('marks malformed, multi-recipient, and duplicate Reply-To headers with reply_to_invalid=true while leaving valid/absent false', () => {
+    expect(parseMessage(msgWith('customer@customer.example')).reply_to_invalid).toBe(false);
+    expect(parseMessage(msgWith('"Doe, Jane" <jane@customer.example>')).reply_to_invalid).toBe(false);
+    expect(parseMessage(msgWith(null)).reply_to_invalid).toBe(false);
+
+    for (const bad of [
+      'a@x.example, b@y.example',
+      'Customer <customer@x.example>, Ticketing <support@y.example>',
+      '<a@x.example> <b@y.example>',
+      'not an address',
+    ]) {
+      const parsed = parseMessage(msgWith(bad));
+      expect(parsed.reply_to).toBeNull();
+      expect(parsed.reply_to_invalid).toBe(true);
+    }
+
+    const dupMsg = {
+      ...msgWith(null),
+      payload: {
+        headers: [
+          { name: 'From', value: 'customer@x.example' },
+          { name: 'Reply-To', value: 'customer@x.example' },
+          { name: 'Reply-To', value: 'attacker@evil.example' },
+        ],
+      },
+    };
+    const dupParsed = parseMessage(dupMsg);
+    expect(dupParsed.reply_to).toBeNull();
+    expect(dupParsed.reply_to_invalid).toBe(true);
+  });
 });
 
 describe('parseMessage Cc/Bcc capture', () => {

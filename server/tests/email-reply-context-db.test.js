@@ -62,6 +62,13 @@ suite('email reply context PostgreSQL contract', () => {
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
   });
 
+  test('withholds facts when reply_to_invalid is stored true on emails', async () => {
+    await mockDb('emails').where('id', inbound.id).update({ reply_to: null, reply_to_invalid: true });
+    const row = await mockDb('emails').where('id', inbound.id).first('*');
+    expect(await assemble(row)).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+    expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
+  });
+
   test('an inactive duplicate does not hide the sole active customer', async () => {
     await mockDb('customers').insert({ first_name: 'Archived Synthetic', phone: '+15555550124',
       email: customer.email, active: false, deleted_at: now });
