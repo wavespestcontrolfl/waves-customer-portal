@@ -72,15 +72,22 @@ describe("applyServerLawnPricingConfig — live lawn program minimum in the fall
   });
 
   it("honors a server-provided cost-floor re-arm: floor SELECTION follows the live switch (codex P2 #2827 merge-main)", () => {
-    // Fixture where the 9x cost floor clears its market cell (4,500 sqft:
-    // $591.25 floor vs $588 market on the server table this mirrors).
-    const before = calculateEstimate(lawnInput({ measuredTurfSf: 4500 }));
+    // Fixture where the 9x V13 cost floor clears its market cell (4,500 sqft
+    // complex/heavy-shrub/fenced lawn adds +20 complexity min/visit so the
+    // cost floor sits above the $576 market table).
+    const complexLawn = lawnInput({
+      measuredTurfSf: 4500,
+      landscapeComplexity: "COMPLEX",
+      shrubDensity: "HEAVY",
+      hasPrivacyFence: true,
+    });
+    const before = calculateEstimate(complexLawn);
     const beforeNine = before.results.lawn.find((t) => t.v === 9);
     expect(beforeNine.costFloorAnnual).toBeGreaterThan(beforeNine.marketAnnual);
     expect(beforeNine.costFloorApplied).toBe(false);
 
     applyServerLawnPricingConfig({ useLawnCostFloor: true });
-    const est = calculateEstimate(lawnInput({ measuredTurfSf: 4500 }));
+    const est = calculateEstimate(complexLawn);
     const nine = est.results.lawn.find((t) => t.v === 9);
     expect(nine.costFloorApplied).toBe(true);
     expect(nine.pricingSource).toBe("COST_FLOOR");
@@ -277,15 +284,13 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
   });
 
   it("re-armed: a market-priced lawn row still cannot DISCOUNT below its cost floor (codex P2 round 9 #2827)", () => {
-    // 2,500 sqft 9x (2026-08-04 re-grid: 3,000's softened $528 market now
-    // sits UNDER its $531.09 floor and floor-selects when armed, so this
-    // scenario moves to 2,500): market $504 sits ABOVE the $489.88 floor,
-    // selection untouched — but Silver 10% would land at $453.60. The armed
-    // post-discount guard gives back the overshoot and holds the lawn slice
-    // at its floor, matching the server caps and the public-ladder
-    // re-clamp (save == accept). At-floor = no breach warning.
+    // Under V13 cost basis, 4,500 sqft 9x market ($576) sits ABOVE its $540.87
+    // floor (selection untouched), but Silver 10% ($518.40) would land below
+    // the floor. The armed post-discount guard gives back the overshoot and
+    // holds the lawn slice at its floor, matching the server caps and the
+    // public-ladder re-clamp (save == accept). At-floor = no breach warning.
     applyServerLawnPricingConfig({ useLawnCostFloor: true });
-    const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 2500 }));
+    const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 4500 }));
     expect(est.error).toBeUndefined();
     const nine = est.results.lawn.find((t) => t.v === 9);
     expect(nine.costFloorApplied).toBe(false);
@@ -316,11 +321,17 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
 
 describe("collectMarginReviewNotes — standing lawn margin (no discount) — codex P2 round 12 #2827", () => {
   it("surfaces a thin market-priced lawn line with no discounts at all", () => {
-    // 12,000 sqft enhanced/9x St. Augustine is a thin-margin cell at its
-    // MARKET price — no WaveGuard (single service), no manual discount, so
-    // the discount warnings stay silent, but the owner still needs the
-    // report-only note before sending.
-    const est = calculateEstimate(lawnInput({ measuredTurfSf: 12000, lawnFreq: "9" }));
+    // Complex/heavy-shrub/fenced 4,500 sqft enhanced/9x St. Augustine sits
+    // below the 35% review floor at its $576 MARKET price under V13 — no
+    // WaveGuard (single service), no manual discount, so the discount warnings
+    // stay silent, but the owner still needs the report-only note before sending.
+    const est = calculateEstimate(lawnInput({
+      measuredTurfSf: 4500,
+      lawnFreq: "9",
+      landscapeComplexity: "COMPLEX",
+      shrubDensity: "HEAVY",
+      hasPrivacyFence: true,
+    }));
     expect(est.error).toBeUndefined();
     const notes = collectMarginReviewNotes(est);
     expect(notes.some((n) => n.startsWith("Lawn Care") && n.includes("35%"))).toBe(true);
