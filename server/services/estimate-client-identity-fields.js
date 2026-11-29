@@ -77,6 +77,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'year1PrepayNoPercent',
   // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): server-derived from its own stamp, same rule.
   'legacyTermiteBaitPercentDiscount',
+  // Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): server-derived from its own stamp, same rule.
+  'legacyLawnMinRaiseList',
 ]);
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;

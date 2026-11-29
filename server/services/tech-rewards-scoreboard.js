@@ -33,7 +33,9 @@ const { TECH_REWARD_KINDS } = require('./payroll-pay-lines');
 const { HIRE_DATE_SQL, stayBonusStatus, seasonBonusPaidCents } = require('./tech-rewards-pay-lines');
 const { PAYOUT_ELIGIBLE_SOURCES } = require('./review-incentives');
 const { SOURCE_TYPE: COMMISSION_SOURCE_TYPE } = require('./payroll-commission');
-const { SOURCE_TYPE: REVIEW_BONUS_SOURCE_TYPE } = require('./payroll-review-bonuses');
+const {
+  SOURCE_TYPE: REVIEW_BONUS_SOURCE_TYPE, CATCHUP_SOURCE_TYPE: REVIEW_BONUS_CATCHUP_SOURCE_TYPE,
+} = require('./payroll-review-bonuses');
 const { etDateString } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE, addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 
@@ -407,10 +409,15 @@ async function readTimeOffRecords(conn, technicianId, weekStart) {
 const LINE_DAY_SQL = `CASE l.source_type
     WHEN ? THEN l.covers_to
     WHEN ? THEN (SELECT (p.earned_at AT TIME ZONE ?)::date FROM review_incentive_payouts p WHERE p.id::text = l.source_id)
+    WHEN ? THEN (SELECT (p.earned_at AT TIME ZONE ?)::date FROM review_incentive_payouts p
+      WHERE p.id::text = lower(split_part(l.source_id, ':', 1)))
   END`;
 // The commission year to date dates a line by its day, else by its pay week.
 const LINE_EARNED_ON_SQL = `COALESCE(${LINE_DAY_SQL}, l.earned_week_start)`;
-const lineEarnedOnBindings = () => [COMMISSION_SOURCE_TYPE, REVIEW_BONUS_SOURCE_TYPE, STAFF_TIME_ZONE];
+// A step catch-up line ('<payoutId>:<priorPaid>:<rate>') is dated by its review's day, like the review line itself.
+const lineEarnedOnBindings = () => [
+  COMMISSION_SOURCE_TYPE, REVIEW_BONUS_SOURCE_TYPE, STAFF_TIME_ZONE, REVIEW_BONUS_CATCHUP_SOURCE_TYPE, STAFF_TIME_ZONE,
+];
 // the pay line kinds that are in a check's gross (the employer HSA is not)
 const GROSS_LINE_KINDS = ['review_bonus', 'commission', 'health_allowance'];
 
@@ -732,5 +739,5 @@ async function listTechnicians(conn = db) {
 module.exports = {
   ScoreboardError, getScoreboard, listTechnicians, composeScoreboard, pickSeason, reviewRateBps, earnedGrossCents, checkComponents,
   ordinaryPremium, stayWindow, readBonusPay, closedSeason, seasonLastPayWeek, seasonBonusOf, readSeasonFigures, readSeasonScoreFigures,
-  readSeasonPay,
+  readSeasonPay, LINE_DAY_SQL, lineEarnedOnBindings,
 };

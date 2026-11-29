@@ -810,17 +810,18 @@ describe('lawn pricing production follow-up', () => {
     });
     expect(lawn.frequency).toBe(9);
     // Owner 2026-07-17 ("forget all pricing floors") + 2026-08-04 re-grid:
-    // 2,870 sqft prices off the sub-3,000 taper at $516/yr ($57.33/app), and
-    // Silver 10% applies IN FULL. Since 2026-11-06 the $55 minimum after
-    // discounts raises the list to $550 ($61.11/app) so Silver lands on
-    // $495/yr = $41.25/mo. The post-discount program-minimum guard is inert
-    // (never set), no cap.
-    expect(lawn.perApp).toBe(61.11);
-    expect(lawn.annual).toBe(550);
+    // 2,870 sqft prices off the sub-3,000 taper at $516/yr ($57.33/app). Silver
+    // 10% would collect $51.60/app, so the $55/application minimum after
+    // discounts clamps the DISCOUNTED price at $495/yr = $41.25/mo. Since
+    // 2026-11-28 (honest display) the crossed-out list stays the real $516
+    // ($57.33/app); it is no longer inflated to $550 ($61.11/app).
+    expect(lawn.perApp).toBe(57.33);
+    expect(lawn.annual).toBe(516);
     expect(lawn.annualAfterDiscount).toBe(495);
     expect(lawn.monthlyAfterDiscount).toBe(41.25);
-    expect(lawn.programMinimumGuardApplied).toBeUndefined();
-    expect(lawn.discountCapped).toBeUndefined();
+    expect(lawn.minimumAfterDiscountApplied).toBe(true);
+    expect(lawn.minimumAfterDiscountPerVisit).toBe(55);
+    expect(lawn.discountCapped).toBe(true);
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.programMinimumApplied).toBe(false);
     expect(lawn.costFloorApplied).toBe(false);
@@ -1418,14 +1419,38 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     ...extra,
   }));
 
-  test('Silver: list raised to $550 ($61.11/app) so 10% off lands on $55/app, on every cadence', () => {
+  test('Silver: real list stays $516 ($57.33/app) and the discounted price clamps at $55/app', () => {
     const estimate = silverQuote();
     const lawn = lawnOf(estimate);
     expect(lawn.discount.effectiveDiscount).toBe(0.1);
+    expect([lawn.annual, lawn.perApp, lawn.annualAfterDiscount, lawn.monthlyAfterDiscount]).toEqual([516, 57.33, 495, 41.25]);
+    expect(lawn.minimumAfterDiscountApplied).toBe(true);
+    expect(lawn.minimumAfterDiscountPerVisit).toBe(55);
+    expect(lawn.tiers.map((t) => [t.visits, t.annual])).toEqual([[9, 516], [12, 660]]);
+    expect(estimate.pricingMetadata.lawnMinimumPerVisitAfterDiscount).toBe(55);
+    expect(estimate.pricingMetadata.legacyLawnMinRaiseList).toBe(false);
+    expect(lawn.legacyLawnMinRaiseList).toBe(false);
+  });
+
+  test('a quote saved Nov 6-28 (legacyLawnMinRaiseList) replays the raised list: $550 ($61.11/app) so 10% off lands on $55/app', () => {
+    const estimate = silverQuote({ legacyLawnMinRaiseList: true });
+    const lawn = lawnOf(estimate);
     expect([lawn.annual, lawn.perApp, lawn.annualAfterDiscount, lawn.monthlyAfterDiscount]).toEqual([550, 61.11, 495, 41.25]);
     expect(lawn.minimumAfterDiscountApplied).toBe(true);
     expect(lawn.tiers.map((t) => [t.visits, t.annual])).toEqual([[9, 550], [12, 733.33]]);
-    expect(estimate.pricingMetadata.lawnMinimumPerVisitAfterDiscount).toBe(55);
+    expect(estimate.pricingMetadata.legacyLawnMinRaiseList).toBe(true);
+    expect(lawn.legacyLawnMinRaiseList).toBe(true);
+  });
+
+  test('a real list under $55/app is lifted to $55/app (never inflated further), with or without Silver', () => {
+    const bronze = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    }));
+    const lawn = lawnOf(bronze);
+    expect([lawn.annual, lawn.perApp, lawn.annualAfterDiscount]).toEqual([495, 55, 495]);
+    const silver = lawnOf(silverQuote({ measuredTurfSf: 1450 }));
+    expect([silver.annual, silver.perApp, silver.annualAfterDiscount]).toEqual([495, 55, 495]);
   });
 
   test('a quote saved before the rule (stamped 0) replays at its old price', () => {
@@ -1443,8 +1468,18 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     expect(lawn.annualAfterDiscount / 9).toBeGreaterThan(55);
   });
 
-  test('typed percent on top of Silver: list covers both, lawn pays $55/app', () => {
+  test('typed percent on top of Silver: lawn stays on the real list and pays $55/app (no list inflation)', () => {
     const estimate = silverQuote({ manualDiscount: { type: 'PERCENT', value: 10 } });
+    const lawn = lawnOf(estimate);
+    expect(lawn.annual).toBe(516);
+    expect(lawn.annualAfterDiscount).toBe(495);
+    // The typed 10% is absorbed by the non-lawn line; the lawn is never taken under its $55/app net.
+    expect(estimate.summary.manualDiscount.capped).toBe(false);
+    expect(estimate.summary.manualDiscount.amount).toBe(89.46);
+  });
+
+  test('legacy replay: typed percent on top of Silver, list covers both, lawn pays $55/app', () => {
+    const estimate = silverQuote({ legacyLawnMinRaiseList: true, manualDiscount: { type: 'PERCENT', value: 10 } });
     const lawn = lawnOf(estimate);
     expect(lawn.annual).toBe(611.11);
     expect(lawn.annualAfterDiscount).toBe(550);
@@ -1454,9 +1489,21 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     expect(Math.round((lawn.annualAfterDiscount * (1 - md.value / 100)) * 100) / 100).toBe(495);
   });
 
-  test('typed dollar discount: list covers the lawn share, lawn pays $55/app', () => {
+  test('typed dollar discount (new quote): lawn keeps the real list and never pays under $55/app', () => {
+    const solo = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+      manualDiscount: { type: 'FIXED', value: 50 },
+    }));
+    expect(lawnOf(solo).tiers.map((t) => [t.visits, t.annual])).toEqual([[9, 495], [12, 660]]);
+    expect(lawnOf(solo).annualAfterDiscount).toBe(495);
+    expect(solo.summary.recurringAnnualAfterDiscount).toBe(495);
+  });
+
+  test('legacy replay: typed dollar discount, list covers the lawn share, lawn pays $55/app', () => {
     // Lawn only: the whole $50 comes off the lawn, on whichever cadence.
     const solo = generateEstimate(baseInput({
+      legacyLawnMinRaiseList: true,
       measuredTurfSf: 1450,
       services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
       manualDiscount: { type: 'FIXED', value: 50 },
@@ -1469,6 +1516,7 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     // 2,870 sq ft, $10 off. Every 6 weeks stays $516 ($56.22 after); monthly
     // ($660 list) would be $650 after the $10, so it lists at $670 (codex #7709 P1).
     const mixed = generateEstimate(baseInput({
+      legacyLawnMinRaiseList: true,
       measuredTurfSf: 2870,
       services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
       manualDiscount: { type: 'FIXED', value: 10 },
@@ -1477,7 +1525,7 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     expect(mixed.summary.recurringAnnualAfterDiscount).toBe(506);
 
     // Bundle: the $50 is spread by price, and the lawn's share still leaves $495.
-    const bundle = silverQuote({ measuredTurfSf: 1450, manualDiscount: { type: 'FIXED', value: 50 } });
+    const bundle = silverQuote({ legacyLawnMinRaiseList: true, measuredTurfSf: 1450, manualDiscount: { type: 'FIXED', value: 50 } });
     const lawn = lawnOf(bundle);
     const md = bundle.summary.manualDiscount;
     const lawnPays = lawn.annualAfterDiscount - md.amount * (lawn.annualAfterDiscount / md.discountableBase);
@@ -1496,6 +1544,136 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
       expect(lawnRow().low).toBeLessThan(55);
     } finally {
       constants.LAWN_PRICING_V2.minimumPerVisitAfterDiscount = prior;
+    }
+  });
+});
+
+describe('lawn $55/application minimum, honest display on the public ladder (owner 2026-11-28)', () => {
+  const { clampLawnLadderEntry } = require('../routes/estimate-public');
+  const row = { monthlyBase: 43, monthly: 38.7, annual: 464.4, perTreatment: 51.6, visits: 9, manualDiscount: null, marginFloorArmed: false, programMinMonthly: 0 };
+
+  test('a new quote clamps the discounted cadence at $55/application and says so', () => {
+    const clamped = clampLawnLadderEntry({ ...row, netMinPerVisit: 55 });
+    expect([clamped.monthly, clamped.annual, clamped.perTreatment]).toEqual([41.25, 495, 55]);
+    expect(clamped.netMinimumApplied).toBe(true);
+    expect(clamped.flooredAtMinimum).toBe(false);
+  });
+
+  test('a cadence already above the minimum is untouched, and a legacy replay (no net minimum) keeps its stored numbers', () => {
+    const above = clampLawnLadderEntry({ ...row, monthly: 45, annual: 540, perTreatment: 60, netMinPerVisit: 55 });
+    expect([above.monthly, above.annual, above.perTreatment]).toEqual([45, 540, 60]);
+    expect(above.netMinimumApplied).toBeFalsy();
+    const legacy = clampLawnLadderEntry({ ...row, netMinPerVisit: 0 });
+    expect([legacy.monthly, legacy.annual, legacy.perTreatment]).toEqual([38.7, 464.4, 51.6]);
+  });
+
+  test('every cadence nets $55/application: 6, 9 and 12 applications', () => {
+    for (const visits of [6, 9, 12]) {
+      const c = clampLawnLadderEntry({ ...row, visits, monthly: 20, annual: 240, perTreatment: 240 / visits, netMinPerVisit: 55 });
+      expect(c.perTreatment).toBeGreaterThanOrEqual(55);
+      expect(c.perTreatment).toBeLessThan(55.01);
+    }
+  });
+});
+
+describe('lawn $55/application minimum on inputs-only ladders and split cards (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, frequencyFromTreatmentRow } = require('../routes/estimate-public');
+  const silverEngine = (extra = {}) => generateEstimate(baseInput({
+    homeSqFt: 2720,
+    lotSqFt: 7200,
+    measuredTurfSf: 1450,
+    features: { complexity: 'simple' },
+    services: { pest: { frequency: 'quarterly' }, lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    ...extra,
+  }));
+
+  test('an inputs-only estimate (no stored lawn rows) re-clamps every cadence at $55/application', () => {
+    const result = silverEngine();
+    const pestFree = generateEstimate(baseInput({ measuredTurfSf: 1450, existingWaveGuardTier: 'silver', services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+    for (const engineResult of [pestFree]) {
+      const ladder = lawnFrequenciesFromEngineResult(engineResult, { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+      expect(ladder.length).toBeGreaterThan(0);
+      for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+    }
+    expect(result.pricingMetadata.legacyLawnMinRaiseList).toBe(false);
+  });
+
+  test('an inputs-only estimate generated under a legacy stamp keeps the old (unclamped) ladder', () => {
+    const legacy = generateEstimate(baseInput({ legacyLawnMinRaiseList: true, measuredTurfSf: 1450, existingWaveGuardTier: 'silver', services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+    const ladder = lawnFrequenciesFromEngineResult(legacy, { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+    for (const entry of ladder) expect(entry.minimumAfterDiscountApplied).toBeUndefined();
+  });
+
+  test('a split lawn card keeps the minimum markers from its treatment row', () => {
+    const row = { service: 'lawn_care', label: 'Lawn Care', perTreatment: 57.33, displayPrice: 55, visitsPerYear: 9, minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: 55 };
+    const freq = frequencyFromTreatmentRow({ key: 'quarterly', label: 'Quarterly' }, 'lawn_care', row, { service: 'lawn_care' });
+    expect(freq.minimumAfterDiscountApplied).toBe(true);
+    expect(freq.minimumAfterDiscountPerVisit).toBe(55);
+    const plain = frequencyFromTreatmentRow({ key: 'quarterly', label: 'Quarterly' }, 'lawn_care', { ...row, minimumAfterDiscountApplied: undefined }, { service: 'lawn_care' });
+    expect(plain.minimumAfterDiscountApplied).toBeUndefined();
+  });
+});
+
+describe('lawn minimum markers on tiers the engine already lifted (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, lawnFrequenciesFromResultStats } = require('../routes/estimate-public');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const small = () => generateEstimate(baseInput({ measuredTurfSf: 1450, services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+
+  test('engine-result ladder: a small lawn with no discount still says the minimum applies', () => {
+    const ladder = lawnFrequenciesFromEngineResult(small(), { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+    expect(ladder.length).toBeGreaterThan(0);
+    for (const entry of ladder) {
+      expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+      expect(entry.minimumAfterDiscountApplied).toBe(true);
+      expect(entry.minimumAfterDiscountPerVisit).toBe(55);
+    }
+  });
+
+  test('stored-row ladder (mapped result): the tier provenance carries the marker', () => {
+    const estimate = small();
+    const stored = { engineResult: estimate, result: mapV1ToLegacyShape(estimate) };
+    const ladder = lawnFrequenciesFromResultStats(stored);
+    expect(ladder.length).toBeGreaterThan(0);
+    for (const entry of ladder) expect(entry.minimumAfterDiscountPerVisit).toBe(55);
+  });
+});
+
+describe('a discount blocked on the selected cadence still prices alternates (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, lawnFrequenciesFromResultStats } = require('../routes/estimate-public');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const quote = (lawnFreq) => generateEstimate(baseInput({
+    measuredTurfSf: 2870,
+    manualDiscount: { type: 'FIXED', value: 50 },
+    services: { lawn: { track: 'st_augustine', lawnFreq } },
+  }));
+  const inputs = { engineInputs: { services: { lawn: { track: 'st_augustine' } } } };
+
+  test('both ladders match the engine on the 9-application cadence', () => {
+    const selected12 = quote(12);
+    const engine9 = quote(9);
+    const engine9Annual = engine9.summary.recurringAnnualAfterDiscount;
+    expect(engine9Annual).toBeCloseTo(495, 2);
+    const stored = { engineResult: selected12, result: mapV1ToLegacyShape(selected12) };
+    for (const ladder of [lawnFrequenciesFromEngineResult(selected12, inputs), lawnFrequenciesFromResultStats(stored)]) {
+      const enhanced = ladder.find((e) => e.key === 'enhanced');
+      expect(enhanced).toBeDefined();
+      expect(enhanced.annual).toBeCloseTo(engine9Annual, 2);
+      for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+    }
+  });
+
+  test('an operator-authorized below-minimum cadence drops the minimum marker; alternates keep it', () => {
+    const breached = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      manualDiscount: { type: 'FIXED', value: 50, floorBreachAcknowledged: true },
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    }));
+    const stored = { engineResult: breached, result: mapV1ToLegacyShape(breached) };
+    for (const ladder of [lawnFrequenciesFromEngineResult(breached, { ...inputs, engineResult: breached }), lawnFrequenciesFromResultStats(stored)]) {
+      const authorized = ladder.find((e) => e.key === 'enhanced');
+      expect(authorized.perTreatment).toBeLessThan(55);
+      expect(authorized.minimumAfterDiscountApplied).toBeUndefined();
+      expect(ladder.some((e) => e.key !== 'enhanced' && e.minimumAfterDiscountApplied === true)).toBe(true);
     }
   });
 });

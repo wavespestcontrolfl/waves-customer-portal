@@ -6,18 +6,24 @@ const logger = require('../services/logger');
 const healthService = require('../services/customer-health');
 const alertService = require('../services/health-alerts');
 const { LAST_TOUCH_SQL, resolveQuietDays, mapQuietRow } = require('../services/customer-intelligence/quiet-customers');
+const { CUSTOMER_STAGES } = require('../services/customer-stages');
 
-// Health-score rows outlive an archive (soft-delete stamps customers.deleted_at
-// only, active stays true), so dashboard aggregates over customer_health_scores
-// must drop rows whose customer is archived — same scope as whereLiveCustomer
-// (services/customer-stages.js), expressed as an anti-join because these
-// queries don't join customers.
+// Health-score rows outlive an archive or stage transition, and legacy batches
+// scored pre-sale leads (active=true on new_lead rows). Dashboard aggregates
+// over customer_health_scores must match whereLiveCustomer (active, not
+// soft-deleted, and in CUSTOMER_STAGES), expressed as an anti-join because
+// these aggregate queries don't join customers directly.
 function liveScoresOnly(q) {
   return q.whereNotExists(function () {
     this.select(db.raw('1'))
       .from('customers as ac')
       .whereRaw('ac.id = customer_health_scores.customer_id')
-      .whereNotNull('ac.deleted_at');
+      .where(function () {
+        this.whereNotNull('ac.deleted_at')
+          .orWhereRaw('ac.active IS DISTINCT FROM true')
+          .orWhereNull('ac.pipeline_stage')
+          .orWhereNotIn('ac.pipeline_stage', CUSTOMER_STAGES);
+      });
   });
 }
 
@@ -185,7 +191,9 @@ router.get('/dashboard', async (req, res) => {
     try {
       atRiskCustomers = await db('customer_health_scores')
         .join('customers', 'customer_health_scores.customer_id', 'customers.id')
+        .where('customers.active', true)
         .whereNull('customers.deleted_at')
+        .whereIn('customers.pipeline_stage', CUSTOMER_STAGES)
         .whereIn('customer_health_scores.churn_risk', ['high', 'critical'])
         .select('customers.id', 'customers.first_name', 'customers.last_name', 'customers.waveguard_tier', 'customer_health_scores.overall_score', 'customer_health_scores.score_grade', 'customer_health_scores.churn_risk', 'customer_health_scores.days_until_predicted_churn')
         .orderBy('customer_health_scores.overall_score', 'asc')
@@ -245,6 +253,9 @@ router.get('/scores', async (req, res) => {
 
     let query = db('customer_health_scores')
       .join('customers', 'customer_health_scores.customer_id', 'customers.id')
+      .where('customers.active', true)
+      .whereNull('customers.deleted_at')
+      .whereIn('customers.pipeline_stage', CUSTOMER_STAGES)
       .select(
         'customers.id as customer_id',
         'customers.first_name',

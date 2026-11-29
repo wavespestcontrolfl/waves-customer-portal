@@ -52,9 +52,12 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  // Two-step sign-in (GATE_ADMIN_MFA): the password step returns a short-lived
-  // challenge instead of a session for an enrolled account.
-  const [challengeToken, setChallengeToken] = useState('');
+  // Two-step sign-in (GATE_ADMIN_MFA): the password step (or a Google re-auth
+  // redirect from /admin/two-step) returns a short-lived challenge instead of a
+  // session for an enrolled account.
+  const [challengeToken, setChallengeToken] = useState(() => (
+    typeof location.state?.challengeToken === 'string' ? location.state.challengeToken : ''
+  ));
   const [code, setCode] = useState('');
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   // Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN): shown only when the server
@@ -183,9 +186,9 @@ export default function AdminLoginPage() {
     // recovery window over; the email reset would revoke it.
     const keepForChange = viaTwoStep && Boolean(data.token);
     if (data.user?.mustChangePassword && !keepForChange) {
+      clearStaffDeviceData();
       localStorage.removeItem('waves_admin_token');
       localStorage.removeItem('waves_admin_user');
-      clearStaffDeviceData();
       try {
         await refetchFlags();
       } catch {
@@ -198,6 +201,10 @@ export default function AdminLoginPage() {
       });
       return;
     }
+    // Clear any prior staff account's device data (offline pass, route
+    // snapshot, unscoped Ask recents/favorites, prior iOS push registration)
+    // BEFORE storing the new session so nothing leaks across accounts.
+    clearStaffDeviceData();
     localStorage.setItem('waves_admin_token', data.token);
     localStorage.setItem('waves_admin_user', JSON.stringify(data.user));
     // A forced password change (kept two-step session) or, under

@@ -223,3 +223,25 @@ describe('replay PARITY — the read path and the authoritative recompute agree'
     expect('useLawnCostFloor' in seen[0]).toBe(false);
   });
 });
+
+describe('savedLegacyLawnMinRaiseListSignal — lawn $55/application minimum shown honestly (owner 2026-11-28)', () => {
+  const { savedLegacyLawnMinRaiseListSignal } = require('../services/estimate-floor-signal-replay');
+  const lawnQuote = (pricingMetadata) => ({ engineResult: { lineItems: [{ service: 'lawn_care', annual: 516 }], pricingMetadata } });
+
+  test('a quote saved Nov 6-28 (minimum saved, no stamp) keeps the inflated list', () => {
+    expect(savedLegacyLawnMinRaiseListSignal(lawnQuote({ lawnMinimumPerVisitAfterDiscount: 55 }))).toEqual({ legacyLawnMinRaiseList: true });
+    expect(savedFloorReplaySignals(lawnQuote({ lawnMinimumPerVisitAfterDiscount: 55 })).legacyLawnMinRaiseList).toBe(true);
+  });
+
+  test('a new quote stamps false and is never frozen by the saved minimum', () => {
+    const fresh = lawnQuote({ lawnMinimumPerVisitAfterDiscount: 55, legacyLawnMinRaiseList: false });
+    expect(savedLegacyLawnMinRaiseListSignal(fresh)).toEqual({ legacyLawnMinRaiseList: false });
+  });
+
+  test('an explicit true stamp wins; a quote saved before the minimum existed pins nothing', () => {
+    expect(savedLegacyLawnMinRaiseListSignal(lawnQuote({ lawnMinimumPerVisitAfterDiscount: 0, legacyLawnMinRaiseList: true }))).toEqual({ legacyLawnMinRaiseList: true });
+    // Priced with no stamp = predates the rule (same freeze as every rule stamp); nothing priced = nothing pinned.
+    expect(savedLegacyLawnMinRaiseListSignal(lawnQuote({ lawnMinimumPerVisitAfterDiscount: 0 })).legacyLawnMinRaiseList).toBe(true);
+    expect(savedLegacyLawnMinRaiseListSignal({}).legacyLawnMinRaiseList).toBeUndefined();
+  });
+});

@@ -543,6 +543,16 @@ function perkRateOf(li = {}) {
   return 0;
 }
 
+// Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): the engine line's net-minimum marker and
+// replay stamp ride the mapped lawn row so the customer card can say the minimum applies.
+function lawnMinimumStampFields(lawnLI) {
+  if (!lawnLI) return {};
+  return {
+    ...(lawnLI.minimumAfterDiscountApplied ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: lawnLI.minimumAfterDiscountPerVisit } : {}),
+    ...(typeof lawnLI.legacyLawnMinRaiseList === 'boolean' ? { legacyLawnMinRaiseList: lawnLI.legacyLawnMinRaiseList } : {}),
+  };
+}
+
 function mapV1ToLegacyShape(v1Result) {
   const R = {};
   const lineItems = v1Result.lineItems || [];
@@ -927,6 +937,7 @@ function mapV1ToLegacyShape(v1Result) {
     },
     pricingVersion: lawnLI?.pricingVersion,
     pricingSource: lawnLI?.pricingSource,
+    ...lawnMinimumStampFields(lawnLI),
   });
   // pricingVersion identifies the cadence curve the pest line was priced
   // under — the public preference/floor clamps read it off the stored row

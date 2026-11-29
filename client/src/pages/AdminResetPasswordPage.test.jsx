@@ -30,6 +30,8 @@ describe('AdminResetPasswordPage', () => {
   beforeEach(() => {
     store = new Map();
     vi.stubGlobal('localStorage', {
+      get length() { return store.size; },
+      key: (i) => Array.from(store.keys())[i] ?? null,
       getItem: (key) => store.get(key) ?? null,
       setItem: (key, value) => store.set(key, String(value)),
       removeItem: (key) => store.delete(key),
@@ -162,5 +164,29 @@ describe('AdminResetPasswordPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
     expect(await screen.findByText('Staff sign in')).toBeInTheDocument();
     expect(store.get('waves_admin_token')).toBe('newer-tab-jwt');
+  });
+
+  it('clears prior account device data before saving a newly issued session after password reset', async () => {
+    store.set('admin_ib_recents', JSON.stringify(['prior owner question']));
+    store.set('waves_tech_offline_pass', JSON.stringify({ v: 2, binding: 'old', profile: { id: 'old' } }));
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ token: 'fresh-reset-jwt', user: { id: 'tech-1', role: 'admin' } }),
+    })));
+    render(
+      <MemoryRouter initialEntries={['/admin/reset-password']}>
+        <Routes>
+          <Route path="/admin/reset-password" element={<AdminResetPasswordPage />} />
+          <Route path="/admin/settings" element={<div>Admin settings</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'Brand-new-Password-42' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'Brand-new-Password-42' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+    expect(await screen.findByText('Admin settings')).toBeInTheDocument();
+    expect(store.get('waves_admin_token')).toBe('fresh-reset-jwt');
+    expect(store.has('admin_ib_recents')).toBe(false);
+    expect(store.has('waves_tech_offline_pass')).toBe(false);
   });
 });
