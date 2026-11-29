@@ -159,11 +159,32 @@ describe('tech-scorecard-siteone-use', () => {
                 service_type: 'Lawn Care',
                 service_key_snapshot: 'lawn_care',
                 lawn_protocol_key: 'st_augustine_annual',
+                lawn_protocol_version: 13,
                 lawn_protocol_window_key: 'round_2',
                 home_sqft: 2000,
                 lot_sqft: 10000,
                 bed_sqft: 500,
                 lawn_sqft: 5000,
+              },
+              {
+                visit_key: 'visit-4-initial',
+                service_type: 'Flea & Tick Treatment',
+                service_key_snapshot: 'flea_tick',
+                followup_source_service_id: null,
+                home_sqft: 1000,
+                lot_sqft: 5000,
+                bed_sqft: 200,
+                lawn_sqft: 3000,
+              },
+              {
+                visit_key: 'visit-5-followup',
+                service_type: 'Flea & Tick Treatment',
+                service_key_snapshot: 'flea_tick',
+                followup_source_service_id: 'visit-4-initial',
+                home_sqft: 1000,
+                lot_sqft: 5000,
+                bed_sqft: 200,
+                lawn_sqft: 3000,
               },
             ],
           })
@@ -194,6 +215,18 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
+                service_type: 'Flea & Tick Treatment',
+                product_id: 'prod-antapex',
+                product_name: 'Antapex WSG',
+                inventory_unit: 'g',
+                cost_per_unit: '1.00',
+                cost_unit: 'g',
+                usage_amount: '10',
+                usage_unit: 'g',
+                usage_per_1000sf: null,
+                notes: '[usage:once_per_package]',
+              },
+              {
                 // Flat Lawn Care seasonal mapping must NOT be applied to lawn visits
                 service_type: 'Lawn Care',
                 product_id: 'prod-seasonal',
@@ -212,6 +245,21 @@ describe('tech-scorecard-siteone-use', () => {
             rows: [
               {
                 protocol_key: 'st_augustine_annual',
+                version: 12,
+                status: 'active',
+                window_key: 'round_2',
+                product_id: 'prod-lawn-old',
+                product_name: 'Old v12 Fert',
+                inventory_unit: 'lb',
+                cost_per_unit: '1.00',
+                cost_unit: 'lb',
+                rate_per_1000: '8',
+                rate_unit: 'lb',
+              },
+              {
+                protocol_key: 'st_augustine_annual',
+                version: 13,
+                status: 'staged',
                 window_key: 'round_2',
                 product_id: 'prod-lawn',
                 product_name: 'LESCO 10-0-22',
@@ -228,6 +276,7 @@ describe('tech-scorecard-siteone-use', () => {
               { product_id: 'prod-1', unit: 'gal', bought_qty: '7.28', buy_count: 2 },
               { product_id: 'prod-2', unit: 'fl_oz', bought_qty: '5', buy_count: 1 },
               { product_id: 'prod-lawn', unit: 'lb', bought_qty: '20', buy_count: 1 },
+              { product_id: 'prod-antapex', unit: 'g', bought_qty: '10', buy_count: 1 },
             ],
           }),
       };
@@ -235,11 +284,14 @@ describe('tech-scorecard-siteone-use', () => {
       const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
       expect(res.status).toBe('scored');
       expect(res.score).toBe(100);
-      expect(res.totals.serviceCount).toBe(3);
+      expect(res.totals.serviceCount).toBe(4);
       expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
+      expect(res.products.find((p) => p.productId === 'prod-lawn-old')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
       expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
       expect(res.products.find((p) => p.productId === 'prod-lawn').expectedQty).toBe(20);
+      // Only initial flea visit counts once-per-package Antapex (10 g, not 20 g)
+      expect(res.products.find((p) => p.productId === 'prod-antapex').expectedQty).toBe(10);
 
       // Verify canonical visit CTE runs before technician/date filters and scopes turf profile to primary
       const visitSql = mockConn.raw.mock.calls[0][0];
