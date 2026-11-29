@@ -18,6 +18,49 @@ const { parseETDateTime } = require('../utils/datetime-et');
 
 const API_BASE = config.bouncie.apiBase || 'https://api.bouncie.dev/v1';
 const AUTH_BASE = config.bouncie.authBase || 'https://auth.bouncie.com';
+const ROUTES_API_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
+const ROUTES_ETA_FIELD_MASK = 'routes.duration,routes.distanceMeters';
+
+function parseRouteDurationSeconds(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  const match = raw.match(/^(\d+(?:\.\d+)?)s$/);
+  if (!match) return null;
+  const sec = Number(match[1]);
+  return Number.isFinite(sec) ? sec : null;
+}
+
+async function fetchRouteEta(fromLat, fromLng, toLat, toLng, googleKey) {
+  const res = await fetch(ROUTES_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': googleKey,
+      'X-Goog-FieldMask': ROUTES_ETA_FIELD_MASK,
+    },
+    body: JSON.stringify({
+      origin: { location: { latLng: { latitude: Number(fromLat), longitude: Number(fromLng) } } },
+      destination: { location: { latLng: { latitude: Number(toLat), longitude: Number(toLng) } } },
+      travelMode: 'DRIVE',
+      // TRAFFIC_UNAWARE stays on Google's Essentials tier (matching the legacy
+      // Distance Matrix call without departure_time — no billing tier increase).
+      routingPreference: 'TRAFFIC_UNAWARE',
+    }),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  const route = data?.routes?.[0];
+  const durationSec = parseRouteDurationSeconds(route?.duration);
+  if (durationSec == null) return null;
+  // Protobuf3 JSON omits distanceMeters when its value is 0 (arrival).
+  const distanceMeters = route?.distanceMeters == null
+    ? 0
+    : (typeof route.distanceMeters === 'number' && Number.isFinite(route.distanceMeters) ? route.distanceMeters : null);
+  const distanceMiles = distanceMeters != null
+    ? Math.round(distanceMeters / 1609.34 * 10) / 10
+    : null;
+  return { etaMinutes: Math.round(durationSec / 60), distanceMiles };
+}
 
 // In-memory token (shared with routes/bouncie.js pattern)
 function cleanToken(value) {
@@ -320,7 +363,7 @@ class BouncieService {
    * Calculate ETA from explicit from-coords to a customer address.
    * Used by the customer track endpoint, which has the tech's coords
    * already from tech_status and shouldn't pick "the running vehicle".
-   * Uses Google Distance Matrix API if available, falls back to haversine.
+   * Uses Google Routes API (computeRoutes) if available, falls back to haversine.
    * @returns { etaMinutes, distanceMiles, source } or null if from-coords missing
    */
   async calculateETAFromCoords(fromLat, fromLng, customerLat, customerLng) {
@@ -330,26 +373,9 @@ class BouncieService {
     const googleKey = process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY;
     if (googleKey) {
       try {
-        const url = `https://maps.googleapis.com/maps/api/distancematrix/json?origins=${fromLat},${fromLng}&destinations=${customerLat},${customerLng}&key=${googleKey}&units=imperial`;
-        const res = await fetch(url);
-        if (res.ok) {
-          const data = await res.json();
-          const element = data.rows?.[0]?.elements?.[0];
-          if (element?.status === 'OK') {
-            // Nullish-only fallback: a valid duration/distance of 0
-            // (tech effectively at the destination right before the
-            // en_route → on_property flip) must surface as ~0, not as
-            // the 15-min default. Fall through to haversine only when
-            // the API genuinely omits the value.
-            const durationSec = element.duration?.value;
-            const distanceMeters = element.distance?.value;
-            if (durationSec != null) {
-              const distanceMi = distanceMeters != null
-                ? Math.round(distanceMeters / 1609.34 * 10) / 10
-                : null;
-              return { etaMinutes: Math.round(durationSec / 60), distanceMiles: distanceMi, source: 'google' };
-            }
-          }
+        const routeEta = await fetchRouteEta(fromLat, fromLng, customerLat, customerLng, googleKey);
+        if (routeEta) {
+          return { ...routeEta, source: 'google' };
         }
       } catch { /* fall through to haversine */ }
     }
@@ -366,37 +392,20 @@ class BouncieService {
 
   /**
    * Calculate ETA from current vehicle location to a customer address.
-   * Uses Google Distance Matrix API if available, falls back to haversine.
+   * Uses Google Routes API (computeRoutes) if available, falls back to haversine.
    * @returns { etaMinutes, distanceMiles, source }
    */
   async calculateETA(customerLat, customerLng) {
     const loc = await this.getLiveLocation();
     if (!loc) return { etaMinutes: 15, distanceMiles: null, source: 'default' };
 
-    // Try Google Distance Matrix API first
+    // Try Google Routes API (computeRoutes) first
     const googleKey = process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY;
     if (googleKey && customerLat && customerLng) {
       try {
-        const url = `https://maps.googleapis.com/maps/api/distancematrix/json?origins=${loc.lat},${loc.lng}&destinations=${customerLat},${customerLng}&key=${googleKey}&units=imperial`;
-        const res = await fetch(url);
-        if (res.ok) {
-          const data = await res.json();
-          const element = data.rows?.[0]?.elements?.[0];
-          if (element?.status === 'OK') {
-            // Nullish-only fallback: a real 0 (vehicle at the customer
-            // address right before arrival) must surface as ~0, not be
-            // converted to a 15-min default. Fall through to haversine
-            // only when the API genuinely omits the value. Mirrors the
-            // fix landed in calculateETAFromCoords (PR #361 followup).
-            const durationSec = element.duration?.value;
-            const distanceMeters = element.distance?.value;
-            if (durationSec != null) {
-              const distanceMi = distanceMeters != null
-                ? Math.round(distanceMeters / 1609.34 * 10) / 10
-                : null;
-              return { etaMinutes: Math.round(durationSec / 60), distanceMiles: distanceMi, source: 'google', vehicleName: loc.vehicleName };
-            }
-          }
+        const routeEta = await fetchRouteEta(loc.lat, loc.lng, customerLat, customerLng, googleKey);
+        if (routeEta) {
+          return { ...routeEta, source: 'google', vehicleName: loc.vehicleName };
         }
       } catch { /* fall through to haversine */ }
     }

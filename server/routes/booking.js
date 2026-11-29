@@ -30,6 +30,7 @@ const {
   dropSupersededPreferredFunnelRows,
 } = require('../services/booking-preferred-time');
 const { findAvailableSlots } = require('../services/scheduling/find-time');
+const { BLOCK_RANK_SCORE, BLOCK_RANK_POS } = require('../services/scheduling/block-rank');
 const { capacityEnabled, applySchedulingPolicy, placementFitsShift } = require('../services/scheduling/policy');
 const { resolveZoneRouteDaySlug } = require('../services/scheduling/zone-route-days');
 const { leadBookingZone } = require('../services/slot-zone');
@@ -323,16 +324,37 @@ function dateLabels(date) {
   };
 }
 
+const EXACT_START = Symbol('exactStart');
+
+function blockRankFields(slot, startMin) {
+  if (!slot || timeToMin(slot.start_time) !== startMin) return {};
+  return {
+    [EXACT_START]: true,
+    ...(slot[BLOCK_RANK_SCORE] != null ? { [BLOCK_RANK_SCORE]: slot[BLOCK_RANK_SCORE], [BLOCK_RANK_POS]: slot[BLOCK_RANK_POS] ?? 0 } : {}),
+  };
+}
+
+function keepsClaimedSlot(existing, reserviceRankActive, slot, startMin) {
+  if (!existing || reserviceRankActive) return false;
+  // A fanned-out packed endpoint must not block the exact-start slot for the
+  // SAME technician (which carries its own S1 block rank) from claiming this hour.
+  if (!existing[EXACT_START] && String(existing.technician_id) === String(slot?.technician?.id)
+    && timeToMin(slot?.start_time) === startMin && slot?.[BLOCK_RANK_SCORE] != null) return false;
+  return true;
+}
+
 function compareRankedSlots(a, b) {
   // Rain fit first (GATE_CUSTOMER_RAIN_RANK; every candidate is tier 0 with
   // the gate off, so this key is inert): customer-rain-rank.js.
   const rain = rainTierDiff(a, b);
   if (rain !== 0) return rain;
-  const scoreA = a.score ?? a.rank ?? 999999;
-  const scoreB = b.score ?? b.rank ?? 999999;
+  const scoreA = a[BLOCK_RANK_SCORE] ?? a.score ?? a.rank ?? 999999;
+  const scoreB = b[BLOCK_RANK_SCORE] ?? b.score ?? b.rank ?? 999999;
   if (scoreA !== scoreB) return scoreA - scoreB;
   const dateCmp = String(a.date).localeCompare(String(b.date));
   if (dateCmp !== 0) return dateCmp;
+  const posDiff = (a[BLOCK_RANK_POS] ?? 0) - (b[BLOCK_RANK_POS] ?? 0);
+  if (posDiff !== 0) return posDiff;
   // Idle minutes created by placing THIS candidate here (0 for a packed
   // position — see addCandidate) before start_time, so a score tie between
   // a packed candidate and a hole-making one never lets the earlier clock
@@ -482,6 +504,8 @@ function lineRankOf(ranking, slot) {
 // tie by the re-service profile's own rule (first claim keeps it otherwise).
 function claimDisplaces(candidate, existing, rank, heldRank) {
   if (rank !== heldRank) return rank < heldRank;
+  if (!existing[EXACT_START] && candidate[EXACT_START] && candidate[BLOCK_RANK_SCORE] != null
+    && String(candidate.technician_id) === String(existing.technician_id)) return true;
   return reserviceCandidateOutranks(candidate, existing);
 }
 
@@ -1194,6 +1218,32 @@ function verifyCaptureToken(token, ipKey = '', now = Date.now()) {
 // by. Drives the soft "no route near you that day yet" messaging downstream.
 const NEARBY_DETOUR_MINUTES = 15;
 
+// Voice-only proximity marker computed from confirmed occupancy assigned to the
+// offered technician (never unassigned visits, never holds, fails closed when
+// occupancy is unavailable). Non-voice callers never pass includeVoiceAreaCue
+// and stay byte-for-byte identical.
+function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
+  if (!includeVoiceAreaCue) return slot;
+  const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
+  const techId = slot && slot.technician_id != null ? String(slot.technician_id) : '';
+  const rows = occupiedByDate && typeof occupiedByDate.get === 'function'
+    ? (occupiedByDate.get(slot.date) || [])
+    : null;
+  const hasAssignedStop = Boolean(
+    rows && techId && rows.some((row) => (
+      !row.hold
+      && row.technician_id != null
+      && String(row.technician_id) === techId
+      && row.lat != null
+      && row.lng != null
+      && Number.isFinite(Number(row.lat))
+      && Number.isFinite(Number(row.lng))
+    )),
+  );
+  const inArea = hasAssignedStop && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MINUTES;
+  return { ...slot, tech_already_in_area: inArea };
+}
+
 // Whole-hour windows offered on a day with no existing stops, so a customer
 // who picks/searches an otherwise-empty day gets real choice across the open
 // block instead of just the 8 AM gap start. Shared grid
@@ -1869,7 +1919,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2111,7 +2161,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // re-service profile live, a later technician whose ADJUSTED score is lower
   // (e.g. a packed day beating an empty one at the same start) displaces it,
   // so the empty-day penalty applies before this dedupe, not after.
-  const keepsFirstClaim = (existing) => Boolean(existing) && !reserviceRankActive;
+  const keepsFirstClaim = (existing, slot, startMin) => keepsClaimedSlot(existing, reserviceRankActive, slot, startMin);
   // Line map LIVE: a gap technician's slot never displaces the home technician's
   // at a date+start both have (rank 0 everywhere when the map is not in play).
   const claimedLineRank = new Map();
@@ -2183,7 +2233,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     const key = `${slot.date}|${startTime}`;
     // result.slots is score-sorted, so the first candidate to claim a date+time
     // is the most route-efficient one — keep it (claimSlot: re-service profile).
-    if (keepsFirstClaim(candidateMap.get(key))) return;
+    if (keepsFirstClaim(candidateMap.get(key), slot, startMin)) return;
     const labels = dateLabels(slot.date);
     claimSlot(key, {
       date: slot.date,
@@ -2220,6 +2270,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       technician_id: slot.technician.id,
       rank: slot.rank,
       score: slot.score,
+      ...blockRankFields(slot, startMin),
       idle_minutes: idleMinutes,
       // Carried for the re-service rank profile's empty-day penalty
       // (reserviceAdjustedScore) — otherwise unused by any other caller.
@@ -2388,7 +2439,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // rain_tier is internal ranking state too (customer-rain-rank.js); a
     // tier above 0 rides out as display_tier, which the picker sorts by
     // first (it re-sorts this list by nearby, then rank).
-    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withDisplayTier(slot, rain_tier)),
+    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withVoiceAreaCue(withDisplayTier(slot, rain_tier), occupiedByDate, includeVoiceAreaCue)),
     days,
     nearby: days.some(d => d.nearby),
     total_feasible: totalFeasible,
@@ -7951,6 +8002,7 @@ module.exports._internals = {
   applyReserviceProfile,
   businessDayHorizonEnd,
   NEARBY_DETOUR_MINUTES,
+  withVoiceAreaCue,
   RESERVICE_EMPTY_DAY_PENALTY_MINUTES,
   RESERVICE_IDLE_WEIGHT,
   RESERVICE_LATENCY_BUSINESS_DAYS,

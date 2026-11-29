@@ -57,11 +57,17 @@ const TECHNICIAN_ALLOW_LIST = [
   // Instant answers (next stop, access notes, last treatment): read-only, and the
   // service pins every answer to the caller's own visits (tech-answers.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
+  // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
+  // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/mix-plan(\/sds-index)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/mix-plan\/calculate$/ },
   // Voice-to-text for every staff mic (GATE_SERVER_DICTATION): returns only the words the
   // caller spoke; a customer or visit id only steers spelling hints, never returns data.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/dictation\/availability$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
+  // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
   // Technician estimate tool (GATE_TECH_ESTIMATES + the technician's own switch; the router answers 404 otherwise):
   // the setup read, the list-price preview, saving a draft, and reading his OWN drafts (the router filters to the
   // caller's tool rows; any other id is a 404). It sends nothing; a customer is checked against his route.
@@ -72,6 +78,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/send$/i },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
+  // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/social(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/projects(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/treatment-plans(\/.*)?$/ },

@@ -12,6 +12,8 @@ import { normalizeTableColumns } from "../../lib/adminTableViewStorage";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
+import BidReadinessCard from "./BidReadinessCard";
+import BidWorkflowBanners from "./BidWorkflowBanners";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
 // records the operator's decisions; nothing here sends a message to a buyer or a contractor.
@@ -270,6 +272,17 @@ function reconcileDecisionAfterReload(prevBid, nextBid, draftStatus, draftNote) 
   };
 }
 
+function buildLoadedExtras(data, seq) {
+  return {
+    _seq: seq,
+    checklist: data.checklist || [],
+    progress: data.checklist_progress || { checked: 0, required: 0, total: 0 },
+    missing: data.checklist_missing ?? 0,
+    estimate: data.estimate || null,
+    documents: data.documents || [],
+  };
+}
+
 function decisionPatch(bid, status, note) {
   const patch = {};
   if (status !== bid.status) patch.status = status;
@@ -279,7 +292,7 @@ function decisionPatch(bid, status, note) {
 }
 
 function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
-  const [state, setState] = useState({ loading: true, error: "", bid: null, emails: [], extras: null });
+  const [state, setState] = useState({ loading: true, error: "", bid: null, emails: [], extras: null, readiness: null });
   const [dueInput, setDueInput] = useState("");
   // The bid version the date field was typed against: a date save is fenced on it, so a decision saved in between
   // (which moves the version) cannot carry a date typed against the older bid.
@@ -303,23 +316,48 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   // while an older parent load still cannot overwrite newer checklist extras.
   const bidLoadSeqRef = useRef(0);
   const reloadSeqRef = useRef(0);
+  const readinessVersionRef = useRef({ updatedAtMs: -1, order: 0 });
+  const readinessOrderRef = useRef(0);
+
+  const shouldApplyReadiness = (bidUpdatedAt, order) => {
+    const parsed = bidUpdatedAt ? Date.parse(bidUpdatedAt) : NaN;
+    const updatedAtMs = Number.isFinite(parsed) ? parsed : -1;
+    const prev = readinessVersionRef.current;
+    if (updatedAtMs >= 0 && prev.updatedAtMs >= 0 && updatedAtMs !== prev.updatedAtMs) {
+      if (updatedAtMs < prev.updatedAtMs) return false;
+      readinessVersionRef.current = { updatedAtMs, order };
+      return true;
+    }
+    if (order < prev.order) return false;
+    readinessVersionRef.current = { updatedAtMs: Math.max(updatedAtMs, prev.updatedAtMs), order };
+    return true;
+  };
+
+  const applyReadiness = useCallback((nextReadiness, bidUpdatedAt) => {
+    const order = ++readinessOrderRef.current;
+    if (!shouldApplyReadiness(bidUpdatedAt, order)) return;
+    setState((s) => ({ ...s, readiness: nextReadiness || null }));
+  }, []);
 
   // keepDrafts: the reload after a 409 or lost reply refreshes the bid as the server has it, refreshes untouched
   // fields so a retry cannot revert another operator's change, and preserves only fields the operator edited.
   const load = useCallback(async ({ keepDrafts = false, resetDueDraft = false, preserveDueOnConflict = false } = {}) => {
     const bidSeq = ++bidLoadSeqRef.current;
     const extrasSeq = ++reloadSeqRef.current;
+    const loadReadinessOrder = ++readinessOrderRef.current;
     setState((s) => ({ ...s, loading: true, error: "" }));
     try {
       const data = await api(`/${bidId}`);
       if (bidSeq !== bidLoadSeqRef.current) return "";
-      const nextExtras = { _seq: extrasSeq, checklist: data.checklist || [], progress: data.checklist_progress || { checked: 0, required: 0, total: 0 }, missing: data.checklist_missing ?? 0, estimate: data.estimate || null, documents: data.documents || [] };
+      const nextExtras = buildLoadedExtras(data, extrasSeq);
+      const readinessFresh = shouldApplyReadiness(data.bid?.updated_at, loadReadinessOrder);
       setState((s) => ({
         loading: false,
         error: "",
         bid: data.bid,
         emails: data.emails,
         extras: extrasSeq === reloadSeqRef.current ? nextExtras : (s.extras || nextExtras),
+        readiness: readinessFresh ? (data.readiness || null) : s.readiness,
       }));
       let dueConflictNote = "";
       if (preserveDueOnConflict && dueEditedAtNow.current) {
@@ -349,11 +387,11 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
       // A recovery read that fails too keeps the bid and every field on screen as they are, unsaved typing included,
       // instead of replacing the detail with an error (whose Retry would reload without the drafts).
       if (keepDrafts) {
-        setState((s) => (s.bid ? { ...s, loading: false } : { loading: false, error: err.message, bid: null, emails: [], extras: null }));
+        setState((s) => (s.bid ? { ...s, loading: false } : { loading: false, error: err.message, bid: null, emails: [], extras: null, readiness: null }));
         setMessage(RELOAD_FAILED_MESSAGE);
         return "";
       }
-      setState({ loading: false, error: err.message, bid: null, emails: [], extras: null });
+      setState({ loading: false, error: err.message, bid: null, emails: [], extras: null, readiness: null });
       return "";
     }
   }, [bidId]);
@@ -377,9 +415,17 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     const payload = !("expected_updated_at" in body) && state.bid?.updated_at
       ? { ...body, expected_updated_at: state.bid.updated_at }
       : body;
+    const saveOrder = ++readinessOrderRef.current;
     try {
       const data = await api(`/${bidId}`, { method: "PATCH", body: payload });
-      setState((s) => ({ ...s, bid: data.bid }));
+      const nextReadiness = data.readiness_unavailable ? { unavailable: true } : data.readiness;
+      const applyPatchReadiness = (data.readiness !== undefined || data.readiness_unavailable)
+        && shouldApplyReadiness(data.bid?.updated_at, saveOrder);
+      setState((s) => ({
+        ...s,
+        bid: data.bid,
+        readiness: applyPatchReadiness ? (nextReadiness || null) : s.readiness,
+      }));
       // Only a date save resets the date field: a decision saved first keeps a date the operator typed but has
       // not saved yet.
       // After a date save, or when the operator has not touched the date field, the field shows the saved date.
@@ -417,7 +463,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     }
   };
 
-  const { bid, emails, extras } = state;
+  const { bid, emails, extras, readiness } = state;
   const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty);
   useUnsavedLeaveGuard(dirty, "Leave this bid with unsaved changes?");
   useEffect(() => {
@@ -487,8 +533,11 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
 
         {message && <ActionFeedback error={isFailure(message)} className="mb-3">{message}</ActionFeedback>}
 
+        <BidReadinessCard readiness={readiness} />
+        <BidWorkflowBanners bid={bid} />
+
         {extras && (
-          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
+          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
         )}
 
         {showEmailHeading(bid, emails) && <h3 className={`mb-1 text-ui-body font-medium text-zinc-900${extras ? " mt-4" : ""}`}>Emails on this bid</h3>}

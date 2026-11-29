@@ -30,6 +30,36 @@ function firstDefined(...values) {
   return null;
 }
 
+function normalizePlacesNewReviews(rawReviews) {
+  return (rawReviews || []).map((raw) => {
+    const publishMs = raw?.publishTime ? Date.parse(raw.publishTime) : NaN;
+    const time = Number.isFinite(publishMs) ? Math.floor(publishMs / 1000) : null;
+    return {
+      author_name: raw?.authorAttribution?.displayName || null,
+      rating: raw?.rating ?? null,
+      text: (typeof raw?.text === 'string' ? raw.text : raw?.text?.text) || null,
+      time,
+      profile_photo_url: raw?.authorAttribution?.photoUri || null,
+      owner_response: raw?.owner_response || null,
+    };
+  }).filter((r) => r.time != null);
+}
+
+async function fetchPlacesNew(placeId, googleKey, fieldMask) {
+  const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`;
+  const res = await fetch(url, {
+    headers: {
+      'X-Goog-Api-Key': googleKey,
+      'X-Goog-FieldMask': fieldMask,
+    },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(`Places API: ${data?.error?.status || data?.error?.message || res.status}`);
+  }
+  return data;
+}
+
 // CONNECTION-class row failures in one run that abort a location's GBP
 // loop as systemic (see _storeGbpFeed).
 const GBP_ROW_FAILURE_BREAKER = 3;
@@ -487,6 +517,42 @@ class GoogleBusinessService {
     const headers = await this._getHeaders(locationId);
     const res = await fetch(`https://mybusiness.googleapis.com/v4/${reviewResourceName}`, { headers, ...(signal ? { signal } : {}) });
     return readJsonOrThrow(res, 'GBP getReview');
+  }
+
+  // Targeted single-review sync for Pub/Sub review pushes: fetches and stores
+  // only the affected review via GBP v4 GET without calling billable Places APIs
+  // or scanning unrelated locations. Hourly syncAllReviews retains full removal
+  // reconciliation.
+  async syncSingleReview(reviewResourceName) {
+    const match = String(reviewResourceName || '').trim().match(/^accounts\/(\d+)\/locations\/(\d+)\/reviews\/([A-Za-z0-9_-]+)$/);
+    if (!match) {
+      return { synced: 0, new: 0, skipped: 'invalid_review_resource' };
+    }
+    const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
+    const loc = WAVES_LOCATIONS.find((l) => l.googleLocationResourceName === locationResource);
+    if (!loc) {
+      return { synced: 0, new: 0, skipped: 'unknown_location' };
+    }
+    await require('./review-low-rating-alert').recordActivation();
+    const pendingUnlinked = [];
+    const cycle = await runExclusive(`gbp-review-sync:${loc.id}`, async () => {
+      const review = await this.getReview(reviewResourceName, loc.id);
+      const locRestored = [];
+      const feed = await this._storeGbpFeed(loc, [review], new Date(), pendingUnlinked, locRestored);
+      await this._notifyRestoredReviews(locRestored);
+      return { synced: feed.stored, new: feed.inserted, errors: feed.errors };
+    }, { recordHealth: false });
+    if (cycle && cycle.skipped) {
+      return { synced: 0, new: 0, skipped: cycle.reason || 'lease_held' };
+    }
+    for (const row of pendingUnlinked) {
+      const autoLinked = await this._attemptClickAutoLink(row);
+      if (!autoLinked) await this._notifyUnlinkedReview(row);
+    }
+    if (cycle && cycle.synced > 0) {
+      await require('./review-low-rating-alert').syncLowRatingReviewAlerts();
+    }
+    return cycle;
   }
 
   async deleteReply(reviewResourceName, locationId, { signal } = {}) {
@@ -1283,12 +1349,9 @@ class GoogleBusinessService {
 
   async _syncPlacesStatsForLocation(loc, googleKey) {
     if (!loc.googlePlaceId || !googleKey) return null;
-    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${loc.googlePlaceId}&fields=rating,user_ratings_total,name&key=${googleKey}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data.status !== 'OK') throw new Error(`Places API: ${data.status}`);
-    const googleRating = data.result?.rating || null;
-    const googleTotalReviews = data.result?.user_ratings_total || null;
+    const data = await fetchPlacesNew(loc.googlePlaceId, googleKey, 'displayName,rating,userRatingCount');
+    const googleRating = data.rating || null;
+    const googleTotalReviews = data.userRatingCount || null;
     // Returns the listing's public review count. Google answered and the
     // listing has no reviews: nothing to store, but the 0 lets the health
     // check tell a profile that has never had a review from a feed that went
@@ -1316,16 +1379,16 @@ class GoogleBusinessService {
   // same location already counted as synced — the sample commonly carries
   // those same recent reviews, so its updates to them still land but are
   // reported in `alreadyCounted`, not counted twice (codex r6 P2).
+  // Places API (New) returns up to 5 relevance-ranked reviews (no newest-first
+  // sort parameter); full newest-first coverage and catch-up run automatically
+  // via the authoritative paginated GBP Reviews pull as soon as GBP recovers.
   async _syncPlacesReviewSampleForLocation(loc, googleKey, pendingUnlinkedNotifications = null, pendingRestoredNotifications = null, countedRowIds = null) {
     if (!loc.googlePlaceId || !googleKey) return { synced: 0, new: 0, alreadyCounted: 0 };
     // Ordering token for the reinstatement clear below — a removal stamp
     // written after this fetch began is newer information than this sample.
     const sampleSyncStart = new Date();
-    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${loc.googlePlaceId}&fields=reviews,rating,user_ratings_total,name&reviews_sort=newest&key=${googleKey}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data.status !== 'OK') throw new Error(`Places API: ${data.status}`);
-    const reviews = data.result?.reviews || [];
+    const data = await fetchPlacesNew(loc.googlePlaceId, googleKey, 'displayName,rating,userRatingCount,reviews');
+    const reviews = normalizePlacesNewReviews(data.reviews);
     let synced = 0, newCount = 0, alreadyCounted = 0;
     for (const review of reviews) {
       const googleId = `places_${loc.googlePlaceId}_${review.time}`;

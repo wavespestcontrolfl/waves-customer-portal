@@ -50,6 +50,7 @@ const moveCheck = require('./proofreader/nightly');
 const checkDown = require('./check-down-notice');
 const rainTerm = require('./rain-term');
 const twoStopClear = require('./two-stop-clear');
+const twoWaySwap = require('./two-way-swap');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
 // from their address) and re-check eligibility, so a not-yet-geocoded recurring
@@ -1344,10 +1345,14 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
 
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
-  if (twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult)) {
-    run.pairEligible.set(String(service.id), { service, prefs, ctx, evalResult, noChange });
-    return undefined;
-  }
+  const id = String(service.id);
+  const pairOk = twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
+  const swapOk = twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (pairOk || rainOk || swapOk) return undefined;
   return audit.logDecision(run.runId, {
     action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
   });
@@ -1430,7 +1435,7 @@ async function evaluateServiceForRun(service, run) {
 
   const evalResult = await evaluatePlacement(service, prefs, ctx, config, run.lockBoundary);
   await noteArrivalShadow(evalResult, { service, prefs, ctx, config, lockBoundary: run.lockBoundary });
-  // GATE_AUTO_DISPATCH_RAIN_TERM='shadow': what the rain term would do, on the audit row only (rain-term.js).
+  // GATE_AUTO_DISPATCH_RAIN_TERM='shadow'|'true': audit rain-term verdict (and queue live move when 'true').
   await rainTerm.note(run.rainTerm, { service, prefs, ctx, guard, evalResult, run });
   totals.evaluated++;
   noteEvaluation(run, service, evalResult, ctx);
@@ -1809,18 +1814,20 @@ async function runPassTwo(run) {
 }
 
 async function flushDeferredNoChanges(run) {
-  if (!run.pairEligible || !run.pairEligible.size) return;
-  for (const [id, entry] of [...run.pairEligible.entries()]) {
-    run.pairEligible.delete(id);
-    if (run.claimedPairIds.has(id)) continue;
-    run.claimedPairIds.add(id);
-    await audit.logDecision(run.runId, {
-      action: 'no_change',
-      service: entry.service,
-      reason_code: entry.noChange.reason_code,
-      reason_description: entry.noChange.reason_description,
-      ...entry.evalResult.audit,
-    });
+  const sources = [run.pairEligible, run.rainTermDeferred, run.swapEligible].filter((m) => m && m.size);
+  for (const map of sources) {
+    for (const [id, entry] of [...map.entries()]) {
+      map.delete(id);
+      if (run.claimedPairIds.has(id)) continue;
+      run.claimedPairIds.add(id);
+      await audit.logDecision(run.runId, {
+        action: 'no_change',
+        service: entry.service,
+        reason_code: entry.noChange.reason_code,
+        reason_description: entry.noChange.reason_description,
+        ...entry.evalResult.audit,
+      });
+    }
   }
 }
 
@@ -2050,11 +2057,155 @@ function pairClearHelpers() {
   };
 }
 
+async function checkRainTermProofreader(entry, bestSlot, run) {
+  const checked = await moveCheck.checkMove({ service: entry.service, best: bestSlot, run });
+  if (checked && checked.broke) run.guardReadDegraded = true;
+  if (checked && await preferencesChanged(entry)) {
+    return {
+      ok: false, checked, reason_code: 'SUPERSEDED_DURING_RUN',
+      reason_description: 'The customer\'s scheduling preferences changed while the move was checked',
+      apply_status: 'preferences_changed',
+    };
+  }
+  if (checked && !checked.allowed) {
+    return {
+      ok: false, checked, reason_code: checked.reason_code,
+      reason_description: checked.reason_description,
+      apply_status: 'proofreader_blocked',
+    };
+  }
+  return { ok: true, checked };
+}
+
+function applyRainTermMove(entry, bestSlot, checked, run) {
+  const { config, totals, lockBoundary } = run;
+  return applyAutoDispatchMove(entry.service, bestSlot, run.runId, {
+    ...config,
+    remainingChanges: config.maxChangesPerRun - totals.changed,
+    prefs: entry.prefs,
+    assertPreferencesUnchanged: true,
+    lockBoundary,
+    sourceConflict: null,
+    rejectGrouped: true,
+    rainTermOutdoorCheck: true,
+    startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(entry.ctx, technicianId),
+    sourceDayTechnicianId: null,
+    ...moveCheck.writeOptions(checked, { alternateCandidates: [] }),
+  });
+}
+
+function rainTermRefusal(checked, err) {
+  const base = ordinaryRefusal({ checked }, err);
+  if (base) return base;
+  if (err && ['SLOT_TAKEN', 'ROUTE_ORDER_CHANGED', 'STALE_PLACEMENT', 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD', 'VISIT_MEMBER_AUTO_DISPATCH_GUARD'].includes(err.code)) {
+    return { reason_code: err.code, reason_description: err.message || 'Rain-term destination slot changed before commit' };
+  }
+  return null;
+}
+
+function rainTermLiveHelpers() {
+  return {
+    revalidatePlacement,
+    recheckPlannedMove,
+    recheckMoveLimit,
+    unitMoveSize,
+    checkProofreader: checkRainTermProofreader,
+    applyMove: applyRainTermMove,
+    rainRefusal: rainTermRefusal,
+    logDecision: audit.logDecision,
+  };
+}
+
+async function logCommittedSwapLeg(entry, evalResult, checked, result, run) {
+  const { runId, lockBoundary } = run;
+  const appliedAudit = buildAppliedPlacementAudit(evalResult, entry.service, entry.prefs, entry.ctx, lockBoundary, result);
+  const swapMeta = evalResult.audit.constraints && evalResult.audit.constraints.two_way_swap;
+  const note = swapMeta
+    ? `Swapped with visit ${swapMeta.partner_id} (${swapMeta.from_date} -> ${swapMeta.to_date}, -${swapMeta.net_saving_minutes} min drive)`
+    : movedDescription(appliedAudit);
+  await audit.logDecision(runId, {
+    action: 'changed',
+    service: entry.service,
+    reason_code: 'TWO_WAY_SWAP_APPLIED',
+    reason_description: note,
+    oldPlacement: {
+      date: toDateStr(entry.service.scheduled_date),
+      window_start: entry.service.window_start,
+      window_end: entry.service.window_end,
+      technician_id: entry.service.technician_id,
+      status: result.pre_status,
+    },
+    newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
+    scores: appliedAudit.scores,
+    prefsSnapshot: evalResult.audit.prefsSnapshot,
+    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    constraints: {
+      ...appliedAudit.constraints,
+      ...(swapMeta ? { two_way_swap: swapMeta } : {}),
+      ...(checked ? { proofreader: checked.audit } : {}),
+    },
+    appliedBy: 'auto_dispatch',
+  });
+}
+
+async function commitAtomicSwap({ entryA, evalA, checkedA, entryB, evalB, checkedB, swap, verifySourceInTrx, run }) {
+  const { runId, totals } = run;
+  let applied;
+  try {
+    applied = await applyAutoDispatchPairMove(
+      { service: entryA.service, best: evalA.best, config: { ...pairMoveConfig(entryA, evalA, checkedA, run), rejectGrouped: true } },
+      { service: entryB.service, best: evalB.best, config: { ...pairMoveConfig(entryB, evalB, checkedB, run), rejectGrouped: true } },
+      runId,
+      { sourceTechId: swap.techId, sourceDate: swap.dateA, verifySourceInTrx, excludePartnerIds: true },
+    );
+  } catch (applyErr) {
+    await recordPairCommitFailure({ entryA, evalA, checkedA, entryB, evalB, checkedB, applyErr, run });
+    return false;
+  }
+  const { resultA, resultB } = applied;
+  totals.changed += (resultA.movedCount || 1) + (resultB.movedCount || 1);
+  run.southDays.invalidate();
+  run.sundays.note(entryA.service, evalA.best);
+  run.sundays.note(entryB.service, evalB.best);
+  run.claimedPairIds.add(String(entryA.service.id));
+  run.claimedPairIds.add(String(entryB.service.id));
+  if (resultA.postCommitError || resultB.postCommitError) run.guardReadDegraded = true;
+  for (const [entry, evalResult, checked, result] of [
+    [entryA, evalA, checkedA, resultA],
+    [entryB, evalB, checkedB, resultB],
+  ]) {
+    try {
+      await logCommittedSwapLeg(entry, evalResult, checked, result, run);
+    } catch (auditErr) {
+      run.guardReadDegraded = true;
+      logger.error(`[auto-dispatch] two-way swap post-commit audit failed for ${entry.service.id}: ${auditErr.message}`);
+    }
+  }
+  return true;
+}
+
+function twoWaySwapHelpers() {
+  return {
+    recheckPairEntry,
+    checkProofreader: checkPairProofreader,
+    preferencesChanged,
+    logPairSuperseded,
+    recordPairError,
+    buildPlacementAudit,
+    commitAtomicSwap,
+    logDryRunSwap: (service, evalResult, swap, road, run) => logDryRunRecommendation(
+      run, service, evalResult, ` (2-way swap ${swap.dateA} <-> ${swap.dateB}, -${road.netSaving} min drive)`,
+    ),
+  };
+}
+
 async function runPostPasses(run) {
   try {
     if (run.config.mode === 'dry_run') await recommendOverlapFixes(run);
     else await runPassTwo(run);
     await twoStopClear.runTwoStopClearPass(run, pairClearHelpers());
+    await rainTerm.applyLiveMoves(run, rainTermLiveHelpers());
+    await twoWaySwap.runTwoWaySwapPass(run, twoWaySwapHelpers());
   } finally {
     await flushDeferredNoChanges(run);
   }
@@ -2113,6 +2264,8 @@ async function runAutoDispatch(opts = {}) {
     plannedMoves: [],
     dryRunOverlaps: [],
     pairEligible: new Map(),
+    rainTermDeferred: new Map(),
+    swapEligible: new Map(),
     claimedPairIds: new Set(),
     quarantinedIds: new Set(),
     // Visits auto-dispatch cannot fix alone; raised once at run end (needs-person-notice.js).
@@ -2158,7 +2311,7 @@ async function runAutoDispatch(opts = {}) {
     await loadRunMoveCounts(run, services);
     await loadRunBounceDates(run, services);
     await loadRunReminderOff(run, services);
-    run.rainTerm = await rainTerm.start(run); // null unless GATE_AUTO_DISPATCH_RAIN_TERM='shadow'
+    run.rainTerm = await rainTerm.start(run); // null unless GATE_AUTO_DISPATCH_RAIN_TERM is 'shadow' or 'true'
 
     for (const service of services) {
       try {

@@ -783,6 +783,7 @@ const ContentScheduler = {
           // attempt — edit-required, owner rulings 2026-08-27.
           'BLOG_TOPIC_TARGETING_BLOCKED',
           'BLOG_MDX_TOKEN_LEAK',
+          'BLOG_MDX_UNSUPPORTED',
           // Curated hero URL that 404s / isn't an image — fails identically
           // every attempt (AI hero GENERATION failures stay untagged/transient).
           'BLOG_HERO_MEDIA_FAILED',

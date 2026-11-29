@@ -163,6 +163,48 @@ describe('slot formatting (speakable)', () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ date: '2026-07-0' + (i + 1), start_label: '9:00 AM' }));
     expect(formatSlots(many).split('; ')).toHaveLength(4);
   });
+  test('formatSlots marks slots with tech_already_in_area: true as [tech already in your area] and preserves slot_ref', () => {
+    const slots = [
+      { date: '2026-07-01', start_label: '9:00 AM', tech_already_in_area: true },
+      { date: '2026-07-02', start_label: '11:00 AM', tech_already_in_area: false },
+      { date: '2026-07-03', start_label: '2:00 PM' },
+    ];
+    let n = 0;
+    const out = formatSlots(slots, 4, () => `S${++n}`);
+    expect(out).toContain('July 1 at 9 AM [tech already in your area] (slot_ref: S1)');
+    expect(out).toContain('July 2 at 11 AM (slot_ref: S2)');
+    expect(out).not.toContain('July 2 at 11 AM [tech already in your area]');
+    expect(out).toContain('July 3 at 2 PM (slot_ref: S3)');
+  });
+
+  test('booking withVoiceAreaCue computes tech_already_in_area only for confirmed stops with coordinates assigned to that technician and detour <= 15', () => {
+    const { withVoiceAreaCue } = jest.requireActual('../routes/booking')._internals;
+    const occupiedByDate = new Map([
+      ['2026-07-01', [{ technician_id: 'tech-1', hold: false, lat: 27.5, lng: -82.57 }]],
+      ['2026-07-02', [{ technician_id: 'tech-1', hold: false, lat: 27.5, lng: -82.57 }]],
+      ['2026-07-03', [
+        { technician_id: null, hold: false, lat: 27.5, lng: -82.57 },
+        { technician_id: 'tech-1', hold: true, lat: 27.5, lng: -82.57 },
+        { technician_id: 'tech-1', hold: false, lat: null, lng: null },
+      ]],
+    ]);
+    // Non-voice callers remain byte-identical (no field added).
+    expect(withVoiceAreaCue({ date: '2026-07-01', start_label: '9:00 AM', technician_id: 'tech-1', detour_minutes: 6 }, occupiedByDate, false))
+      .not.toHaveProperty('tech_already_in_area');
+    // Voice callers get true only when an assigned committed stop exists AND 0 <= detour_minutes <= 15.
+    const voiceSlots = [
+      withVoiceAreaCue({ date: '2026-07-01', start_label: '9:00 AM', technician_id: 'tech-1', detour_minutes: 6 }, occupiedByDate, true),
+      withVoiceAreaCue({ date: '2026-07-02', start_label: '11:00 AM', technician_id: 'tech-1', detour_minutes: 22 }, occupiedByDate, true),
+      withVoiceAreaCue({ date: '2026-07-03', start_label: '2:00 PM', technician_id: 'tech-1', detour_minutes: 5 }, occupiedByDate, true),
+      withVoiceAreaCue({ date: '2026-07-01', start_label: '3:00 PM', technician_id: 'tech-1', detour_minutes: 5 }, null, true),
+    ];
+    expect(voiceSlots.map((s) => s.tech_already_in_area)).toEqual([true, false, false, false]);
+    const spoken = formatSlots(voiceSlots, 4);
+    expect(spoken).toContain('July 1 at 9 AM [tech already in your area]');
+    expect(spoken).not.toContain('July 2 at 11 AM [tech already in your area]');
+    expect(spoken).not.toContain('July 3 at 2 PM [tech already in your area]');
+    expect(spoken).not.toContain('July 1 at 3 PM [tech already in your area]');
+  });
 });
 
 describe('get_availability', () => {

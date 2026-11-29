@@ -16,14 +16,22 @@ const { etDateString } = require('../utils/datetime-et');
 async function fetchPlaceDetails(placeId) {
   const key = process.env.GOOGLE_MAPS_API_KEY;
   if (!key) throw new Error('GOOGLE_MAPS_API_KEY not set');
-  const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${encodeURIComponent(placeId)}&fields=name,rating,user_ratings_total&key=${key}`;
-  const res = await fetch(url);
+  const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`;
+  const res = await fetch(url, {
+    headers: {
+      'X-Goog-Api-Key': key,
+      'X-Goog-FieldMask': 'displayName,rating,userRatingCount',
+    },
+  });
   const data = await res.json();
-  if (data.status !== 'OK') throw new Error(`Places API: ${data.status}`);
+  if (!res.ok) {
+    const errDetail = data?.error?.status || data?.error?.message || res.status;
+    throw new Error(`Places API: ${errDetail}`);
+  }
   return {
-    name: data.result?.name || null,
-    rating: data.result?.rating || null,
-    reviewCount: data.result?.user_ratings_total || null,
+    name: data.displayName?.text || null,
+    rating: data.rating ?? null,
+    reviewCount: data.userRatingCount ?? null,
   };
 }
 

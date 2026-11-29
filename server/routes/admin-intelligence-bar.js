@@ -1293,12 +1293,23 @@ function confirmationDisplayParams(toolName, params, preview) {
     if (pinnedPrice && pinnedPrice.amount == null) {
       priceLine = 'none on the visit — billed by the customer\'s plan or per-application fee, or a free visit type';
     } else if (pinnedPrice) {
-      const basis = pinnedPrice.source === 'stated' ? 'price you gave' : (discounted || `catalog price, ${pinnedPrice.service_name}`);
+      // A WDO inspection with no stated price books at the table price for the
+      // home (owner 2026-11-27), named with what the table was read at. The
+      // invoice carries it: this tool books the inspection as its own visit
+      // (no add-on lines), and the WDO filing form fills its fee from that
+      // visit's price (wdoFeeSeedFromVisit). A WDO main line with a paid add-on
+      // line keeps the catalog price (buildAppointmentPricing, WDO_WITH_OTHER_LINES_NOTE).
+      const tableBasis = pinnedPrice.source === 'wdo_table'
+        ? `table price by home size and construction: ${pinnedPrice.price_basis}` : null;
+      const basis = pinnedPrice.source === 'stated' ? 'price you gave' : (discounted || tableBasis || `catalog price, ${pinnedPrice.service_name}`);
       // A stated price that differs from what the catalog would charge this
       // customer shows both, so a typo in the stated one is easy to spot.
+      const comparedTo = pinnedPrice.catalog_price_basis
+        ? `the table price for this home (${pinnedPrice.catalog_price_basis}) is` : 'catalog price is';
       priceLine = pinnedPrice.source === 'stated' && pinnedPrice.catalog_price != null
-        ? `${money(pinnedPrice.amount)} (${basis}) — catalog price is ${money(pinnedPrice.catalog_price)}. Invoiced when the visit is completed`
+        ? `${money(pinnedPrice.amount)} (${basis}) — ${comparedTo} ${money(pinnedPrice.catalog_price)}. Invoiced when the visit is completed`
         : `${money(pinnedPrice.amount)} (${basis}) — invoiced when the visit is completed`;
+      if (pinnedPrice.price_note) priceLine = `${priceLine}. ${pinnedPrice.price_note}`;
     }
     // Plain fields, in the order an owner reads them. Display text only: the
     // execution params and pins are untouched. The raw customer id stays off
@@ -1751,7 +1762,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       // (ADMIN-BUG-R12) gets no card. Fail closed on a read error.
       let booking;
       try {
-        booking = await ibBookingProposal(String(params.customer_id), params.service_type, params.price, params.customer_request, params.time_window);
+        booking = await ibBookingProposal(String(params.customer_id), params.service_type, params.price, params.customer_request, params.time_window, params.property_id);
       } catch {
         return { failed: true, modelResult: { error: 'Could not work out this visit\'s price or how this customer is billed — try again in a moment. Nothing was changed.' } };
       }
@@ -1778,10 +1789,12 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         } else {
           PriceReadBack.recordReadBack({ ...readBackKey, catalogPrice: booking.catalogPrice, requestStartedAt });
           const money = (n) => `$${Number(n).toFixed(2)}`;
+          const comparedTo = booking.catalogPriceBasis
+            ? `the table price for this home (${booking.catalogPriceBasis}) is` : 'the catalog price is';
           return {
             failed: true,
             modelResult: {
-              error: `You gave ${money(booking.price)}, but the catalog price is ${money(booking.catalogPrice)}. Ask the user which price to use. If they confirm ${money(booking.price)}, propose again with price_confirmed: true. Nothing was booked.`,
+              error: `You gave ${money(booking.price)}, but ${comparedTo} ${money(booking.catalogPrice)}. Ask the user which price to use. If they confirm ${money(booking.price)}, propose again with price_confirmed: true. Nothing was booked.`,
               code: 'price_read_back',
             },
           };
@@ -1871,6 +1884,10 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
           // Only when the price was stated and the catalog would charge this
           // customer a different amount (display only).
           ...(booking.catalogPrice != null ? { catalog_price: booking.catalogPrice } : {}),
+          ...(booking.catalogPriceBasis ? { catalog_price_basis: booking.catalogPriceBasis } : {}),
+          // A WDO table price: what it was read at and the office note (display only).
+          ...(booking.priceBasis ? { price_basis: booking.priceBasis } : {}),
+          ...(booking.priceNote ? { price_note: booking.priceNote } : {}),
         },
       };
     }
@@ -3936,7 +3953,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     else if (ownerDirect) systemPrompt += OwnerDirect.OWNER_DIRECT_CARDED_PROMPT;
     if (ownerDirectCommits) systemPrompt += OwnerDirect.OWNER_DIRECT_TARGET_RULES_PROMPT;
     // A dictated message's amounts are read back (clear) or asked ($61.33 or $6,133).
-    if (req.body.dictation_used === true) systemPrompt += dictatedAmountsNote(prompt);
+    // Kept out of the cached system block so per-request amounts never bust the 1h prefix.
+    const dictatedNote = req.body.dictation_used === true ? dictatedAmountsNote(prompt) : '';
     // Live page data (current date, schedule stats, etc.) is injected on the
     // current user turn by buildUserMessageContent, NOT here — appending it to
     // the system prompt made the prefix unique per request and defeated
@@ -3950,14 +3968,22 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       techRole: req.techRole,
     } : null;
 
+    // GATE_TECH_FIELD_COACH (owner 2026-11-28): dark by default in prod/dev; stops paid tech coach model calls when off.
+    if (context === 'tech' && !require('../config/feature-gates').techFieldCoachLive()) {
+      return res.status(403).json({
+        enabled: false,
+        error: 'Field Coach AI is paused. Use the free quick chips (Next stop, Access notes, Last treatment) or call/text Adam.',
+      });
+    }
+
     // Select tools based on context and role (email tools are admin-only).
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
     let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, toolSearch })
       : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
 
-    // For tech context, use a simpler model to reduce latency in the field
-    const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.FLAGSHIP) : MODEL;
+    // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)
+    const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.WORKHORSE) : MODEL;
 
     // Build messages array (support multi-turn conversation). Attached photos
     // ride on the current user turn as vision blocks.
@@ -4088,7 +4114,10 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         // per-round message breakpoint below stays at the 5-minute default
         // (rounds are seconds apart). Longer-TTL breakpoints must precede
         // shorter-TTL ones — system renders before messages, so this is safe.
-        system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral', ttl: '1h' } }],
+        system: [
+          { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral', ttl: '1h' } },
+          ...(dictatedNote ? [{ type: 'text', text: dictatedNote.trimStart() }] : []),
+        ],
         tools,
         ...(finalRound ? { tool_choice: { type: 'none' } } : {}),
         messages: requestMessages,

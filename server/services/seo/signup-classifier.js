@@ -11,6 +11,7 @@
  */
 
 const MODELS = require('../../config/models');
+const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const logger = require('../logger');
 const db = require('../../models/db');
 const { fetchPageText } = require('./contact-finder');
@@ -97,7 +98,7 @@ Return ONLY JSON with ALL fields:
   let o;
   let resp;
   try {
-    resp = await ledgerCall('anthropic', MODEL, () => anthropic.messages.create({ model: MODEL, max_tokens: 400, messages: [{ role: 'user', content: prompt }] }), { laneId: 'signup_classifier' });
+    resp = await ledgerCall('anthropic', MODEL, () => anthropic.messages.create({ model: MODEL, max_tokens: anthropicMaxTokens(MODEL, 400), messages: [{ role: 'user', content: prompt }] }), { laneId: 'signup_classifier' });
     o = parseJson((resp.content || []).map((b) => b.text || '').join(''));
   } catch (err) {
     logger.warn(`[signup-classifier] LLM failed for ${host}: ${err.message}`);

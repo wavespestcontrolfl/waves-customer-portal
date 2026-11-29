@@ -536,8 +536,9 @@ function formatSlots(slots, max = 4, rememberSlot = null, offerContext = null) {
   return (slots || []).slice(0, max).map((slot) => {
     const spoken = speakSlot(slot);
     if (!spoken) return null;
+    const nearbyTag = slot && slot.tech_already_in_area === true ? ' [tech already in your area]' : '';
     const ref = typeof rememberSlot === 'function' ? rememberSlot(slot, offerContext) : null;
-    return ref ? `${spoken} (slot_ref: ${ref})` : spoken;
+    return ref ? `${spoken}${nearbyTag} (slot_ref: ${ref})` : `${spoken}${nearbyTag}`;
   }).filter(Boolean).join('; ');
 }
 
@@ -684,6 +685,7 @@ async function resolvePracticeAvailability({ city }) {
       noCustomerReads: true,
       verifiedOnly: true,
       mintSignedOffers: false,
+      includeVoiceAreaCue: true,
     });
     return { status: 'ok', availability, summary: null, offerContext: null };
   } catch (err) {
@@ -705,7 +707,7 @@ function practiceAvailabilityResultToText(res) {
   }
   return (
     `Open times: ${list}. ` +
-    'PRACTICE LINE — NOTHING IS BOOKED OR HELD. Read the caller two or three of these options. ' +
+    'PRACTICE LINE — NOTHING IS BOOKED OR HELD. Read the caller two or three of these options, leading naturally with any option marked [tech already in your area] to keep routes tight. ' +
     'Do NOT say anything is reserved and do NOT promise a callback, a confirmation, or a call from the office. ' +
     'Tell them they can call or text the Waves office to lock in a real appointment.'
   );
@@ -751,6 +753,7 @@ async function resolveAvailability({ address_line1, city, zip, when, account = n
       lat: coords.lat, lng: coords.lng, duration,
       rangeFrom: w.dateFrom, rangeTo: w.dateTo, config, today,
       timeOfDay: w.timeOfDay, expandOpenDays: true, surface: 'voice', mintSignedOffers: false,
+      includeVoiceAreaCue: true,
     });
     const count = (availability.days || []).reduce((n, d) => n + (Array.isArray(d.slots) ? d.slots.length : 0), 0);
     return {
@@ -770,6 +773,7 @@ async function resolveAvailability({ address_line1, city, zip, when, account = n
 
   const availability = await booking.buildBookingAvailability({
     lat: coords.lat, lng: coords.lng, duration, rangeFrom, rangeTo, config, today, surface: 'voice', mintSignedOffers: false,
+    includeVoiceAreaCue: true,
   });
   return {
     status: 'ok',
@@ -792,7 +796,7 @@ function availabilityResultToText(res, ctx = {}) {
   }
   return (
     `${res.summary ? res.summary + ' ' : ''}Open times: ${list}. ` +
-    'NOTHING IS BOOKED YET — read the caller two or three of these options and let them pick. ' +
+    'NOTHING IS BOOKED YET — read the caller two or three of these options (lead naturally with any option marked [tech already in your area] to keep routes tight) and let them pick. ' +
     'After they choose, tell them a Waves team member will call to confirm and lock it in (set WHEN ' +
     'from the latest CLOCK DATA — never "shortly" while the office is closed), ' +
     'then call capture_lead with their chosen time in preferred_date_time. Do not promise the slot is reserved. ' +
@@ -911,6 +915,14 @@ const PRACTICE_READ_HANDLERS = Object.freeze({
     await resolvePracticeAvailability({ city: input?.city }),
   ),
 });
+
+function noteContactRestrictionIfAny(ctx, input, smsOptOut) {
+  if (!ctx || typeof ctx.noteContactRestricted !== 'function') return;
+  const pref = String((input && input.preferred_contact_method) || '').trim().toLowerCase();
+  if ((input && input.do_not_contact_request === true) || smsOptOut === true || pref === 'email' || pref === 'phone') {
+    ctx.noteContactRestricted();
+  }
+}
 
 async function executeTool(name, input = {}, ctx = {}) {
   try {
@@ -1491,6 +1503,7 @@ async function executeTool(name, input = {}, ctx = {}) {
       // filed with `do_not_contact_request: false`, or the audit trail claims
       // no withdrawal happened while the canonical suppression is live.
       if (smsOptOut) extracted.do_not_contact_request = true;
+      noteContactRestrictionIfAny(ctx, input, smsOptOut);
       const callerVerified = ctx.callerVerified === true;
       if (optOutRequested && !callerVerified) {
         logger.warn(

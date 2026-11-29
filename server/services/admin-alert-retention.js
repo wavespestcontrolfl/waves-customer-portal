@@ -178,6 +178,10 @@ const RERING = [
     decision: 'expire: only another family unlink, archive, or cancellation that drops a family below 2 active homes raises it again' },
   { emitter: 'call-extraction-outage', files: ['services/call-hygiene-guards.js'], prefixes: ['call-extraction-outage:'], kind: 'event',
     decision: 'expire: only a new burst of 3+ call extraction failures in 60 minutes raises it again' },
+  { emitter: 'postmaster-tools', files: ['services/email/postmaster-tools.js'], prefixes: ['postmaster-tools:'], kind: 'periodic',
+    decision: 'expire, capped: while Gmail Postmaster compliance or spam-rate issues persist, the next daily check raises one fresh row' },
+  { emitter: 'wdo-positive-finding', files: ['services/wdo-positive-finding-alert.js'], prefixes: ['wdo-positive-finding:'], kind: 'event',
+    decision: 'expire: one bell per closed WDO with visible evidence (permanent per-project dedupe); closes early once a termite quote is handed off' },
 ];
 
 const parseMeta = (metadata) => {
