@@ -14,7 +14,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const dataforseo = require('./dataforseo');
-const SearchConsole = require('./search-console');
+const SearchConsole = require('./search-console-v2');
 
 async function indexProspects(prospects, targetCache = new Map()) {
   if (prospects.length === 0) return { checked: 0, indexed: 0 };

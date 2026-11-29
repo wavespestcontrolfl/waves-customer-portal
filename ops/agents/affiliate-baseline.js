@@ -96,7 +96,7 @@ if (JSON_ONLY) process.env.LOG_LEVEL = 'error';
 
 (async () => {
   const { etDateString, addETDays } = require('../../server/utils/datetime-et');
-  const gsc = require('../../server/services/seo/search-console');
+  const gsc = require('../../server/services/seo/search-console-v2');
   const ga4 = require('../../server/services/analytics/google-analytics');
 
   const realStdoutWrite = process.stdout.write.bind(process.stdout);
