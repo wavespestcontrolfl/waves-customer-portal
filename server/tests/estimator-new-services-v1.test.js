@@ -133,6 +133,31 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     }
   });
 
+  test('proposal keeps the GATE_AREA_ADDONS fire_ant_yard add-on identity (shared catalog key does not make it standalone)', () => {
+    const { normalizeProposal } = require('../services/estimate-proposal');
+    const mk = (line) => normalizeProposal({
+      estimate_data: { proposal: { enabled: true, buildings: [{ name: 'Main', lineItems: [line] }] } },
+    });
+    const addOn = mk({ description: 'Fire ant yard add-on', service: 'area_addon', catalogServiceKey: 'area_addon_fire_ant_yard', addOnKey: 'fire_ant_yard', unitPrice: 99, quantity: 1 });
+    const addOnLine = JSON.stringify(addOn);
+    expect(addOnLine).not.toContain('"service":"area_addon_fire_ant_yard"');
+    const standalone = mk({ description: 'Fire ant yard treatment', service: 'area_addon_fire_ant_yard', unitPrice: 199, quantity: 1 });
+    expect(JSON.stringify(standalone)).toContain('"service":"area_addon_fire_ant_yard"');
+  });
+
+  test('non-capacity one-time booking floors the visit at standalone Fire Ant on-site minutes', () => {
+    const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+    const estimate = {
+      id: 'est-fa',
+      service_interest: 'Fire Ant Yard Treatment',
+      estimate_data: {
+        result: { oneTime: { specItems: [{ service: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment', price: 450, onSiteMinutes: 71, areaSqFt: 20000 }], total: 450 } },
+      },
+    };
+    const profile = resolveEstimateSlotProfile(estimate, { serviceMode: 'one_time' });
+    expect(profile.durationMinutes).toBeGreaterThanOrEqual(71);
+  });
+
   test('gate ON prices Tick Control single-visit yard knockdown, scales up to 20k sq ft, stamps derived-turf review, and >20k custom quote', () => {
     process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
     const oneVisit = priceTickControl({}, { areaSqFt: 5000 });

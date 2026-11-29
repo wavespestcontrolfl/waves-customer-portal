@@ -84,7 +84,8 @@ function normalizeLineItem(raw = {}) {
   const visitsPerYear = frequency === 'per_application'
     ? Math.max(0, Math.round(num(raw.visitsPerYear ?? raw.visits_per_year, 0)))
     : 0;
-  const newServiceKey = [raw.service, raw.serviceKey, raw.catalogServiceKey].find((k) => k === 'area_addon_fire_ant_yard' || k === 'tick_control');
+  // Standalone identity comes only from the line's own service key. A shared catalogServiceKey on an `area_addon` line must not rewrite it.
+  const newServiceKey = raw.service === 'area_addon' ? undefined : [raw.service, raw.serviceKey].find((k) => k === 'area_addon_fire_ant_yard' || k === 'tick_control');
   const fireAntService = newServiceKey
     ? { service: newServiceKey, catalogServiceKey: newServiceKey }
     : {};

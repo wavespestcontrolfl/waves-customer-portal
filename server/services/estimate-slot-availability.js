@@ -857,7 +857,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // change. The result is not capped at MAX_ESTIMATE_SLOT_DURATION_MINUTES: a floor
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
-const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'rodent_dead_animal_removal']);
+const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
 function oneTimeVisitDurationMinutes(base, services, serviceMode) {
   if (serviceMode !== 'one_time') return base;
   const addOns = services.filter((row) => ON_SITE_MINUTE_ENGINE_KEYS.has(row.engineKey));
