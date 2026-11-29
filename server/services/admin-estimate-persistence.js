@@ -2447,8 +2447,11 @@ function recurringContainerDiscountsTermiteBait(container) {
   const savings = Number(rec?.savings);
   if (!(pct > 0) || !(savings > 0) || !Array.isArray(rec?.services)) return false;
   if (!rec.services.some(isTermiteBaitSaveRow)) return false;
+  // Both calculateEstimate and mapV1ToLegacyShape store recurring.discount as a
+  // fraction (e.g. 0.10), while some legacy callers store whole percents (10).
+  const rate = pct > 1 ? pct / 100 : pct;
   const otherEligibleAnnual = rec.services.reduce((sum, svc) => sum + discountableRecurringRowAnnual(svc), 0);
-  return savings - (otherEligibleAnnual * (pct / 100)) > 0.05;
+  return savings - (otherEligibleAnnual * rate) > 0.05;
 }
 
 function saveClaimsRetiredTermiteBaitPctDiscount(estimateData) {

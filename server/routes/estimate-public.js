@@ -3305,7 +3305,7 @@ function resolveExplicitDiscountableMonthly(explicit, nonDiscountableMonthly, es
 
 function resolveRecurringMonthlyParts(estimate, parsedData) {
   const estResult = parsedData?.result || parsedData || {};
-  const recurringServices = recurringServicesWithSupplements(estResult);
+  const recurringServices = recurringServicesWithSupplements(estResult, parsedData);
   const serviceParts = recurringServices.reduce((parts, svc) => {
     const monthly = monthlyValueForRecurringService(svc);
     if (!(monthly > 0)) return parts;
@@ -3320,11 +3320,13 @@ function resolveRecurringMonthlyParts(estimate, parsedData) {
   const engineDerived = Number(estResult?.recurring?.annualBeforeDiscount || 0) / 12;
   const nonDiscountableMonthly = serviceParts.nonDiscountableMonthly;
   const discountableFromServices = serviceParts.discountableBaseMonthly;
-  // Misting plan rows alone leave no discountable base: the engine total IS that plan (already counted as non-discountable),
-  // so the engine-derived fallback would count the plan a second time and show savings that do not exist. An empty list never
-  // reaches the summed return below, so `every` alone decides it.
-  const mistingPlanOnly = recurringServices.every((svc) => recurringServiceKey(svc) === 'mosquito_misting');
-  const discountableFromFallback = mistingPlanOnly
+  // Excluded-only recurring mixes (e.g. mosquito_misting, fresh termite_bait,
+  // palm_injection, or combinations thereof) leave no discountable base: the
+  // engine total IS those excluded rows (already counted in nonDiscountableMonthly),
+  // so the engine-derived fallback would double-count them and invent savings.
+  const excludedOnly = nonDiscountableMonthly > 0
+    && recurringServices.every((svc) => !recurringServiceReceivesTierDiscount(svc));
+  const discountableFromFallback = excludedOnly
     ? 0
     : (engineDerived > 0
       ? engineDerived

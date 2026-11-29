@@ -342,10 +342,13 @@ describe('PR 1 pre-push Codex regression guards', () => {
   } = require('../services/admin-estimate-persistence');
   const {
     recurringServicesWithSupplements,
+    resolveRecurringMonthlyParts,
   } = require('../routes/estimate-public');
   const {
     stampTermiteBaitPctExclusion,
+    copyTermiteBaitPctExclusion,
     stampPricingRegimeMarker,
+    stampFrozenCapsOnly,
     clearPricingRegimeMarker,
     hasPricingRegimeMarker,
     termiteBaitPctExcludedOnStoredRow,
@@ -407,12 +410,35 @@ describe('PR 1 pre-push Codex regression guards', () => {
       },
     })).toThrow(/retired percentage discount/i);
 
+    // 2b. Real mapped fresh Pest + Termite Bait quote uses fractional recurring.discount (0.10) and PASSES cleanly!
+    const realFresh = generateEstimate({
+      ...HOME,
+      services: { pest: { frequency: 'quarterly' }, termite: { system: 'trelona' } },
+    });
+    const realMapped = mapV1ToLegacyShape(realFresh);
+    expect(realMapped.recurring.discount).toBe(0.10);
+    expect(() => guardTermiteBaitPctExclusionOnClientFallbackSave({ result: realMapped })).not.toThrow();
+
+    // 2c. Fractional recurring.discount (0.10) with inflated savings including termite_bait -> 409!
+    expect(() => guardTermiteBaitPctExclusionOnClientFallbackSave({
+      result: {
+        recurring: {
+          discount: 0.10,
+          savings: 92, // 0.10 * (500 + 420) instead of 0.10 * 500 = 50
+          services: [
+            { service: 'pest_control', annual: 500 },
+            { service: 'termite_bait', annual: 420 },
+          ],
+        },
+      },
+    })).toThrow(/retired percentage discount/i);
+
     // 3. Fresh clean payload with forged pricingMetadata.legacyTermiteBaitPercentDiscount: true -> forced false
     const forgedClean = {
       result: {
         pricingMetadata: { legacyTermiteBaitPercentDiscount: true },
         recurring: {
-          discount: 10,
+          discount: 0.10,
           savings: 50,
           services: [
             { service: 'pest_control', annual: 500 },
@@ -500,5 +526,47 @@ describe('PR 1 pre-push Codex regression guards', () => {
     stampPricingRegimeMarker(unstamped, cols, { line: null, addons: {} });
     clearPricingRegimeMarker(unstamped);
     expect(unstamped.pricing_provenance).toBeNull();
+
+    // Series-root cap freezing (stampFrozenCapsOnly + copyTermiteBaitPctExclusion) preserves source exclusion flag
+    const newParent = { pricing_provenance: { termite_bait_pct_excluded: true } };
+    const rootStamp = {};
+    stampFrozenCapsOnly(rootStamp, cols, { line: { id: null, cap: null }, addons: {} });
+    copyTermiteBaitPctExclusion(rootStamp, newParent, cols);
+    expect(termiteBaitPctExcludedOnStoredRow(rootStamp)).toBe(true);
+    expect(hasPricingRegimeMarker(rootStamp)).toBe(false);
+
+    // Unchanged edit of legacy canonical row preserves unstamped posture (does not flip to excluded)
+    const legacyCanonical = { pricing_provenance: { pricing_regime: 'discount_stack_v1', engine_version: 1, caps: { line: null, addons: {} } } };
+    const editUpdates = {};
+    stampPricingRegimeMarker(editUpdates, cols, { line: null, addons: {} });
+    copyTermiteBaitPctExclusion(editUpdates, legacyCanonical, cols);
+    expect(termiteBaitPctExcludedOnStoredRow(editUpdates)).toBe(false);
+  });
+
+  test('resolveRecurringMonthlyParts does not double-count solo fresh Termite Bait quotes while keeping legacy Termite Bait discountable', () => {
+    const soloFresh = generateEstimate({
+      ...HOME,
+      services: { termite: { system: 'trelona' } },
+    });
+    const soloMapped = mapV1ToLegacyShape(soloFresh);
+    const baitMo = soloMapped.recurring.services.find((s) => s.service === 'termite_bait').mo;
+    const parts = resolveRecurringMonthlyParts({ monthly_total: baitMo }, { result: soloMapped });
+    expect(parts.discountableBaseMonthly).toBe(0);
+    expect(parts.nonDiscountableMonthly).toBe(baitMo);
+    expect(parts.baseMonthly).toBe(baitMo);
+
+    // Unstamped legacy solo termite_bait quote keeps its discountable base intact
+    const legacySolo = {
+      result: {
+        recurring: {
+          annualBeforeDiscount: baitMo * 12,
+          services: [{ service: 'termite_bait', name: 'Termite Bait', mo: baitMo, annual: baitMo * 12 }],
+        },
+      },
+    };
+    const legacyParts = resolveRecurringMonthlyParts({ monthly_total: baitMo }, legacySolo);
+    expect(legacyParts.discountableBaseMonthly).toBe(baitMo);
+    expect(legacyParts.nonDiscountableMonthly).toBe(0);
+    expect(legacyParts.baseMonthly).toBe(baitMo);
   });
 });

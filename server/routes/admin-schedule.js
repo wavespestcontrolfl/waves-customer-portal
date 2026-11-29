@@ -5523,6 +5523,7 @@ async function freezeLegacySeriesRootCaps(trx, parent, cols, parentAddons) {
   }
   const rootStamp = {};
   stampFrozenCapsOnly(rootStamp, cols, rootSnapshot);
+  copyTermiteBaitPctExclusion(rootStamp, parent, cols);
   await trx('scheduled_services').where({ id: parent.id }).update({ pricing_provenance: rootStamp.pricing_provenance });
   parent.pricing_provenance = rootStamp.pricing_provenance;
 }
@@ -14936,7 +14937,7 @@ async function computeUpdateDetailsFinancialPlan({
         // canonical branch, so those saves stay unmarked exactly as before.
         if (capsSnapshotToPersist && cols.pricing_provenance) {
           stampPricingRegimeMarker(updates, cols, capsSnapshotToPersist);
-          stampTermiteBaitPctExclusion(updates, cols, true);
+          copyTermiteBaitPctExclusion(updates, existing, cols);
         }
       }
     } else if (estimatedPrice !== undefined && estimatedPrice !== '' && !isNaN(Number(estimatedPrice))) {
