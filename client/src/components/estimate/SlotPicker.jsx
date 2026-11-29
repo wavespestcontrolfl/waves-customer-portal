@@ -615,7 +615,10 @@ export default function SlotPicker({
           setPickedDay(day.date);
           selectSlot({ ...slot, date: day.date, fullDate: day.fullDate });
         }}
-        {...view.stripProps}
+        // Look-ahead picks are the soonest openings, not route fits: map the
+        // strip's bestTitle/bestIntro (null = hide) onto this component's props.
+        title={view.stripProps.bestTitle}
+        intro={view.stripProps.bestIntro}
       />
       <button
         type="button"

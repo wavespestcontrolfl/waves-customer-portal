@@ -592,6 +592,21 @@ describe('SlotPicker look-ahead (the next 2 weeks are full)', () => {
     expect(screen.getByText(/pick one that works for you/i)).toBeInTheDocument();
   });
 
+  it('website mode: the collapsed Top-3 strip also drops route-fit copy for look-ahead openings', async () => {
+    stubFetch({
+      wide: {
+        primary: [SLOT_DEC06, SLOT_NOV22, SLOT_NOV21],
+        expander: [SLOT_DEC20, SLOT_DEC13],
+        metadata: { firstDayAvailability: { date: '2099-11-21', openCount: 1 } },
+      },
+    });
+    renderPicker({ website: true });
+    expect(await screen.findByText('The next 2 weeks are full. Here are open times after that:')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Saturday, November 21 ·/ })).toBeInTheDocument();
+    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
+    expect(screen.queryByText(/fit our route near you best/)).not.toBeInTheDocument();
+  });
+
   it('the day grid marks every day the 90-day read opened, while the list stays at 3', async () => {
     stubFetch({
       wide: {
