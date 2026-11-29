@@ -11,10 +11,12 @@ const {
   applyCandidateRampMinutes,
   annotateStopsWithRamp,
   stampRampMinutes,
+  capExpectedMinutesWithRamp,
 } = require('../services/scheduling/tech-ramp');
+const { _internals: findTimeInternals } = require('../services/scheduling/find-time');
 const { workDuration, startCoVisitChain, advanceCoVisit } = require('../services/route-reorder-window-fit');
 const { routeCost, physicalStops } = require('../services/auto-dispatch/route-model');
-const { windowGuardSignature } = require('../services/route-reorder');
+const { writeTechDayOrder, windowGuardSignature } = require('../services/route-reorder');
 
 describe('tech-ramp helpers', () => {
   test('normalizeRampMinutes clamps out-of-range and non-integer inputs safely to 0', () => {
@@ -150,5 +152,37 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
     stampRampMinutes(stops, 0);
     expect(stops[0].ramp_extra_minutes).toBe(0);
     expect(windowGuardSignature(stops[0])).not.toBe(sig15);
+  });
+
+  test('capExpectedMinutesWithRamp, expandRowsWithCredit & packCapacityEnds carry technician ramp minutes into capacity packing', () => {
+    expect(capExpectedMinutesWithRamp(45, 15, 60)).toBe(60);
+    expect(capExpectedMinutesWithRamp(45, 25, 60)).toBe(60);
+    expect(capExpectedMinutesWithRamp(45, 0, 60)).toBe(45);
+    const rows = [
+      { id: 'r1', technician_id: 't1', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 40, lat: 27.4, lng: -82.5 },
+      { id: 'r2', technician_id: null, window_start: '12:00:00', window_end: '13:00:00', estimated_duration_minutes: 40 },
+    ];
+    const zero = findTimeInternals.expandRowsWithCredit(rows);
+    const ramped = findTimeInternals.expandRowsWithCredit(rows, { technicianId: 't1', rampExtraMinutes: 15 });
+    expect(ramped[0].expectedMinutes).toBe(zero[0].expectedMinutes + 15);
+    expect(ramped[1].expectedMinutes).toBe(zero[1].expectedMinutes);
+    const packedSlot = (rampExtraMinutes) => ({
+      date: '2026-10-05',
+      technician: { id: 't1' },
+      start_time: '09:00',
+      end_time: '10:00',
+      ...(rampExtraMinutes ? { ramp_extra_minutes: rampExtraMinutes } : {}),
+      _gap: { prevId: null, nextId: 'r1', prevRow: null, nextRow: zero[0], holdRows: [] },
+    });
+    const prevGate = process.env.GATE_SLOT_TRAVEL_GAP;
+    process.env.GATE_SLOT_TRAVEL_GAP = 'true';
+    try {
+      expect(findTimeInternals.packCapacityEnds([packedSlot(0)], { lat: 27.4, lng: -82.5, durationMinutes: 60, expectedMinutes: 45 })).toHaveLength(1);
+      expect(findTimeInternals.packCapacityEnds([packedSlot(15)], { lat: 27.4, lng: -82.5, durationMinutes: 60, expectedMinutes: 45 })).toHaveLength(0);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_SLOT_TRAVEL_GAP;
+      else process.env.GATE_SLOT_TRAVEL_GAP = prevGate;
+    }
+    expect(typeof writeTechDayOrder).toBe('function');
   });
 });

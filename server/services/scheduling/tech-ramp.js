@@ -107,6 +107,24 @@ function stampRampMinutes(stops = [], ramp = 0) {
 }
 
 /**
+ * Cap candidate expectedMinutes after adding technician ramp buffer at windowMinutes.
+ */
+function capExpectedMinutesWithRamp(expectedMinutes, rampExtraMinutes, windowMinutes) {
+  const ramp = normalizeRampMinutes(rampExtraMinutes);
+  const base = Number.isFinite(expectedMinutes) ? expectedMinutes : windowMinutes;
+  const sum = base + ramp;
+  return Number.isFinite(windowMinutes) ? Math.min(sum, windowMinutes) : sum;
+}
+
+/**
+ * Spread-friendly property carrier when ramp > 0 (omitted at 0 for shape parity).
+ */
+function withRampField(rampExtraMinutes) {
+  const ramp = normalizeRampMinutes(rampExtraMinutes);
+  return ramp > 0 ? { ramp_extra_minutes: ramp } : {};
+}
+
+/**
  * Batched lookup returning Map<lowercaseTechId, normalizedRampMinutes>.
  */
 async function loadTechRampMap(conn, technicianIds = null) {
@@ -142,4 +160,6 @@ module.exports = {
   applyCandidateRampMinutes,
   annotateStopsWithRamp,
   stampRampMinutes,
+  capExpectedMinutesWithRamp,
+  withRampField,
 };

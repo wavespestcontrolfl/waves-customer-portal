@@ -17,7 +17,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const db = require('../../models/db');
 const { HQ, driveMin } = require('../auto-dispatch/geo');
 const { techColumns, techStartPoint } = require('./tech-start-point');
-const { normalizeRampMinutes } = require('./tech-ramp');
+const { normalizeRampMinutes, capExpectedMinutesWithRamp, withRampField } = require('./tech-ramp');
 const { etParts, etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { stampedDivergesSql } = require('../stamped-address');
@@ -185,6 +185,7 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, c
     ...(fit.travelSource ? { drive_source: GOOGLE_SOURCES.has(fit.travelSource) ? 'google' : 'estimate' } : {}),
     // This day's existing stops already arrive late; the hour adds no new late stop.
     ...(fit.dayAlreadyLate ? { day_already_late: true } : {}),
+    ...withRampField(context.rampExtraMinutes),
     ...arrivalBlockFields(fit, day, context, floorMin),
   };
 }
@@ -615,6 +616,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
+      ...withRampField(context.rampExtraMinutes),
       ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
@@ -682,15 +684,21 @@ async function findCapacitySlots(opts) {
 // hold check — can build the exact same neighbour shape instead of
 // hand-rolling the expansion. Requires the sync expected-minutes catalog to
 // already be warm (ensureCatalogLoaded) exactly like every other caller.
-function expandRowsWithCredit(rows) {
+function expandRowsWithCredit(rows, rampOpts = null) {
   const creditResolver = stopCreditResolver(rows);
-  return occupiedRows(rows).map((row) => ({
-    ...row, expectedMinutes: creditResolver(row, row.endMin - row.startMin),
-  }));
+  const techId = rampOpts && rampOpts.technicianId;
+  const ramp = normalizeRampMinutes(rampOpts && rampOpts.rampExtraMinutes);
+  return occupiedRows(rows).map((row) => {
+    const sameTech = ramp > 0 && row.technician_id != null && techId != null && String(row.technician_id) === String(techId);
+    return { ...row, expectedMinutes: creditResolver(row, row.endMin - row.startMin) + (sameTech ? ramp : 0) };
+  });
 }
 
 function capacityGapNeighbours(context, fit, startMin) {
-  const expanded = expandRowsWithCredit(context.rows);
+  const expanded = expandRowsWithCredit(context.rows, {
+    technicianId: context.target.technician_id,
+    rampExtraMinutes: context.rampExtraMinutes,
+  });
   const expandedById = new Map(expanded.map((row) => [row.id, row]));
   const anchors = [
     ...fit.routeOrder
@@ -839,7 +847,7 @@ function capacityCandidateEntity(slot, caller) {
   const ownWindow = Number.isFinite(caller.durationMinutes) ? caller.durationMinutes : (endMin - startMin);
   return {
     startMin, endMin, lat: caller.lat ?? null, lng: caller.lng ?? null, windowMinutes: ownWindow,
-    expectedMinutes: Number.isFinite(caller.expectedMinutes) ? Math.min(caller.expectedMinutes, ownWindow) : ownWindow,
+    expectedMinutes: capExpectedMinutesWithRamp(caller.expectedMinutes, slot?.ramp_extra_minutes, ownWindow),
   };
 }
 
@@ -1222,6 +1230,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
         before_stop_id: next.id === 'HQ_START' || next.id === 'HQ_END' ? null : next.id,
       },
       stops_that_day: dayStops.length,
+      ...withRampField(tech.ramp_extra_minutes),
       ...legacyBlockFields(dayStops, candidateStartMin, candidateEndMin, effectiveOpenMin, dayClose, newStop),
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,

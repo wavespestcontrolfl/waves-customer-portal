@@ -37,6 +37,7 @@ const { leadBookingZone } = require('../services/slot-zone');
 const { violatesTravelGap, travelGapEnabled, customerFacingBufferMinutes, requiredGapMinutes, effectiveEndMinutes } = require('../services/scheduling/travel-gap');
 const { expectedMinutesForServices } = require('../services/scheduling/expected-service-minutes');
 const { loadPackingAnchors } = require('../services/scheduling/packing-geometry');
+const { loadRowRampMap, rampFromMap, capExpectedMinutesWithRamp } = require('../services/scheduling/tech-ramp');
 
 // Series-creator owner-move guard (Codex #4716 r3 P1): shared by every
 // post-commit recurring-series creator in this file (the quarterly pest
@@ -2116,6 +2117,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // the anchor load is no longer where that gate lives (GH codex #3803
     // r2 P2's dark-scan optimization is superseded by the shared loader).
     const anchors = await loadPackingAnchors({ dateFrom: rangeFrom, dateTo: rangeTo, excludeServiceIds, noCustomerReads: noCustomerReads === true });
+    const anchorRampMap = await loadRowRampMap(db, anchors);
     occupiedByDate = new Map();
     for (const anchor of anchors) {
       const row = {
@@ -2125,7 +2127,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
         startMin: anchor.rawStartMin,
         endMin: anchor.rawEndMin,
         windowMinutes: anchor.rawEndMin - anchor.rawStartMin,
-        expectedMinutes: anchor.expectedEndMin - anchor.rawStartMin,
+        expectedMinutes: (anchor.expectedEndMin - anchor.rawStartMin) + rampFromMap(anchorRampMap, anchor.technician_id),
         lat: anchor.lat,
         lng: anchor.lng,
         // A live hold never shadows a committed neighbour (travel-gap.js's
@@ -2220,12 +2222,13 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       // bookGapAdmits instead — the SAME rule createSelfBooking's commit
       // probe applies (bookClashesWaivable) — which waives ONLY the buffer
       // against the previous assigned committed stop, within grace.
+      const mirrorExpectedMinutes = capExpectedMinutesWithRamp(candidateExpectedMinutes, slot.ramp_extra_minutes, duration);
       const candidateEntity = {
-        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       };
       if (dayOccupied && travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied })) return;
       idleMinutes = idleMinutesAgainst(dayOccupied, startMin, endMin, {
-        lat, lng, durationMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        lat, lng, durationMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       });
     }
     const startTime = fmt(startMin);
