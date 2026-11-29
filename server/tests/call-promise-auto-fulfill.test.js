@@ -428,9 +428,41 @@ describe('processCallPromiseAutoFulfillBatch', () => {
     expect(sendConf).toHaveBeenCalledWith(expect.objectContaining({
       customerId: 'cust-1',
       scheduledServiceId: 'visit-99',
-      idempotencyKey: 'appointment.confirmation:visit-99:call_promise_comm-1',
+      idempotencyKey: expect.stringMatching(/^appointment\.confirmation:visit-99:\d+:call_promise_comm-1$/),
     }));
     expect(refreshCall).toHaveBeenCalledWith(dbFn, 'call-1');
+  });
+
+  test('skips windowless visits and expired 14-day canonical windows without sending or claiming', async () => {
+    const windowless = makeMockDb({
+      candidates: [baseRow()],
+      upcomingVisits: [{
+        id: 'visit-windowless', scheduled_date: '2026-12-03', window_start: null, service_type: 'Pest',
+      }],
+    });
+    const sendConf = jest.fn();
+    const r1 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: windowless.dbFn, now: NOW, sendConfirmationEmail: sendConf,
+    }));
+    expect(r1).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+    expect(windowless.inserts).toHaveLength(0);
+
+    const expiredMock = makeMockDb({
+      candidates: [baseRow({
+        created_at: '2026-11-28T20:00:00Z',
+        call_created_at: '2026-11-01T15:00:00Z',
+      })],
+      upcomingVisits: [{
+        id: 'visit-late', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest',
+      }],
+    });
+    const r2 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: expiredMock.dbFn, now: NOW, sendConfirmationEmail: sendConf,
+    }));
+    expect(r2).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+    expect(expiredMock.inserts).toHaveLength(0);
   });
 
   test('fulfills unique non-WDO non-lawn service report via email with fresh PDF & call-scoped key suffix', async () => {

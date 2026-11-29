@@ -25,7 +25,7 @@ const { parseCreatedAfter } = require('./lead-estimate-auto-send');
 const callCommitments = require('./call-commitments');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { whereCallDoNotContact } = require('../utils/call-dnc');
-const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 
 const SAFE_PROMISE_KINDS = Object.freeze(['send_appointment_confirmation', 'send_report']);
@@ -207,16 +207,6 @@ async function findAcceptedEmailProof(database, { customerId, templatePrefix, af
   return query.orderBy('sent_at', 'asc').first('id', 'sent_at');
 }
 
-function buildVisitAppointmentTime(visit) {
-  const day = visit?.scheduled_date instanceof Date
-    ? visit.scheduled_date.toISOString().slice(0, 10)
-    : String(visit?.scheduled_date || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
-  const hhmm = String(visit?.window_start || '09:00:00').slice(0, 8);
-  const timePart = /^\d{2}:\d{2}(:\d{2})?$/.test(hhmm) ? (hhmm.length === 5 ? `${hhmm}:00` : hhmm) : '09:00:00';
-  return parseETDateTime(`${day}T${timePart}`);
-}
-
 async function resolveUnambiguousAppointmentVisit(database, customerId, now) {
   const todayEt = etDateString(now);
   const upcoming = await database('scheduled_services')
@@ -228,7 +218,8 @@ async function resolveUnambiguousAppointmentVisit(database, customerId, now) {
     .select('id', 'scheduled_date', 'window_start', 'window_end', 'service_type', 'status');
   if (!upcoming || upcoming.length !== 1) return null;
   const visit = upcoming[0];
-  const appointmentTime = buildVisitAppointmentTime(visit);
+  const { composeScheduledApptTime } = require('./appointment-reminders');
+  const appointmentTime = composeScheduledApptTime(visit);
   return appointmentTime ? { visit, appointmentTime } : null;
 }
 
@@ -354,7 +345,7 @@ async function sendPromiseEmail({ row, target, dayOnly = false, sendConfirmation
       scheduledServiceId: target.visit.id,
       appointmentTime: target.appointmentTime,
       serviceLabel: target.visit.service_type || 'service',
-      idempotencyKey: `appointment.confirmation:${target.visit.id}:call_promise_${row.id}`,
+      idempotencyKey: `appointment.confirmation:${target.visit.id}:${target.appointmentTime.getTime()}:call_promise_${row.id}`,
       ...(dayOnly ? { dayOnly: true } : {}),
     });
   }
@@ -394,7 +385,7 @@ async function dispatchAndVerifyPromise({
     return false;
   }
 
-  const loggedProof = await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, after: bounds.after });
+  const loggedProof = await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, ...bounds });
   if (!loggedProof) {
     results.failed += 1;
     logger.warn(`[call-promise-auto-fulfill] ${row.kind} email returned ok without logged email_messages proof for commitment ${row.id} — left open`);
@@ -430,6 +421,10 @@ async function fulfillSingleCallPromise({
   if (await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, ...bounds })) {
     await refreshCall(database, row.call_log_id);
     results.alreadyFulfilled += 1;
+    return false;
+  }
+  if (bounds.until instanceof Date && Number.isFinite(bounds.until.getTime()) && now.getTime() > bounds.until.getTime()) {
+    results.skipped += 1;
     return false;
   }
 
