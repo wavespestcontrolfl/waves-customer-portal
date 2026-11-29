@@ -15,6 +15,15 @@ const { parseHHMM } = require('./window-rules');
 const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
 const { normalizeRampMinutes, rampFromMap, annotateStopsWithRamp } = require('./tech-ramp');
+const { sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs } = require('./shared-arrival-windows');
+
+function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin, RouteOptimizer } = {}) {
+  const pairs = doubleBookedPairs(stops);
+  if (!sharedArrivalWindowsLive()) return pairs;
+  return filterVerifiedDoubleBookedPairs({
+    pairs, stops, simulation, origin: origin || RouteOptimizer?.HQ || null, departureMin,
+  });
+}
 
 // Two customers promised the same technician at the same time. Staff and
 // phone-reschedule saves commit through such a clash by owner ruling
@@ -253,7 +262,6 @@ function measureDayQuality(RouteOptimizer, stops, {
     overlapMinutes += Math.max(0, Math.min(end, block.end) - block.start);
     end = Math.max(end, block.end);
   }
-  const doubleBookedVisits = doubleBookedPairs(stops);
   const missingCoordinates = stops.filter(stop => !Number.isFinite(Number(stop.lat)) || !Number.isFinite(Number(stop.lng))
     || !Number(stop.lat) || !Number(stop.lng)).map(stop => stop.id);
   // An owner-planned stop has a known duration even with no stored estimate.
@@ -279,6 +287,7 @@ function measureDayQuality(RouteOptimizer, stops, {
   // simulation; an overloaded route still needs measurable lateness here.
   const simulation = !missingCoordinates.length && !grouped
     ? simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: modeledDeparture, reportLate: true, origin: home, end: home }) : null;
+  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { origin: home, departureMin: modeledDeparture, RouteOptimizer });
   const budget = !unknown.length && simulation
     ? targetReturnMinutes - departureMinutes - serviceMinutes - simulation.travelMin - breakMinutes : null;
   return {

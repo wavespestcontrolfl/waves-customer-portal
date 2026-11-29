@@ -334,14 +334,46 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
   return written;
 }
 
+/** Verify the post-write tech-day rows in `route.order` satisfy every shared-window invariant inside `trx`. */
+async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }) {
+  const { routeFitsSharedHour } = require('../scheduling/shared-arrival-windows');
+  const rows = await deps.loadDayRows(trx, dateStr);
+  const orderIdx = new Map((route.order || []).map((id, idx) => [String(id), idx + 1]));
+  const techRows = (rows || [])
+    .filter((r) => r.technician_id != null && String(r.technician_id) === String(techId))
+    .map((r) => ({ ...r, route_order: orderIdx.get(String(r.id)) ?? r.route_order }));
+  if (techRows.length !== orderIdx.size || techRows.some((r) => !orderIdx.has(String(r.id)))) return false;
+  const check = routeFitsSharedHour({
+    stops: techRows,
+    origin: fresh?.origin,
+    departureMin: env?.departureMin ?? 8 * 60,
+    blockedIntervals: fresh?.blocks || [],
+    returnByMin: fresh?.returnByMin ?? null,
+    allowEqualHourPermutations: false,
+  });
+  return check.fits === true;
+}
+
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
-async function assertNoClash(trx, deps, { dateStr, techId, written }) {
+async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null }) {
+  const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
+  const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
+  const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
+  let sharedClashSeen = false;
   for (const w of written) {
     const excludeServiceIds = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
     const clashes = await deps.findConflicts({
       db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
     });
-    if (clashes.length > 0) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
+    if (!clashes.length) continue;
+    if (!sharedLive) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
+    if (clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
+      throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
+    }
+    sharedClashSeen = true;
+  }
+  if (sharedClashSeen && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }))) {
+    throw coded('SLOT_TAKEN', 'shared arrival window failed route verification');
   }
 }
 
@@ -366,7 +398,7 @@ async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts 
 }
 
 /** The whole day, all or nothing. Returns the written visits. */
-async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, planId = null }) {
+async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env = null, planId = null }) {
   // The ORDERING CONTRACT (scheduling/occupancy.js): rung 1 (the date), rung 3 (the technician's day and the unassigned day), then row locks.
   await deps.acquireOccupancyLock(trx, dateStr);
   await deps.lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
@@ -374,7 +406,7 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, planI
   await verifyLockedDay(trx, deps, { dateStr, techId, fresh, route });
   for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
   const written = await writeMoves(trx, deps, { dateStr, moves });
-  await assertNoClash(trx, deps, { dateStr, techId, written });
+  await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
   await writeRouteOrder(trx, deps, { dateStr, techId, order: route.order, finalStarts: route.finalStarts });
   // The applied marker commits WITH the hours, before any post-commit effect: a crash right after the commit still
   // leaves an applied plan that reconcileApplied repairs (self-booking snapshot, visit record, reminders).
@@ -437,7 +469,7 @@ async function applyAcceptedDay({ conn, env, dateStr, techId, plan, planId = nul
   try {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        written = await conn.transaction((trx) => writeDay(trx, deps, { dateStr, techId, fresh, moves, route, planId }));
+        written = await conn.transaction((trx) => writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env, planId }));
         break;
       } catch (err) {
         // A deadlock victim committed nothing: try again (as the rebooker does), twice at most.
