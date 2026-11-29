@@ -7,6 +7,8 @@ import {
   adminFetch, sCard, sBadge, sInput, fmt, errMessage, ymdOnly, thStyle, tdStyle, LoadFailedNotice,
 } from "./staffShared";
 
+const formatRateLabel = (rate) => (Number.isInteger(rate) ? `$${rate}` : `$${rate.toFixed(2)}`);
+
 // =============================================================================
 // ANALYTICS TAB
 // =============================================================================
@@ -492,7 +494,7 @@ export function AnalyticsTab() {
                   "Tech",
                   "Latest Week",
                   "4-Week Avg",
-                  `vs $${Number.isInteger(resolveLaborRate(data.defaultLaborRate)) ? resolveLaborRate(data.defaultLaborRate) : resolveLaborRate(data.defaultLaborRate).toFixed(2)} Benchmark`,
+                  `vs ${formatRateLabel(resolveLaborRate(data.defaultLaborRate))} Benchmark`,
                   "Status",
                 ].map((h) => (
                   <th key={h} style={thStyle}>

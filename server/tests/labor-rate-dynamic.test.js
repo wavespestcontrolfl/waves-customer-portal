@@ -2,6 +2,8 @@ const { GLOBAL } = require('../services/pricing-engine/constants');
 const {
   DEFAULT_LABOR_RATE,
   resolveConfiguredLaborRate,
+  resolveTechnicianWageFallback,
+  toDateString,
 } = require('../services/labor-rate');
 const {
   buildPricingRealityCheckFromRows,
@@ -9,7 +11,7 @@ const {
 } = require('../services/pricing-reality-check');
 const { _private: agentContextPrivate } = require('../services/agent-estimate-context');
 
-function fakeDb({ financials = [], pricingConfig = [], throwTables = [] } = {}) {
+function fakeDb({ financials = [], pricingConfig = [], techCards = [], throwTables = [] } = {}) {
   const throwSet = new Set(throwTables);
   return (table) => {
     const preds = [];
@@ -24,7 +26,9 @@ function fakeDb({ financials = [], pricingConfig = [], throwTables = [] } = {}) 
       if (throwSet.has(table)) throw new Error(`${table} unavailable`);
       const source = table === 'company_financials'
         ? financials
-        : (table === 'pricing_config' ? pricingConfig : []);
+        : (table === 'pricing_config'
+          ? pricingConfig
+          : (table === 'technician_cost_cards' ? techCards : []));
       return applyOrder(source.filter((row) => preds.every((p) => p(row))));
     };
     const chain = {
@@ -120,6 +124,30 @@ describe('dynamic configured labor rate resolution', () => {
 
     expect(report.laborRateDollarsPerHour).toBe(44);
     expect(report.summary.totalDollarMarginImpact).toBeCloseTo(-11, 5);
+  });
+
+  test('excludes future effective_date rows from current lookups and converts timestamps to Eastern date', async () => {
+    const db = fakeDb({
+      financials: [
+        { id: 1, effective_date: '2026-01-01', loaded_labor_rate: 38 },
+        { id: 2, effective_date: '2099-01-01', loaded_labor_rate: 75 },
+      ],
+    });
+    expect(await resolveConfiguredLaborRate(db)).toBe(38);
+    // 2026-11-29T01:30:00Z is 2026-11-28 8:30 PM EST — must resolve to 2026-11-28, not 2026-11-29.
+    expect(toDateString('2026-11-29T01:30:00Z')).toBe('2026-11-28');
+    expect(toDateString('2026-11-28')).toBe('2026-11-28');
+  });
+
+  test('resolveTechnicianWageFallback reads W-2 cost card wage only and ignores employer overhead', async () => {
+    const db = fakeDb({
+      financials: [{ id: 1, effective_date: '2026-01-01', loaded_labor_rate: 52 }],
+      techCards: [
+        { id: 1, technician_id: 'tech-1', kind: 'w2', effective_date: '2026-01-01', hourly_wage: 28.5 },
+      ],
+    });
+    expect(await resolveTechnicianWageFallback(db, 'tech-1', { onDate: '2026-11-28' })).toBe(28.5);
+    expect(await resolveTechnicianWageFallback(db, 'tech-missing', { onDate: '2026-11-28' })).toBe(DEFAULT_LABOR_RATE);
   });
 
   test('agent-estimate-context suggestedPrompt formats configured labor rates cleanly', () => {

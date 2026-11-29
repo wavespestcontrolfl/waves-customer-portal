@@ -411,7 +411,7 @@ function billingCohort(row) {
   return 'Standard';
 }
 
-function normalizeServiceRow(row, laborRateDollarsPerHour = LABOR_RATE_DOLLARS_PER_HOUR) {
+function normalizeServiceRow(row, laborRateDollarsPerHour) {
   const completedAt = firstFiniteDate(
     row.completed_at,
     row.actual_end_time,

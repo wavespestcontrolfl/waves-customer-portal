@@ -6,6 +6,13 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { costLineFromUsage } = require('../services/product-costing');
 const { resolveConfiguredLaborRate } = require('../services/labor-rate');
 const { BED_BUG, TERMITE } = require('../services/pricing-engine/constants');
+
+async function resolveMarginCheckLaborRate(pricingEngine) {
+  if (typeof pricingEngine.needsSync === 'function' && pricingEngine.needsSync()) {
+    try { await pricingEngine.syncConstantsFromDB(db); } catch { /* fall through to configured rate */ }
+  }
+  return resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+}
 const { costPlusListKnobError } = require('../services/pricing-engine/lawn-cost-plus-knobs');
 
 // Reads and the calculators (margin-check / estimate / quick-quote) stay
@@ -1304,11 +1311,8 @@ router.post('/margin-check', async (req, res) => {
       return res.json({ error: 'Pricing engine not available', services: [] });
     }
 
-    if (typeof pricingEngine.needsSync === 'function' && pricingEngine.needsSync()) {
-      try { await pricingEngine.syncConstantsFromDB(db); } catch { /* fall through to configured rate */ }
-    }
     const GLOBAL = pricingEngine.constants?.GLOBAL || { DRIVE_TIME: 20 };
-    const laborRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+    const laborRate = await resolveMarginCheckLaborRate(pricingEngine);
     const driveMin = GLOBAL.DRIVE_TIME || 20;
     const driveCost = laborRate * driveMin / 60;
     // Fully-allocated COGS per POLICY.md's MARGIN_FLOOR definition: labor +

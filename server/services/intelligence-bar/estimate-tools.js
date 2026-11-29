@@ -43,7 +43,7 @@ const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('..
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
 const { GET_ESTIMATE_DETAIL_TOOL, getEstimateDetail } = require('./estimate-detail');
-const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('../labor-rate');
+const { readSyncedPricingLaborRate, resolveConfiguredLaborRate } = require('../labor-rate');
 
 const PROPERTY_FACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const PROPERTY_FACT_FALLBACK_SECRET = crypto.randomBytes(32);
@@ -1797,7 +1797,9 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     engineInput.services.pest.version = pricedPestVersion;
   }
 
-  const loadedLaborRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+  // Capture the synced engine rate that generateEstimate actually priced with.
+  const loadedLaborRate = readSyncedPricingLaborRate()
+    ?? await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
 
   return {
     engine_input: engineInput,
@@ -2958,7 +2960,9 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   }
 
   const allLaneReasons = [...new Set([...pricingLaneReasons, ...laneReasons])];
-  const loadedLaborRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+  // Capture the synced engine rate that generateEstimate actually priced with.
+  const loadedLaborRate = readSyncedPricingLaborRate()
+    ?? await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
   return {
     preview: true,
     action: input.estimateId ? 'revise_agent_draft' : 'create_or_update_lead_agent_draft',
@@ -3044,7 +3048,7 @@ function agentEstimatePayload(input, preview, existingData = {}, accountPricing 
         assumptions: Array.isArray(input.assumptions) ? input.assumptions.slice(0, 30) : [],
         uncertainty: Array.isArray(input.uncertainty) ? input.uncertainty.slice(0, 30) : [],
         pricingAuthority: 'generateEstimate',
-        loadedLaborRate: preview.loadedLaborRate ?? DEFAULT_LABOR_RATE,
+        loadedLaborRate: preview.loadedLaborRate,
         targetCollectedMargin: 0.35,
         existingCustomerExpansion: accountPricing.recognized,
         ...(preview.operator_price_adjustment

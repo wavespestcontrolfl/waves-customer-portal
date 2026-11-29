@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const timeTracking = require('../services/time-tracking');
-const { resolveConfiguredLaborRate } = require('../services/labor-rate');
+const { resolveConfiguredLaborRate, resolveTechnicianWageFallback } = require('../services/labor-rate');
 const featureGates = require('../config/feature-gates');
 const { techWorkDaysLive } = featureGates;
 // Looked up at call time: a missing reader (a partial feature-gates mock) reads as off.
@@ -2137,7 +2137,7 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
     const hasConfiguredRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
     const rate = hasConfiguredRate
       ? Number(tech.pay_rate)
-      : await resolveConfiguredLaborRate(db, { onDate: to });
+      : await resolveTechnicianWageFallback(db, tech.id, { onDate: to });
     // Round line items to cents and reconcile gross from those rounded
     // components so the response is internally self-consistent — the
     // earnings modal renders reg + ot + gross side by side, and admins

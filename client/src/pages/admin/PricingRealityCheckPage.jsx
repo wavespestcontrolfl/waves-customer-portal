@@ -220,8 +220,12 @@ function CoverageStrip({ coverage }) {
     </Card>
   );
 }
-function SegmentTable({ segments }) {
+function SegmentTable({ segments, laborRate = 35 }) {
   const rows = sortSegmentsWorstMarginFirst(segments);
+  const rateNum = Number(laborRate);
+  const rateLabel = Number.isFinite(rateNum) && rateNum > 0
+    ? (Number.isInteger(rateNum) ? `$${rateNum}` : `$${rateNum.toFixed(2)}`)
+    : "$35";
   return (
     <Card className="overflow-hidden">
       <div className="p-4 border-b-hairline border-zinc-200">
@@ -229,7 +233,7 @@ function SegmentTable({ segments }) {
           Segment variance
         </h2>
         <div className="text-ui-body text-ink-secondary mt-[4px]">
-          Margin impact is (quoted minutes - actual minutes) / 60 * $35.
+          Margin impact is (quoted minutes - actual minutes) / 60 * {rateLabel}.
           Negative means actual labor exceeded quoted labor.
         </div>
       </div>
@@ -654,7 +658,7 @@ export default function PricingRealityCheckPage() {
             </Card>
           ) : (
             <div className="grid gap-[14px]">
-              <SegmentTable segments={segments} />
+              <SegmentTable segments={segments} laborRate={data?.laborRateDollarsPerHour} />
               <OutliersTable outliers={data.outliers || []} />
             </div>
           )}

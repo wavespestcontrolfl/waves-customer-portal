@@ -176,6 +176,7 @@ describe('standard job costing', () => {
         ['German Cockroach Treatment', 45],
         ['Rodent Trapping', 45],
         ['Rodent Trapping Service', 45],
+        ['Rodent Trapping Follow-Up Visit', 20],
         ['Rodent Trap Check', 20],
         ['Rodent Trap Check - Additional', 20],
         ['Rodent Bait Monitoring', 20],
@@ -204,7 +205,7 @@ describe('standard job costing', () => {
     test('unstandardized variable-duration jobs keep their measured time', async () => {
       for (const name of [
         'Rodent Control Service', 'Termite Inspection', 'Pest Control Inspection',
-        'Bed Bug Treatment', 'Wildlife Exclusion', 'Rodent Exclusion',
+        'WDO Renewal', 'Bed Bug Treatment', 'Wildlife Exclusion', 'Rodent Exclusion',
         'Termite Bait System Installation', 'Mosquito Misting System Installation',
         'Termite Liquid Trenching', 'Bora-Care Treatment', 'Pre-Slab Termiticide',
       ]) {

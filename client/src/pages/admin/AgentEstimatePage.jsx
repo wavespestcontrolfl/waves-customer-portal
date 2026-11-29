@@ -26,6 +26,12 @@ import { EstimateSendProvider, useEstimateSend } from "../../components/admin/Es
 const BUILD_PROMPT = "Build the estimate from all available evidence. If this is a recognized customer, preserve current services and price only requested additions using the selected lead account context. Verify property facts, protocols, inventory, presentation sections, and per-line margin, then propose the draft for my confirmation.";
 const NO_FALLBACK_ACTIONS = [];
 
+function formatGuardrailLaborRate(value) {
+  const rate = Number(value);
+  if (!Number.isFinite(rate) || rate <= 0) return "$35";
+  return Number.isInteger(rate) ? `$${rate}` : `$${rate.toFixed(2)}`;
+}
+
 // Failed-channel retry state persisted per estimate — the server does not
 // record per-channel outcomes, so without this a refresh or revisit after a
 // partial send would leave a sent/viewed draft with no way to retry the
@@ -1097,7 +1103,10 @@ export default function AgentEstimatePage() {
             )}
           </SectionCard>
 
-          <SectionCard title="Accuracy guardrails" subtitle="$35 loaded labor · 35% collected margin target">
+          <SectionCard
+            title="Accuracy guardrails"
+            subtitle={`${formatGuardrailLaborRate(context?.pricing_policy?.loaded_labor_rate_per_hour)} loaded labor · 35% collected margin target`}
+          >
             <div className="space-y-3 p-4 text-ui-body leading-5 text-zinc-700">
               <div className="flex gap-2"><CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Pricing engine owns every dollar.</div>
               <div className="flex gap-2"><FileText size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Protocol and inventory affect feasibility/review, never price.</div>
