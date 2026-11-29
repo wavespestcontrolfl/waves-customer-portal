@@ -225,12 +225,62 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.emergency.eyeFlushSource).toContain('65-gal');
   });
 
-  test('POST /api/tech/mix-plan/calculate validates kind and returns rounded-down palm canopy dose', async () => {
-    const bad = await reqJson(buildApp(), 'POST', '/api/tech/mix-plan/calculate', { kind: 'nope' });
+  test('calculatePartialTopOff withholds coverage when target is unreachable and validates oldConcentrationFactor', () => {
+    const unreachable = mixPlan.calculatePartialTopOff({
+      currentGal: 40,
+      targetGal: 60,
+      ratePer1000: 1.0,
+      carrierGalPer1000: 2.0,
+      oldConcentrationFactor: 2.0,
+    });
+    expect(unreachable.targetUnreachable).toBe(true);
+    expect(unreachable.coverageSqft).toBeNull();
+    expect(unreachable.productToAdd).toBe(0);
+
+    expect(mixPlan.calculatePartialTopOff({ currentGal: 10, targetGal: 50, ratePer1000: 1, oldConcentrationFactor: '' }).error).toBeDefined();
+    expect(mixPlan.calculatePartialTopOff({ currentGal: 10, targetGal: 50, ratePer1000: 1, oldConcentrationFactor: null }).error).toBeDefined();
+    const cleanWater = mixPlan.calculatePartialTopOff({ currentGal: 10, targetGal: 50, ratePer1000: 1, carrierGalPer1000: 2, oldConcentrationFactor: 0 });
+    expect(cleanWater.deficitGal).toBe(50);
+    expect(cleanWater.productToAdd).toBe(25);
+  });
+
+  test('calculateBedGranular and calculateSoilDrench reject prototype keys', () => {
+    expect(mixPlan.calculateBedGranular({ bedSqft: 200, productKey: 'toString' }).error).toBeDefined();
+    expect(mixPlan.calculateSoilDrench({ productKey: 'constructor', treeDbhIn: 5 }).error).toBeDefined();
+  });
+
+  test('POST /api/tech/mix-plan/calculate validates kind, rejects prototype keys, and returns rounded-down palm canopy dose', async () => {
+    const bad = await reqJson(buildApp(), 'POST', '/api/tech/mix-plan/calculate', { kind: 'toString' });
     expect(bad.status).toBe(400);
 
     const ok = await reqJson(buildApp(), 'POST', '/api/tech/mix-plan/calculate', { kind: 'palm_canopy', canopyWidthFt: 12 });
     expect(ok.status).toBe(200);
     expect(ok.body.result.amountLb).toBe(1.3);
+  });
+
+  test('GET /api/tech/mix-plan rejects >10 productIds and excludes assessment stops from pest load', async () => {
+    const chain = {
+      leftJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      whereNotNull: jest.fn().mockReturnThis(),
+      whereNotIn: jest.fn().mockReturnThis(),
+      whereRaw: jest.fn().mockReturnThis(),
+      orderByRaw: jest.fn().mockReturnThis(),
+      select: jest.fn().mockResolvedValue([
+        { id: 'v1', service_type: 'Waves Assessment', status: 'scheduled', turf_lawn_sqft: null, city: 'North Port' },
+        { id: 'v2', service_type: 'Every-6-Weeks Lawn Care', status: 'scheduled', turf_lawn_sqft: 5000, city: 'Venice' },
+      ]),
+    };
+    db.mockReturnValue(chain);
+
+    const tooMany = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=2026-11-28&productIds=1,2,3,4,5,6,7,8,9,10,11');
+    expect(tooMany.status).toBe(400);
+
+    const ok = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=2026-11-28');
+    expect(ok.status).toBe(200);
+    expect(ok.body.counts.other).toBe(1);
+    expect(ok.body.counts.pest).toBe(0);
+    expect(ok.body.estimatedRigLoads.flowzone_4_gal.gallons).toBe(0);
+    expect(ok.body.routeWarnings.some((w) => w.includes('North Port'))).toBe(false);
   });
 });

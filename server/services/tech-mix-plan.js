@@ -98,21 +98,34 @@ function positiveNum(value) {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+function parseOldConcentration(raw) {
+  if (raw === undefined) return { value: 1.0 };
+  if (raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    return { error: 'Enter a valid numeric oldConcentrationFactor (use 0 for clean water, or omit for 1.0).' };
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    return { error: 'Enter a valid numeric oldConcentrationFactor (use 0 for clean water, or omit for 1.0).' };
+  }
+  return { value: n };
+}
+
 function parseTopOffInputs({
   currentGal = 0,
   targetGal = 0,
   ratePer1000 = 0,
   carrierGalPer1000 = 2.0,
   tankCapacityGal = 110,
-  oldConcentrationFactor = 1.0,
+  oldConcentrationFactor,
 } = {}) {
   const cur = positiveNum(currentGal);
   const tgt = positiveNum(targetGal);
   const rate = positiveNum(ratePer1000);
   const carrier = positiveNum(carrierGalPer1000);
   const cap = positiveNum(tankCapacityGal) || 110;
-  const oldFactor = positiveNum(oldConcentrationFactor);
+  const oldParsed = parseOldConcentration(oldConcentrationFactor);
 
+  if (oldParsed.error) return oldParsed;
   if (cur === null || tgt === null || rate === null || !carrier) {
     return { error: 'Enter valid gallons, product rate, and carrier gallons per 1,000 sq ft.' };
   }
@@ -122,7 +135,7 @@ function parseTopOffInputs({
   if (tgt > cap) {
     return { error: `Target gallons (${tgt}) exceeds tank capacity (${cap} gal).` };
   }
-  return { cur, tgt, rate, carrier, cap, effectiveOldFactor: oldFactor === null ? 1.0 : oldFactor };
+  return { cur, tgt, rate, carrier, cap, effectiveOldFactor: oldParsed.value };
 }
 
 /**
@@ -140,10 +153,11 @@ function calculatePartialTopOff(params = {}) {
   const effectiveExistingGal = effectiveOldFactor * cur;
   const deficitGal = Math.max(0, tgt - effectiveExistingGal);
   const warnings = [];
+  const targetUnreachable = effectiveExistingGal > tgt + 1e-6;
   const oldMixHotter = effectiveExistingGal >= tgt - 1e-6;
 
-  if (effectiveExistingGal > tgt + 1e-6) {
-    warnings.push('Existing mix is hotter than target concentration. Add clean water only or spray out remaining mix first.');
+  if (targetUnreachable) {
+    warnings.push('Existing mix is hotter than target concentration. Target dilution is unreachable at this fill — add clean water to a higher volume or spray out remaining mix first.');
   } else if (oldMixHotter && cur > 0) {
     warnings.push('Existing tank already holds the full target product dose. Add clean water only (0 product).');
   }
@@ -158,7 +172,8 @@ function calculatePartialTopOff(params = {}) {
     deficitGal: round(deficitGal, 2),
     productToAdd: round((rate / carrier) * deficitGal, 2),
     rateUnit,
-    coverageSqft: Math.round((tgt / carrier) * 1000),
+    coverageSqft: targetUnreachable ? null : Math.round((tgt / carrier) * 1000),
+    targetUnreachable,
     oldMixHotter,
     warnings,
     rinsateRules: LEFTOVER_RINSATE_RULES,
@@ -215,16 +230,17 @@ function calculatePalmCanopy({ canopyWidthFt = 0, season = null, product = null 
  */
 function calculateBedGranular({ bedSqft = 0, productKey = '13-0-13' } = {}) {
   const sqft = positiveNum(bedSqft);
-  const spec = BED_GRANULAR_PRODUCTS[productKey];
+  const key = typeof productKey === 'string' ? productKey.trim() : '';
+  const spec = Object.hasOwn(BED_GRANULAR_PRODUCTS, key) ? BED_GRANULAR_PRODUCTS[key] : null;
   if (!sqft || !spec) return { error: 'Enter bed sq ft and a valid bed granular product.' };
 
   if (spec.ratePer100Sqft) {
     const amountLb = round((sqft / 100) * spec.ratePer100Sqft, 2);
-    return { productKey, product: spec.name, bedSqft: Math.round(sqft), amountLb, amountLbMax: amountLb, unit: spec.unit, note: spec.note };
+    return { productKey: key, product: spec.name, bedSqft: Math.round(sqft), amountLb, amountLbMax: amountLb, unit: spec.unit, note: spec.note };
   }
   const amountLb = round((sqft / 1000) * spec.ratePer1000Min, 2);
   const amountLbMax = round((sqft / 1000) * spec.ratePer1000Max, 2);
-  return { productKey, product: spec.name, bedSqft: Math.round(sqft), amountLb, amountLbMax, unit: spec.unit, note: spec.note };
+  return { productKey: key, product: spec.name, bedSqft: Math.round(sqft), amountLb, amountLbMax, unit: spec.unit, note: spec.note };
 }
 
 function calculateMeritDrench(spec, treeDbhIn, shrubHeightFt) {
@@ -266,25 +282,28 @@ function calculateZylamDrench(spec, treeDbhIn, shrubHeightFt) {
  * Tree & Shrub Soil Drench calculator: Merit 2F, Zylam, Sequestar.
  */
 function calculateSoilDrench({ productKey = 'merit_2f', treeDbhIn = 0, shrubHeightFt = 0, bedSqft = 0 } = {}) {
-  const spec = SOIL_DRENCH_PRODUCTS[productKey];
+  const key = typeof productKey === 'string' ? productKey.trim() : '';
+  const spec = Object.hasOwn(SOIL_DRENCH_PRODUCTS, key) ? SOIL_DRENCH_PRODUCTS[key] : null;
   if (!spec) return { error: 'Pick Merit 2F, Zylam, or Sequestar.' };
-  if (productKey === 'merit_2f') return calculateMeritDrench(spec, treeDbhIn, shrubHeightFt);
-  if (productKey === 'zylam') return calculateZylamDrench(spec, treeDbhIn, shrubHeightFt);
+  if (key === 'merit_2f') return calculateMeritDrench(spec, treeDbhIn, shrubHeightFt);
+  if (key === 'zylam') return calculateZylamDrench(spec, treeDbhIn, shrubHeightFt);
 
   const dbh = positiveNum(treeDbhIn) || 0;
   const sqft = positiveNum(bedSqft) || 0;
   if (!dbh && !sqft) return { error: 'Enter trunk diameter (in) or bed sq ft for Sequestar.' };
   const amount = dbh ? round(dbh * spec.ozPerDbhIn, 2) : round((sqft / 100) * spec.ozPer100SqftMax, 2);
-  return { productKey, product: spec.name, amount, amountMax: amount, unit: spec.unit, warnings: [], note: spec.note };
+  return { productKey: key, product: spec.name, amount, amountMax: amount, unit: spec.unit, warnings: [], note: spec.note };
 }
 
 function classifyStopKind(serviceType) {
   const s = String(serviceType || '').toLowerCase();
+  if (/assessment|inspect|consult|walkthrough|estimate/.test(s)) return 'other';
   if (/lawn|turf|weed|fert|chinch|fungus|sedg/.test(s)) return 'lawn';
   if (/tree|shrub|ornamental|palm/.test(s)) return 'tree_shrub';
   if (/mosquito/.test(s)) return 'mosquito';
   if (/termite|wdo|pre-?treat|slab/.test(s)) return 'termite';
-  return 'pest';
+  if (/pest|roach|cockroach|flea|bed\s*bug|ant|spider|wasp|hornet|bee|silverfish|tick/.test(s)) return 'pest';
+  return 'other';
 }
 
 function parseDateParam(rawDate) {
@@ -303,10 +322,10 @@ function parseDateParam(rawDate) {
 }
 
 function summarizeStops(stops) {
-  const counts = { lawn: 0, tree_shrub: 0, pest: 0, mosquito: 0, termite: 0 };
+  const counts = { lawn: 0, tree_shrub: 0, pest: 0, mosquito: 0, termite: 0, other: 0 };
   let totalLawnSqft = 0;
   let missingLawnSqftStops = 0;
-  let northPortStops = 0;
+  let northPortLawnStops = 0;
 
   for (const stop of stops) {
     const kind = classifyStopKind(stop.service_type);
@@ -315,16 +334,16 @@ function summarizeStops(stops) {
       const sqft = Number(stop.turf_lawn_sqft || 0);
       if (sqft > 0) totalLawnSqft += sqft;
       else missingLawnSqftStops += 1;
+      if (/north\s*port/i.test(String(stop.service_city || stop.city || ''))) northPortLawnStops += 1;
     }
-    if (/north\s*port/i.test(String(stop.city || ''))) northPortStops += 1;
   }
-  return { counts, totalLawnSqft, missingLawnSqftStops, northPortStops };
+  return { counts, totalLawnSqft, missingLawnSqftStops, northPortLawnStops };
 }
 
-function buildRouteWarnings({ counts, missingLawnSqftStops, northPortStops }) {
+function buildRouteWarnings({ counts, missingLawnSqftStops, northPortLawnStops }) {
   const warnings = [];
-  if (northPortStops > 0 && counts.lawn > 0) {
-    warnings.push(`${northPortStops} North Port stop(s) on today's route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.`);
+  if (northPortLawnStops > 0) {
+    warnings.push(`${northPortLawnStops} North Port lawn stop(s) on today's route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.`);
   }
   if (missingLawnSqftStops > 0) {
     warnings.push(`${missingLawnSqftStops} lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.`);
@@ -368,6 +387,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
         'scheduled_services.service_type',
         'scheduled_services.status',
         'scheduled_services.window_start',
+        'scheduled_services.service_address_city as service_city',
         'ctp.lawn_sqft as turf_lawn_sqft',
         'customers.city'
       );
@@ -380,7 +400,13 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
   const pestBgGal = round(summary.counts.pest * 0.25, 2);
 
   let mixSafety = null;
-  const cleanIds = [...new Set((productIds || []).map((v) => String(v || '').trim()).filter(Boolean))];
+  const cleanIds = [...new Set((productIds || []).map((v) => String(v || '').trim().toLowerCase()).filter(Boolean))];
+  const maxCheck = Number(mixRules.MAX_CHECK) || 10;
+  if (cleanIds.length > maxCheck) {
+    const err = new Error(`Pick at most ${maxCheck} products for a mix check.`);
+    err.statusCode = 400;
+    throw err;
+  }
   if (cleanIds.length >= 2) {
     mixSafety = await mixRules.checkMix(cleanIds);
   }

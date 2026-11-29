@@ -65,13 +65,14 @@ router.post('/calculate', (req, res) => {
     bed_granular: mixPlan.calculateBedGranular,
     soil_drench: mixPlan.calculateSoilDrench,
   };
-  const fn = handlers[String(kind || '').trim()];
+  const key = typeof kind === 'string' ? kind.trim() : '';
+  const fn = Object.hasOwn(handlers, key) ? handlers[key] : null;
   if (!fn) {
     return res.status(400).json({ error: 'Unknown calculator kind' });
   }
   const result = fn(params);
   if (result.error) return res.status(400).json(result);
-  return res.json({ kind, result });
+  return res.json({ kind: key, result });
 });
 
 module.exports = router;
