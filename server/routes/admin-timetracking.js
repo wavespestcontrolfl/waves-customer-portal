@@ -29,6 +29,7 @@ const {
   writeCapabilities,
 } = require('../services/technician-capabilities');
 const { etParts, etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const {
   addStaffWorkDays,
   staffWorkDate,
@@ -2077,7 +2078,7 @@ async function computeEarningsPay(rows, { techId, configuredRate, regMin, otMin,
   const rateByDate = new Map();
   const workedRates = new Set();
   for (const r of rows) {
-    const dayKey = String(r.work_date || to).slice(0, 10);
+    const dayKey = dateOnlyString(r.work_date) || dateOnlyString(to) || to;
     if (!rateByDate.has(dayKey)) {
       rateByDate.set(dayKey, await resolveTechnicianWageFallback(db, techId, { onDate: dayKey }));
     }
