@@ -4130,6 +4130,22 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         'no-blind-anthropic-content-zero',
         'no-blind-anthropic-content-zero',
       ]);
+
+      expect(ruleIds('server/services/large-object-registry-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const box = {
+            m0() {}, m1() {}, m2() {}, m3() {}, m4() {}, m5() {}, m6() {}, m7() {},
+            m8() {}, m9() {}, m10() {}, m11() {}, m12() {}, m13() {}, m14() {}, m15() {},
+            m16() {}, m17() {},
+            response: raw,
+          };
+          box.m0();
+          return box.response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -5433,6 +5449,18 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         'node-cron-requires-et-timezone',
         'node-cron-requires-et-timezone',
       ]);
+
+      expect(ruleIds('server/services/cron-large-object-registry.js', `
+        const cron = require('node-cron');
+        const box = {
+          m0() {}, m1() {}, m2() {}, m3() {}, m4() {}, m5() {}, m6() {}, m7() {},
+          m8() {}, m9() {}, m10() {}, m11() {}, m12() {}, m13() {}, m14() {}, m15() {},
+          m16() {}, m17() {},
+          register: cron.schedule,
+        };
+        box.m0();
+        box.register('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
@@ -5549,6 +5577,66 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         (() => { options.virtual = false; })();
         jest.doMock('../utils/date-only', () => ({}), options);
       `)).toEqual([]);
+    });
+
+    test('tracks alias mutations, evaluates helper parameter defaults, and shadows outer params during isolated inspection', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        const alias = options;
+        alias.virtual = true;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        const alias = options;
+        Object.assign(alias, { virtual: true });
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        const alias = options;
+        alias.virtual = false;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function register(options = { virtual: true }) {
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+        register();
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function register({ options = { virtual: true } } = {}) {
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+        register(undefined);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function register(options = { virtual: true }) {
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+        register({ virtual: false });
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        function register(options) {
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+        register({ virtual: false });
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        function register(options) {
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+        register({ virtual: true });
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
     });
   });
 });
