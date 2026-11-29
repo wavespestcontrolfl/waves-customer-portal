@@ -476,12 +476,12 @@ async function varianceSummary({ days = 90 } = {}) {
     'estimate_actuals.duration_delta_pct IS NOT NULL',
     "AND jsonb_typeof(estimate_actuals.actual->'durationMinutes') = 'number'",
     "AND (estimate_actuals.actual->>'durationMinutes')::numeric <= ?",
-    'AND NOT (',
+    'AND ((',
     "  jsonb_typeof(service_records.structured_notes->'visitDurationAllocation'->'visitTotalMinutes') = 'number'",
     "  AND (service_records.structured_notes->'visitDurationAllocation'->>'visitTotalMinutes')::numeric > ?",
     "  AND jsonb_typeof(service_records.structured_notes->'visitDurationAllocation'->'allocatedMinutes') = 'number'",
     "  AND (estimate_actuals.actual->>'durationMinutes')::numeric = (service_records.structured_notes->'visitDurationAllocation'->>'allocatedMinutes')::numeric",
-    ')',
+    ') IS NOT TRUE)',
   ].join(' ');
   const durationBindings = [MAX_PLAUSIBLE_DURATION_MINUTES, MAX_PLAUSIBLE_DURATION_MINUTES];
   const rows = await db('estimate_actuals')

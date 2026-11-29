@@ -192,7 +192,13 @@ function builderSetupFee(data) {
 
 function baselineEngineSetupFee(data) {
   if (!data || typeof data !== 'object') return 0;
-  if (data.setupFeeQuote?.waived === true || data.membershipSnapshot?.isExistingCustomer === true) return 0;
+  if (data.membershipSnapshot?.isExistingCustomer === true) return 0;
+  if (data.operatorPriceAdjustment?.waiveSetupFee === true) return 0;
+  if (data.setupFeeQuote && typeof data.setupFeeQuote === 'object') {
+    if (Boolean(data.setupFeeQuote.waived)) return 0;
+    const quoted = parseFloat(data.setupFeeQuote.amount);
+    if (Number.isFinite(quoted)) return quoted > 0 ? money(quoted) : 0;
+  }
   const v1Result = data.engineResult;
   if (!v1Result || typeof v1Result !== 'object' || v1Result.membershipSetupFeeWaived === true) return 0;
   const items = v1Result.lineItems;

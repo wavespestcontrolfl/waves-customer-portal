@@ -560,6 +560,7 @@ describe('varianceSummary', () => {
       if (arg && arg.__raw) {
         const compiled = knex.raw(arg.__raw, arg.__bindings).toSQL();
         expect(compiled.bindings).toEqual([720, 720]);
+        expect(compiled.sql).toContain('IS NOT TRUE');
         expect(compiled.sql).not.toContain('AND AND');
       }
     }

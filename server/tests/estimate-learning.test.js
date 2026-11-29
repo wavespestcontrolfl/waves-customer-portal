@@ -379,6 +379,29 @@ describe('computeEditSummary', () => {
     });
     expect(existingCustRestored.setupFeeOnlyChange).toBeUndefined();
     expect(existingCustRestored.sentUnedited).toBe(false);
+    // Operator setup-fee waiver or string-reason zero setupFeeQuote also blocks marking a restored fee unedited.
+    const operatorWaivedBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        operatorPriceAdjustment: { waiveSetupFee: true },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    expect(computeEditSummary({
+      baseline: operatorWaivedBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    }).sentUnedited).toBe(false);
+    const stringWaivedBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        setupFeeQuote: { amount: 0, waived: 'returning_customer' },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    expect(computeEditSummary({
+      baseline: stringWaivedBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    }).sentUnedited).toBe(false);
     // Solo mosquito uses PEST.initialFee (99) even though the mosquito line lacks initialFee.
     const soloMosquitoBaseline = baselineRow({
       baseline_estimate_data: {
