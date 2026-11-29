@@ -551,7 +551,7 @@ function formatServiceProfileLabel(services) {
 // An area add-on row's profile fields: its engine on-site minutes and its price
 // (only the positive ones). Any other service has none.
 function areaAddOnProfileFields(service, item, amount) {
-  if (service !== AREA_ADDON_ENGINE_KEY) return {};
+  if (service !== AREA_ADDON_ENGINE_KEY && service !== 'area_addon_fire_ant_yard') return {};
   const minutes = Math.ceil(Number(item.onSiteMinutes));
   const area = Number(item.areaSqFt);
   const tier = Number(item.tierSqFt);

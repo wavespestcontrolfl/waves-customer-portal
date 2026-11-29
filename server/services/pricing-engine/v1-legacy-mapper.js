@@ -1234,6 +1234,7 @@ function mapV1ToLegacyShape(v1Result) {
         service: li.service, name, price, det: mappedDetail,
         ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
+        ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.

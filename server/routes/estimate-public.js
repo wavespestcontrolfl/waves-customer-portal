@@ -21710,6 +21710,7 @@ function normalizeOneTimeBreakdown(estData) {
         // Only the dedicated field — the engine's own `serviceKey` is a
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
         catalogServiceKey: item.catalogServiceKey || null,
+        ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
         ...(item.commercialPricingMode ? { commercialPricingMode: item.commercialPricingMode } : {}),
         treatments: Number.isInteger(item.treatments) && item.treatments > 0 ? item.treatments : null,

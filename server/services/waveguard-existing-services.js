@@ -756,7 +756,7 @@ async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
     return rows.some((r) => {
       const svc = String(r.service_type || '').toLowerCase();
       const freq = String(r[freqCol] || '').toLowerCase();
-      return svc.includes('pest') && (freq === 'monthly' || freq === 'every_month' || freq === '12');
+      return svc.includes('commercial') && svc.includes('pest') && (freq === 'monthly' || freq === 'every_month' || freq === '12');
     });
   } catch {
     return false;

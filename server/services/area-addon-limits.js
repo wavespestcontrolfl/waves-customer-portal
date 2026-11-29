@@ -456,21 +456,19 @@ function soldAddOnKeys(estimateData, options = {}) {
       ...(Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : []),
     ]
     : [];
+  const auth = proposalRows.length > 0
+    ? null
+    : (container.storedEstimateContainer(estimateData, options) || {});
   const authRows = proposalRows.length > 0
     ? proposalRows
-    : (() => {
-      const auth = container.storedEstimateContainer(estimateData, options)
-        || container.authoritativeEstimateResult(estimateData, options)
-        || {};
-      return [
-        ...(auth?.oneTime?.items || []),
-        ...(auth?.oneTime?.specItems || []),
-        ...(auth?.specItems || []),
-        ...(auth?.results?.oneTime?.items || []),
-        ...(auth?.results?.oneTime?.specItems || []),
-        ...(auth?.lineItems || []),
-      ];
-    })();
+    : [
+      auth.oneTime?.items,
+      auth.oneTime?.specItems,
+      auth.specItems,
+      auth.results?.oneTime?.items,
+      auth.results?.oneTime?.specItems,
+      auth.lineItems,
+    ].filter(Array.isArray).flat();
   if (authRows.some((r) => r && (r.service === 'area_addon_fire_ant_yard' || r.serviceKey === 'area_addon_fire_ant_yard' || r.addOnKey === 'fire_ant_yard' || r.catalogServiceKey === 'area_addon_fire_ant_yard') && !r.quoteRequired && !r.requiresCustomQuote && Number(r.price ?? r.amount) > 0)) {
     keys.push('fire_ant_yard');
   }
