@@ -7744,8 +7744,13 @@ function resolveBoraCareBasis(options) {
   const v2Defaults = SPECIALTY.boraCare.atticV2;
   // Replay knobs win over the live gate: a pre-gate quote stamped without atticV2
   // replays on the legacy formula even after GATE_BORACARE_ATTIC_V2 is flipped on,
-  // and a V2 quote replays on V2 even if the gate is flipped off.
-  const atticV2 = k ? k.atticV2 === true : options?.atticV2 === true;
+  // and a V2 quote replays on V2 even if the gate is flipped off. Direct callers
+  // (including public-ranges.js) resolve the live gate when atticV2 is not explicit.
+  const atticV2 = k
+    ? k.atticV2 === true
+    : (typeof options?.atticV2 === 'boolean'
+      ? options.atticV2
+      : require('../../config/feature-gates').boraCareAtticV2Live?.() === true);
   const base = {
     galCost: pick('galCost', SPECIALTY.boraCare.galCost),
     coverage: pick('coverage', SPECIALTY.boraCare.coverage),
@@ -7773,10 +7778,22 @@ function resolveBoraCareBasis(options) {
   };
 }
 
-function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOnly, basis, v2Opts }) {
-  const woodMultiplier = v2Opts.atticHeight === 'tall'
-    ? basis.woodMultiplierTall
-    : basis.woodMultiplierStandard;
+function isDirectRawWoodInput(input, options, measurement) {
+  if (measurement?.source === 'property_alias') return true;
+  if (options && typeof options === 'object') {
+    const hasFloorOpt = hasValue(options.atticSqFt) || hasValue(options.atticAreaSqFt);
+    const hasRawWoodOpt = hasValue(options.rawWoodSqFt) || hasValue(options.woodTreatmentSqFt);
+    if (!hasFloorOpt && hasRawWoodOpt) return true;
+  }
+  return false;
+}
+
+function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOnly, directWoodSurface, basis, v2Opts }) {
+  const woodMultiplier = directWoodSurface
+    ? 1
+    : (v2Opts.atticHeight === 'tall'
+      ? basis.woodMultiplierTall
+      : basis.woodMultiplierStandard);
   const solutionParts = v2Opts.treatmentType === 'preventative'
     ? basis.solutionPartsPreventative
     : basis.solutionPartsCurative;
@@ -7931,7 +7948,8 @@ function priceBoraCare(input, options = {}) {
   // (attic-only or attic+surface) keep the proven 3-gallon / 2-hour floors.
   const surfaceOnly = !hasAttic;
   if (basis.atticV2) {
-    const v2 = computeBoraCareV2Metrics({ atticSqFt: atticSqFt || 0, surfaceSqFt: surfaceSqFt || 0, totalSqFt, surfaceOnly, basis, v2Opts });
+    const directWoodSurface = isDirectRawWoodInput(input, options, measurement);
+    const v2 = computeBoraCareV2Metrics({ atticSqFt: atticSqFt || 0, surfaceSqFt: surfaceSqFt || 0, totalSqFt, surfaceOnly, directWoodSurface, basis, v2Opts });
     const { price, pricingKnobs } = finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis: v2.stampedKnobs, rawPrice: v2.rawPrice });
     return {
       ...baseResult,

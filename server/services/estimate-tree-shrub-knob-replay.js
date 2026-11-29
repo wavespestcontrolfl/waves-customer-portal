@@ -656,23 +656,24 @@ function normBoraCareV2Token(raw, fallback) {
   return s || fallback;
 }
 
+function rawBoraCareV2Option(primary, opts, extra, keys) {
+  for (const src of [opts, extra, primary]) {
+    if (!src || typeof src !== 'object') continue;
+    for (const k of keys) {
+      const v = src[k];
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        return String(v).trim().toLowerCase();
+      }
+    }
+  }
+  return null;
+}
+
 function boraCareV2OptionsFrom(primary, opts, extra = {}) {
   return {
-    treatmentType: normBoraCareV2Token(
-      opts.treatmentType ?? extra.boracareTreatmentType ?? extra.boraCareTreatmentType
-        ?? primary.boracareTreatmentType ?? primary.boraCareTreatmentType,
-      'curative',
-    ),
-    atticHeight: normBoraCareV2Token(
-      opts.atticHeight ?? extra.boracareAtticHeight ?? extra.boraCareAtticHeight
-        ?? primary.boracareAtticHeight ?? primary.boraCareAtticHeight,
-      'standard',
-    ),
-    atticDifficulty: normBoraCareV2Token(
-      opts.atticDifficulty ?? extra.boracareAtticDifficulty ?? extra.boraCareAtticDifficulty
-        ?? primary.boracareAtticDifficulty ?? primary.boraCareAtticDifficulty,
-      'standard',
-    ),
+    treatmentType: rawBoraCareV2Option(primary, opts, extra, ['treatmentType', 'boracareTreatmentType', 'boraCareTreatmentType']),
+    atticHeight: rawBoraCareV2Option(primary, opts, extra, ['atticHeight', 'boracareAtticHeight', 'boraCareAtticHeight']),
+    atticDifficulty: rawBoraCareV2Option(primary, opts, extra, ['atticDifficulty', 'boracareAtticDifficulty', 'boraCareAtticDifficulty']),
   };
 }
 
@@ -688,9 +689,12 @@ function boraCareScopeMatchesInput(row, v1Input, boraCareInput, storedEstimateDa
   const priorTreatment = normBoraCareV2Token(row.treatmentType ?? k?.treatmentType, 'curative');
   const priorHeight = normBoraCareV2Token(row.atticHeight ?? k?.atticHeight, 'standard');
   const priorDiff = normBoraCareV2Token(row.atticDifficulty ?? k?.atticDifficulty, 'standard');
-  if (priorTreatment !== nextV2.treatmentType || priorHeight !== nextV2.atticHeight || priorDiff !== nextV2.atticDifficulty) {
-    return false;
-  }
+  // Only treat a V2 option as changed when the revision request explicitly
+  // supplies it; when the gate is off, the UI omits V2 fields on reopen and
+  // an unrelated revision must preserve the stored V2 quote verbatim.
+  if (nextV2.treatmentType !== null && priorTreatment !== nextV2.treatmentType) return false;
+  if (nextV2.atticHeight !== null && priorHeight !== nextV2.atticHeight) return false;
+  if (nextV2.atticDifficulty !== null && priorDiff !== nextV2.atticDifficulty) return false;
   return true;
 }
 

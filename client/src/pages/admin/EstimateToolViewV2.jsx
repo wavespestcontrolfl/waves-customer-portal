@@ -5189,6 +5189,34 @@ export default function EstimateToolViewV2({
         return null;
       }
 
+      // Stale Bora-Care v2 gate check: if the tab loaded with GATE_BORACARE_ATTIC_V2
+      // on and the gate was flipped off mid-session, a new Bora-Care quote returns
+      // without pricingKnobs.atticV2 === true. Hide the controls, reset to defaults,
+      // and require regeneration so the operator never accepts a legacy price under
+      // preventative/tall-attic labels.
+      const boraCareLine = [
+        ...(result?.oneTime?.items || []),
+        ...(result?.oneTime?.specItems || []),
+        ...(result?.lineItems || []),
+      ].find((svc) => svc?.service === "bora_care" && !svc?.quoteRequired);
+      if (
+        boraCareAtticV2Available
+        && selectedServices.includes("BORACARE")
+        && boraCareLine
+        && boraCareLine?.pricingKnobs?.atticV2 !== true
+      ) {
+        setBoraCareAtticV2Available(false);
+        setForm((f) => ({
+          ...f,
+          boracareTreatmentType: "curative",
+          boracareAtticHeight: "standard",
+          boracareAtticDifficulty: "standard",
+        }));
+        setEstimate(null);
+        alert("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
+        return null;
+      }
+
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
       // payload sent to /calculate-estimate above.
@@ -8053,8 +8081,8 @@ export default function EstimateToolViewV2({
                             <SelectV2
                               k="boracareTreatmentType"
                               options={[
-                                { value: "curative", label: "Curative Spray (1:1)" },
-                                { value: "preventative", label: "Preventative (5:1)" },
+                                { value: "curative", label: "Curative Spray" },
+                                { value: "preventative", label: "Preventative Spray" },
                               ]}
                             />
                           </Field>
@@ -8064,8 +8092,8 @@ export default function EstimateToolViewV2({
                                 <SelectV2
                                   k="boracareAtticHeight"
                                   options={[
-                                    { value: "standard", label: "6 ft or shorter (3.5× wood)" },
-                                    { value: "tall", label: "Taller than 6 ft (4.5× wood)" },
+                                    { value: "standard", label: "6 ft or shorter" },
+                                    { value: "tall", label: "Taller than 6 ft" },
                                   ]}
                                 />
                               </Field>
@@ -8074,7 +8102,7 @@ export default function EstimateToolViewV2({
                                   k="boracareAtticDifficulty"
                                   options={[
                                     { value: "standard", label: "Standard" },
-                                    { value: "difficult", label: "Tight pitch / heavy insulation (+40% labor)" },
+                                    { value: "difficult", label: "Tight pitch / heavy insulation" },
                                   ]}
                                 />
                               </Field>
@@ -8082,11 +8110,11 @@ export default function EstimateToolViewV2({
                           )}
                         </>
                       )}
-                      <Field label="Attic / Raw Wood Sq Ft" id="estimate-boracareSqft" className="mb-4">
+                      <Field label={boraCareAtticV2Available ? "Attic Floor Sq Ft" : "Attic / Raw Wood Sq Ft"} id="estimate-boracareSqft" className="mb-4">
                         <InputV2
                           k="boracareSqft"
                           type="number"
-                          placeholder="Admin-entered"
+                          placeholder={boraCareAtticV2Available ? "Attic floor sq ft" : "Admin-entered"}
                         />
                       </Field>
                       <Field label="Wall / Surface Linear Ft" id="estimate-boracareSurfaceLinearFt" className="mb-4">

@@ -270,4 +270,55 @@ describe('Bora-Care attic v2 (GATE_BORACARE_ATTIC_V2)', () => {
       await syncConstantsFromDB(makeDb([{ config_key: 'onetime_boracare', data: { gal_cost: 91.98 } }]));
     }
   });
+
+  test('gate-off revision omitting V2 fields still preserves stored V2 quote verbatim', () => {
+    process.env.GATE_BORACARE_ATTIC_V2 = 'true';
+    const v2Est = generateEstimate({
+      services: {
+        boraCare: {
+          atticSqFt: 1521,
+          treatmentType: 'curative',
+          atticHeight: 'tall',
+          atticDifficulty: 'difficult',
+        },
+      },
+    });
+    expect(v2Est.lineItems.find((l) => l.service === 'bora_care').price).toBe(2262);
+    const storedData = {
+      engineInputs: {
+        services: {
+          boraCare: {
+            atticSqFt: 1521,
+            treatmentType: 'curative',
+            atticHeight: 'tall',
+            atticDifficulty: 'difficult',
+          },
+        },
+      },
+      engineResult: v2Est,
+    };
+
+    // Roll back gate: client omits V2 fields on an unrelated revision
+    delete process.env.GATE_BORACARE_ATTIC_V2;
+    const revInput = { services: { boraCare: { atticSqFt: 1521 } } };
+    applyUnchangedRevisionPricingKnobs(revInput, storedData, { pricing_authority: 'SERVER' });
+    expect(revInput.boraCarePricingKnobs).toBeTruthy();
+    expect(revInput.boraCarePricingKnobs.atticV2).toBe(true);
+    const repriced = generateEstimate(revInput);
+    expect(repriced.lineItems.find((l) => l.service === 'bora_care').price).toBe(2262);
+  });
+
+  test('rawWoodSqFt uses 1x direct wood surface (no attic floor multiplier) and direct priceBoraCare reads live gate', () => {
+    process.env.GATE_BORACARE_ATTIC_V2 = 'true';
+    // Direct call without explicit atticV2 flag (matches public-ranges.js) reads live gate
+    const atticFloor = priceBoraCare({ atticSqFt: 1521 });
+    expect(atticFloor.pricingKnobs.atticV2).toBe(true);
+    expect(atticFloor.woodSurfaceSqFt).toBe(5324);
+
+    // Already-measured rawWoodSqFt is NOT multiplied by 3.5x or 4.5x
+    const rawWood = priceBoraCare({ rawWoodSqFt: 2400 }, { treatmentType: 'curative', atticHeight: 'tall' });
+    expect(rawWood.woodSurfaceSqFt).toBe(2400);
+    expect(rawWood.finishedGallons).toBe(6);
+    expect(rawWood.gallons).toBe(3);
+  });
 });

@@ -63,13 +63,31 @@ exports.up = async function (knex) {
   await save(knex, data, newData, UP_REASON);
 };
 
+function parseJsonObj(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
 exports.down = async function (knex) {
   const loaded = await loadRow(knex);
   if (!loaded) return;
   const { data } = loaded;
-  const keys = Object.keys(V2_DEFAULTS);
-  if (keys.every((k) => data[k] === undefined)) return;
+  let insertedKeys = null;
+  if (await knex.schema.hasTable('pricing_config_audit')) {
+    const audit = await knex('pricing_config_audit')
+      .where({ config_key: CONFIG_KEY, changed_by: MIGRATION_TAG })
+      .orderBy('id', 'desc')
+      .first();
+    if (!audit) return;
+    const before = parseJsonObj(audit.old_value) || {};
+    insertedKeys = Object.keys(V2_DEFAULTS).filter((k) => before[k] === undefined);
+  } else {
+    insertedKeys = Object.keys(V2_DEFAULTS);
+  }
+  const toDelete = insertedKeys.filter((k) => data[k] === V2_DEFAULTS[k]);
+  if (!toDelete.length) return;
   const newData = { ...data };
-  for (const k of keys) delete newData[k];
+  for (const k of toDelete) delete newData[k];
   await save(knex, data, newData, DOWN_REASON);
 };
