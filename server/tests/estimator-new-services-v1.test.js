@@ -145,6 +145,12 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(JSON.stringify(standalone)).toContain('"service":"area_addon_fire_ant_yard"');
   });
 
+  test('standalone Fire Ant is not a general-pest item (no interior/eave preference controls)', () => {
+    const { isGeneralPestOneTimeItem } = require('../routes/estimate-public');
+    expect(isGeneralPestOneTimeItem({ service: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment (Annual Broadcast)' })).toBe(false);
+    expect(isGeneralPestOneTimeItem({ service: 'one_time_pest', name: 'One-Time Pest Control' })).toBe(true);
+  });
+
   test('non-capacity one-time booking floors the visit at standalone Fire Ant on-site minutes', () => {
     const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
     const estimate = {

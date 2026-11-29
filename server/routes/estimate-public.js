@@ -3054,7 +3054,7 @@ function isGeneralPestOneTimeItem(it = {}) {
   const service = String(it.service || '').toLowerCase();
   // An area add-on is never the general pest visit, whatever its name says
   // ("Fire Ant Yard Treatment" reads as a pest job to the name test below).
-  if (isAreaAddOnItem(it)) return false;
+  if (isAreaAddOnItem(it) || service === 'area_addon_fire_ant_yard') return false;
   // Commercial pest is flat (no interior/exterior opt-out) — never a general
   // residential pest item, even though its name contains "Pest".
   if (service.startsWith('commercial_')) return false;
