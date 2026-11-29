@@ -204,7 +204,15 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
 
     const roach = lookupWavesProtocol('cockroach');
     expect(roach.approvedProducts.map((p) => p.name)).toContain('Advion Evolution Cockroach Gel Bait');
+    const roachTekko = roach.approvedProducts.find((p) => p.name === 'Tekko Pro IGR');
+    expect(roachTekko).toBeDefined();
+    expect(roachTekko.limit).toMatch(/Do not wet carpet; keep off electrical parts/i);
     expect(roach.safetyRules.length).toBeGreaterThan(0);
+
+    const bedBug = lookupWavesProtocol('bed_bug');
+    const bedBugAntapex = bedBug.approvedProducts.find((p) => p.name === 'Atticus Antapex WSG');
+    expect(bedBugAntapex).toBeDefined();
+    expect(bedBugAntapex.limit).toMatch(/never on a mattress/i);
 
     const rodent = lookupWavesProtocol('rodent');
     expect(rodent.approvedProducts.length).toBeGreaterThan(0);

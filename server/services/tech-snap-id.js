@@ -155,12 +155,51 @@ function formatMixRate(item) {
   return null;
 }
 
-function pushUniqueProduct(list, seen, entry) {
+function appendUniquePart(existing, addition, maxLen = 400) {
+  if (!addition) return existing || null;
+  if (!existing) return addition.slice(0, maxLen);
+  const norm = addition.toLowerCase();
+  if (existing.toLowerCase().includes(norm)) return existing;
+  return `${existing}; ${addition}`.slice(0, maxLen);
+}
+
+function formatQualifiedLimit(entry, existingWhere) {
+  if (!entry.limit) return null;
+  const whereLower = (entry.where || '').toLowerCase();
+  const limitLower = entry.limit.toLowerCase();
+  const qualifiesSite = entry.where
+    && existingWhere
+    && whereLower !== existingWhere.toLowerCase()
+    && !limitLower.includes(whereLower)
+    && !whereLower.includes(limitLower);
+  return qualifiesSite ? `${entry.where} — ${entry.limit}` : entry.limit;
+}
+
+function mergeProductEntry(existing, entry, { fromLineMeta = false } = {}) {
+  if (fromLineMeta && existing._fromMixRate) return;
+  const prevWhere = existing.where;
+  if (!existing.rate && entry.rate) existing.rate = entry.rate;
+  if (!existing.sprayVolume && entry.sprayVolume) existing.sprayVolume = entry.sprayVolume;
+  if (!existing.epa && entry.epa) existing.epa = entry.epa;
+  if (!existing.where && entry.where) existing.where = entry.where;
+  const qualifiedLimit = formatQualifiedLimit(entry, prevWhere);
+  if (qualifiedLimit) {
+    existing.limit = appendUniquePart(existing.limit, qualifiedLimit, 420);
+  }
+}
+
+function pushUniqueProduct(list, seen, entry, opts = {}) {
   if (!entry || !entry.name) return;
   const key = entry.name.toLowerCase();
-  if (seen.has(key) || list.length >= 10) return;
-  seen.add(key);
-  list.push(entry);
+  const existing = seen.get(key);
+  if (existing) {
+    mergeProductEntry(existing, entry, opts);
+    return;
+  }
+  if (list.length >= 10) return;
+  const stored = opts.fromMixRate ? { ...entry, _fromMixRate: true } : entry;
+  seen.set(key, stored);
+  list.push(stored);
 }
 
 function collectMixRateProducts(visits, products, seen) {
@@ -176,7 +215,7 @@ function collectMixRateProducts(visits, products, seen) {
         where: typeof item.where === 'string' ? item.where.trim() : null,
         epa: typeof item.epa === 'string' ? item.epa.trim() : null,
         limit: typeof item.limit === 'string' ? item.limit.trim() : null,
-      });
+      }, { fromMixRate: true });
     }
   }
 }
@@ -239,7 +278,7 @@ function collectLineMetaProducts(visits, products, seen) {
         if (name) {
           pushUniqueProduct(products, seen, {
             name, rate: null, sprayVolume: null, where, epa: null, limit,
-          });
+          }, { fromLineMeta: true });
         }
       }
     }
@@ -277,14 +316,14 @@ function collectLawnVisitProducts(visits, products, seen) {
 function extractApprovedProducts(entry, key) {
   const visits = Array.isArray(entry?.visits) ? entry.visits : [];
   const products = [];
-  const seen = new Set();
+  const seen = new Map();
   collectMixRateProducts(visits, products, seen);
   collectDefaultProducts(visits, products, seen);
   collectLineMetaProducts(visits, products, seen);
   if (key === 'lawn' && products.length === 0) {
     collectLawnVisitProducts(visits, products, seen);
   }
-  return products;
+  return products.map(({ _fromMixRate, ...prod }) => prod);
 }
 
 function collectLawnSafetyRules(entry) {
