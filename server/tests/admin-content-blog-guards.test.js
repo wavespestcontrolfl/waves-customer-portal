@@ -21,7 +21,7 @@ jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: (
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
 jest.mock('../services/content/internal-link-review-queue', () => ({}));
 jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
-jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), generatePlannedImage: jest.fn(), mergeAstro: jest.fn() }));
+jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), generatePlannedImage: jest.fn(), mergeAstro: jest.fn(), unpublishAstro: jest.fn() }));
 
 const db = require('../models/db');
 const router = require('../routes/admin-content-v2');
@@ -49,6 +49,7 @@ function setupDb() {
       }),
       whereNull: jest.fn(() => q),
       whereNot: jest.fn(() => q),
+      whereIn: jest.fn(() => q),
       whereNotIn: jest.fn(() => q),
       orWhereNotIn: jest.fn(() => q),
       orWhereNull: jest.fn(() => q),
@@ -458,6 +459,78 @@ describe('publish-astro atomic claim (publish_claimed_at — lane-neutral, invis
     expect(r.statusCode).toBe(200);
     // An admin click is a human publish: the owner-list chokepoint defers to it.
     expect(AstroPublisher.publishAstro).toHaveBeenCalledWith(POST_ID, { humanApproved: true });
+    void calls;
+  });
+
+  test('live and merged posts can claim for an in-place update PR without unpublishing first; only pr_open and unpublish_pending block', async () => {
+    const AstroPublisher = require('../services/content-astro/astro-publisher');
+    AstroPublisher.publishAstro.mockResolvedValue({ pr_number: 14 });
+    let capturedBlocked = null;
+    for (const status of ['live', 'merged']) {
+      tableState.post = { id: POST_ID, status: 'published', astro_status: status, publish_claimed_at: null };
+      db.mockImplementation(() => {
+        const sub = {
+          whereNull: jest.fn(() => sub),
+          orWhereNotIn: jest.fn((col, list) => { if (col === 'astro_status') capturedBlocked = list; return sub; }),
+          orWhereNot: jest.fn(() => sub),
+          orWhere: jest.fn(() => sub),
+        };
+        const q = {
+          where: jest.fn((a) => { if (typeof a === 'function') a(sub); return q; }),
+          whereNull: jest.fn(() => q),
+          whereNot: jest.fn(() => q),
+          whereNotIn: jest.fn(() => q),
+          first: jest.fn(() => Promise.resolve(tableState.post)),
+          update: jest.fn(() => Promise.resolve(1)),
+        };
+        return q;
+      });
+      const r = await invoke('post', '/blog/:id/publish-astro', { params: { id: POST_ID } });
+      expect(r.statusCode).toBe(200);
+      expect(capturedBlocked).toEqual(['pr_open', 'unpublish_pending']);
+      expect(AstroPublisher.publishAstro).toHaveBeenCalledWith(POST_ID, { humanApproved: true });
+    }
+  });
+
+  test('interactive MDX refusal (BLOG_MDX_UNSUPPORTED) returns 400 and releases the claim', async () => {
+    const calls = setupDb();
+    tableState.post = { id: POST_ID, status: 'published', astro_status: 'live', publish_claimed_at: null };
+    AstroPublisher.publishAstro.mockRejectedValue(Object.assign(new Error('Live post uses interactive MDX'), { code: 'BLOG_MDX_UNSUPPORTED' }));
+    const r = await invoke('post', '/blog/:id/publish-astro', { params: { id: POST_ID } });
+    expect(r.statusCode).toBe(400);
+    const claimWrites = calls.updates.filter((u) => 'publish_claimed_at' in u.updates).map((u) => u.updates.publish_claimed_at);
+    expect(claimWrites[claimWrites.length - 1]).toBeNull();
+  });
+
+  test('unpublish-astro shares the atomic publish_claimed_at lease and returns 409 when another operation owns the row', async () => {
+    const calls = setupDb();
+    tableState.post = { id: POST_ID, status: 'published', astro_status: 'live', publish_claimed_at: null };
+    AstroPublisher.unpublishAstro.mockResolvedValue({ pr_number: 22 });
+    const ok = await invoke('post', '/blog/:id/unpublish-astro', { params: { id: POST_ID } });
+    expect(ok.statusCode).toBe(200);
+    const claimWrites = calls.updates.filter((u) => 'publish_claimed_at' in u.updates).map((u) => u.updates.publish_claimed_at);
+    expect(claimWrites).toHaveLength(2);
+    expect(claimWrites[0]).toBeInstanceOf(Date);
+    expect(claimWrites[1]).toBeNull();
+
+    // Concurrent claim active -> 409 and unpublishAstro never runs
+    AstroPublisher.unpublishAstro.mockClear();
+    tableState.post = { id: POST_ID, status: 'published', astro_status: 'live', publish_claimed_at: new Date() };
+    db.mockImplementation(() => {
+      const q = {
+        where: jest.fn(() => q),
+        whereIn: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        orWhere: jest.fn(() => q),
+        orWhereNot: jest.fn(() => q),
+        first: jest.fn(() => Promise.resolve(tableState.post)),
+        update: jest.fn(() => Promise.resolve(0)),
+      };
+      return q;
+    });
+    const busy = await invoke('post', '/blog/:id/unpublish-astro', { params: { id: POST_ID } });
+    expect(busy.statusCode).toBe(409);
+    expect(AstroPublisher.unpublishAstro).not.toHaveBeenCalled();
   });
 
   test('PUT refuses a mid-publish row and CAS-guards against a concurrent status flip', async () => {

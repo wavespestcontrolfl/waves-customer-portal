@@ -830,73 +830,35 @@ router.post('/blog/:id/publish', async (req, res, next) => {
   });
 });
 
-// POST /api/admin/content/blog/:id/publish-astro — create branch + PR
-router.post('/blog/:id/publish-astro', async (req, res, next) => {
-  // Atomic manual-lane claim: publishAstro runs a long external
-  // branch/commit/PR workflow and only persists astro markers at the END —
-  // without a claim, DELETE could remove the row (orphaning the PR about to
-  // open) and generate/PUT could change the content the publisher had
-  // already captured. publish_claimed_at is lane-neutral: pages-poll never
-  // reads it, so an admin PR can NEVER be mistaken for the scheduler's
-  // publishing+pr_open auto-merge authorization (that marker stays the
-  // scheduler's alone). A crashed publish self-expires via the claim window.
+// Shared atomic lifecycle lease (`publish_claimed_at`) used by both
+// POST /blog/:id/publish-astro and POST /blog/:id/unpublish-astro so update
+// publishing and unpublishing can never run concurrently on the same row.
+async function withBlogLifecycleLease({ postId, label, applyAstroFilter, conflictReason }, work) {
   let claimStamp = null;
   let renewTimer = null;
   let renewInFlight = null;
   try {
-    assertBlogPostId(req.params.id);
-    // claimStamp doubles as the release token: only the request that wrote
-    // this exact timestamp may clear it, so a >30m-stale publish finishing
-    // late can't release a NEWER publisher's lease. The scheduler lane is
-    // excluded symmetrically (its CAS also refuses a live claim).
+    assertBlogPostId(postId);
     const stamp = new Date();
-    // Claim-specific predicate: retryable failed states (build_failed and
-    // publish_failed, markers or not) MAY claim — publishAstro itself
-    // reconciles the stale PR/branch on republish, and that path is the
-    // admin Retry button. Healthy open PRs and merged/live/unpublish states
-    // go through their own lifecycle endpoints; the scheduler marker and a
-    // live manual claim exclude concurrent publishers.
-    const CLAIM_BLOCKING_ASTRO = ['pr_open', 'merged', 'live', 'unpublish_pending'];
-    const got = await whereNoLivePublishClaim(
-      db('blog_posts')
-        .where('id', req.params.id)
-        .where((q) => q.whereNull('publish_status').orWhereNot('publish_status', 'publishing'))
-        .where((q) => q.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
-    ).update({ publish_claimed_at: stamp, updated_at: new Date() });
+    const baseQuery = db('blog_posts')
+      .where('id', postId)
+      .where((q) => q.whereNull('publish_status').orWhereNot('publish_status', 'publishing'));
+    const got = await whereNoLivePublishClaim(applyAstroFilter(baseQuery))
+      .update({ publish_claimed_at: stamp, updated_at: new Date() });
     if (!got) {
-      const post = await db('blog_posts').where('id', req.params.id).first();
-      if (!post) return res.status(404).json({ error: 'Post not found' });
-      const why = CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
-        ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
-        : 'Post is already being published.';
-      return res.status(409).json({ error: why });
+      const post = await db('blog_posts').where('id', postId).first();
+      if (!post) return { status: 404, body: { error: 'Post not found' } };
+      return { status: 409, body: { error: conflictReason(post) } };
     }
     claimStamp = stamp;
 
-    // Lease heartbeat: publishAstro has no total timeout (GitHub/LLM/image
-    // calls can stall), and a lease that silently expires at 30m would let a
-    // second publisher take over while this one is still alive and later
-    // persists PR markers over the newer attempt's state. Renewing at a
-    // third of the window keeps a LIVE request owner for as long as it
-    // runs (awaited I/O leaves the event loop free to fire the timer);
-    // only a dead process stops renewing and expires. Renewal is CAS'd on
-    // our current stamp — if we ever lose the lease anyway, stop renewing
-    // rather than fight the new owner.
-    // Serialized heartbeat: renewals never overlap each other (an in-flight
-    // renewal skips the tick) and the finally below AWAITS the last one, so
-    // the release always targets the stamp that is actually in the DB. If a
-    // renewal observes the lease lost (0 rows), we stop renewing, null the
-    // stamp so the release no-ops, and log loudly — publishAstro itself is
-    // NOT fenced mid-flight (same boundary as the scheduler lane's
-    // 'publishing' claim): reaching that state requires the DB rejecting
-    // renewals for a full window while GitHub/LLM calls kept succeeding.
     renewTimer = setInterval(() => {
       if (renewInFlight) return;
       renewInFlight = (async () => {
         try {
           const next = new Date();
           const renewed = await db('blog_posts')
-            .where('id', req.params.id)
+            .where('id', postId)
             .where('publish_claimed_at', claimStamp)
             .update({ publish_claimed_at: next, updated_at: new Date() });
           if (renewed) {
@@ -904,10 +866,10 @@ router.post('/blog/:id/publish-astro', async (req, res, next) => {
           } else {
             clearInterval(renewTimer);
             claimStamp = null;
-            logger.error(`[content] publish-astro LOST its publish lease for ${req.params.id} mid-flight — a newer publisher owns the row; this attempt's external writes are unfenced`);
+            logger.error(`[content] ${label} LOST its publish lease for ${postId} mid-flight — a newer operation owns the row`);
           }
         } catch (e) {
-          logger.warn(`[content] publish-astro lease renewal failed for ${req.params.id}: ${e.message}`);
+          logger.warn(`[content] ${label} lease renewal failed for ${postId}: ${e.message}`);
         } finally {
           renewInFlight = null;
         }
@@ -915,41 +877,57 @@ router.post('/blog/:id/publish-astro', async (req, res, next) => {
     }, Math.floor(PUBLISH_CLAIM_STALE_MS / 3));
     if (typeof renewTimer.unref === 'function') renewTimer.unref();
 
-    const AstroPublisher = require('../services/content-astro/astro-publisher');
-    // An admin's publish click is a human decision (the owner-list
-    // chokepoint defers to it; the PR still waits for an admin merge).
-    const result = await AstroPublisher.publishAstro(req.params.id, { humanApproved: true });
-    res.json({ success: true, ...result });
+    const result = await work();
+    return { status: 200, body: { success: true, ...result } };
+  } finally {
+    if (renewTimer) clearInterval(renewTimer);
+    if (renewInFlight) { try { await renewInFlight; } catch { /* logged above */ } }
+    if (claimStamp) {
+      try {
+        await db('blog_posts')
+          .where('id', postId)
+          .where('publish_claimed_at', claimStamp)
+          .update({ publish_claimed_at: null, updated_at: new Date() });
+      } catch (e) {
+        logger.warn(`[content] ${label} claim release failed for ${postId}: ${e.message} (claim self-expires in 30m)`);
+      }
+    }
+  }
+}
+
+// POST /api/admin/content/blog/:id/publish-astro — create branch + PR
+router.post('/blog/:id/publish-astro', async (req, res) => {
+  // Claim-specific predicate: draft, live, merged, and retryable failed states
+  // (build_failed and publish_failed) MAY claim — publishAstro handles in-place
+  // updates for live/merged posts via the existing file SHA (no unpublish needed)
+  // and reconciles stale PR/branches on retry. Only active in-flight PRs
+  // (pr_open / unpublish_pending), scheduler markers, and live claims block.
+  const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
+  try {
+    const outcome = await withBlogLifecycleLease({
+      postId: req.params.id,
+      label: 'publish-astro',
+      applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
+      conflictReason: (post) => (
+        CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
+          ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
+          : 'Post is already being published.'
+      ),
+    }, async () => {
+      const AstroPublisher = require('../services/content-astro/astro-publisher');
+      return AstroPublisher.publishAstro(req.params.id, { humanApproved: true });
+    });
+    res.status(outcome.status).json(outcome.body);
   } catch (err) {
     logger.error(`[content] publish-astro failed: ${err.message}`);
-    // Content-policy rejections are the author's to fix — 400, not 500
-    // (a 500 here reads as a server failure and can trip error alerting).
     const isClientErr = err.code === 'BLOG_FRONTMATTER_INVALID'
       || err.code === 'BLOG_GUARDRAILS_FAILED'
       || err.code === 'BLOG_COMPARISON_GATE_FAILED'
       || err.code === 'BLOG_TOPIC_TARGETING_BLOCKED'
-      // The final-text comparison scan (hero / body-image alts included).
+      || err.code === 'BLOG_MDX_UNSUPPORTED'
       || err.code === 'BLOG_OWNER_LIST_BLOCKED';
-    // An earlier topic-blocked PR still awaiting its close: try again once
-    // pages-poll has retired it — 409, not a server failure.
     const status = isClientErr ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
     res.status(status).json({ error: err.message, details: err.details });
-  } finally {
-    if (renewTimer) clearInterval(renewTimer);
-    // Settle any in-flight renewal so claimStamp reflects the DB before the
-    // tokenized release (otherwise the release could CAS on a stale stamp,
-    // affect zero rows, and leave the post blocked for a full window).
-    if (renewInFlight) { try { await renewInFlight; } catch (_) { /* logged above */ } }
-    if (claimStamp) {
-      try {
-        await db('blog_posts')
-          .where('id', req.params.id)
-          .where('publish_claimed_at', claimStamp)
-          .update({ publish_claimed_at: null, updated_at: new Date() });
-      } catch (e) {
-        logger.warn(`[content] publish-astro claim release failed for ${req.params.id}: ${e.message} (claim self-expires in 30m)`);
-      }
-    }
   }
 });
 
@@ -982,12 +960,25 @@ router.post('/blog/:id/merge-astro', async (req, res, next) => {
 
 // POST /api/admin/content/blog/:id/unpublish-astro — open a revert PR that
 // deletes the markdown + hero from the astro repo. Merging the PR flips
-// the post back to draft in the portal.
-router.post('/blog/:id/unpublish-astro', async (req, res, next) => {
+// the post back to draft in the portal. Shares the atomic lifecycle lease
+// with publish-astro so update publishing and unpublishing never race.
+router.post('/blog/:id/unpublish-astro', async (req, res) => {
+  const UNPUBLISHABLE_ASTRO = ['live', 'merged'];
   try {
-    const AstroPublisher = require('../services/content-astro/astro-publisher');
-    const result = await AstroPublisher.unpublishAstro(req.params.id);
-    res.json({ success: true, ...result });
+    const outcome = await withBlogLifecycleLease({
+      postId: req.params.id,
+      label: 'unpublish-astro',
+      applyAstroFilter: (q) => q.whereIn('astro_status', UNPUBLISHABLE_ASTRO),
+      conflictReason: (post) => (
+        !UNPUBLISHABLE_ASTRO.includes(post.astro_status)
+          ? `Cannot unpublish from Astro state '${post.astro_status || 'draft'}'; expected live or merged.`
+          : 'Post has another publish or unpublish operation in flight.'
+      ),
+    }, async () => {
+      const AstroPublisher = require('../services/content-astro/astro-publisher');
+      return AstroPublisher.unpublishAstro(req.params.id);
+    });
+    res.status(outcome.status).json(outcome.body);
   } catch (err) {
     logger.error(`[content] unpublish-astro failed: ${err.message}`);
     res.status(500).json({ error: err.message });
