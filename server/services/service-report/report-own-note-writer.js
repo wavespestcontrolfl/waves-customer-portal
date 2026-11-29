@@ -28,8 +28,10 @@ const {
 
 const REPORT_OWN_NOTE_VERSION = 'report_own_note_v1';
 // The technician waits on the sheet for the text: one budget for both tries.
-const OWN_NOTE_BUDGET_MS = 16 * 1000;
-const OWN_NOTE_ATTEMPT_MS = 10 * 1000;
+// 16s per attempt gives 8s per provider leg under reserveFallbackBudget: true
+// (5s/leg timed out both providers on 11-27).
+const OWN_NOTE_BUDGET_MS = 24 * 1000;
+const OWN_NOTE_ATTEMPT_MS = 16 * 1000;
 const OWN_NOTE_MIN_ATTEMPT_MS = 4 * 1000;
 
 // Each example passes reportNoteRejection: the suite checks it.
