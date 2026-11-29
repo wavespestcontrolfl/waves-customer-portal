@@ -847,9 +847,9 @@ export default function App() {
             <Route path="ads" element={<Navigate to="/admin/ppc" replace />} />
             <Route path="ppc" element={<Suspense fallback={<RouteFallback label="Loading PPC..." />}><AdminAdsPage /></Suspense>} />
             <Route path="seo" element={<Suspense fallback={<RouteFallback label="Loading SEO..." />}><AdminSEOPage /></Suspense>} />
-            {/* Content Engine + Registry are now tabs inside the Blog hub; keep the old paths as redirects for bookmarks and server actionUrls. */}
+            {/* Content Engine is a tab inside the Blog hub; keep the old paths as redirects for bookmarks and server actionUrls. */}
             <Route path="content-engine" element={<AdminTabRedirect to="/admin/blog" tab="autopilot" />} />
-            <Route path="content-registry" element={<AdminTabRedirect to="/admin/blog" tab="registry" />} />
+            <Route path="content-registry" element={<Navigate to="/admin/blog" replace />} />
             <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="hygiene" />} />
             <Route path="agents" element={<Suspense fallback={<RouteFallback label="Loading agents..." />}><AgentsHubPage /></Suspense>} />
             <Route path="agent-decisions" element={<AdminTabRedirect to="/admin/agents" tab="overview" />} />
@@ -861,7 +861,7 @@ export default function App() {
             <Route path="social-media" element={<Suspense fallback={<RouteFallback label="Loading social media..." />}><AdminSocialMediaPage /></Suspense>} />
             <Route path="tax" element={<Suspense fallback={<RouteFallback label="Loading tax..." />}><AdminTaxPage /></Suspense>} />
             <Route path="accounting" element={<Suspense fallback={<RouteFallback label="Loading general ledger..." />}><AdminAccountingPage /></Suspense>} />
-            <Route path="pricing" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="strategy" />} />
+            <Route path="pricing" element={<Navigate to="/admin/pricing-logic" replace />} />
             {/* /admin/lawn-assessments is the consolidated Assessments hub
                 (Lead Magnets tab + Field Assessment tab). The old standalone
                 /admin/lawn-assessment route redirects to the Field tab so
@@ -927,7 +927,7 @@ export default function App() {
             <Route path="email" element={<AdminTabRedirect to="/admin/communications" tab="email" tabInHash />} />
             <Route path="banking" element={<Suspense fallback={<RouteFallback label="Loading banking..." />}><AdminBankingPage /></Suspense>} />
             <Route path="pricing-logic" element={<Suspense fallback={<RouteFallback label="Loading pricing..." />}><PricingHubPage /></Suspense>} />
-            <Route path="pricing-reality-check" element={<Navigate to="/admin/pricing-logic?section=reality" replace />} />
+            <Route path="pricing-reality-check" element={<Navigate to="/admin/pricing-logic" replace />} />
             <Route path="tool-health" element={<Suspense fallback={<RouteFallback label="Loading tool health..." />}><AdminToolHealthPage /></Suspense>} />
             <Route path="auto-dispatch" element={<AdminTabRedirect to="/admin/agents" tab="dispatch" />} />
             <Route path="price-match" element={<Suspense fallback={<RouteFallback label="Loading price match..." />}><AdminPriceMatchPage /></Suspense>} />

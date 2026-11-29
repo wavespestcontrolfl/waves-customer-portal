@@ -16,7 +16,6 @@ const adminStart = app.indexOf('<Route path="/admin"');
 const adminRoutes = app.slice(adminStart, app.indexOf('\n          </Route>', adminStart));
 const cases = [
   ["content-engine", "blog", "autopilot"],
-  ["content-registry", "blog", "registry"],
   ["data-hygiene", "agents", "hygiene"],
   ["agent-decisions", "agents", "overview"],
   ["drafts", "agents", "drafts"],
@@ -24,6 +23,12 @@ const cases = [
   ["documents", "contracts", "templates"],
   ["document-requests", "contracts", "requests"],
   ["discounts", "service-library", "discounts"],
+];
+
+const retiredNavigateCases = [
+  ["content-registry", "/admin/blog"],
+  ["pricing", "/admin/pricing-logic"],
+  ["pricing-reality-check", "/admin/pricing-logic"],
 ];
 
 function Probe() {
@@ -68,6 +73,17 @@ describe("App's existing admin aliases", () => {
     expect(screen.getByTestId("location").textContent).toBe("/before");
     fireEvent.click(screen.getByText("Forward"));
     expect(screen.getByTestId("location").textContent).toBe(`${actual.pathname}${actual.search}${actual.hash}`);
+  });
+
+  it.each(retiredNavigateCases)("redirects retired %s bookmark cleanly with replace", (source, target) => {
+    const declaration = adminRoutes.match(new RegExp(`<Route path="${source}" element=\\{([^\\n]+?)\\} />`));
+    expect(declaration).not.toBeNull();
+    const opening = parseExpression(declaration[1], { plugins: ["jsx"] }).openingElement;
+    expect(opening.name.name).toBe("Navigate");
+    const props = Object.fromEntries(opening.attributes.map((a) => [a.name.name, a.value ? a.value.value : true]));
+    expect(props.to).toBe(target);
+    expect(props.replace).toBe(true);
+    expect(isPathAdminOnly(`/admin/${source}`)).toBe(true);
   });
 });
 
