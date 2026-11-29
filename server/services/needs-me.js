@@ -13,6 +13,40 @@ const { AREAS, SEVERITIES, WHO, SUBJECT_TYPES, cutAtWord, firstSentence } = requ
 const { legacyKindFromTitle } = require('./agent-activity');
 const { TRIGGER_REGISTRY } = require('./notification-triggers');
 const { SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
+const { resolveStandingOwnership, resolveAlertDeadline } = require('../config/needs-me-ownership');
+const { etDateString } = require('../utils/datetime-et');
+
+const DAILY_STANDING_IDS = new Set(['payments_failed_today', 'calls_unmapped_today', 'closeout_gaps_today']);
+// First-observed fallback anchor for brand-new count-only standing alerts
+// before the 5-minute dashboard-alerts cron writes dashboard_alert_state (or
+// daily standing alerts on a new Eastern day before the cron ticks).
+const standingFirstObserved = new Map();
+
+function resolveStandingAnchor(alert, todayET, now) {
+  const id = String(alert.id || '');
+  if (alert.oldestCreatedAt) {
+    standingFirstObserved.set(id, { date: todayET, iso: alert.oldestCreatedAt });
+    return alert.oldestCreatedAt;
+  }
+  const existing = standingFirstObserved.get(id);
+  if (existing && (!DAILY_STANDING_IDS.has(id) || existing.date === todayET)) {
+    return existing.iso;
+  }
+  const iso = (now instanceof Date ? now : new Date()).toISOString();
+  standingFirstObserved.set(id, { date: todayET, iso });
+  return iso;
+}
+
+function pruneStandingObserved(alerts, failures) {
+  const keep = new Set((alerts || []).map((a) => String(a.id)));
+  for (const f of failures || []) {
+    if (f?.id) keep.add(String(f.id));
+    for (const id of f?.alertIds || []) keep.add(String(id));
+  }
+  for (const id of standingFirstObserved.keys()) {
+    if (!keep.has(id)) standingFirstObserved.delete(id);
+  }
+}
 
 const DEFAULT_LIMIT = 200;
 const ROW_CAP = 500; // most items one response returns
@@ -141,7 +175,7 @@ function sentAlertView(row, meta) {
   return shown;
 }
 
-function mapAlertRow(stored) {
+function mapAlertRow(stored, now) {
   const meta = parseMeta(stored.metadata);
   const row = sentAlertView(stored, meta);
   // Composed only with ALL its parts, a valid allowlisted subject included:
@@ -166,11 +200,14 @@ function mapAlertRow(stored) {
   // with no guessed severity, and kept out of the totals (owner 2026-10-01).
   const unsorted = !has.severity && row.category !== 'ops_digest' && !TRIGGER_REGISTRY[meta.triggerKey];
   const detail = boundedDetail(legacyDigestBody ? row.body : row.detail);
+  const area = has.area ? meta.area : inferredArea(row);
+  const rawWho = has.who ? meta.who : (row.category === 'ops_digest' && meta.audience === 'engineering' ? 'claude' : 'person');
+  const deadline = resolveAlertDeadline({ area, category: row.category, who: rawWho, createdAt: row.created_at, metadata: meta, now });
   return {
     kind: 'alert',
     id: row.id,
     category: row.category,
-    area: has.area ? meta.area : inferredArea(row),
+    area,
     headline: row.title,
     why: (!legacyDigestBody && row.body) || whyFromDetail(detail),
     detail,
@@ -179,7 +216,12 @@ function mapAlertRow(stored) {
     ...digestLinks(row),
     subject: has.subject ? { type: meta.subject.type, id: meta.subject.id } : legacySubject(row, meta),
     doneWhen: has.doneWhen ? meta.doneWhen : null,
-    who: has.who ? meta.who : (row.category === 'ops_digest' && meta.audience === 'engineering' ? 'claude' : 'person'),
+    who: deadline.who,
+    slaHours: deadline.slaHours,
+    dueAt: deadline.dueAt,
+    overdue: deadline.overdue,
+    defaultAction: deadline.defaultAction,
+    holdReason: deadline.holdReason,
     derived: !Object.values(has).every(Boolean),
     activityOnly: meta.feed === 'activity',
     ...sentMark(meta),
@@ -190,7 +232,10 @@ function mapAlertRow(stored) {
 }
 
 // A standing condition clears itself at zero (docs/admin-notifications.md section 1).
-function mapStanding(alert) {
+// Ownership and SLA come from config/needs-me-ownership.js (owner 2026-11-28: AI default
+// owner + deadlines, keeping only the short hold list for a person).
+function mapStanding(alert, now) {
+  const ownership = resolveStandingOwnership(alert.id, { oldestCreatedAt: alert.oldestCreatedAt || null, now });
   return {
     kind: 'standing',
     id: `live:${alert.id}`,
@@ -205,8 +250,15 @@ function mapStanding(alert) {
     amount: Number.isFinite(alert.amount) ? alert.amount : null,
     link: alert.href || null,
     doneWhen: 'count_zero',
-    who: 'person',
+    who: ownership.who,
+    slaHours: ownership.slaHours,
+    dueAt: ownership.dueAt,
+    overdue: ownership.overdue,
+    defaultAction: ownership.defaultAction,
+    holdReason: ownership.holdReason,
     // Standing conditions are first-class, not legacy rows with inferred parts.
+    // Keep createdAt null so keyset pagination keeps standing items at STANDING_TS;
+    // dueAt and overdue carry the oldest-member deadline separately.
     derived: false,
     createdAt: null,
     members: alert.members || null,
@@ -251,7 +303,7 @@ async function openAlertRows(role, technicianId = null, fullAccess = false) {
 }
 
 // The returned page's alert items, re-mapped with their body/detail text.
-async function withText(page, rowsById) {
+async function withText(page, rowsById, now = new Date()) {
   const ids = page.filter((item) => item.kind === 'alert').map((item) => item.id);
   if (!ids.length) return page;
   const text = new Map((await db('notifications').whereIn('id', ids).select('id', 'body', 'detail'))
@@ -259,7 +311,7 @@ async function withText(page, rowsById) {
   return page.map((item) => {
     if (item.kind !== 'alert') return item;
     const t = text.get(String(item.id)) || {};
-    return mapAlertRow({ ...rowsById.get(String(item.id)), body: t.body ?? null, detail: t.detail ?? null });
+    return mapAlertRow({ ...rowsById.get(String(item.id)), body: t.body ?? null, detail: t.detail ?? null }, now);
   });
 }
 
@@ -319,7 +371,7 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
   await attempt('notifications', async () => {
     const rows = await openAlertRows(role, technicianId, fullAccess);
     for (const r of rows) rowsById.set(String(r.id), r);
-    return rows.map(mapAlertRow);
+    return rows.map((r) => mapAlertRow(r, generatedAt));
   });
   // Standing conditions carry finance totals and owner-only links: admin only, like the bell overlay.
   if (!role || role === 'admin') {
@@ -330,7 +382,13 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
       for (const failure of result.failures || []) {
         warnings.push({ source: 'dashboard_alerts', generator: failure.id, error: 'unavailable' });
       }
-      return (result.alerts || []).map(mapStanding);
+      const todayET = etDateString(generatedAt);
+      const standingAlerts = result.alerts || [];
+      pruneStandingObserved(standingAlerts, result.failures);
+      return standingAlerts.map((a) => mapStanding(
+        { ...a, oldestCreatedAt: resolveStandingAnchor(a, todayET, generatedAt) },
+        generatedAt,
+      ));
     });
   }
 
@@ -343,7 +401,7 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
   // Keyset paging over the same total order: strictly after the cursor's item.
   const remaining = after ? matching.filter((item) => compareKeys(sortKey(item), after) > 0) : matching;
   let page = remaining.slice(0, max);
-  try { page = await withText(page, rowsById); } catch (err) {
+  try { page = await withText(page, rowsById, generatedAt); } catch (err) {
     // The list still answers; its alerts just lack their why/detail text.
     logger.error(`[needs-me] text for the page failed: ${err.message}`);
     warnings.push({ source: 'notifications', error: 'text_unavailable' });
@@ -365,4 +423,11 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
   };
 }
 
-module.exports = { listNeedsMe, mapAlertRow, mapStanding, decodeCursor, openAlertRows };
+module.exports = {
+  listNeedsMe,
+  mapAlertRow,
+  mapStanding,
+  decodeCursor,
+  openAlertRows,
+  _resetStandingObserved: () => standingFirstObserved.clear(),
+};

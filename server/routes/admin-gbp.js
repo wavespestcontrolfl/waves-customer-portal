@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const gbpService = require('../services/google-business');
+const { auditAllBookOnlineLinks } = require('../services/gbp-place-actions-audit');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { WAVES_LOCATIONS } = require('../config/locations');
 const logger = require('../services/logger');
@@ -729,6 +730,28 @@ router.post('/locations/bulk-edit', async (req, res, next) => {
 
     logger.info(`[gbp-mgmt] Bulk edited "${field}" for ${locationIds.length} locations`);
     res.json({ results, field, locationCount: locationIds.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// =========================================================================
+// GET /place-actions/audit — strictly read-only "Book Online" link & UTM audit
+// =========================================================================
+router.get('/place-actions/audit', async (req, res, next) => {
+  try {
+    const hasLocationParam = Object.prototype.hasOwnProperty.call(req.query, 'locationId');
+    let locationId = null;
+    if (hasLocationParam) {
+      const raw = req.query.locationId;
+      const trimmed = typeof raw === 'string' ? raw.trim() : '';
+      if (!trimmed || !WAVES_LOCATIONS.some((loc) => loc.id === trimmed)) {
+        return res.status(400).json({ error: 'Invalid locationId parameter' });
+      }
+      locationId = trimmed;
+    }
+    const report = await auditAllBookOnlineLinks({ locationId });
+    res.json(report);
   } catch (err) {
     next(err);
   }

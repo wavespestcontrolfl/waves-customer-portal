@@ -242,12 +242,44 @@ function parseJsonObj(raw) {
   try { return JSON.parse(raw) || {}; } catch { return {}; }
 }
 
+const UNCERTAIN_SUBMIT_REASONS = new Set(['ambiguous_after_submit', 'stale_placing']);
+
+function mapInFlightRow(r) {
+  const payload = parseJsonObj(r.request_payload);
+  const ev = parseJsonObj(r.evidence);
+  return {
+    ledgerId: r.id,
+    requestId: r.restock_request_id || null,
+    adapter: r.adapter,
+    productName: r.product_name || null,
+    vendorSku: payload.vendorSku || null,
+    amountCents: r.amount_cents == null ? null : Number(r.amount_cents),
+    postAuthorizedAt: ev.postAuthorizedAt || null,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+  };
+}
+
+function mapOutstandingRow(r) {
+  const payload = parseJsonObj(r.request_payload);
+  const reason = String(r.error || '').split(':')[0];
+  return {
+    ledgerId: r.id,
+    requestId: r.restock_request_id || null,
+    adapter: r.adapter,
+    status: r.status,
+    externalOrderNumber: r.external_order_number || null,
+    productName: r.product_name || null,
+    vendorSku: payload.vendorSku || null,
+    amountCents: r.amount_cents == null ? null : Number(r.amount_cents),
+    placedAt: r.placed_at ? new Date(r.placed_at).toISOString() : null,
+    uncertain: UNCERTAIN_SUBMIT_REASONS.has(reason),
+  };
+}
+
 /**
  * Lists history-total auto-orders that have ALREADY passed their final pre-POST
  * authorization inside CAPS_LOCK_KEY (`evidence.postAuthorizedAt` set) and are
- * still `status = 'placing'`. Called inside saveHistoryOrderPolicy's lock so
- * turning the switch off immediately reports any already-authorized submission
- * that staff must wait for on the Restock tab before ordering by hand.
+ * still `status = 'placing'`.
  */
 async function listInFlightHistoryOrders(conn = db) {
   const adapters = Object.keys(ALLOWED_ADAPTERS);
@@ -258,20 +290,34 @@ async function listInFlightHistoryOrders(conn = db) {
     .whereIn('vo.adapter', adapters)
     .whereRaw("NULLIF(vo.evidence->>'postAuthorizedAt', '') IS NOT NULL")
     .select('vo.id', 'vo.restock_request_id', 'vo.adapter', 'vo.amount_cents', 'vo.request_payload', 'vo.created_at', 'vo.evidence', 'pc.name as product_name');
-  return (rows || []).map((r) => {
-    const payload = parseJsonObj(r.request_payload);
-    const ev = parseJsonObj(r.evidence);
-    return {
-      ledgerId: r.id,
-      requestId: r.restock_request_id || null,
-      adapter: r.adapter,
-      productName: r.product_name || null,
-      vendorSku: payload.vendorSku || null,
-      amountCents: r.amount_cents == null ? null : Number(r.amount_cents),
-      postAuthorizedAt: ev.postAuthorizedAt || null,
-      createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
-    };
-  });
+  return (rows || []).map(mapInFlightRow);
+}
+
+/**
+ * Lists BOTH in-flight (`placing` + `postAuthorizedAt`) and already-submitted
+ * unreconciled (`maybePlacedSql`) history-total auto-orders in ONE single SQL
+ * query (one MVCC snapshot) so an order transitioning from `placing` to `placed`
+ * can never slip between two separate reads.
+ */
+async function listActiveHistoryOrders(conn = db) {
+  const { RECEIVED_SETTLES_SQL, maybePlacedSql } = require('./order-dispatch');
+  const adapters = Object.keys(ALLOWED_ADAPTERS);
+  const rows = await conn('vendor_orders as vo')
+    .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
+    .leftJoin('products_catalog as pc', 'pc.id', 'prr.product_id')
+    .whereIn('vo.adapter', adapters)
+    .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
+    .whereRaw(RECEIVED_SETTLES_SQL)
+    .whereRaw(`((vo.status = 'placing' AND NULLIF(vo.evidence->>'postAuthorizedAt', '') IS NOT NULL) OR (vo.status <> 'placing' AND ${maybePlacedSql('vo')}))`)
+    .select('vo.id', 'vo.restock_request_id', 'vo.adapter', 'vo.status', 'vo.error', 'vo.external_order_number', 'vo.amount_cents', 'vo.request_payload', 'vo.evidence', 'vo.created_at', 'vo.placed_at', 'pc.name as product_name')
+    .orderByRaw('COALESCE(vo.placed_at, vo.created_at) DESC');
+  const inFlightOrders = [];
+  const outstandingOrders = [];
+  for (const r of rows || []) {
+    if (r.status === 'placing') inFlightOrders.push(mapInFlightRow(r));
+    else outstandingOrders.push(mapOutstandingRow(r));
+  }
+  return { inFlightOrders, outstandingOrders };
 }
 
 /**
@@ -385,7 +431,7 @@ async function saveHistoryOrderPolicy(
       [key, JSON.stringify(stored), now, now]
     );
 
-    const inFlightOrders = await listInFlightHistoryOrders(trx);
+    const { inFlightOrders, outstandingOrders } = await listActiveHistoryOrders(trx);
 
     await auditHistoryOrderPolicyChange({
       actor_id: actorUuid,
@@ -397,7 +443,7 @@ async function saveHistoryOrderPolicy(
       trx,
     });
 
-    return { policy: next, previous: current, inFlightOrders };
+    return { policy: next, previous: current, inFlightOrders, outstandingOrders };
   });
 }
 
@@ -414,6 +460,7 @@ module.exports = {
   readHistoryOrderPolicy,
   listEligibleHistoryItems,
   listInFlightHistoryOrders,
+  listActiveHistoryOrders,
   findDuplicateSkuProducts,
   saveHistoryOrderPolicy,
 };

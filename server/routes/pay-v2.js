@@ -909,12 +909,22 @@ router.get('/:token', async (req, res, next) => {
         .catch(() => null)
       : null;
 
+    // Read-only indicator for a WDO report waiting on this invoice's payment
+    // (owner 2026-11-28): lets PayPageV2 show the card vs ACH clearance note.
+    const heldReport = await db('projects')
+      .where({ invoice_id: data.id, project_type: 'wdo_inspection' })
+      .whereIn('report_hold_status', ['held', 'releasing'])
+      .first('id')
+      .then(Boolean)
+      .catch(() => false);
+
     res.json({
       invoice: {
         id: data.id,
         invoiceNumber: data.invoice_number,
         title: data.title,
         status: data.status,
+        heldReport,
         // Opaque render version (updated_at ms). Delivered invoices are
         // editable (2026-07-17): /setup refuses to mint a PI when the page
         // echoes a version older than the row, so a customer can never

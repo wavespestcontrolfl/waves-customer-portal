@@ -121,6 +121,24 @@ function responseFor(url) {
     return { products: [{ ...product, inventoryUnit: "unknown", suggestedUnit: "fl_oz", reasons: [{ code: "unsupported", message: "Choose a supported unit" }] }], forecastRows: [], counts: {} };
   if (pathname === "/api/admin/inventory/restock-requests")
     return { requests: [] };
+  if (pathname === "/api/admin/inventory/auto-order-policy")
+    return {
+      policy: {
+        enabled: false,
+        approvedItems: [],
+        maxPerOrderCents: null,
+        maxMonthlyCents: null,
+        revision: 0,
+        updatedAt: null,
+        updatedBy: null,
+        invalid: false,
+      },
+      items: [],
+      inFlightOrders: [],
+      outstandingOrders: [],
+      canEdit: true,
+      soleBuyerRule: "Robot is sole buyer while enabled.",
+    };
   if (pathname === "/api/admin/inventory/approvals")
     return {
       approvals: [
