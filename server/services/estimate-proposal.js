@@ -84,8 +84,9 @@ function normalizeLineItem(raw = {}) {
   const visitsPerYear = frequency === 'per_application'
     ? Math.max(0, Math.round(num(raw.visitsPerYear ?? raw.visits_per_year, 0)))
     : 0;
-  const fireAntService = [raw.service, raw.serviceKey, raw.catalogServiceKey].includes('area_addon_fire_ant_yard')
-    ? { service: 'area_addon_fire_ant_yard', catalogServiceKey: 'area_addon_fire_ant_yard' }
+  const newServiceKey = [raw.service, raw.serviceKey, raw.catalogServiceKey].find((k) => k === 'area_addon_fire_ant_yard' || k === 'tick_control');
+  const fireAntService = newServiceKey
+    ? { service: newServiceKey, catalogServiceKey: newServiceKey }
     : {};
   return {
     ...(typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(raw.id) ? { id: raw.id } : {}),

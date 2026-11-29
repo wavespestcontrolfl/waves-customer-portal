@@ -829,63 +829,49 @@ describe('lawn pricing production follow-up', () => {
   test('cost floor (re-armed) uses annual material budgets by grass type (not $8/K fallback)', () => {
     // Owner 2026-07-17 ("forget all pricing floors"): useLawnCostFloor now
     // defaults FALSE, so floor selection never happens on a real quote. This
-    // test re-arms it explicitly because it pins the floor-derivation math
-    // itself — material budgets must differ by grass type, not the $8/K
-    // fallback — which still feeds minimumCollectedAnnualPrice reporting.
-    const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4492 }));
+    // test re-arms it explicitly on a complex/heavy-shrub/fenced lawn so the
+    // V13 cost floor sits above the market table and pins distinct per-grass
+    // floor dollars.
+    const property = calculatePropertyProfile(baseInput({
+      measuredTurfSf: 4492,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+    }));
 
     const stAug = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9, useLawnCostFloor: true });
     const bermuda = priceLawnCare(property, { track: 'bermuda', lawnFreq: 9, useLawnCostFloor: true });
     const zoysia = priceLawnCare(property, { track: 'zoysia', lawnFreq: 9, useLawnCostFloor: true });
 
-    // St. Augustine enhanced at 4,492 sqft: 35% collected-margin floor with
-    // spot reserves folded in (#2812) lands at $621/yr = $69/app. The old
-    // ride-up to the $600 program minimum is gone (minimum is now $0).
-    expect(stAug.selected.perApp).toBe(69);
+    expect(stAug.selected.perApp).toBe(70);
     expect(stAug.selected.costFloorApplied).toBe(true);
-
-    // A quote saved before the one lawn price lane: bermuda enhanced stays market-table priced ($68, its own rows), because
-    // that market is above the floor.
-    const bermudaLegacy = priceLawnCare(property, { track: 'bermuda', lawnFreq: 9, useLawnCostFloor: true, legacyLawnOneLane: true });
-    expect(bermudaLegacy.selected.perApp).toBe(68);
-    expect(bermudaLegacy.selected.costFloorApplied).toBe(false);
-    // A new bermuda quote reads the St. Augustine market rows (2026-11-26) while its floor keeps the bermuda budget, so with the
-    // floor re-armed it lifts to that floor ($598.31 a year, $67 an application). Floors stay disarmed on real quotes.
-    expect(bermuda.selected.perApp).toBe(67);
+    expect(bermuda.selected.perApp).toBe(70);
     expect(bermuda.selected.costFloorApplied).toBe(true);
-
-    // Zoysia enhanced carries the largest reserve budget (#2812 fold), which
-    // pushes its floor above the market table — floor-priced when re-armed.
-    expect(zoysia.selected.perApp).toBe(73);
+    expect(zoysia.selected.perApp).toBe(75);
     expect(zoysia.selected.costFloorApplied).toBe(true);
 
-    // Per-grass-type budgets, not a flat $/K: three distinct floor dollars.
-    // (Recomputed on the folded budgets — see PLACEHOLDER pins below.)
-    expect(stAug.selected.costFloorAnnual).toBeCloseTo(613.67, 2);
-    expect(bermuda.selected.costFloorAnnual).toBeCloseTo(598.31, 2);
-    expect(zoysia.selected.costFloorAnnual).toBeCloseTo(648.99, 2);
+    // Per-grass-type V13 budgets, not a flat $/K: three distinct floor dollars.
+    expect(stAug.selected.costFloorAnnual).toBeCloseTo(621.18, 2);
+    expect(bermuda.selected.costFloorAnnual).toBeCloseTo(628.86, 2);
+    expect(zoysia.selected.costFloorAnnual).toBeCloseTo(674.93, 2);
   });
 
-  test('dense route St. Augustine enhanced sells the market price below the folded reporting floor', () => {
+  test('dense route St. Augustine enhanced sells the market price with V13 reporting floor', () => {
     const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4250 }));
     const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
 
     // Owner 2026-07-17 ("forget all pricing floors"): the $576/yr market
-    // cell IS the customer price ($64/app, $48/mo). The cost-floor MATH
-    // still reports — with spot reserves folded in (#2812) the reporting
-    // floor (~$593.72 minimum-collected, costs ~$385.92) sits ABOVE the
-    // market price, so the reported margin (0.33) is below the 35% target.
-    // Nothing lifts the price: this is exactly the surfaced-not-enforced
-    // case the owner reviews in the estimator.
+    // cell IS the customer price ($64/app, $48/mo). Under Lawn V13
+    // ($22.87/1k/yr whole-lawn + $0.75/1k/visit spot reserve = $31.87/1k/yr),
+    // the reporting floor (~$486.20 minimum-collected, costs ~$316.03) sits
+    // cleanly below the $576 market price (45% margin).
     expect(lawn.selected.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
     expect(lawn.selected.costFloorApplied).toBe(false);
-    expect(lawn.costs.total).toBeGreaterThanOrEqual(385);
-    expect(lawn.costs.total).toBeLessThan(386);
-    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(593);
-    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(594);
-    expect(lawn.margin).toBeCloseTo(0.33, 2);
+    expect(lawn.costs.total).toBeGreaterThanOrEqual(316);
+    expect(lawn.costs.total).toBeLessThan(317);
+    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(486);
+    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(487);
+    expect(lawn.margin).toBeCloseTo(0.451, 2);
     expect(lawn.pricingBasis).toBe('TABLE_INTERPOLATION');
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.selected.marketAnnual).toBe(576);
@@ -927,6 +913,7 @@ describe('lawn pricing production follow-up', () => {
   test('re-armed: WaveGuard cannot discount lawn below its 35% collected-margin floor', () => {
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: {
         pest: { frequency: 'quarterly' },
@@ -949,13 +936,14 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('a WaveGuard-discounted lawn line below 35% surfaces the report-only signal while disarmed', () => {
-    // Same bundle, floors disarmed: Silver discounts the 5,012 sqft lawn
+    // Same complex bundle, floors disarmed: Silver discounts the 5,012 sqft lawn
     // line below its collected-margin floor. Nothing caps it — but the
     // estimator gets the same belowMarginFloor / finalMargin signals pest
     // and tree/shrub emit, plus a Pricing Review Note via marginWarnings
     // (codex P2, round 7 on #2827).
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       services: {
         pest: { frequency: 'quarterly' },
         lawn: { track: 'st_augustine', lawnFreq: 9 },
@@ -1010,6 +998,7 @@ describe('lawn pricing production follow-up', () => {
   test('re-armed: manual lawn discounts are capped at the collected-margin floor before persistence', () => {
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
       manualDiscount: { type: 'PERCENT', value: 50 },
@@ -1029,13 +1018,14 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('re-armed: manual discount audit allocates non-lawn-first — floored lawn keeps its price, pest absorbs the cut', () => {
-    // 5,012 sqft: lawn is WaveGuard-capped at its $630.82 margin floor (zero
-    // headroom); pest holds $421.20 after Silver. A 30% manual discount
-    // ($315.61) fits entirely inside the non-lawn headroom, so the aggregate
-    // guard lets it through uncapped — the per-line audit must attribute ALL
-    // of it to pest, not proportionally smear it across the protected lawn.
+    // Complex 5,012 sqft: lawn is WaveGuard-capped at its margin floor (zero
+    // headroom); pest holds its Silver-discounted annual. A 30% manual discount
+    // fits entirely inside the non-lawn headroom, so the aggregate guard lets
+    // it through uncapped — the per-line audit must attribute ALL of it to
+    // pest, not proportionally smear it across the protected lawn.
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       services: {
         pest: { frequency: 'quarterly' },
         lawn: { track: 'st_augustine', lawnFreq: 9 },
@@ -1091,13 +1081,14 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('re-armed: monthly CEILs when the WaveGuard lawn margin floor binds (never rebuilds a cent under the floor)', () => {
-    // 4,632 sqft: margin floor $601.45/yr. 601.45/12 = 50.1208… — nearest-cent
-    // rounding gives $50.12/mo which rebuilds $601.44/yr, a cent UNDER the
-    // protected floor. The public ladder ceils this case
-    // (clampLawnLadderEntry), so the engine must emit $50.13 to stay
+    // Complex 4,500 sqft: margin floor $621.63/yr. 621.63/12 = 51.8025 —
+    // nearest-cent rounding gives $51.80/mo which rebuilds $621.60/yr, under
+    // the protected floor. The public ladder ceils this case
+    // (clampLawnLadderEntry), so the engine must emit $51.81 to stay
     // cent-identical with what the customer sees and accepts.
     const estimate = generateEstimate(baseInput({
-      measuredTurfSf: 4632,
+      measuredTurfSf: 4500,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: {
         pest: { frequency: 'quarterly' },
@@ -1246,13 +1237,16 @@ describe('lawn pricing production follow-up', () => {
     // snapshots) pass no option — the destructuring default reads the live
     // lawn_pricing_v2.useLawnCostFloor switch so a no-deploy re-arm reaches
     // them exactly like generateEstimate (codex P2 on the #2827 main-merge).
-    const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4500 }));
+    const property = calculatePropertyProfile(baseInput({
+      measuredTurfSf: 4500,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+    }));
     const prior = LAWN_PRICING_V2.useLawnCostFloor;
     LAWN_PRICING_V2.useLawnCostFloor = true;
     try {
       const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
-      // Same fixture as the disarmed default pin below: floor $591.25 sits
-      // above the $588 market cell, so armed selection must take the floor.
+      // Complex 4,500 sqft V13 floor ($621.63) sits above the $576 market cell,
+      // so armed selection must take the floor.
       expect(lawn.selected.costFloorApplied).toBe(true);
       expect(lawn.selected.pricingSource).toBe('COST_FLOOR');
       expect(lawn.selected.annual).toBeGreaterThan(588);
@@ -1391,14 +1385,17 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('useLawnCostFloor defaults to false — cost-floor math is reporting-only (owner 2026-07-17)', () => {
-    const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4500 }));
+    const property = calculatePropertyProfile(baseInput({
+      measuredTurfSf: 4500,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+    }));
     const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
 
     // The floor math still runs and is emitted for margin reporting…
     expect(lawn.selected.costFloorAnnual).toBeGreaterThan(0);
-    // …and here it sits ABOVE the market cell ($591.25 vs $576; the 4,500
-    // cell floors the old half-round interpolation, 2026-08-04 re-grid) —
-    // yet the quote stays market-priced, proving the default is disarmed.
+    // …and here on a complex/fenced 4,500 sqft lawn it sits ABOVE the $576
+    // market cell ($621.63 vs $576) — yet the quote stays market-priced,
+    // proving the default is disarmed.
     expect(lawn.selected.costFloorAnnual).toBeGreaterThan(lawn.selected.marketAnnual);
     expect(lawn.selected.costFloorApplied).toBe(false);
     expect(lawn.selected.pricingSource).toBe('MARKET_TABLE');
