@@ -115,7 +115,11 @@ describe('parseMessage Reply-To validation', () => {
     }
 
     // Resync clearing: when older sync saved a stale reply_to from duplicate headers, resync clears reply_to to null.
-    const { resolveReplyToFields } = require('../services/email/email-sync');
+    // Insert helper preserves null (unverified) when a caller omits reply_to_invalid.
+    const { replyToInvalidOnInsert, resolveReplyToFields } = require('../services/email/email-sync');
+    expect(replyToInvalidOnInsert({})).toBeNull();
+    expect(replyToInvalidOnInsert({ reply_to_invalid: false })).toBe(false);
+    expect(replyToInvalidOnInsert({ reply_to_invalid: true })).toBe(true);
     expect(resolveReplyToFields(
       { reply_to: 'stale@attacker.example', reply_to_invalid: null },
       { reply_to: null, reply_to_invalid: true },
@@ -124,6 +128,31 @@ describe('parseMessage Reply-To validation', () => {
       { reply_to: null, reply_to_invalid: null },
       { reply_to: 'customer@x.example', reply_to_invalid: false },
     )).toEqual({ reply_to: 'customer@x.example', reply_to_invalid: false });
+  });
+
+  test('createDraft accepts quoted single mailboxes parsed from Reply-To and still rejects multi-recipient lists', async () => {
+    const mockCreate = jest.fn(async (params) => ({ data: { id: 'draft-1', params } }));
+    jest.resetModules();
+    jest.doMock('googleapis', () => ({
+      google: {
+        auth: { OAuth2: jest.fn(() => ({ setCredentials: jest.fn(), on: jest.fn() })) },
+        gmail: jest.fn(() => ({ users: { drafts: { create: mockCreate } } })),
+      },
+    }));
+    jest.doMock('../models/db', () => jest.fn(() => ({
+      first: async () => ({ access_token: 'tok', refresh_token: 'ref', token_expiry: new Date(Date.now() + 3600_000).toISOString() }),
+    })));
+    const { parseMessage: parseFresh, createDraft } = require('../services/email/gmail-client');
+    const parsed = parseFresh(msgWith('Support <"billing,desk"@example.test> (ticket desk)'));
+    expect(parsed.reply_to).toBe('"billing,desk"@example.test');
+    const draft = await createDraft(parsed.reply_to, 'Re: Inquiry', '<p>Hi</p>', 't1', '<msg-1@example.test>');
+    expect(draft.id).toBe('draft-1');
+    const rawMime = Buffer.from(mockCreate.mock.calls[0][0].requestBody.message.raw, 'base64url').toString('utf8');
+    expect(rawMime).toContain('To: "billing,desk"@example.test\r\n');
+
+    await expect(
+      createDraft('victim@x.example, attacker@y.example', 'Re: Inquiry', '<p>Hi</p>'),
+    ).rejects.toThrow('Draft recipient must be a single plain mailbox address');
   });
 });
 

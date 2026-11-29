@@ -100,4 +100,4 @@ function parseReplyToHeaders(headers) {
   return { replyTo, replyToInvalid: !replyTo };
 }
 
-module.exports = { parseReplyToHeaders };
+module.exports = { parseReplyToHeaders, isValidSingleMailbox };

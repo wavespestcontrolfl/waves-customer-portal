@@ -109,7 +109,7 @@ async function getMessage(messageId) {
   return parseMessage(res.data);
 }
 
-const { parseReplyToHeaders } = require('./reply-to-parser');
+const { parseReplyToHeaders, isValidSingleMailbox } = require('./reply-to-parser');
 
 function parseMessage(msg) {
   const headers = msg.payload?.headers || [];
@@ -442,10 +442,10 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
   const safeSubject = encodeHeaderUtf8(subject);
   const safeInReplyTo = sanitizeHeaderValue(inReplyTo);
   if (!safeTo) throw new Error('Recipient (to) is required');
-  // Exactly ONE plain mailbox: a parsed From like "victim@x.com,
-  // attacker@y.com" must never become a draft that discloses the reply to a
-  // second address the moment the operator clicks Send.
-  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(safeTo)) {
+  // Exactly ONE valid mailbox (shared with parseReplyToHeaders so valid RFC 5322
+  // quoted local parts accepted at ingestion can also receive drafts, while
+  // multi-recipient lists like "victim@x.com, attacker@y.com" are still rejected).
+  if (!isValidSingleMailbox(safeTo)) {
     throw new Error('Draft recipient must be a single plain mailbox address');
   }
 

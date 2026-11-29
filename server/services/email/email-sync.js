@@ -373,6 +373,10 @@ async function addMissingAttachmentRows(emailId, attachments) {
   });
 }
 
+function replyToInvalidOnInsert(parsed) {
+  return parsed.reply_to_invalid != null ? Boolean(parsed.reply_to_invalid) : null;
+}
+
 function resolveReplyToFields(existing, parsed) {
   if (parsed.reply_to_invalid === true) {
     return { reply_to: null, reply_to_invalid: true };
@@ -447,7 +451,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // Validated single-mailbox Reply-To — reply drafts prefer it over a
     // relay's no-reply From address.
     reply_to: parsed.reply_to || null,
-    reply_to_invalid: Boolean(parsed.reply_to_invalid),
+    reply_to_invalid: replyToInvalidOnInsert(parsed),
     // Gmail's SPF/DKIM verdict — gates the spam-path unsubscribe and the
     // spam-folder rescue (spoof containment).
     authentication_results: parsed.authentication_results || null,
@@ -914,4 +918,4 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
   return hasAlignedAuth(authenticationResults, domainFromAddress(fromAddress));
 }
 
-module.exports = { syncEmails, upsertEmail, resolveReplyToFields, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
+module.exports = { syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
