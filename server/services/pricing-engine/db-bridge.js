@@ -1337,10 +1337,14 @@ async function syncBoraCareAndFoamCatalogRatchet(db) {
       }
     } catch (err) {
       if (linkBora && lastSyncedBoraFoamRatchet.has('Bora-Care')) {
-        constants.SPECIALTY.boraCare.galCost = Math.max(Number(constants.SPECIALTY.boraCare.galCost), lastSyncedBoraFoamRatchet.get('Bora-Care'));
+        const base = Number(constants.SPECIALTY.boraCare.galCost);
+        const cached = lastSyncedBoraFoamRatchet.get('Bora-Care');
+        if (cached > base && cached <= base * 2.5) constants.SPECIALTY.boraCare.galCost = cached;
       }
       if (linkFoam && lastSyncedBoraFoamRatchet.has('Termidor Foam')) {
-        constants.SPECIALTY.foamDrill.canCost = Math.max(Number(constants.SPECIALTY.foamDrill.canCost), lastSyncedBoraFoamRatchet.get('Termidor Foam'));
+        const base = Number(constants.SPECIALTY.foamDrill.canCost);
+        const cached = lastSyncedBoraFoamRatchet.get('Termidor Foam');
+        if (cached > base && cached <= base * 2.5) constants.SPECIALTY.foamDrill.canCost = cached;
       }
       console.warn('[pricing-engine] bora-care/foam catalog ratchet skipped (retaining last synced costs):', err.message);
     }
