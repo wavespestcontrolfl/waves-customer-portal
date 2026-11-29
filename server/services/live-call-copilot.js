@@ -524,7 +524,7 @@ async function resolveRouteSlots({ account, properties, assist, assistFacts, cal
     const config = await booking.loadBookingConfig();
     const slotArgs = resolveRequestedSlotArgs(svc, config, booking, isEnabled);
     if (!slotArgs) return [];
-    const minDays = config.advance_days_min ?? 1;
+    const minDays = config.advance_days_min ?? 0;
     const maxDays = Math.min(config.advance_days_max ?? 14, 14);
     const availability = await booking.buildBookingAvailability({
       lat: pin.lat,

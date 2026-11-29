@@ -133,24 +133,9 @@ beforeEach(() => {
   state.ops = [];
   mockWarn.mockClear();
   mockToolEvent.mockClear();
-  process.env.GATE_AGENT_RUNS = 'true';
 });
-afterAll(() => { delete process.env.GATE_AGENT_RUNS; });
 
-describe('gate and failure isolation', () => {
-  test('gate off → inert handle: nothing written, step still runs its fn inside a step scope', async () => {
-    delete process.env.GATE_AGENT_RUNS;
-    const h = await runs.startRun(base);
-    expect(h.inert).toBe(true);
-    expect(h.id).toBeNull();
-    const seen = await h.step({ key: 's' }, async () => context.current().stepId);
-    expect(seen).toEqual(expect.any(String));
-    await h.heartbeat({ progress: true });
-    await h.finish({});
-    expect(await h.fail({ error: new Error('x') })).toEqual({ retry: false });
-    expect(store.agent_runs).toBeUndefined();
-  });
-
+describe('failure isolation', () => {
   test('an unknown lane id is refused (inert + one warning): a misspelled money lane must not run under the unclassified default', async () => {
     const h = await runs.startRun({ ...base, laneId: 'blog_drafts' });
     expect(h.inert).toBe(true);
@@ -169,8 +154,15 @@ describe('gate and failure isolation', () => {
     expect(runRow().lifecycle).toBe('terminal');
   });
 
-  test('missing identity → inert with one warning; DB refusing the start → inert, never a throw; the start is one transaction', async () => {
-    expect((await runs.startRun({ laneId: 'blog_draft' })).inert).toBe(true);
+  test('missing identity → inert with one warning; DB refusing the start → inert handle whose step still runs inside a step scope; the start is one transaction', async () => {
+    const invalid = await runs.startRun({ laneId: 'blog_draft' });
+    expect(invalid.inert).toBe(true);
+    expect(invalid.id).toBeNull();
+    const seen = await invalid.step({ key: 's' }, async () => context.current().stepId);
+    expect(seen).toEqual(expect.any(String));
+    await invalid.heartbeat({ progress: true });
+    await invalid.finish({});
+    expect(await invalid.fail({ error: new Error('x') })).toEqual({ retry: false });
     expect(mockWarn).toHaveBeenCalledTimes(1);
     state.failNext = 'agent_runs';
     const h = await runs.startRun(base);
@@ -750,9 +742,10 @@ describe('runManaged', () => {
     expect(store.agent_runs.find((r) => r.source_run_id === 'e')).toMatchObject({ lifecycle: 'queued', failure_class: 'provider', error_code: 'openai_429' });
   });
 
-  test('gate off: runManaged still runs fn and returns / rethrows with nothing written', async () => {
-    delete process.env.GATE_AGENT_RUNS;
+  test('DB refusing start: runManaged still runs fn on the inert handle and returns / rethrows with nothing written', async () => {
+    state.failNext = 'agent_runs';
     expect(await runs.runManaged(base, async (h) => h.inert)).toBe(true);
+    state.failNext = 'agent_runs';
     await expect(runs.runManaged(base, async () => { throw new Error('x'); })).rejects.toThrow('x');
     expect(store.agent_runs).toBeUndefined();
   });

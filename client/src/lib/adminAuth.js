@@ -1,5 +1,7 @@
 import { releaseInAppPush } from '../native/wavesAdminPush';
 
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
 // Staff data saved on the device for offline use (the technician's last
 // route, routeSnapshot.js). It carries customer names, addresses and access
 // notes, so EVERY path that ends a staff session must call
@@ -99,4 +101,80 @@ export function getAdminUser() {
 export function getAdminDisplayName(fallback = 'Tech') {
   const user = getAdminUser();
   return user?.name || localStorage.getItem('techName') || localStorage.getItem('adminName') || fallback;
+}
+
+// Best-effort server logout (clears HttpOnly waves_staff_device MFA cookie and
+// disconnects live sockets). Must be called BEFORE removing waves_admin_token
+// from localStorage. Never rejects.
+export function notifyServerLogout(token) {
+  const authToken = token || getAdminAuthToken();
+  if (!authToken || typeof fetch !== 'function') return Promise.resolve();
+  try {
+    return Promise.resolve(fetch(`${API_BASE}/admin/auth/logout`, {
+      method: 'POST',
+      keepalive: true,
+      headers: { Authorization: `Bearer ${authToken}` },
+    })).catch(() => {});
+  } catch {
+    return Promise.resolve();
+  }
+}
+
+// Best-effort Web Push release on explicit sign-out so a shared browser does
+// not keep delivering the prior staff member's alerts. Captures authToken
+// synchronously so callers can clear localStorage immediately afterwards.
+// Never rejects.
+export function releaseWebPushOnSignOut(token) {
+  const authToken = token || getAdminAuthToken();
+  if (
+    typeof navigator === 'undefined'
+    || !navigator.serviceWorker
+    || typeof navigator.serviceWorker.getRegistration !== 'function'
+  ) {
+    return Promise.resolve();
+  }
+  return Promise.resolve()
+    .then(() => navigator.serviceWorker.getRegistration())
+    .then((reg) => (reg?.pushManager?.getSubscription ? reg.pushManager.getSubscription() : null))
+    .then((sub) => {
+      if (!sub?.endpoint) return undefined;
+      const tasks = [];
+      if (authToken && typeof fetch === 'function') {
+        tasks.push(
+          Promise.resolve(fetch(`${API_BASE}/admin/push/unsubscribe`, {
+            method: 'POST',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          })).catch(() => {}),
+        );
+      }
+      if (typeof sub.unsubscribe === 'function') {
+        tasks.push(Promise.resolve(sub.unsubscribe()).catch(() => {}));
+      }
+      return Promise.allSettled(tasks);
+    })
+    .catch(() => {});
+}
+
+// Standard 401 handler for admin pages: clears device data (before token
+// removal so iOS push release still has the token), removes stored session
+// keys (unless another tab already replaced the session), and redirects to
+// /admin/login preserving the current ?next= path.
+export function handleAdminUnauthorized(sentToken) {
+  const current = getAdminAuthToken();
+  if (!sentToken || !current || current === sentToken) {
+    clearStaffDeviceData();
+    for (const key of ['waves_admin_token', 'adminToken', 'waves_admin_user']) {
+      try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+    }
+  }
+  const { pathname, search, hash } = window.location;
+  const next = `${pathname}${search}${hash}`;
+  window.location.href = pathname === '/admin/login'
+    ? next
+    : `/admin/login?next=${encodeURIComponent(next)}`;
 }

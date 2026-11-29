@@ -227,6 +227,7 @@ async function socketAuth(socket, next) {
     socket.staffTokenVersion = decoded.tokenVersion;
     socket.staffTokenMfa = decoded.mfa === true;
     socket.staffTokenExpiresAt = Number.isInteger(decoded.exp) ? decoded.exp * 1000 : null;
+    socket.staffTokenIssuedAt = Number.isInteger(decoded.iat) ? decoded.iat * 1000 : null;
     return next();
   }
 

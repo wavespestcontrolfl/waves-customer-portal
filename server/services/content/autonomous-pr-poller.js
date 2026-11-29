@@ -1773,13 +1773,10 @@ async function maybeAutoMerge(run, pr) {
     }
   }
 
-  // 3.55 Body-image contract at the HEAD (owner rule: ≥3 images per post).
-  //    publishOrUpdatePage enforced it when the PR opened — but only if
-  //    GATE_BLOG_BODY_IMAGES was on THEN. A PR opened under the old setting
-  //    must not auto-merge hero-only once the gate flips: with the gate on,
-  //    the post file on the PR branch is re-validated here, and a miss
-  //    WITHHOLDS the merge for a human (the same posture as the pin/
-  //    eligibility withholds above). Off → no-op.
+  // 3.55 Licensed-photo contract at the HEAD for identification posts:
+  //    re-validates committed licensed-library photos on the PR branch as the
+  //    merge will carry them, withholding the merge for a human on a miss.
+  //    Non-identification posts pass immediately.
   //    (rewrite_title_meta PRs never reach this step: the metadata lane is
   //    withheld for a human merge above — `awaiting_human_merge_metadata_lane`.)
   let bodyImagesBaseSha = null;

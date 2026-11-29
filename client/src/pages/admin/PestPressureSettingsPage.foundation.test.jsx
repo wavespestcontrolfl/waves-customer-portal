@@ -187,4 +187,58 @@ describe("Pest Pressure score actions and refreshes", () => {
     expect(screen.getByText("Rescored customer")).toBeInTheDocument();
     expect(screen.queryByText("Synthetic customer")).not.toBeInTheDocument();
   });
+
+  it("validates negative weights, blank frequency windows, overlapping trend thresholds, and formats server errors cleanly", async () => {
+    mount();
+    const saveBtn = await screen.findByRole("button", { name: /Save changes/ });
+    expect(saveBtn).not.toBeDisabled();
+
+    // Negative weight + compensating positive weight totals 100%, must still be rejected.
+    fireEvent.change(screen.getByLabelText("Client-reported activity"), { target: { value: "-10" } });
+    fireEvent.change(screen.getByLabelText("Technician-observed activity"), { target: { value: "65" } });
+    expect(screen.getByText("Component weights cannot be negative.")).toBeInTheDocument();
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Client-reported activity"), { target: { value: "25" } });
+    fireEvent.change(screen.getByLabelText("Technician-observed activity"), { target: { value: "30" } });
+    expect(saveBtn).not.toBeDisabled();
+
+    // Overlapping stableBand vs increasingFrom must be rejected.
+    fireEvent.change(screen.getByLabelText("Stable band (± from zero)"), { target: { value: "0.5" } });
+    expect(screen.getByText(/Trend thresholds must not overlap/)).toBeInTheDocument();
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Stable band (± from zero)"), { target: { value: "0.4" } });
+    expect(saveBtn).not.toBeDisabled();
+
+    // Blank frequency window must be rejected.
+    const monthlyInputs = screen.getAllByLabelText("Monthly");
+    fireEvent.change(monthlyInputs[0], { target: { value: "" } });
+    expect(screen.getByText(/Every service frequency window must be a positive number of days/)).toBeInTheDocument();
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(monthlyInputs[0], { target: { value: "35" } });
+    expect(saveBtn).not.toBeDisabled();
+
+    // Server error array formats cleanly (no raw JSON.stringify or "invalid_input").
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => (
+      String(url) === "/api/admin/pest-pressure/config" && options?.method === "PUT"
+        ? response({ error: "invalid_input", errors: [{ field: "weights", message: "Must total 100" }] }, 400)
+        : base(url, options)
+    ));
+    fireEvent.click(saveBtn);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("weights: Must total 100");
+    expect(alert.textContent).not.toContain("[{");
+    expect(alert.textContent).not.toContain("invalid_input");
+  });
+
+  it("clears token and redirects with ?next= on 401", async () => {
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => "expired-pp", removeItem, length: 0, key: () => null });
+    const loc = { pathname: "/admin/settings/pest-pressure", search: "", hash: "", href: "" };
+    vi.stubGlobal("location", loc);
+    fetch.mockImplementation(async () => response({ error: "Expired" }, 401));
+    mount();
+    await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
+    expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings/pest-pressure")}`);
+  });
 });

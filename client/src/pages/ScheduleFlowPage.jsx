@@ -1052,11 +1052,11 @@ function rescheduleHeroStory(data) {
 }
 
 // "Our best times for you": hidden while an AI search narrows the calendar
-// (except under the re-service rank profile; see the comment at the prop) and
-// on a page waiting for the customer's pick, whose times card already lists
-// the ranked times.
-function pickerRankedSlots(availability, aiFiltered, pickView) {
-  if (pickView || (aiFiltered && availability?.rank_profile !== 'reservice')) return null;
+// (except on the re-service flow, whose search response carries the ranked
+// strip over the searched window) and on a page waiting for the customer's
+// pick, whose times card already lists the ranked times.
+function pickerRankedSlots(availability, aiFiltered, pickView, flow) {
+  if (pickView || (aiFiltered && flow !== 'reservice')) return null;
   return availability?.slots;
 }
 
@@ -1211,8 +1211,8 @@ function AlreadyBookedCard({ lane }) {
 }
 
 // Posts VisitPrepPhotoForm's FormData to the re-service photo route for the
-// visit just booked (GATE_RESERVICE_PHOTOS). Same error shape as
-// AppointmentPage's submitVisitPrepPhotos so the form maps it the same way.
+// visit just booked. Same error shape as AppointmentPage's
+// submitVisitPrepPhotos so the form maps it the same way.
 async function submitReservicePhotos(token, visitId, formData) {
   const res = await fetch(`${API_BASE}/public/reservice/${token}/visits/${visitId}/photos`, {
     method: 'POST',
@@ -1268,8 +1268,8 @@ function ReserviceSuccessCard({ result }) {
           </a>
         ) : null}
       </Card>
-      {/* GATE_RESERVICE_PHOTOS: key absent (gate off) renders nothing — the
-          success card is unchanged. Photos are optional. */}
+      {/* Key absent (GATE_VISIT_PREP_PHOTOS off or visit ineligible) renders
+          nothing — the success card is unchanged. Photos are optional. */}
       {prepPhotos?.visitId ? (
         <Card data-testid="reservice-photos-card">
           <VisitPrepPhotoForm
@@ -1301,9 +1301,7 @@ function ReserviceCoveredView({ data }) {
 
 // Hero (eyebrow → title → intro) plus the "what needs another look"
 // card: the lane choice when more than one plan family is bookable, the
-// optional one-tap pest chips (GATE_RESERVICE_PEST_CHIPS — data.pestChoices
-// absent entirely while the gate is dark, so this renders nothing extra),
-// and the details line the tech preps from.
+// one-tap pest chips, and the required details line the tech preps from.
 function ReserviceHero({
   data, bookableLanes, selectedLane, onSelectLane, details, onDetails,
   selectedPests, onTogglePest, submitting = false,
@@ -1394,15 +1392,8 @@ function ReserviceHero({
           </div>
         ) : null}
         <label htmlFor="reservice-details" style={{ display: 'block', fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-          {data?.detailsRequired ? (
-            // GATE_RESERVICE_DETAILS_REQUIRED (owner 2026-10-02): any text
-            // counts; a pest chip alone does not replace the box.
-            <>{pestChoices ? 'Tell us a little more' : 'What are you seeing?'} <span style={{ fontWeight: 500, color: S.body }}>(helps your tech come prepared)</span></>
-          ) : pestChoices ? (
-            <>Anything else? <span style={{ fontWeight: 500, color: S.body }}>(optional)</span></>
-          ) : (
-            <>What are you seeing? <span style={{ fontWeight: 500, color: S.body }}>(optional — helps your tech prep)</span></>
-          )}
+          {pestChoices ? 'Tell us a little more' : 'What are you seeing?'}{' '}
+          <span style={{ fontWeight: 500, color: S.body }}>(helps your tech come prepared)</span>
         </label>
         <textarea
           id="reservice-details"
@@ -1411,8 +1402,8 @@ function ReserviceHero({
           onChange={(e) => onDetails(e.target.value)}
           maxLength={400}
           rows={2}
-          required={!!data?.detailsRequired}
-          aria-required={data?.detailsRequired ? 'true' : undefined}
+          required
+          aria-required="true"
           placeholder="Ants are back along the kitchen window"
           style={{
             width: '100%', boxSizing: 'border-box', resize: 'vertical',
@@ -1865,11 +1856,11 @@ const FLOWS = {
     },
     Hero: ReserviceHero,
     Success: ({ result }) => <ReserviceSuccessCard result={result} />,
-    canConfirm: ({ lane, data, details }) => !!lane && (!data?.detailsRequired || !!details?.trim()),
-    actionLabel: ({ submitting, lane, data, details }) => {
+    canConfirm: ({ lane, details }) => !!lane && !!details?.trim(),
+    actionLabel: ({ submitting, lane, details }) => {
       if (submitting) return 'Booking…';
       if (!lane) return 'Pick what needs another look above';
-      if (data?.detailsRequired && !details?.trim()) return 'Tell us what you’re seeing above';
+      if (!details?.trim()) return 'Tell us what you’re seeing above';
       return `Book ${'→'} free`;
     },
     payload: ({ slot, lane, details, pests }) => ({
@@ -1877,12 +1868,10 @@ const FLOWS = {
       date: slot.date,
       start_time: slot.start_time,
       details: details.trim() || undefined,
-      // Only sent when at least one chip is selected (GATE_RESERVICE_PEST_CHIPS
-      // absent/off customers never see chips, so this is always undefined then).
+      // Only sent when at least one chip is selected.
       ...(pests && pests.length ? { pests } : {}),
     }),
     // ALREADY_BOOKED / NOT_ELIGIBLE: office booked one, plan lapsed.
-    // DETAILS_REQUIRED: GATE_RESERVICE_DETAILS_REQUIRED flipped on after load.
     stateChangedCodes: ['ALREADY_BOOKED', 'NOT_ELIGIBLE', 'DETAILS_REQUIRED'],
     stateChangedMessage: 'Your re-service options just updated — here is the latest.',
     pickedNote: () => null,
@@ -2012,9 +2001,9 @@ function ScheduleFlowPage({ flow }) {
   // the filter — a stale "Two openings Tuesday afternoon" line must not sit
   // above the unfiltered calendar.
   const [aiSession, setAiSession] = useState(0);
-  // Re-service only: which plan family, the optional details line, and any
-  // one-tap pest chips selected (GATE_RESERVICE_PEST_CHIPS). Chips are kept
-  // per lane, so a lawn selection can never ride into a pest booking.
+  // Re-service only: which plan family, the required details line, and any
+  // one-tap pest chips selected. Chips are kept per lane, so a lawn selection
+  // can never ride into a pest booking.
   const [selectedLane, setSelectedLane] = useState(null);
   const [details, setDetails] = useState('');
   const [pestsByLane, setPestsByLane] = useState({});
@@ -2646,22 +2635,13 @@ function ScheduleFlowPage({ flow }) {
         <SchedulePicker
           availability={data?.availability}
           // Every other flow hides "Our best times for you" once an AI
-          // search narrows the calendar. Re-service (GATE_RESERVICE_RANK_AFTER_NEW,
-          // Codex r2 P2 on #4926) keeps its ranked strip visible for search
-          // results too — find-slots' response carries the SAME rankProfile-
-          // ranked `availability.slots` GET does, over the searched window,
-          // so hiding it here was throwing away the whole point of the
-          // profile for the one search a customer is most likely to run.
-          // Keyed on `availability.rank_profile` (stamped by
-          // reservice-public.js's reserviceAvailabilityPayload ONLY while
-          // the gate is actually live — never on flow==='reservice' alone),
-          // so the kill switch genuinely restores the old post-search UI
-          // instead of leaving this exception permanently on for the route
-          // (pre-push audit r3 P1 on #4926).
-          // A visit waiting for the customer's pick lists its ranked times in
-          // the card above, so the strip would only repeat them
+          // search narrows the calendar. Re-service keeps its ranked strip
+          // visible for search results too — find-slots' response carries the
+          // same rankProfile-ranked `availability.slots` GET does, over the
+          // searched window. A visit waiting for the customer's pick lists its
+          // ranked times in the card above, so the strip would only repeat them
           // (pickerRankedSlots).
-          rankedSlots={pickerRankedSlots(data?.availability, aiFiltered, pickView)}
+          rankedSlots={pickerRankedSlots(data?.availability, aiFiltered, pickView, flow)}
           selectedDate={selectedDay?.date || null}
           onSelectDay={(date) => {
             setSelectedDate(date);

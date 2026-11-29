@@ -306,7 +306,7 @@ async function bookingContext(estimate, { conn = db } = {}) {
 function bookingRange(config, now = new Date()) {
   const { etDateString, addETDays } = require('../utils/datetime-et');
   return {
-    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 1)),
+    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 0)),
     rangeTo: etDateString(addETDays(now, config.advance_days_max ?? 14)),
   };
 }

@@ -187,6 +187,15 @@ Rules in v4.3:
    separate application discount service at its integration boundary.
    `validateEstimateDiscounts` is retired and returns no warnings; margin
    reporting remains the operator signal described above.
+5. **Lawn minimum per application (owner ruling 2026-11-28, new quotes
+   only).** A recurring residential lawn never nets under
+   `LAWN_PRICING_V2.minimumPerVisitAfterDiscount` ($55) an application after
+   the tier % and any typed discount. The DISCOUNTED price is clamped at the
+   minimum; the crossed-out list stays the real list price (it is only lifted
+   when the market list itself is under $55 an application). The customer card
+   says "$55/application minimum applies". Quotes saved Nov 6-28 (#7709) replay
+   the old behavior (list inflated until list x discount lands on $55) through
+   the `legacyLawnMinRaiseList` stamp, so no saved quote or live price moves.
 
 **Open question (v4.4 backlog).** Do we want to formalize an explicit
 composite cap and validation policy in the application discount integration?

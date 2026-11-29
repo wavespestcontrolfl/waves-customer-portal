@@ -2202,9 +2202,9 @@ async function callHandler(req, res, next) {
     // whether the UI linked the commitment (card) or the source call (the
     // existing Call Log action). Pre-policy attempts keep the legacy proof.
     // Who placed it, from the verified session, never the body: the callback
-    // spam settlement (GATE_CALLBACK_SPAM_CLOSES_PARENT) closes a voicemail's
-    // admin triage cards only on a callback an ADMIN placed, so a technician
-    // who can reach this route cannot settle admin review through it.
+    // spam settlement closes a voicemail's admin triage cards only on a
+    // callback an ADMIN placed, so a technician who can reach this route
+    // cannot settle admin review through it.
     const placedBy = { placed_by: req.technicianId, placed_by_role: req.techRole };
     // A commitment callback carries BOTH links: relatedCallId is set from the
     // promise row (authoritative, never the body) once it is locked below, so
@@ -3713,12 +3713,12 @@ async function emailReviewAskNow(primaryId) {
     const error = EMAIL_LEG_REASONS[copy?.reason] || 'Review request email could not be sent';
     return { status: 409, body: { error, outcome: 'blocked', reason: copy?.reason || null } };
   }
-  const ask = await ReviewService.sendGatedAsk({ customerId: primaryId, channel: 'email', triggeredBy: 'admin', strictChannel: true });
+  const ask = await ReviewService.sendGatedAsk({ customerId: primaryId, channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true });
   if (ask.outcome === 'sent') {
     const firstName = await emailContactFirstName(primaryId);
     return { status: 200, body: { kind: 'review_request', channel: 'email', sent: true, requestId: ask.requestId, firstName } };
   }
-  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY'].includes(ask.code)) {
+  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY', 'REVIEW_SEND_UNRESOLVED'].includes(ask.code)) {
     return { status: ask.httpStatus || 409, body: { error: ask.reason, outcome: 'blocked', code: ask.code, nextAllowedAt: ask.nextAllowedAt } };
   }
   const outcomeReasons = {

@@ -90,15 +90,6 @@ function hasCoords(stop) {
     && Number(stop.lat) !== 0 && Number(stop.lng) !== 0;
 }
 
-/** GATE_COMBO_ROUTE_CHECK: dark unless set, read at call time. On, a caller
- *  that moves a WHOLE visit (`unit: true`) gets the visit placed as one stop
- *  instead of `route_unverified`, and a caller that separates one service
- *  first (`alone: true`) gets that service checked as a single visit. Off,
- *  both are ignored: byte-identical. */
-function comboRouteCheckLive() {
-  return gateEnvValue('GATE_COMBO_ROUTE_CHECK');
-}
-
 // Staff route insertion (owner 2026-10-25, "go" + "save order"), capacity mode
 // off only: a staff check of a MOVED visit tries it at every place in the
 // technician's stored order instead of after the last numbered stop, and the
@@ -178,19 +169,18 @@ async function loadVisitSiblings(conn, target, serviceId) {
 
 /** What a grouped target becomes for a caller that says how it moves: the
  *  whole visit as one target (`unit`), the tapped service split off
- *  (`alone`), or null — gate off, neither asked, or not certifiable — which
- *  leaves it `grouped`. */
+ *  (`alone`), or null — neither asked, or not certifiable — which leaves it
+ *  `grouped`. */
 async function resolveMovedVisitTarget(conn, { target, stored, serviceId, unit, alone }) {
-  if (!comboRouteCheckLive()) return null;
   if (unit) return foldVisitUnit(target, stored, await loadVisitSiblings(conn, target, serviceId));
   return alone ? resolveSeparatedTarget(conn, target, serviceId) : null;
 }
 
-/** The tapped service as a single visit once it is split off, or null (gate
- *  off, or the visit would still hold two or more services afterwards: the
- *  remainder is then a shared stop of its own, which this check does not
- *  model, so the answer stays unverified). It carries its own service as
- *  `memberServices`, so the technician capability checks cover it. */
+/** The tapped service as a single visit once it is split off, or null (when
+ *  the visit would still hold two or more services afterwards: the remainder
+ *  is then a shared stop of its own, which this check does not model, so the
+ *  answer stays unverified). It carries its own service as `memberServices`,
+ *  so the technician capability checks cover it. */
 async function resolveSeparatedTarget(conn, target, serviceId) {
   const others = await conn('scheduled_services').where({ visit_id: target.visit_id })
     .whereNot('id', serviceId).whereNotIn('status', TERMINAL_ROW_STATUSES).select('id');
@@ -1884,5 +1874,5 @@ module.exports = {
   prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, persistCapacityAllocation, capacityError,
   placeMovedVisit, INSERTION_MARGIN_MINUTES, hasInsertionIncompatibleRow,
   blockedIntervalsFor, loadDayScheduleBlocks,
-  _internals: { clockOrder, storedOrderStale, groupRouteStops, arrivalExceedsGrace, foldVisitUnit, comboRouteCheckLive, buildPlacementTarget, laterStopTooTight, insertsInClockOrder, staffSaveTravel, pickedShiftEnd, verifyPlacedNeighbours },
+  _internals: { clockOrder, storedOrderStale, groupRouteStops, arrivalExceedsGrace, foldVisitUnit, buildPlacementTarget, laterStopTooTight, insertsInClockOrder, staffSaveTravel, pickedShiftEnd, verifyPlacedNeighbours },
 };

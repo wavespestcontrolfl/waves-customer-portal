@@ -3408,17 +3408,18 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6ATkMljQd-M-icQpoFZud3CGMSCYzpz5lCt6WKXAYL4",
+      "reviewedFingerprint": "Yh16yB7NPl9G_Dk05r3Mdlvyb_XF06dGs2lbEqIWxmo",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
+        "client/src/pages/admin/EstimateToolViewV2.setup-fee-waiver.test.jsx",
         "server/tests/calculate-estimate-move-waiver.test.js",
         "client/src/pages/admin/EstimateToolViewV2.first-visit-discount.test.jsx",
         "server/tests/estimate-first-visit-discount.test.js"
       ],
       "exception": {
-        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level operatorFirstVisitDiscount ({ amount, label, internalReason }, admin-only with non-empty reason) alongside lead so the builder previews a first-bill-only dollar discount identically to save.",
-        "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds one optional admin-only preview discount field and no new domain operation or permission."
+        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save.",
+        "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds optional admin-only preview fields and no new domain operation or permission."
       }
     },
     {
@@ -3600,7 +3601,7 @@
       "module": "PestPressureSettingsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PestPressureSettingsPage.jsx",
-        "line": 39,
+        "line": 49,
         "handler": "adminFetch"
       },
       "operation": {
@@ -3609,7 +3610,12 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "dT0ZI3WtMO2k9gOu_hU-koZUmGZA4WLenzuaVe_fMZE",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "SsSAXX1OqjidvhuNKI_XgC1l9dsVnlKxyt1SUdFfzXw",
+      "exception": {
+        "review": "Track 3 auth/settings hardening (PR fix/audit-auth-settings-health): client/src/pages/admin/PestPressureSettingsPage.jsx adminFetch wrapper now captures sentToken before fetch and delegates HTTP 401 responses to handleAdminUnauthorized(sentToken) to clear staff device data and preserve ?next=.",
+        "reason": "Page-local HTTP transport wrapper that delegates to individual admin endpoints; not a standalone Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
     },
     {
       "id": "15cd8691bc3beac25f1d3816",
@@ -12011,7 +12017,7 @@
       "module": "IntegrationHealthSection.jsx",
       "ui": {
         "file": "client/src/components/admin/IntegrationHealthSection.jsx",
-        "line": 21,
+        "line": 19,
         "handler": "adminFetch"
       },
       "operation": {
@@ -12020,7 +12026,12 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "3OlXBmVvw8LArVHFTAEj52ADQ22EGUwdj1Oj4ZFupIE",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3I47dSQce2gGGHRcpbS5E4BC9saJ3wU_wrlOzlM6pYs",
+      "exception": {
+        "review": "Track 3 auth/settings hardening (PR fix/audit-auth-settings-health): client/src/components/admin/IntegrationHealthSection.jsx adminFetch wrapper now captures sentToken before fetch and delegates HTTP 401 responses to handleAdminUnauthorized(sentToken) to clear staff device data and preserve ?next=.",
+        "reason": "Page-local HTTP transport wrapper that delegates to individual admin endpoints; not a standalone Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
     },
     {
       "id": "4a813e37f0617c35eff2cbce",
@@ -13159,7 +13170,7 @@
       "module": "SettingsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SettingsPage.jsx",
-        "line": 50,
+        "line": 68,
         "handler": "adminFetch"
       },
       "operation": {
@@ -13168,7 +13179,12 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "3OlXBmVvw8LArVHFTAEj52ADQ22EGUwdj1Oj4ZFupIE",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3I47dSQce2gGGHRcpbS5E4BC9saJ3wU_wrlOzlM6pYs",
+      "exception": {
+        "review": "Track 3 auth/settings hardening (PR fix/audit-auth-settings-health): client/src/pages/admin/SettingsPage.jsx adminFetch wrapper now captures sentToken before fetch and delegates HTTP 401 responses to handleAdminUnauthorized(sentToken) to clear staff device data and preserve ?next=.",
+        "reason": "Page-local HTTP transport wrapper that delegates to individual admin endpoints; not a standalone Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
     },
     {
       "id": "51489ab77165219b7eaa2f40",
@@ -29980,7 +29996,7 @@
       "module": "SettingsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SettingsPage.jsx",
-        "line": 505,
+        "line": 590,
         "handler": "commit"
       },
       "operation": {
@@ -29989,9 +30005,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_exception",
-      "reviewedFingerprint": "aiuiZjxd26Ovv1-obKxNp9kz2NlF-gNgwzmkopcIpns",
+      "reviewedFingerprint": "loxKVgt_n6aJELXumnbfQ-Q3VkZR-JSWeOPkL72t7Sk",
       "exception": {
-        "review": "Settings → Advanced → Features gate switch (GATE_SETTINGS_GATE_FLIP, owner 2026-11-06): exact request reviewed with server/routes/admin-settings.js, server/tests/admin-settings-gates-route.test.js and client SettingsPage.foundation.test.jsx.",
+        "review": "Settings → Advanced → Features gate switch (GATE_SETTINGS_GATE_FLIP, owner 2026-11-06): exact request reviewed with server/routes/admin-settings.js, server/tests/admin-settings-gates-route.test.js and client SettingsPage.foundation.test.jsx. Hardened in fix/audit-auth-settings-health: commit payload optionally carries overrideBlackout and overrideReason when an active ET restart blackout window requires an audited override.",
         "reason": "Owner-only (requireFullAccess) page path over the SAME write the Intelligence Bar already offers as set_railway_gate (ops-tools.js): preview records a set_railway_gate pending action, commit claims it with PendingActions.claimForConfirm and runs the bar executor. Parity is the existing set_railway_gate tool."
       }
     },
@@ -33611,7 +33627,7 @@
       "module": "ToolHealthPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ToolHealthPage.jsx",
-        "line": 22,
+        "line": 36,
         "handler": "adminFetch"
       },
       "operation": {
@@ -33620,7 +33636,12 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "9wsFVuOQWqk5sxjO9ZYN0D8VmGgFLJuSIfPFbhiasPU",
+      "exception": {
+        "review": "Track 3 auth/settings hardening (PR fix/audit-auth-settings-health): client/src/pages/admin/ToolHealthPage.jsx adminFetch wrapper now captures sentToken before fetch and delegates HTTP 401 responses to handleAdminUnauthorized(sentToken) to clear staff device data and preserve ?next=.",
+        "reason": "Page-local HTTP transport wrapper that delegates to individual admin endpoints; not a standalone Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
     },
     {
       "id": "cc75e7ce2751c4054634ba6a",
@@ -42622,6 +42643,66 @@
       "exception": {
         "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look approve-and-send (owner 2026-11-29 \"do these 4\", 100% dark behind GATE_ESTIMATE_SECOND_LOOK): admin-only POST /api/admin/estimates/second-look/approve protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Refuses 409 while gate is off; when live, requires explicit checkbox selection + inline confirmation, atomically claims rows, silently extends 14 days (zero SMS), and sends estimate.second_look via EmailTemplateLibrary.",
         "reason": "Owner approve-first bulk customer email send stays explicitly on the Second-Look review panel with price-review flags and inline confirmation; never exposed as an Intelligence Bar action."
+      }
+    },
+    {
+      "id": "ffe80d283d73d55fd73c639c",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/lib/adminAuth.js",
+        "line": 113,
+        "handler": "notifyServerLogout"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/auth/logout",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "CuI-YL2INS9AXxW36Ik80ELLoDwOMd4Rdh7wfMGw584",
+      "exception": {
+        "review": "Track 3 auth hardening (PR fix/audit-auth-settings-health): client/src/lib/adminAuth.js notifyServerLogout calls POST /api/admin/auth/logout with keepalive before deleting waves_admin_token so the server clears HttpOnly waves_staff_device and disconnects live sockets. Covered by server/tests/staff-mfa-routes.test.js and client logout tests.",
+        "reason": "Staff session sign-out transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "b63066f532e62194fccbfe94",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/AdminTwoStepPage.jsx",
+        "line": 446,
+        "handler": "handleGoogleReauth"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/login",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "QGLzgYr5xUB8xNzSQVmPUvJuNonISINkVOVwmo8qfkg",
+      "exception": {
+        "review": "Track 3 Google-only staff MFA hardening (PR fix/audit-auth-settings-health): client/src/pages/AdminTwoStepPage.jsx handleGoogleReauth navigates to /admin/login?next=%2Fadmin%2Ftwo-step when Google re-authentication returns an MFA challenge. Covered by client/src/pages/AdminTwoStepPage.test.jsx.",
+        "reason": "Page navigation back to staff sign-in during self-service two-step re-authentication; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "92d7ae60692c6d320b0baeed",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/lib/adminAuth.js",
+        "line": 144,
+        "handler": "releaseWebPushOnSignOut"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/push/unsubscribe",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "azUv6ml2KhfNl_gByz_gbFrWHEb5am7tphPbj1ySFjw",
+      "exception": {
+        "review": "Track 3 auth hardening (PR fix/audit-auth-settings-health): client/src/lib/adminAuth.js releaseWebPushOnSignOut posts the active service-worker push endpoint to POST /api/admin/push/unsubscribe with keepalive and unsubscribes locally before sign-out clears the token, preventing cross-account Web Push leaks on shared browsers. Covered by server/tests/admin-push-session-version.test.js and client logout tests.",
+        "reason": "Browser Web Push sign-out cleanup helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
       }
     }
   ],

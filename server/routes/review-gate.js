@@ -4,6 +4,7 @@ const rateLimit = require('express-rate-limit');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { noStore } = require('../middleware/no-store');
+const { rateLimitKey } = require('../middleware/rate-limit-key');
 
 // Token-keyed review pages carry the customer's name and service history —
 // keep them out of caches and search indexes.
@@ -32,6 +33,7 @@ const directLinkLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: rateLimitKey,
   // Absolute portal origin, same as the in-handler fallback — a root-relative
   // /rate resolves on the API origin (404) in a split-origin deploy
   // (codex #3285 r5).
@@ -70,7 +72,7 @@ const reviewPageLimiter = rateLimit({
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: require('../middleware/rate-limit-key').rateLimitKey,
+  keyGenerator: rateLimitKey,
   message: { error: 'Too many requests — please slow down.' },
 });
 

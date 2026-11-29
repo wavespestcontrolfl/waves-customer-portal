@@ -27,7 +27,6 @@ function createDbMock(initialRows = {}) {
   const state = {
     rows: {
       review_incentive_payouts: [],
-      service_records: [],
       scheduled_services: [],
       review_requests: [],
       google_reviews: [],
@@ -35,6 +34,11 @@ function createDbMock(initialRows = {}) {
       technicians: [],
       activity_log: [],
       ...initialRows,
+      // Mirror Postgres column default (`service_records.status DEFAULT 'completed'`)
+      // while preserving explicit statuses (including null/cancelled/in_progress).
+      service_records: (initialRows.service_records || []).map((row) => (
+        Object.prototype.hasOwnProperty.call(row, 'status') ? row : { status: 'completed', ...row }
+      )),
     },
   };
 
@@ -47,8 +51,42 @@ function createDbMock(initialRows = {}) {
     return row[key];
   }
 
+  function compareOrders(a, b, orders) {
+    for (const spec of orders) {
+      const key = typeof spec === 'string' ? spec : spec.column;
+      const dir = typeof spec === 'string' ? 'asc' : (spec.order || 'asc');
+      const nulls = typeof spec === 'object' ? spec.nulls : null;
+      const av = valueFor(a, key);
+      const bv = valueFor(b, key);
+      if (av === bv) continue;
+      if (av == null || bv == null) {
+        if (nulls === 'last') return av == null ? 1 : -1;
+        if (nulls === 'first') return av == null ? -1 : 1;
+        return av == null ? 1 : -1;
+      }
+      const result = av > bv ? 1 : -1;
+      return dir === 'desc' ? -result : result;
+    }
+    return 0;
+  }
+
   function filteredRows(query) {
     let rows = [...(state.rows[query.table] || [])];
+    if (query.joins && query.joins.includes('google_reviews') && query.table === 'review_incentive_payouts') {
+      rows = rows.map((row) => {
+        const gr = row.google_review_id
+          ? (state.rows.google_reviews || []).find((g) => g.id === row.google_review_id)
+          : null;
+        return {
+          ...row,
+          __joined_gr: gr || null,
+          review_star_rating: gr?.star_rating ?? row.review_star_rating ?? null,
+          review_text: gr?.review_text ?? row.review_text ?? null,
+          review_missing_since: gr?.missing_since ?? row.review_missing_since ?? null,
+          review_link_source: gr?.link_source ?? row.review_link_source ?? null,
+        };
+      });
+    }
     rows = rows.filter((row) => query.equals.every(([key, value]) => valueFor(row, key) === value));
     rows = rows.filter((row) => query.notEquals.every(([key, value]) => valueFor(row, key) !== value));
     rows = rows.filter((row) => query.notNull.every((key) => valueFor(row, key) != null));
@@ -67,15 +105,8 @@ function createDbMock(initialRows = {}) {
     if (query.rawOrder) {
       rows.sort((a, b) => query.rawOrder(a) - query.rawOrder(b) || String(a.last_name || '').localeCompare(String(b.last_name || '')));
     }
-    if (query.order) {
-      const [key, dir] = query.order;
-      rows.sort((a, b) => {
-        const av = valueFor(a, key);
-        const bv = valueFor(b, key);
-        if (av === bv) return 0;
-        const result = av > bv ? 1 : -1;
-        return dir === 'desc' ? -result : result;
-      });
+    if (query.orders && query.orders.length) {
+      rows.sort((a, b) => compareOrders(a, b, query.orders));
     }
     return query.limitValue ? rows.slice(0, query.limitValue) : rows;
   }
@@ -89,12 +120,13 @@ function createDbMock(initialRows = {}) {
       nulls: [],
       ops: [],
       ins: [],
+      joins: [],
       rawFilters: [],
       // Raw OR clauses are pass-throughs (the mock does not model the
       // customer search's LIKE group); their SQL + bindings are captured so
       // a test can assert what the search binds.
       rawWheres: [],
-      order: null,
+      orders: [],
       limitValue: null,
       where(arg, op, value) {
         if (typeof arg === 'function') {
@@ -122,18 +154,45 @@ function createDbMock(initialRows = {}) {
       whereIn(column, values) { this.ins.push([column, values]); return this; },
       whereNotNull(column) { this.notNull.push(column); return this; },
       whereNull(column) { this.nulls.push(column); return this; },
-      whereRaw(sql) {
+      whereRaw(sql, bindings = []) {
+        const text = String(sql);
         // Recognized raw clauses become row predicates; anything else is a
         // pass-through (matches the google-business-sync mock convention).
-        if (String(sql).includes("link_source NOT IN ('manual_no_visit', 'click_auto')")) {
+        if (text.includes("link_source NOT IN ('manual_no_visit', 'click_auto')")) {
           this.rawFilters.push((row) => row.link_source == null || !['manual_no_visit', 'click_auto'].includes(row.link_source));
+        }
+        if (text.includes("template_key NOT IN")) {
+          const { isAskTemplate } = require('../services/review-outreach-templates');
+          this.rawFilters.push((row) => isAskTemplate(row.template_key));
+        }
+        if (text.includes('sms_sent_at IS NOT NULL OR sent_at IS NOT NULL')) {
+          this.rawFilters.push((row) => row.sms_sent_at != null || row.sent_at != null);
+        }
+        if (text.includes('LEAST(sms_sent_at, sent_at) <=')) {
+          const bound = new Date(bindings[0]).getTime();
+          this.rawFilters.push((row) => {
+            const times = [row.sms_sent_at, row.sent_at].filter(Boolean).map((v) => new Date(v).getTime());
+            return times.length > 0 && Math.min(...times) <= bound;
+          });
+        }
+        if (text.includes('gr.missing_since IS NULL AND COALESCE(gr.star_rating, 0) >=')) {
+          const minRating = Number(bindings[0]) || 1;
+          this.rawFilters.push((row) => {
+            if (row.status === 'paid' || !row.google_review_id) return true;
+            const gr = row.__joined_gr;
+            return Boolean(gr && gr.missing_since == null && Number(gr.star_rating || 0) >= minRating);
+          });
         }
         return this;
       },
       forUpdate() { return this; },
-      leftJoin() { return this; },
+      leftJoin(table) { this.joins.push(tableName(table)); return this; },
       select() { return this; },
-      orderBy(column, direction = 'asc') { this.order = [column, direction]; return this; },
+      orderBy(column, direction = 'asc') {
+        if (Array.isArray(column)) this.orders.push(...column);
+        else this.orders.push({ column, order: direction });
+        return this;
+      },
       orderByRaw(sql) {
         // The attribution search's service-proximity ORDER BY becomes a row
         // sort: customers with a service_records / completed scheduled_services
@@ -171,8 +230,17 @@ function createDbMock(initialRows = {}) {
       },
       async update(patch) {
         const rows = filteredRows(this);
-        rows.forEach((row) => Object.assign(row, patch));
+        rows.forEach((row) => {
+          const target = (state.rows[this.table] || []).find((r) => r.id === row.id) || row;
+          Object.assign(target, patch);
+        });
         return rows.length;
+      },
+      async del() {
+        const matched = new Set(filteredRows(this).map((r) => r.id));
+        const before = (state.rows[this.table] || []).length;
+        state.rows[this.table] = (state.rows[this.table] || []).filter((r) => !matched.has(r.id));
+        return before - state.rows[this.table].length;
       },
       then(resolve, reject) {
         return Promise.resolve(filteredRows(this)).then(resolve, reject);
@@ -182,6 +250,7 @@ function createDbMock(initialRows = {}) {
   }
 
   const conn = jest.fn(makeQuery);
+  conn.raw = jest.fn((sql) => sql);
   conn.fn = { now: jest.fn(() => new Date('2026-06-01T12:00:00.000Z')) };
   // The payout money boundary runs its liveness check + insert in one
   // transaction (row-locked in prod); the mock passes the same conn through.
@@ -1532,5 +1601,224 @@ describe('monthly cap policy (owner 2026-11-20 D4)', () => {
     for (const bad of ['2026-02-31', '2026-11-01T09:00:00', '2026-03-01T00:00', '2026-03-01T25:00:00Z', '2026-03-01T10:00:00+25:00', 'junk', 5, {}, null]) {
       expect([String(bad), parse(bad)]).toEqual([String(bad), null]);
     }
+  });
+});
+
+describe('review incentive audit fixes (removed/downgraded payouts, strict policy, attribution, manual_no_visit)', () => {
+  const highPolicy = {
+    enabled: true,
+    amountCents: 1500,
+    currency: 'USD',
+    eligibleSources: ['google_review'],
+    minRating: 4,
+    requireCustomerMatchForGoogle: true,
+  };
+
+  test('getDashboard excludes unpaid payouts for removed or rating-dropped reviews, keeps paid rows immutable, and keeps unattributedGoogleReviews accurate', async () => {
+    const now = new Date('2026-06-15T15:00:00.000Z');
+    const conn = createDbMock({
+      technicians: [{ id: 'tech-1', name: 'Sample Tech' }],
+      customers: [{ id: 'c1', first_name: 'Sam', last_name: 'One' }],
+      google_reviews: [
+        // Live eligible review with unpaid payout -> included
+        { id: 'gr-live', customer_id: 'c1', reviewer_name: 'Sam One', star_rating: 5, review_created_at: '2026-06-10T15:00:00.000Z', missing_since: null },
+        // Removed review with unpaid payout -> excluded
+        { id: 'gr-removed-unpaid', customer_id: 'c1', reviewer_name: 'Gone Unpaid', star_rating: 5, review_created_at: '2026-06-11T15:00:00.000Z', missing_since: '2026-06-12T15:00:00.000Z' },
+        // Rating-dropped review (2 stars < minRating 4) with unpaid payout -> excluded
+        { id: 'gr-dropped-unpaid', customer_id: 'c1', reviewer_name: 'Drop Unpaid', star_rating: 2, review_created_at: '2026-06-11T16:00:00.000Z', missing_since: null },
+        // Removed review whose payout was ALREADY PAID -> paid row stays visible & immutable
+        { id: 'gr-removed-paid', customer_id: 'c1', reviewer_name: 'Gone Paid', star_rating: 5, review_created_at: '2026-06-09T15:00:00.000Z', missing_since: '2026-06-13T15:00:00.000Z' },
+        // Live eligible unattributed review -> must still count as 1 unattributed despite gr-removed-paid being in payouts!
+        { id: 'gr-unattr', customer_id: null, reviewer_name: 'New Reviewer', star_rating: 5, review_created_at: '2026-06-14T15:00:00.000Z', missing_since: null },
+      ],
+      review_incentive_payouts: [
+        { id: 'p-live', technician_id: 'tech-1', customer_id: 'c1', google_review_id: 'gr-live', source: 'google_review', amount_cents: 1500, status: 'earned', earned_at: new Date('2026-06-10T15:00:00.000Z') },
+        { id: 'p-removed-unpaid', technician_id: 'tech-1', customer_id: 'c1', google_review_id: 'gr-removed-unpaid', source: 'google_review', amount_cents: 1500, status: 'earned', earned_at: new Date('2026-06-11T15:00:00.000Z') },
+        { id: 'p-dropped-unpaid', technician_id: 'tech-1', customer_id: 'c1', google_review_id: 'gr-dropped-unpaid', source: 'google_review', amount_cents: 1500, status: 'earned', earned_at: new Date('2026-06-11T16:00:00.000Z') },
+        { id: 'p-removed-paid', technician_id: 'tech-1', customer_id: 'c1', google_review_id: 'gr-removed-paid', source: 'google_review', amount_cents: 1500, status: 'paid', earned_at: new Date('2026-06-09T15:00:00.000Z') },
+      ],
+    });
+
+    const dash = await ReviewIncentives.getDashboard({
+      conn,
+      policy: highPolicy,
+      periodStart: '2026-06-01T00:00:00.000Z',
+      periodEnd: now.toISOString(),
+    });
+
+    expect(dash.payouts.map((p) => p.id).sort()).toEqual(['p-live', 'p-removed-paid']);
+    expect(dash.summary.pendingCents).toBe(1500);
+    expect(dash.summary.paidCents).toBe(1500);
+    expect(dash.summary.confirmedGoogleReviews).toBe(2);
+    expect(dash.summary.unattributedGoogleReviews).toBe(1);
+  });
+
+  test('markPaid skips unpaid payouts whose Google review was removed or dropped below minRating', async () => {
+    const conn = createDbMock({
+      system_settings: [{ key: ReviewIncentives.POLICY_KEY, value: JSON.stringify(highPolicy) }],
+      google_reviews: [
+        { id: 'gr-live', star_rating: 5, missing_since: null },
+        { id: 'gr-removed', star_rating: 5, missing_since: '2026-06-12T00:00:00.000Z' },
+        { id: 'gr-low', star_rating: 3, missing_since: null },
+      ],
+      review_incentive_payouts: [
+        { id: 'p-live', technician_id: 'tech-1', google_review_id: 'gr-live', source: 'google_review', status: 'earned', amount_cents: 1500 },
+        { id: 'p-removed', technician_id: 'tech-1', google_review_id: 'gr-removed', source: 'google_review', status: 'earned', amount_cents: 1500 },
+        { id: 'p-low', technician_id: 'tech-1', google_review_id: 'gr-low', source: 'google_review', status: 'earned', amount_cents: 1500 },
+      ],
+    });
+
+    const res = await ReviewIncentives.markPaid(['p-live', 'p-removed', 'p-low'], { conn, paidBy: 'admin-1' });
+    expect(res).toEqual({ updated: 1, skippedOverCap: 0 });
+    const statuses = Object.fromEntries(conn.__state.rows.review_incentive_payouts.map((p) => [p.id, p.status]));
+    expect(statuses).toEqual({ 'p-live': 'paid', 'p-removed': 'earned', 'p-low': 'earned' });
+  });
+
+  test('createPayoutForGoogleReview, syncReviewIncentives, and manualAttributeGoogleReview fail closed when policy read errors', async () => {
+    const failingConn = jest.fn(() => ({
+      where: () => ({ first: async () => { throw new Error('db connection lost'); } }),
+    }));
+    await expect(ReviewIncentives.createPayoutForGoogleReview('gr-1', { conn: failingConn }))
+      .rejects.toThrow('db connection lost');
+    await expect(ReviewIncentives.syncReviewIncentives({ conn: failingConn }))
+      .rejects.toThrow('db connection lost');
+    await expect(ReviewIncentives.manualAttributeGoogleReview({ reviewId: 'gr-1', customerId: 'c1' }, { conn: failingConn }))
+      .rejects.toThrow('db connection lost');
+  });
+
+  test('reviewAskTechnician ignores private no-link check-ins (resolution_check, satisfaction_confirm, winback_checkin)', async () => {
+    process.env.GATE_REVIEW_BONUS_ASK_FIRST = 'true';
+    try {
+      const conn = createDbMock({
+        service_records: [
+          { id: 'sr-1', customer_id: 'customer-1', technician_id: 'tech-1', service_date: '2026-05-25', status: 'completed' },
+        ],
+        review_requests: [
+          { id: 'ask-real', customer_id: 'customer-1', technician_id: 'tech-real', service_record_id: 'sr-real', template_key: 'day0_ask', created_at: new Date('2026-05-25T18:00:00Z'), sms_sent_at: new Date('2026-05-25T18:05:00Z') },
+          { id: 'checkin-1', customer_id: 'customer-1', technician_id: 'tech-steal', service_record_id: 'sr-steal', template_key: 'resolution_check', created_at: new Date('2026-05-28T18:00:00Z'), sms_sent_at: new Date('2026-05-28T18:05:00Z') },
+          { id: 'checkin-2', customer_id: 'customer-1', technician_id: 'tech-steal', service_record_id: 'sr-steal', template_key: 'satisfaction_confirm', created_at: new Date('2026-05-28T19:00:00Z'), sms_sent_at: new Date('2026-05-28T19:05:00Z') },
+          { id: 'checkin-3', customer_id: 'customer-1', technician_id: 'tech-steal', service_record_id: 'sr-steal', template_key: 'winback_checkin', created_at: new Date('2026-05-28T20:00:00Z'), sms_sent_at: new Date('2026-05-28T20:05:00Z') },
+        ],
+        google_reviews: [{
+          id: 'gr-1', customer_id: 'customer-1', reviewer_name: 'Pat', star_rating: 5,
+          review_created_at: '2026-05-29T16:00:00.000Z', location_id: 'sarasota',
+        }],
+      });
+      const attr = await ReviewIncentives.__private.resolveTechnicianForGoogleReview(conn.__state.rows.google_reviews[0], conn);
+      expect(attr).toMatchObject({ technicianId: 'tech-real', reviewRequestId: 'ask-real', method: 'delivered_review_request' });
+    } finally {
+      delete process.env.GATE_REVIEW_BONUS_ASK_FIRST;
+    }
+  });
+
+  test('resolveTechnicianForGoogleReview filters service_records to completed, breaks same-day ties deterministically, and hardens recent_review_request fallback', async () => {
+    const review = { id: 'gr-1', customer_id: 'c1', review_created_at: '2026-05-29T16:00:00.000Z' };
+
+    // 1. service_records: ignores cancelled/in_progress; picks latest ended_at on same day
+    const srConn = createDbMock({
+      service_records: [
+        { id: 'sr-cancelled', customer_id: 'c1', technician_id: 'tech-bad', service_date: '2026-05-29', status: 'cancelled', ended_at: '2026-05-29T15:00:00Z' },
+        { id: 'sr-early', customer_id: 'c1', technician_id: 'tech-early', service_date: '2026-05-28', status: 'completed', ended_at: '2026-05-28T10:00:00Z' },
+        { id: 'sr-late', customer_id: 'c1', technician_id: 'tech-late', service_date: '2026-05-28', status: 'completed', ended_at: '2026-05-28T15:00:00Z' },
+      ],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, srConn))
+      .toMatchObject({ technicianId: 'tech-late', serviceRecordId: 'sr-late', method: 'nearest_prior_service_record' });
+
+    // 2. scheduled_services: breaks same-day ties by completed_at DESC
+    const ssConn = createDbMock({
+      scheduled_services: [
+        { id: 'ss-early', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2026-05-28', status: 'completed', completed_at: '2026-05-28T09:00:00Z' },
+        { id: 'ss-late', customer_id: 'c1', technician_id: 'tech-b', scheduled_date: '2026-05-28', status: 'completed', completed_at: '2026-05-28T14:30:00Z' },
+      ],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, ssConn))
+      .toMatchObject({ technicianId: 'tech-b', method: 'nearest_prior_scheduled_service' });
+
+    // 3. fallback review_requests: ignores unsent, suppressed, check-ins, and post-review requests
+    const rrConn = createDbMock({
+      review_requests: [
+        { id: 'rr-post', customer_id: 'c1', technician_id: 'tech-post', status: 'sent', created_at: new Date('2026-05-29T18:00:00Z'), sms_sent_at: new Date('2026-05-29T18:05:00Z') },
+        { id: 'rr-unsent', customer_id: 'c1', technician_id: 'tech-unsent', status: 'pending', created_at: new Date('2026-05-28T12:00:00Z'), sms_sent_at: null, sent_at: null },
+        { id: 'rr-suppressed', customer_id: 'c1', technician_id: 'tech-supp', status: 'suppressed', created_at: new Date('2026-05-28T13:00:00Z'), sms_sent_at: new Date('2026-05-28T13:01:00Z') },
+        { id: 'rr-checkin', customer_id: 'c1', technician_id: 'tech-chk', status: 'sent', template_key: 'resolution_check', created_at: new Date('2026-05-28T14:00:00Z'), sms_sent_at: new Date('2026-05-28T14:01:00Z') },
+        { id: 'rr-valid', customer_id: 'c1', technician_id: 'tech-ok', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-05-27T12:00:00Z'), sms_sent_at: new Date('2026-05-27T12:05:00Z') },
+      ],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rrConn))
+      .toMatchObject({ technicianId: 'tech-ok', reviewRequestId: 'rr-valid', method: 'recent_review_request' });
+  });
+
+  test('manualAttributeGoogleReview deletes an existing unpaid payout on manual_no_visit, preserves paid payouts, and accurately reports reattributed on tech change', async () => {
+    // Part A: re-attributing an existing unpaid payout reports reattributed: true
+    const connReattr = createDbMock({
+      customers: [{ id: 'c1', first_name: 'Sam', last_name: 'One', active: true }],
+      technicians: [
+        { id: 'tech-old', name: 'Tech Old', active: true },
+        { id: 'tech-new', name: 'Tech New', active: true },
+      ],
+      service_records: [
+        { id: 'sr-new', customer_id: 'c1', technician_id: 'tech-new', service_date: '2026-05-27', status: 'completed' },
+      ],
+      google_reviews: [{
+        id: 'gr-1', customer_id: 'c1', link_source: 'manual', reviewer_name: 'Sam One',
+        star_rating: 5, review_created_at: '2026-05-29T16:00:00.000Z', location_id: 'sarasota',
+      }],
+      review_incentive_payouts: [{
+        id: 'p-1', google_review_id: 'gr-1', customer_id: 'c1', technician_id: 'tech-old',
+        service_record_id: 'sr-old', source: 'google_review', status: 'earned', amount_cents: 1500,
+      }],
+    });
+    const reattr = await ReviewIncentives.manualAttributeGoogleReview({
+      reviewId: 'gr-1', customerId: 'c1', technicianId: 'tech-new', serviceRecordId: 'sr-new', adminId: 'admin-1',
+    }, { conn: connReattr, policy: highPolicy });
+    expect(reattr).toMatchObject({ created: false, reattributed: true, reason: 'reattributed' });
+    expect(connReattr.__state.rows.review_incentive_payouts[0]).toMatchObject({
+      technician_id: 'tech-new', service_record_id: 'sr-new',
+    });
+
+    // Submitting identical attribution returns reattributed: false
+    const noop = await ReviewIncentives.manualAttributeGoogleReview({
+      reviewId: 'gr-1', customerId: 'c1', technicianId: 'tech-new', serviceRecordId: 'sr-new', adminId: 'admin-1',
+    }, { conn: connReattr, policy: highPolicy });
+    expect(noop).toMatchObject({ created: false, reattributed: false, reason: 'duplicate' });
+
+    // Part B: switching a click_auto/manual_no_visit review with an unpaid payout to noVisit deletes the unpaid payout
+    const connNoVisit = createDbMock({
+      customers: [{ id: 'c1', first_name: 'Sam', last_name: 'One', active: true }],
+      google_reviews: [{
+        id: 'gr-nv', customer_id: 'c1', link_source: 'click_auto', reviewer_name: 'Sam One',
+        star_rating: 5, review_created_at: '2026-05-29T16:00:00.000Z', location_id: 'sarasota',
+      }],
+      review_incentive_payouts: [{
+        id: 'p-nv', google_review_id: 'gr-nv', customer_id: 'c1', technician_id: 'tech-old',
+        source: 'google_review', status: 'earned', amount_cents: 1500,
+      }],
+    });
+    const nvRes = await ReviewIncentives.manualAttributeGoogleReview({
+      reviewId: 'gr-nv', customerId: 'c1', noVisit: true, adminId: 'admin-1',
+    }, { conn: connNoVisit, policy: highPolicy });
+    expect(nvRes).toMatchObject({ created: false, skipped: true, reason: 'payout_policy_ineligible', payoutRemoved: true });
+    expect(connNoVisit.__state.rows.review_incentive_payouts).toHaveLength(0);
+    expect(connNoVisit.__state.rows.google_reviews[0].link_source).toBe('manual_no_visit');
+
+    // Part C: paid payout is NEVER deleted or modified on noVisit
+    const connPaid = createDbMock({
+      customers: [{ id: 'c1', first_name: 'Sam', last_name: 'One', active: true }],
+      google_reviews: [{
+        id: 'gr-paid', customer_id: 'c1', link_source: 'click_auto', reviewer_name: 'Sam One',
+        star_rating: 5, review_created_at: '2026-05-29T16:00:00.000Z', location_id: 'sarasota',
+      }],
+      review_incentive_payouts: [{
+        id: 'p-paid', google_review_id: 'gr-paid', customer_id: 'c1', technician_id: 'tech-old',
+        source: 'google_review', status: 'paid', amount_cents: 1500,
+      }],
+    });
+    const paidRes = await ReviewIncentives.manualAttributeGoogleReview({
+      reviewId: 'gr-paid', customerId: 'c1', noVisit: true, adminId: 'admin-1',
+    }, { conn: connPaid, policy: highPolicy });
+    expect(paidRes).toMatchObject({ alreadyPaid: true, reattributed: false });
+    expect(connPaid.__state.rows.review_incentive_payouts).toHaveLength(1);
+    expect(connPaid.__state.rows.review_incentive_payouts[0].status).toBe('paid');
   });
 });

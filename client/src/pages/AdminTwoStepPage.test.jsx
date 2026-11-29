@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../hooks/useFeatureFlag', () => ({
@@ -258,5 +258,96 @@ describe('AdminTwoStepPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByLabelText('Code from the app')).toBeInTheDocument();
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ currentPassword: 'pw' });
+  });
+
+  it('Google-only hire sees Google re-auth instead of a password field and submits setup without currentPassword when recent', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(reply(200, {
+        available: true, enabled: false, enrollmentRequired: false, enforced: false,
+        recoveryCodesRemaining: 0, googleOnly: true, googleReauthValid: true,
+      }))
+      .mockResolvedValueOnce(reply(200, { secret: 'JBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/x', expiresInMinutes: 15 }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByLabelText('Code from the app')).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({});
+  });
+
+  it('Google-only hire with a stale Google sign-in sees Confirm with Google instead of Continue', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(reply(200, {
+        available: true, enabled: false, enrollmentRequired: false, enforced: false,
+        recoveryCodesRemaining: 0, googleOnly: true, googleReauthValid: false,
+      })));
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Confirm with Google' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  });
+
+  it('signing out from Two-Step calls /admin/auth/logout with the bearer token before removing waves_admin_token', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith('/admin/auth/mfa')) {
+        return reply(200, { available: true, enabled: false, enrollmentRequired: true, enforced: true, recoveryCodesRemaining: 0 });
+      }
+      return reply(200, { ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByText('Sign in page')).toBeInTheDocument();
+    expect(store.has('waves_admin_token')).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/auth/logout',
+      expect.objectContaining({
+        method: 'POST',
+        keepalive: true,
+        headers: expect.objectContaining({ Authorization: 'Bearer old-jwt' }),
+      }),
+    );
+  });
+
+  it('passes the MFA challenge token to /admin/login when native Google re-auth requires a two-step code', async () => {
+    const RESULT = 'A'.repeat(43);
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Mobile/15E148 WavesAdmin/1.7');
+    const postMessage = vi.fn((message) => {
+      setTimeout(() => window.dispatchEvent(new CustomEvent('wavesadmin:googlesignin', { detail: { result: RESULT } })), 0);
+      return message;
+    });
+    window.webkit = { messageHandlers: { wavesAdmin: { postMessage } } };
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith('/admin/auth/mfa')) {
+        return reply(200, {
+          available: true, enabled: true, enrollmentRequired: false, enforced: false,
+          recoveryCodesRemaining: 4, googleOnly: true, googleReauthValid: false,
+        });
+      }
+      if (String(url).endsWith('/admin/auth/google/finish')) {
+        return reply(200, { mfaRequired: true, challengeToken: 'ch-native-reauth' });
+      }
+      return reply(200, { ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    function LoginProbe() {
+      const loc = useLocation();
+      return <div data-testid="login-probe">{`${loc.search}|${loc.state?.challengeToken || ''}`}</div>;
+    }
+    try {
+      render(
+        <MemoryRouter initialEntries={['/admin/two-step']}>
+          <Routes>
+            <Route path="/admin/two-step" element={<AdminTwoStepPage />} />
+            <Route path="/admin/login" element={<LoginProbe />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm with Google' }));
+      expect(await screen.findByTestId('login-probe')).toHaveTextContent('?next=%2Fadmin%2Ftwo-step|ch-native-reauth');
+    } finally {
+      delete window.webkit;
+    }
   });
 });

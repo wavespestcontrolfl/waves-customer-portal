@@ -1,5 +1,5 @@
 import { useId, useState, useSyncExternalStore } from "react";
-import { clearStaffDeviceData } from "../../lib/adminAuth";
+import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness, warmFieldViewLanding } from "../../lib/fieldView";
 import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom";
 import {
@@ -21,7 +21,6 @@ import { clearScheduleSaveNotices } from "../../components/schedule/ScheduleSave
 import { Switch, UiSurface } from "../../components/ui";
 import { PinnedWorkspaceLinks, WorkspaceGroup, WorkspaceLink } from "../../components/admin/AdminWorkspaceNavigation";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
-import { releaseInAppPush } from "../../native/wavesAdminPush";
 
 // The Settings leaves this page lists inline: every entry of the former
 // mobile Settings index whose destination is NOT already a nav row or tab
@@ -113,14 +112,17 @@ export default function MorePage() {
   if (!isMobile) return <Navigate to="/admin" replace />;
 
   const handleLogout = () => {
-    // Waves Admin: this iPhone stops getting staff alerts (needs the token).
-    void releaseInAppPush();
+    // Server logout, browser Web Push release, and iOS push release all need
+    // the bearer token BEFORE localStorage is cleared.
+    const token = getAdminAuthToken();
+    void notifyServerLogout(token);
+    void releaseWebPushOnSignOut(token);
+    clearStaffDeviceData();
     clearEmailDrafts();
     clearScheduleSaveNotices();
     localStorage.removeItem("waves_admin_token");
     localStorage.removeItem("waves_admin_user");
-    clearStaffDeviceData();
-    refetchFlags();
+    Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };
 

@@ -8,6 +8,19 @@ These baselines are the yardstick for Sessions 3-10. A failing regression test m
 
 ---
 
+## 2026-11-29 lawn $55/application minimum shown honestly (list price only)
+
+Discounted lawn no longer raises its crossed-out list price to reach the
+$55/application net minimum (PR #8920). The net floor still clamps the
+charged price, so every after-discount total and monthly charge is
+unchanged. Local baselines recaptured (`CAPTURE_BASELINE=1 LOCAL=1`): only
+pre-discount lawn values moved — `zone_d_quarterly_pest_bahia_basic` lawn
+annual 550 -> 516, `platinum_bundle_4_qualifying_services_zone_a` lawn
+annual 618.75 -> 588, and `v1adapter_platinum_bundle_4_services_zone_a`
+annualBeforeDiscount 2922 -> 2889 (savings 584.4 -> 551.4, lawn tier list
+`mo` 51.56 -> 50 and 68.75 -> 66). No charged price changed, so no
+`pricing_changelog` entry (same rule as the 2026-11-19 label-only update).
+
 ## 2026-11-19 stinging-insect line name (label only, no price change)
 
 `v1adapter_stinging_wasp_ground_tier2` stored its line name as the raw engine

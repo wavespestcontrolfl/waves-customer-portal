@@ -337,23 +337,79 @@ describe('Google Business review sync', () => {
   test('the GBP name step never replaces a name the publisher saved after the step read the rows', async () => {
     const created = '2026-11-18T15:00:00.000Z';
     db.__state.rows.google_reviews.push(
-      { id: 'r-raced', reviewer_name: 'Dana W.', review_created_at: created, location_id: 'bradenton', gbp_review_name: null },
-      { id: 'r-free', reviewer_name: 'Lee K.', review_created_at: created, location_id: 'bradenton', gbp_review_name: null },
+      { id: 'r-raced', reviewer_name: 'Dana W.', star_rating: 5, review_text: 'Great service', review_created_at: created, location_id: 'bradenton', gbp_review_name: null },
+      { id: 'r-free', reviewer_name: 'Lee K.', star_rating: 5, review_text: 'Very thorough', review_created_at: created, location_id: 'bradenton', gbp_review_name: null },
     );
     const [raced, free] = db.__state.rows.google_reviews;
     service.getAllLocationReviews = jest.fn(async () => {
       // The publisher saves its match while this step waits on Google's list.
       raced.gbp_review_name = 'accounts/1/locations/2/reviews/publisher-match';
       return [
-        { name: 'accounts/1/locations/2/reviews/sync-match', reviewer: { displayName: 'Dana W.' }, createTime: created },
-        { name: 'accounts/1/locations/2/reviews/lee', reviewer: { displayName: 'Lee K.' }, createTime: created },
+        { name: 'accounts/1/locations/2/reviews/sync-match', reviewer: { displayName: 'Dana W.' }, starRating: 'FIVE', comment: 'Great service', createTime: created },
+        { name: 'accounts/1/locations/2/reviews/lee', reviewer: { displayName: 'Lee K.' }, starRating: 'FIVE', comment: 'Very thorough', createTime: created },
       ];
     });
     await service._resolveGbpResourceNames();
     expect(raced.gbp_review_name).toBe('accounts/1/locations/2/reviews/publisher-match');
     expect(free.gbp_review_name).toBe('accounts/1/locations/2/reviews/lee');
+    expect(service.getAllLocationReviews).toHaveBeenCalledWith('accounts/1/locations/2', 'bradenton', 50);
     const lines = require('../services/logger').info.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('Resolved GBP resource name'));
     expect(lines).toEqual(['[gbp] Resolved GBP resource name for review r-free: accounts/1/locations/2/reviews/lee']);
+  });
+
+  test('_resolveGbpResourceNames enforces pageSize 50, skips removed/claimed/mismatched/ambiguous rows, and tie-breaks textless reviews by exact second', async () => {
+    const t1 = '2026-11-18T10:00:00.000Z';
+    const t2 = '2026-11-18T14:00:00.000Z';
+    db.__state.rows.google_reviews.push(
+      // Live review with extra whitespace — matches normalized comment
+      { id: 'r-norm', reviewer_name: 'Pat Norm', star_rating: 5, review_text: 'Great   work ', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      // Removed review — must be skipped
+      { id: 'r-removed', reviewer_name: 'Gone G.', star_rating: 5, review_text: 'Nice', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: '2026-11-19T00:00:00.000Z' },
+      // Mismatched rating — must not match
+      { id: 'r-badstar', reviewer_name: 'Star M.', star_rating: 5, review_text: 'Solid', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      // Mismatched text — must not match
+      { id: 'r-badtext', reviewer_name: 'Text M.', star_rating: 5, review_text: 'Loved it', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      // Two textless reviews by same reviewer on same day at different timestamps — exact-second tie-break resolves both
+      { id: 'r-tl-1', reviewer_name: 'Sam Textless', star_rating: 5, review_text: null, review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      { id: 'r-tl-2', reviewer_name: 'Sam Textless', star_rating: 5, review_text: '', review_created_at: t2, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      // Ambiguous multi-match: two identical local rows matching one GBP review
+      { id: 'r-amb-1', reviewer_name: 'Dup Local', star_rating: 5, review_text: 'Awesome', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      { id: 'r-amb-2', reviewer_name: 'Dup Local', star_rating: 5, review_text: 'Awesome', review_created_at: t2, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      // Ambiguous multi-match: one local row matching two identical GBP reviews
+      { id: 'r-amb-gbp', reviewer_name: 'Dup Gbp', star_rating: 5, review_text: 'Awesome', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+      // Already claimed GBP name on another row — must not double-claim
+      { id: 'r-owner', reviewer_name: 'Claimed C.', star_rating: 5, review_text: 'Owned', review_created_at: t1, location_id: 'bradenton', gbp_review_name: 'accounts/1/locations/2/reviews/already-owned', missing_since: null },
+      { id: 'r-steal', reviewer_name: 'Claimed C.', star_rating: 5, review_text: 'Owned', review_created_at: t1, location_id: 'bradenton', gbp_review_name: null, missing_since: null },
+    );
+
+    service.getAllLocationReviews = jest.fn(async () => [
+      { name: 'accounts/1/locations/2/reviews/norm', reviewer: { displayName: 'pat norm' }, starRating: 'FIVE', comment: 'Great work', createTime: '2026-11-18T10:05:00.000Z' },
+      { name: 'accounts/1/locations/2/reviews/removed', reviewer: { displayName: 'Gone G.' }, starRating: 'FIVE', comment: 'Nice', createTime: t1 },
+      { name: 'accounts/1/locations/2/reviews/badstar', reviewer: { displayName: 'Star M.' }, starRating: 'FOUR', comment: 'Solid', createTime: t1 },
+      { name: 'accounts/1/locations/2/reviews/badtext', reviewer: { displayName: 'Text M.' }, starRating: 'FIVE', comment: 'Different comment', createTime: t1 },
+      { name: 'accounts/1/locations/2/reviews/tl-1', reviewer: { displayName: 'Sam Textless' }, starRating: 'FIVE', comment: '', createTime: '2026-11-18T10:00:00.456Z' },
+      { name: 'accounts/1/locations/2/reviews/tl-2', reviewer: { displayName: 'Sam Textless' }, starRating: 'FIVE', comment: null, createTime: '2026-11-18T14:00:00.789Z' },
+      { name: 'accounts/1/locations/2/reviews/amb-local', reviewer: { displayName: 'Dup Local' }, starRating: 'FIVE', comment: 'Awesome', createTime: t1 },
+      { name: 'accounts/1/locations/2/reviews/amb-gbp-1', reviewer: { displayName: 'Dup Gbp' }, starRating: 'FIVE', comment: 'Awesome', createTime: t1 },
+      { name: 'accounts/1/locations/2/reviews/amb-gbp-2', reviewer: { displayName: 'Dup Gbp' }, starRating: 'FIVE', comment: 'Awesome', createTime: t2 },
+      { name: 'accounts/1/locations/2/reviews/already-owned', reviewer: { displayName: 'Claimed C.' }, starRating: 'FIVE', comment: 'Owned', createTime: t1 },
+    ]);
+
+    await service._resolveGbpResourceNames();
+
+    expect(service.getAllLocationReviews).toHaveBeenCalledWith('accounts/1/locations/2', 'bradenton', 50);
+    const byId = Object.fromEntries(db.__state.rows.google_reviews.map((r) => [r.id, r.gbp_review_name]));
+    expect(byId['r-norm']).toBe('accounts/1/locations/2/reviews/norm');
+    expect(byId['r-removed']).toBeNull();
+    expect(byId['r-badstar']).toBeNull();
+    expect(byId['r-badtext']).toBeNull();
+    expect(byId['r-tl-1']).toBe('accounts/1/locations/2/reviews/tl-1');
+    expect(byId['r-tl-2']).toBe('accounts/1/locations/2/reviews/tl-2');
+    expect(byId['r-amb-1']).toBeNull();
+    expect(byId['r-amb-2']).toBeNull();
+    expect(byId['r-amb-gbp']).toBeNull();
+    expect(byId['r-steal']).toBeNull();
+    expect(byId['r-owner']).toBe('accounts/1/locations/2/reviews/already-owned');
   });
 
   describe('getReviews transient retry', () => {

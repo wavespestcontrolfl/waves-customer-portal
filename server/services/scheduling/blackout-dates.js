@@ -45,9 +45,30 @@ const { HOLIDAY_CLOSURES_KEY, holidaysBetween, isClosedHoliday, parseHolidayClos
 
 const WEEKLY_DAYS_OFF_KEY = 'schedule_weekly_days_off';
 
+function localDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function isNonLocalUtcMidnight(d) {
+  return d.getUTCHours() === 0
+    && d.getUTCMinutes() === 0
+    && d.getUTCSeconds() === 0
+    && d.getUTCMilliseconds() === 0
+    && (d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0);
+}
+
+// Format a DATE value (pg local-midnight Date, local-noon Date, or ISO/YYYY-MM-DD
+// string) as YYYY-MM-DD using local calendar parts so UTC+ runners never shift a
+// local-midnight Date backward via toISOString(). Explicit UTC-midnight Dates
+// passed from UTC- runners keep their UTC calendar day.
 function toDateStr(d) {
   if (!d) return null;
-  return d instanceof Date ? d.toISOString().slice(0, 10) : String(d).split('T')[0];
+  if (d instanceof Date) {
+    if (Number.isNaN(d.getTime())) return null;
+    if (isNonLocalUtcMidnight(d)) return d.toISOString().slice(0, 10);
+    return localDateStr(d);
+  }
+  return String(d).split('T')[0];
 }
 
 // Day-of-week (0=Sun…6=Sat) of a YYYY-MM-DD string. The noon anchor keeps
@@ -122,10 +143,13 @@ async function getWeeklyDaysOff(conn = db, { strict = false } = {}) {
 function expandWeeklyDaysOff(fromStr, toStr, dowSet) {
   const dates = [];
   if (!dowSet || !dowSet.size) return dates;
-  const start = new Date(fromStr + 'T12:00:00');
-  const end = new Date(toStr + 'T12:00:00');
+  const from = toDateStr(fromStr);
+  const to = toDateStr(toStr);
+  if (!from || !to) return dates;
+  const start = new Date(from + 'T12:00:00');
+  const end = new Date(to + 'T12:00:00');
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    if (dowSet.has(d.getDay())) dates.push(toDateStr(d));
+    if (dowSet.has(d.getDay())) dates.push(localDateStr(d));
   }
   return dates;
 }
@@ -299,6 +323,7 @@ module.exports = {
   getClosedHolidays,
   expandHolidayClosures,
   lockClosureState,
+  toDateStr,
   WEEKLY_DAYS_OFF_KEY,
   HOLIDAY_CLOSURES_KEY,
 };

@@ -648,7 +648,7 @@ function defaultVoiceBookingWindow(config, today = new Date()) {
   return {
     today,
     duration: config.slot_duration_minutes || 60,
-    rangeFrom: etDateString(addETDays(today, config.advance_days_min ?? 1)),
+    rangeFrom: etDateString(addETDays(today, config.advance_days_min ?? 0)),
     rangeTo: etDateString(addETDays(today, config.advance_days_max ?? 14)),
   };
 }
@@ -745,7 +745,7 @@ async function resolveAvailability({ address_line1, city, zip, when, account = n
     const { parseWhen, summarizeWindow } = require('../../services/scheduling/parse-when');
     const w = await parseWhen(String(when), {
       now: today,
-      minDaysOut: config.advance_days_min ?? 1,
+      minDaysOut: config.advance_days_min ?? 0,
       maxDaysOut: booking.MAX_BOOKING_HORIZON_DAYS,
       defaultWindowDays: config.advance_days_max ?? 14,
     });

@@ -196,4 +196,30 @@ function getBreaker(name, opts) {
   return breakers.get(name);
 }
 
-module.exports = { getBreaker, CircuitBreaker };
+// Snapshot of currently-tripped in-memory tool circuit breakers (read-only).
+// Tool Health uses this to distinguish live open breakers from historical
+// circuit_open events in the selected SQL window.
+function getCircuitStatus(now = Date.now()) {
+  const open = [];
+  const statusByName = {};
+  for (const [name, breaker] of breakers.entries()) {
+    const isOpen = now < breaker.trippedUntil;
+    const cooldownRemainingMs = isOpen ? Math.max(0, breaker.trippedUntil - now) : 0;
+    const entry = {
+      name,
+      open: isOpen,
+      state: isOpen ? 'open' : 'closed',
+      cooldownRemainingMs,
+      openedAt: isOpen && breaker.openedAt ? new Date(breaker.openedAt).toISOString() : null,
+    };
+    statusByName[name] = entry;
+    if (isOpen) open.push(entry);
+  }
+  return { anyOpen: open.length > 0, open, breakers: statusByName };
+}
+
+function resetAllBreakers() {
+  breakers.clear();
+}
+
+module.exports = { getBreaker, getCircuitStatus, resetAllBreakers, CircuitBreaker };

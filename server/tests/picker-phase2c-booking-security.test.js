@@ -33,7 +33,6 @@ jest.mock('../config/feature-gates', () => ({
   bookPreferredTimeLive: jest.fn(() => false),
   bookCapacityCommitLive: jest.fn(() => false),
   bookArrivalGraceLive: jest.fn(() => false),
-  reserviceRankAfterNewLive: jest.fn(() => false),
   multiTechConfirmLive: jest.fn(() => false),
 }));
 
@@ -156,7 +155,9 @@ function buildApp() {
 }
 
 async function httpRequest(app, method, url, { headers = {}, body } = {}) {
-  const server = app.listen(0);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
   try {
     const { port } = server.address();
     const res = await fetch(`http://127.0.0.1:${port}${url}`, {

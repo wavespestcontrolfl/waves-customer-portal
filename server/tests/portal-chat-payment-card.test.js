@@ -22,7 +22,8 @@ beforeEach(() => jest.clearAllMocks());
 test('the facts tool set is the portal set plus show_recent_payments', () => {
   expect(PORTAL_TOOLS.map((t) => t.name)).not.toContain('show_recent_payments');
   expect(PORTAL_FACTS_TOOLS.map((t) => t.name)).toEqual([
-    'get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'show_recent_payments', 'escalate',
+    'get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'show_recent_payments',
+    'get_recent_visits', 'request_email_change', 'escalate',
   ]);
 });
 

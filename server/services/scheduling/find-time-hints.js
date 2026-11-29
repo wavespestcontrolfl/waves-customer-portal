@@ -255,8 +255,8 @@ async function pickedByArrivalChecker({
     const fit = await checkArrivalPlacement({
       serviceId, date: from, technicianId, excludeServiceIds,
       // The staff screens this verdict feeds move a shared stop as a whole,
-      // unless the operator chose to separate this service first
-      // (GATE_COMBO_ROUTE_CHECK; ignored when off or when the visit is alone).
+      // unless the operator chose to separate this service first (ignored
+      // when the visit is alone).
       unit: !moveAlone, alone: !!moveAlone,
       changes: { ...changes, window_start: pickedWindow.start, window_end: pickedWindow.end },
       windowStart: pickedWindow.start, windowEnd: pickedWindow.end, durationMinutes: spanMin,

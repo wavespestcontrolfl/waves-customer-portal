@@ -6,6 +6,12 @@ const {
 const { runExclusive, wasLockSkipped } = require('../utils/cron-lock');
 const featureGates = require('../config/feature-gates');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
+const OUTREACH = require('./review-outreach-templates');
+
+const DELIVERED_REVIEW_REQUEST_STATUSES = ['sent', 'opened', 'submitted', 'completed', 'reviewed', 'rated', 'reminded'];
+// Paid payouts are immutable payroll history; unpaid payouts tied to a Google
+// review stay valid only while that review is live on Google and meets minRating.
+const ELIGIBLE_PAYOUT_REVIEW_SQL = "(p.status = 'paid' OR p.google_review_id IS NULL OR (gr.id IS NOT NULL AND gr.missing_since IS NULL AND COALESCE(gr.star_rating, 0) >= ?))";
 
 // Looked up on the module at call time: tests load this file under partial
 // feature-gates mocks, and a missing reader must read as "gate off".
@@ -23,6 +29,10 @@ const DEFAULT_POLICY = {
   programStartsAt: null,
   // Reviews a technician can be paid for in one ET calendar month (owner 2026-11-20 D4: 15). null = no cap.
   monthlyCapCount: null,
+  // Owner 2026-11-27: once a technician reaches stepThresholdCount reviews in an ET calendar month (8),
+  // every counted review that month pays stepAmountCents (2000 = $20). Both null = no step.
+  stepThresholdCount: null,
+  stepAmountCents: null,
 };
 
 const PAYOUT_ELIGIBLE_SOURCES = ['google_review'];
@@ -90,6 +100,21 @@ function normalizeMonthlyCap(value) {
   return Number.isInteger(value) && value >= 1 && value <= 1000 ? value : null;
 }
 
+// Owner 2026-11-27: monthly step threshold (2..1000) and stepped rate (> amountCents, <= PG integer max)
+// work strictly as a pair. Lenient reads normalize incomplete or contradictory pairs to null/null.
+function normalizeStepFields({ amountCents, monthlyCapCount, stepThresholdCount, stepAmountCents }) {
+  const threshold = Number.isInteger(stepThresholdCount) && stepThresholdCount >= 2 && stepThresholdCount <= 1000
+    ? stepThresholdCount
+    : null;
+  const amount = Number.isInteger(stepAmountCents) && stepAmountCents >= 0 && stepAmountCents <= 2147483647
+    ? stepAmountCents
+    : null;
+  if (threshold === null || amount === null) return { stepThresholdCount: null, stepAmountCents: null };
+  if (amount <= amountCents) return { stepThresholdCount: null, stepAmountCents: null };
+  if (monthlyCapCount !== null && threshold > monthlyCapCount) return { stepThresholdCount: null, stepAmountCents: null };
+  return { stepThresholdCount: threshold, stepAmountCents: amount };
+}
+
 function parsePolicy(value) {
   if (!value) return { ...DEFAULT_POLICY };
   try {
@@ -97,14 +122,22 @@ function parsePolicy(value) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ...DEFAULT_POLICY };
     }
+    const amountCents = Math.max(0, toInt(parsed.amountCents, DEFAULT_POLICY.amountCents));
+    const monthlyCapCount = normalizeMonthlyCap(parsed.monthlyCapCount);
     return {
       ...DEFAULT_POLICY,
       ...parsed,
-      amountCents: Math.max(0, toInt(parsed.amountCents, DEFAULT_POLICY.amountCents)),
+      amountCents,
       minRating: Math.max(1, Math.min(5, toInt(parsed.minRating, DEFAULT_POLICY.minRating))),
       eligibleSources: PAYOUT_ELIGIBLE_SOURCES,
       programStartsAt: normalizedIsoDate(parsed.programStartsAt) || null,
-      monthlyCapCount: normalizeMonthlyCap(parsed.monthlyCapCount),
+      monthlyCapCount,
+      ...normalizeStepFields({
+        amountCents,
+        monthlyCapCount,
+        stepThresholdCount: parsed.stepThresholdCount,
+        stepAmountCents: parsed.stepAmountCents,
+      }),
     };
   } catch {
     return { ...DEFAULT_POLICY };
@@ -141,20 +174,23 @@ function operationalError(message, statusCode = 400, code = 'review_incentive_er
  * is over it. Counts only the payout sources with an amount. `technicianIds` (an array or a
  * subquery) only narrows the scan; ranks stay whole-month. No cap returns an empty set.
  */
-async function overCapPayoutIds(conn, { cap, technicianIds = null } = {}) {
+async function overCapPayoutIds(conn, { cap, technicianIds = null, minRating = 1 } = {}) {
   if (!normalizeMonthlyCap(cap)) return new Set();
-  const ranked = monthRankQuery(conn);
+  const ranked = monthRankQuery(conn, { minRating });
   if (technicianIds) ranked.whereIn('p.technician_id', technicianIds);
   const rows = await conn.select('ranked.id').from(ranked.as('ranked')).where('ranked.month_rank', '>', cap);
   return new Set(rows.map((row) => row.id));
 }
 
 // The ranking behind the cap: one row per counted payout with its rank in its technician's ET month.
-function monthRankQuery(conn) {
+function monthRankQuery(conn, { minRating = 1 } = {}) {
+  const ratingFloor = Math.max(1, toInt(minRating, 1));
   return conn('review_incentive_payouts as p')
+    .leftJoin('google_reviews as gr', 'p.google_review_id', 'gr.id')
     .whereIn('p.source', PAYOUT_ELIGIBLE_SOURCES)
     .where('p.amount_cents', '>', 0)
     .whereNotNull('p.technician_id')
+    .whereRaw(ELIGIBLE_PAYOUT_REVIEW_SQL, [ratingFloor])
     .select('p.id', conn.raw(
       `row_number() over (partition by p.technician_id, date_trunc('month', p.earned_at AT TIME ZONE ?)
         order by (p.status = 'paid') desc, p.earned_at, p.id) as month_rank`,
@@ -166,8 +202,8 @@ function monthRankQuery(conn) {
  * Adds each row's cap rank to a query on `review_incentive_payouts as p`, in the SAME statement, so the
  * rows and their ranks come from one snapshot (owner 2026-11-20 D4). Read it back with isOverMonthlyCap.
  */
-function withMonthRank(conn, query) {
-  return query.with('ranked', monthRankQuery(conn)).leftJoin('ranked as rk', 'rk.id', 'p.id').select('rk.month_rank');
+function withMonthRank(conn, query, { minRating = 1 } = {}) {
+  return query.with('ranked', monthRankQuery(conn, { minRating })).leftJoin('ranked as rk', 'rk.id', 'p.id').select('rk.month_rank');
 }
 
 /** True for an unpaid payout ranked past the cap. No cap, or a row the ranking does not count, is never over. */
@@ -219,7 +255,36 @@ const POLICY_FIELD_CHECKS = {
   requireCustomerMatchForGoogle: (v) => typeof v === 'boolean',
   programStartsAt: (v) => v === null || (typeof v === 'string' && normalizedIsoDate(v) !== null),
   monthlyCapCount: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1000),
+  stepThresholdCount: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 2 && v <= 1000),
+  stepAmountCents: (v) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 2147483647),
 };
+
+function assertValidStepCrossFields(policy) {
+  const hasThreshold = policy.stepThresholdCount !== null;
+  const hasAmount = policy.stepAmountCents !== null;
+  if (!hasThreshold && !hasAmount) return;
+  if (hasThreshold !== hasAmount) {
+    throw operationalError(
+      'The review bonus settings "stepThresholdCount" and "stepAmountCents" must both be set or both be null',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  if (policy.stepAmountCents <= policy.amountCents) {
+    throw operationalError(
+      'The review bonus setting "stepAmountCents" must be greater than "amountCents"',
+      422,
+      'review_policy_invalid',
+    );
+  }
+  if (policy.monthlyCapCount !== null && policy.stepThresholdCount > policy.monthlyCapCount) {
+    throw operationalError(
+      'The review bonus setting "stepThresholdCount" cannot exceed "monthlyCapCount"',
+      422,
+      'review_policy_invalid',
+    );
+  }
+}
 
 /** Checks the fields present in `fields` and returns them normalized; throws a 422 on any bad one. */
 function checkPolicyFields(fields) {
@@ -240,7 +305,9 @@ function checkPolicyFields(fields) {
 
 /** A whole policy: absent fields take the defaults, every present field must be valid. Throws on a bad one. */
 function validatePolicyStrict(fields) {
-  return { ...DEFAULT_POLICY, ...checkPolicyFields(fields), eligibleSources: PAYOUT_ELIGIBLE_SOURCES };
+  const policy = { ...DEFAULT_POLICY, ...checkPolicyFields(fields), eligibleSources: PAYOUT_ELIGIBLE_SOURCES };
+  assertValidStepCrossFields(policy);
+  return policy;
 }
 
 /**
@@ -296,7 +363,7 @@ async function lockPayoutRows(conn, ids) {
   if (!unique.length) return [];
   return conn('review_incentive_payouts')
     .whereIn('id', unique).orderBy('id').forUpdate()
-    .select('id', 'technician_id', 'source', 'status');
+    .select('id', 'technician_id', 'source', 'status', 'google_review_id');
 }
 
 /**
@@ -312,8 +379,130 @@ async function lockTechnicianCap(conn, technicianIds) {
   }
 }
 
-// Every policy field a full replacement must carry (eligibleSources is fixed by the code).
-const REPLACEMENT_FIELDS = Object.keys(DEFAULT_POLICY).filter((key) => key !== 'eligibleSources');
+// Every policy field a full replacement must carry (eligibleSources is fixed by the code;
+// stepThresholdCount and stepAmountCents stay optional on replace: true and default to null).
+const OPTIONAL_REPLACEMENT_FIELDS = new Set(['eligibleSources', 'stepThresholdCount', 'stepAmountCents']);
+const REPLACEMENT_FIELDS = Object.keys(DEFAULT_POLICY).filter((key) => !OPTIONAL_REPLACEMENT_FIELDS.has(key));
+
+function compareMonthlyPayouts(a, b) {
+  const paidDiff = (b.status === 'paid' ? 1 : 0) - (a.status === 'paid' ? 1 : 0);
+  if (paidDiff !== 0) return paidDiff;
+  if (a.earned_at && b.earned_at) {
+    const timeDiff = asDate(a.earned_at).getTime() - asDate(b.earned_at).getTime();
+    if (timeDiff !== 0) return timeDiff;
+  } else {
+    const aDay = a.earned_on || '';
+    const bDay = b.earned_on || '';
+    if (aDay !== bDay) return aDay < bDay ? -1 : 1;
+  }
+  const aId = String(a.id || '');
+  const bId = String(b.id || '');
+  if (aId === bId) return 0;
+  return aId < bId ? -1 : 1;
+}
+
+function payoutEarnedOn(payout) {
+  if (isDateOnlyString(payout.earned_on)) return payout.earned_on.trim();
+  return payout.earned_at ? etBusinessDate(payout.earned_at) : null;
+}
+
+function lookupPaidLineAmount(paidLineAmountByPayoutId, payoutId) {
+  if (!paidLineAmountByPayoutId) return undefined;
+  if (paidLineAmountByPayoutId instanceof Map) return paidLineAmountByPayoutId.get(payoutId);
+  return Object.hasOwn(paidLineAmountByPayoutId, payoutId) ? paidLineAmountByPayoutId[payoutId] : undefined;
+}
+
+function accumulatePaidCatchup(cappedPayouts, stepAmountCents, paidLineAmountByPayoutId, paidCatchupByPayoutId) {
+  let grossCatchupOwed = 0;
+  let netCatchupCents = 0;
+  const catchupByPayoutId = new Map();
+  const underpaidPayoutIds = [];
+  for (const payout of cappedPayouts) {
+    if (payout.status !== 'paid') continue;
+    const linePaid = lookupPaidLineAmount(paidLineAmountByPayoutId, payout.id);
+    const actualPaidCents = linePaid != null ? Number(linePaid) : Number(payout.amount_cents);
+    const grossDelta = Math.max(0, stepAmountCents - actualPaidCents);
+    if (grossDelta <= 0) continue;
+    grossCatchupOwed += grossDelta;
+    const priorCatchup = Math.max(0, Number(lookupPaidLineAmount(paidCatchupByPayoutId, payout.id)) || 0);
+    const netDelta = Math.max(0, grossDelta - priorCatchup);
+    if (netDelta <= 0) continue;
+    netCatchupCents += netDelta;
+    underpaidPayoutIds.push(payout.id);
+    catchupByPayoutId.set(payout.id, {
+      payoutId: payout.id,
+      amountCents: netDelta,
+      earnedOn: payoutEarnedOn(payout),
+    });
+  }
+  return { grossCatchupOwed, netCatchupCents, catchupByPayoutId, underpaidPayoutIds };
+}
+
+function buildEffectiveAmounts(cappedPayouts, stepReached, stepAmountCents, paidCatchupByPayoutId) {
+  const effectiveAmountByPayoutId = new Map();
+  for (const payout of cappedPayouts) {
+    if (payout.status !== 'earned') continue;
+    const base = Number(payout.amount_cents);
+    const gross = stepReached ? Math.max(base, stepAmountCents) : base;
+    const priorCatchup = Math.max(0, Number(lookupPaidLineAmount(paidCatchupByPayoutId, payout.id)) || 0);
+    effectiveAmountByPayoutId.set(payout.id, Math.max(0, gross - priorCatchup));
+  }
+  return effectiveAmountByPayoutId;
+}
+
+/**
+ * Pure monthly review step calculation for one technician in one ET calendar month (owner 2026-11-27).
+ * Ranks eligible payouts by (status = 'paid') DESC, earned_at ASC, id ASC, applies monthlyCapCount,
+ * determines whether stepThresholdCount is reached, computes effectiveAmountCents for each earned
+ * within-cap payout, and calculates per-payout retroactive catch-up owed across already-paid within-cap
+ * payouts (allocating each catch-up to that review's own earned workweek for exact FLSA overtime).
+ */
+function computeMonthlyReviewStepPlan({
+  policy = DEFAULT_POLICY,
+  payouts = [],
+  paidLineAmountByPayoutId = new Map(),
+  paidCatchupByPayoutId = new Map(),
+} = {}) {
+  const cfg = policy || DEFAULT_POLICY;
+  const cap = normalizeMonthlyCap(cfg.monthlyCapCount);
+  const step = normalizeStepFields({
+    amountCents: Number.isInteger(cfg.amountCents) ? cfg.amountCents : 0,
+    monthlyCapCount: cap,
+    stepThresholdCount: cfg.stepThresholdCount,
+    stepAmountCents: cfg.stepAmountCents,
+  });
+  const eligible = (payouts || [])
+    .filter((p) => p && Number(p.amount_cents) > 0
+      && (p.source == null || PAYOUT_ELIGIBLE_SOURCES.includes(p.source))
+      && (p.status == null || p.status === 'earned' || p.status === 'paid'))
+    .sort(compareMonthlyPayouts);
+  const cappedPayouts = cap ? eligible.slice(0, cap) : eligible;
+  const overCapIds = new Set((cap ? eligible.slice(cap) : []).map((p) => p.id));
+  const stepReached = Boolean(step.stepThresholdCount && step.stepAmountCents && cappedPayouts.length >= step.stepThresholdCount);
+  const effectiveAmountByPayoutId = buildEffectiveAmounts(cappedPayouts, stepReached, step.stepAmountCents, paidCatchupByPayoutId);
+  const {
+    grossCatchupOwed,
+    netCatchupCents,
+    catchupByPayoutId,
+    underpaidPayoutIds,
+  } = stepReached
+    ? accumulatePaidCatchup(cappedPayouts, step.stepAmountCents, paidLineAmountByPayoutId, paidCatchupByPayoutId)
+    : { grossCatchupOwed: 0, netCatchupCents: 0, catchupByPayoutId: new Map(), underpaidPayoutIds: [] };
+  return {
+    stepReached,
+    countedCount: cappedPayouts.length,
+    stepThresholdCount: step.stepThresholdCount,
+    stepAmountCents: step.stepAmountCents,
+    monthlyCapCount: cap,
+    cappedPayouts,
+    overCapPayoutIds: overCapIds,
+    effectiveAmountByPayoutId,
+    catchupByPayoutId,
+    grossCatchupOwed,
+    netCatchupCents,
+    underpaidPayoutIds,
+  };
+}
 
 async function savePolicy(rawPatch = {}, conn = db, { key = POLICY_KEY } = {}) {
   // Read, merge and upsert in one transaction under a lock per settings key, taken BEFORE the read so
@@ -470,9 +659,11 @@ async function reviewAskTechnician(review, conn, reviewDate) {
   const asks = await conn('review_requests')
     .where({ customer_id: review.customer_id })
     .whereNotNull('technician_id')
-    .where('created_at', '<=', reviewAt);
+    .where('created_at', '<=', reviewAt)
+    .whereRaw(OUTREACH.ASK_TOUCH_SQL);
   let best = null;
   for (const ask of asks) {
+    if (!OUTREACH.isAskTemplate(ask.template_key)) continue;
     const at = [inSpan(ask.sent_at), inSpan(ask.sms_sent_at)].filter(Boolean).sort((a, b) => b - a)[0];
     if (at && (!best || at > best.at)) best = { ask, at };
   }
@@ -497,11 +688,17 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
   }
 
   const serviceRecord = await conn('service_records')
-    .where({ customer_id: review.customer_id })
+    .where({ customer_id: review.customer_id, status: 'completed' })
     .whereNotNull('technician_id')
     .where('service_date', '<=', reviewDateOnly)
     .where('service_date', '>=', cutoff)
-    .orderBy('service_date', 'desc')
+    .orderBy([
+      { column: 'service_date', order: 'desc' },
+      { column: 'ended_at', order: 'desc', nulls: 'last' },
+      { column: 'updated_at', order: 'desc', nulls: 'last' },
+      { column: 'created_at', order: 'desc', nulls: 'last' },
+      { column: 'id', order: 'desc' },
+    ])
     .first();
   if (serviceRecord?.technician_id) {
     return {
@@ -516,7 +713,13 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
     .whereNotNull('technician_id')
     .where('scheduled_date', '<=', reviewDateOnly)
     .where('scheduled_date', '>=', cutoff)
-    .orderBy('scheduled_date', 'desc')
+    .orderBy([
+      { column: 'scheduled_date', order: 'desc' },
+      { column: 'completed_at', order: 'desc', nulls: 'last' },
+      { column: 'window_start', order: 'desc', nulls: 'last' },
+      { column: 'updated_at', order: 'desc', nulls: 'last' },
+      { column: 'id', order: 'desc' },
+    ])
     .first();
   if (scheduled?.technician_id) {
     return {
@@ -526,11 +729,21 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
     };
   }
 
+  const reviewAt = asDate(reviewDate);
+  const since = new Date(reviewAt.getTime() - 45 * DAY_MS);
   const request = await conn('review_requests')
     .where({ customer_id: review.customer_id })
     .whereNotNull('technician_id')
-    .where('created_at', '>=', new Date(asDate(reviewDate).getTime() - 45 * DAY_MS))
-    .orderBy('created_at', 'desc')
+    .whereRaw(OUTREACH.ASK_TOUCH_SQL)
+    .whereRaw('(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)')
+    .whereIn('status', DELIVERED_REVIEW_REQUEST_STATUSES)
+    .where('created_at', '>=', since)
+    .where('created_at', '<=', reviewAt)
+    .whereRaw('LEAST(sms_sent_at, sent_at) <= ?', [reviewAt])
+    .orderBy([
+      { column: 'created_at', order: 'desc' },
+      { column: 'id', order: 'desc' },
+    ])
     .first();
   if (request?.technician_id) {
     return {
@@ -647,7 +860,7 @@ async function createPayoutForReviewRequest(requestId, options = {}) {
 
 async function createPayoutForGoogleReview(reviewId, options = {}) {
   const conn = options.conn || db;
-  const policy = options.policy || await getPolicy(conn);
+  const policy = options.policy || await getPolicyStrict(conn);
   const review = typeof reviewId === 'object'
     ? reviewId
     : await conn('google_reviews').where({ id: reviewId }).first();
@@ -690,7 +903,7 @@ async function createPayoutForGoogleReview(reviewId, options = {}) {
 
 async function syncReviewIncentives(options = {}) {
   const conn = options.conn || db;
-  const policy = options.policy || await getPolicy(conn);
+  const policy = options.policy || await getPolicyStrict(conn);
   const sinceDays = Math.max(1, Math.min(365, toInt(options.sinceDays, 90)));
   const since = new Date(Date.now() - sinceDays * DAY_MS);
   const startsAt = programStart(policy);
@@ -1243,9 +1456,58 @@ async function attachLinkEvidence(review, cards, conn) {
   }
 }
 
+async function reconcileExistingPayoutInTrx(trx, existingPayout, {
+  payoutEligible, customerId, technicianId, serviceRecordId, review, adminId,
+}) {
+  if (!existingPayout) return null;
+  // Unpaid payout for a no-visit or policy-ineligible attribution: delete it
+  // atomically with the relink so an ineligible link never retains a bonus.
+  if (!payoutEligible || !technicianId) {
+    await trx('review_incentive_payouts')
+      .where({ id: existingPayout.id })
+      .whereNot('status', 'paid')
+      .del();
+    return { created: false, skipped: true, reason: 'payout_policy_ineligible', payoutRemoved: true };
+  }
+  const changed = existingPayout.technician_id !== technicianId
+    || existingPayout.customer_id !== customerId
+    || (existingPayout.service_record_id || null) !== (serviceRecordId || null);
+  const payoutPatch = {
+    customer_id: customerId,
+    technician_id: technicianId,
+    service_record_id: serviceRecordId || null,
+    // Keep the audit snapshot consistent with the identity columns.
+    attribution_snapshot: JSON.stringify({
+      method: 'manual_admin_match',
+      adminId: adminId || null,
+      customerId,
+      technicianId,
+      serviceRecordId: serviceRecordId || null,
+      locationId: review.location_id || null,
+      starRating: review.star_rating || null,
+      googleReviewId: review.google_review_id || null,
+      reattributedFrom: existingPayout.technician_id || null,
+    }),
+    updated_at: new Date(),
+  };
+  const updatedCount = await trx('review_incentive_payouts')
+    .where({ id: existingPayout.id })
+    .whereNot('status', 'paid')
+    .update(payoutPatch);
+  const updated = updatedCount
+    ? await trx('review_incentive_payouts').where({ id: existingPayout.id }).first()
+    : null;
+  return {
+    payout: updated || existingPayout,
+    created: false,
+    reattributed: changed && Boolean(updatedCount),
+    reason: changed ? 'reattributed' : 'duplicate',
+  };
+}
+
 async function manualAttributeGoogleReview(attrs = {}, options = {}) {
   const conn = options.conn || db;
-  const policy = options.policy || await getPolicy(conn);
+  const policy = options.policy || await getPolicyStrict(conn);
   const reviewId = attrs.reviewId;
   const customerId = attrs.customerId;
   let technicianId = attrs.technicianId || null;
@@ -1426,17 +1688,18 @@ async function manualAttributeGoogleReview(attrs = {}, options = {}) {
   // same transaction the row is parked / requeued exactly like a reviewer
   // edit; the action bell rings after commit.
   let autoReplyParkedPosted = false;
+  let txPayoutOutcome = null;
   const linkedCount = await conn.transaction(async (trx) => {
     // Paid-payout serialization INSIDE the relink transaction (pre-push
     // P0 ×2): lock the payout row FOR UPDATE regardless of status so a
     // concurrent markPaid queues behind this relink instead of racing it.
     // Already paid → abort before any write (payroll is closed). Unpaid →
-    // re-attribute it HERE, in the same transaction, so a markPaid that was
-    // waiting on the lock pays the CORRECTED attribution when it resumes.
+    // re-attribute (or delete on no-visit / ineligible) HERE, in the same
+    // transaction, so a markPaid waiting on the lock sees the corrected state.
     const existingPayout = await trx('review_incentive_payouts')
       .where({ google_review_id: review.id })
       .forUpdate()
-      .first('id', 'status', 'technician_id');
+      .first('id', 'status', 'technician_id', 'customer_id', 'service_record_id');
     if (existingPayout?.status === 'paid') {
       throw operationalError('A paid bonus already binds this review — payroll is closed, so the attribution cannot move', 409, 'payout_already_paid');
     }
@@ -1489,39 +1752,14 @@ async function manualAttributeGoogleReview(attrs = {}, options = {}) {
       if (n > 0 && beforeRelink.auto_reply_status === 'posted') autoReplyParkedPosted = true;
     }
     if (existingPayout) {
-      const payoutPatch = {
-        customer_id: customerId,
-        // Keep the audit snapshot consistent with the identity columns —
-        // insertPayout's later duplicate pass sees these fields already
-        // updated, concludes nothing changed, and would leave the snapshot
-        // naming the OLD attribution forever (GH codex #3483 r6).
-        attribution_snapshot: JSON.stringify({
-          method: 'manual_admin_match',
-          adminId: attrs.adminId || null,
-          customerId,
-          technicianId: technicianId || null,
-          serviceRecordId: serviceRecordId || null,
-          locationId: review.location_id || null,
-          starRating: review.star_rating || null,
-          googleReviewId: review.google_review_id || null,
-          reattributedFrom: existingPayout.technician_id || null,
-        }),
-        updated_at: new Date(),
-      };
-      // technician_id only when the correction carries one — a no-visit
-      // confirm must not null a column an earlier attribution filled. A
-      // technician-backed reassignment moves service_record_id WITH it,
-      // including to null (GH codex r9): leaving the old customer's service
-      // on the row would commit an internally inconsistent payout that a
-      // concurrent markPaid could freeze after this lock releases.
-      if (technicianId) {
-        payoutPatch.technician_id = technicianId;
-        payoutPatch.service_record_id = serviceRecordId || null;
-      }
-      await trx('review_incentive_payouts')
-        .where({ id: existingPayout.id })
-        .whereNot('status', 'paid')
-        .update(payoutPatch);
+      txPayoutOutcome = await reconcileExistingPayoutInTrx(trx, existingPayout, {
+        payoutEligible,
+        customerId,
+        technicianId,
+        serviceRecordId,
+        review,
+        adminId: attrs.adminId,
+      });
     }
     if (prior?.link_source === 'click_auto' && prior.customer_id && prior.customer_id !== customerId) {
       const otherLink = await trx('google_reviews')
@@ -1653,9 +1891,14 @@ async function manualAttributeGoogleReview(attrs = {}, options = {}) {
   };
 
   // A correction under a disabled/ineligible payout policy links the review
-  // and runs the reversal but never mints money (GH codex #3483 r1 P1).
-  let result = payoutEligible
-    ? await insertPayout({
+  // and runs the reversal (deleting any prior unpaid payout inside the trx)
+  // without minting money (GH codex #3483 r1 P1). Existing unpaid payouts were
+  // already re-attributed or removed inside the relink transaction above.
+  let result;
+  if (txPayoutOutcome) {
+    result = txPayoutOutcome;
+  } else if (payoutEligible) {
+    result = await insertPayout({
       technicianId,
       customerId,
       serviceRecordId,
@@ -1666,43 +1909,14 @@ async function manualAttributeGoogleReview(attrs = {}, options = {}) {
       currency: policy.currency,
       earnedAt: review.review_created_at || review.created_at || new Date(),
       attributionSnapshot,
-    }, conn, { syncLockHeld: true })
-    : { created: false, skipped: true, reason: 'payout_policy_ineligible' };
-
-  // Re-attribution: a payout already existed for this review (the partial
-  // unique index on google_review_id dedups it), so insertPayout no-ops with
-  // reason:'duplicate'. Previously the endpoint reported success while leaving
-  // the WRONG technician on the bonus — there was no way to correct a
-  // mis-attributed payout from the UI. If the existing row is still unpaid and
-  // any of the attribution fields changed, update it in place and flag the
-  // response so the caller can tell a correction from a no-op. Paid rows are
-  // immutable (payroll already closed) — surface that explicitly.
-  if (result && result.created === false && result.payout) {
-    const existing = result.payout;
-    if (existing.status === 'paid') {
-      result = { ...result, reattributed: false, alreadyPaid: true };
-    } else {
-      const changed =
-        existing.technician_id !== technicianId ||
-        existing.customer_id !== customerId ||
-        (existing.service_record_id || null) !== (serviceRecordId || null);
-      if (changed) {
-        const [updated] = await conn('review_incentive_payouts')
-          .where({ id: existing.id })
-          .whereNot('status', 'paid')
-          .update({
-            technician_id: technicianId,
-            customer_id: customerId,
-            service_record_id: serviceRecordId || null,
-            attribution_snapshot: JSON.stringify({ ...attributionSnapshot, reattributedFrom: existing.technician_id || null }),
-            updated_at: new Date(),
-          })
-          .returning('*');
-        result = { payout: updated || existing, created: false, reattributed: !!updated, reason: 'reattributed' };
-      } else {
-        result = { ...result, reattributed: false };
-      }
+    }, conn, { syncLockHeld: true });
+    if (result && result.created === false && result.payout) {
+      result = result.payout.status === 'paid'
+        ? { ...result, reattributed: false, alreadyPaid: true }
+        : { ...result, reattributed: false };
     }
+  } else {
+    result = { created: false, skipped: true, reason: 'payout_policy_ineligible' };
   }
 
   try {
@@ -1751,6 +1965,7 @@ async function getDashboard(options = {}) {
   const startsAt = programStart(policy);
   const effectivePeriodStart = startsAt && startsAt > periodStart ? startsAt : periodStart;
 
+  const minRating = Math.max(1, toInt(policy.minRating, 1));
   const payoutQuery = conn('review_incentive_payouts as p')
     .leftJoin('technicians as t', 'p.technician_id', 't.id')
     .leftJoin('customers as c', 'p.customer_id', 'c.id')
@@ -1759,6 +1974,7 @@ async function getDashboard(options = {}) {
     .where('p.source', 'google_review')
     .where('p.earned_at', '>=', effectivePeriodStart)
     .where('p.earned_at', '<=', periodEnd)
+    .whereRaw(ELIGIBLE_PAYOUT_REVIEW_SQL, [minRating])
     .orderBy('p.earned_at', 'desc')
     .select(
       'p.*',
@@ -1769,10 +1985,12 @@ async function getDashboard(options = {}) {
       'rr.service_type as request_service_type',
       'gr.star_rating as review_star_rating',
       'gr.review_text as review_text',
+      'gr.missing_since as review_missing_since',
+      'gr.link_source as review_link_source',
     );
   // Owner 2026-11-20 D4: an unpaid payout over the monthly cap is shown but never counted as pending.
   // The rows and their ranks come from one statement (one snapshot); no cap, no ranking.
-  const rows = await (normalizeMonthlyCap(policy.monthlyCapCount) ? withMonthRank(conn, payoutQuery) : payoutQuery);
+  const rows = await (normalizeMonthlyCap(policy.monthlyCapCount) ? withMonthRank(conn, payoutQuery, { minRating }) : payoutQuery);
   const payouts = rows.map((row) => ({
     ...serializePayout(row),
     overMonthlyCap: isOverMonthlyCap(row, policy.monthlyCapCount),
@@ -1809,7 +2027,6 @@ async function getDashboard(options = {}) {
   let confirmedGoogleReviews = 0;
   let unattributedGoogleReviews = 0;
   try {
-    const minRating = Math.max(1, toInt(policy.minRating, 1));
     // The headline count is EVERY live in-window review — the client shows it
     // as "Post-Launch Reviews", so a human-confirmed manual_no_visit link or a
     // pending click_auto link must not decrement the apparent public-review
@@ -1837,16 +2054,19 @@ async function getDashboard(options = {}) {
       .where('star_rating', '>=', minRating)
       .count('* as count')
       .first();
-    // "Needs attribution" must match the attribution QUEUE, which surfaces any
-    // in-window confirmed review WITHOUT a payout — whether it's missing a
-    // customer or has a customer but no resolvable technician. The old query
-    // counted only missing-customer, under-reporting the queue. Every confirmed
-    // review that isn't yet a payout still needs attention, so subtract the
-    // attributed reviews (each payout = one google review) from the
-    // payout-track total. Derived from `payouts` (already in window) — no
-    // extra scan of the payout table, and it tracks the queue rather than
-    // just the null-customer subset.
-    unattributedGoogleReviews = Math.max(0, toInt(payoutTrackRow?.count, 0) - payouts.length);
+    // "Needs attribution" must match the attribution QUEUE: only subtract
+    // payouts whose underlying review is ALSO inside payoutTrackRow (live,
+    // meets minRating, and not manual_no_visit/click_auto) so an immutable paid
+    // payout for a later-removed or downgraded review never hides an unattributed
+    // live review.
+    const liveEligiblePayoutCount = rows.filter((row) => {
+      if (!row.google_review_id) return true;
+      if (row.review_missing_since != null) return false;
+      if (row.review_star_rating != null && toInt(row.review_star_rating, 0) < minRating) return false;
+      if (['manual_no_visit', 'click_auto'].includes(row.review_link_source)) return false;
+      return true;
+    }).length;
+    unattributedGoogleReviews = Math.max(0, toInt(payoutTrackRow?.count, 0) - liveEligiblePayoutCount);
   } catch {
     confirmedGoogleReviews = 0;
     unattributedGoogleReviews = 0;
@@ -1886,6 +2106,20 @@ async function getDashboard(options = {}) {
   };
 }
 
+async function filterLiveEligibleUnpaidPayouts(trx, rows, minRating) {
+  const reviewIds = [...new Set(rows.map((row) => row.google_review_id).filter(Boolean))];
+  if (!reviewIds.length) return rows;
+  const reviews = await trx('google_reviews')
+    .whereIn('id', reviewIds)
+    .select('id', 'missing_since', 'star_rating');
+  const byId = new Map(reviews.map((row) => [row.id, row]));
+  return rows.filter((row) => {
+    if (!row.google_review_id) return true;
+    const gr = byId.get(row.google_review_id);
+    return Boolean(gr && gr.missing_since == null && toInt(gr.star_rating, 0) >= minRating);
+  });
+}
+
 async function markPaid(ids = [], options = {}) {
   const conn = options.conn || db;
   const cleanIds = [...new Set(ids.filter(Boolean).map((id) => String(id).toLowerCase()))];
@@ -1894,13 +2128,16 @@ async function markPaid(ids = [], options = {}) {
   // update only the rows that rank inside the cap under the technician they were ranked under.
   return conn.transaction(async (trx) => {
     // Lock order: the settings lock (with the strict policy read), the payout rows, the technician locks.
-    const { monthlyCapCount } = await getPolicyForPayment(trx, options.policyKey);
-    const rows = (await lockPayoutRows(trx, cleanIds))
+    const policy = await getPolicyForPayment(trx, options.policyKey);
+    const { monthlyCapCount } = policy;
+    const minRating = Math.max(1, toInt(policy.minRating, 1));
+    const unpaidRows = (await lockPayoutRows(trx, cleanIds))
       .filter((row) => row.source === 'google_review' && row.status !== 'paid');
+    const rows = await filterLiveEligibleUnpaidPayouts(trx, unpaidRows, minRating);
     if (!rows.length) return { updated: 0, skippedOverCap: 0 };
     const technicianIds = [...new Set(rows.map((row) => row.technician_id).filter(Boolean))];
     await lockTechnicianCap(trx, technicianIds);
-    const overCap = await overCapPayoutIds(trx, { cap: monthlyCapCount, technicianIds });
+    const overCap = await overCapPayoutIds(trx, { cap: monthlyCapCount, technicianIds, minRating });
     const patch = {
       status: 'paid', paid_at: new Date(), paid_by: options.paidBy || null, updated_at: new Date(),
     };
@@ -1970,6 +2207,7 @@ module.exports = {
   overCapPayoutIds,
   withMonthRank,
   isOverMonthlyCap,
+  computeMonthlyReviewStepPlan,
   getPolicyStrict,
   validatePolicyStrict,
   getPolicyForPayment,

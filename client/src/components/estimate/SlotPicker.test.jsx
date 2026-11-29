@@ -332,7 +332,7 @@ describe('SlotPicker', () => {
   });
 });
 
-describe('SlotPicker best times and the rain tier (GATE_CUSTOMER_RAIN_RANK)', () => {
+describe('SlotPicker best times and the rain tier', () => {
   it('a wet nearby slot the server moved back stays behind the dry ones in the strip', async () => {
     // Server order: the soonest card, a dry non-nearby slot, then a wet
     // NEARBY slot carrying display_tier. Without the tier the strip's
@@ -590,6 +590,21 @@ describe('SlotPicker look-ahead (the next 2 weeks are full)', () => {
     expect(dateCalls(fetchMock)).toHaveLength(0);
     // The date search and the specific-date control stay under the list.
     expect(screen.getByText(/pick one that works for you/i)).toBeInTheDocument();
+  });
+
+  it('website mode: the collapsed Top-3 strip also drops route-fit copy for look-ahead openings', async () => {
+    stubFetch({
+      wide: {
+        primary: [SLOT_DEC06, SLOT_NOV22, SLOT_NOV21],
+        expander: [SLOT_DEC20, SLOT_DEC13],
+        metadata: { firstDayAvailability: { date: '2099-11-21', openCount: 1 } },
+      },
+    });
+    renderPicker({ website: true });
+    expect(await screen.findByText('The next 2 weeks are full. Here are open times after that:')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Saturday, November 21 ·/ })).toBeInTheDocument();
+    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
+    expect(screen.queryByText(/fit our route near you best/)).not.toBeInTheDocument();
   });
 
   it('the day grid marks every day the 90-day read opened, while the list stays at 3', async () => {
@@ -1054,5 +1069,76 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     });
     expect(onRefusal).not.toHaveBeenCalled();
     expect(screen.getByText(dayLabel(searchYmd))).toBeInTheDocument();
+  });
+
+  it('website mode leads with Top 3 nearby 2-hour windows and tucks calendar and search behind "See more days & times"', async () => {
+    const onSelect = vi.fn();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({
+      primary: [
+        slot('top-1', '2099-06-01', { windowStart: '09:00', windowEnd: '10:00', routeOptimal: true }),
+        slot('top-2', '2099-06-02', { windowStart: '11:00', windowEnd: '12:00', routeOptimal: true }),
+        slot('top-3', '2099-06-03', { windowStart: '14:00', windowEnd: '15:00', routeOptimal: false }),
+      ],
+      expander: [
+        slot('extra-4', '2099-06-05', { windowStart: '10:00', windowEnd: '11:00', routeOptimal: false }),
+      ],
+    })));
+
+    render(
+      <SlotPicker
+        website
+        token="estimate-token"
+        selectedSlotId={null}
+        onSelect={onSelect}
+        refreshSignal={0}
+        serviceMode="recurring"
+        selectedFrequency="quarterly"
+      />,
+    );
+
+    // Top 3 slots show full 2-hour arrival windows; search, 14-day grid, and 90-day date finder stay collapsed.
+    const firstPick = await screen.findByRole('button', { name: /Monday, June 1 · 9:00 AM–11:00 AM/i });
+    expect(firstPick).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: 'run-date-search' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/pick one that works for you/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: 'Days with open times' })).not.toBeInTheDocument();
+
+    fireEvent.click(firstPick);
+    expect(onSelect).toHaveBeenCalledWith('top-1');
+
+    // Expanding reveals search, day grid, and date finder without duplicating the Top-3 strip.
+    fireEvent.click(screen.getByRole('button', { name: /see more days & times/i }));
+    expect(screen.getByRole('button', { name: 'run-date-search' })).toBeInTheDocument();
+    expect(screen.getByRole('listbox', { name: 'Days with open times' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/pick one that works for you/i)).toBeInTheDocument();
+    expect(screen.getAllByText('Our best times for you')).toHaveLength(1);
+  });
+
+  it('website mode auto-expands "See more days & times" when the selected slot is outside the Top 3', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({
+      primary: [
+        slot('top-1', '2099-06-01', { windowStart: '09:00', routeOptimal: true }),
+        slot('top-2', '2099-06-02', { windowStart: '11:00', routeOptimal: true }),
+        slot('top-3', '2099-06-03', { windowStart: '14:00', routeOptimal: true }),
+      ],
+      expander: [
+        slot('later-4', '2099-06-08', { windowStart: '10:00', routeOptimal: false }),
+      ],
+    })));
+
+    render(
+      <SlotPicker
+        website
+        token="estimate-token"
+        selectedSlotId="later-4"
+        onSelect={vi.fn()}
+        refreshSignal={0}
+        serviceMode="recurring"
+        selectedFrequency="quarterly"
+      />,
+    );
+
+    expect(await screen.findByRole('listbox', { name: 'Days with open times' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /hide extra days & times/i })).toHaveAttribute('aria-expanded', 'true');
   });
 });

@@ -100,6 +100,17 @@ const shareCardOffer = ({ refereeCents, memberCents, atLimit = false }) => [
 const memberCreditEmailLine = (rewardDollars, { canTurnOnAutomaticCredit = false } = {}) => `Your ${formatDollars(rewardDollars)} referral reward has been added to your Waves account as a credit.${
   canTurnOnAutomaticCredit ? ' To use it, turn on "Apply my credit to invoices automatically" in the Waves app.' : ''}`;
 
+// Referred friend's credit notice (owner 2026-11-29 "ok do all your rec", GATE_REFERRAL_CREDIT_NOTICES).
+// Shared by the 9:00 AM ET email and Waves app alert; uses the actual posted credit amount so Step 2 ($50)
+// works without editing copy, and adds the switch instruction only when the friend can see the switch and has it off.
+const friendCreditNoticeLine = (creditDollars, { canTurnOnAutomaticCredit = false } = {}) => `Your ${formatDollars(creditDollars)} referral credit is in your Waves account.${
+  canTurnOnAutomaticCredit ? ' To use it, turn on "Apply my credit to invoices automatically" in the Waves app Billing tab.' : ''}`;
+
+// Referring member's 9:00 AM ET Waves app alert (owner 2026-11-29, GATE_REFERRAL_CREDIT_NOTICES):
+// no emoji in title, never names the referred friend on lock screens.
+const CREDIT_PUSH_TITLE = 'Waves credit added';
+const memberCreditPushBody = (creditDollars) => `Your ${formatDollars(creditDollars)} referral credit is in your Waves account.`;
+
 // The stored texts (words: owner 2026-11-21). The texts in the database stay as they are; with the gate on, the SEEDED
 // sentence inside a rendered text is swapped for the approved Step 2 words, so nothing is edited by hand on flip day and
 // the amounts are always the live setting. A text an admin rewrote no longer holds the seeded sentence and is returned
@@ -204,6 +215,7 @@ function nudgePreviewWithOffer(line, offer) {
 module.exports = {
   STEP2_DEFAULTS, step2Settings, memberCredit, etYearBounds, capReached, ruleTerms, formatDollars,
   friendInviteOfferLine, friendShareClause, memberInviteFriendClause, shareCardOffer, memberCreditEmailLine,
+  friendCreditNoticeLine, CREDIT_PUSH_TITLE, memberCreditPushBody,
   inviteSmsWithOffer, composerReferralLine, nudgeEmailWithOffer, nudgePreviewWithOffer,
   SEEDED_INVITE_OFFERS, NUDGE_SEEDED,
 };

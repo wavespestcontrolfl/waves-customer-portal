@@ -601,10 +601,8 @@ export default function CallLogTabV2() {
       else next.add(id);
       return next;
     });
-  // Audio-synced transcript (GATE_CALL_TRANSCRIPT_SYNC, reported by the
-  // calls endpoint). One player handle per call id for click-to-seek, and
-  // the playback position of whichever recording is currently playing.
-  const [transcriptSyncEnabled, setTranscriptSyncEnabled] = useState(false);
+  // Audio-synced transcript: one player handle per call id for click-to-seek,
+  // and the playback position of whichever recording is currently playing.
   const playerRefs = useRef(new Map());
   // Per-recording positions: two recordings can play at once and each
   // open transcript must follow its own player.
@@ -641,16 +639,17 @@ export default function CallLogTabV2() {
   // Parsed once per fetch, not per playback tick: every timeupdate rerenders
   // the list, and parsing 200 structured transcripts on each tick would
   // stutter the highlight.
+  const [callsError, setCallsError] = useState(false);
   const syncedSegmentsById = useMemo(() => {
     const map = new Map();
-    if (!transcriptSyncEnabled) return map;
+    if (callsError) return map;
     for (const c of calls.concat(sortedHistory?.rows || [])) {
       if (!c?.recording_available || !c.transcript_structured) continue;
       const segs = parseTranscriptSegments(c.transcript_structured);
       if (segs.length && segmentsMatchTranscript(segs, c.transcription)) map.set(c.id, segs);
     }
     return map;
-  }, [calls, sortedHistory, transcriptSyncEnabled]);
+  }, [calls, sortedHistory, callsError]);
   // Evidence "Jump": the intelligence panel hands a verbatim quote to the
   // transcript, which opens and marks it so the office can check a promise
   // against the words in seconds instead of replaying the audio.
@@ -681,7 +680,6 @@ export default function CallLogTabV2() {
   // retry, so the link is not silently empty until the tab remounts.
   const pinnedFetchRef = useRef(null);
   const [pinnedError, setPinnedError] = useState(null);
-  const [callsError, setCallsError] = useState(false);
   const [pinnedRetry, setPinnedRetry] = useState(0);
   useEffect(() => {
     // No focus (hash cleared): nothing pinned, and no stale failure either.
@@ -731,7 +729,6 @@ export default function CallLogTabV2() {
         setCurrentMonth(d.current_month || null);
         setLoadedSearch(search);
         setCallsError(false);
-        setTranscriptSyncEnabled(d.transcript_sync_enabled === true);
         pinnedFetchRef.current = null;
         if (calibrationResult.status === "fulfilled") {
           setRouteCalibration(calibrationResult.value);
@@ -745,9 +742,6 @@ export default function CallLogTabV2() {
         if (seq !== loadSeqRef.current) return; // superseded
         setCallsError(true);
         setCurrentMonth(null);
-        // Fail closed: a rejected reload must not leave the gated transcript
-        // UI enabled on stale data.
-        setTranscriptSyncEnabled(false);
         setLoading(false);
       });
   };

@@ -37,4 +37,13 @@ describe('navigation-guard', () => {
     expect(confirmLeaveIfGuarded()).toBe(true);
     expect(confirmLeave).not.toHaveBeenCalled();
   });
+
+  it('supports multiple concurrent mounted guards without overwriting each other', () => {
+    const first = vi.fn(() => false);
+    const second = vi.fn(() => true);
+    unregisterAll.push(registerLeaveGuard(first));
+    unregisterAll.push(registerLeaveGuard(second));
+    expect(confirmLeaveIfGuarded()).toBe(false);
+    expect(first).toHaveBeenCalledTimes(1);
+  });
 });

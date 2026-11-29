@@ -801,7 +801,7 @@ async function customerPickFields(svc, now = new Date()) {
 // range: [today + advance_days_min, today + advance_days_max].
 function bookingRange(config, now = new Date()) {
   return {
-    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 1)),
+    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 0)),
     rangeTo: etDateString(addETDays(now, config.advance_days_max ?? 14)),
   };
 }
@@ -814,7 +814,7 @@ function bookingRange(config, now = new Date()) {
 function searchParseOpts(config, now = new Date()) {
   return {
     now,
-    minDaysOut: config.advance_days_min ?? 1,
+    minDaysOut: config.advance_days_min ?? 0,
     maxDaysOut: config.advance_days_max ?? 14,
     defaultWindowDays: config.advance_days_max ?? 14,
   };

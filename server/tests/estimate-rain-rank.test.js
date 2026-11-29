@@ -1,6 +1,6 @@
 /**
- * Estimate slots rank by rain fit (owner 2026-10-08, GATE_CUSTOMER_RAIN_RANK,
- * dark). The estimate page's list keeps its promises at every gate setting:
+ * Estimate slots rank by rain fit (owner 2026-10-08).
+ * The estimate page's list keeps its promises:
  *  - the first card is still the soonest opening, wet or not;
  *  - a scarce first day's cards stay pinned (the "N openings today" badge);
  *  - behind them, an outdoor estimate's wet hours move after its dry ones,
@@ -81,23 +81,14 @@ describe('slotRainTierOf', () => {
     return { startTime: `${D1}T${String(h).padStart(2, '0')}:00:00-04:00`, rainChance: h >= 13 ? 85 : 10 };
   });
   beforeEach(() => { rankTest._forecastStarts.length = 0; });
-  afterEach(() => { delete process.env.GATE_CUSTOMER_RAIN_RANK; });
 
-  test('gate off: null, nothing read', async () => {
-    const hourlyRain = jest.fn(async () => HOURLY);
-    expect(await slotRainTierOf([slot(D1, '14:00')], { services: ['Pest Control'], ...IN_AREA, deps: { hourlyRain } })).toBeNull();
-    expect(hourlyRain).not.toHaveBeenCalled();
-  });
-
-  test('gate on, an outdoor estimate: the wet window is tier 2, the dry one 0', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('an outdoor estimate: the wet window is tier 2, the dry one 0', async () => {
     const tierOf = await slotRainTierOf([slot(D1, '14:00'), slot(D1, '08:00')], { services: [{ label: 'Pest Control', service: 'pest_control' }], ...IN_AREA, deps: { hourlyRain: async () => HOURLY } });
     expect(tierOf(slot(D1, '14:00'))).toBe(2);
     expect(tierOf(slot(D1, '08:00'))).toBe(0);
   });
 
   test('a row\'s verified catalog key decides, whatever its label says', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const profiles = require('../services/service-completion-profiles');
     const spy = jest.spyOn(profiles, 'resolveCompletionProfileForScheduledService')
       .mockImplementation(async ({ service_key_snapshot: key }) => ({ serviceKey: key || null, findingsType: null }));
@@ -116,7 +107,6 @@ describe('slotRainTierOf', () => {
   });
 
   test('capacity gate off: the ranking looks the catalog row up itself for a row with no key', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const profiles = require('../services/service-completion-profiles');
     const spy = jest.spyOn(profiles, 'resolveCompletionProfileForScheduledService')
       .mockImplementation(async ({ service_key_snapshot: key }) => ({ serviceKey: key || null, findingsType: null }));
@@ -134,7 +124,6 @@ describe('slotRainTierOf', () => {
   });
 
   test('more than 12 service rows: the estimate is outdoor, never rain-OK', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const profiles = require('../services/service-completion-profiles');
     const spy = jest.spyOn(profiles, 'resolveCompletionProfileForScheduledService')
       .mockImplementation(async ({ service_key_snapshot: key }) => ({ serviceKey: key || null, findingsType: null }));
@@ -148,7 +137,6 @@ describe('slotRainTierOf', () => {
   });
 
   test('a recurring estimate is judged by the service this appointment performs, not its companions', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const { appointmentServicesFor } = require('../services/estimate-slot-availability')._internals;
     const profiles = require('../services/service-completion-profiles');
     const spy = jest.spyOn(profiles, 'resolveCompletionProfileForScheduledService')
@@ -169,22 +157,13 @@ describe('slotRainTierOf', () => {
     spy.mockRestore();
   });
 
-  test('gate off: no catalog lookup either', async () => {
-    const catalogLinkForProfile = jest.fn();
-    const profile = { services: [{ label: 'Rodent Bait Stations', service: 'rodent_bait' }] };
-    expect(await slotRainTierOf([slot(D1, '14:00')], { profile, ...IN_AREA, deps: { catalogLinkForProfile } })).toBeNull();
-    expect(catalogLinkForProfile).not.toHaveBeenCalled();
-  });
-
-  test('gate on, no slot inside the 3 dates: null, nothing read', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('no slot inside the 3 dates: null, nothing read', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
     expect(await slotRainTierOf([slot(dayOffset(9), '09:00')], { services: ['Pest Control'], ...IN_AREA, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
-  test('gate on, no coordinates: null (no forecast point)', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('no coordinates: null (no forecast point)', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
     expect(await slotRainTierOf([slot(D1, '14:00')], { services: ['Pest Control'], deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
