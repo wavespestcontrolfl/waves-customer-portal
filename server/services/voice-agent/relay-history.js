@@ -323,6 +323,7 @@ function isVerifiedInboundVoiceEmail(row, from, to, customerEmail, mailboxAddres
   }
   if (!ALLOWED_VOICE_EMAIL_CATEGORIES.has(String(row.classification || ''))) return false;
   if (from !== customerEmail || ownMailboxAddress(to) !== mailboxAddress) return false;
+  if (row.reply_to_invalid !== false) return false;
   if (row.reply_to) {
     const replyList = extractEmailAddresses(row.reply_to);
     if (replyList.length !== 1 || replyList[0] !== customerEmail) return false;
@@ -459,7 +460,7 @@ async function buildRecentEmailsBlock(customerId) {
       .orderBy('received_at', 'desc')
       .limit(50)
       .select(
-        'customer_id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
+        'customer_id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to', 'reply_to_invalid',
         'authentication_results', 'classification', 'label_ids', 'subject',
         'body_text', 'body_html', 'snippet', 'received_at',
       );

@@ -1,7 +1,12 @@
 'use strict';
 
-const PLAIN_LOCAL_RE = /^[^\s@,;<>()"]+$/;
+const PLAIN_LOCAL_ATOM_RE = /^[^\s@,;<>()".]+$/;
 const DOMAIN_LABEL_RE = /^[^\s@,;<>()".]+$/;
+
+function isValidPlainLocal(local) {
+  const atoms = local.split('.');
+  return atoms.every((atom) => atom.length > 0 && PLAIN_LOCAL_ATOM_RE.test(atom));
+}
 
 function isValidQuotedLocal(local) {
   if (local.length < 3 || !local.startsWith('"') || !local.endsWith('"')) return false;
@@ -24,7 +29,7 @@ function isValidSingleMailbox(addr) {
   if (at <= 0 || at === addr.length - 1) return false;
   const local = addr.slice(0, at);
   const domain = addr.slice(at + 1);
-  const localOk = local.startsWith('"') ? isValidQuotedLocal(local) : PLAIN_LOCAL_RE.test(local);
+  const localOk = local.startsWith('"') ? isValidQuotedLocal(local) : isValidPlainLocal(local);
   if (!localOk) return false;
   const labels = domain.split('.');
   return labels.length >= 2 && labels.every((label) => label.length > 0 && DOMAIN_LABEL_RE.test(label));

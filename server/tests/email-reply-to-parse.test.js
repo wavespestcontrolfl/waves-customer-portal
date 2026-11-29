@@ -91,6 +91,9 @@ describe('parseMessage Reply-To validation', () => {
       '<a@x.example> trailing-garbage',
       'evil@x.example <a@x.example>',
       '"unclosed <a@x.example>',
+      'billing..desk@example.test',
+      '.desk@example.test',
+      'desk.@example.test',
       'not an address',
       '   ',
     ]) {
