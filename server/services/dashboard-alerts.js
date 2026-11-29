@@ -175,13 +175,13 @@ function oldestTimestamp(rows) {
 }
 
 // Portal inbox open asks (owner 2026-11-28, Track 5): reuse portal-inbox.js's
-// canonical scopes so handled portal chats (marked Done) and staff-created
-// source='admin' service requests are excluded, and both link straight to
-// /admin/communications#tab=portal with an oldestCreatedAt SLA anchor.
+// exported openChatScope / openRequestScope so handled portal chats (marked Done)
+// and staff-created source='admin' service requests are excluded, and both link
+// straight to /admin/communications#tab=portal with an oldestCreatedAt SLA anchor.
 async function appendPortalInboxStandingAlerts(alerts, failures) {
-  const { openChats, openRequests } = require('./portal-inbox');
+  const { openChatScope, openRequestScope } = require('./portal-inbox');
   try {
-    const pendingEsc = (await openChats(db).select('e.id', 'e.created_at')) || [];
+    const pendingEsc = (await openChatScope(db('ai_escalations as e')).select('e.id', 'e.created_at')) || [];
     if (pendingEsc.length > 0) {
       alerts.push({
         id: 'ai_escalations_pending',
@@ -197,7 +197,7 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
   } catch (err) { failures.push({ id: 'ai_escalations_pending' }); logger.error(`[dashboard-alerts] ai_escalations_pending: ${err.message}`); }
 
   try {
-    const newReqs = (await openRequests(db).where('r.status', 'new').select('r.id', 'r.created_at')) || [];
+    const newReqs = (await openRequestScope(db('service_requests as r')).where('r.status', 'new').select('r.id', 'r.created_at')) || [];
     if (newReqs.length > 0) {
       alerts.push({
         id: 'service_requests_new',
@@ -211,6 +211,32 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
       });
     }
   } catch (err) { failures.push({ id: 'service_requests_new' }); logger.error(`[dashboard-alerts] service_requests_new: ${err.message}`); }
+}
+
+// Attach persisted first_seen_at from dashboard_alert_state to every standing
+// alert that did not already compute its own oldestCreatedAt so standing items
+// carry a restart-proof SLA deadline across refreshes. Fail-soft on read error.
+async function attachStandingAnchors(alerts) {
+  if (!alerts.length) return;
+  const missingIds = alerts.filter((a) => !a.oldestCreatedAt).map((a) => a.id);
+  if (!missingIds.length) return;
+  try {
+    const rows = (await db('dashboard_alert_state').whereIn('alert_id', missingIds).select('alert_id', 'first_seen_at')) || [];
+    const byId = new Map();
+    for (const r of rows) {
+      if (r?.alert_id && r?.first_seen_at) {
+        const ms = new Date(r.first_seen_at).getTime();
+        if (Number.isFinite(ms)) byId.set(String(r.alert_id), new Date(ms).toISOString());
+      }
+    }
+    for (const a of alerts) {
+      if (!a.oldestCreatedAt && byId.has(String(a.id))) {
+        a.oldestCreatedAt = byId.get(String(a.id));
+      }
+    }
+  } catch (err) {
+    logger.warn(`[dashboard-alerts] standing anchor lookup failed: ${err.message}`);
+  }
 }
 
 async function computeDashboardAlertsUncached({ fresh = false } = {}) {
@@ -960,6 +986,7 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
   } catch (err) { failures.push({ id: 'customer_duplicates_review' }); logger.error(`[dashboard-alerts] customer_duplicates_review: ${err.message}`); }
 
   await appendPortalInboxStandingAlerts(alerts, failures);
+  await attachStandingAnchors(alerts);
 
   // Everything not explicitly tagged above is a passive watch-state alarm; the
   // client separates do-this-now actions from alerts on `kind`, and urgent

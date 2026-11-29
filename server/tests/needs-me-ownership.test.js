@@ -116,17 +116,29 @@ describe('needs-me AI default ownership and deadlines', () => {
     });
   });
 
-  test('estimate_drafts_unsent does not claim auto_execute when prerequisites or CREATED_AFTER are unset', () => {
-    const prevAuto = process.env.GATE_LEAD_ESTIMATE_AUTOMATION;
-    const prevSend = process.env.GATE_LEAD_ESTIMATE_AUTO_SEND;
-    const prevCutoff = process.env.LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER;
-    delete process.env.LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER;
-    try {
-      expect(resolveStandingOwnership('estimate_drafts_unsent').defaultAction).toBe('escalate_to_person');
-    } finally {
-      if (prevAuto !== undefined) process.env.GATE_LEAD_ESTIMATE_AUTOMATION = prevAuto;
-      if (prevSend !== undefined) process.env.GATE_LEAD_ESTIMATE_AUTO_SEND = prevSend;
-      if (prevCutoff !== undefined) process.env.LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER = prevCutoff;
+  test('engineering alerts with category newsletter (event_sources_unhealthy) stay with claude', () => {
+    const now = new Date('2026-11-28T20:00:00.000Z');
+    const engAlert = mapAlertRow({
+      id: 'eng-news', category: 'newsletter', title: 'Event sources unhealthy', body: 'Feed failed', link: '/admin/agents',
+      metadata: { area: 'System', severity: 'broken', who: 'claude', triggerKey: 'event_sources_unhealthy', doneWhen: 'healthy', subject: { type: 'check', id: 'events' } },
+      created_at: '2026-11-28T10:00:00.000Z', read_at: null,
+    }, now);
+    expect(engAlert).toMatchObject({
+      who: 'claude',
+      defaultAction: 'claude_runner',
+      holdReason: null,
+    });
+  });
+
+  test('portal-inbox exports openChatScope and openRequestScope used by dashboard-alerts', () => {
+    const portalInbox = require('../services/portal-inbox');
+    expect(typeof portalInbox.openChatScope).toBe('function');
+    expect(typeof portalInbox.openRequestScope).toBe('function');
+  });
+
+  test('aggregate standing buckets stay escalate_to_person rather than falsely claiming auto_execute', () => {
+    for (const id of ['estimate_drafts_unsent', 'payments_failed_today', 'inventory_unit_review', 'estimates_expiring']) {
+      expect(resolveStandingOwnership(id).defaultAction).toBe('escalate_to_person');
     }
   });
 
