@@ -5679,7 +5679,9 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const boraCareCopy = hasBoraCareOneTime ? boraCareCustomerCopy() : null;
   const germanRoachCleanoutItem = oneTimeItems.find(isGermanRoachCleanoutOneTimeItem);
   const germanRoachOneTimeCopy = germanRoachCleanoutItem
-    ? `${germanRoachVisitPhrase(germanRoachCleanoutItem.visits)} to break the breeding cycle. Pay on service day, no recurring schedule.`
+    ? (germanRoachCleanoutItem.isCommercial || germanRoachCleanoutItem.commercialPricingMode === 'auto_estimate'
+      ? 'Four-visit commercial kitchen cleanout to break the breeding cycle. Requires an active monthly commercial pest plan.'
+      : `${germanRoachVisitPhrase(germanRoachCleanoutItem.visits)} to break the breeding cycle. Pay on service day, no recurring schedule.`)
     : '';
   // Service copy pack (estimate-one-time-copy.js) — the hero note takes the
   // pack only when EVERY billable row resolves to the same key (a mixed

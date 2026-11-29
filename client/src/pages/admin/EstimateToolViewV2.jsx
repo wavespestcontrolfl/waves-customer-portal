@@ -870,6 +870,7 @@ const PROPERTY_FORM_FIELDS = [
   "boracareSurfaceHeightFt", "boracareTreatmentType", "boracareAtticHeight", "boracareAtticDifficulty",
   "preslabSqft", "preslabLabelConfirmed", "plugArea",
   "topDressArea", "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
+  "fireAntAreaSqFt", "tickAreaSqFt",
   // Area add-on tiers follow the property's measurements, so they clear with it,
   // and so does the one visit choice for the group.
   "areaAddOns", "areaAddOnVisit",
@@ -4597,8 +4598,8 @@ export default function EstimateToolViewV2({
       if (form.svcRodentSanitation) selectedServices.push("RODENT_SANITATION");
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
-      if (estimatorNewServicesV1Available && form.svcFireAnt) selectedServices.push("FIRE_ANT");
-      if (estimatorNewServicesV1Available && form.svcTickControl) selectedServices.push("TICK_CONTROL");
+      if (form.svcFireAnt) selectedServices.push("FIRE_ANT");
+      if (form.svcTickControl) selectedServices.push("TICK_CONTROL");
       if (form.svcWasp) selectedServices.push("STING");
       if (form.svcRoach) selectedServices.push("ROACH");
       if (form.svcBedbug) selectedServices.push("BEDBUG");
@@ -4873,8 +4874,8 @@ export default function EstimateToolViewV2({
           boracareAtticHeight: form.boracareAtticHeight || "standard",
           boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
         } : {}),
-        ...(estimatorNewServicesV1Available && form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
-        ...(estimatorNewServicesV1Available && form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined, tickVisits: parseInt(form.tickVisits, 10) || 1 } : {}),
+        ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
+        ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined, tickVisits: parseInt(form.tickVisits, 10) || 1 } : {}),
         preslabSqft,
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -8083,14 +8084,20 @@ export default function EstimateToolViewV2({
                             type="button"
                             variant="secondary"
                             size="sm"
-                            onClick={() => setForm((f) => ({
-                              ...f,
-                              boracareSqft: "",
-                              _boracareSqftAuto: false,
-                              boracareSurfaceLinearFt: String(f.boracareSurfaceLinearFt || "").trim() || String(f.termitePerimeterLF || "").trim(),
-                              boracareSurfaceHeightFt: "2",
-                              boracareTreatmentType: "curative",
-                            }))}
+                            onClick={() => {
+                              estimateVersionRef.current += 1;
+                              setEstimate(null);
+                              setSavedId(null);
+                              setSavedViewUrl(null);
+                              setForm((f) => ({
+                                ...f,
+                                boracareSqft: "",
+                                _boracareSqftAuto: false,
+                                boracareSurfaceLinearFt: String(f.boracareSurfaceLinearFt || "").trim() || String(f.termitePerimeterLF || "").trim(),
+                                boracareSurfaceHeightFt: "2",
+                                boracareTreatmentType: "curative",
+                              }));
+                            }}
                           >
                             Apply New Construction 2-ft Band Preset
                           </Button>

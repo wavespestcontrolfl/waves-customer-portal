@@ -8260,6 +8260,23 @@ function pricePreSlabTermidor(input, volumeDiscount = 'none', extraOptions = {})
 
 function priceCommercialGermanRoach(property = {}, options = {}) {
   const sqFt = Math.max(0, Math.round(Number(options.sqFt ?? property.homeSqFt ?? property.buildingSqFt) || 0));
+  if (sqFt <= 0 || property.buildingSizeMeasured === false) {
+    return {
+      service: 'german_roach',
+      label: 'Commercial German Roach Cleanout — Custom Quote',
+      price: null,
+      total: null,
+      visits: 4,
+      isCommercial: true,
+      commercialPricingMode: 'manual_quote',
+      requiresMonthlyPestPlan: true,
+      quoteRequired: true,
+      requiresMeasurement: sqFt <= 0,
+      requiresCustomQuote: true,
+      customQuoteReason: 'Commercial German roach cleanout requires verified building square footage',
+      warnings: ['Requires verified building sq ft and an active monthly commercial pest plan.'],
+    };
+  }
   if (sqFt > 10000) {
     return {
       service: 'german_roach',
@@ -8268,6 +8285,7 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
       total: null,
       visits: 4,
       isCommercial: true,
+      commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       quoteRequired: true,
       requiresCustomQuote: true,
@@ -8285,6 +8303,7 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
     visits: 4,
     sqFt,
     isCommercial: true,
+    commercialPricingMode: 'auto_estimate',
     requiresMonthlyPestPlan: true,
     noRecurringDiscount: true,
     setupCharge: 0,

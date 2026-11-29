@@ -25,14 +25,16 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(estimatorNewServicesV1Live()).toBe(true);
   });
 
-  test('gate OFF hides fire_ant, tick_control, and commercial German roach auto-pricing', () => {
+  test('gate OFF rejects fire_ant and tick_control instead of silently dropping them', () => {
     delete process.env.GATE_ESTIMATOR_NEW_SERVICES_V1;
-    const est = generateEstimate({
+    expect(() => generateEstimate({
       lawnSqFt: 5000,
-      services: { fireAnt: { areaSqFt: 5000 }, tickControl: { areaSqFt: 5000, visits: 1 } },
-    });
-    expect(est.lineItems.find((l) => l.service === 'fire_ant')).toBeUndefined();
-    expect(est.lineItems.find((l) => l.service === 'tick_control')).toBeUndefined();
+      services: { fireAnt: { areaSqFt: 5000 } },
+    })).toThrow(/disabled/i);
+    expect(() => generateEstimate({
+      lawnSqFt: 5000,
+      services: { tickControl: { areaSqFt: 5000, visits: 1 } },
+    })).toThrow(/disabled/i);
   });
 
   test('gate ON prices standalone Fire Ant Yard Treatment cleanly with $199 floor and >20k custom quote', () => {
@@ -68,12 +70,28 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(est.lineItems.find((l) => l.service === 'tick_control')?.price).toBe(twoVisit.price);
   });
 
-  test('gate ON auto-prices Commercial/Restaurant German Roach with $650 base + $100/1500 sf and monthly plan requirement', () => {
+  test('gate ON auto-prices Commercial/Restaurant German Roach with $650 base + $100/1500 sf, requires verified building size, stamps commercialPricingMode, and uses commercial copy', () => {
     process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+    const unmeasured = priceCommercialGermanRoach({});
+    expect(unmeasured.price).toBeNull();
+    expect(unmeasured.quoteRequired).toBe(true);
+    expect(unmeasured.requiresMeasurement).toBe(true);
+
+    const unverified = priceCommercialGermanRoach({ homeSqFt: 2000, buildingSizeMeasured: false });
+    expect(unverified.price).toBeNull();
+    expect(unverified.quoteRequired).toBe(true);
+
     const base = priceCommercialGermanRoach({ homeSqFt: 2000 });
     expect(base.price).toBe(650);
     expect(base.visits).toBe(4);
+    expect(base.commercialPricingMode).toBe('auto_estimate');
     expect(base.requiresMonthlyPestPlan).toBe(true);
+
+    const { resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
+    const copy = resolveOneTimeServiceCopy(base);
+    expect(copy.key).toBe('commercial_german_roach');
+    expect(copy.summary).toMatch(/monthly commercial pest plan/i);
+    expect(copy.summary).not.toMatch(/every room/i);
 
     const bigger = priceCommercialGermanRoach({ homeSqFt: 4000 });
     expect(bigger.price).toBe(750);
@@ -91,5 +109,6 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(row).toBeTruthy();
     expect(row.price).toBe(650);
     expect(row.isCommercial).toBe(true);
+    expect(row.commercialPricingMode).toBe('auto_estimate');
   });
 });

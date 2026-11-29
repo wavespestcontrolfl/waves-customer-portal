@@ -2414,10 +2414,17 @@ function generateEstimate(input) {
     });
     lineItems.push(result);
   }
-  if (services.fireAnt && newServicesV1Live && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
+  if ((services.fireAnt || services.tickControl) && !newServicesV1Live) {
+    throw buildPricingError(
+      'Standalone Fire Ant and Tick Control pricing is currently disabled on the server.',
+      400,
+      'ESTIMATOR_NEW_SERVICES_DISABLED',
+    );
+  }
+  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
     lineItems.push(priceStandaloneFireAnt(property, serviceOptions(services.fireAnt)));
   }
-  if (services.tickControl && newServicesV1Live && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
+  if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
     lineItems.push(priceTickControl(property, serviceOptions(services.tickControl)));
   }
   const boraCareService = services.boraCare || services.bora_care;
