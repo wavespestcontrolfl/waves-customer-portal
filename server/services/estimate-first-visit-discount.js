@@ -89,9 +89,52 @@ function resultHasRecurringServices(mapped) {
   return Array.isArray(services) && services.length > 0;
 }
 
+const FIRST_INVOICE_SETUP_SERVICES = new Set([
+  'waveguard_setup',
+  'rodent_bait_setup',
+  'termite_bait_installation',
+  'mosquito_misting_installation',
+]);
+
+function serviceFirstVisitAmount(svc) {
+  if (!svc || typeof svc !== 'object') return 0;
+  const visits = Number(svc.visitsPerYear ?? svc.visits ?? svc.frequency ?? 0);
+  const netAnnual = Number(svc.manualFinalAnnual ?? svc.annualAfterDiscount ?? svc.annual ?? 0);
+  if (Number.isFinite(netAnnual) && netAnnual > 0 && Number.isFinite(visits) && visits > 0) {
+    return roundMoney(netAnnual / visits);
+  }
+  const perVisit = Number(svc.perTreatment ?? svc.perVisit ?? svc.perApp ?? svc.pa ?? 0);
+  if (Number.isFinite(perVisit) && perVisit > 0) return roundMoney(perVisit);
+  const monthly = Number(svc.monthly ?? svc.mo ?? 0);
+  if (Number.isFinite(monthly) && monthly > 0) return roundMoney(monthly);
+  if (Number.isFinite(netAnnual) && netAnnual > 0) return roundMoney(netAnnual);
+  return 0;
+}
+
+function firstBillCapForMappedResult(mapped, year1Before) {
+  const services = Array.isArray(mapped?.recurring?.services) ? mapped.recurring.services : [];
+  const membershipFee = Math.max(0, roundMoney(mapped?.oneTime?.membershipFee));
+  const setupItems = Array.isArray(mapped?.oneTime?.items)
+    ? mapped.oneTime.items
+      .filter((item) => item && (
+        item.kind === 'setup'
+        || FIRST_INVOICE_SETUP_SERVICES.has(String(item.service || '').toLowerCase())
+      ))
+      .reduce((sum, item) => sum + Math.max(0, roundMoney(item.price ?? item.amount)), 0)
+    : 0;
+  const recurringFirstVisitSum = roundMoney(
+    services.reduce((sum, svc) => sum + serviceFirstVisitAmount(svc), 0),
+  );
+  const basis = roundMoney(membershipFee + setupItems + recurringFirstVisitSum);
+  if (!(basis > 0)) return year1Before;
+  return Math.min(year1Before, basis);
+}
+
 // Applies the First-Visit-Only discount to a mapped V1/legacy estimate result:
 // leaves recurring.grandTotal, recurring.services, oneTime, and totals.year2
-// completely untouched; reduces totals.year1 ONLY and stamps result.firstVisitDiscount.
+// completely untouched; reduces totals.year1 ONLY (capped to the applicable
+// first-bill basis so preview matches pay-per-application settlement) and
+// stamps result.firstVisitDiscount.
 function applyFirstVisitDiscountToMappedResult(mapped, rawDiscount) {
   if (!mapped || typeof mapped !== 'object') return mapped;
   delete mapped.firstVisitDiscount;
@@ -100,7 +143,8 @@ function applyFirstVisitDiscountToMappedResult(mapped, rawDiscount) {
   const recurringAnnual = roundMoney((Number(mapped.recurring?.grandTotal) || 0) * 12);
   const oneTimeTotal = roundMoney(Number(mapped.oneTime?.total) || 0);
   const year1Before = roundMoney(Number(mapped.totals?.year1) || (recurringAnnual + oneTimeTotal));
-  const applied = appliedFirstVisitDiscountAmount(fvd, year1Before);
+  const firstBillCap = firstBillCapForMappedResult(mapped, year1Before);
+  const applied = appliedFirstVisitDiscountAmount(fvd, firstBillCap);
   if (!(applied > 0)) return mapped;
   mapped.totals = {
     ...(mapped.totals || {}),
@@ -111,6 +155,7 @@ function applyFirstVisitDiscountToMappedResult(mapped, rawDiscount) {
     requestedAmount: fvd.amount,
     label: fvd.label,
     capped: applied < fvd.amount,
+    firstBillCap,
   };
   return mapped;
 }

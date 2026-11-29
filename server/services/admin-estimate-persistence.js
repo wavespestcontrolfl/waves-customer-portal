@@ -1077,6 +1077,12 @@ function applyResolvedTotalsToEstimateData(estimateData, totals, quoteRequired) 
     const year1 = roundMoney(fallbackMoney(totals.annualTotal) + fallbackMoney(totals.onetimeTotal));
     if (year1 > 0) result.totals.year1 = year1;
   }
+  const FirstVisitDiscount = require('./estimate-first-visit-discount');
+  if (estimateData.firstVisitDiscount) {
+    FirstVisitDiscount.applyFirstVisitDiscountToMappedResult(result, estimateData.firstVisitDiscount);
+  } else {
+    delete result.firstVisitDiscount;
+  }
 }
 
 // Decision #2 — the server is authoritative on the persisted/billed price.

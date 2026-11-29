@@ -11763,9 +11763,13 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // the first visit is performed, for that total or less (owner R1). The
     // customer authorizes THAT under the after_visit_prepay text, so the
     // quote names it and the resubmit must attest it.
-    const prepayChargeAfterFirstVisit = annualPrepaySelected && !isTermiteAnnualSignBeforePay && recurringCardLaneActive
+    const prepayQuoteZeroDue = annualPrepaySelected
+      && annualPrepayDisplayAmount != null
+      && Number.isFinite(Number(annualPrepayDisplayAmount))
+      && Number(annualPrepayDisplayAmount) === 0;
+    const prepayChargeAfterFirstVisit = annualPrepaySelected && !isTermiteAnnualSignBeforePay && !prepayQuoteZeroDue && recurringCardLaneActive
       && RecurringCards.isPrepayCardAndChargeEnabled() && require('../config/feature-gates').pafPrepayLive();
-    if (annualPrepaySelected && !isTermiteAnnualSignBeforePay && recurringCardLaneActive && RecurringCards.isPrepayCardAndChargeEnabled()) {
+    if (annualPrepaySelected && !isTermiteAnnualSignBeforePay && !prepayQuoteZeroDue && recurringCardLaneActive && RecurringCards.isPrepayCardAndChargeEnabled()) {
       // Resolved once above (with the tax-rate hoist) — the quote's method
       // fallback and credit projections use the SAME customer the accept
       // transaction will link.
@@ -13967,7 +13971,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           }
           invoiceModeResult = true;
           invoiceIdResult = annualPrepayConversionResult.draftInvoiceId;
-          invoiceAmountResult = annualPrepayConversionResult.draftInvoiceAmount || annualPrepayDisplayAmount || null;
+          invoiceAmountResult = annualPrepayConversionResult.draftInvoiceAmount ?? annualPrepayDisplayAmount ?? null;
           invoicePayUrlResult = annualPrepayConversionResult.draftInvoicePayUrl || null;
           invoiceServiceLabelResult = 'Annual prepay';
           invoiceKindResult = 'annual_prepay';

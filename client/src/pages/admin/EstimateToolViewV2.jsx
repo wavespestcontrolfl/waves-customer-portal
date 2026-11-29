@@ -10535,16 +10535,23 @@ export default function EstimateToolViewV2({
                           )}
                           {E.firstVisitDiscount && E.firstVisitDiscount.amount > 0 && (
                             <div
-                              className="flex justify-between items-start gap-3 py-1 text-14 text-emerald-700"
+                              className="py-1 text-14 text-emerald-700"
                               data-testid="summary-first-visit-discount"
                             >
-                              <span>
-                                {E.firstVisitDiscount.label || "First-visit discount"}{" "}
-                                <span className="text-14 text-ink-tertiary">(first bill only)</span>
-                              </span>
-                              <span className="text-14 font-medium u-nums">
-                                -{fmt(E.firstVisitDiscount.amount)}
-                              </span>
+                              <div className="flex justify-between items-start gap-3">
+                                <span>
+                                  {E.firstVisitDiscount.label || "First-visit discount"}{" "}
+                                  <span className="text-14 text-ink-tertiary">(first bill only)</span>
+                                </span>
+                                <span className="text-14 font-medium u-nums">
+                                  -{fmt(E.firstVisitDiscount.amount)}
+                                </span>
+                              </div>
+                              {E.firstVisitDiscount.capped && (
+                                <div className="text-12 text-amber-800 mt-0.5">
+                                  Capped at first-bill total ({fmt(E.firstVisitDiscount.amount)}) — excess does not carry to visits 2+.
+                                </div>
+                              )}
                             </div>
                           )}
                           <div className="flex justify-between items-center py-3 text-18 font-medium border-t-2 border-zinc-900 mt-2">

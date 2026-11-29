@@ -27,6 +27,7 @@ jest.mock('../services/returning-setup-fee-waiver', () => ({
 
 const Fvd = require('../services/estimate-first-visit-discount');
 const { estimateHasStaffDiscount } = require('../services/estimate-promo-code');
+const { buildEstimatePersistenceFields } = require('../services/admin-estimate-persistence');
 const { _internals: adminEstInternals } = require('../routes/admin-estimates');
 const { whatYouPayForData } = require('../routes/estimate-public');
 const propertyLookupRouter = require('../routes/property-lookup-v2');
@@ -71,11 +72,11 @@ describe('estimate-first-visit-discount core service', () => {
     expect(Fvd.publicFirstVisitDiscountView({})).toBeNull();
   });
 
-  test('applyFirstVisitDiscountToMappedResult reduces only Year 1 and keeps recurring / Year 2 untouched', () => {
+  test('applyFirstVisitDiscountToMappedResult reduces only Year 1, caps at first-bill basis, and keeps recurring / Year 2 untouched', () => {
     const mapped = {
       recurring: {
         grandTotal: 45,
-        services: [{ service: 'pest_control', name: 'Quarterly Pest', annual: 540 }],
+        services: [{ service: 'pest_control', name: 'Quarterly Pest', annual: 540, visitsPerYear: 4, perTreatment: 135 }],
       },
       oneTime: { membershipFee: 99, total: 99 },
       totals: { year1: 639, year2: 540, year2mo: 45 },
@@ -98,7 +99,59 @@ describe('estimate-first-visit-discount core service', () => {
       requestedAmount: 50,
       label: '$50 off first visit',
       capped: false,
+      firstBillCap: 234,
     });
+
+    // When requested amount exceeds the first bill (e.g. setup-waived $100/visit plan, $150 requested),
+    // Year 1 reduction caps to $100 so preview matches pay-per-application settlement.
+    const cappedMapped = {
+      recurring: {
+        grandTotal: 33.33,
+        services: [{ service: 'pest_control', name: 'Quarterly Pest', annual: 400, visitsPerYear: 4, perTreatment: 100 }],
+      },
+      oneTime: { membershipFee: 0, total: 0 },
+      totals: { year1: 400, year2: 400, year2mo: 33.33 },
+    };
+    Fvd.applyFirstVisitDiscountToMappedResult(cappedMapped, {
+      amount: 150,
+      label: '$150 intro offer',
+    });
+    expect(cappedMapped.totals.year1).toBe(300);
+    expect(cappedMapped.totals.year2).toBe(400);
+    expect(cappedMapped.firstVisitDiscount).toEqual({
+      amount: 100,
+      requestedAmount: 150,
+      label: '$150 intro offer',
+      capped: true,
+      firstBillCap: 100,
+    });
+  });
+
+  test('buildEstimatePersistenceFields preserves discounted Year 1 total while keeping ongoing columns full price', () => {
+    const persisted = buildEstimatePersistenceFields({
+      address: '40 Sample Road, Venice, FL 34285',
+      monthlyTotal: 45,
+      annualTotal: 540,
+      onetimeTotal: 99,
+      estimateData: {
+        firstVisitDiscount: { amount: 50, label: '$50 off first visit', internalReason: 'Owner match' },
+        result: {
+          recurring: {
+            grandTotal: 45,
+            services: [{ service: 'pest_control', name: 'Quarterly Pest', annual: 540, visitsPerYear: 4, perTreatment: 135 }],
+          },
+          oneTime: { membershipFee: 99, total: 99 },
+          totals: { year1: 589, year2: 540, year2mo: 45 },
+        },
+      },
+    });
+    expect(persisted.monthly_total).toBe(45);
+    expect(persisted.annual_total).toBe(540);
+    expect(persisted.onetime_total).toBe(99);
+    const savedData = JSON.parse(persisted.estimate_data);
+    expect(savedData.result.totals.year1).toBe(589);
+    expect(savedData.result.totals.year2).toBe(540);
+    expect(savedData.result.firstVisitDiscount).toMatchObject({ amount: 50, capped: false });
   });
 
   test('applyFirstVisitDiscountToMappedResult skips one-time-only quotes', () => {
@@ -395,12 +448,13 @@ describe('POST /api/admin/estimator/calculate-estimate operatorFirstVisitDiscoun
       },
     }, 'admin');
     expect(discounted.status).toBe(200);
-    expect(discounted.payload.firstVisitDiscount).toEqual({
+    expect(discounted.payload.firstVisitDiscount).toMatchObject({
       amount: 50,
       requestedAmount: 50,
       label: '$50 off first visit',
       capped: false,
     });
+    expect(discounted.payload.firstVisitDiscount.firstBillCap).toBeGreaterThanOrEqual(50);
     expect(discounted.payload.recurring.grandTotal).toBe(baseline.payload.recurring.grandTotal);
     expect(discounted.payload.totals.year2).toBe(baseline.payload.totals.year2);
     expect(discounted.payload.totals.year1).toBe(
