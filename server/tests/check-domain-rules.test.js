@@ -3901,6 +3901,72 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         'no-blind-anthropic-content-zero',
         'no-blind-anthropic-content-zero',
       ]);
+
+      expect(ruleIds('server/services/nested-array-push-and-assign-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const boxPush = { responses: [] };
+          boxPush.responses.push(raw);
+          const boxAssign = { responses: [] };
+          boxAssign.responses[0] = raw;
+          return [
+            boxPush.responses[0].content[0].text,
+            boxAssign.responses[0].content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
+
+      expect(ruleIds('server/services/array-like-numeric-key-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const obj = { 0: raw };
+          return [
+            Array.from({ 0: raw, length: 1 })[0].content[0].text,
+            obj[0].content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
+
+      expect(ruleIds('server/services/strip-thinking-named-obj-prop-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const box = { response: raw, inner: { response: raw } };
+          stripThinkingBlocks(box.response);
+          stripThinkingBlocks(box.inner.response);
+          return [
+            box.response.content[0].text,
+            box.inner.response.content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/strip-thinking-non-exact-obj-prop-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage, stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, cond) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const boxA = { response: raw };
+          const boxB = { response: safe };
+          const chosen = cond ? boxA : boxB;
+          stripThinkingBlocks(chosen.response);
+          return boxA.response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -5123,6 +5189,24 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const cron = require('node-cron');
         cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', get label() { return 'ok'; } });
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-nested-array-push-and-assign.js', `
+        const cron = require('node-cron');
+        const boxPush = { schedules: [] };
+        boxPush.schedules.push(cron.schedule);
+        boxPush.schedules[0]('0 8 * * *', () => {});
+        const boxAssign = { schedules: [] };
+        boxAssign.schedules[0] = cron.schedule;
+        boxAssign.schedules[0]('0 8 * * *', () => {});
+      `)).toEqual([
+        'node-cron-requires-et-timezone',
+        'node-cron-requires-et-timezone',
+      ]);
+
+      expect(ruleIds('server/services/cron-array-like-numeric-key.js', `
+        const cron = require('node-cron');
+        Array.from({ 0: cron.schedule, length: 1 })[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 

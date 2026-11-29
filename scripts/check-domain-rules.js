@@ -222,6 +222,7 @@ function staticStringValue(node) {
 function propKeyName(prop) {
   if (!prop || !prop.key) return null;
   if (!prop.computed && prop.key.type === 'Identifier') return prop.key.name;
+  if (prop.key.type === 'NumericLiteral') return String(prop.key.value);
   return staticStringValue(prop.key);
 }
 
@@ -394,6 +395,7 @@ const ARRAY_REDUCE_METHODS = new Set(['reduce', 'reduceRight']);
 function memberPropName(node) {
   if (!isMemberLike(node)) return null;
   if (!node.computed) return node.property?.type === 'Identifier' ? node.property.name : null;
+  if (node.property?.type === 'NumericLiteral') return String(node.property.value);
   return staticStringValue(node.property);
 }
 
@@ -1441,6 +1443,21 @@ function updatePropOriginField(owner, varName, propName, snap, isDirectEqual) {
 function finalizeMutatedSnap(snap) {
   const next = { ...snap };
   next.isCleanProp = !isInterestingPropSnap(next);
+  return next;
+}
+
+function clearSnapRawResp(snap) {
+  if (!snap) return snap;
+  const nextProps = snap.props?.has('content')
+    ? updatePropMapEntry(snap.props, 'content', { fns: [] }, true)
+    : snap.props;
+  return finalizeMutatedSnap({ ...snap, isRawResp: false, props: nextProps });
+}
+
+function clearPropMapRawResp(propMap, propName) {
+  if (!propMap?.has(propName)) return null;
+  const next = new Map(propMap);
+  next.set(propName, clearSnapRawResp(propMap.get(propName)));
   return next;
 }
 
@@ -2980,12 +2997,10 @@ function buildPushCandidates(prev, cleanPush, tailIdx) {
   return candidates;
 }
 
-function appendIndexedOrigins(owner, name, pushSnaps, isKnownDefined) {
-  if (!owner || !pushSnaps?.length) return;
-  const prev = (owner.indexedOrigins.get(name) || []).slice();
+function computePushedList(prev, pushSnaps, isKnownDefined) {
+  if (!pushSnaps?.length) return prev.slice();
   if (!isKnownDefined && prev.length === 0) {
-    owner.indexedOrigins.set(name, [toCleanIndexedSnap(mergeIterableElementSnaps(pushSnaps), true)]);
-    return;
+    return [toCleanIndexedSnap(mergeIterableElementSnaps(pushSnaps), true)];
   }
   const cleanPush = pushSnaps.map((s) => toCleanIndexedSnap(s, !isKnownDefined));
   const tailIdx = prev.findIndex((s) => s?.isTailSummary);
@@ -2994,37 +3009,50 @@ function appendIndexedOrigins(owner, name, pushSnaps, isKnownDefined) {
   for (let i = 1; i < candidates.length; i += 1) {
     merged = mergeSnapListsByIndex(merged, boundIndexedOrigins(candidates[i]));
   }
-  owner.indexedOrigins.set(name, merged);
+  return merged;
 }
 
-function updateIndexedOriginSlot(owner, name, idx, rawSnap, isDirectEqual) {
-  if (!owner || idx < 0) return;
-  const cleanSnap = toCleanIndexedSnap(rawSnap);
+function appendIndexedOrigins(owner, name, pushSnaps, isKnownDefined) {
+  if (!owner || !pushSnaps?.length) return;
   const prev = (owner.indexedOrigins.get(name) || []).slice();
+  owner.indexedOrigins.set(name, computePushedList(prev, pushSnaps, isKnownDefined));
+}
+
+function computeSlotUpdatedList(prevList, idx, rawSnap, isDirectEqual) {
+  const cleanSnap = toCleanIndexedSnap(rawSnap);
+  const prev = prevList.slice();
   const tailIdx = prev.findIndex((s) => s?.isTailSummary);
   if (idx < MAX_INDEXED_ORIGINS && (tailIdx < 0 || idx < tailIdx)) {
     while (prev.length <= idx) prev.push({ fns: [] });
     prev[idx] = isDirectEqual ? cleanSnap : mergeSnapListsByIndex([prev[idx]], [cleanSnap])[0];
-    owner.indexedOrigins.set(name, hasInterestingSnap(prev) ? boundIndexedOrigins(prev) : []);
-    return;
+    return hasInterestingSnap(prev) ? boundIndexedOrigins(prev) : [];
   }
   const cut = tailIdx >= 0 ? tailIdx : MAX_INDEXED_ORIGINS - 1;
   while (prev.length < cut) prev.push({ fns: [] });
   prev[cut] = { ...mergeIterableElementSnaps([prev[cut] || { fns: [] }, cleanSnap]), isTailSummary: true };
-  owner.indexedOrigins.set(name, hasInterestingSnap(prev) ? prev : []);
+  return hasInterestingSnap(prev) ? prev : [];
+}
+
+function updateIndexedOriginSlot(owner, name, idx, rawSnap, isDirectEqual) {
+  if (!owner || idx < 0) return;
+  const prev = owner.indexedOrigins.get(name) || [];
+  owner.indexedOrigins.set(name, computeSlotUpdatedList(prev, idx, rawSnap, isDirectEqual));
+}
+
+function computeDynamicUpdatedList(cur, snap) {
+  const clean = toCleanIndexedSnap(snap);
+  if (!cur.length) {
+    return hasInterestingSnap([clean]) ? [{ ...clean, isTailSummary: true }] : [];
+  }
+  const merged = cur.map((slot) => mergeTwoSnaps(slot || {}, clean));
+  if (!merged[merged.length - 1].isTailSummary) merged.push({ ...clean, isTailSummary: true });
+  return hasInterestingSnap(merged) ? boundIndexedOrigins(merged) : [];
 }
 
 function updateDynamicIndexedOrigin(scope, name, snap) {
   if (!scope) return;
-  const clean = toCleanIndexedSnap(snap);
   const cur = (scope.indexedOrigins.get(name) || []).slice();
-  if (!cur.length) {
-    scope.indexedOrigins.set(name, hasInterestingSnap([clean]) ? [{ ...clean, isTailSummary: true }] : []);
-    return;
-  }
-  const merged = cur.map((slot) => mergeTwoSnaps(slot || {}, clean));
-  if (!merged[merged.length - 1].isTailSummary) merged.push({ ...clean, isTailSummary: true });
-  scope.indexedOrigins.set(name, hasInterestingSnap(merged) ? boundIndexedOrigins(merged) : []);
+  scope.indexedOrigins.set(name, computeDynamicUpdatedList(cur, snap));
 }
 
 function applyArrayElemAssign({ leftExpr, ownerLookup, makeSnap, isDirectEqual, walkFn, afterFn, scopes, preLeftRefs = null, callIndexedSource = null }) {
@@ -3035,12 +3063,20 @@ function applyArrayElemAssign({ leftExpr, ownerLookup, makeSnap, isDirectEqual, 
   const fallbackOwner = fallbackName ? ownerLookup(fallbackName) : null;
   const targetRefs = preLeftRefs || resolveExprArrayRefs(scopes, leftExpr.object, callIndexedSource);
   const targets = collectAliasedTargets(scopes, targetRefs, fallbackOwner, fallbackName);
-  if (!targets.length) return false;
+  if (!targets.length && !targetRefs?.size) return false;
   const rhsSnap = makeSnap();
   for (const target of targets) {
     if (elemIdx >= 0) updateIndexedOriginSlot(target.scope, target.name, elemIdx, rhsSnap, isDirectEqual && target.isExact);
     else updateDynamicIndexedOrigin(target.scope, target.name, rhsSnap);
   }
+  const nested = mutateNestedArrayRefsInScopes(scopes, targetRefs, (s, isExact) => {
+    const prev = s.indexed || [];
+    const nextIdx = elemIdx >= 0
+      ? computeSlotUpdatedList(prev, elemIdx, rhsSnap, isDirectEqual && isExact)
+      : computeDynamicUpdatedList(prev, rhsSnap);
+    return finalizeMutatedSnap({ ...s, indexed: nextIdx.length ? nextIdx : null });
+  });
+  if (!targets.length && !nested) return false;
   walkFn(leftExpr);
   afterFn();
   return true;
@@ -5024,7 +5060,11 @@ function checkBlindAnthropicContentZero(file, src, ast) {
         target.isExact && !lookupMaybeUndefined(scopes, target.name),
       );
     }
-    recordPossibleThrow();
+    const nested = mutateNestedArrayRefsInScopes(scopes, pushReceiver.refs, (s, isExact) => {
+      const nextIdx = computePushedList(s.indexed || [], argSnaps, isExact);
+      return finalizeMutatedSnap({ ...s, indexed: nextIdx.length ? nextIdx : null });
+    });
+    if (targets.length || nested) recordPossibleThrow();
   };
 
   const applyLocalFnBind = (callNode, argSnaps, targetEntries) => {
@@ -5034,7 +5074,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const clearStripThinkingArrayElem = (argExpr) => {
     const elemIdx = staticArrayIndex(argExpr);
-    if (elemIdx < 0 || !isMemberLike(argExpr)) return;
+    if (elemIdx < 0 || !isMemberLike(argExpr)) return false;
     const refs = resolveExprArrayRefs(scopes, argExpr.object, callReturnOrigins);
     const fallbackName = identOrThisName(argExpr.object);
     const targets = collectAliasedTargets(
@@ -5049,12 +5089,46 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       const prev = target.scope.indexedOrigins.get(target.name);
       if (prev && elemIdx < prev.length && !prev[elemIdx]?.isTailSummary) {
         const next = prev.slice();
-        next[elemIdx] = { ...next[elemIdx], isRawResp: false };
+        next[elemIdx] = clearSnapRawResp(prev[elemIdx]);
         target.scope.indexedOrigins.set(target.name, next);
         updated = true;
       }
     }
-    if (updated) recordPossibleThrow();
+    const nested = mutateNestedArrayRefsInScopes(scopes, refs, (s, isExact) => {
+      if (!isExact || !s.indexed || elemIdx >= s.indexed.length || s.indexed[elemIdx]?.isTailSummary) return s;
+      const next = s.indexed.slice();
+      next[elemIdx] = clearSnapRawResp(next[elemIdx]);
+      return finalizeMutatedSnap({ ...s, indexed: next });
+    });
+    if (updated || nested) recordPossibleThrow();
+    return Boolean(updated || nested);
+  };
+
+  const clearStripThinkingObjProp = (argExpr) => {
+    if (!isMemberLike(argExpr)) return;
+    const propName = memberPropName(argExpr);
+    if (!propName) return;
+    const objRefs = resolveExprObjRefs(scopes, argExpr.object, callReturnOrigins);
+    const fallbackName = identOrThisName(argExpr.object);
+    const targets = collectAliasedObjTargets(
+      scopes,
+      objRefs,
+      fallbackName ? findBindingScope(scopes, fallbackName) : null,
+      fallbackName,
+    );
+    let updated = false;
+    for (const target of targets) {
+      if (!target.isExact) continue;
+      const next = clearPropMapRawResp(target.scope.propOrigins.get(target.name), propName);
+      if (!next) continue;
+      target.scope.propOrigins.set(target.name, next);
+      updated = true;
+    }
+    const nested = mutateNestedObjRefsInScopes(scopes, objRefs, (s, isExact) => {
+      if (!isExact || !s.props?.has(propName)) return s;
+      return finalizeMutatedSnap({ ...s, props: clearPropMapRawResp(s.props, propName) });
+    });
+    if (updated || nested) recordPossibleThrow();
   };
 
   const applyStripThinkingMutation = (callNode, indirectKind, calleeTarget, effectiveArgSnaps) => {
@@ -5069,7 +5143,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       recordPossibleThrow();
       return;
     }
-    clearStripThinkingArrayElem(argExpr);
+    if (!clearStripThinkingArrayElem(argExpr)) clearStripThinkingObjProp(argExpr);
   };
 
   const buildAnthropicMapOut = (method, cbRet, cbFns, cbProps) => {
@@ -7104,7 +7178,11 @@ function checkCronTimezone(file, src, ast) {
         target.isExact && !lookupMaybeUndefined(scopes, target.name),
       );
     }
-    recordPossibleThrow();
+    const nested = mutateNestedArrayRefsInScopes(scopes, pushReceiver.refs, (s, isExact) => {
+      const nextIdx = computePushedList(s.indexed || [], argSnaps, isExact);
+      return finalizeMutatedSnap({ ...s, indexed: nextIdx.length ? nextIdx : null });
+    });
+    if (targets.length || nested) recordPossibleThrow();
   };
 
   const applyCronBindCall = (callNode, rawArgSnaps, targetEntries, baseKind) => {
