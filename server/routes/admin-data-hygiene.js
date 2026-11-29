@@ -361,6 +361,12 @@ router.post('/proposals/:id/approve', async (req, res, next) => {
           proposal: formatProposal(result.proposal),
         });
       }
+      if (result.__outcome === 'skipped') {
+        return res.status(409).json({
+          error: 'Visit is currently busy with billing; retry approval in a moment.',
+          proposal: formatProposal(result.proposal),
+        });
+      }
       return res.json({ proposal: formatProposal(result.proposal) });
     }
     res.json({ proposal: formatProposal(result) });
@@ -565,7 +571,8 @@ async function revertScheduledServiceTarget({ trx, proposal }) {
       .whereRaw(
         `NOT EXISTS (
           SELECT 1 FROM invoices inv
-           WHERE inv.scheduled_service_id = scheduled_services.id
+          LEFT JOIN service_records sr ON sr.id = inv.service_record_id
+           WHERE coalesce(inv.scheduled_service_id, sr.scheduled_service_id) = scheduled_services.id
              AND inv.status <> 'void'
              AND inv.archived_at IS NULL
         )`

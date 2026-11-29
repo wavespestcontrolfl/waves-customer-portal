@@ -428,6 +428,13 @@ function normalizationCandidatesForReminderContact(row) {
 }
 
 function visitMatchesPropertyExact(visit, prop) {
+  const vStreetRaw = streetKey(visit.service_address_line1);
+  const cStreetRaw = streetKey(visit.customer_address_line1);
+  // If the visit's stamped street diverges from the customer's main street,
+  // never borrow the customer's ZIP onto it.
+  if (vStreetRaw && cStreetRaw && vStreetRaw !== cStreetRaw && !normalizeZip(visit.service_address_zip)) {
+    return false;
+  }
   const eff = effectiveServiceAddress(visit, {
     address_line1: visit.customer_address_line1,
     address_line2: visit.customer_address_line2,
@@ -460,9 +467,11 @@ function findExactPropertyMatch({ visit, properties = [], hasSecondAddressHold =
   const hasVisitAddr = Boolean(String(visit.service_address_line1 || '').trim());
   if (!hasVisitAddr) {
     // Mirror anchorSoleProperty: never link estimate-created unstamped visits
-    // or partial stamps (line2/zip without street) to a sole property.
+    // or partial stamps (line2/city/state/zip without street) to a sole property.
     if (visit.source_estimate_id
       || String(visit.service_address_line2 || '').trim()
+      || String(visit.service_address_city || '').trim()
+      || String(visit.service_address_state || '').trim()
       || String(visit.service_address_zip || '').trim()) {
       return null;
     }

@@ -122,54 +122,7 @@ function phoneKeyFromE164(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }
 
-async function applyScheduledServicePropertyLink({ trx, proposal }) {
-  // Never row-lock scheduled_services for property linking (settlement uses
-  // FOR UPDATE NOWAIT). Revalidate live ownership, Eastern-date cutoff,
-  // active properties, effective address match, uniqueness, and
-  // second_service_address holds, then re-assert them in the conditional UPDATE.
-  const visit = await trx('scheduled_services as ss')
-    .leftJoin('customers as c', 'c.id', 'ss.customer_id')
-    .select(
-      'ss.id',
-      'ss.customer_id',
-      'ss.property_id',
-      'ss.source_estimate_id',
-      'ss.status',
-      'ss.service_address_line1',
-      'ss.service_address_line2',
-      'ss.service_address_city',
-      'ss.service_address_zip',
-      'c.address_line1 as customer_address_line1',
-      'c.address_line2 as customer_address_line2',
-      'c.city as customer_city',
-      'c.zip as customer_zip'
-    )
-    .where('ss.id', proposal.resource_id)
-    .whereRaw(`ss.scheduled_date >= (now() at time zone 'America/New_York')::date`)
-    .first();
-
-  if (!visit || visit.customer_id !== proposal.scope_id) return 0;
-  if (visit.status && TERMINAL_VISIT_STATUSES.includes(visit.status)) return 0;
-  if (!valuesEqual(visit.property_id, proposal.current_value)) return 0;
-
-  const properties = await trx('customer_properties')
-    .select('id', 'address_line1', 'address_line2', 'city', 'zip')
-    .where({ customer_id: visit.customer_id, active: true });
-
-  const hold = await trx('triage_items as ti')
-    .leftJoin('call_log as cl', 'cl.id', 'ti.call_log_id')
-    .where('ti.reason_code', 'second_service_address')
-    .whereIn('ti.status', ['open', 'in_progress'])
-    .whereRaw('coalesce(ti.related_customer_id, cl.customer_id) = ?', [visit.customer_id])
-    .first('ti.id');
-
-  const matched = findExactPropertyMatch({
-    visit,
-    properties,
-    hasSecondAddressHold: Boolean(hold),
-  });
-  if (!matched || String(matched.property.id) !== String(proposal.proposed_value)) return 0;
-
+function executePropertyLinkUpdate({ trx, proposal, visit, matched }) {
   const mp = matched.property;
   const query = trx('scheduled_services')
     .where({ id: proposal.resource_id, customer_id: proposal.scope_id })
@@ -177,6 +130,8 @@ async function applyScheduledServicePropertyLink({ trx, proposal }) {
     .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES))
     .whereRaw('service_address_line1 IS NOT DISTINCT FROM ?', [visit.service_address_line1 ?? null])
     .whereRaw('service_address_line2 IS NOT DISTINCT FROM ?', [visit.service_address_line2 ?? null])
+    .whereRaw('service_address_city IS NOT DISTINCT FROM ?', [visit.service_address_city ?? null])
+    .whereRaw('service_address_state IS NOT DISTINCT FROM ?', [visit.service_address_state ?? null])
     .whereRaw('service_address_zip IS NOT DISTINCT FROM ?', [visit.service_address_zip ?? null])
     .whereRaw(
       `EXISTS (
@@ -232,13 +187,70 @@ async function applyScheduledServicePropertyLink({ trx, proposal }) {
   });
 }
 
+async function applyScheduledServicePropertyLink({ trx, proposal }) {
+  // Never row-lock scheduled_services for property linking (settlement uses
+  // FOR UPDATE NOWAIT). Revalidate live ownership, Eastern-date cutoff,
+  // active properties, effective address match, uniqueness, and
+  // second_service_address holds, then re-assert them in the conditional UPDATE.
+  const visit = await trx('scheduled_services as ss')
+    .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .select(
+      'ss.id',
+      'ss.customer_id',
+      'ss.property_id',
+      'ss.source_estimate_id',
+      'ss.status',
+      'ss.service_address_line1',
+      'ss.service_address_line2',
+      'ss.service_address_city',
+      'ss.service_address_state',
+      'ss.service_address_zip',
+      'c.address_line1 as customer_address_line1',
+      'c.address_line2 as customer_address_line2',
+      'c.city as customer_city',
+      'c.zip as customer_zip'
+    )
+    .where('ss.id', proposal.resource_id)
+    .whereRaw(`ss.scheduled_date >= (now() at time zone 'America/New_York')::date`)
+    .first();
+
+  if (!visit || visit.customer_id !== proposal.scope_id) return 0;
+  if (visit.status && TERMINAL_VISIT_STATUSES.includes(visit.status)) return 0;
+  if (!valuesEqual(visit.property_id, proposal.current_value)) return 0;
+
+  const properties = await trx('customer_properties')
+    .select('id', 'address_line1', 'address_line2', 'city', 'zip')
+    .where({ customer_id: visit.customer_id, active: true });
+
+  const hold = await trx('triage_items as ti')
+    .leftJoin('call_log as cl', 'cl.id', 'ti.call_log_id')
+    .where('ti.reason_code', 'second_service_address')
+    .whereIn('ti.status', ['open', 'in_progress'])
+    .whereRaw('coalesce(ti.related_customer_id, cl.customer_id) = ?', [visit.customer_id])
+    .first('ti.id');
+
+  const matched = findExactPropertyMatch({
+    visit,
+    properties,
+    hasSecondAddressHold: Boolean(hold),
+  });
+  if (!matched || String(matched.property.id) !== String(proposal.proposed_value)) return 0;
+
+  return executePropertyLinkUpdate({ trx, proposal, visit, matched });
+}
+
 async function lockVisitNoWait(trx, visitId) {
   try {
-    return await trx('scheduled_services')
+    // Run FOR UPDATE NOWAIT inside a nested savepoint when supported so a
+    // 55P03 lock_not_available never leaves the outer transaction aborted (25P02).
+    const exec = (conn) => conn('scheduled_services')
       .where({ id: visitId })
       .forUpdate()
       .noWait()
       .first('id', 'customer_id', 'status', 'estimated_price', 'followup_included', 'prepaid_amount', 'annual_prepay_term_id', 'service_id', 'service_key_snapshot');
+    return typeof trx.transaction === 'function'
+      ? await trx.transaction((sp) => exec(sp))
+      : await exec(trx);
   } catch (err) {
     // 55P03 = lock_not_available (settlement/invoice mint holds the visit lock).
     // Never wait on settlement; skip this proposal and let the next run retry.
@@ -278,7 +290,8 @@ async function applyScheduledServiceFollowupZero({ trx, proposal }) {
     .whereRaw(
       `NOT EXISTS (
         SELECT 1 FROM invoices inv
-         WHERE inv.scheduled_service_id = scheduled_services.id
+        LEFT JOIN service_records sr ON sr.id = inv.service_record_id
+         WHERE coalesce(inv.scheduled_service_id, sr.scheduled_service_id) = scheduled_services.id
            AND inv.status <> 'void'
            AND inv.archived_at IS NULL
       )`
@@ -287,7 +300,7 @@ async function applyScheduledServiceFollowupZero({ trx, proposal }) {
       `NOT EXISTS (
         SELECT 1 FROM scheduled_service_addons a
          WHERE a.scheduled_service_id = scheduled_services.id
-           AND coalesce(a.estimated_price, a.base_price, 0) > 0
+           AND (coalesce(a.estimated_price, 0) > 0 OR coalesce(a.base_price, 0) > 0)
       )`
     )
     .update({

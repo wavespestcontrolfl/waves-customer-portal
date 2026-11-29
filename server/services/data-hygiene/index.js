@@ -319,19 +319,20 @@ async function loadVisitScanContext(rows) {
   }
 
   if (visitIds.length) {
-    const invs = await db('invoices')
-      .distinct('scheduled_service_id')
-      .whereIn('scheduled_service_id', visitIds)
-      .whereNot('status', 'void')
-      .whereNull('archived_at');
+    const invs = await db('invoices as inv')
+      .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
+      .select(db.raw('coalesce(inv.scheduled_service_id, sr.scheduled_service_id) as visit_id'))
+      .whereNot('inv.status', 'void')
+      .whereNull('inv.archived_at')
+      .whereRaw('coalesce(inv.scheduled_service_id, sr.scheduled_service_id) = ANY(?::uuid[])', [visitIds]);
     for (const inv of invs) {
-      if (inv.scheduled_service_id) invoicedVisitIds.add(inv.scheduled_service_id);
+      if (inv.visit_id) invoicedVisitIds.add(inv.visit_id);
     }
 
     const addons = await db('scheduled_service_addons')
       .distinct('scheduled_service_id')
       .whereIn('scheduled_service_id', visitIds)
-      .whereRaw('coalesce(estimated_price, base_price, 0) > 0');
+      .whereRaw('(coalesce(estimated_price, 0) > 0 OR coalesce(base_price, 0) > 0)');
     for (const a of addons) {
       if (a.scheduled_service_id) addonVisitIds.add(a.scheduled_service_id);
     }
@@ -354,6 +355,7 @@ async function scanScheduledServices({ runId, counts, dryRun }) {
         'ss.service_address_line1',
         'ss.service_address_line2',
         'ss.service_address_city',
+        'ss.service_address_state',
         'ss.service_address_zip',
         'c.address_line1 as customer_address_line1',
         'c.address_line2 as customer_address_line2',

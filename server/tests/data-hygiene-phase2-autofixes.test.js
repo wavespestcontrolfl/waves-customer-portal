@@ -144,6 +144,26 @@ describe('Phase 2 safe auto-fixes — normalizers', () => {
       properties: singleProp,
       hasSecondAddressHold: false,
     })).toEqual([]);
+    // Missing ZIP on a divergent street never borrows customer ZIP
+    expect(normalizationCandidatesForScheduledService({
+      visit: {
+        id: 'v2d',
+        customer_id: 'c1',
+        property_id: null,
+        service_address_line1: '456 Oak Ave',
+        service_address_zip: null,
+        customer_address_line1: '123 Main St',
+        customer_zip: '34231',
+      },
+      properties: [{ id: 'prop-oak', address_line1: '456 Oak Ave', address_line2: null, zip: '34231' }],
+      hasSecondAddressHold: false,
+    })).toEqual([]);
+    // City-only stamp without street is skipped (not treated as blank)
+    expect(normalizationCandidatesForScheduledService({
+      visit: { id: 'v4d', customer_id: 'c1', property_id: null, service_address_line1: '', service_address_city: 'Naples' },
+      properties: singleProp,
+      hasSecondAddressHold: false,
+    })).toEqual([]);
     // Blank street on an estimate-linked visit is skipped (matches anchorSoleProperty)
     expect(normalizationCandidatesForScheduledService({
       visit: { id: 'v4c', customer_id: 'c1', property_id: null, source_estimate_id: 'est-1', service_address_line1: '' },
