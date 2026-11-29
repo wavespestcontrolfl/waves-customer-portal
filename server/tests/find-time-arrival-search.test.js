@@ -202,6 +202,8 @@ test('only the nightly auto-dispatch search passes arrivalSearch to find-time', 
     'services/auto-dispatch/rain-term.js',
     // The night run's two-stop pair-clearing pass mirrors the night arrival-routing mode.
     'services/auto-dispatch/two-stop-clear.js',
+    // The night run's two-way cross-day swap pass certifies destination route order with the same night arrival search.
+    'services/auto-dispatch/two-way-swap.js',
     'services/scheduling/find-time.js',
   ]);
 });
