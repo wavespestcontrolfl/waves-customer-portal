@@ -426,3 +426,232 @@ describe('GET /api/admin/gbp/place-actions/audit route & auth guard', () => {
     expect(repeated.status).toBe(400);
   });
 });
+
+describe('runWeeklyGbpPlaceActionsAudit bell lifecycle & retention', () => {
+  const NOW = new Date('2026-12-01T12:42:00.000Z');
+  let mockDb;
+  let mockRaiseAdminAlert;
+  let mockOpenAdminAlertKeys;
+  let mockCloseAdminAlertKeys;
+  let mockLogger;
+  let auditMod;
+  let retention;
+
+  beforeEach(() => {
+    jest.resetModules();
+    jest.dontMock('../services/gbp-place-actions-audit');
+    mockDb = jest.fn();
+    mockLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+    mockOpenAdminAlertKeys = jest.fn(async () => []);
+    mockCloseAdminAlertKeys = jest.fn(async () => 1);
+    const actualCompose = jest.requireActual('../services/admin-alert-compose');
+    mockRaiseAdminAlert = jest.fn(async (_cat, spec, opts) => {
+      actualCompose.composeAdminAlert(spec);
+      return { id: `notif-${spec.subject.id}`, deduped: false, suppressed: false, spec, opts };
+    });
+
+    jest.doMock('../services/logger', () => mockLogger);
+    jest.doMock('../models/db', () => mockDb);
+    jest.doMock('../services/admin-alert-compose', () => ({
+      ...actualCompose,
+      raiseAdminAlert: mockRaiseAdminAlert,
+    }));
+    jest.doMock('../services/admin-alert-episodes', () => ({
+      openAdminAlertKeys: mockOpenAdminAlertKeys,
+      closeAdminAlertKeys: mockCloseAdminAlertKeys,
+    }));
+
+    auditMod = require('../services/gbp-place-actions-audit');
+    retention = require('../services/admin-alert-retention');
+  });
+
+  test('raises needs-you bells on missing and drift with valid compose specs and metadata', async () => {
+    const byId = Object.fromEntries(WAVES_LOCATIONS.map((l) => [l.id, l]));
+    const fakeGbp = {
+      _getHeaders: jest.fn(async () => ({ Authorization: 'Bearer tok' })),
+    };
+    const driftUri = 'https://www.wavespestcontrol.com/book/';
+    const fakeFetch = jest.fn(async (url) => {
+      if (url.includes(byId.parrish.googleLocationId)) {
+        return jsonResponse({ placeActionLinks: [] });
+      }
+      if (url.includes(byId.sarasota.googleLocationId)) {
+        return jsonResponse({
+          placeActionLinks: [{
+            name: 'link-sarasota',
+            providerType: 'MERCHANT',
+            placeActionType: 'APPOINTMENT',
+            uri: driftUri,
+          }],
+        });
+      }
+      const loc = WAVES_LOCATIONS.find((l) => url.includes(l.googleLocationId));
+      return jsonResponse({
+        placeActionLinks: [{
+          name: `link-${loc.id}`,
+          providerType: 'MERCHANT',
+          placeActionType: 'APPOINTMENT',
+          uri: auditMod.buildExpectedBookOnlineUrl(loc),
+        }],
+      });
+    });
+
+    const summary = await auditMod.runWeeklyGbpPlaceActionsAudit({
+      gbpService: fakeGbp,
+      fetchImpl: fakeFetch,
+      now: NOW,
+    });
+
+    expect(summary.alerted).toBe(2);
+    expect(summary.closed).toBe(0);
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(2);
+
+    const byKey = Object.fromEntries(mockRaiseAdminAlert.mock.calls.map(([, spec, opts]) => [opts.dedupeKey, { spec, opts }]));
+    const parrishCall = byKey['gbp-place-actions-audit:parrish'];
+    expect(parrishCall).toBeDefined();
+    expect(parrishCall.spec).toMatchObject({
+      area: 'Content',
+      severity: 'needs-you',
+      link: '/admin/seo',
+      subject: { type: 'check', id: 'gbp-place-actions-audit:parrish' },
+      doneWhen: 'gbp_book_online_ok',
+      who: 'person',
+    });
+    expect(parrishCall.opts).toMatchObject({
+      bellDefault: true,
+      dedupeKey: 'gbp-place-actions-audit:parrish',
+      dedupeOpenOnly: true,
+      refreshOnDedupe: true,
+      metadata: {
+        source: 'gbp-place-actions-audit',
+        locationId: 'parrish',
+        status: 'missing',
+        issues: ['missing_appointment_link'],
+        actualUri: null,
+        expectedUri: auditMod.buildExpectedBookOnlineUrl('parrish'),
+      },
+    });
+
+    const sarasotaCall = byKey['gbp-place-actions-audit:sarasota'];
+    expect(sarasotaCall).toBeDefined();
+    expect(sarasotaCall.spec).toMatchObject({
+      area: 'Content',
+      severity: 'needs-you',
+      link: '/admin/seo',
+      subject: { type: 'check', id: 'gbp-place-actions-audit:sarasota' },
+      doneWhen: 'gbp_book_online_ok',
+      who: 'person',
+    });
+    expect(sarasotaCall.opts).toMatchObject({
+      bellDefault: true,
+      dedupeKey: 'gbp-place-actions-audit:sarasota',
+      dedupeOpenOnly: true,
+      refreshOnDedupe: true,
+      metadata: {
+        source: 'gbp-place-actions-audit',
+        locationId: 'sarasota',
+        status: 'drift',
+        issues: expect.arrayContaining(['missing_utm_source', 'missing_utm_medium', 'missing_utm_campaign', 'missing_utm_content']),
+        actualUri: driftUri,
+        expectedUri: auditMod.buildExpectedBookOnlineUrl('sarasota'),
+      },
+    });
+    expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('closes only open keys when locations recover to ok', async () => {
+    const fakeGbp = { _getHeaders: jest.fn(async () => ({ Authorization: 'Bearer tok' })) };
+    const fakeFetch = jest.fn(async (url) => {
+      const loc = WAVES_LOCATIONS.find((l) => url.includes(l.googleLocationId));
+      return jsonResponse({
+        placeActionLinks: [{
+          name: `link-${loc.id}`,
+          providerType: 'MERCHANT',
+          placeActionType: 'APPOINTMENT',
+          uri: auditMod.buildExpectedBookOnlineUrl(loc),
+        }],
+      });
+    });
+
+    // Only sarasota has an open alert; the other 3 ok locations have no open bell.
+    mockOpenAdminAlertKeys.mockImplementation(async (_db, prefix) => (
+      prefix === 'gbp-place-actions-audit:sarasota' ? ['gbp-place-actions-audit:sarasota'] : []
+    ));
+
+    const summary = await auditMod.runWeeklyGbpPlaceActionsAudit({
+      gbpService: fakeGbp,
+      fetchImpl: fakeFetch,
+      now: NOW,
+    });
+
+    expect(summary.alerted).toBe(0);
+    expect(summary.closed).toBe(1);
+    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
+    expect(mockOpenAdminAlertKeys).toHaveBeenCalledTimes(4);
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledTimes(1);
+    expect(mockCloseAdminAlertKeys).toHaveBeenCalledWith(
+      mockDb,
+      ['gbp-place-actions-audit:sarasota'],
+      'gbp_book_online_ok',
+      expect.objectContaining({
+        now: NOW,
+        resolution: 'Google Business Profile Book Online link matches expected booking URL and UTMs',
+      }),
+    );
+  });
+
+  test('logs a warning and neither raises nor closes alerts on error or unconfigured', async () => {
+    const byId = Object.fromEntries(WAVES_LOCATIONS.map((l) => [l.id, l]));
+    const fakeGbp = {
+      _getHeaders: jest.fn(async (locationId) => {
+        if (locationId === 'venice') throw new Error('No GBP credentials for location: venice');
+        return { Authorization: 'Bearer tok' };
+      }),
+    };
+    const fakeFetch = jest.fn(async (url) => {
+      if (url.includes(byId.sarasota.googleLocationId)) {
+        return jsonResponse({ error: { status: 'PERMISSION_DENIED' } }, { status: 403 });
+      }
+      if (url.includes(byId.parrish.googleLocationId)) {
+        return jsonResponse({ error: { status: 'INTERNAL' } }, { status: 500 });
+      }
+      return jsonResponse({ error: { status: 'NOT_FOUND' } }, { status: 404 });
+    });
+
+    mockOpenAdminAlertKeys.mockResolvedValue([
+      'gbp-place-actions-audit:venice',
+      'gbp-place-actions-audit:sarasota',
+    ]);
+
+    const summary = await auditMod.runWeeklyGbpPlaceActionsAudit({
+      gbpService: fakeGbp,
+      fetchImpl: fakeFetch,
+      now: NOW,
+    });
+
+    expect(summary.alerted).toBe(0);
+    expect(summary.closed).toBe(0);
+    expect(summary.summary).toEqual({
+      total: 4,
+      ok: 0,
+      missing: 0,
+      drift: 0,
+      unconfigured: 1,
+      error: 3,
+    });
+    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
+    expect(mockOpenAdminAlertKeys).not.toHaveBeenCalled();
+    expect(mockCloseAdminAlertKeys).not.toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('leaving alerts unchanged'));
+  });
+
+  test('admin-alert-retention RERING covers gbp-place-actions-audit: dedupeOpenOnly keys', () => {
+    const entry = retention.ringRiskFor({
+      metadata: { dedupeKey: auditMod.alertKey('sarasota') },
+    });
+    expect(entry).toMatchObject({
+      emitter: 'gbp-place-actions-audit',
+      kind: 'periodic',
+    });
+  });
+});

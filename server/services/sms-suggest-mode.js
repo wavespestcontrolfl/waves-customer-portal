@@ -1462,7 +1462,36 @@ async function expireStaleSuggestions({ maxAgeHours = EXPIRY_HOURS } = {}) {
   });
 }
 
+const LEGACY_SHADOW_WORKFLOWS = Object.freeze([
+  'estimate_conversion_sms',
+  'service_scheduling_sms',
+  'customer_sms_triage',
+]);
+const LEGACY_SHADOW_EXPIRY_DAYS = 7;
+
+// Track 5C: expire obsolete June-era regex shadow pending_review rows in
+// agent_decisions older than 7 days so they do not clog review queues forever.
+// Keeps estimate-conversion-agent.js intact for telemetry and tests.
+async function expireLegacyShadowDecisions({ maxAgeDays = LEGACY_SHADOW_EXPIRY_DAYS, database = db } = {}) {
+  const days = Number.isFinite(Number(maxAgeDays)) && Number(maxAgeDays) > 0 ? Number(maxAgeDays) : LEGACY_SHADOW_EXPIRY_DAYS;
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const expired = await database('agent_decisions')
+    .whereIn('workflow', LEGACY_SHADOW_WORKFLOWS)
+    .where({ status: 'pending_review' })
+    .where('created_at', '<', cutoff)
+    .update({
+      status: 'expired',
+      correction_note: `Auto-expired legacy shadow decision after ${days}d with no staff action.`,
+      updated_at: new Date(),
+    });
+  if (expired > 0) logger.info(`[sms-suggest] auto-expired ${expired} legacy shadow agent_decisions row(s)`);
+  return expired;
+}
+
 module.exports = {
+  LEGACY_SHADOW_WORKFLOWS,
+  LEGACY_SHADOW_EXPIRY_DAYS,
+  expireLegacyShadowDecisions,
   VALID_MODES,
   AUTO_SEND_MODE,
   autoSendRequiresSuggest,

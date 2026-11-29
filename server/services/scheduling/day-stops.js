@@ -79,7 +79,7 @@ async function preloadServiceLocations(conn, serviceIds) {
  *   select           REQUIRED — the caller's select list (column names and/or
  *                    db.raw expressions; use guardedCoordSelects for coords)
  */
-function dayStopsQuery(db, { dateStr, technicianId = null, excludeStatuses, select }) {
+function dayStopsQuery(db, { dateStr, technicianId = null, excludeStatuses, select, includeTechRamp = false }) {
   if (!Array.isArray(excludeStatuses) || !Array.isArray(select)) {
     throw new Error('dayStopsQuery requires explicit excludeStatuses and select arrays');
   }
@@ -88,10 +88,13 @@ function dayStopsQuery(db, { dateStr, technicianId = null, excludeStatuses, sele
   if (technicianId) q.where('scheduled_services.technician_id', technicianId);
   // GATE_VISIT_HOLD: a held visit is on no route, day view or optimizer run (gate off: no clause).
   require('../visit-hold').excludeHeld(q, 'scheduled_services');
-  return q
-    .whereNotIn('scheduled_services.status', excludeStatuses)
-    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
-    .select(...select);
+  q.whereNotIn('scheduled_services.status', excludeStatuses)
+    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id');
+  if (includeTechRamp) {
+    q.leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id');
+    return q.select(...select, 'technicians.ramp_extra_minutes as ramp_extra_minutes');
+  }
+  return q.select(...select);
 }
 
 module.exports = { dayStopsQuery, guardedCoordSelects, serviceLocationSelects, resolveServiceLocation, preloadServiceLocations };

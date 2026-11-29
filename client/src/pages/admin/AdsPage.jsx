@@ -12,6 +12,7 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdsGapRulePanel from "../../components/admin/AdsGapRulePanel";
 import AdsNegativeKeywordsCard from "../../components/admin/AdsNegativeKeywordsCard";
+import KeywordPlannerCard from "../../components/ads/KeywordPlannerCard";
 import {
   Badge as UiBadge,
   Button,
@@ -1655,6 +1656,7 @@ export function AdvisorTab() {
         errors={[generateError || loadError, historyError]}
       />
       <AdsNegativeKeywordsCard />
+      <KeywordPlannerCard />
       {!report ? (
         <AdvisorNoReports />
       ) : (

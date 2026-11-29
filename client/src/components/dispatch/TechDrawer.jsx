@@ -28,6 +28,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Sheet, SheetHeader, SheetBody, Badge, Button, Card, cn } from '../ui';
 import TechOutSection from './TechOutSection';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
+import { usePlannedArrivals } from './usePlannedArrivals';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -70,12 +72,8 @@ function Field({ label, children }) {
   );
 }
 
-function formatWindow(start, end) {
-  if (!start && !end) return null;
-  const s = (start || '').slice(0, 5);
-  const e = (end || '').slice(0, 5);
-  if (s && e) return `${s}–${e}`;
-  return s || e;
+function formatWindow(start, end, plannedArrivalMin = null) {
+  return formatWindowWithPlanned({ windowStart: start, windowEnd: end, plannedArrivalMin, compact: true });
 }
 
 function customerLine(stop) {
@@ -84,12 +82,27 @@ function customerLine(stop) {
   return [stop.customer_first_name, stop.customer_last_name].filter(Boolean).join(' ');
 }
 
-function RouteStop({ stop }) {
+function techPlannedTargetId(tech) {
+  return tech && Array.isArray(tech.route) && tech.route.length ? tech.id : null;
+}
+
+function techPlannedRefreshKey(tech) {
+  if (!tech || !Array.isArray(tech.route)) return '';
+  return tech.route.map((s) => `${s.job_id}:${s.window_start || ''}:${s.status || ''}`).join('|');
+}
+
+function stopPlannedArrivalMin(stop, plannedArrivals) {
+  if (stop.planned_arrival_min != null) return stop.planned_arrival_min;
+  const hit = plannedArrivals[String(stop.job_id)];
+  return hit ? hit.planned_arrival_min : null;
+}
+
+function RouteStop({ stop, plannedArrivalMin = null }) {
   return (
     <Card className="px-3 py-2 mb-2">
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="text-12 text-ink-tertiary tabular-nums">
-          {formatWindow(stop.window_start, stop.window_end) || 'Anytime'}
+          {formatWindow(stop.window_start, stop.window_end, plannedArrivalMin) || 'Anytime'}
         </div>
         <Badge tone={JOB_STATUS_TONE[stop.status] || 'neutral'}>{stop.status}</Badge>
       </div>
@@ -116,6 +129,11 @@ export default function TechDrawer({ techId, onClose, onAbsenceChanged }) {
   const [tech, setTech] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const plannedArrivals = usePlannedArrivals(
+    techPlannedTargetId(tech),
+    tech?.today?.scheduled_date,
+    techPlannedRefreshKey(tech)
+  );
 
   // Monotonic sequence token. Each fetch increments and captures its
   // own seq; only the request whose seq still matches fetchSeqRef
@@ -269,7 +287,7 @@ export default function TechDrawer({ techId, onClose, onAbsenceChanged }) {
               </div>
             ) : (
               tech.route.map((stop) => (
-                <RouteStop key={stop.job_id} stop={stop} />
+                <RouteStop key={stop.job_id} stop={stop} plannedArrivalMin={stopPlannedArrivalMin(stop, plannedArrivals)} />
               ))
             )}
           </>

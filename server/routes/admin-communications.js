@@ -75,6 +75,43 @@ async function technicianCustomerGuard(req, res, customerId) {
   return true;
 }
 
+// Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
+// read billing, invoice, payment, autopay, dunning, or card-credential SMS in
+// Communications -> Log. SQL filters before pagination/search; JS provides
+// defense-in-depth for PANs/card credentials, financial checks, and billing phrasing
+// without hiding operational requests ("check the bait station", "sent a photo").
+const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
+const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
+const TECH_HIDDEN_BILLING_TYPE_JS_RE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
+const TECH_HIDDEN_BILLING_EXTRA_JS_RE = /\b(?:auto[- ]?pay|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+const TECH_HIDDEN_FOREIGN_BILLING_RE = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
+
+function applyTechnicianBillingSmsFilter(query, req) {
+  if (!isTechnicianRequest(req)) return query;
+  const { hidePayerHoldsFromNonAdmin } = require('../services/payer-invoice-sms');
+  return hidePayerHoldsFromNonAdmin(query, req, 'messages.message_type')
+    .whereRaw("COALESCE(messages.message_type, '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
+    .whereRaw("COALESCE(messages.metadata->>'original_message_type', '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
+    .whereRaw("COALESCE(messages.metadata->>'billingDeliveryCategory', '') = ''")
+    .whereRaw("COALESCE(messages.body, '') !~* ?", [TECH_HIDDEN_BILLING_BODY_RE]);
+}
+
+function isTechnicianHiddenBillingMessage(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  if (TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(row?.message_type || ''))
+    || TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(meta.original_message_type || ''))) {
+    return true;
+  }
+  if (meta.billingDeliveryCategory) return true;
+  const body = String(row?.body || '');
+  if (!body) return false;
+  const { hasMoneyWords, hasCardCredentials } = require('../services/tech-visit-texts');
+  return hasMoneyWords(body)
+    || hasCardCredentials(body)
+    || TECH_HIDDEN_BILLING_EXTRA_JS_RE.test(body)
+    || TECH_HIDDEN_FOREIGN_BILLING_RE.test(body);
+}
+
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 const ADMIN_PHONE_RAW = '9415993489';
@@ -2408,8 +2445,11 @@ router.get('/log', async (req, res, next) => {
     // owner-only — see utils/recruiting-thread-scope.js.
     query = hideRecruitingThreadsFromNonAdmin(query, req);
     // A technician's inbox is their own customers' threads only; unknown-sender
-    // threads (no customer behind them) are office work.
-    if (isTechnicianRequest(req)) query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
+    // threads (no customer behind them) and billing/money SMS are office work.
+    if (isTechnicianRequest(req)) {
+      query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
+      query = applyTechnicianBillingSmsFilter(query, req);
+    }
 
     // Exclude internal admin phone messages from either side of the conversation,
     // including resolved addresses from sms_log / message metadata when
@@ -2515,7 +2555,8 @@ router.get('/log', async (req, res, next) => {
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
       ? await filtered.where('messages.twilio_sid', anchorSid).first()
       : null;
-    const rows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const rawRows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
       if (priorOutboundBodies.has(String(row.id))) {
@@ -4487,19 +4528,41 @@ router.delete('/scheduled/:id', requireAdmin, async (req, res, next) => {
  * the call-disposition-as-spam flow. Surfaced here so the SMS inbox can block
  * without routing through the calls tab. */
 
-// Block list role rule (owner 2026-10-02): any staff login may READ the list
-// (the SMS tab filters and labels blocked threads from it); only an admin may
-// block or unblock — unblocking releases that number's held texts.
+// Block list role rule (updated owner 2026-11-29): admins read the full
+// company list (with reason); technicians only see blocked numbers that match
+// a customer on their own route (without admin reason), never unrelated
+// company-wide spam/office numbers. Only an admin may block or unblock.
 // GET /api/admin/communications/blocked-numbers — list + set for client-side filter
 router.get('/blocked-numbers', async (req, res, next) => {
   try {
-    const rows = await db('blocked_numbers').orderBy('blocked_at', 'desc');
+    let query = db('blocked_numbers');
+    if (isTechnicianRequest(req)) {
+      const scopedCustomers = technicianCustomerIdsSubquery(req, db);
+      query = query
+        .whereRaw("length(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g')) >= 10")
+        .where(function scopeBlockedToTechRoute() {
+          this.whereExists(function matchCustomerPhone() {
+            this.select(1)
+              .from('customers')
+              .whereIn('customers.id', scopedCustomers)
+              .whereRaw("length(regexp_replace(COALESCE(customers.phone, ''), '[^0-9]', '', 'g')) >= 10")
+              .whereRaw("RIGHT(regexp_replace(COALESCE(customers.phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g'), 10)");
+          }).orWhereExists(function matchConversationPhone() {
+            this.select(1)
+              .from('conversations')
+              .whereIn('conversations.customer_id', scopedCustomers)
+              .whereRaw("length(regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g')) >= 10")
+              .whereRaw("RIGHT(regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g'), 10)");
+          });
+        });
+    }
+    const rows = await query.orderBy('blocked_at', 'desc');
     res.json({
       numbers: rows.map(r => ({
         number: r.number,
         blockType: r.block_type,
-        // A technician learns that a number is blocked, not why: the reason an
-        // admin typed is office-only.
+        // A technician learns that a route-scoped number is blocked, not why:
+        // the reason an admin typed is office-only.
         ...(req.techRole === 'admin' ? { reason: r.reason } : {}),
         autoBlocked: !!r.auto_blocked,
         blockedAt: r.blocked_at,
@@ -5082,3 +5145,4 @@ router._technicianCustomerGuard = technicianCustomerGuard;
 router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
+router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };

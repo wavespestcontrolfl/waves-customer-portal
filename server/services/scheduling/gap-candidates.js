@@ -5,7 +5,8 @@
 const { guardedCoordSelects } = require('./day-stops');
 const { enumerateArrivalPlacements } = require('./arrival-route');
 const { ADMIN_DAY_END_MINUTES, parseHHMM } = require('./window-rules');
-const { workDuration } = require('../route-reorder-window-fit');
+const { baseWorkDuration } = require('../route-reorder-window-fit');
+const { normalizeRampMinutes } = require('./tech-ramp');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { inBlackout, violatesPreferredDay, violatesPreferredTime, _internals: { weekdayOf } } = require('../auto-dispatch/candidate-slots');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
@@ -175,6 +176,7 @@ function analyzeGapCandidate(candidate, rows, {
   // The day's schedule blocks for this technician (tech_schedule_blocks rows: start_time, end_time), when the caller
   // read them (the 07:05 fill list); absent = none, as before.
   blocks,
+  rampExtraMinutes,
 }) {
   const response = { candidateId: candidate.service?.id || null, routeFits: [], feasibleInsertionWindows: null,
     automaticMoveAuthorized: false, reviewRequirements: ['customer_commitments_and_access', 'locked_save_recheck'] };
@@ -234,7 +236,7 @@ function analyzeGapCandidate(candidate, rows, {
   // applies to the OTHER stops already on the route it might join (Codex r1
   // P2: an unmarked candidate matching the table was offered shorter windows
   // than its own stored estimate).
-  const duration = workDuration({ ...service, planning_exempt: true });
+  const duration = baseWorkDuration({ ...service, planning_exempt: true });
   const sameRoute = toDateStr(service.scheduled_date) === date && service.technician_id === technicianId;
   const target = { ...service, technician_id: technicianId, scheduled_date: date, route_order: sameRoute ? service.route_order : null };
   // vanDepartureMin: with GATE_SCHEDULING_CAPACITY on the route opens at the
@@ -245,7 +247,7 @@ function analyzeGapCandidate(candidate, rows, {
   // customer (arrival-route.js staffPlacement, with its margin for later stops). A saved visit keeps the order its save
   // would produce.
   const context = { target, rows: others, date, now, grouped: false, activeTarget: false, home, vanDepartureMin: modeledDepartureMinutes,
-    prospective, blocks };
+    prospective, blocks, rampExtraMinutes: normalizeRampMinutes(rampExtraMinutes) };
   const result = enumerateArrivalPlacements(context, { durationMinutes: duration, earliestStartMin: earliestStart,
     latestServiceEndMin: Math.min(ADMIN_DAY_END_MINUTES, returnBy ?? ADMIN_DAY_END_MINUTES),
     dayEndMin: Math.min(ADMIN_DAY_END_MINUTES, returnBy ?? ADMIN_DAY_END_MINUTES), departureMin: departure, returnByMin: returnBy });

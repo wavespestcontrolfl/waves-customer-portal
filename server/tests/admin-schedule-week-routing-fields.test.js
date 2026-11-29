@@ -68,7 +68,7 @@ postgres('GET /week rows carry the Fast Complete routing fields the day rows car
   let customerId;
   let propertyId;
   const DATE = '2040-02-01';
-  const GATES = ['GATE_FAST_COMPLETE_REPORT', 'GATE_LAWN_FAST_COMPLETE', 'GATE_TS_FAST_COMPLETE'];
+  const GATES = ['GATE_FAST_COMPLETE_REPORT', 'GATE_LAWN_FAST_COMPLETE'];
   const savedGates = {};
 
   beforeAll(() => {

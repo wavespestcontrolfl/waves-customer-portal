@@ -17,6 +17,11 @@ import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import ReportText from '../ReportSections';
 import ForecastComparison from '../ForecastComparison';
+import {
+  BarrierShieldSvg,
+  ProtectionStreakChip,
+  TechCareStrip,
+} from '../livingVisuals/LivingVisuals';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -104,7 +109,7 @@ function TrendArrow({ trend }) {
 }
 
 // ── Hero: protection status first ───────────────────────────────────────────────
-export function MosquitoStatusHero({ status, statusSummary, supportingMetric, aiSummary, token = null, mode = 'live', pressureTrendSlot = null, reportSections = null, nextVisitLabel = null }) {
+export function MosquitoStatusHero({ status, statusSummary, supportingMetric, aiSummary, token = null, mode = 'live', pressureTrendSlot = null, reportSections = null, nextVisitLabel = null, protectionStreak = null, techCareCard = null }) {
   // The rating POST returns a recalculated pestPressure (possibly turning an
   // insufficient reading into a real score) — hold the displayed metric in
   // state so a successful submit can refresh it without a full reload
@@ -133,17 +138,26 @@ export function MosquitoStatusHero({ status, statusSummary, supportingMetric, ai
   };
   return (
     <section data-glass="card" style={{ ...card, background: t.wash, border: `1px solid ${t.border}` }}>
-      <div data-gt="eyebrow" style={eyebrow}>Today’s mosquito protection</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ width: 12, height: 12, borderRadius: '50%', background: t.color, flexShrink: 0, boxShadow: `0 0 0 4px ${t.color}22` }} />
-        {/* sr-v2-hero-title marks this as the V2 hero so glass hides the
-            eyebrow above it (the ReportViewPage :has() rule) — lawn/tree get
-            this via a direct-sibling h2; here the h2 sits in a flex wrapper. */}
-        <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontWeight: 500, fontSize: 20, color: TEXT, margin: 0 }}>{status.label}</h2>
+      <div className="wv-hero-head">
+        <div className="wv-hero-head-copy">
+          <div data-gt="eyebrow" style={eyebrow}>Today’s mosquito protection</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ width: 12, height: 12, borderRadius: '50%', background: t.color, flexShrink: 0, boxShadow: `0 0 0 4px ${t.color}22` }} />
+            {/* sr-v2-hero-title marks this as the V2 hero so glass hides the
+                eyebrow above it (the ReportViewPage :has() rule) — lawn/tree get
+                this via a direct-sibling h2; here the h2 sits in a flex wrapper. */}
+            <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontWeight: 500, fontSize: 20, color: TEXT, margin: 0 }}>{status.label}</h2>
+          </div>
+          {statusSummary ? (
+            <p style={{ fontSize: 15, color: BODY, lineHeight: 1.5, margin: '10px 0 0' }}>{statusSummary}</p>
+          ) : null}
+        </div>
+        <div className="wv-hero-visual">
+          <BarrierShieldSvg tone={status.tone} live={mode === 'live'} variant="yard" />
+        </div>
       </div>
-      {statusSummary ? (
-        <p style={{ fontSize: 15, color: BODY, lineHeight: 1.5, margin: '10px 0 0' }}>{statusSummary}</p>
-      ) : null}
+      <ProtectionStreakChip streak={protectionStreak} />
+      <TechCareStrip techCare={techCareCard} />
       {/* The score pill hides when the reading is still insufficient (score
           null) — the metric may then exist solely to carry the rating picker. */}
       {metric && (metric.score != null || metric.label)

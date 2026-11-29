@@ -24,10 +24,6 @@ function fixture(url, label = "Current") {
   // The job card is gate-off here (GATE_JOB_CARD unset): the legacy tabs render.
   if (path.includes("/protocols/job-card/")) return { enabled: false };
   if (path.endsWith("/turf-profile")) return { profile: { track_key: "A_St_Aug_Sun", lawn_sqft: 10000 } };
-  if (path.endsWith("/photos/relevant")) return { photos: [{ name: `${label} photo guide`, description: "Fixture reference" }] };
-  if (path.endsWith("/seasonal-index")) return { pests: [] };
-  if (path.endsWith("/scripts")) return { scripts: [] };
-  if (path.endsWith("/equipment")) return { checklists: [{ service_type: "Lawn", checklist_items: [{ category: "Equipment", items: [{ item: `${label} sprayer`, required: true }] }] }] };
   if (path.endsWith("/programs")) return { track: { name: `${label} lawn program`, notes: [], visits: [] } };
   if (path.endsWith("/lawn-mix")) return {
     month: "Jul", visit: { visit: 7 }, areaSqft: 10000,
@@ -36,6 +32,7 @@ function fixture(url, label = "Current") {
   };
   // The Plan tab's lawn plan read (GET /admin/treatment-plans/:id), unused by these cases.
   if (path.includes("/treatment-plans/")) return { plan: { propertyGate: {}, protocol: { base: [], conditional: [] } } };
+  if (path.endsWith("/home-note")) return { note: null, editable: true, customerId: service.customerId };
   throw new Error(`Unexpected request: ${path}`);
 }
 
@@ -127,24 +124,46 @@ describe("ProtocolPanel mix previews", () => {
 });
 
 describe("ProtocolPanel independent request failures", () => {
-  it("keeps mix and equipment after photo failure and recovers through the visible retry", async () => {
-    let failPhotos = true;
-    fetch.mockImplementation((url) => url.includes("/photos/relevant") && failPhotos
-      ? reply({ error: "Fixture failure" }, 503) : reply(fixture(url)));
-    render(<ProtocolPanel service={service} onClose={() => {}} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: ID guide.");
-    expect(screen.getByText("Current mix product")).toBeVisible();
-    expect(screen.getByText("2.9 oz")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Current sprayer")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /^Guide/ }));
-    expect(screen.getByText("ID guide unavailable")).toBeVisible();
-    expect(screen.queryByText("No photo references for this service")).not.toBeInTheDocument();
+  it("renders only Job + Protocol (+ Plan on Lawn) and skips legacy tab fetches", async () => {
+    fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
+      enabled: true, serviceId: service.id, serviceLine: "pest",
+      strip: { name: "Fixture account", program: "Quarterly Pest Control" },
+      products: [], addons: [], planBlocks: [],
+      sprayCheck: { window: "not_today" },
+      tank: { calibrated: true, source: "rig", carrierGalPer1000: 2, rigs: [{ equipmentSystemId: "sys-3", name: "FlowZone Typhoon 3.0 #1", tankCapacityGal: 4 }] },
+      protocol: { enabled: true, procedure: { name: "Pest Protocol", title: "Visit 1", steps: ["Sweep eaves."] }, addons: [] },
+    } : fixture(url)));
+    await act(async () => { render(<ProtocolPanel service={{ ...service, serviceType: "Quarterly Pest Control" }} onClose={() => {}} />); });
+    expect(await screen.findByRole("button", { name: "Job", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Protocol", exact: true })).toBeVisible();
+    for (const removed of ["Overview", "Pressure", "Guide", "Scripts", "Equipment", "Plan"]) {
+      expect(screen.queryByRole("button", { name: new RegExp(`^${removed}`) })).not.toBeInTheDocument();
+    }
+    const called = fetch.mock.calls.map(([url]) => new URL(url, "http://localhost").pathname);
+    for (const dead of ["/photos/relevant", "/seasonal-index", "/scripts", "/equipment"]) {
+      expect(called.some((p) => p.endsWith(dead))).toBe(false);
+    }
+    // Pest stops show 4 gal | 1 gal presets (no 110 gal preset).
+    expect(screen.getByRole("button", { name: "4 gal" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "1 gal" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "110 gal" })).not.toBeInTheDocument();
+  });
 
-    failPhotos = false;
-    fireEvent.click(screen.getByRole("button", { name: "Retry loading" }));
-    expect(await screen.findByText("Current photo guide")).toBeVisible();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  it("hides Tank and Spray check on non-spray assessments while keeping heat safety visible", async () => {
+    fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
+      enabled: true, serviceId: service.id, serviceLine: "other",
+      hideTank: true, hideSprayCheck: true,
+      strip: { name: "Fixture account", program: "Waves Assessment" },
+      products: [], addons: [], planBlocks: [],
+      sprayCheck: { window: "today", heatSafety: { level: "high", text: "Heat index 104°F — take water breaks." } },
+      tank: { calibrated: false, reason: "No carrier rate on file", rigs: [] },
+      protocol: { enabled: true, procedure: { name: "Assessment", title: "Walkthrough", steps: ["Walk property."] }, addons: [] },
+    } : fixture(url)));
+    await act(async () => { render(<ProtocolPanel service={{ ...service, serviceType: "Waves Assessment" }} onClose={() => {}} />); });
+    expect(await screen.findByTestId("job-card-heat-safety")).toHaveTextContent("Heat index 104°F");
+    expect(screen.queryByText("Spray check")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tank")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Search a product to mix")).not.toBeInTheDocument();
   });
 
   it("retains mix and calibration when the annual program fails, then restores the calendar on retry", async () => {
@@ -168,29 +187,26 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("falls back to Overview when retry removes the selected service protocol", async () => {
+  it("shows Service protocol unavailable when retry removes the matched non-lawn protocol", async () => {
     let retry = false;
     fetch.mockImplementation((url) => {
       if (url.includes("/match?")) return retry ? reply({}, 503)
         : reply({ program: { name: "Fixture pest protocol", notes: [], visits: [] } });
-      if (url.includes("/photos/relevant") && !retry) return reply({}, 503);
       return reply(fixture(url));
     });
     render(<ProtocolPanel service={{ ...service, serviceType: "Pest Control" }} onClose={() => {}} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("ID guide");
-    fireEvent.click(screen.getByRole("button", { name: /^Protocol/ }));
-    expect(screen.getByText("Fixture pest protocol")).toBeVisible();
+    expect(await screen.findByText("Fixture pest protocol")).toBeVisible();
     retry = true;
-    fireEvent.click(screen.getByRole("button", { name: "Retry loading" }));
+    fetch.mockImplementation((url) => url.includes("/match?") ? reply({}, 503) : reply(fixture(url)));
+    // Switching visits triggers a reload where /match fails.
+    cleanup();
+    render(<ProtocolPanel service={{ ...service, id: "visit-fixture-b", serviceType: "Pest Control" }} onClose={() => {}} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Service protocol");
-    expect(screen.queryByRole("button", { name: /^Protocol/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Service Overview")).toBeVisible();
+    expect(screen.getByText("Service protocol unavailable")).toBeVisible();
     expect(screen.queryByText("Fixture pest protocol")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Current sprayer")).toBeVisible();
   });
 
-  it("withholds failed mix quantities while retaining the program and equipment", async () => {
+  it("withholds failed mix quantities while retaining the program", async () => {
     fetch.mockImplementation((url) => url.includes("/lawn-mix")
       ? Promise.reject(new Error("Fixture network failure")) : reply(fixture(url)));
     render(<ProtocolPanel service={service} onClose={() => {}} />);
@@ -198,8 +214,6 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.getAllByText("Current lawn program")[0]).toBeVisible();
     expect(screen.queryByText("2.9 oz")).not.toBeInTheDocument();
     expect(screen.queryByText("Fixture calibrated rig", { exact: false })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Current sprayer")).toBeVisible();
   });
 
   it("reports a failed turf profile without guessing a species-specific mix", async () => {
@@ -209,45 +223,33 @@ describe("ProtocolPanel independent request failures", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: Turf profile.");
     expect(screen.queryByText("Current mix product")).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => url.includes("/lawn-mix?"))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Current sprayer")).toBeVisible();
   });
 
   it("clears a previous service's guidance when the next service cannot load it", async () => {
     const view = render(<ProtocolPanel service={service} onClose={() => {}} />);
     expect(await screen.findByText("Current mix product")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Current sprayer")).toBeVisible();
-    fetch.mockImplementation((url) => /\/(equipment|lawn-mix|photos\/relevant)/.test(url)
+    fetch.mockImplementation((url) => /\/lawn-mix/.test(url)
       ? reply({}, 503) : reply(fixture(url, "Next")));
     view.rerender(<ProtocolPanel service={{ ...service, id: "visit-fixture-b", customerId: "customer-fixture-b" }} onClose={() => {}} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("ID guide, Equipment, Mix quantities");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Mix quantities");
     expect(screen.queryByText("Current mix product")).not.toBeInTheDocument();
     expect(screen.queryByText("2.9 oz")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Equipment checklist unavailable")).toBeVisible();
-    expect(screen.queryByText("Current sprayer")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Guide/ }));
-    expect(screen.queryByText("Current photo guide")).not.toBeInTheDocument();
   });
 
-  it.each(["turf-profile", "equipment"])("ignores late %s responses from a previous service", async (pendingPath) => {
+  it("ignores late turf-profile responses from a previous service", async () => {
     const oldResponse = deferred();
-    fetch.mockImplementation((url) => url.includes(`/${pendingPath}`)
+    fetch.mockImplementation((url) => url.includes("/turf-profile")
       ? oldResponse.promise : reply(fixture(url, "Old")));
     const view = render(<ProtocolPanel service={service} onClose={() => {}} />);
-    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes(`/${pendingPath}`))).toBe(true));
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("/turf-profile"))).toBe(true));
     fetch.mockImplementation((url) => reply(fixture(url, "Next")));
     view.rerender(<ProtocolPanel service={{ ...service, id: "visit-fixture-b", customerId: "customer-fixture-b" }} onClose={() => {}} />);
     expect(await screen.findByText("Next mix product")).toBeVisible();
     const callsBeforeOldResponse = fetch.mock.calls.length;
-    await act(async () => { oldResponse.resolve(await reply(fixture(`/api/admin/${pendingPath}`, "Old"))); });
+    await act(async () => { oldResponse.resolve(await reply(fixture("/api/admin/turf-profile", "Old"))); });
     expect(fetch).toHaveBeenCalledTimes(callsBeforeOldResponse);
     expect(screen.getByText("Next mix product")).toBeVisible();
     expect(screen.queryByText("Old mix product")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Equipment/ }));
-    expect(screen.getByText("Next sprayer")).toBeVisible();
-    expect(screen.queryByText("Old sprayer")).not.toBeInTheDocument();
   });
 });
 
@@ -267,15 +269,11 @@ describe("area add-on visits are generic work, whatever their name says", () => 
     ["Web Sweep", "area_addon_web_sweep", "pest_control"],
   ])("%s loads neither the lawn program nor the pest program", async (serviceType, serviceKey, category) => {
     await act(async () => { render(<ProtocolPanel service={addOn(serviceType, serviceKey, category)} onClose={() => {}} />); });
-    await waitFor(() => expect(paths().some((path) => path.endsWith("/scripts"))).toBe(true));
+    await waitFor(() => expect(paths().some((path) => path.includes("/protocols/job-card/"))).toBe(true));
     const called = paths();
     for (const lawnOrPestOnly of ["/turf-profile", "/programs", "/lawn-mix", "/protocols/match"]) {
       expect(called.filter((path) => path.endsWith(lawnOrPestOnly))).toEqual([]);
     }
-    // The guidance lookups ask for the neutral line, not "lawn" or "pest".
-    const lines = fetch.mock.calls.map(([url]) => new URL(url, "http://localhost").searchParams.get("service_line")).filter(Boolean);
-    expect(lines.length).toBeGreaterThan(0);
-    expect(new Set(lines)).toEqual(new Set(["general"]));
   });
 
   it("a lawn visit with an add-on row attached still loads the lawn program (only an add-on visit is generic)", async () => {

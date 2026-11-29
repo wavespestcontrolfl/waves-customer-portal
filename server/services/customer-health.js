@@ -73,7 +73,7 @@ async function columnExists(table, column) {
 // 1. Payment Score (0-100)
 // ---------------------------------------------------------------------------
 async function computePaymentScore(customerId) {
-  const details = { source: 'none', onTimeRate: null, lateCount: 0, failedCount: 0 };
+  const details = { source: 'none', onTimeRate: null, lateCount: 0, failedCount: 0, verified: false };
 
   // Third-party Bill-To: payer-billed invoices — and the payments linked to them
   // (stored under the homeowner's customer_id but joined via metadata.invoice_id)
@@ -101,6 +101,7 @@ async function computePaymentScore(customerId) {
     return !!(invId && payerInvoiceIds.has(invId));
   };
 
+  let hadQueryError = false;
   // Try invoices table first, then payments table
   for (const tbl of ['invoices', 'payments']) {
     if (!(await tableExists(tbl))) continue;
@@ -119,6 +120,7 @@ async function computePaymentScore(customerId) {
       if (rows.length === 0) continue;
 
       details.source = tbl;
+      details.verified = true;
       const total = rows.length;
       const paid = rows.filter(r => ['paid', 'completed', 'succeeded'].includes(r.status));
       const late = rows.filter(r => ['late', 'overdue', 'past_due'].includes(r.status));
@@ -140,10 +142,12 @@ async function computePaymentScore(customerId) {
 
       return { score: clamp(score), details };
     } catch (err) {
+      hadQueryError = true;
       logger.debug(`[health] ${tbl} query error for ${customerId}: ${err.message}`);
     }
   }
 
+  details.verified = !hadQueryError;
   // No payment data → default
   return { score: 60, details };
 }
@@ -152,7 +156,7 @@ async function computePaymentScore(customerId) {
 // 2. Service Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeServiceScore(customerId) {
-  const details = { completedCount: 0, cancelledCount: 0, skippedCount: 0, daysSinceLastService: null, adherenceRate: null };
+  const details = { completedCount: 0, cancelledCount: 0, skippedCount: 0, daysSinceLastService: null, adherenceRate: null, verified: false };
   let score = 50;
 
   try {
@@ -218,6 +222,7 @@ async function computeServiceScore(customerId) {
       score -= details.cancelledCount * 3 + details.skippedCount * 2 + details.callbackCount * 5;
       if (details.callbackRatio > 0.2) score -= 10;
     }
+    details.verified = true;
   } catch (err) {
     logger.debug(`[health] service score error for ${customerId}: ${err.message}`);
   }
@@ -229,7 +234,7 @@ async function computeServiceScore(customerId) {
 // 3. Engagement Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeEngagementScore(customerId) {
-  const details = { smsInbound: 0, smsOutbound: 0, interactions: 0, daysSinceLastContact: null };
+  const details = { smsInbound: 0, smsOutbound: 0, interactions: 0, daysSinceLastContact: null, verified: false };
   let score = 50;
 
   try {
@@ -275,6 +280,7 @@ async function computeEngagementScore(customerId) {
       else if (details.daysSinceLastContact <= 30) score += 5;
       else if (details.daysSinceLastContact > 90) score -= 10;
     }
+    details.verified = true;
   } catch (err) {
     logger.debug(`[health] engagement score error for ${customerId}: ${err.message}`);
   }
@@ -286,8 +292,9 @@ async function computeEngagementScore(customerId) {
 // 4. Satisfaction Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeSatisfactionScore(customerId) {
-  const details = { avgRating: null, reviewCount: 0, complaintCount: 0, complimentCount: 0 };
+  const details = { avgRating: null, reviewCount: 0, complaintCount: 0, complimentCount: 0, verified: false };
   let score = 50;
+  let hadError = false;
 
   try {
     // Check for ratings in service_records
@@ -303,7 +310,7 @@ async function computeSatisfactionScore(customerId) {
           details.reviewCount = ratings.length;
           score = Math.round((avg / 5) * 100);
         }
-      } catch { /* rating column may not exist */ }
+      } catch { hadError = true; /* rating query failed */ }
     }
 
     // Check for interactions tagged as complaint/compliment
@@ -323,7 +330,10 @@ async function computeSatisfactionScore(customerId) {
 
         score -= details.complaintCount * 10;
         score += details.complimentCount * 5;
-      } catch { /* interaction_type may not exist */ }
+        if (!hadError) details.verified = true;
+      } catch { hadError = true; /* interaction_type query failed */ }
+    } else if (!hadError) {
+      details.verified = true;
     }
   } catch (err) {
     logger.debug(`[health] satisfaction score error for ${customerId}: ${err.message}`);
@@ -336,7 +346,7 @@ async function computeSatisfactionScore(customerId) {
 // 5. Loyalty Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeLoyaltyScore(customerId) {
-  const details = { tenureMonths: 0, tier: null, referralCount: 0 };
+  const details = { tenureMonths: 0, tier: null, referralCount: 0, verified: false };
   let score = 50;
 
   try {
@@ -348,6 +358,7 @@ async function computeLoyaltyScore(customerId) {
     if (memberSince) {
       const months = Math.floor((Date.now() - new Date(memberSince).getTime()) / (30.44 * 86400000));
       details.tenureMonths = months;
+      details.verified = true;
       if (months >= 24) score += 25;
       else if (months >= 12) score += 15;
       else if (months >= 6) score += 8;
@@ -387,8 +398,9 @@ async function computeLoyaltyScore(customerId) {
 // 6. Growth Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeGrowthScore(customerId) {
-  const details = { distinctServices: 0, monthlyRate: null, rateChange: null };
+  const details = { distinctServices: 0, monthlyRate: null, rateChange: null, verified: false };
   let score = 50;
+  let hadError = false;
 
   try {
     // Distinct service types
@@ -403,7 +415,7 @@ async function computeGrowthScore(customerId) {
         else if (types.length >= 3) score += 15;
         else if (types.length >= 2) score += 10;
         else if (types.length === 1) score += 3;
-      } catch { /* service_type column may not exist */ }
+      } catch { hadError = true; /* service_records query failed */ }
     }
 
     // Monthly rate
@@ -425,6 +437,7 @@ async function computeGrowthScore(customerId) {
         else if (curr < prev) score -= 10;
       }
     }
+    details.verified = Boolean(customer) && !hadError;
   } catch (err) {
     logger.debug(`[health] growth score error for ${customerId}: ${err.message}`);
   }
@@ -661,13 +674,14 @@ async function computeTrend(customerId) {
 // ---------------------------------------------------------------------------
 async function loadBehavioralSignals(customerId) {
   try {
-    if (!(await tableExists('customer_signals'))) return [];
-    return await db('customer_signals')
+    if (!(await tableExists('customer_signals'))) return { rows: [], verified: false };
+    const rows = await db('customer_signals')
       .where('customer_id', customerId)
       .where('resolved', false);
+    return { rows, verified: true };
   } catch (err) {
     logger.debug(`[health] signal load error for ${customerId}: ${err.message}`);
-    return [];
+    return { rows: [], verified: false };
   }
 }
 
@@ -731,7 +745,7 @@ async function scoreCustomer(customerId) {
     // caught, and so the drivers surface in the churn-signal list. Bounded so
     // the 6-factor diagnostic stays dominant and the radar never diverges from
     // the headline by more than the cap.
-    const behavioralRows = await loadBehavioralSignals(customerId);
+    const { rows: behavioralRows, verified: signalsVerified } = await loadBehavioralSignals(customerId);
     const behavioral = summarizeBehavioralSignals(behavioralRows);
     const overall = clamp(baseOverall + behavioral.adjustment);
 
@@ -756,6 +770,7 @@ async function scoreCustomer(customerId) {
       loyaltyDetails: loyalty.details,
       growthDetails: growth.details,
       scoreChange30d: change30d,
+      signalsVerified,
     };
 
     // Churn signals — diagnostic (sub-score derived) + behavioral (signal-detector).
