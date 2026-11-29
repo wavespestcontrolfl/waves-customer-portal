@@ -97,13 +97,15 @@ class AIOverviewTracker {
     const withAIO = results.filter(r => r.aioPresent).length;
     const wavesCited = results.filter(r => r.wavesCited).length;
 
-    // Competitor citation counts
+    // Competitor citation counts (exclude explicitly uncited top-level aio.references metadata)
     const citationCounts = {};
     results.forEach(r => {
-      r.sources.forEach(s => {
-        const d = s.domain || 'unknown';
-        citationCounts[d] = (citationCounts[d] || 0) + 1;
-      });
+      r.sources
+        .filter(s => s && s.cited !== false)
+        .forEach(s => {
+          const d = s.domain || 'unknown';
+          citationCounts[d] = (citationCounts[d] || 0) + 1;
+        });
     });
 
     const quickWins = results.filter(r => r.aioPresent && !r.wavesCited);
