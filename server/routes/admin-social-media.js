@@ -565,6 +565,30 @@ router.post('/youtube/upload/:momentId', async (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const { title, description, tags, privacyStatus } = body;
 
+  const complianceFields = [
+    ...(typeof title === 'string' && title.trim() ? [{ field: 'title', text: title }] : []),
+    ...(typeof description === 'string' && description.trim() ? [{ field: 'description', text: description }] : []),
+    ...(Array.isArray(tags)
+      ? tags.filter((t) => typeof t === 'string' && t.trim()).map((t) => ({ field: 'tags', text: t }))
+      : []),
+  ];
+  const complianceViolations = [];
+  for (const { field, text } of complianceFields) {
+    const check = SocialMediaService.validateContent(text, 'youtube');
+    if (check && !check.valid) {
+      for (const issue of check.issues || []) {
+        complianceViolations.push(`${field}: ${issue}`);
+      }
+    }
+  }
+  if (complianceViolations.length > 0) {
+    return res.status(400).json({
+      error: youtubeApi.redactSecrets(`YouTube metadata failed compliance check: ${complianceViolations.join('; ')}`),
+      code: 'METADATA_COMPLIANCE_REJECTED',
+      issues: complianceViolations,
+    });
+  }
+
   try {
     const result = await youtubeApi.uploadShortClip({
       momentId,

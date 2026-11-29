@@ -196,4 +196,26 @@ describe("YouTubeShortsCard", () => {
     expect(await screen.findByText(/Uploaded Short \(yt-short-777\)/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Short Title")).not.toBeInTheDocument();
   });
+
+  it("generates sentence-cased default titles for catalog labels like Moisture Issue and No Major Activity", async () => {
+    fetch.mockResolvedValueOnce(
+      jsonResponse({
+        configured: true,
+        uploadGateLive: true,
+        stats: null,
+        statsError: null,
+        eligibleClips: [
+          { id: "clip-cat-1", tagLabel: "Moisture Issue", serviceType: "pest", locationArea: "Front Yard", youtubeOkAt: "2026-11-28T16:00:00Z" },
+          { id: "clip-cat-2", tagLabel: "No Major Activity", serviceType: "lawn", locationArea: "Garage Side", youtubeOkAt: "2026-11-28T16:00:00Z" },
+        ],
+      }),
+    );
+
+    render(<YouTubeShortsCard />);
+    fireEvent.click(screen.getByRole("button", { name: "Load YouTube Shorts & Stats" }));
+
+    const titleInputs = await screen.findAllByLabelText("Short Title");
+    expect(titleInputs[0]).toHaveValue("Moisture issue (front yard) — Waves Pest Control");
+    expect(titleInputs[1]).toHaveValue("No major activity (garage side) — Waves Pest Control");
+  });
 });

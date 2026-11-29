@@ -248,4 +248,54 @@ describe('POST /api/admin/social-media/youtube/upload/:momentId', () => {
     expect(res.body.error).not.toContain('ya29.leaked-token-xyz');
     expect(res.body.error).not.toContain('topsecret123');
   });
+
+  test.each([
+    {
+      name: 'pet-safe / EPA-approved claim in description',
+      payload: {
+        title: 'Perimeter barrier check — Waves Pest Control',
+        description: 'Our pesticide is pet-safe and EPA-approved.',
+        privacyStatus: 'public',
+      },
+    },
+    {
+      name: 'fixed re-entry timing claim in description',
+      payload: {
+        title: 'Perimeter barrier check — Waves Pest Control',
+        description: 'Keep pets off treated areas for 30 minutes.',
+        privacyStatus: 'public',
+      },
+    },
+    {
+      name: 'overclaim in tags',
+      payload: {
+        title: 'Perimeter barrier check — Waves Pest Control',
+        description: 'Quick perimeter barrier check.',
+        tags: ['pet-safe', 'Waves Pest Control'],
+        privacyStatus: 'unlisted',
+      },
+    },
+  ])('rejects compliance violation before upload ($name)', async ({ payload }) => {
+    mockIsYouTubeAutoPostLive.mockReturnValue(true);
+
+    const res = await call('POST', '/api/admin/social-media/youtube/upload/clip-uuid-1', payload);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('METADATA_COMPLIANCE_REJECTED');
+    expect(Array.isArray(res.body.issues)).toBe(true);
+    expect(res.body.issues.length).toBeGreaterThan(0);
+    expect(mockUploadShortClip).not.toHaveBeenCalled();
+  });
+
+  test('real youtube-api validator accepts sentence-cased default catalog titles', () => {
+    const actualYoutube = jest.requireActual('../services/youtube-api');
+    for (const label of ['Moisture issue (front yard)', 'Access issue', 'Conducive condition (garage side)', 'No major activity (perimeter)']) {
+      expect(() =>
+        actualYoutube.validateClipMetadata({
+          title: `${label} — Waves Pest Control`,
+          description: `Field clip showing ${label.toLowerCase()} by Waves Pest Control.`,
+          tags: ['pest_control', 'pest control', 'Waves Pest Control'],
+        })
+      ).not.toThrow();
+    }
+  });
 });

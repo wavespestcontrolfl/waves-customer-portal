@@ -44,16 +44,23 @@ async function youtubeAdminFetch(path, options = {}) {
   return data;
 }
 
+function toSentencePhrase(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
 function defaultClipForm(clip) {
-  const baseLabel = clip.tagLabel || clip.tagCode || "Field Service Clip";
-  const area = clip.locationArea ? ` (${clip.locationArea})` : "";
-  const title = `${baseLabel}${area} — Waves Pest Control`.slice(0, 100);
-  const servicePart = clip.serviceType ? ` (${clip.serviceType})` : "";
-  const description = `Field clip showing ${baseLabel.toLowerCase()}${servicePart} by Waves Pest Control.`;
+  const rawLabel = clip.tagLabel || clip.tagCode || "Field service clip";
+  const baseLabel = toSentencePhrase(rawLabel);
+  const areaText = clip.locationArea ? ` (${String(clip.locationArea).trim().toLowerCase()})` : "";
+  const title = `${baseLabel}${areaText} — Waves Pest Control`.slice(0, 100);
+  const servicePart = clip.serviceType ? ` (${String(clip.serviceType).trim().toLowerCase()})` : "";
+  const description = `Field clip showing ${String(rawLabel).trim().toLowerCase()}${servicePart} by Waves Pest Control.`;
   return {
     title,
     description,
-    tagsText: [clip.serviceType, "pest control", "Waves Pest Control"].filter(Boolean).join(", "),
+    tagsText: [clip.serviceType ? String(clip.serviceType).trim().toLowerCase() : null, "pest control", "Waves Pest Control"].filter(Boolean).join(", "),
     privacyStatus: "unlisted",
   };
 }
