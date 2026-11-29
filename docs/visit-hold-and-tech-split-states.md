@@ -26,8 +26,8 @@ stateDiagram-v2
     [*] --> ActiveScheduled : Booked (pending / confirmed, held_at = NULL)
     ActiveScheduled --> OnHold : Office or Tech puts on hold (held_at = now)
     OnHold --> OnHold : Day 14 reached -> 1 office call-back bell (never repeats)
-    OnHold --> ActiveScheduled : Office releases hold (original slot still free)
-    OnHold --> ActiveScheduled : Office or Customer reschedules (releases hold in same write)
+    OnHold --> ActiveScheduled : Office releases hold (future/today original slot still free)
+    OnHold --> ActiveScheduled : Office or Customer reschedules (past-date or slot-taken holds must reschedule)
     OnHold --> Skipped : Next recurring plan visit comes first (auto-closes quiet, no make-up)
     ActiveScheduled --> Completed : Visit performed
     ActiveScheduled --> Cancelled : Single cancel -> make-up / series rules
@@ -42,6 +42,7 @@ stateDiagram-v2
 | Day-14 call-back bell | `14` days (`BELL_DAY`) | Raises ONE office bell (`visit-hold-day14:<id>`); auto-closes when the hold ends. |
 | Quiet series close | `skipped` | When the next recurring visit in the same plan series arrives first, the held visit closes as `skipped` with no customer text and no make-up visit. |
 | Slot-taken release fence | `409 SLOT_TAKEN` | While held, the hour counts as free; releasing checks occupancy and refuses if booked (office reschedules instead). |
+| Past-date release fence | `409 past_date` | If the original scheduled date is before today in Eastern time, `releaseVisitHold` refuses even if the slot is empty; staff must reschedule the visit to release the hold. |
 
 ### Authorized Writers of `scheduled_services.held_at` / `hold_released_at`
 
@@ -65,8 +66,9 @@ Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
 flowchart LR
     Job["New Visit or Assessment"] --> Check{"Service Line"}
     Check -->|"general, mosquito, rodent (trap/bait), termite / WDO"| Tech2["Tech #2 (Home) · Adam covers gaps"]
+    Check -->|"Waves Assessment (pest/mosquito/termite only, incl. pest + mosquito)"| Tech2
     Check -->|"lawn (lawn, T&S, palm) or exclusion (seal, inspect, 1st rodent, sanitation)"| Adam["Adam Only (Home)"]
-    Check -->|"Waves Assessment (mixed or blank lead interest)"| Adam
+    Check -->|"Waves Assessment (any owner family present, or blank/unrecognized interest)"| Adam
 ```
 
 ### Service Lines (`CAPABILITY_CATEGORIES`)

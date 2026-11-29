@@ -280,11 +280,15 @@ describe('Returning customer $99 setup-fee gap rule properties', () => {
   test('storeReturningSetupWaiver / dropReturningSetupWaiver round-trip preserves non-returning discounts', () => {
     fc.assert(
       fc.property(
+        fc.constantFrom('FIXED', 'PERCENT'),
         fc.integer({ min: 0, max: 200 }),
         fc.integer({ min: 0, max: 121 }),
         fc.constantFrom('pest_control', 'mosquito'),
-        (manualDiscount, gapDays, family) => {
-          const baseAdj = manualDiscount > 0 ? { type: 'fixed', value: manualDiscount, internalReason: 'Manual courtesy' } : undefined;
+        (discountType, manualDiscount, gapDays, family) => {
+          const reason = 'Manual courtesy';
+          const baseAdj = manualDiscount > 0
+            ? { type: discountType, value: manualDiscount, internalReason: reason }
+            : undefined;
           const estimateData = baseAdj ? { operatorPriceAdjustment: { ...baseAdj } } : {};
           const stamp = {
             rule: 'returning_customer_gap',
@@ -302,7 +306,11 @@ describe('Returning customer $99 setup-fee gap rule properties', () => {
           expect(waiver.returningSetupFeeWaiverOf(estimateData)).toBeNull();
           expect(waiver.holdsReturningSetupWaiver(estimateData)).toBe(false);
           if (manualDiscount > 0) {
-            expect(estimateData.operatorPriceAdjustment).toEqual(expect.objectContaining({ value: manualDiscount }));
+            expect(estimateData.operatorPriceAdjustment).toEqual(expect.objectContaining({
+              type: discountType,
+              value: manualDiscount,
+              internalReason: reason,
+            }));
           } else {
             expect(estimateData.operatorPriceAdjustment).toBeUndefined();
           }

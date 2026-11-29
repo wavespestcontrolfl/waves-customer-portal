@@ -302,21 +302,31 @@ describe('Visit hold pure contract properties', () => {
     );
   });
 
-  test('daysBetweenET is non-negative and monotonic across Eastern calendar days including DST', () => {
+  test('daysBetweenET matches exact Eastern calendar-day difference across arbitrary timestamps and DST', () => {
+    const etFormatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    });
+    const etDayNum = (ms) => {
+      const [y, m, d] = etFormatter.format(new Date(ms)).split('-').map(Number);
+      return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+    };
     const arbInstant = fc.integer({ min: Date.UTC(2025, 0, 1), max: Date.UTC(2027, 11, 31) });
+    const arbDeltaMs = fc.integer({ min: -86400000 * 3, max: 86400000 * 45 });
     fc.assert(
-      fc.property(arbInstant, fc.integer({ min: 0, max: 60 }), (startMs, addDays) => {
-        const heldAt = new Date(startMs);
-        const later = new Date(startMs + addDays * 86400000);
-        const d0 = visitHold.daysBetweenET(heldAt, heldAt);
-        const d1 = visitHold.daysBetweenET(heldAt, later);
-        expect(d0).toBe(0);
-        expect(d1).toBeGreaterThanOrEqual(0);
-        // DST transitions can shift an exact +N*24h instant by at most 1 ET calendar day.
-        expect(Math.abs(d1 - addDays)).toBeLessThanOrEqual(1);
+      fc.property(arbInstant, arbDeltaMs, (startMs, deltaMs) => {
+        const endMs = startMs + deltaMs;
+        const expected = Math.max(0, etDayNum(endMs) - etDayNum(startMs));
+        expect(visitHold.daysBetweenET(new Date(startMs), new Date(endMs))).toBe(expected);
       }),
       fastCheckParams(),
     );
+    // Explicit Eastern midnight crossings around 2026 DST spring-forward (Mar 8) and fall-back (Nov 1).
+    expect(visitHold.daysBetweenET(new Date('2026-03-08T04:59:00Z'), new Date('2026-03-08T05:01:00Z'))).toBe(1);
+    expect(visitHold.daysBetweenET(new Date('2026-03-08T05:01:00Z'), new Date('2026-03-09T03:59:00Z'))).toBe(0);
+    expect(visitHold.daysBetweenET(new Date('2026-03-08T05:01:00Z'), new Date('2026-03-09T04:01:00Z'))).toBe(1);
+    expect(visitHold.daysBetweenET(new Date('2026-11-01T03:59:00Z'), new Date('2026-11-01T04:01:00Z'))).toBe(1);
+    expect(visitHold.daysBetweenET(new Date('2026-11-01T04:01:00Z'), new Date('2026-11-02T04:59:00Z'))).toBe(0);
+    expect(visitHold.daysBetweenET(new Date('2026-11-01T04:01:00Z'), new Date('2026-11-02T05:01:00Z'))).toBe(1);
   });
 
   test('cleanNote collapses whitespace, returns null for blank notes, and caps at NOTE_MAX_CHARS', () => {
