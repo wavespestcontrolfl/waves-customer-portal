@@ -1385,6 +1385,7 @@ module.exports = {
   summarizePricingRisk,
   // Exported for regression tests (turf must map to lawn_care, not fall through
   // to an unmapped key that trips a false "Missing COGS" warning).
+  SERVICE_MAP,
   keyFromName,
   normalizeRecurringLines,
   normalizeOneTimeLines,
