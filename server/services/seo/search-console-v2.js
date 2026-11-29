@@ -786,7 +786,7 @@ class SearchConsoleService {
       const idx = res?.data?.inspectionResult?.indexStatusResult || {};
       const coverageState = idx.coverageState || null;
       const verdict = idx.verdict || null; // PASS | NEUTRAL | FAIL
-      const indexed = verdict === 'PASS' || /\bindexed\b/i.test(coverageState || '');
+      const indexed = verdict === 'PASS';
       return { ok: true, coverageState, verdict, indexed };
     } catch (err) {
       logger.warn(`[GSC] urlInspection failed for ${inspectionUrl}: ${err.message}`);
