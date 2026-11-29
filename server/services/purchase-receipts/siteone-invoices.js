@@ -176,18 +176,6 @@ async function queuedLineAttribution(line, conn = db) {
   };
 }
 
-// The PO of a queued SiteOne line, or null.
-async function queuedLinePurchaseOrder(line, conn = db) {
-  const { purchaseOrder } = await queuedLineAttribution(line, conn);
-  return purchaseOrder;
-}
-
-// The branch info of a queued SiteOne line ({ branchName, branchNumber }).
-async function queuedLineBranch(line, conn = db) {
-  const { branchName, branchNumber } = await queuedLineAttribution(line, conn);
-  return { branchName, branchNumber };
-}
-
 // The PO printed on the invoice (the extraction's optional purchase_order), or
 // null: a blank or non-string value never reaches the receipt lane.
 function extractedPurchaseOrder(extracted) {
@@ -221,5 +209,5 @@ function lineUom(line) {
 
 module.exports = {
   VENDOR, isSiteOneInvoiceEmail, findSiteOneInvoiceEmails, copyReceivedBefore, readSiteOneInvoice, verificationProblem, emailInvoiceNumber,
-  queuedLinePurchaseOrder, queuedLineBranch, queuedLineAttribution,
+  queuedLineAttribution,
 };
