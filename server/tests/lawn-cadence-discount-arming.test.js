@@ -117,11 +117,11 @@ describe('cadence discount arm switch (rollback semantics)', () => {
 });
 
 describe('cadence ladder under ARMED cost floors (lift resolution)', () => {
-  // codex #3274 r3 P2 example: 12,000 sqft st_augustine with the live
-  // useLawnCostFloor re-arm floors 9x to $137/app above 6x's floored
-  // $129/app. The engine must resolve the three cadences together.
+  // codex #3274 r3 P2: 12,000 sqft zoysia with the live useLawnCostFloor
+  // re-arm floors 9x above 6x's market cell, so the engine lifts 6x to keep
+  // the promised per-application ladder.
   it('floored cadences keep the promised per-application ladder', () => {
-    const by = tiersByVisits(priceLawnCare({ lawnSqFt: 12000 }, { tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true }));
+    const by = tiersByVisits(priceLawnCare({ lawnSqFt: 12000 }, { track: 'zoysia', tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true }));
     expect(by[9].costFloorApplied).toBe(true);
     expect(by[9].perApp).toBeLessThanOrEqual(by[6].perApp * 0.96 + 0.02);
     expect(by[12].perApp).toBeLessThanOrEqual(by[6].perApp * 0.92 + 0.02);
@@ -130,7 +130,7 @@ describe('cadence ladder under ARMED cost floors (lift resolution)', () => {
 
   it('the lift only ever RAISES legs — no cadence lands below its own floor', () => {
     for (const sqft of [8000, 12000, 15000, 20000]) {
-      const by = tiersByVisits(priceLawnCare({ lawnSqFt: sqft }, { tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true }));
+      const by = tiersByVisits(priceLawnCare({ lawnSqFt: sqft }, { track: 'zoysia', tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true }));
       for (const v of [6, 9, 12]) {
         expect(by[v].annual).toBeGreaterThanOrEqual(Math.floor(by[v].costFloorAnnual));
         expect(by[v].annual).toBeGreaterThanOrEqual(by[v].marketAnnual);
@@ -139,7 +139,7 @@ describe('cadence ladder under ARMED cost floors (lift resolution)', () => {
   });
 
   it('lifted legs are flagged and carry lift provenance, not a market label (codex r4 P2)', () => {
-    const by = tiersByVisits(priceLawnCare({ lawnSqFt: 12000 }, { tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true }));
+    const by = tiersByVisits(priceLawnCare({ lawnSqFt: 12000 }, { track: 'zoysia', tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true }));
     expect(by[6].cadenceLadderLiftApplied).toBe(true);
     // The lifted 6x annual exceeds its market annual, so labeling it
     // MARKET_TABLE would store a non-market price as market-derived.
@@ -149,7 +149,7 @@ describe('cadence ladder under ARMED cost floors (lift resolution)', () => {
   });
 
   it('the legacy mapper carries the lift marker through to R.lawn (codex r4 P2)', () => {
-    const result = priceLawnCare({ lawnSqFt: 12000 }, { tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true });
+    const result = priceLawnCare({ lawnSqFt: 12000 }, { track: 'zoysia', tier: 'standard', useLawnCostFloor: true, includeHiddenTiers: true });
     const legacy = mapV1ToLegacyShape({
       lineItems: [result],
       totals: {},
