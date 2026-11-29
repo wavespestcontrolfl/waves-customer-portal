@@ -3087,7 +3087,16 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Every 3 months for at least 2 years (owner 2026-11-25, D8). Protection, not a cure, and no guarantee."
+        "notes": "Every 3 months for at least 2 years (owner 2026-11-25, D8). Protection, not a cure, and no guarantee.",
+        "mixRates": [
+          {
+            "product": "Arborjet Arbor OTC Fungicide 5 oz",
+            "where": "Trunk injection for lethal bronzing prevention (non-food palms only, negative UF test first)",
+            "dose": "2.8 g in 5 tsp purified water (28 g container + 250 mL purified water). Clear trunk <6 ft: 3¼ tsp (16 mL); 6–15 ft: ~5¼ tsp (~26 mL); >15 ft: 7 tsp (35 mL). Shift one size for unusually thin/thick trunk.",
+            "limit": "Store in office below 77°F, never in the truck. Non-food palms only; every 3 months for at least 2 years.",
+            "epa": "74578-7"
+          }
+        ]
       }
     ]
   },
@@ -3805,6 +3814,13 @@
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity."
     ],
+    "safety_rules": [
+      "Post and file Florida termite treatment notice (FDACS-13692) and required customer disclosures before leaving the site.",
+      "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Termidor/Taurus trenching).",
+      "Maintain label setbacks from wells, cisterns, French drains, ponds, and storm drains; never apply to saturated or frozen soil.",
+      "Wear chemical-resistant gloves, protective eyewear, long sleeves, and long pants; keep people and pets out of the work zone until dry.",
+      "Diagram treated linear footage, drill points, inaccessible areas, and total gallons applied on the job record."
+    ],
     "visits": [
       {
         "visit": 1,
@@ -3862,7 +3878,7 @@
               "bg_1_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table)",
+            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 85.8 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal",
             "epa": "7969-210"
           },
@@ -3877,7 +3893,7 @@
               "bg_1_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table)",
+            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 85.8 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal",
             "epa": "53883-279"
           }

@@ -318,6 +318,9 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/line/replies` | tech-line |
 | POST | `/api/tech/line/set-text` | tech-line |
 | POST | `/api/tech/line/sms` | tech-line |
+| GET | `/api/tech/mix-plan` | tech-mix-plan |
+| POST | `/api/tech/mix-plan/calculate` | tech-mix-plan |
+| GET | `/api/tech/mix-plan/sds-index` | tech-mix-plan |
 | GET | `/api/tech/notifications` | tech-notifications |
 | POST | `/api/tech/notifications/:id/dismiss` | tech-notifications |
 | POST | `/api/tech/notifications/:id/read` | tech-notifications |
