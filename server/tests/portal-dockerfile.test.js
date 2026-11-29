@@ -45,6 +45,26 @@ function prebuildScripts() {
     .flatMap((cmd) => [...cmd.matchAll(/node\s+(\S+\.c?js)/g)].map((m) => path.join(ROOT, m[1])));
 }
 
+function workspacePackageJsonPaths() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const results = [];
+  for (const entry of pkg.workspaces || []) {
+    if (entry.endsWith('/*')) {
+      const parent = entry.slice(0, -2);
+      const dir = path.join(ROOT, parent);
+      if (!fs.existsSync(dir)) continue;
+      for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (dirent.isDirectory() && fs.existsSync(path.join(dir, dirent.name, 'package.json'))) {
+          results.push(`${parent}/${dirent.name}/package.json`);
+        }
+      }
+    } else if (fs.existsSync(path.join(ROOT, entry, 'package.json'))) {
+      results.push(`${entry}/package.json`);
+    }
+  }
+  return results.sort();
+}
+
 describe('deploy/portal.Dockerfile', () => {
   test('declares every VITE_ name the client build reads', () => {
     const readByClient = namesIn(CLIENT_SOURCES.flatMap(sourceFiles), /\b(VITE_[A-Z0-9_]+)\b/g);
@@ -62,14 +82,32 @@ describe('deploy/portal.Dockerfile', () => {
     expect(missing).toEqual([]);
   });
 
-  test('keeps the steps of the Nixpacks plan it replaced', () => {
+  test('keeps the steps of the Nixpacks plan it replaced and caches install + Playwright layers', () => {
     expect(instructions[0]).toMatch(/^FROM node:24-/);
     expect(dockerfile).toMatch(/NODE_ENV=production/);
     expect(dockerfile).toMatch(/apt-get install[^\n]*\bffmpeg\b/);
     expect(dockerfile).toMatch(/npm ci --include=dev/);
-    expect(dockerfile).toMatch(/npm run build && npx playwright install --with-deps chromium/);
+    expect(dockerfile).toMatch(/npx playwright install --with-deps chromium/);
+    expect(dockerfile).toMatch(/RUN npm run build\b/);
     expect(dockerfile).toMatch(/ffmpeg -hide_banner -version/);
     expect(dockerfile).toMatch(/page\.pdf\(\)/);
+
+    const npmCiIdx = instructions.findIndex((line) => line.includes('npm ci --include=dev'));
+    const playwrightIdx = instructions.findIndex((line) => line.includes('npx playwright install --with-deps chromium'));
+    const copyAllIdx = instructions.findIndex((line) => line.startsWith('COPY . .'));
+    const buildIdx = instructions.findIndex((line) => /^RUN npm run build\b/.test(line));
+    expect(npmCiIdx).toBeGreaterThan(-1);
+    expect(playwrightIdx).toBeGreaterThan(npmCiIdx);
+    expect(copyAllIdx).toBeGreaterThan(playwrightIdx);
+    expect(buildIdx).toBeGreaterThan(copyAllIdx);
+
+    // Every workspace package.json must be copied before npm ci so layer-cached installs stay valid.
+    const beforeInstall = instructions.slice(0, npmCiIdx).join('\n');
+    expect(beforeInstall).toContain('package.json');
+    expect(beforeInstall).toContain('package-lock.json');
+    for (const rel of workspacePackageJsonPaths()) {
+      expect(beforeInstall).toContain(rel);
+    }
   });
 
   test('.dockerignore leaves out only unneeded context and keeps what the build reads', () => {
@@ -93,7 +131,12 @@ describe('deploy/portal.Dockerfile', () => {
   test('stops on a Node older than the patched floor, before npm ci', () => {
     // scripts/dev/runtime.js holds the floor (24.22.1, CVE-2026-111497); node:24-bookworm is a moving tag.
     const check = instructions.findIndex((line) => line.includes("require('./scripts/dev/runtime').checkRuntime('/app')"));
-    expect(check).toBeGreaterThan(instructions.findIndex((line) => line.startsWith('COPY . .')));
+    const copyRuntime = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('scripts/dev/runtime.js'));
+    const copyNvmrc = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('.nvmrc'));
+    expect(copyRuntime).toBeGreaterThan(-1);
+    expect(copyNvmrc).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(copyRuntime);
+    expect(check).toBeGreaterThan(copyNvmrc);
     expect(check).toBeLessThan(instructions.findIndex((line) => line.includes('npm ci --include=dev')));
     // The major .nvmrc selects has a patched floor, not just any release of that major.
     const selected = fs.readFileSync(path.join(ROOT, '.nvmrc'), 'utf8').trim();
