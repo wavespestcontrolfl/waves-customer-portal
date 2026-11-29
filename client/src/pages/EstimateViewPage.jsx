@@ -5557,7 +5557,26 @@ export function EstimateReferralCard({ referral, token, staffView = false }) {
 // route refuses it too.
 // `onApplied` tells the page a code went on in this session: the section keeps its own
 // state, so without it the page would still read the served `promoCode` until a reload.
-export function EstimatePromoCode({ promoCode, token, staffView = false, onApplied = null }) {
+// Next-step target for an applied promo or referral code card on an open
+// configure-phase estimate (owner 2026-11-29: one-tap button, no forced scroll).
+export function promoCodeNextStep({
+  readOnlyPreview = false,
+  submitting = false,
+  consumerNoticeBlocked = false,
+  canShowSlotPicker = false,
+  selectedSlotId = null,
+  hasPaymentSection = false,
+  onBooking = scrollToBookingSection,
+  onPayment = scrollToPaymentSection,
+} = {}) {
+  if (readOnlyPreview || submitting) return null;
+  if (consumerNoticeBlocked) return { label: 'Sign notice to continue', onClick: onBooking };
+  if (canShowSlotPicker && !selectedSlotId) return { label: 'Pick your first visit', onClick: onBooking };
+  if (hasPaymentSection) return { label: 'Continue to approve', onClick: onPayment };
+  return null;
+}
+
+export function EstimatePromoCode({ promoCode, token, staffView = false, onApplied = null, nextStep = null }) {
   if (!promoCode) return null;
   const submitCode = async (code) => {
     const url = `${API_BASE}/estimates/${token}/promo-code${staffView ? '?adminPreview=1' : ''}`;
@@ -5573,7 +5592,7 @@ export function EstimatePromoCode({ promoCode, token, staffView = false, onAppli
   // Keyed on the served state so a /data reload that changes it (the accept,
   // a code entered in another tab) replaces the section's own state.
   const stateKey = `${promoCode.applied?.code || ''}:${promoCode.applied?.credited === true}:${promoCode.canEnter === true}`;
-  return <PromoCodeSection key={stateKey} promoCode={promoCode} submitCode={submitCode} staffView={staffView} />;
+  return <PromoCodeSection key={stateKey} promoCode={promoCode} submitCode={submitCode} staffView={staffView} nextStep={nextStep} />;
 }
 
 // Lawn program seasons (GATE_ESTIMATE_LAWN_CALENDAR): what each of the four
@@ -11293,7 +11312,25 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
           {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
           {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
-          <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} onApplied={() => setCodeAppliedHere(true)} />
+          <EstimatePromoCode
+            promoCode={data.promoCode}
+            token={token}
+            staffView={readOnlyPreview}
+            onApplied={() => setCodeAppliedHere(true)}
+            nextStep={promoCodeNextStep({
+              readOnlyPreview,
+              submitting: ctaPhase === 'submitting',
+              consumerNoticeBlocked,
+              canShowSlotPicker,
+              selectedSlotId,
+              hasPaymentSection: Boolean(
+                existingAppointment
+                || invoiceOnlyAccept
+                || (canShowSlotPicker && selectedSlotId)
+                || (manualScheduleAccept && serviceMode !== 'one_time'),
+              ),
+            })}
+          />
 
           {slotIssueInBooking ? (
             <div id={SLOT_ISSUE_SECTION_ID} style={{ scrollMarginTop: 76 }}>{slotIssueBanner}</div>
