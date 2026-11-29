@@ -11,8 +11,13 @@ const { postCreditMovement, round2 } = require('./customer-credit');
 const { toE164, isLikelyE164, phoneMatchDigits } = require('../utils/phone');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { promoterPhoneInUseError } = require('./referral-errors');
-const { isEnabled } = require('../config/feature-gates');
+const featureGates = require('../config/feature-gates');
+const { isEnabled } = featureGates;
 const step2 = require('./referral-step2');
+
+const creditNoticesLive = () => (typeof featureGates.referralCreditNoticesLive === 'function'
+  ? featureGates.referralCreditNoticesLive()
+  : process.env.GATE_REFERRAL_CREDIT_NOTICES === 'true');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -626,12 +631,104 @@ async function submitReferral(promoterId, { name, phone, email, address, notes, 
 // shows the automatic-credit switch only on an active account with a credit balance or the switch already on
 // (PortalPage: (totalCredits > 0 || autoApplyCredit) && !cancelledAccount). True only for a member who can see the
 // switch and still has it off. Unknown or unreadable = false: the email then gives no switch instruction.
+const customerCanTurnOnAutomaticCredit = (customer) => customer?.active === true
+  && customer.auto_apply_account_credit !== true
+  && Number(customer.account_credits) > 0;
+
 async function memberCanTurnOnAutomaticCredit(referral, promoter) {
   const memberId = referral?.referrer_customer_id || promoter?.customer_id;
   if (!memberId) return false;
   const member = await db('customers').where({ id: memberId }).whereNull('deleted_at')
     .first('active', 'account_credits', 'auto_apply_account_credit').catch(() => null);
-  return member?.active === true && member.auto_apply_account_credit !== true && Number(member.account_credits) > 0;
+  return customerCanTurnOnAutomaticCredit(member);
+}
+
+// Non-billing email opt-out check (owner 2026-09-26 ruling): honor notification_prefs.email_enabled.
+// Fail closed if the preference lookup fails so an opted-out customer is never emailed.
+async function customerEmailEnabled(customerId) {
+  try {
+    const prefs = await db('notification_prefs').where({ customer_id: customerId }).first('email_enabled');
+    return !(prefs && prefs.email_enabled === false);
+  } catch (err) {
+    logger.warn(`[ReferralEngine] email preference lookup failed for customer ${customerId}: ${err.code || err.message}`);
+    return false;
+  }
+}
+
+async function sendMemberCreditPush(referral, rewardDollars) {
+  const memberId = referral?.referrer_customer_id;
+  if (!memberId || !(rewardDollars > 0)) return false;
+  try {
+    const member = await db('customers').where({ id: memberId }).whereNull('deleted_at').first('id', 'active');
+    if (!member || member.active !== true) return false;
+    const NotificationService = require('./notification-service');
+    const res = await NotificationService.notifyCustomer(
+      member.id,
+      'referral_credit',
+      step2.CREDIT_PUSH_TITLE,
+      step2.memberCreditPushBody(rewardDollars),
+      {
+        link: '/?tab=billing',
+        dedupeKey: `referral.member_credit_push:${referral.id}`,
+        metadata: { referralId: referral.id },
+      },
+    );
+    return Boolean(res && !res.deduped && !res.suppressed);
+  } catch (err) {
+    logger.warn(`[ReferralEngine] member credit push failed for referral ${referral?.id}: ${err.code || err.message}`);
+    return false;
+  }
+}
+
+async function sendRefereeCreditEmail(friend, referral, creditLine) {
+  const email = String(friend?.email || '').trim();
+  if (!email || !email.includes('@')) return false;
+  try {
+    const EmailTemplateLibrary = require('./email-template-library');
+    await EmailTemplateLibrary.sendTemplate({
+      templateKey: 'referral.referee_credit_earned',
+      to: email,
+      payload: {
+        first_name: String(friend.first_name || '').trim() || 'there',
+        credit_line: creditLine,
+        customer_portal_url: `${FALLBACK_PORTAL_HOME_URL}/?tab=billing`,
+      },
+      recipientType: 'customer',
+      recipientId: friend.id,
+      idempotencyKey: `referral.referee_credit_earned:${referral.id}`,
+      triggerEventId: `referral.referee_credit_earned:${referral.id}`,
+      categories: ['referral_reward'],
+      suppressProviderErrorLog: true,
+    });
+    return true;
+  } catch (err) {
+    const reason = err.status
+      ? `SendGrid ${err.status}`
+      : require('./email-template-library').redactEmailAddresses(err.message);
+    logger.warn(`[ReferralEngine] referee credit email failed for referral ${referral?.id}: ${reason}`);
+    return false;
+  }
+}
+
+async function sendRefereeCreditPush(friend, referral, creditLine) {
+  try {
+    const NotificationService = require('./notification-service');
+    const res = await NotificationService.notifyCustomer(
+      friend.id,
+      'referral_credit',
+      step2.CREDIT_PUSH_TITLE,
+      creditLine,
+      {
+        link: '/?tab=billing',
+        dedupeKey: `referral.referee_credit_push:${referral.id}`,
+        metadata: { referralId: referral.id },
+      },
+    );
+    return Boolean(res && !res.deduped && !res.suppressed);
+  } catch (err) {
+    logger.warn(`[ReferralEngine] referee credit push failed for referral ${referral?.id}: ${err.code || err.message}`);
+    return false;
+  }
 }
 
 async function sendRewardEarnedEmail(promoter, referral, rewardDollars, destination = 'referral_balance') {
@@ -730,11 +827,75 @@ function recentImmediateRewardsQuery(conn, now) {
     .select('*');
 }
 
+// The referred friend's credit rows posted in the last REWARD_EMAIL_LOOKBACK_DAYS
+// (GATE_REFERRAL_CREDIT_NOTICES). Matches the ledger welcome-credit row directly so
+// both Step 1 (referee_customer_id null) and Step 2 work identically, while skipping
+// a row whose customer merged into the referrer's own record.
+function recentRefereeCreditsQuery(conn, now) {
+  return conn('customer_credit_ledger as l')
+    .join('referrals as r', 'r.id', 'l.referral_id')
+    .where('l.source', 'referral')
+    .where('l.delta', '>', 0)
+    .where('r.status', 'credited')
+    .where('l.note', 'like', 'Referral welcome credit%')
+    .where(function notReferrer() {
+      this.whereNull('r.referrer_customer_id').orWhereRaw('l.customer_id <> r.referrer_customer_id');
+    })
+    .where('l.created_at', '>=', new Date(now.getTime() - REWARD_EMAIL_LOOKBACK_DAYS * 86400000))
+    .orderBy('l.created_at', 'asc')
+    .select('r.*', 'l.customer_id as credit_customer_id', 'l.delta as credit_dollars', 'l.created_at as credited_at');
+}
+
+async function processDueRefereeCreditNotice(row, now, shouldRetryExistingMessage) {
+  const dollars = Number(row.credit_dollars);
+  if (!(dollars > 0) || nextRewardEmailAt(row.credited_at) > now) return { emailed: false, pushed: false };
+  const friend = await db('customers')
+    .where({ id: row.credit_customer_id })
+    .whereNull('deleted_at')
+    .first('id', 'first_name', 'email', 'active', 'account_credits', 'auto_apply_account_credit');
+  if (!friend || friend.active !== true) return { emailed: false, pushed: false };
+
+  const creditLine = step2.friendCreditNoticeLine(dollars, {
+    canTurnOnAutomaticCredit: customerCanTurnOnAutomaticCredit(friend),
+  });
+  let emailed = false;
+  const email = String(friend.email || '').trim();
+  if (email && email.includes('@')) {
+    const earlier = await db('email_messages')
+      .where({ idempotency_key: `referral.referee_credit_earned:${row.id}` })
+      .first('status');
+    if ((!earlier || shouldRetryExistingMessage(earlier)) && await customerEmailEnabled(friend.id)) {
+      emailed = await sendRefereeCreditEmail(friend, row, creditLine);
+    }
+  }
+  const pushed = await sendRefereeCreditPush(friend, row, creditLine);
+  return { emailed, pushed };
+}
+
+async function sendDueRefereeCreditNotices(now, shouldRetryExistingMessage) {
+  const rows = await recentRefereeCreditsQuery(db, now);
+  let refereeEmailed = 0;
+  let refereePushed = 0;
+  for (const row of rows) {
+    try {
+      const outcome = await processDueRefereeCreditNotice(row, now, shouldRetryExistingMessage);
+      if (outcome.emailed) refereeEmailed += 1;
+      if (outcome.pushed) refereePushed += 1;
+    } catch (err) {
+      logger.warn(`[ReferralEngine] referee credit notice failed for referral ${row?.id}: ${err.code || err.message}`);
+    }
+  }
+  return { refereeCredits: rows.length, refereeEmailed, refereePushed };
+}
+
 // Run by scheduler.js (every 15 minutes, 9:00-11:45 AM ET). A credit whose
 // morning was missed goes out the next morning; one older than
 // REWARD_EMAIL_LOOKBACK_DAYS is left alone. The email library decides whether
 // an earlier attempt counts as sent (a final provider answer) or is retried
 // (failed, still queued), the same rule a repeat sendTemplate call applies.
+// Under GATE_REFERRAL_CREDIT_NOTICES, also sends the member's free Waves app
+// alert alongside their credit email and the referred friend's 9:00 AM ET
+// credit email + Waves app alert.
 async function sendDueReferralRewardEmails({ now = new Date() } = {}) {
   const { shouldRetryExistingMessage } = require('./email-template-library');
   const credits = await recentRewardCreditsQuery(db, now);
@@ -745,9 +906,14 @@ async function sendDueReferralRewardEmails({ now = new Date() } = {}) {
       .filter(({ dollars }) => dollars > 0),
     ...immediate.map((row) => ({ row, at: row.converted_at, dollars: Number(row.referrer_reward_amount), destination: 'referral_balance' })),
   ];
+  const noticesOn = creditNoticesLive();
   let attempted = 0;
+  let memberPushes = 0;
   for (const { row, at, dollars, destination } of due) {
     if (nextRewardEmailAt(at) > now) continue;
+    if (noticesOn && destination === 'account_credit') {
+      if (await sendMemberCreditPush(row, dollars)) memberPushes += 1;
+    }
     const earlier = await db('email_messages')
       .where({ idempotency_key: `referral.reward_earned:${row.id}` })
       .first('status');
@@ -759,7 +925,9 @@ async function sendDueReferralRewardEmails({ now = new Date() } = {}) {
     await sendRewardEarnedEmail(promoter, row, dollars, destination);
     attempted += 1;
   }
-  return { credits: credits.length, immediate: immediate.length, attempted };
+  if (!noticesOn) return { credits: credits.length, immediate: immediate.length, attempted };
+  const referee = await sendDueRefereeCreditNotices(now, shouldRetryExistingMessage);
+  return { credits: credits.length, immediate: immediate.length, attempted, memberPushes, ...referee };
 }
 
 // ---------------------------------------------------------------------------
@@ -1888,6 +2056,7 @@ module.exports = {
   sendDueReferralRewardEmails,
   nextRewardEmailAt,
   recentRewardCreditsQuery,
+  recentRefereeCreditsQuery,
   checkMilestones,
   milestoneLevelEarned,
   getSettings,
