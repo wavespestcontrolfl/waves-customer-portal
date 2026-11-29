@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATE_SECOND_LOOK=true (owner 2026-11-29 "do these 4", Decision 4: enables approve-first sending of weekly "Second-Look" check-in emails for eligible expired residential non-termite estimates — silently extends each approved quote by 14 days [zero SMS] and sends the estimate.second_look email via EmailTemplateLibrary. Has a gate because it emails prospective customers and reopens expired quotes. Read at call time via estimateSecondLookLive(), strict 'true', dark by default. Off = preview-only GET /api/admin/estimates/second-look works, POST /api/admin/estimates/second-look/approve refuses 409 with zero emails sent and zero extensions. Kill = unset.)
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (gates the server-side GA4 Measurement Protocol offline conversion helper in server/services/analytics/ga4-measurement-protocol.js — phone_booking, estimate_accepted, job_completed_revenue — using GA4_MEASUREMENT_ID and GA4_API_SECRET with strict client_id and allowlisted non-PII params. Helper-only foundation: no booking/estimate/job producer is wired yet. Has a gate as a named instant kill switch for outbound third-party analytics calls. Read at call time via isGa4MeasurementProtocolLive(), strict 'true', dark by default. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.)
  *   GATE_CALL_PROMISE_AUTO_FULFILL=true (owner 2026-11-28 "ok go", Wave 1C: email-only [$0, no SMS] fulfillment of grounded open waves call_commitments of kind 'send_appointment_confirmation' [unambiguous single upcoming visit via canonical appointment-email.js] and 'send_report' [unambiguous single recent completed non-WDO/non-termite service report via canonical service-report/email-delivery.js], honoring cross-call DNC opt-outs [call-dnc.js], requiring strict ISO-with-zone CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER, and closing the promise ONLY on verified provider-accepted email_messages send proof via canonical refreshFulfillment. Has a gate because it emails customers. Read at call time via callPromiseAutoFulfillLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_CALL_ESTIMATE_AUTO_SEND=true (owner 2026-11-28 "ok go", Wave 1B: auto-sends call-promised estimator_engine quote drafts via email only [$0, no SMS] whose estimatorEngine.lane is 'green' with zero laneReasons/fallback measurements, ungrouped [estimate_group_id IS NULL], autoSendShadow verdict is 'would_send', SERVER pricing authority, active open waves:send_estimate promise or valid V2 quote_promised without closed commitment, no termite/WDO or commercial hold, and no conflicting sent quote on the call, after a 4-hour staff edit/stop grace window [CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, default 240], requiring strict ISO-with-zone CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER. Has a gate because it emails quotes to prospective customers. Read at call time via callEstimateAutoSendLive(), strict 'true', dark by default. Off = zero DB queries, zero sends. Kill = unset.)
@@ -9479,6 +9480,17 @@ function isYouTubeAutoPostLive() {
 }
 // GATE_YOUTUBE_AUTO_POST reader, on its own line so gate PRs never conflict.
 module.exports.isYouTubeAutoPostLive = isYouTubeAutoPostLive;
+
+// GATE_ESTIMATE_SECOND_LOOK read at CALL time (owner 2026-11-29 "do these 4", Decision 4): strict 'true', dark by default.
+// Gates approve-first sending of weekly "Second-Look" check-in emails to eligible expired residential non-termite quotes
+// (silently extends each approved quote by 14 days, zero SMS, sends estimate.second_look via EmailTemplateLibrary).
+// Has a gate because it emails prospective customers and reopens expired quotes. Off = preview only; approve returns 409
+// with zero emails sent and zero extensions. Kill = unset.
+function estimateSecondLookLive() {
+  return process.env.GATE_ESTIMATE_SECOND_LOOK === 'true';
+}
+// GATE_ESTIMATE_SECOND_LOOK reader, on its own line so gate PRs never conflict.
+module.exports.estimateSecondLookLive = estimateSecondLookLive;
 
 // GATE_SHARED_ARRIVAL_WINDOWS read at CALL time (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6):
 // 'shadow' or 'true' (trimmed, any case); anything else is 'off' (byte-identical).

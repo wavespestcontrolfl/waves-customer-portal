@@ -15,6 +15,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { formatETDate } from "../../lib/timezone";
 import {
@@ -2805,6 +2806,7 @@ function AnalyticsTab() {
           </div>
         </Card>
       )}
+      <YouTubeShortsCard />
     </div>
   );
 }

@@ -18,6 +18,11 @@ import { useState } from 'react';
 import { COLORS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import ReportText from '../ReportSections';
+import {
+  BarrierShieldSvg,
+  ProtectionStreakChip,
+  TechCareStrip,
+} from '../livingVisuals/LivingVisuals';
 
 // ── Surface tokens (shared with the pest / mosquito V2 surface) ─────────────────
 const TEXT = 'var(--text)';
@@ -67,20 +72,29 @@ export function activityTrendLine(activity) {
   return null;
 }
 
-export function TermiteStatusHero({ status, statusSummary, metrics, narrative = null, activityTrend = null, visitSequence = 1, reportSections = null, reportNextVisitLabel = null }) {
+export function TermiteStatusHero({ status, statusSummary, metrics, narrative = null, activityTrend = null, visitSequence = 1, reportSections = null, reportNextVisitLabel = null, mode = 'live', protectionStreak = null, techCareCard = null }) {
   if (!status) return null;
   const t = tone(status.tone);
   const trendLine = activityTrendLine(activityTrend);
   return (
     <section data-glass="card" style={{ ...card, borderColor: t.border, background: `linear-gradient(180deg, ${t.wash}, ${CARD} 60%)` }}>
-      <div style={eyebrow}>
-        Today&apos;s result
-        {visitSequence > 1 ? ` · Visit ${visitSequence}` : ''}
+      <div className="wv-hero-head">
+        <div className="wv-hero-head-copy">
+          <div style={eyebrow}>
+            Today&apos;s result
+            {visitSequence > 1 ? ` · Visit ${visitSequence}` : ''}
+          </div>
+          <h2 style={{ margin: 0, fontSize: 22, lineHeight: 1.25, color: TEXT }}>{status.label}</h2>
+          {statusSummary ? (
+            <p className="sr-v2-body" style={{ margin: '10px 0 0', fontSize: 16, lineHeight: 1.5, color: TEXT }}>{statusSummary}</p>
+          ) : null}
+        </div>
+        <div className="wv-hero-visual">
+          <BarrierShieldSvg tone={status.tone} live={mode === 'live'} variant="station" />
+        </div>
       </div>
-      <h2 style={{ margin: 0, fontSize: 22, lineHeight: 1.25, color: TEXT }}>{status.label}</h2>
-      {statusSummary ? (
-        <p className="sr-v2-body" style={{ margin: '10px 0 0', fontSize: 16, lineHeight: 1.5, color: TEXT }}>{statusSummary}</p>
-      ) : null}
+      <ProtectionStreakChip streak={protectionStreak} />
+      <TechCareStrip techCare={techCareCard} />
       {narrative ? (
         <ReportText
           text={narrative}

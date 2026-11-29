@@ -17,8 +17,9 @@ import {
   PestSpiderExpectation,
   PestWhatToExpect,
 } from './PestReportV2';
+import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
 import { reportSectionsForText } from '../ReportSections';
-export default function PestReportV2Section({ data, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null }) {
+export default function PestReportV2Section({ data, print = false, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null }) {
   if (!data) return null;
   // The four-section report carries its own "What to expect"; the card would
   // say the same thing twice.
@@ -39,6 +40,8 @@ export default function PestReportV2Section({ data, token = null, mode = 'live',
         pressureTrendSlot={pressureTrendSlot}
         reportSections={reportSections}
         nextVisitLabel={nextVisitLabel}
+        protectionStreak={data.protectionStreak}
+        techCareCard={data.techCareCard}
       />
       {/* Only a recorded treatment map belongs in the hero. Older payloads
           may still carry defense rows; they no longer create a schematic. */}
@@ -46,6 +49,11 @@ export default function PestReportV2Section({ data, token = null, mode = 'live',
       {/* What the homeowner flagged during the visit — acknowledged as its own
           card so it never reads as ignored (owner audit 2026-07-29). */}
       {data.customerConcern ? <PestCustomerConcern concern={data.customerConcern} /> : null}
+      {/* Interactive 14-day timeline (Wave 2) — driven by server stages; prints
+          all stages stacked when print=true. */}
+      {data.fourteenDayTimeline?.length ? (
+        <FourteenDayTimeline stages={data.fourteenDayTimeline} print={print} />
+      ) : null}
       {/* Bug files, seasonal outlook, and the WaveGuard receipt were removed from
           the composed section (owner 2026-07-09) — the components remain exported
           from PestReportV2 for any future re-mount. */}

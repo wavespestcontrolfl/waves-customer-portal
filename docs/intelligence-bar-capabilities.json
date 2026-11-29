@@ -42490,6 +42490,137 @@
       },
       "baselineFingerprint": "EYkMgmFiSvbPWJT1cNHG1QlHF5nVJFaYvxeN9i2IOiM",
       "status": "unmapped"
+    },
+    {
+      "id": "631ccf15822ac3e1d45916b1",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/social/YouTubeShortsCard.jsx",
+        "line": 270,
+        "handler": "YouTubeShortsCard"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/social-media/youtube/overview",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RayXqREzA284P4m-0zUxHApeDFVMAuLI4IGy4r_5l7w",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-social-youtube-routes.test.js",
+        "client/src/components/social/YouTubeShortsCard.test.jsx"
+      ],
+      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js.",
+      "approval": "None: explicit button-triggered read-only load of YouTube OAuth/gate status, eligible field clips, and optional 28-day channel stats.",
+      "inputsAndEffects": "Fetches GET /api/admin/social-media/youtube/overview on click (zero mount fetch); reads non-PII visual_service_moments clips and read-only YouTube channel stats when configured; spends $0.",
+      "exception": {
+        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
+        "reason": "Admin Social Analytics tab read-only overview button. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
+      }
+    },
+    {
+      "id": "dbcd41cc6776859dc577a62a",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/social/YouTubeShortsCard.jsx",
+        "line": 301,
+        "handler": "handleUpload"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/social-media/youtube/upload/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "R9zIDjT728pJhUT7VJ1_HBEJIYWoOgC90KvmaznPCsM",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-social-youtube-routes.test.js",
+        "client/src/components/social/YouTubeShortsCard.test.jsx"
+      ],
+      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js; strictly dark-gated behind GATE_YOUTUBE_AUTO_POST (returns 200 skipped: gate_off when off).",
+      "approval": "Manual admin click per technician-approved clip (youtube_ok_at IS NOT NULL) when GATE_YOUTUBE_AUTO_POST is live; UI button stays disabled while gate is off.",
+      "inputsAndEffects": "Sends title, description, tags, and privacyStatus to POST /api/admin/social-media/youtube/upload/:momentId; validated against PII/banned brand rules and uploaded via YouTube Data API v3 only when GATE_YOUTUBE_AUTO_POST=true.",
+      "exception": {
+        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
+        "reason": "Admin Social Analytics tab manual YouTube Short upload action, dark-gated by GATE_YOUTUBE_AUTO_POST. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
+      }
+    },
+    {
+      "id": "2a8542c877605e7f39703b49",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/ads/KeywordPlannerCard.jsx",
+        "line": 24,
+        "handler": "defaultFetchIdeas"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/ads/keyword-ideas",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "1m8m1EgNZhpFHrxMhLOugFqkfQBTqniFz-qaeIrPgWY",
+      "evidence": [
+        "client/src/components/ads/KeywordPlannerCard.test.jsx",
+        "client/src/pages/admin/AdsPage.parity.test.jsx",
+        "server/tests/admin-ads-keyword-ideas-route.test.js"
+      ],
+      "exception": {
+        "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
+        "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "462eaf5b1f424bea6bc5d69f",
+      "module": "EstimateSecondLookPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
+        "line": 43,
+        "handler": "fetchSecondLookQueue"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/second-look",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Cu0STuh-s35_IGMy-7BQqKo5wPYAbvxXR8Jx2OAhl10",
+      "evidence": [
+        "server/tests/estimate-second-look.test.js",
+        "server/tests/estimate-second-look-postgres.test.js",
+        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look queue preview (owner 2026-11-29 \"do these 4\", GATE_ESTIMATE_SECOND_LOOK dark): lazy-loaded admin-only GET /api/admin/estimates/second-look protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Read-only ranked list; sends nothing and changes nothing.",
+        "reason": "Admin-only read-only preview for the weekly approve-first expired quote queue on EstimatesPageV2. Introduces no Intelligence Bar tool and claims no IB parity."
+      }
+    },
+    {
+      "id": "51d88e037f3ee26f9259f0f4",
+      "module": "EstimateSecondLookPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
+        "line": 51,
+        "handler": "approveSecondLookQueue"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/estimates/second-look/approve",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Q0cj7sloDUaT-EGGeTPstzfehrtvsfHq3TkZoiIxmmM",
+      "evidence": [
+        "server/tests/estimate-second-look.test.js",
+        "server/tests/estimate-second-look-postgres.test.js",
+        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look approve-and-send (owner 2026-11-29 \"do these 4\", 100% dark behind GATE_ESTIMATE_SECOND_LOOK): admin-only POST /api/admin/estimates/second-look/approve protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Refuses 409 while gate is off; when live, requires explicit checkbox selection + inline confirmation, atomically claims rows, silently extends 14 days (zero SMS), and sends estimate.second_look via EmailTemplateLibrary.",
+        "reason": "Owner approve-first bulk customer email send stays explicitly on the Second-Look review panel with price-review flags and inline confirmation; never exposed as an Intelligence Bar action."
+      }
     }
   ],
   "backend": {
@@ -52144,6 +52275,18 @@
           "line": 538,
           "method": "DELETE",
           "path": "/alerts",
+          "guards": []
+        },
+        {
+          "line": 518,
+          "method": "GET",
+          "path": "/youtube/overview",
+          "guards": []
+        },
+        {
+          "line": 555,
+          "method": "POST",
+          "path": "/youtube/upload/:momentId",
           "guards": []
         }
       ]
