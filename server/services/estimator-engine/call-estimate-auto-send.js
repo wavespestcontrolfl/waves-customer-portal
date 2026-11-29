@@ -145,8 +145,17 @@ function hasUsableEmail(estimate) {
   return SIMPLE_EMAIL_RE.test(String(estimate.customer_email || estimate.customerEmail || '').trim());
 }
 
+function serviceKeysFromEstimateData(data) {
+  const engineInputs = parseJsonObject(data?.engineInputs);
+  const keys = [
+    ...Object.keys(parseJsonObject(engineInputs.services)),
+    ...Object.keys(parseJsonObject(data?.services)),
+  ];
+  return [...new Set(keys)];
+}
+
 function estimateCarriesHeldScope(estimate, data) {
-  const serviceKeys = Object.keys(parseJsonObject(data.services));
+  const serviceKeys = serviceKeysFromEstimateData(data);
   const combined = [
     estimate.service_interest,
     estimate.serviceInterest,
@@ -268,8 +277,17 @@ function commitmentHasGroundedEvidence(row) {
   return evidence.some((item) => item && typeof item.quote === 'string' && item.quote.trim().length > 0);
 }
 
+function commitmentFloorAllowsNow(row, now) {
+  const dueType = String(row.due_type || '').toLowerCase();
+  if (dueType === 'deadline') return true;
+  if (!row.due_at) return dueType !== 'floor';
+  const floorMs = new Date(row.due_at).getTime();
+  return Number.isFinite(floorMs) && floorMs <= now.getTime();
+}
+
 // Requires a grounded open waves:send_estimate row with non-empty transcript
-// evidence and no human_state override. Enforces promised channel and floor time.
+// evidence and no human_state override. Treats stated non-deadline due_at as a
+// floor (holding explicit floors with missing/invalid timestamps).
 function evaluateCallQuotePromise(commitmentRows, now = new Date()) {
   const rows = Array.isArray(commitmentRows) ? commitmentRows : [];
   if (!rows.length) return { ok: false, reason: 'no_grounded_quote_promise' };
@@ -279,11 +297,7 @@ function evaluateCallQuotePromise(commitmentRows, now = new Date()) {
   if (!grounded.length) return { ok: false, reason: 'quote_promise_missing_grounded_evidence' };
   const channelAllowed = grounded.filter((r) => EMAIL_ALLOWED_CHANNELS.has(String(r.channel || '').toLowerCase().trim()));
   if (!channelAllowed.length) return { ok: false, reason: 'promised_channel_not_email' };
-  const ready = channelAllowed.find((r) => {
-    if (String(r.due_type || '').toLowerCase() !== 'floor' || !r.due_at) return true;
-    const floorMs = new Date(r.due_at).getTime();
-    return !Number.isFinite(floorMs) || floorMs <= now.getTime();
-  });
+  const ready = channelAllowed.find((r) => commitmentFloorAllowsNow(r, now));
   return ready ? { ok: true, commitment: ready } : { ok: false, reason: 'promised_earliest_time_not_reached' };
 }
 
@@ -300,23 +314,32 @@ async function verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail) {
   return { ok: true };
 }
 
-async function verifyUnlinkedLeadOwner(trx, estimate, callRow, data, estEmail) {
-  if (estimate.customer_id) return { ok: false, reason: 'call_unlinked_from_customer' };
+async function resolveCurrentCallLead(trx, callRow) {
   const md = parseJsonObject(callRow.metadata);
-  const leadId = md.lead_id || data.lead_id || null;
-  if (!leadId) return { ok: false, reason: 'call_owner_identity_unverified' };
-  const lead = await trx('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'email', 'phone');
-  if (!lead) return { ok: false, reason: 'call_owner_lead_missing' };
-  // Positive recipient match required on the current live lead.
+  if (md.lead_id) {
+    return trx('leads').where({ id: md.lead_id }).whereNull('deleted_at').first('id', 'email', 'phone');
+  }
+  if (callRow.twilio_call_sid) {
+    return trx('leads').where({ twilio_call_sid: callRow.twilio_call_sid }).whereNull('deleted_at').first('id', 'email', 'phone');
+  }
+  return null;
+}
+
+async function verifyUnlinkedLeadOwner(trx, estimate, callRow, estEmail) {
+  if (estimate.customer_id) return { ok: false, reason: 'call_unlinked_from_customer' };
+  // Resolve lead ONLY from current call evidence (metadata.lead_id or twilio_call_sid),
+  // never trusting a stale draft lead_id snapshot.
+  const lead = await resolveCurrentCallLead(trx, callRow);
+  if (!lead) return { ok: false, reason: 'call_owner_identity_unverified' };
   if (!normEmail(lead.email) || normEmail(lead.email) !== estEmail) {
     return { ok: false, reason: 'call_owner_email_mismatch' };
   }
   const outbound = String(callRow.direction || '').toLowerCase() === 'outbound';
   const callPhone = last10(outbound ? (callRow.to_phone || callRow.from_phone) : (callRow.from_phone || callRow.to_phone));
+  const leadPhone = last10(lead.phone);
   const estPhone = last10(estimate.customer_phone || estimate.customerPhone);
-  if (callPhone && estPhone && callPhone !== estPhone) {
-    return { ok: false, reason: 'call_owner_phone_mismatch' };
-  }
+  if (callPhone && leadPhone && callPhone !== leadPhone) return { ok: false, reason: 'call_owner_phone_mismatch' };
+  if (callPhone && estPhone && callPhone !== estPhone) return { ok: false, reason: 'call_owner_phone_mismatch' };
   return { ok: true };
 }
 
@@ -330,7 +353,7 @@ async function verifyCallOwnerAndRecipient(trx, estimate, callRow, data) {
   if (!estEmail) return { ok: false, reason: 'missing_delivery_contact' };
   return callRow.customer_id
     ? verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail)
-    : verifyUnlinkedLeadOwner(trx, estimate, callRow, data, estEmail);
+    : verifyUnlinkedLeadOwner(trx, estimate, callRow, estEmail);
 }
 
 function sentEstimateMatchesPromisedScope(sentRow, targetEstimate, targetData, callLogId) {
@@ -340,8 +363,8 @@ function sentEstimateMatchesPromisedScope(sentRow, targetEstimate, targetData, c
   const targetAddr = normAddress(targetEstimate.address);
   const sentAddr = normAddress(sentRow.address);
   if (targetAddr && sentAddr && targetAddr !== sentAddr) return false;
-  const targetKeys = Object.keys(parseJsonObject(targetData.services));
-  const sentKeys = Object.keys(parseJsonObject(sentData.services));
+  const targetKeys = serviceKeysFromEstimateData(targetData);
+  const sentKeys = serviceKeysFromEstimateData(sentData);
   if (targetKeys.length && sentKeys.length) {
     return targetKeys.some((k) => sentKeys.includes(k));
   }
@@ -363,8 +386,10 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
   const ownerCheck = await verifyCallOwnerAndRecipient(trx, estimate, callRow, data);
   if (!ownerCheck.ok) return ownerCheck;
 
-  const commitmentRows = await trx('call_commitments')
-    .where({ call_log_id: callLogId, party: 'waves', kind: 'send_estimate' })
+  const commitmentQuery = trx('call_commitments')
+    .where({ call_log_id: callLogId, party: 'waves', kind: 'send_estimate' });
+  if (typeof commitmentQuery.forShare === 'function') commitmentQuery.forShare();
+  const commitmentRows = await commitmentQuery
     .select('id', 'status', 'channel', 'due_type', 'due_at', 'human_state', 'evidence');
   const promiseCheck = evaluateCallQuotePromise(commitmentRows, now);
   if (!promiseCheck.ok) return promiseCheck;
@@ -427,17 +452,21 @@ async function candidateCallEstimateAutoSends({
         AND estimate_data->'automation'->'autoSend'->>'blocked_at' IS NULL
       )
     )`);
-  if (after && after.createdAt && after.id != null) {
-    query = query.where((qb) => {
-      qb.where('created_at', '>', after.createdAt)
-        .orWhere((tie) => tie.where('created_at', '=', after.createdAt).where('id', '>', after.id));
-    });
+  if (after && (after.createdAtExact || after.createdAt) && after.id != null) {
+    if (after.createdAtExact) {
+      query = query.whereRaw('(created_at, id) > (?::timestamptz, ?)', [after.createdAtExact, after.id]);
+    } else {
+      query = query.where((qb) => {
+        qb.where('created_at', '>', after.createdAt)
+          .orWhere((tie) => tie.where('created_at', '=', after.createdAt).where('id', '>', after.id));
+      });
+    }
   }
   return query
     .orderBy('created_at', 'asc')
     .orderBy('id', 'asc')
     .limit(limit)
-    .select(database.raw('*, updated_at::text AS updated_at_exact'));
+    .select(database.raw('*, updated_at::text AS updated_at_exact, created_at::text AS created_at_exact'));
 }
 
 async function recoverStaleCallEstimateAutoSendClaims({
@@ -558,9 +587,13 @@ async function deliverClaimedCallEstimate({ database, claimed, claimedAtIso, now
       autoSend: true,
     });
   } catch (error) {
+    // Delivery outcome may be uncertain if provider accepted before throwing:
+    // mark blocked for staff verification instead of allowing silent auto-resend.
     await updateAutoSendMetadata(database, claimed, {
       attemptedAt: now.toISOString(),
-      result: 'failed',
+      blockedAt: now.toISOString(),
+      blockedReason: 'uncertain_email_delivery_requires_review',
+      result: 'failed_uncertain',
       error: String(error.message || error).slice(0, 1000),
     }, 'draft', { send_method: null }, ownedSendingClaimGuard(claimedAtIso));
     logger.error(`[call-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
@@ -582,9 +615,11 @@ async function deliverClaimedCallEstimate({ database, claimed, claimedAtIso, now
     return 'sent';
   }
 
+  const uncertain = Boolean(sendResult?.channels?.email?.uncertain);
   await updateAutoSendMetadata(database, claimed, {
     attemptedAt: now.toISOString(),
-    result: 'not_sent',
+    ...(uncertain ? { blockedAt: now.toISOString(), blockedReason: 'uncertain_email_delivery_requires_review' } : {}),
+    result: uncertain ? 'uncertain' : 'not_sent',
     channels: sendResult?.channels || {},
     failedChannels: sendResult?.failedChannels || [],
   }, 'draft', { send_method: null }, ownedSendingClaimGuard(claimedAtIso));
@@ -664,7 +699,7 @@ async function processCallEstimateAutoSendBatch({
     for (const estimate of page) {
       if (results.sent >= maxSendCount) break;
       results.scanned += 1;
-      cursor = { createdAt: estimate.created_at, id: estimate.id };
+      cursor = { createdAtExact: estimate.created_at_exact || null, createdAt: estimate.created_at, id: estimate.id };
       await processSingleCallEstimate({ database, estimate, config, now, sendEstimateNow, results });
     }
     if (page.length < pageSize) break;
