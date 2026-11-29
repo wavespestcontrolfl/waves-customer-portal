@@ -25,6 +25,7 @@ const { gsmSafeName, normalizeGsmPunctuation } = require('./messaging/gsm-normal
 const { countSegments } = require('./messaging/segment-counter');
 const { isEnabled } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const Experiments = require('./experimentation/growthbook');
 
 // Touch windows (hours from captured_at). The cron runs every 30 min, so the
@@ -383,10 +384,10 @@ function smsServiceLabelOf(intent) {
 }
 
 function recoverySlotParam(intent, now = new Date()) {
-  const dateStr = String(intent?.slot_date || '').trim().slice(0, 10);
+  const dateStr = dateOnlyString(intent?.slot_date);
   const startRaw = String(intent?.slot_start || '').trim();
   const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(startRaw);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !timeMatch) return null;
+  if (!validDateOnly(dateStr) || !timeMatch) return null;
   if (dateStr < etDateString(now)) return null;
   return `${dateStr}|${timeMatch[1]}:${timeMatch[2]}`;
 }
