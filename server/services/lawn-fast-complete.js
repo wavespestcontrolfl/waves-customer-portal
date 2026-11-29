@@ -1041,12 +1041,19 @@ function reportFactsContextKeys() {
 }
 
 // GATE_ESTIMATE_LAWN_LIMITS: `{ carpetgrassCelsiusWarning }` when the customer's turf profile lists carpetgrass, else `{}`.
-// Advisory text for a product row, never a block and never a required tap; a failed read adds nothing.
-async function carpetgrassCelsiusWarningKey(svc, knex) {
+// Uses the same address-verified grass profile as `grassProductWarnings` so a secondary-address visit cannot leak the home warning.
+async function carpetgrassCelsiusWarningKey(svc, knex, profile = null) {
   if (featureGates.estimateLawnLimitsLive?.() !== true) return {};
   const lawnLimits = require('./estimate-lawn-limits');
-  const { otherGrasses } = await lawnLimits.loadLawnLimitFlags(svc.customer_id, svc.property_id, knex);
+  const resolved = profile || await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, knex);
+  const otherGrasses = Array.isArray(resolved?.otherGrasses) ? resolved.otherGrasses : [];
   return otherGrasses.includes('carpetgrass') ? { carpetgrassCelsiusWarning: lawnLimits.CARPETGRASS_CELSIUS_WARNING } : {};
+}
+
+async function grassProductWarningsKey(svc, knex, profile = null) {
+  const mod = require('./lawn-product-grass-warnings');
+  const warnings = profile ? mod.activeGrassProductRules(profile) : await mod.buildGrassProductWarningContext(svc, knex);
+  return warnings ? { grassProductWarnings: warnings } : {};
 }
 
 /**
@@ -1089,6 +1096,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
   // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
   const sod = await require('./lawn-sod-sheet').sodContextParts({ sodAware, svc, knex, readFailures, plannedProducts, ruleFor: (row) => productRuleEntry(String(row.id), row) });
+  const visitGrassProfile = await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, knex);
 
   return {
     ok: true,
@@ -1126,7 +1134,9 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     wrapUp: true,
     // GATE_ESTIMATE_LAWN_LIMITS: the turf profile lists carpetgrass, so a Celsius WG row on the sheet shows
     // this line. The key exists only while the gate is live AND the flag is set, so gate off is byte-identical.
-    ...await carpetgrassCelsiusWarningKey(svc, knex),
+    ...await carpetgrassCelsiusWarningKey(svc, knex, visitGrassProfile),
+    // Grass & product label warnings (owner 2026-11-28, non-blocking): resolved for this lawn's grass profile.
+    ...await grassProductWarningsKey(svc, knex, visitGrassProfile),
     // GATE_LAWN_REPORT_FACTS context keys (the standing chinch find, the recorded spot areas), present only while live.
     ...reportFactsContextKeys(),
     // Why the planned list is empty when it is empty because a read failed
