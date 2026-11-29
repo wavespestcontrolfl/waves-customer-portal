@@ -1164,8 +1164,22 @@ async function resolveCallerContext(from, { callSid = null, sessionKey = null, s
       // this block is attested-only too (same line as get_message_history).
       attested && customer.tier === 'full'
         ? (async () => {
-          const { buildRecentTextsBlock } = require('./relay-history');
-          return buildRecentTextsBlock(from, { customerId: customer.id, tier: customer.tier });
+          const { buildRecentTextsBlock, buildRecentEmailsBlock } = require('./relay-history');
+          const emailsWithBudget = typeof buildRecentEmailsBlock === 'function'
+            ? new Promise((resolve) => {
+              let done = false;
+              const t = setTimeout(() => { if (!done) { done = true; resolve(null); } }, 1200);
+              t.unref?.();
+              Promise.resolve(buildRecentEmailsBlock(customer.id))
+                .then((val) => { if (!done) { done = true; clearTimeout(t); resolve(val || null); } })
+                .catch(() => { if (!done) { done = true; clearTimeout(t); resolve(null); } });
+            })
+            : Promise.resolve(null);
+          const [texts, emails] = await Promise.all([
+            buildRecentTextsBlock(from, { customerId: customer.id, tier: customer.tier }).catch(() => null),
+            emailsWithBudget,
+          ]);
+          return [texts, emails].filter(Boolean).join('\n\n') || null;
         })().catch(() => null)
         : Promise.resolve(null),
     ]);

@@ -33811,6 +33811,96 @@ async function handleEstimateMapImage(kind, req, res, next) {
 router.get('/:token/map/satellite', mapImageLimiter, (req, res, next) => handleEstimateMapImage('satellite', req, res, next));
 router.get('/:token/map/overlay', overlayGateOpen, mapImageLimiter, (req, res, next) => handleEstimateMapImage('overlay', req, res, next));
 
+const ESTIMATE_ASK_DAILY = Object.freeze({
+  estimate: { envVar: 'PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK_PER_ESTIMATE', defaultMax: 40 },
+  ip: { envVar: 'PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK_PER_IP', defaultMax: 120 },
+  global: { envVar: 'PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK', defaultMax: 1000 },
+});
+
+function estimateAskIpHash(req) {
+  const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
+  const key = unauthenticatedAuthLimitKey(req);
+  return key ? crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 32) : '';
+}
+
+function estimateAskBudgetBuckets(estimate, req) {
+  const { resolveMax } = require('../middleware/public-llm-shared-cap');
+  const buckets = [
+    { bucket: `estimate-ask:est:${estimate.id}`, max: resolveMax(ESTIMATE_ASK_DAILY.estimate.envVar, ESTIMATE_ASK_DAILY.estimate.defaultMax) },
+    { bucket: 'estimate-ask:global', max: resolveMax(ESTIMATE_ASK_DAILY.global.envVar, ESTIMATE_ASK_DAILY.global.defaultMax) },
+  ];
+  const ipHash = estimateAskIpHash(req);
+  if (ipHash) {
+    buckets.push({ bucket: `estimate-ask:ip:${ipHash}`, max: resolveMax(ESTIMATE_ASK_DAILY.ip.envVar, ESTIMATE_ASK_DAILY.ip.defaultMax) });
+  }
+  return buckets.sort((a, b) => a.bucket.localeCompare(b.bucket));
+}
+
+async function reserveAtomicEstimateAskBudget(buckets, dbConn = db) {
+  const day = etDateString(new Date());
+  return dbConn.transaction(async (trx) => {
+    for (const { bucket } of buckets) {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [bucket]);
+    }
+    const rows = await trx('public_llm_daily_usage')
+      .whereIn('bucket', buckets.map((b) => b.bucket))
+      .whereRaw('day = ?::date', [day])
+      .select('bucket', 'count');
+    const counts = new Map(rows.map((r) => [r.bucket, Number(r.count) || 0]));
+    for (const { bucket, max } of buckets) {
+      if ((counts.get(bucket) || 0) >= max) return false;
+    }
+    for (const { bucket } of buckets) {
+      await trx.raw(
+        `INSERT INTO public_llm_daily_usage (bucket, day, count)
+         VALUES (?, ?::date, 1)
+         ON CONFLICT (bucket, day)
+         DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()`,
+        [bucket, day],
+      );
+    }
+    return true;
+  });
+}
+
+async function consumeEstimateAskBudget(estimate, req, deps = {}) {
+  if (!estimate?.id) return false;
+  const buckets = estimateAskBudgetBuckets(estimate, req);
+  try {
+    return Boolean(await (deps.reserveAtomic || reserveAtomicEstimateAskBudget)(buckets, deps.db || db));
+  } catch (err) {
+    logger.warn(`[estimate-ask] shared daily budget unavailable (${err.message}); failing closed`);
+    return false;
+  }
+}
+
+async function prepareEstimateAskContext(estimate) {
+  await reconcileFrozenMembershipSnapshot(estimate);
+  let estData = {};
+  try {
+    estData = typeof estimate.estimate_data === 'string'
+      ? JSON.parse(estimate.estimate_data)
+      : (estimate.estimate_data || {});
+  } catch {
+    estData = {};
+  }
+  let pricingBundle = {};
+  try {
+    pricingBundle = await buildPricingBundle(estimate);
+  } catch (err) {
+    logger.warn(`[estimate-ask] pricing bundle failed: ${err.message}`);
+  }
+  return {
+    estData,
+    pricingBundle,
+    noGuaranteeClaims: estimateMakesNoGuaranteeClaim(estData, pricingBundle),
+    // The page's own estimate-wide decision (estimateCarriesPlanTerms): an
+    // authored proposal or a commercial row stays terms-neutral here too.
+    noEstimateWideGuarantee: !estimateCarriesPlanTerms(estData, pricingBundle),
+    commercialScope: estimateHasCommercialScope(estData),
+  };
+}
+
 async function handleEstimateAsk(req, res, next) {
   try {
     const question = String(req.body?.question || '').trim();
@@ -33843,39 +33933,21 @@ async function handleEstimateAsk(req, res, next) {
     // reads estimate_data / pricing, so a misclassified No-Plan lead isn't told
     // the setup is waived or annual prepay is unavailable while the page and
     // accept flow self-correct.
-    await reconcileFrozenMembershipSnapshot(estimate);
-
-    let estData = {};
-    try {
-      estData = typeof estimate.estimate_data === 'string'
-        ? JSON.parse(estimate.estimate_data)
-        : (estimate.estimate_data || {});
-    } catch {
-      estData = {};
-    }
-
-    let pricingBundle = {};
-    try {
-      pricingBundle = await buildPricingBundle(estimate);
-    } catch (err) {
-      logger.warn(`[estimate-ask] pricing bundle failed: ${err.message}`);
-    }
-    const noGuaranteeClaims = estimateMakesNoGuaranteeClaim(estData, pricingBundle);
-    // The page's own estimate-wide decision (estimateCarriesPlanTerms): an
-    // authored proposal or a commercial row stays terms-neutral here too.
-    const noEstimateWideGuarantee = !estimateCarriesPlanTerms(estData, pricingBundle);
+    const askCtx = await prepareEstimateAskContext(estimate);
 
     const result = await answerEstimateQuestion({
       question,
       estimate,
-      estData,
-      pricingBundle,
       selectedFrequency,
       serviceMode,
-      noGuaranteeClaims,
-      noEstimateWideGuarantee,
-      commercialScope: estimateHasCommercialScope(estData),
+      ...askCtx,
+      takeBudget: () => consumeEstimateAskBudget(estimate, req),
     });
+
+    if (result?.budgetExhausted) {
+      const { DAILY_LIMIT_MESSAGE } = require('../middleware/public-llm-shared-cap');
+      return res.status(429).json(DAILY_LIMIT_MESSAGE);
+    }
 
     await db('intelligence_bar_queries').insert(buildEstimateAskQueryLog({
       estimateId: estimate.id,
@@ -33979,6 +34051,7 @@ module.exports.shapePreferenceAddOns = shapePreferenceAddOns;
 module.exports.isWaveGuardSetupOneTimeItem = isWaveGuardSetupOneTimeItem;
 module.exports.oneTimeItemAmount = oneTimeItemAmount;
 module.exports.handleEstimateAsk = handleEstimateAsk;
+module.exports.consumeEstimateAskBudget = consumeEstimateAskBudget;
 module.exports.handleEstimateView = handleEstimateView;
 module.exports.verifyEstimateAskToken = verifyEstimateAskToken;
 module.exports.buildPricingBundle = buildPricingBundle;

@@ -46,12 +46,12 @@ const imputedCard = (id, effectiveDate, rate) => ({
   ...W2_CARD, id, effective_date: effectiveDate, created_at: `${effectiveDate}T00:00:00Z`, kind: 'imputed', imputed_hourly_rate: rate, vehicle_equipment_id: null,
 });
 
-// One hour on site. A specialty name has no standard minutes (job-costing.js JOB_COST_STANDARD), so the measured hour is costed.
+// One hour on site. An unstandardized specialty name has no standard minutes (job-costing.js JOB_COST_STANDARD), so the measured hour is costed.
 const SVC = {
   id: 'svc-1',
   customer_id: 'cust-1',
   technician_id: 'tech-1',
-  service_type: 'Quarterly Termite Monitoring',
+  service_type: 'Wildlife Exclusion',
   scheduled_date: '2026-10-26',
   status: 'completed',
   estimated_price: 129,

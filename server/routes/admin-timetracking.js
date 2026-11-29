@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const timeTracking = require('../services/time-tracking');
+const { resolveConfiguredLaborRate, resolveTechnicianWageFallback } = require('../services/labor-rate');
 const featureGates = require('../config/feature-gates');
 const { techWorkDaysLive } = featureGates;
 // Looked up at call time: a missing reader (a partial feature-gates mock) reads as off.
@@ -28,6 +29,7 @@ const {
   writeCapabilities,
 } = require('../services/technician-capabilities');
 const { etParts, etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const {
   addStaffWorkDays,
   staffWorkDate,
@@ -392,6 +394,14 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     }
 
     const isAdminRequest = isAdminCaller(req);
+    const defaultLaborRate = isAdminRequest ? await resolveConfiguredLaborRate(db) : undefined;
+    const dashboardTechs = isAdminRequest
+      ? await Promise.all(allTechs.map(async (tech) => {
+        const hasPayRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
+        if (hasPayRate) return tech;
+        return { ...tech, fallback_pay_rate: await resolveTechnicianWageFallback(db, tech.id, { onDate: today }) };
+      }))
+      : allTechs;
     res.json({
       // codex round-1 P2: the projected summaries drop job_count/
       // total_job_minutes/revenue_generated/utilization_pct entirely for a
@@ -401,10 +411,11 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
       // tells the client which shape it got so it can hide those tiles/
       // columns instead of rendering an absent value as a real zero.
       viewerRole: isAdminRequest ? 'admin' : 'technician',
+      ...(isAdminRequest ? { defaultLaborRate } : {}),
       activeShifts: isAdminRequest ? liveStatus : liveStatus.map(techSafeActiveShift),
       todaySummaries: isAdminRequest ? todaySummaries : todaySummaries.map(techSafeDailySummary),
       weekDailies: isAdminRequest ? weekDailies : weekDailies.map(techSafeDailySummary),
-      allTechs,
+      allTechs: dashboardTechs,
       today,
       weekStart: weekStartStr,
     });
@@ -797,6 +808,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
     if (technicianId) trailingQuery = trailingQuery.where('technician_id', technicianId);
     const trailingRows = await trailingQuery;
 
+    const defaultLaborRate = await resolveConfiguredLaborRate(db);
     res.json({
       serviceTypeStats,
       utilizationByTech,
@@ -804,6 +816,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
       overtimeTrend,
       efficiencyByTech,
       efficiencyBands: analyticsMath.EFFICIENCY_BANDS,
+      defaultLaborRate,
       loadAhead: {
         weeks: analyticsMath.buildLoadAhead(aheadDays, now, { technicianId: technicianId || null }),
         trailing: analyticsMath.buildTrailing(trailingRows),
@@ -2048,6 +2061,58 @@ router.get('/territory-readout', requireAdmin, async (req, res, next) => {
   }
 });
 
+async function computeEarningsPay(rows, { techId, configuredRate, regMin, otMin, to }) {
+  if (configuredRate != null) {
+    const regularPay = Number(((regMin / 60) * configuredRate).toFixed(2));
+    const overtimePay = Number(((otMin / 60) * configuredRate * 1.5).toFixed(2));
+    return {
+      payRate: configuredRate,
+      multiplePayRates: false,
+      regularPay,
+      overtimePay,
+      grossPay: Number((regularPay + overtimePay).toFixed(2)),
+    };
+  }
+  let regularPayRaw = 0;
+  let overtimePayRaw = 0;
+  const rateByDate = new Map();
+  const workedRates = new Set();
+  for (const r of rows) {
+    const dayKey = dateOnlyString(r.work_date) || dateOnlyString(to) || to;
+    if (!rateByDate.has(dayKey)) {
+      rateByDate.set(dayKey, await resolveTechnicianWageFallback(db, techId, { onDate: dayKey }));
+    }
+    const dayRate = rateByDate.get(dayKey);
+    const shift = parseFloat(r.total_shift_minutes || 0);
+    const unpaid = Math.min(shift, parseFloat(r.unpaid_meal_minutes || 0));
+    const dayOt = parseFloat(r.overtime_minutes || 0);
+    const dayReg = Math.max(0, shift - unpaid - dayOt);
+    if (dayReg > 0 || dayOt > 0) workedRates.add(dayRate);
+    regularPayRaw += (dayReg / 60) * dayRate;
+    overtimePayRaw += (dayOt / 60) * dayRate * 1.5;
+  }
+  const regularPay = Number(regularPayRaw.toFixed(2));
+  const overtimePay = Number(overtimePayRaw.toFixed(2));
+  const grossPay = Number((regularPay + overtimePay).toFixed(2));
+  const distinctRates = [...workedRates];
+  let payRate;
+  if (distinctRates.length === 1) {
+    payRate = distinctRates[0];
+  } else if (distinctRates.length > 1) {
+    const weightedHours = (regMin + otMin * 1.5) / 60;
+    payRate = weightedHours > 0 ? Number((grossPay / weightedHours).toFixed(2)) : distinctRates[distinctRates.length - 1];
+  } else {
+    payRate = await resolveTechnicianWageFallback(db, techId, { onDate: to });
+  }
+  return {
+    payRate,
+    multiplePayRates: distinctRates.length > 1,
+    regularPay,
+    overtimePay,
+    grossPay,
+  };
+}
+
 // GET /technicians/:id/earnings — hours × pay_rate breakdown for a
 // window. OT pays at 1.5×. Falls back to $35/hr if pay_rate is unset
 // (matches the legacy hardcoded LABOR_RATE so dashboards stay
@@ -2116,7 +2181,13 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
       .where({ technician_id: tech.id })
       .where('work_date', '>=', from)
       .where('work_date', '<=', to)
-      .select('work_date', 'total_shift_minutes', 'unpaid_meal_minutes', 'overtime_minutes', 'job_count');
+      .select(
+        db.raw("to_char(work_date, 'YYYY-MM-DD') as work_date"),
+        'total_shift_minutes',
+        'unpaid_meal_minutes',
+        'overtime_minutes',
+        'job_count',
+      );
 
     // Pay is on PAID minutes: shift less the day's stored unpaid meal (0:
     // every clocked minute is paid). overtime_minutes is already a share of the paid minutes.
@@ -2130,17 +2201,15 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
     }, 0);
 
     const hasConfiguredRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
-    const rate = hasConfiguredRate ? Number(tech.pay_rate) : 35;
-    // Round line items to cents and reconcile gross from those rounded
-    // components so the response is internally self-consistent — the
-    // earnings modal renders reg + ot + gross side by side, and admins
-    // double-checking payroll should never see line items that don't
-    // sum to the displayed gross. computeDailySummary leaves zero rows
-    // in place after voids, so daysWorked filters on actual worked
-    // time too.
-    const regularPay = Number(((regMin / 60) * rate).toFixed(2));
-    const overtimePay = Number(((otMin / 60) * rate * 1.5).toFixed(2));
-    const grossPay = Number((regularPay + overtimePay).toFixed(2));
+    const {
+      payRate: rate, multiplePayRates, regularPay, overtimePay, grossPay,
+    } = await computeEarningsPay(rows, {
+      techId: tech.id,
+      configuredRate: hasConfiguredRate ? Number(tech.pay_rate) : null,
+      regMin,
+      otMin,
+      to,
+    });
     const daysWorked = rows.filter(r =>
       parseFloat(r.total_shift_minutes || 0) > 0 || (r.job_count || 0) > 0
     ).length;
@@ -2152,6 +2221,7 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
       to,
       payRate: rate,
       payRateSource: hasConfiguredRate ? 'tech' : 'default',
+      multiplePayRates,
       regularMinutes: regMin,
       overtimeMinutes: otMin,
       totalMinutes: totalMin,
