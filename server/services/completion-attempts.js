@@ -79,14 +79,14 @@ function isOperatorTimeOnSite(value) {
 // in-flight attempts across the deploy keep matching.
 function completionRequestHashSegments(body) {
   // reportReconcileConfirmed controls only the PRE-claim reconciliation
-  // prompt (GATE_REPORT_RECONCILE_PROMPT): a same-key retry that first
-  // meets the prompt and then confirms must replay/resume the original
-  // attempt, not strand it on a payload mismatch — so the bit is excluded
-  // from both segments, like idempotencyKey and completionTelemetry
-  // (codex P1 on the reconciliation round). promiseMarksConfirmed is the same
-  // kind of bit: an office edit between a failed claimed attempt and its
-  // retry can raise the promise check's prompt only on the retry, and its
-  // confirmation must resume that attempt (Codex #5516).
+  // prompt: a same-key retry that first meets the prompt and then confirms
+  // must replay/resume the original attempt, not strand it on a payload
+  // mismatch — so the bit is excluded from both segments, like
+  // idempotencyKey and completionTelemetry (codex P1 on the reconciliation
+  // round). promiseMarksConfirmed is the same kind of bit: an office edit
+  // between a failed claimed attempt and its retry can raise the promise
+  // check's prompt only on the retry, and its confirmation must resume that
+  // attempt (Codex #5516).
   const {
     idempotencyKey, timeOnSite, completionTelemetry, backfill,
     reportReconcileConfirmed, promiseMarksConfirmed, ...stableBody
@@ -238,10 +238,9 @@ async function hasCompletionAttemptForKey(serviceId, idempotencyKey, knex = db) 
 
 // True when committed evidence exists for the service — a succeeded or
 // side-effects-phase attempt, or a service record. The reconciliation
-// prompt (GATE_REPORT_RECONCILE_PROMPT) must never intercept a retry of
-// an already-committed completion (codex P1 on the reconciliation
-// rounds): the frozen snapshot exists, a confirm cannot change it, and
-// the retry needs to reach replay/resume untouched.
+// prompt must never intercept a retry of an already-committed completion
+// (codex P1 on the reconciliation rounds): the frozen snapshot exists, a
+// confirm cannot change it, and the retry needs to reach replay/resume untouched.
 async function hasCommittedCompletionAttempt(serviceId, knex = db) {
   const attempt = await knex('service_completion_attempts')
     .where({ service_id: serviceId })

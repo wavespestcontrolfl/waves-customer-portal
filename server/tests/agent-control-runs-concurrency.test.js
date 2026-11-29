@@ -19,7 +19,6 @@ const SRC = '__runs_concurrency__';
 describeOrSkip('agent runs: concurrent starts on PostgreSQL', () => {
   let db;
   let runs;
-  const originalGate = process.env.GATE_AGENT_RUNS;
 
   const cleanup = async () => {
     const ids = (await db('agent_runs').where({ source_system: SRC }).pluck('id'));
@@ -31,7 +30,6 @@ describeOrSkip('agent runs: concurrent starts on PostgreSQL', () => {
   };
 
   beforeAll(async () => {
-    process.env.GATE_AGENT_RUNS = 'true';
     db = require('../models/db');
     runs = require('../services/agent-control/runs');
     await cleanup();
@@ -39,7 +37,6 @@ describeOrSkip('agent runs: concurrent starts on PostgreSQL', () => {
 
   afterAll(async () => {
     await cleanup();
-    if (originalGate === undefined) delete process.env.GATE_AGENT_RUNS; else process.env.GATE_AGENT_RUNS = originalGate;
     await db.destroy();
   });
 

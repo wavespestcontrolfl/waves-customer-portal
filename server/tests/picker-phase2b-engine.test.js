@@ -43,6 +43,12 @@ describe('Phase 2B-2a scheduling engine fixes', () => {
           };
           return chain;
         }
+        if (table === 'technicians') {
+          return {
+            where: jest.fn().mockReturnThis(),
+            first: jest.fn().mockResolvedValue({ ramp_extra_minutes: 0 }),
+          };
+        }
         throw new Error(`unexpected table ${table}`);
       });
       conn.raw = (sql) => sql;

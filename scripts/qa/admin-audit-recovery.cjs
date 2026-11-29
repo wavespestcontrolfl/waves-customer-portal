@@ -43,7 +43,6 @@ async function main() {
         const req = route.request(), url = new URL(req.url());
         if (url.origin !== server.baseUrl) return route.abort();
         if (url.pathname === '/qa-compliance') return route.fulfill({ contentType: 'text/html', body: html('CompliancePage') });
-        if (url.pathname === '/qa-decisions') return route.fulfill({ contentType: 'text/html', body: html('AgentDecisionsPage') });
         if (url.pathname === '/qa-hygiene') return route.fulfill({ contentType: 'text/html', body: html('DataHygienePage') });
         if (url.pathname === '/qa-shadow') return route.fulfill({ contentType: 'text/html', body: html('AgentShadowDraftsPage') });
         if (url.pathname === '/qa-staff') return route.fulfill({ contentType: 'text/html', body: html('TimeTrackingPage', 'TeamTab') });
@@ -163,9 +162,6 @@ async function main() {
       await capture('staff-deactivate-dialog');
       await staffDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await staffDialog.waitFor({ state: 'detached' });
-      await page.goto(`${server.baseUrl}/qa-decisions`);
-      await page.getByText('Fixture decision customer', { exact: true }).first().waitFor();
-      await capture('agent-decisions');
       await page.goto(`${server.baseUrl}/qa-hygiene`);
       await page.getByRole('button', { name: 'Revert', exact: true }).click();
       const hygieneDialog = page.getByRole('dialog');

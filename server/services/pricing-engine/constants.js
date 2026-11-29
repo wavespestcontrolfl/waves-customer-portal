@@ -394,7 +394,8 @@ const LAWN_PRICING_V2 = {
   // perAppBase + perAppPer1000Sqft * (turf sqft / 1000).
   bermudaSuppression: { perAppBase: 15, perAppPer1000Sqft: 2, cost: { ...BERMUDA_SUPPRESSION_COST_DEFAULTS } },
   // Cost-plus list price for residential recurring lawn care (owner ruling
-  // 2026-10-09), behind GATE_LAWN_COST_PLUS_LIST (ships OFF). List price =
+  // 2026-10-09; saved-quote replay only — live env gate retired after owner
+  // 2026-11-06 ruled cost-plus list OFF for new quotes). List price =
   // annual cost / (1 - listMargin), never below the market table nor
   // minimumPerVisit. Discounts apply in full since owner 2026-11-02 (the
   // targetCollectedMarginFloor is a review line, not a discount stop).

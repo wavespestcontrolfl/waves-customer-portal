@@ -43,9 +43,27 @@ export const MOBILE_SETTINGS_SECTIONS = [
     adminOnly: true,
   },
   {
+    key: "operating-costs",
+    label: "Operating costs",
+    to: "/admin/settings?tab=operating-costs",
+    adminOnly: true,
+  },
+  {
+    key: "pest-pressure",
+    label: "Pest pressure",
+    to: "/admin/settings/pest-pressure",
+    adminOnly: true,
+  },
+  {
     key: "integrations",
     label: "Integrations",
     to: "/admin/settings?tab=integrations",
+    adminOnly: true,
+  },
+  {
+    key: "gates",
+    label: "Feature gates",
+    to: "/admin/settings?tab=gates",
     adminOnly: true,
   },
   { key: "account", label: "Account", to: "/admin/settings?tab=general" },
@@ -53,7 +71,7 @@ export const MOBILE_SETTINGS_SECTIONS = [
   { key: "usage", label: "Usage", to: "/admin/settings?tab=usage" },
   {
     key: "feature-flags",
-    label: "Features",
+    label: "UI flags",
     to: "/admin/_design-system/flags",
     adminOnly: true,
   },

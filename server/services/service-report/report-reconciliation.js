@@ -1,5 +1,5 @@
 // Pre-submit reconciliation of the tech-reviewed AI report body against
-// the FINAL typed trapping values (GATE_REPORT_RECONCILE_PROMPT).
+// the FINAL typed trapping values.
 //
 // Every guard in activity-indicators exists because the tech can keep
 // editing the typed fields after generating the AI body and nothing

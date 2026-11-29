@@ -253,6 +253,55 @@ describe('calculatePestPressureScore', () => {
     expect(result.dataCompleteness).toBe('insufficient');
   });
 
+  test('all three missingDataBehavior modes produce distinct results on a single non-core component', () => {
+    const singleRiskInput = {
+      clientRating: null,
+      technicianRating: null,
+      reServiceImpact: null,
+      recurringIssueRating: null,
+      riskFactorRating: 3,
+      previousScore: null,
+    };
+
+    const requireMin = calculatePestPressureScore(singleRiskInput, {
+      ...DEFAULT_CONFIG,
+      missingDataBehavior: 'require_minimum',
+    });
+    expect(requireMin.score).toBeNull();
+    expect(requireMin.dataCompleteness).toBe('insufficient');
+
+    const recalc = calculatePestPressureScore(singleRiskInput, {
+      ...DEFAULT_CONFIG,
+      missingDataBehavior: 'recalculate_available_components',
+    });
+    expect(recalc.score).toBe(3.0);
+    expect(recalc.dataCompleteness).toBe('partial');
+
+    const asZero = calculatePestPressureScore(singleRiskInput, {
+      ...DEFAULT_CONFIG,
+      missingDataBehavior: 'treat_missing_as_zero',
+    });
+    // riskFactor weight is 10%, missing components treated as 0 -> 3 * 0.10 = 0.3
+    expect(asZero.score).toBe(0.3);
+    expect(asZero.dataCompleteness).toBe('partial');
+  });
+
+  test('all-null inputs return insufficient in every missingDataBehavior mode', () => {
+    const empty = {
+      clientRating: null,
+      technicianRating: null,
+      reServiceImpact: null,
+      recurringIssueRating: null,
+      riskFactorRating: null,
+      previousScore: null,
+    };
+    for (const missingDataBehavior of ['require_minimum', 'recalculate_available_components', 'treat_missing_as_zero']) {
+      const result = calculatePestPressureScore(empty, { ...DEFAULT_CONFIG, missingDataBehavior });
+      expect(result.score).toBeNull();
+      expect(result.dataCompleteness).toBe('insufficient');
+    }
+  });
+
   test('require_minimum accepts history when reServiceImpact or recurringIssue present', () => {
     const config = { ...DEFAULT_CONFIG, missingDataBehavior: 'require_minimum' };
     const result = calculatePestPressureScore({

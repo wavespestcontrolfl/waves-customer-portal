@@ -149,13 +149,11 @@ describe("shouldOpenLawnReserviceFastComplete (owner 2026-10-08)", () => {
     ...overrides,
   });
 
-  it("opens the sheet for an open lawn re-service under its gate", () => {
+  it("opens the sheet for an open lawn re-service", () => {
     expect(shouldOpenLawnReserviceFastComplete(reservice())).toBe(true);
   });
 
-  it("stays off with the gate off, for another lawn visit, and for closed visits", () => {
-    expect(shouldOpenLawnReserviceFastComplete(reservice({ lawnReserviceFastCompleteEnabled: false }))).toBe(false);
-    expect(shouldOpenLawnReserviceFastComplete(reservice({ lawnReserviceFastCompleteEnabled: undefined }))).toBe(false);
+  it("stays off for another lawn visit and for closed visits", () => {
     expect(shouldOpenLawnReserviceFastComplete(reservice({ completionProfile: { category: "lawn_care", serviceKey: "lawn_care_recurring", findingsType: null } }))).toBe(false);
     for (const status of ["completed", "cancelled", "skipped", "no_show"]) {
       expect(shouldOpenLawnReserviceFastComplete(reservice({ status }))).toBe(false);

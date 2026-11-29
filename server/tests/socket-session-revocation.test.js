@@ -38,6 +38,17 @@ describe('live staff socket revocation', () => {
     expect(customer.disconnect).not.toHaveBeenCalled();
   });
 
+  test('a session-scoped sweep disconnects only the departing token\'s sockets', () => {
+    const departing = staffSocket({ staffTokenIssuedAt: 100000, staffTokenExpiresAt: 200000 });
+    const otherDevice = staffSocket({ staffTokenIssuedAt: 150000, staffTokenExpiresAt: 250000 });
+    const io = { sockets: { sockets: new Map([['a', departing], ['b', otherDevice]]) } };
+
+    expect(sockets._disconnectMatchingStaffSockets(io, 'tech-1', 'staff_logout', { issuedAt: 100000, expiresAt: 200000 })).toBe(1);
+    expect(departing.disconnect).toHaveBeenCalledWith(true);
+    expect(otherDevice.disconnect).not.toHaveBeenCalled();
+    expect(sockets._disconnectMatchingStaffSockets(io, 'tech-1', 'staff_logout', { issuedAt: null, expiresAt: null })).toBe(0);
+  });
+
   test('cross-replica DB recheck fails closed after a token-version rotation', async () => {
     const socket = staffSocket();
     db.mockImplementation(() => ({

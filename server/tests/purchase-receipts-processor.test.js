@@ -25,6 +25,11 @@ const mockCloseRequest = jest.fn(async () => null);
 jest.mock('../services/purchase-receipts/siteone-request-close', () => ({
   closeRequestCoveredByLine: (...args) => mockCloseRequest(...args),
 }));
+// SiteOne tech attribution has its own suite (siteone-tech-attribution.test.js).
+const mockResolveSiteOneTechnician = jest.fn(async () => null);
+jest.mock('../services/purchase-receipts/siteone-tech-attribution', () => ({
+  resolveSiteOneTechnician: (...args) => mockResolveSiteOneTechnician(...args),
+}));
 jest.mock('../services/inventory-operations', () => ({
   adjustStock: (...args) => mockAdjustStock(...args),
 }));

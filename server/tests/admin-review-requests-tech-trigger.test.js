@@ -162,3 +162,80 @@ test('a tap since the visit is a 409 with no review link to hand the customer (C
     expect(ReviewService.unshortenedReviewUrl).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /admin/review-requests/trigger — technician RBAC, triggeredBy lock, and token stripping', () => {
+  function trigger(baseUrl, body, roleToken = 'tech') {
+    return fetch(`${baseUrl}/admin/review-requests/trigger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${roleToken}` },
+      body: JSON.stringify(body),
+    });
+  }
+
+  test('technician cannot trigger with bare customerId (must bind serviceRecordId or scheduledServiceId)', async () => {
+    await withServer(async (baseUrl) => {
+      const res = await trigger(baseUrl, { customerId: 'cust-1', triggeredBy: 'admin' }, 'tech');
+      expect(res.status).toBe(400);
+      expect(ReviewService.create).not.toHaveBeenCalled();
+    });
+  });
+
+  test('technician trigger forces triggeredBy="tech", verifies visit ownership, and strips token & reviewUrl from JSON response', async () => {
+    ReviewService.create.mockResolvedValueOnce({
+      id: 'rr-tech',
+      customer_id: 'cust-1',
+      token: 'secret-review-token-1234',
+      reviewUrl: 'https://portal.test/rate/secret-review-token-1234',
+      review_url: 'https://portal.test/rate/secret-review-token-1234',
+      sendOutcome: { sent: true, token: 'secret-review-token-1234' },
+    });
+    await withServer(async (baseUrl) => {
+      const res = await trigger(baseUrl, { customerId: 'cust-1', serviceRecordId: 'sr-1', triggeredBy: 'admin' }, 'tech');
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(ReviewService.create).toHaveBeenCalledWith(expect.objectContaining({
+        customerId: 'cust-1',
+        serviceRecordId: 'sr-1',
+        triggeredBy: 'tech',
+      }));
+      expect(body.id).toBe('rr-tech');
+      expect(body.token).toBeUndefined();
+      expect(body.reviewUrl).toBeUndefined();
+      expect(body.review_url).toBeUndefined();
+      expect(body.sendOutcome).toEqual({ sent: true });
+    });
+  });
+
+  test('technician trigger rejects a serviceRecord owned by another technician (404)', async () => {
+    db.mockImplementation((table) => {
+      if (table === 'service_records') {
+        return { where: jest.fn(() => ({ first: jest.fn(async () => ({ id: 'sr-other', customer_id: 'cust-1', technician_id: 'technician-other' })) })) };
+      }
+      throw new Error(`unexpected table ${table}`);
+    });
+    await withServer(async (baseUrl) => {
+      const res = await trigger(baseUrl, { customerId: 'cust-1', serviceRecordId: 'sr-other' }, 'tech');
+      expect(res.status).toBe(404);
+      expect(ReviewService.create).not.toHaveBeenCalled();
+    });
+  });
+
+  test('admin trigger still allows bare customerId, honors triggeredBy="csr", and returns token', async () => {
+    ReviewService.create.mockResolvedValueOnce({
+      id: 'rr-admin',
+      token: 'admin-visible-token',
+      sendOutcome: { sent: true },
+    });
+    await withServer(async (baseUrl) => {
+      const res = await trigger(baseUrl, { customerId: 'cust-1', triggeredBy: 'csr' }, 'admin');
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(ReviewService.create).toHaveBeenCalledWith(expect.objectContaining({
+        customerId: 'cust-1',
+        serviceRecordId: null,
+        triggeredBy: 'csr',
+      }));
+      expect(body.token).toBe('admin-visible-token');
+    });
+  });
+});

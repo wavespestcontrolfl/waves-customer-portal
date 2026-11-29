@@ -21,14 +21,14 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const db = require('../models/db');
-const { subscribe } = require('../routes/admin-push')._handlers;
+const { subscribe, unsubscribe } = require('../routes/admin-push')._handlers;
 const pushService = require('../services/push-notifications');
 const testPush = require('../routes/admin-push').stack
   .find((layer) => layer.route?.path === '/test').route.stack[0].handle;
 
 function builder({ first, rows = [], returning = [], updateResult = 1 } = {}) {
   const query = {};
-  for (const method of ['forUpdate', 'insert', 'orderBy', 'where', 'whereIn', 'whereRaw']) {
+  for (const method of ['forUpdate', 'insert', 'orderBy', 'where', 'whereIn', 'whereNot', 'whereNotNull', 'whereRaw']) {
     query[method] = jest.fn(() => query);
   }
   query.first = jest.fn(async () => first);
@@ -95,17 +95,19 @@ describe('admin push staff-session binding', () => {
     expect(tx.trx).toHaveBeenCalledTimes(1);
   });
 
-  test('stores the current credential version on a new subscription', async () => {
+  test('stores the current credential version on a new subscription and deactivates other staff sharing the endpoint', async () => {
     const technician = builder({
       first: {
         id: 'tech-1', active: true, role: 'technician', auth_token_version: 7,
         must_change_password: false,
       },
     });
+    const otherUsers = builder({ updateResult: 1 });
     const lookup = builder({ rows: [] });
     const insert = builder({ returning: [{ id: 'sub-1' }] });
     installTransaction([
       { table: 'technicians', query: technician },
+      { table: 'push_subscriptions', query: otherUsers },
       { table: 'push_subscriptions', query: lookup },
       { table: 'push_subscriptions', query: insert },
     ]);
@@ -114,6 +116,12 @@ describe('admin push staff-session binding', () => {
     await subscribe(request(), res, jest.fn());
 
     expect(res.body).toEqual({ ok: true, id: 'sub-1' });
+    expect(otherUsers.where).toHaveBeenCalledWith({ active: true });
+    expect(otherUsers.whereRaw).toHaveBeenCalledWith(
+      "admin_user_id IS NOT NULL AND admin_user_id <> ? AND subscription_data::jsonb->>'endpoint' = ?",
+      ['tech-1', 'https://push.example/device'],
+    );
+    expect(otherUsers.update).toHaveBeenCalledWith({ active: false });
     expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({
       admin_user_id: 'tech-1',
       role: 'technician',
@@ -131,10 +139,12 @@ describe('admin push staff-session binding', () => {
         must_change_password: false,
       },
     });
+    const otherUsers = builder();
     const lookup = builder({ rows: [] });
     const insert = builder({ returning: [{ id: 'sub-1' }] });
     installTransaction([
       { table: 'technicians', query: technician },
+      { table: 'push_subscriptions', query: otherUsers },
       { table: 'push_subscriptions', query: lookup },
       { table: 'push_subscriptions', query: insert },
     ]);
@@ -153,11 +163,13 @@ describe('admin push staff-session binding', () => {
         must_change_password: false,
       },
     });
+    const otherUsers = builder();
     const lookup = builder({ rows: [{ id: 'sub-1' }, { id: 'sub-duplicate' }] });
     const keep = builder();
     const duplicates = builder();
     installTransaction([
       { table: 'technicians', query: technician },
+      { table: 'push_subscriptions', query: otherUsers },
       { table: 'push_subscriptions', query: lookup },
       { table: 'push_subscriptions', query: keep },
       { table: 'push_subscriptions', query: duplicates },
@@ -174,6 +186,27 @@ describe('admin push staff-session binding', () => {
     }));
     expect(duplicates.whereIn).toHaveBeenCalledWith('id', ['sub-duplicate']);
     expect(duplicates.update).toHaveBeenCalledWith({ active: false });
+  });
+
+  test('unsubscribe matches exact JSONB endpoint instead of unescaped LIKE wildcards', async () => {
+    const query = builder({ updateResult: 1 });
+    db.mockImplementation((table) => {
+      expect(table).toBe('push_subscriptions');
+      return query;
+    });
+    const res = response();
+    const endpoint = 'https://push.example/device%_%1';
+
+    await unsubscribe({ technicianId: 'tech-1', body: { endpoint } }, res, jest.fn());
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(query.where).toHaveBeenCalledWith({ admin_user_id: 'tech-1' });
+    expect(query.whereRaw).toHaveBeenCalledWith(
+      "subscription_data::jsonb->>'endpoint' = ?",
+      [endpoint],
+    );
+    expect(query.update).toHaveBeenCalledWith({ active: false });
   });
 });
 

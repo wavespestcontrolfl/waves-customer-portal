@@ -281,11 +281,100 @@ async function draftPendingInbound({
   });
 }
 
+function postVisitSilenceRefusal() {
+  const base = silenceRefusal();
+  if (base) return base;
+  if (gates().smsPostVisitRedraftLive?.() === true) return 'live_post_visit_redraft_on';
+  return null;
+}
+
+async function draftPostVisitBatch(candidates, { dbi, draftRevision }, max, result) {
+  for (const candidate of candidates) {
+    if (result.drafted + result.failed >= max) break;
+    const refusal = postVisitSilenceRefusal();
+    if (refusal) {
+      result.stopped = refusal;
+      logger.warn(`[sms-late] post-visit run stopped: ${refusal}`);
+      break;
+    }
+    try {
+      const out = await draftRevision({ candidate, dbh: dbi });
+      if (out?.drafted) {
+        result.drafted += 1;
+        logger.info(`[sms-late] post-visit redrafted sms_log=${candidate.smsLogId} draft=${out.draftId}`);
+      } else if (out?.skipped) {
+        result.skipped += 1;
+        bump(result.skippedReasons, out.skipped);
+      } else {
+        result.failed += 1;
+        logger.warn(`[sms-late] no post-visit draft stored for sms_log=${candidate.smsLogId}`);
+      }
+    } catch (err) {
+      result.failed += 1;
+      logger.warn(`[sms-late] post-visit redraft threw for sms_log=${candidate.smsLogId}: ${errorCode(err)}`);
+    }
+  }
+}
+
+const POST_VISIT_LOCK_NAME = 'sms-late-post-visit';
+
+async function withPostVisitLock(dbi, lockFn, fn) {
+  if (lockFn) {
+    const { wasLockSkipped } = require('../utils/cron-lock');
+    const out = await lockFn(POST_VISIT_LOCK_NAME, fn, { recordHealth: false });
+    if (wasLockSkipped(out)) return { skipped: out.reason === 'lease_held' ? 'locked' : 'lock_error' };
+    return out;
+  }
+  // Test handles without a live pool run unlocked; production uses cron-lock's runExclusive so
+  // nested per-candidate locks in sms-post-visit-redraft share the same pinned connection and
+  // never exhaust DB_POOL_MAX=2.
+  const client = dbi && dbi.client;
+  if (dbi !== db || !client || typeof client.acquireConnection !== 'function') return fn();
+  const { runExclusive, wasLockSkipped } = require('../utils/cron-lock');
+  const out = await runExclusive(POST_VISIT_LOCK_NAME, fn, { recordHealth: false });
+  if (wasLockSkipped(out)) return { skipped: out.reason === 'lease_held' ? 'locked' : 'lock_error' };
+  return out;
+}
+
+/**
+ * Draft silent same-day post-visit close-out revisions on this Mac's Max plan ($0) for unanswered
+ * inbound texts whose original draft predated a completed visit's service record. Isolated from
+ * nightly judging and shadow score totals via `draft_trigger = 'post_visit_closeout'`.
+ */
+async function draftPendingPostVisitRevisions({
+  limit = 5, visitDateET, dbi = db, now = new Date(), findCandidates, draftRevision, lockFn,
+} = {}) {
+  const refused = postVisitSilenceRefusal();
+  if (refused) {
+    logger.warn(`[sms-late] post-visit refused: ${refused}`);
+    return { refused };
+  }
+  const max = clampInt(limit, 5, 1, MAX_LIMIT);
+  const targetDay = visitDateET || require('../utils/datetime-et').etDateString(now);
+  const postVisit = require('./sms-post-visit-redraft');
+  const finder = findCandidates || ((dbh, opts) => postVisit.findPostVisitRedraftCandidates(dbh, opts));
+  const drafter = draftRevision || ((opts) => postVisit.draftMacPostVisitRevision(opts));
+
+  return withPostVisitLock(dbi, lockFn, async () => {
+    const candidates = await finder(dbi, { visitDateET: targetDay, limit: max });
+    const result = { drafted: 0, skipped: 0, failed: 0, examined: candidates.length, skippedReasons: {} };
+    const { blocked } = await runWithoutPaidCalls(() => draftPostVisitBatch(candidates, { dbi, draftRevision: drafter }, max, result));
+    if (Object.keys(blocked).length) {
+      result.blockedExternal = blocked;
+      logger.warn(`[sms-late] post-visit external calls refused: ${Object.entries(blocked).map(([h, n]) => `${h}=${n}`).join(',')}`);
+    }
+    return result;
+  });
+}
+
 module.exports = {
   draftPendingInbound,
+  draftPendingPostVisitRevisions,
   silenceRefusal,
+  postVisitSilenceRefusal,
   isAiNumber,
   SOURCE,
+  POST_VISIT_SOURCE: 'mac_late_post_visit',
   PREHANDLED_INBOUND_TYPES,
   _internals: { candidateQuery, eligibility, draftableLineLast10s, RUN_LOCK_KEY },
 };

@@ -1294,7 +1294,7 @@ describe('lawn $55 minimum after discounts renders the full discount on the pric
     };
     const r = generateEstimate(input);
     const bundle = await buildPricingBundle({
-      id: `lawn-min-${Object.keys(services).join('-')}`,
+      id: `lawn-min-${Object.keys(services).join('-')}-${extra.legacyLawnMinRaiseList ? 'legacy' : 'new'}-${extra.manualDiscount ? 'md' : 'nomd'}`,
       status: 'sent',
       estimate_data: { engineInputs: input, engineResult: r, result: mapV1ToLegacyShape(r) },
     });
@@ -1308,22 +1308,59 @@ describe('lawn $55 minimum after discounts renders the full discount on the pric
   }
   const lawn = { track: 'st_augustine', lawnFreq: 9 };
 
-  test('Silver: $61.11 crossed out, $55 paid, on both cadences (10% of the crossed-out price)', async () => {
+  // New quotes (owner 2026-11-28): the crossed-out price is the real list; the minimum only clamps what is paid.
+  test('Silver (new quote): real $55 list, $55 paid, nothing crossed out beyond the list', async () => {
     expect(await lawnCards({ pest: { frequency: 'quarterly' }, lawn })).toEqual([
+      ['enhanced', 55, 55],
+      ['premium', 55, 55],
+    ]);
+  });
+
+  test('lawn only, typed $50 off (new quote): the lawn stays at $55 and shows no discount it cannot give', async () => {
+    expect(await lawnCards({ lawn }, { manualDiscount: { type: 'FIXED', value: 50 } })).toEqual([
+      ['enhanced', 55, 55],
+      ['premium', 55, 55],
+    ]);
+  });
+
+  test('Gold (new quote): real $55 list, $55 paid', async () => {
+    expect(await lawnCards({ pest: { frequency: 'quarterly' }, lawn, mosquito: { tier: 'seasonal9' } })).toEqual([
+      ['enhanced', 55, 55],
+      ['premium', 55, 55],
+    ]);
+  });
+
+  test('Silver on a 2,870 sq ft lawn (new quote): real $57.33 list crossed out, $55 paid, minimum stamped', async () => {
+    const input = {
+      homeSqFt: 2720, lotSqFt: 7200, measuredTurfSf: 2870, propertyType: 'single_family',
+      features: { complexity: 'simple' }, services: { pest: { frequency: 'quarterly' }, lawn },
+    };
+    const r = generateEstimate(input);
+    const bundle = await buildPricingBundle({ id: 'lawn-min-2870', status: 'sent', estimate_data: { engineInputs: input, engineResult: r, result: mapV1ToLegacyShape(r) } });
+    const freq = bundle.services.find((svc) => svc.key === 'lawn_care').frequencies.find((f) => f.key === 'enhanced');
+    expect(freq.perServiceTreatments[0].displayPrice).toBe(55);
+    expect(Number(freq.perVisit) > 0 ? freq.perVisit : Math.round((freq.monthlyBase * 12 / freq.visitsPerYear) * 100) / 100).toBe(57.33);
+    expect(freq.minimumAfterDiscountApplied).toBe(true);
+    expect(freq.minimumAfterDiscountPerVisit).toBe(55);
+  });
+
+  // Quotes saved Nov 6-28 replay the inflated list (legacyLawnMinRaiseList stamp).
+  test('legacy replay Silver: $61.11 crossed out, $55 paid, on both cadences (10% of the crossed-out price)', async () => {
+    expect(await lawnCards({ pest: { frequency: 'quarterly' }, lawn }, { legacyLawnMinRaiseList: true })).toEqual([
       ['enhanced', 61.11, 55],
       ['premium', 61.11, 55],
     ]);
   });
 
-  test('lawn only, typed $50 off: each cadence crossed out by enough to show the $50 and still pay $55', async () => {
-    expect(await lawnCards({ lawn }, { manualDiscount: { type: 'FIXED', value: 50 } })).toEqual([
+  test('legacy replay, lawn only, typed $50 off: each cadence crossed out by enough to show the $50 and still pay $55', async () => {
+    expect(await lawnCards({ lawn }, { legacyLawnMinRaiseList: true, manualDiscount: { type: 'FIXED', value: 50 } })).toEqual([
       ['enhanced', 60.56, 55, 5.56],
       ['premium', 59.17, 55, 4.17],
     ]);
   });
 
-  test('Gold: $64.71 crossed out, $55 paid (15%)', async () => {
-    expect(await lawnCards({ pest: { frequency: 'quarterly' }, lawn, mosquito: { tier: 'seasonal9' } })).toEqual([
+  test('legacy replay Gold: $64.71 crossed out, $55 paid (15%)', async () => {
+    expect(await lawnCards({ pest: { frequency: 'quarterly' }, lawn, mosquito: { tier: 'seasonal9' } }, { legacyLawnMinRaiseList: true })).toEqual([
       ['enhanced', 64.71, 55],
       ['premium', 64.71, 55],
     ]);

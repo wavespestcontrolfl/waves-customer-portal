@@ -13,6 +13,8 @@ const NOT_FOUND = {
   '/api/public/estimates': { error: 'Not found' },
   '/api/public/reschedule': { error: 'Not found' },
   '/api/public/reservice': { error: 'Not found' },
+  '/api/rate': { error: 'Review link not found or expired' },
+  '/api/review': { error: 'Review link not found or expired' },
 };
 
 // The one generic header pair an undecodable-path answer carries on every mount, whichever guard answers it (this one or a

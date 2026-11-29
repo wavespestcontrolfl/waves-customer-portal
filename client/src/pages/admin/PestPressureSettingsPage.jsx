@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { handleAdminUnauthorized } from "../../lib/adminAuth";
+import { registerLeaveGuard } from "../../lib/navigation-guard";
 import {
   ClipboardList,
   Eye,
@@ -43,16 +45,17 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 function adminFetch(path, init = {}) {
+  const sentToken = localStorage.getItem("waves_admin_token");
   return fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+      Authorization: `Bearer ${sentToken}`,
       "Content-Type": "application/json",
       ...(init.headers || {}),
     },
   }).then(async (r) => {
     if (r.status === 401) {
-      window.location.href = "/admin/login";
+      handleAdminUnauthorized(sentToken || "");
       throw new Error("Session expired");
     }
     const body = await r.json().catch(() => ({}));
@@ -186,6 +189,95 @@ function weightsTotal(weights) {
   return Object.values(weights || {}).reduce((s, v) => s + (Number(v) || 0), 0);
 }
 
+function weightsValidationError(weights) {
+  for (const key of Object.keys(COMPONENT_LABELS)) {
+    const raw = weights?.[key];
+    if (raw === "" || raw === null || raw === undefined) {
+      return "Enter a numeric percentage for every component weight.";
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return "Enter a numeric percentage for every component weight.";
+    if (num < 0) return "Component weights cannot be negative.";
+  }
+  if (Math.abs(weightsTotal(weights) - 100) >= 0.01) return "Weights must total 100%.";
+  return null;
+}
+
+const FREQUENCY_WINDOW_KEYS = ["monthly", "bimonthly", "quarterly", "semiannual", "fallbackDays"];
+
+function frequencyWindowsError(windows) {
+  for (const key of FREQUENCY_WINDOW_KEYS) {
+    const raw = windows?.[key];
+    if (raw === "" || raw === null || raw === undefined) {
+      return "Every service frequency window must be a positive number of days.";
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) {
+      return "Every service frequency window must be a positive number of days.";
+    }
+  }
+  return null;
+}
+
+function trendThresholdsInvalid(t) {
+  if (!t) return false;
+  const rawVals = [t.improvingAtOrBelow, t.stableBand, t.increasingFrom, t.significantIncreaseFrom];
+  if (rawVals.some((v) => v === "" || v === null || v === undefined)) return true;
+  const [improving, stable, increasing, significant] = rawVals.map(Number);
+  if (![improving, stable, increasing, significant].every(Number.isFinite)) return true;
+  return !(
+    improving < 0
+    && stable >= 0
+    && increasing > 0
+    && significant > increasing
+    && stable < increasing
+    && -stable > improving
+  );
+}
+
+const PEST_PRESSURE_ERROR_MESSAGES = {
+  invalid_input: "Some fields are invalid. Check your entries and try again.",
+  invalid_config: "Settings could not be saved because one or more values are invalid.",
+  reason_required: "A reason is required.",
+  override_disabled: "Manual score overrides are disabled in General settings.",
+  score_out_of_range: "Score must be between 0 and 5.",
+};
+
+function formatPestPressureError(err) {
+  const body = err?.body;
+  if (Array.isArray(body?.errors) && body.errors.length > 0) {
+    return body.errors
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item?.field && item?.message) return `${item.field}: ${item.message}`;
+        return item?.message || String(item);
+      })
+      .join(" ");
+  }
+  if (typeof body?.message === "string" && body.message.trim()) return body.message;
+  const code = body?.error || err?.message;
+  if (code && PEST_PRESSURE_ERROR_MESSAGES[code]) return PEST_PRESSURE_ERROR_MESSAGES[code];
+  return err?.message || "Something went wrong. Please try again.";
+}
+
+function useUnsavedLeaveGuard(isDirty) {
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const unregister = registerLeaveGuard(() =>
+      window.confirm("You have unsaved changes. Leave without saving?"),
+    );
+    const handleBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      unregister();
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isDirty]);
+}
+
 function labelsCoverageError(labels) {
   if (!Array.isArray(labels) || labels.length === 0) return "Add at least one label.";
   const sorted = labels.slice().sort((a, b) => a.min - b.min);
@@ -202,6 +294,7 @@ export default function PestPressureSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [config, setConfig] = useState(null);
+  const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [defaults, setDefaults] = useState(null);
   const [saveError, setSaveError] = useState(null);
   const [saveMessage, setSaveMessage] = useState(null);
@@ -232,14 +325,18 @@ export default function PestPressureSettingsPage() {
     adminFetch("/admin/pest-pressure/config")
       .then((body) => {
         setConfig(body.config);
+        setSavedSnapshot(JSON.stringify(body.config));
         setDefaults(body.defaults);
         setLoading(false);
       })
       .catch((err) => {
-        setSaveError(err.message);
+        setSaveError(formatPestPressureError(err));
         setLoading(false);
       });
   }, []);
+
+  const isDirty = Boolean(config && savedSnapshot !== null && JSON.stringify(config) !== savedSnapshot);
+  useUnsavedLeaveGuard(isDirty);
 
   const setField = useCallback((path, value) => {
     setConfig((prev) => {
@@ -268,17 +365,20 @@ export default function PestPressureSettingsPage() {
   }, []);
 
   const weightTotal = useMemo(() => (config ? weightsTotal(config.weights) : 0), [config]);
-  const weightValid = Math.abs(weightTotal - 100) < 0.01;
+  const weightError = useMemo(() => (config ? weightsValidationError(config.weights) : null), [config]);
+  const weightValid = !weightError;
   const labelError = useMemo(() => (config ? labelsCoverageError(config.labels) : null), [config]);
-  const trendInvalid = config
-    ? !(config.trendThresholds.improvingAtOrBelow < 0
-      && config.trendThresholds.stableBand >= 0
-      && config.trendThresholds.increasingFrom > 0
-      && config.trendThresholds.significantIncreaseFrom > config.trendThresholds.increasingFrom)
-    : false;
+  const frequencyWindowError = useMemo(
+    () => (config ? frequencyWindowsError(config.serviceFrequencyWindows) : null),
+    [config],
+  );
+  const trendInvalid = useMemo(
+    () => (config ? trendThresholdsInvalid(config.trendThresholds) : false),
+    [config],
+  );
 
   const enabledLinesValid = config && Array.isArray(config.enabledServiceLines) && config.enabledServiceLines.length > 0;
-  const canSave = config && weightValid && !labelError && !trendInvalid && enabledLinesValid;
+  const canSave = config && weightValid && !labelError && !trendInvalid && !frequencyWindowError && enabledLinesValid;
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -291,13 +391,14 @@ export default function PestPressureSettingsPage() {
         body: JSON.stringify(config),
       });
       setConfig(body.config);
+      setSavedSnapshot(JSON.stringify(body.config));
       setSaveMessage(
         body.changedFields && body.changedFields.length > 0
           ? `Saved. ${body.changedFields.length} field${body.changedFields.length === 1 ? "" : "s"} updated.`
           : "Saved. No fields changed.",
       );
     } catch (err) {
-      setSaveError(err.body?.errors ? JSON.stringify(err.body.errors) : err.message);
+      setSaveError(formatPestPressureError(err));
     } finally {
       setSaving(false);
     }
@@ -326,7 +427,7 @@ export default function PestPressureSettingsPage() {
       setRecentScores(recentBody.scores || []);
       setAuditEvents(auditBody.events || []);
     } catch (err) {
-      if (seq === scoresSeq.current) setScoresError(err.message);
+      if (seq === scoresSeq.current) setScoresError(formatPestPressureError(err));
     } finally {
       if (seq === scoresSeq.current) setScoresLoading(false);
     }
@@ -344,7 +445,7 @@ export default function PestPressureSettingsPage() {
       });
       await refreshScores();
     } catch (err) {
-      setScoresError(err.message);
+      setScoresError(formatPestPressureError(err));
     } finally {
       setBusyRowId(null);
     }
@@ -386,7 +487,7 @@ export default function PestPressureSettingsPage() {
       closeOverrideModal();
       await refreshScores();
     } catch (err) {
-      setOverrideError(err.body?.error || err.message);
+      setOverrideError(formatPestPressureError(err));
     } finally {
       setOverrideSaving(false);
     }
@@ -401,7 +502,7 @@ export default function PestPressureSettingsPage() {
       });
       await refreshScores();
     } catch (err) {
-      setScoresError(err.message);
+      setScoresError(formatPestPressureError(err));
     } finally {
       setBusyRowId(null);
     }
@@ -417,7 +518,7 @@ export default function PestPressureSettingsPage() {
       });
       setPreviewResult(body.result);
     } catch (err) {
-      setPreviewError(err.message);
+      setPreviewError(formatPestPressureError(err));
       setPreviewResult(null);
     } finally {
       setPreviewLoading(false);
@@ -586,8 +687,8 @@ export default function PestPressureSettingsPage() {
             <Pill tone={weightValid ? "success" : "error"}>
               Total: {weightTotal.toFixed(0)}%
             </Pill>
-            {!weightValid ? (
-              <span className="text-ui-body text-alert-fg">Weights must total 100%.</span>
+            {weightError ? (
+              <span className="text-ui-body text-alert-fg">{weightError}</span>
             ) : null}
           </div>
           </CardBody>
@@ -656,7 +757,7 @@ export default function PestPressureSettingsPage() {
           </div>
           {trendInvalid ? (
             <ActionFeedback error className="mt-4">
-              Trend thresholds must be: improving &lt; 0; stable ≥ 0; increasing &gt; 0; significant &gt; increasing.
+              Trend thresholds must not overlap: improving &lt; −stable; stable ≥ 0 and &lt; increasing; significant &gt; increasing.
             </ActionFeedback>
           ) : null}
           </CardBody>
@@ -665,12 +766,17 @@ export default function PestPressureSettingsPage() {
         {/* E. Service Frequency Windows */}
         <Card>
           <CardHeader><SectionHeading label="Service frequency windows" description="Review window in days for each service frequency." /></CardHeader>
-          <CardBody className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <NumberField label="Monthly" value={config.serviceFrequencyWindows.monthly} onChange={(v) => setField("serviceFrequencyWindows.monthly", v)} min={1} step={1} suffix="days" />
-            <NumberField label="Bi-monthly" value={config.serviceFrequencyWindows.bimonthly} onChange={(v) => setField("serviceFrequencyWindows.bimonthly", v)} min={1} step={1} suffix="days" />
-            <NumberField label="Quarterly" value={config.serviceFrequencyWindows.quarterly} onChange={(v) => setField("serviceFrequencyWindows.quarterly", v)} min={1} step={1} suffix="days" />
-            <NumberField label="Semi-annual" value={config.serviceFrequencyWindows.semiannual} onChange={(v) => setField("serviceFrequencyWindows.semiannual", v)} min={1} step={1} suffix="days" />
-            <NumberField label="Fallback (custom)" value={config.serviceFrequencyWindows.fallbackDays} onChange={(v) => setField("serviceFrequencyWindows.fallbackDays", v)} min={1} step={1} suffix="days" />
+          <CardBody>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <NumberField label="Monthly" value={config.serviceFrequencyWindows.monthly} onChange={(v) => setField("serviceFrequencyWindows.monthly", v)} min={1} step={1} suffix="days" />
+              <NumberField label="Bi-monthly" value={config.serviceFrequencyWindows.bimonthly} onChange={(v) => setField("serviceFrequencyWindows.bimonthly", v)} min={1} step={1} suffix="days" />
+              <NumberField label="Quarterly" value={config.serviceFrequencyWindows.quarterly} onChange={(v) => setField("serviceFrequencyWindows.quarterly", v)} min={1} step={1} suffix="days" />
+              <NumberField label="Semi-annual" value={config.serviceFrequencyWindows.semiannual} onChange={(v) => setField("serviceFrequencyWindows.semiannual", v)} min={1} step={1} suffix="days" />
+              <NumberField label="Fallback (custom)" value={config.serviceFrequencyWindows.fallbackDays} onChange={(v) => setField("serviceFrequencyWindows.fallbackDays", v)} min={1} step={1} suffix="days" />
+            </div>
+            {frequencyWindowError ? (
+              <ActionFeedback error className="mt-4">{frequencyWindowError}</ActionFeedback>
+            ) : null}
           </CardBody>
         </Card>
 

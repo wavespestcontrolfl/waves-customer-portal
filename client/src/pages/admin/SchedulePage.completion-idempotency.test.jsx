@@ -21,11 +21,11 @@ import {
 } from "../../lib/completion-review-timing";
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 
-// Pre-submit report reconciliation (GATE_REPORT_RECONCILE_PROMPT): the
-// server 409s with code 'report_reconcile' and the contradictions packed
-// into the error message. The prompt helper must render them, other
-// errors must pass through untouched — and the 409 must PRESERVE the
-// idempotency key so the confirmed resubmit replays under the same key.
+// Pre-submit report reconciliation: the server 409s with code
+// 'report_reconcile' and the contradictions packed into the error message.
+// The prompt helper must render them, other errors must pass through
+// untouched — and the 409 must PRESERVE the idempotency key so the confirmed
+// resubmit replays under the same key.
 describe("completion reconcile prompt", () => {
   it("renders the server's contradictions with the confirm/cancel guidance", () => {
     const text = completionReconcilePrompt({

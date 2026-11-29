@@ -36,6 +36,10 @@ function classifyDiscountCatalogEntry(discount = {}) {
   const serviceKey = normalizedKey(discount.service_key_filter || discount.serviceKeyFilter);
   const paymentMethodCondition = normalizedText(discount.payment_method_condition || discount.paymentMethodCondition);
   const active = discount.is_active !== undefined ? asBoolean(discount.is_active) : asBoolean(discount.active);
+  const showInEstimatesRaw = discount.show_in_estimates ?? discount.showInEstimates;
+  const showInEstimates = showInEstimatesRaw === undefined || showInEstimatesRaw === null
+    ? true
+    : asBoolean(showInEstimatesRaw);
   const amount = Number(discount.amount || 0);
   const warnings = [];
   const supportedManualType = manualTypeForDiscount(discountType);
@@ -134,11 +138,11 @@ function classifyDiscountCatalogEntry(discount = {}) {
     warnings.push('manual_discount_requires_waveguard_tier');
   }
 
-  const estimatorManualEligible = active && (
+  const estimatorManualEligible = active && showInEstimates && (
     catalogCategory === 'manual_recurring_estimate_discount' ||
     catalogCategory === 'custom_template'
   );
-  const estimatorServiceCreditEligible = active &&
+  const estimatorServiceCreditEligible = active && showInEstimates &&
     catalogCategory === 'service_specific_credit' &&
     discountType === 'free_service';
 
@@ -151,6 +155,7 @@ function classifyDiscountCatalogEntry(discount = {}) {
     eligibility,
     stack,
     active,
+    showInEstimates,
     catalogCategory,
     estimatorManualEligible,
     estimatorServiceCreditEligible,

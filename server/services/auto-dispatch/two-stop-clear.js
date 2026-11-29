@@ -42,7 +42,10 @@ const { loadTechShifts, shiftBounds } = require('../technician-eligibility');
 const { SHIFT, capacityEnabled } = require('../scheduling/policy');
 const { toDateStr } = require('./dates');
 const { HQ, resolveGeo, driveMin } = require('./geo');
+const { rampFromMap } = require('../scheduling/tech-ramp');
 const scoring = require('./scoring');
+
+const techRamp = (run, techId) => rampFromMap(run && run.rampMinutes, techId);
 const { scoreAppointmentPlacement } = scoring;
 const workloadScoreFor = (...args) => scoring._internals.workloadScoreFor(...args);
 const hhmmToMin = (...args) => scoring._internals.hhmmToMin(...args);
@@ -227,7 +230,7 @@ function buildRawDestWithA(destStops, aStop, aCand) {
 }
 
 function jointDestinationMetrics({
-  destStops, destHome, aStop, bStop, aCand, bCand, bRouteOrderIds, currentScoreA, currentScoreB, vanDepartureMin,
+  destStops, destHome, aStop, bStop, aCand, bCand, bRouteOrderIds, currentScoreA, currentScoreB, vanDepartureMin, rampExtraMinutes = 0,
 }) {
   if (!Array.isArray(destStops) || destStops.length === 0) return null;
   const rawDestWithA = buildRawDestWithA(destStops, aStop, aCand);
@@ -243,7 +246,7 @@ function jointDestinationMetrics({
     insertByTime: useRouteOrder,
     ...(useRouteOrder ? { routeOrderIds: bRouteOrderIds } : {}),
   };
-  const costBoth = routeCost(rawDestWithA, bUnit, destHome);
+  const costBoth = routeCost(rawDestWithA, bUnit, destHome, { rampExtraMinutes });
   if (costBoth.routeTimeWithMinutes > 480) return null;
   const combinedWorkload = workloadScoreFor({ route_minutes: costBoth.routeTimeWithMinutes }, destStops.length + 2);
   const minWorkload = Math.max(Number(currentScoreA.workload_score) || 0, Number(currentScoreB.workload_score) || 0);
@@ -510,7 +513,7 @@ function legacyPairGapOk(destStops, aStop, bStop, aCand, bCand) {
   return true;
 }
 
-function singleDestEvaluation(destStops, stop, cand, destHome, vanDepartureMin) {
+function singleDestEvaluation(destStops, stop, cand, destHome, vanDepartureMin, rampExtraMinutes = 0) {
   if (!Array.isArray(destStops) || !destStops.length) return null;
   const useRouteOrder = Array.isArray(cand.route_order_ids);
   if (useRouteOrder && !routeOrderCovers(destStops, cand.route_order_ids)) return null;
@@ -524,7 +527,7 @@ function singleDestEvaluation(destStops, stop, cand, destHome, vanDepartureMin) 
     insertByTime: useRouteOrder,
     ...(useRouteOrder ? { routeOrderIds: cand.route_order_ids } : {}),
   };
-  const cost = routeCost(destStops, unit, destHome);
+  const cost = routeCost(destStops, unit, destHome, { rampExtraMinutes });
   if (cost.routeTimeWithMinutes > 480) return null;
   const phys = physicalStops(destStops);
   const finalChain = useRouteOrder ? insertByRouteOrder(phys, unit, cand.route_order_ids) : currentOrder([...phys, unit]);
@@ -542,13 +545,19 @@ function singleDestEvaluation(destStops, stop, cand, destHome, vanDepartureMin) 
 }
 
 function buildSplitDestPair({
-  aRow, bRow, aStop, bStop, dayStopRows, ctxA, sourceInfo, vanDepartureMin, idx,
+  aRow, bRow, aStop, bStop, dayStopRows, ctxA, sourceInfo, vanDepartureMin, idx, run = null,
 }) {
   const destStopsA = cs().stopsForTechDay(dayStopRows, aRow.cand.technician_id, aRow.cand.date);
   const destStopsB = cs().stopsForTechDay(dayStopRows, bRow.cand.technician_id, bRow.cand.date);
-  const evA = singleDestEvaluation(destStopsA, aStop, aRow.cand, cs().homeFor(ctxA, aRow.cand.technician_id), vanDepartureMin);
+  const evA = singleDestEvaluation(
+    destStopsA, aStop, aRow.cand, cs().homeFor(ctxA, aRow.cand.technician_id), vanDepartureMin,
+    techRamp(run, aRow.cand.technician_id),
+  );
   if (!evA) return null;
-  const evB = singleDestEvaluation(destStopsB, bStop, bRow.cand, cs().homeFor(ctxA, bRow.cand.technician_id), vanDepartureMin);
+  const evB = singleDestEvaluation(
+    destStopsB, bStop, bRow.cand, cs().homeFor(ctxA, bRow.cand.technician_id), vanDepartureMin,
+    techRamp(run, bRow.cand.technician_id),
+  );
   if (!evB) return null;
   const addedDrive = round2(evA.detour + evB.detour);
   return {
@@ -604,7 +613,7 @@ async function evaluatePairCombinations({
         && !occupiedOverlapCheck(a, b, aRow.cand, bRow.cand, occupiedByDate)) continue;
       if (!sameDest) {
         const splitPair = buildSplitDestPair({
-          aRow, bRow, aStop, bStop, dayStopRows, ctxA: entryA.ctx, sourceInfo, vanDepartureMin: run.config.departureMinutes, idx,
+          aRow, bRow, aStop, bStop, dayStopRows, ctxA: entryA.ctx, sourceInfo, vanDepartureMin: run.config.departureMinutes, idx, run,
         });
         if (splitPair) pairs.push(splitPair);
         continue;
@@ -621,6 +630,7 @@ async function evaluatePairCombinations({
         destStops, destHome, aStop, bStop, aCand: aRow.cand, bCand: bRow.cand,
         bRouteOrderIds: arrival.bRouteOrderIds, currentScoreA, currentScoreB,
         vanDepartureMin: run.config.departureMinutes,
+        rampExtraMinutes: techRamp(run, aRow.cand.technician_id),
       });
       if (!joint) continue;
       const { route_order_ids: _preAOrder, ...bCandBase } = bRow.cand;
@@ -863,6 +873,7 @@ module.exports = {
     pairSourceDrive,
     filterPairCandidates,
     jointDestinationMetrics,
+    singleDestEvaluation,
     sameDestRoadSpecFor,
     rankPairs,
     sameDateSouthCompatible,

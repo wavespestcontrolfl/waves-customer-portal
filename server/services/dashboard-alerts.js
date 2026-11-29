@@ -471,6 +471,8 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     // scored_at is the freshness marker (current rows are updated in place,
     // created_at never moves); 'high' covers the v3 scorer's vocabulary on
     // the same row.
+    const { CUSTOMER_STAGES } = require('./customer-stages');
+    const stageList = CUSTOMER_STAGES.map((s) => `'${s}'`).join(', ');
     const atRisk = await db.raw(
       `SELECT COUNT(*) AS c
        FROM (
@@ -478,7 +480,11 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
          FROM customer_health_scores
          ORDER BY customer_id, scored_at DESC NULLS LAST, created_at DESC
        ) latest
-       WHERE latest.churn_risk IN ('at_risk', 'critical', 'high')`,
+       JOIN customers c ON c.id = latest.customer_id
+       WHERE c.active = true
+         AND c.deleted_at IS NULL
+         AND c.pipeline_stage IN (${stageList})
+         AND latest.churn_risk IN ('at_risk', 'critical', 'high')`,
     );
     const count = parseInt(atRisk?.rows?.[0]?.c || 0);
     if (count > 0) {

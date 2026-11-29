@@ -10,7 +10,6 @@ const { techWorkDaysLive } = featureGates;
 const serviceLineMode = () => (typeof featureGates.serviceLineMapMode === 'function' ? featureGates.serviceLineMapMode() : 'off');
 // The Team tab card and its endpoints work in 'shadow' and 'live' alike.
 const serviceLineMapOn = () => ['shadow', 'live'].includes(serviceLineMode());
-const territoryReadoutOn = () => (typeof featureGates.territoryReadoutLive === 'function' ? featureGates.territoryReadoutLive() : false);
 // GATE_TECH_SHIFT_HOURS: the Team tab "Shift hours" row; looked up at call time like the readers above.
 const techShiftHoursOn = () => (typeof featureGates.techShiftHoursLive === 'function' ? featureGates.techShiftHoursLive() : false);
 const PushService = require('../services/push-notifications');
@@ -19,6 +18,7 @@ const {
   isEmploymentStatus, employmentPatch, isAssignable, isOffDay, loadTechShifts, shiftWarning, storedShift,
 } = require('../services/technician-eligibility');
 const { rowBlockMinutes } = require('../services/scheduling/window-rules');
+const { normalizeRampMinutes, validateRampMinutesInput } = require('../services/scheduling/tech-ramp');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const {
   categoriesForServices,
@@ -145,6 +145,8 @@ const ADMIN_TECH_RESPONSE_FIELDS = [
   'work_days',
   // Team tab "Shift hours" (GATE_TECH_SHIFT_HOURS); dropped from the response while the gate is off.
   'shift_start', 'shift_end',
+  // Month-1 per-stop buffer (0..60 min, default 0).
+  'ramp_extra_minutes',
 ];
 
 function pickTechResponseFields(tech, fields) {
@@ -183,6 +185,7 @@ function sanitizeTechForAdmin(tech) {
     if (out && !techShiftHoursOn()) delete out[f];
     else if (out && out[f] != null) out[f] = String(out[f]).slice(0, 5);
   }
+  if (out) out.ramp_extra_minutes = normalizeRampMinutes(out.ramp_extra_minutes);
   // Team tab Google sign-in (GATE_STAFF_GOOGLE_SIGNIN): the linked address and
   // whether its first sign-in pinned a Google account; never Google's id.
   if (out && googleSignin.staffGoogleSigninLive()) {
@@ -228,6 +231,20 @@ function normalizeShiftHoursInput(value) {
     return { error: SHIFT_HOURS_ERROR };
   }
   return { patch: { shift_start: start, shift_end: end } };
+}
+
+function collectScheduleAndLinePatches(body) {
+  const patch = {};
+  for (const check of [
+    normalizeTechLine(body.twilioNumber),
+    normalizeWorkDaysInput(body.workDays),
+    normalizeShiftHoursInput(body.shiftHours),
+    validateRampMinutesInput(body.rampExtraMinutes),
+  ]) {
+    if (check.error) return { error: check.error };
+    Object.assign(patch, check.patch);
+  }
+  return { patch };
 }
 
 const START_ADDRESS_MAX = 300;
@@ -961,7 +978,6 @@ async function listTechnicians(req, res, next) {
       ...(techWorkDaysLive() ? { workDaysEnabled: true } : {}),
       ...(techShiftHoursOn() ? { shiftHoursEnabled: true } : {}),
       ...(serviceLineMapOn() ? { serviceLinesEnabled: true } : {}),
-      ...(territoryReadoutOn() ? { territoryReadoutEnabled: true } : {}),
       ...(callerIsAdmin && googleSignin.staffGoogleSigninLive() ? { googleSigninEnabled: true } : {}),
     });
   } catch (err) { next(err); }
@@ -1249,12 +1265,8 @@ async function createTechnician(req, res, next) {
     if (!normalizedEmail.value && status === 'active') {
       return res.status(400).json({ error: 'An active technician requires a valid staff email' });
     }
-    const techLine = normalizeTechLine(body.twilioNumber);
-    if (techLine.error) return res.status(400).json({ error: techLine.error });
-    const workDays = normalizeWorkDaysInput(body.workDays);
-    if (workDays.error) return res.status(400).json({ error: workDays.error });
-    const shiftHours = normalizeShiftHoursInput(body.shiftHours);
-    if (shiftHours.error) return res.status(400).json({ error: shiftHours.error });
+    const schedulePatches = collectScheduleAndLinePatches(body);
+    if (schedulePatches.error) return res.status(400).json({ error: schedulePatches.error });
     const badProfile = profileFieldError(body);
     if (badProfile) return res.status(400).json({ error: badProfile });
 
@@ -1277,9 +1289,7 @@ async function createTechnician(req, res, next) {
     // the tech out. Falsy explicit value → false; undefined → leave
     // it to the column DEFAULT.
     if (autoFlipEnabled !== undefined) insertRow.auto_flip_enabled = !!autoFlipEnabled;
-    Object.assign(insertRow, techLine.patch);
-    Object.assign(insertRow, workDays.patch);
-    Object.assign(insertRow, shiftHours.patch);
+    Object.assign(insertRow, schedulePatches.patch);
     Object.assign(insertRow, supplyStorePatch(body.supplyStore));
     applyPayrollProfileFields(insertRow, body);
 
@@ -1349,14 +1359,10 @@ async function updateTechnician(req, res, next) {
     const active = requestedStatus === undefined ? undefined : requestedStatus === 'active';
     const normalizedEmail = normalizeTechnicianEmail(email);
     if (normalizedEmail.error) return res.status(400).json({ error: normalizedEmail.error });
-    const techLine = normalizeTechLine(body.twilioNumber);
-    if (techLine.error) return res.status(400).json({ error: techLine.error });
     const startPoint = normalizeStartPoint(body.startPoint);
     if (startPoint.error) return res.status(400).json({ error: startPoint.error });
-    const workDays = normalizeWorkDaysInput(body.workDays);
-    if (workDays.error) return res.status(400).json({ error: workDays.error });
-    const shiftHours = normalizeShiftHoursInput(body.shiftHours);
-    if (shiftHours.error) return res.status(400).json({ error: shiftHours.error });
+    const schedulePatches = collectScheduleAndLinePatches(body);
+    if (schedulePatches.error) return res.status(400).json({ error: schedulePatches.error });
     const badBody = profileFieldError(body);
     if (badBody) return res.status(400).json({ error: badBody });
 
@@ -1381,7 +1387,7 @@ async function updateTechnician(req, res, next) {
       if (ownerRowGuard) return { ownerRowGuard };
       const currentStatus = target.employment_status || (target.active ? 'active' : 'inactive');
       const activeChanged = requestedStatus !== undefined && requestedStatus !== currentStatus;
-      if (await techLineHeldByAnother(trx, techLine.patch.twilio_number, target.id)) return { lineTaken: true };
+      if (await techLineHeldByAnother(trx, schedulePatches.patch.twilio_number, target.id)) return { lineTaken: true };
 
       const resultingEmail = email === undefined ? storedEmail : normalizedEmail.value;
       const resultingActive = active === undefined ? Boolean(target.active) : active;
@@ -1418,11 +1424,9 @@ async function updateTechnician(req, res, next) {
       if (fieldDispatchable !== undefined) updates.field_dispatchable = fieldDispatchable;
       if (canMoveVisits !== undefined) updates.can_move_visits = canMoveVisits;
       Object.assign(updates, estimateSwitch.patch);
-      Object.assign(updates, techLine.patch);
+      Object.assign(updates, schedulePatches.patch);
       Object.assign(updates, startPoint.patch);
       Object.assign(updates, supplyStorePatch(body.supplyStore));
-      Object.assign(updates, workDays.patch);
-      Object.assign(updates, shiftHours.patch);
 
       // Any transition that leaves `active` (→ inactive OR → prospective)
       // revokes sessions; entering active from prospective also rotates so a
@@ -2040,14 +2044,13 @@ router.get('/service-lines/shadow-summary', requireAdmin, async (req, res, next)
   }
 });
 
-// GET /territory-readout?weeks=4 — territories by ZIP, build 3 (GATE_TERRITORY_READOUT, owner
-// 2026-10-30): stops per technician and area, booked over the next `weeks` and done over the
+// GET /territory-readout?weeks=4 — territories by ZIP, build 3 (owner 2026-10-30):
+// stops per technician and area, booked over the next `weeks` and done over the
 // last `weeks` (1-13, default 4), so the re-cut rule is a number on the Team tab. Read only.
 const TERRITORY_READOUT_DEFAULT_WEEKS = 4;
 const TERRITORY_READOUT_MAX_WEEKS = 13;
 router.get('/territory-readout', requireAdmin, async (req, res, next) => {
   try {
-    if (!territoryReadoutOn()) return res.status(404).json({ error: 'Not found' });
     const asked = Number.parseInt(req.query.weeks, 10);
     const weeks = Number.isInteger(asked) && asked > 0 ? Math.min(asked, TERRITORY_READOUT_MAX_WEEKS) : TERRITORY_READOUT_DEFAULT_WEEKS;
     const now = new Date();

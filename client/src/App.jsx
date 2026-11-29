@@ -493,7 +493,6 @@ const AdminDuplicateCustomersPage = lazyWithRetry(() => import('./pages/admin/Du
 const AdminNeighborhoodGateCodesPage = lazyWithRetry(() => import('./pages/admin/NeighborhoodGateCodesPage'));
 const AdminBidsPage = lazyWithRetry(() => import('./pages/admin/BidsPage'));
 const AdminEquipmentPage = lazyWithRetry(() => import('./pages/admin/EquipmentPage'));
-const AdminTurfHeightReviewPage = lazyWithRetry(() => import('./pages/admin/TurfHeightReviewPage'));
 const AdminInvoicesPage = lazyWithRetry(() => import('./pages/admin/AdminInvoicesPage'));
 const BillingRecoveryPage = lazyWithRetry(() => import('./pages/admin/BillingRecoveryPage'));
 const PayersPage = lazyWithRetry(() => import('./pages/admin/PayersPage'));
@@ -853,7 +852,7 @@ export default function App() {
             <Route path="content-registry" element={<AdminTabRedirect to="/admin/blog" tab="registry" />} />
             <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="hygiene" />} />
             <Route path="agents" element={<Suspense fallback={<RouteFallback label="Loading agents..." />}><AgentsHubPage /></Suspense>} />
-            <Route path="agent-decisions" element={<AdminTabRedirect to="/admin/agents" tab="decisions" />} />
+            <Route path="agent-decisions" element={<AdminTabRedirect to="/admin/agents" tab="overview" />} />
             {/* The documented owner-approval queue URL (feature-gates.js, service docs) — the queue lives as a hub tab. */}
             <Route path="drafts" element={<AdminTabRedirect to="/admin/agents" tab="drafts" />} />
             <Route path="blog" element={<Suspense fallback={<RouteFallback label="Loading blog..." />}><AdminBlogPage /></Suspense>} />
@@ -884,11 +883,8 @@ export default function App() {
                 />
               )}
             />
-            {/* Turf-height OCR review queue stays mounted — it is the only
-                client consumer of the review/resolve endpoints in
-                server/routes/admin-turf-height.js (discrepancy / ocr_failed
-                triage) until that workflow gets a real home in Schedule. */}
-            <Route path="turf-height" element={<Suspense fallback={<RouteFallback label="Loading turf height review..." />}><AdminTurfHeightReviewPage /></Suspense>} />
+            {/* Standalone turf-height review screen retired (0 views in 4 months); keep bookmark redirect to Schedule. */}
+            <Route path="turf-height" element={<Navigate to="/admin/schedule" replace />} />
             <Route path="equipment-calibration" element={<AdminTabRedirect to="/admin/equipment" tab="calibrations" />} />
             <Route path="equipment" element={<Suspense fallback={<RouteFallback label="Loading equipment..." />}><AdminEquipmentPage /></Suspense>} />
             <Route

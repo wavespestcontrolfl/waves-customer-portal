@@ -116,8 +116,11 @@ async function loadPackingAnchors({ db, dateFrom, dateTo, excludeServiceIds = []
  * window can never reach next's raw start, however much credit the
  * candidate carries (Codex r4 P1).
  */
-function packedBounds({ prev, next, durationMinutes, expectedMinutes, driveIn = 0, driveOut = 0, buffer = 0 }) {
+function packedBounds({
+  prev, next, durationMinutes, expectedMinutes, driveIn = 0, driveOut = 0, buffer = 0, arrivalGraceMinutes = 0,
+}) {
   const ownExpected = Number.isFinite(expectedMinutes) ? Math.min(expectedMinutes, durationMinutes) : durationMinutes;
+  const grace = Number.isFinite(arrivalGraceMinutes) && arrivalGraceMinutes > 0 ? Math.min(arrivalGraceMinutes, 120) : 0;
 
   let earliestStart = null;
   if (prev) {
@@ -127,14 +130,16 @@ function packedBounds({ prev, next, durationMinutes, expectedMinutes, driveIn = 
       expectedMinutes: prev.expectedEndMin - prev.rawStartMin,
     };
     const prevBuffer = Math.max(0, buffer - paddingMinutesOf(prevEntity));
-    earliestStart = Math.max(effectiveEndMinutes(prevEntity) + driveIn + prevBuffer, prev.rawEndMin);
+    const prevGrace = prev.strict || prev.hold ? 0 : grace;
+    earliestStart = Math.max(effectiveEndMinutes(prevEntity) + driveIn + prevBuffer - prevGrace, prev.rawEndMin);
   }
 
   let latestStart = null;
   if (next) {
     const candidateEntity = { startMin: 0, endMin: durationMinutes, expectedMinutes: ownExpected };
     const nextBuffer = Math.max(0, buffer - paddingMinutesOf(candidateEntity));
-    const latestEnd = next.rawStartMin - driveOut - nextBuffer;
+    const nextGrace = next.strict || next.hold ? 0 : grace;
+    const latestEnd = next.rawStartMin + nextGrace - driveOut - nextBuffer;
     latestStart = Math.min(latestEnd - ownExpected, next.rawStartMin - durationMinutes);
   }
 

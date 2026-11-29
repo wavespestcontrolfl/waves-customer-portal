@@ -366,6 +366,7 @@ function itemOf(l, cents) {
     onHand: Math.max(0, l.product.onHand ?? 0), onOrder: l.product.onOrder, shortQty: l.short,
     packs: l.packs, packLabel: l.label, estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
     vendorName: l.product.picked?.row?.vendor_name || l.product.picked?.vendorName || null, reasons: l.reasons,
+    activeDeal: l.product.activeDeal || null,
   };
 }
 
@@ -397,8 +398,112 @@ function groupEntry({ key, group, lines, notes, sharing, techs }) {
 
 // ---- read ------------------------------------------------------------------
 
+// ---- deal-only live promo / sale / rebate callouts ------------------------
+// Strictly obeys the deal-only bulk-buy ruling: only an active, unexpired promo
+// price row (rebate_estimate > 0 or promo/rebate/deal/sale/EOP source_type) or
+// an unexpired deal email surfaces here; normal lowest prices never set a deal.
+const PROMO_SOURCE_RE = /(?:^|[^a-z0-9])(promo(?:tion)?s?|rebates?|deals?|sales?|eop|early[_ -]?order|specials?)(?:$|[^a-z0-9])/i;
+
+function isPromoPricingRow(row) {
+  if (!row) return false;
+  return Number(row.rebate_estimate) > 0 || PROMO_SOURCE_RE.test(String(row.source_type || ''));
+}
+
+function storedLandedPerUnit(row, inventoryUnit) {
+  const rawLanded = Number(row.landed_unit_price) || Number(row.normalized_unit_price);
+  if (!(rawLanded > 0)) return null;
+  const fromUnit = normalizeInventoryUnit(row.unit_normalized || '');
+  const toUnit = normalizeInventoryUnit(inventoryUnit || '');
+  if (!fromUnit || !toUnit) return null;
+  if (fromUnit === toUnit) return Number(rawLanded.toFixed(4));
+  const factor = convertInventoryQuantity(1, toUnit, fromUnit);
+  return factor != null && factor > 0 ? Number((rawLanded * factor).toFixed(4)) : null;
+}
+
+function deliveredPerUnitOf(row, unit) {
+  const rawPrice = Number(row.price_amount ?? row.price);
+  const packSize = packFor({ row }, unit).pack?.pack;
+  if (rawPrice > 0) {
+    const cost = packCostCents(row, rawPrice);
+    if (cost.cents > 0 && packSize > 0) {
+      return { perUnit: Number((cost.cents / 100 / packSize).toFixed(4)), plusShipping: Boolean(cost.plusShipping) };
+    }
+    const landed = storedLandedPerUnit(row, unit);
+    if (landed > 0) return { perUnit: landed, plusShipping: Boolean(extraDelivery(row)) };
+    if (packSize > 0) {
+      const net = Math.max(0.01, rawPrice + Number(row.shipping_estimate || 0) - Number(row.rebate_estimate || 0));
+      return { perUnit: Number((net / packSize).toFixed(4)), plusShipping: Number(row.hazmat_fee_estimate) > 0 };
+    }
+  }
+  const landed = storedLandedPerUnit(row, unit);
+  return { perUnit: landed, plusShipping: Boolean(extraDelivery(row)) };
+}
+
+function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
+  const promos = (pricing || []).filter(isPromoPricingRow);
+  if (promos.length) {
+    const ranked = promos
+      .map((row) => ({ row, ...deliveredPerUnitOf(row, unit) }))
+      .sort((a, b) => (Number(a.plusShipping) - Number(b.plusShipping)) || ((a.perUnit ?? Infinity) - (b.perUnit ?? Infinity)));
+    const best = ranked[0];
+    const exp = best.row.expires_at ? new Date(best.row.expires_at) : null;
+    const endsAt = exp && !Number.isNaN(exp.getTime()) ? etDateString(exp) : null;
+    return {
+      kind: 'promo_price',
+      vendorName: best.row.vendor_name || null,
+      deliveredPerUnit: best.perUnit,
+      plusShipping: Boolean(best.plusShipping),
+      unit,
+      endsAt,
+    };
+  }
+  if (dealEmail) {
+    return {
+      kind: 'deal_email',
+      vendorName: dealEmail.vendorName || null,
+      subject: dealEmail.subject || null,
+      deliveredPerUnit: null,
+      plusShipping: false,
+      unit,
+      endsAt: dealEmail.endsAt || null,
+    };
+  }
+  return null;
+}
+
+async function readRecentDealEmails(knex, productNames, now) {
+  if (!productNames.length || !knex?.schema?.hasTable) return new Map();
+  try {
+    if (!(await knex.schema.hasTable('emails'))) return new Map();
+    const { candidateEmailQuery, isDealEmail, matchProducts, extractOfferEndDate } = require('./siteone-deals-digest');
+    const since = new Date(now.getTime() - 14 * 86400e3);
+    const rows = await candidateEmailQuery(knex, since, now);
+    const today = etDateString(now);
+    const byName = new Map();
+    for (const row of rows || []) {
+      if (!isDealEmail(row)) continue;
+      const body = row.body_text || String(row.body_html || '').replace(/<[^>]*>/g, ' ');
+      const text = `${row.subject || ''}\n${body}`;
+      const endsAt = extractOfferEndDate(text, row.received_at);
+      if (endsAt && endsAt < today) continue;
+      for (const name of matchProducts(text, productNames, { limit: null })) {
+        if (!byName.has(name)) {
+          byName.set(name, {
+            vendorName: row.from_name || 'Vendor email',
+            subject: row.subject || 'Promo email',
+            endsAt: endsAt || null,
+          });
+        }
+      }
+    }
+    return byName;
+  } catch {
+    return new Map();
+  }
+}
+
 // One catalog row, its eligible price rows and the clock, as the planner reads it.
-function toPlanProduct({ row, pricing, now, floorKey = null, onOrder = 0 }) {
+function toPlanProduct({ row, pricing, now, floorKey = null, onOrder = 0, dealEmail = null }) {
   return {
     id: row.id, name: row.name, unit: row.inventory_unit,
     onHand: row.inventory_on_hand == null || row.inventory_on_hand === '' ? null : Number(row.inventory_on_hand),
@@ -406,6 +511,7 @@ function toPlanProduct({ row, pricing, now, floorKey = null, onOrder = 0 }) {
     hold: fertilizerBlackoutHold(row, now),
     floorKey,
     catalogRow: row, pricingRows: pricing,
+    activeDeal: findActiveDeal({ pricing, unit: row.inventory_unit, dealEmail }),
     ...priceView(pickPriceRow(pricing, row), row.inventory_unit),
   };
 }
@@ -542,9 +648,10 @@ async function readCatalog(knex, { ids, mixRows, now }) {
       'vendor_pricing.vendor_sku', 'vendor_pricing.branch_name', 'vendor_pricing.price', 'vendor_pricing.price_amount', 'vendor_pricing.tax_rate',
       'vendor_pricing.shipping_cost', 'vendor_pricing.shipping_estimate', 'vendor_pricing.hazmat_fee_estimate', 'vendor_pricing.rebate_estimate',
       'vendor_pricing.landed_unit_price', 'vendor_pricing.unit_normalized', 'vendor_pricing.normalized_unit_price', 'vendor_pricing.price_per_oz',
-      'vendor_pricing.source_type', 'vendor_pricing.vendor_product_url',
+      'vendor_pricing.source_type', 'vendor_pricing.vendor_product_url', 'vendor_pricing.expires_at',
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];
+  const dealEmails = await readRecentDealEmails(knex, rows.map((r) => r.name).filter(Boolean), now);
   const onOrderProblems = new Set();
   const onOrderUnsettled = new Set();
   const onOrder = onOrderByProduct(await readOnOrder(knex, ids), new Map(rows.map((r) => [String(r.id), r.inventory_unit])), onOrderProblems, onOrderUnsettled);
@@ -552,6 +659,7 @@ async function readCatalog(knex, { ids, mixRows, now }) {
   const products = new Map(rows.map((row) => [String(row.id), toPlanProduct({
     row, now, floorKey: floorKeyOf.get(String(row.id)) || null, onOrder: onOrder.get(String(row.id)) || 0,
     pricing: pricing.filter((p) => String(p.product_id) === String(row.id)),
+    dealEmail: dealEmails.get(row.name) || null,
   })]));
   return { products, onOrderProblems, onOrderUnsettled };
 }
@@ -637,5 +745,5 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
 }
 
 module.exports = {
-  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };

@@ -111,6 +111,15 @@ async function subscribe(req, res, next) {
       if (!technician) return { revoked: true };
       const staffTokenVersion = Number(technician.auth_token_version);
 
+      // A browser Web Push endpoint belongs to one browser profile at a time:
+      // deactivate any OTHER staff user's active subscription sharing this
+      // exact endpoint so owner alerts never keep pushing after a hand-off on
+      // a shared browser.
+      await trx('push_subscriptions')
+        .where({ active: true })
+        .whereRaw("admin_user_id IS NOT NULL AND admin_user_id <> ? AND subscription_data::jsonb->>'endpoint' = ?", [adminUserId, subscription.endpoint])
+        .update({ active: false });
+
       const existingRows = await trx('push_subscriptions')
         .where({ admin_user_id: adminUserId })
         .whereRaw("subscription_data::jsonb->>'endpoint' = ?", [subscription.endpoint])
@@ -245,21 +254,23 @@ async function nativeUnsubscribe(req, res, next) {
 
 router.post('/native-unsubscribe', nativeUnsubscribe);
 
-router.post('/unsubscribe', async (req, res, next) => {
+async function unsubscribe(req, res, next) {
   try {
-    const { endpoint } = req.body;
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
     const adminUserId = req.technicianId;
     if (!endpoint) {
       await db('push_subscriptions').where({ admin_user_id: adminUserId }).update({ active: false });
     } else {
       await db('push_subscriptions')
         .where({ admin_user_id: adminUserId })
-        .whereRaw("subscription_data::text LIKE ?", [`%${endpoint}%`])
+        .whereRaw("subscription_data::jsonb->>'endpoint' = ?", [endpoint])
         .update({ active: false });
     }
     res.json({ ok: true });
   } catch (err) { next(err); }
-});
+}
+
+router.post('/unsubscribe', unsubscribe);
 
 // Bell list/read endpoints live at /api/admin/notifications (admin-notifications.js).
 // This file owns push subscriptions + per-trigger preferences + test fire only.
@@ -504,4 +515,4 @@ router.post('/test', async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._handlers = { subscribe, nativeSubscribe, nativeUnsubscribe };
+module.exports._handlers = { subscribe, nativeSubscribe, nativeUnsubscribe, unsubscribe };

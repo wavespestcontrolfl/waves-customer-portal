@@ -173,17 +173,27 @@ const PLAIN_TEXT_PATH_RE = /\.txt$/i;
 // phrase, a bot wall or an error still fails.
 const LEGAL_PATH_RE = /^\/(terms|terms-of-service|terms-and-conditions|terms-of-use|privacy|privacy-policy|accessibility|accessibility-statement|cookie-policy|cookies)\/?$/i;
 
-function legalNoindexStatus(shared) {
+// Hub lead-funnel steps intentionally carry robots noindex,follow while staying
+// live at HTTP 200 for users and AI engine links: per-service /estimate/<slug>/
+// pages (Astro PR #957; /estimate/ itself stays indexed) and hub-only /quote/
+// (Astro PR #1009). Spoke hosts and any other bad status still fail.
+const HUB_NOINDEX_HOSTS = new Set(['wavespestcontrol.com', 'www.wavespestcontrol.com']);
+const HUB_FUNNEL_NOINDEX_PATH_RE = /^\/(?:estimate\/[^/]+|quote)\/?$/i;
+
+function intentionalNoindexStatus(shared) {
   if (shared.live_status !== 'noindex' || shared.soft_not_found === true) return null;
-  let pathname = '';
-  try { pathname = new URL(shared.final_url).pathname; } catch { return null; }
-  if (!LEGAL_PATH_RE.test(pathname)) return null;
+  let parsed;
+  try { parsed = new URL(shared.final_url); } catch { return null; }
+  const isLegal = LEGAL_PATH_RE.test(parsed.pathname);
+  const isHubFunnel = HUB_NOINDEX_HOSTS.has(parsed.hostname.toLowerCase())
+    && HUB_FUNNEL_NOINDEX_PATH_RE.test(parsed.pathname);
+  if (!isLegal && !isHubFunnel) return null;
   return shared.redirect_target_url ? 'redirected' : 'live';
 }
 
 function effectiveLiveStatus(shared) {
-  const legal = legalNoindexStatus(shared);
-  if (legal) return legal;
+  const excusedNoindex = intentionalNoindexStatus(shared);
+  if (excusedNoindex) return excusedNoindex;
   if (shared.live_status !== 'soft_404' || shared.non_html !== true || shared.soft_not_found !== false) return shared.live_status;
   if (!/^text\/plain\b/i.test(String(shared.content_type || ''))) return shared.live_status;
   let pathname = '';

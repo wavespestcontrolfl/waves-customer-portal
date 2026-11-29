@@ -78,15 +78,12 @@ beforeEach(() => {
   jest.clearAllMocks();
   delete process.env[ENV];
   delete process.env.GATE_PORTAL_CHAT_FACTS;
-  delete process.env.GATE_PORTAL_CHAT_VISIT_FACTS;
   delete process.env.GATE_PORTAL_CHAT_RESERVICE;
-  delete process.env.GATE_PORTAL_CHAT_RESERVICE_LAWN;
 });
 afterAll(() => {
   delete process.env[ENV];
   delete process.env.GATE_PORTAL_CHAT_FACTS;
   delete process.env.GATE_PORTAL_CHAT_RESERVICE;
-  delete process.env.GATE_PORTAL_CHAT_RESERVICE_LAWN;
 });
 
 test('a billing ask in the portal returns the reply with an Open Billing button', async () => {
@@ -98,7 +95,7 @@ test('a billing ask in the portal returns the reply with an Open Billing button'
   const result = await assistant.processMessage({ message: 'Explain my last charge', channel: 'portal_chat', channelIdentifier: 'sess-1' });
 
   const first = mockCreate.mock.calls[0][0];
-  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'escalate']);
+  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'request_email_change', 'escalate']);
   expect(first.system[0].text).toMatch(/inside the customer portal/);
   expect(result.escalated).toBe(false);
   expect(result.reply).toBe('Your Billing page lists every payment with its receipt.');
@@ -325,7 +322,6 @@ test.each([
 });
 
 test('a crash retry finishes the expired conversation that owns its durable user row instead of a newer active session', async () => {
-  process.env.GATE_PORTAL_CHAT_EMAIL_CHANGE = 'true';
   const originalAsk = 'What did you treat in my kitchen?';
   const queries = [];
   let ordinaryLookupCalled = false;
@@ -359,7 +355,6 @@ test('a crash retry finishes the expired conversation that owns its durable user
   expect(modelMessages).toContain(originalAsk);
   expect(modelMessages).not.toContain('different caller text');
   expect(toolNames(mockCreate.mock.calls[0][0])).not.toContain('request_email_change');
-  delete process.env.GATE_PORTAL_CHAT_EMAIL_CHANGE;
   expect(result).toEqual(expect.objectContaining({
     reply: 'The kitchen treatment is in your report.', conversationId: 'conv-old', generated: true,
   }));
@@ -504,8 +499,7 @@ test('a retry on an active legacy-context session isolates the immutable ask', a
   expect(JSON.stringify(modelMessages)).not.toMatch(/different caller text|legacy private context/);
 });
 
-test('GATE_PORTAL_CHAT_VISIT_FACTS on: structured facts to the model, the summary on a card, and the gates compose', async () => {
-  process.env.GATE_PORTAL_CHAT_VISIT_FACTS = 'true';
+test('visit facts in portal chat: structured facts to the model, the summary on a card, and payment facts compose', async () => {
   mockListVisits.mockResolvedValue({ services: [{ id: 's1', date: '2026-09-28', type: 'Pest Control', technician: 'Jordan Sample', notes: 'Treated the lanai.', products: [{ product_name: 'BrandName', product_category: 'insecticide' }], reportUrl: '/report/tok_r' }], total: 1 });
   wire('portal_chat', 'cust-1');
   mockCreate
@@ -515,7 +509,7 @@ test('GATE_PORTAL_CHAT_VISIT_FACTS on: structured facts to the model, the summar
   const result = await assistant.processMessage({ message: 'What was done last visit?', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 
   const first = mockCreate.mock.calls[0][0];
-  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'escalate']);
+  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'request_email_change', 'escalate']);
   expect(first.system[0].text).toMatch(/PAST VISITS:/);
   expect(first.system[0].text).toMatch(/COMPANY FACTS \(owner-approved/);
   // Payments gate off: the billing section is still the page-button one.
@@ -526,7 +520,7 @@ test('GATE_PORTAL_CHAT_VISIT_FACTS on: structured facts to the model, the summar
   expect(result.actions).toEqual([{ type: 'tab', label: 'Open completed visits and reports', tab: 'services' }]);
   expect(result.cards).toEqual([expect.objectContaining({ type: 'visits', rows: [expect.objectContaining({ summary: 'Treated the lanai.', reportUrl: '/report/tok_r' })] })]);
 
-  // Both gates: both fact tools, both prompt sections.
+  // With payments gate too: both fact tools, both prompt sections.
   process.env.GATE_PORTAL_CHAT_FACTS = 'true';
   mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Hi.' }] });
   await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
@@ -536,8 +530,7 @@ test('GATE_PORTAL_CHAT_VISIT_FACTS on: structured facts to the model, the summar
   expect(both.system[0].text).toMatch(/PAST VISITS:/);
 });
 
-test('visits gate alone: a billing keyword hand-off shows no payment card (the payment gate is off)', async () => {
-  process.env.GATE_PORTAL_CHAT_VISIT_FACTS = 'true';
+test('a billing keyword hand-off shows no payment card while the payment gate is off', async () => {
   wire('portal_chat', 'cust-1');
   const escalate = jest.spyOn(assistant, 'escalate').mockResolvedValue({ reply: 'sent', escalated: true, teamNotified: true });
 
@@ -579,7 +572,7 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
     const result = await pestTurn({ secondaryProperty: false });
 
     const first = mockCreate.mock.calls[0][0];
-    expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'offer_reservice', 'escalate']);
+    expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'offer_reservice', 'request_email_change', 'escalate']);
     expect(first.system[0].text).toMatch(/PESTS BACK BETWEEN VISITS:/);
     expect(first.system[0].text).toMatch(/\(offer_reservice\)/);
     expect(mockPageState).toHaveBeenCalledWith('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', db);
@@ -664,46 +657,30 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
     escalate.mockRestore();
   });
 
-  describe('with GATE_PORTAL_CHAT_RESERVICE_LAWN', () => {
-    beforeEach(() => { process.env.GATE_PORTAL_CHAT_RESERVICE_LAWN = 'true'; });
+  test('the prompt and the tool include the lawn line, and a quoted current lawn problem gets the button', async () => {
+    mockPageState.mockResolvedValueOnce({ customer: { id: 'cust-1' }, laneCatalog: {}, lanes: [{ key: 'lawn', alreadyBooked: null }], bookableLanes: ['lawn'] });
+    mockCreate
+      .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't1', name: 'offer_reservice', input: { service_line: 'lawn', current_problem: true, customer_quote: 'weeds are coming back all over the lawn' } }] })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'Sorry about the weeds. Your plan covers a free visit; tap below.' }] });
 
-    test('the prompt and the tool gain the lawn line, and a quoted current lawn problem gets the button', async () => {
-      mockPageState.mockResolvedValueOnce({ customer: { id: 'cust-1' }, laneCatalog: {}, lanes: [{ key: 'lawn', alreadyBooked: null }], bookableLanes: ['lawn'] });
-      mockCreate
-        .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't1', name: 'offer_reservice', input: { service_line: 'lawn', current_problem: true, customer_quote: 'weeds are coming back all over the lawn' } }] })
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: 'Sorry about the weeds. Your plan covers a free visit; tap below.' }] });
+    const result = await assistant.processMessage({ message: 'Weeds are coming back all over the lawn', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1', secondaryProperty: false });
 
-      const result = await assistant.processMessage({ message: 'Weeds are coming back all over the lawn', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1', secondaryProperty: false });
+    const first = mockCreate.mock.calls[0][0];
+    const tool = first.tools.find((t) => t.name === 'offer_reservice');
+    expect(tool.input_schema.properties.service_line.enum).toEqual(['pest', 'lawn']);
+    expect(first.system[0].text).toMatch(/call offer_reservice in that same turn with service line lawn, current_problem true, and customer_quote/);
+    expect(result.actions).toEqual([{ type: 'link', label: 'Book your free re-service', href: `/reservice/${'b'.repeat(64)}` }]);
+  });
 
-      const first = mockCreate.mock.calls[0][0];
-      const tool = first.tools.find((t) => t.name === 'offer_reservice');
-      expect(tool.input_schema.properties.service_line.enum).toEqual(['pest', 'lawn']);
-      expect(first.system[0].text).toMatch(/call offer_reservice in that same turn with service line lawn, current_problem true, and customer_quote/);
-      expect(first.system[0].text).not.toMatch(/A lawn problem \(weeds, brown or thin grass\) is not this tool's/);
-      expect(result.actions).toEqual([{ type: 'link', label: 'Book your free re-service', href: `/reservice/${'b'.repeat(64)}` }]);
-    });
+  test('a quote from an earlier turn is not in this message: no button', async () => {
+    mockCreate
+      .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't1', name: 'offer_reservice', input: { service_line: 'lawn', current_problem: true, customer_quote: 'weeds are coming back all over the lawn' } }] })
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'Let me pass that along.' }] });
 
-    test('a quote from an earlier turn is not in this message: no button', async () => {
-      mockCreate
-        .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't1', name: 'offer_reservice', input: { service_line: 'lawn', current_problem: true, customer_quote: 'weeds are coming back all over the lawn' } }] })
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: 'Let me pass that along.' }] });
+    const result = await assistant.processMessage({ message: 'yes please', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1', secondaryProperty: false });
 
-      const result = await assistant.processMessage({ message: 'yes please', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1', secondaryProperty: false });
-
-      expect(mockPageState).not.toHaveBeenCalled();
-      expect(result).not.toHaveProperty('actions');
-    });
-
-    test('the lawn gate without the offer\'s own gate changes nothing', async () => {
-      delete process.env.GATE_PORTAL_CHAT_RESERVICE;
-      mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Hi.' }] });
-
-      await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
-
-      const call = mockCreate.mock.calls[0][0];
-      expect(toolNames(call)).not.toContain('offer_reservice');
-      expect(call.system[0].text).not.toMatch(/PESTS BACK BETWEEN VISITS/);
-    });
+    expect(mockPageState).not.toHaveBeenCalled();
+    expect(result).not.toHaveProperty('actions');
   });
 
   test('SMS keeps the original oldest-first history read', async () => {
@@ -716,8 +693,7 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
     expect(sql).toMatch(/order by "created_at" asc limit \$\d/);
   });
 
-  test('with visit facts on too, a problem since the visit goes to the re-service rule, not a blanket hand-off', async () => {
-    process.env.GATE_PORTAL_CHAT_VISIT_FACTS = 'true';
+  test('a problem since the visit goes to the re-service rule, not a blanket hand-off', async () => {
     mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Hi.' }] });
 
     await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
@@ -725,32 +701,32 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
     const text = mockCreate.mock.calls[0][0].system[0].text;
     expect(text).not.toMatch(/reports a problem since the visit or says something was missed, escalate/);
     expect(text).toMatch(/Pests back since the visit follow PESTS BACK BETWEEN VISITS/);
-    expect(text).toMatch(/A lawn problem \(weeds, brown or thin grass\) is not this tool's: escalate it with topic pest_problem/);
+    expect(text).toMatch(/For a lawn problem \(weeds, turf insects, brown, thin or dying grass\)/);
   });
 
   test('the gates compose: every portal section in one prompt', async () => {
     process.env.GATE_PORTAL_CHAT_FACTS = 'true';
-    process.env.GATE_PORTAL_CHAT_VISIT_FACTS = 'true';
     mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Hi.' }] });
 
     await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 
     const call = mockCreate.mock.calls[0][0];
-    expect(toolNames(call)).toEqual(expect.arrayContaining(['show_recent_payments', 'get_recent_visits', 'offer_reservice']));
-    expect(call.system[0].text).toMatch(/CHARGES AND PAYMENTS:[\s\S]*PAST VISITS:[\s\S]*PESTS BACK BETWEEN VISITS:[\s\S]*WHAT YOU MUST ESCALATE/);
+    expect(toolNames(call)).toEqual(expect.arrayContaining(['show_recent_payments', 'get_recent_visits', 'offer_reservice', 'request_email_change']));
+    expect(call.system[0].text).toMatch(/CHARGES AND PAYMENTS:[\s\S]*PAST VISITS:[\s\S]*PESTS BACK BETWEEN VISITS:[\s\S]*EMAIL CHANGE:[\s\S]*WHAT YOU MUST ESCALATE/);
   });
 });
 
-test('gate off: the portal prompt has no payment card tool', async () => {
+test('gates off: the portal prompt has no payment card or re-service tool while keeping visit facts and email change', async () => {
   wire('portal_chat');
   mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Hi.' }] });
   await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1' });
   const call = mockCreate.mock.calls[0][0];
   expect(toolNames(call)).not.toContain('show_recent_payments');
-  expect(toolNames(call)).not.toContain('get_recent_visits');
-  expect(call.system[0].text).toMatch(/BILLING, PLAN, REPORTS/);
-  expect(call.system[0].text).not.toMatch(/PAST VISITS:|COMPANY FACTS|PESTS BACK BETWEEN VISITS/);
   expect(toolNames(call)).not.toContain('offer_reservice');
+  expect(toolNames(call)).toContain('get_recent_visits');
+  expect(toolNames(call)).toContain('request_email_change');
+  expect(call.system[0].text).toMatch(/BILLING, PLAN, REPORTS/);
+  expect(call.system[0].text).not.toMatch(/CHARGES AND PAYMENTS:|PESTS BACK BETWEEN VISITS/);
 });
 
 test('a portal reply with no button tool carries no actions field', async () => {

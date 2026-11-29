@@ -2,7 +2,6 @@ const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
 const express = require('express');
 const crypto = require('crypto');
 const { estimateOfferVersion, annualPlanOfferFingerprint } = require('../services/estimate-offer-version');
-const { gateEnvValue } = require('../config/feature-gates');
 const { estimateNeverIssued, estimateHasBahiaLawn } = require('../services/estimate-bahia-review');
 const { legacyAutofillPriceReasons, rowHeldForLegacyAutofillPrice } = require('../services/estimate-legacy-autofill-hold');
 const { satellitePalmCountToConfirm } = require('../services/estimator-engine/lookup-palm-review');
@@ -979,6 +978,8 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): same replay freeze.
   const priorTermiteBaitPct = require('../services/estimate-floor-signal-replay').savedLegacyTermiteBaitPercentDiscountSignal(estimateData).legacyTermiteBaitPercentDiscount;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyTermiteBaitPercentDiscount', priorTermiteBaitPct);
+  const priorLawnMinRaise = require('../services/estimate-floor-signal-replay').savedLegacyLawnMinRaiseListSignal(estimateData).legacyLawnMinRaiseList;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyLawnMinRaiseList', priorLawnMinRaise);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
   // recomputes them from those rows and its own answer stands.
@@ -1044,6 +1045,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     Object.assign(sendSnapshot, priorNoYear1PrepayStamp);
     sendSnapshot.legacyLawnOneLane = priorLawnOneLane === true;
     sendSnapshot.legacyTermiteBaitPercentDiscount = priorTermiteBaitPct === true;
+    sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     // Carry the frozen one-time pest evidence onto the new bundle when there were no rows to recompute it from (never frozen -> absent).
     if (!rebuildHasPestRows) {
       for (const [key, value] of Object.entries(priorMarkers)) {
@@ -1525,6 +1527,50 @@ router.post('/', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/second-look — read-only ranked preview of eligible
+// expired residential non-termite estimates for the weekly approve-first
+// Second-Look check-in queue. Protected by router-level adminAuthenticate +
+// requireAdmin above; safe while GATE_ESTIMATE_SECOND_LOOK is off (gateLive: false).
+router.get('/second-look', async (req, res, next) => {
+  try {
+    const { listSecondLookCandidates } = require('../services/estimate-second-look');
+    const result = await listSecondLookCandidates({
+      limit: req.query.limit,
+      lookbackDays: req.query.lookbackDays ?? req.query.lookback_days,
+      cooldownDays: req.query.cooldownDays ?? req.query.cooldown_days,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/estimates/second-look/approve — approve and send Second-Look
+// emails for selected expired estimates (silently extends each quote 14 days,
+// zero SMS, emails via estimate.second_look template). Hard-blocked (409) while
+// GATE_ESTIMATE_SECOND_LOOK is off.
+router.post('/second-look/approve', async (req, res, next) => {
+  try {
+    const { approveAndSendSecondLook } = require('../services/estimate-second-look');
+    const performedBy = req.technician?.email || req.technician?.name || req.technicianId || 'admin';
+    const result = await approveAndSendSecondLook({
+      estimateIds: req.body?.estimateIds,
+      performedBy,
+      batchKey: req.body?.batchKey,
+    });
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({
+        success: false,
+        gateOff: Boolean(result.gateOff),
+        error: result.error,
+      });
+    }
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // PUT /api/admin/estimates/:id — revise an existing estimate in place. Same
 // body + server-authoritative pricing pipeline as create, but the row keeps
 // its id/token/status/expiry/linkage so the link the customer already has
@@ -1636,6 +1682,22 @@ router.get('/customer-spend/:customerId', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function operatorFirstVisitDiscountForEditSource(estData, techRole) {
+  if (techRole !== 'admin') return null;
+  const fvd = require('../services/estimate-first-visit-discount').normalizeFirstVisitDiscount(estData?.firstVisitDiscount);
+  if (!fvd) return null;
+  return { amount: fvd.amount, label: fvd.label, internalReason: fvd.internalReason || '' };
+}
+
+function operatorSetupFeeWaiverForEditSource(estData, techRole) {
+  if (techRole !== 'admin') return null;
+  if (estData?.move && typeof estData.move === 'object') return null;
+  const adj = estData?.operatorPriceAdjustment;
+  if (!adj || typeof adj !== 'object' || adj.waiveSetupFee !== true) return null;
+  if (require('../services/returning-setup-fee-waiver').returningSetupFeeWaiverOf(estData)) return null;
+  return { waived: true, internalReason: String(adj.internalReason || '').trim() };
+}
+
 // GET /api/admin/estimates/:id/edit-source — everything the estimate builder
 // needs to reopen an existing estimate for in-place editing: the saved builder
 // inputs + engine profile (when the estimate was authored in the builder), the
@@ -1738,6 +1800,10 @@ router.get('/:id/edit-source', async (req, res, next) => {
       moveEstimate: estData.move && typeof estData.move === 'object'
         ? { moveId: estData.move.moveId || null, moveOutDate: estData.move.moveOutDate || null, moveInDate: estData.move.moveInDate || null }
         : null,
+      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole),
+      // Admin manual $99 setup-fee waiver (distinct from move & returning-customer
+      // automatic waivers), so the builder reopens with its checkbox and reason seeded.
+      operatorSetupFeeWaiver: operatorSetupFeeWaiverForEditSource(estData, req.techRole),
       addressUnverified: estData.addressUnverified === true
         ? {
           reason: String(estData.addressUnverifiedFlag?.reason || 'County records could not confirm this house number.').slice(0, 600),
@@ -4966,7 +5032,7 @@ router.get('/:id/proposal', async (req, res, next) => {
       totals: computeProposalTotals(proposal),
       suggestedTaxRate,
       suggestedTaxSource,
-      bidToolsEnabled: gateEnvValue('GATE_COMMERCIAL_BID_BUILDER'),
+      bidToolsEnabled: true,
       // GATE_COMMERCIAL_AUTOPAY: the builder offers Auto Pay as the payment term (and prefills it).
       commercialAutopayEnabled: require('../config/feature-gates').commercialAutopayLive(),
       // GATE_BUILDING_USE_TAX: a residential building use means bills carry no tax only while it is on (tax-calculator.js
@@ -5097,16 +5163,6 @@ router.put('/:id/proposal', async (req, res, next) => {
     // Programs-only callers may omit buildings entirely — normalize once
     // and use the array everywhere (pre-push codex P1: undefined.some threw).
     const incomingBuildings = Array.isArray(incoming.buildings) ? incoming.buildings : [];
-    if (!gateEnvValue('GATE_COMMERCIAL_BID_BUILDER')) {
-      const savedUnits = new Map(savedProposal.buildings.flatMap((building) => building.lineItems.map((line) => [line.id, line.unit || null])));
-      const incomingLines = incomingBuildings.flatMap((building) => building.lineItems || building.line_items || []);
-      const omittedIdentifiers = [...savedUnits.values()].some(Boolean) && incomingLines.some((line) => !line.id);
-      const unitsChanged = omittedIdentifiers || incomingLines.some((line) => (line.unit || null) !== (savedUnits.get(line.id) || null));
-      if (Object.hasOwn(req.body || {}, 'projectCosting') || unitsChanged
-        || (incoming.validThrough || null) !== (savedProposal.validThrough || null)) {
-        return res.status(409).json({ error: 'Bid authoring is currently disabled. Reload the proposal before editing; saved bid units, costs and validity dates remain in place.' });
-      }
-    }
     const hasBuildings = incomingBuildings.length > 0;
     const incomingPrograms = Array.isArray(incoming.programs) ? incoming.programs : null;
     const hasPrograms = Boolean(incomingPrograms && incomingPrograms.length);
@@ -5691,7 +5747,6 @@ const bidFormUpload = require('multer')({
   limits: { fileSize: 12 * 1024 * 1024, files: 1, fields: 1, fieldSize: 64 * 1024 },
 }).single('sourcePdf');
 router.post('/:id/proposal/bid-form.pdf', (req, res, next) => {
-  if (!gateEnvValue('GATE_COMMERCIAL_BID_BUILDER')) return res.status(404).json({ error: 'Not found' });
   bidFormUpload(req, res, (err) => err ? res.status(400).json({ error: 'Upload one original PDF up to 12 MB, with the form options.' }) : next());
 }, async (req, res, next) => {
   try {
@@ -7029,6 +7084,8 @@ router._internals = {
   smtpFallbackAllowed,
   resolveEstimateStatusPatch,
   applyEstimateSearchFilter,
+  operatorFirstVisitDiscountForEditSource,
+  operatorSetupFeeWaiverForEditSource,
 };
 
 module.exports = router;

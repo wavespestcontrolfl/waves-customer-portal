@@ -17,7 +17,7 @@ describe('lawnPhotoAlt', () => {
   });
 
   it('the strip image and caption both read the pick', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/pages/ReportViewPage.jsx'), 'utf8');
+    const source = readFileSync(resolve(process.cwd(), 'src/components/report/panels/LegacyLawnPanels.jsx'), 'utf8');
     expect(source).toContain('alt={lawnPhotoAlt(photo)}');
     expect(source).toContain('photo.labelPicked || photo.zoneLabel');
   });

@@ -37,6 +37,7 @@ const { leadBookingZone } = require('../services/slot-zone');
 const { violatesTravelGap, travelGapEnabled, customerFacingBufferMinutes, requiredGapMinutes, effectiveEndMinutes } = require('../services/scheduling/travel-gap');
 const { expectedMinutesForServices } = require('../services/scheduling/expected-service-minutes');
 const { loadPackingAnchors } = require('../services/scheduling/packing-geometry');
+const { capExpectedMinutesWithRamp } = require('../services/scheduling/tech-ramp');
 
 // Series-creator owner-move guard (Codex #4716 r3 P1): shared by every
 // post-commit recurring-series creator in this file (the quarterly pest
@@ -182,7 +183,8 @@ const {
   CUSTOMER_HOUR_GRID, pastCustomerLastStart, customerWindowAdmits, refreshCustomerBookingWindowConfig,
 } = require('../services/scheduling/customer-windows');
 const { violatesSelfServeNotice } = require('../services/scheduling/self-serve-notice');
-const { reserviceRankAfterNewLive, bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
+const { travelGapArrivalGraceMinutes } = require('../services/scheduling/travel-gap');
+const { bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
 const { multiTechConfirmLive } = require('../config/feature-gates');
 const {
   bookArrivalGraceMinutes, delayWithinGrace, bookGapAdmits, bookClashesWaivable,
@@ -344,8 +346,7 @@ function keepsClaimedSlot(existing, reserviceRankActive, slot, startMin) {
 }
 
 function compareRankedSlots(a, b) {
-  // Rain fit first (GATE_CUSTOMER_RAIN_RANK; every candidate is tier 0 with
-  // the gate off, so this key is inert): customer-rain-rank.js.
+  // Rain fit first (customer-rain-rank.js).
   const rain = rainTierDiff(a, b);
   if (rain !== 0) return rain;
   const scoreA = a[BLOCK_RANK_SCORE] ?? a.score ?? a.rank ?? 999999;
@@ -416,9 +417,9 @@ function curateSlots(candidates, today, count = 4) {
   return picks.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time).localeCompare(String(b.start_time)));
 }
 
-// Re-service ranking profile (GATE_RESERVICE_RANK_AFTER_NEW, owner ruling
-// 2026-09-24: "prefer new customers over existing — new-customer bookings
-// get first pick of open time; re-service/callback pickers rank after").
+// Re-service ranking profile (owner ruling 2026-09-24: "prefer new customers
+// over existing — new-customer bookings get first pick of open time;
+// re-service/callback pickers rank after").
 // Values are minutes-equivalent, the same units as compareRankedSlots'
 // `score` (detour minutes + 0.5/day-out — scheduling/find-time.js), so they
 // combine with it directly.
@@ -509,13 +510,12 @@ function claimDisplaces(candidate, existing, rank, heldRank) {
   return reserviceCandidateOutranks(candidate, existing);
 }
 
-// Whether the re-service rank profile actually applies (the gate AND the
-// caller's opt-in). A plain function so every top-level call site is a
-// single non-branching assignment — keeps the branch itself out of
-// buildBookingAvailability's own complexity count (origin/main parity,
-// Codex r2 P2 on #4926).
+// Whether the re-service rank profile applies (`rankProfile === 'reservice'`).
+// A plain function so every top-level call site is a single non-branching
+// assignment — keeps the branch itself out of buildBookingAvailability's own
+// complexity count (origin/main parity, Codex r2 P2 on #4926).
 function reserviceRankIsActive(rankProfile) {
-  return rankProfile === 'reservice' && reserviceRankAfterNewLive();
+  return rankProfile === 'reservice';
 }
 
 // Effective stops_that_day for the re-service ranking penalty ONLY (never
@@ -672,11 +672,7 @@ function applyReserviceProfile({ rankProfile, candidates, today, totalFeasible, 
   }
 
   // Spread straight into buildBookingAvailability's return value ({} when
-  // inactive) — the client (ScheduleFlowPage.jsx) keys its "keep the ranked
-  // strip after an AI search" exception on this flag rather than on
-  // flow==='reservice', so the kill switch (GATE_RESERVICE_RANK_AFTER_NEW
-  // off) restores the old UI even on the reservice route (pre-push audit
-  // r3 P1 on #4926). Building it here (a plain object, no branch in
+  // inactive). Building it here (a plain object, no branch in
   // buildBookingAvailability itself) keeps that function's own complexity
   // at origin/main parity.
   const rankProfileFields = active ? { rank_profile: 'reservice' } : {};
@@ -1161,7 +1157,7 @@ router.get('/config', async (req, res, next) => {
       // (GATE_BOOK_PREFERRED_TIME) — fail-closed dark-ship flag; the POST
       // route also answers 404 while off.
       preferred_time: bookPreferredTimeLive(),
-      advance_days_min: config.advance_days_min ?? 1,
+      advance_days_min: config.advance_days_min ?? 0,
       advance_days_max: config.advance_days_max ?? 14,
       slot_duration_minutes: config.slot_duration_minutes ?? 60,
       day_start: config.day_start || '08:00',
@@ -1250,10 +1246,10 @@ function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
 // (scheduling/customer-windows.js); noon is a normal hour.
 const OPEN_DAY_WINDOWS = CUSTOMER_HOUR_GRID;
 
-// Rain chips (GATE_BOOKING_RAIN_CHIPS): office point for the NWS daily rain
-// outlook. Rain is a DAILY value on these surfaces, and SWFL storm systems
-// are regional — one office-point lookup covers the whole service area
-// without leaking per-customer coordinates into a weather API call chain.
+// Rain chips: office point for the NWS daily rain outlook. Rain is a DAILY
+// value on these surfaces, and SWFL storm systems are regional — one
+// office-point lookup covers the whole service area without leaking
+// per-customer coordinates into a weather API call chain.
 const RAIN_OFFICE_POINT = { lat: 27.4217, lng: -82.4065 };
 
 function inTimeOfDay(startTimeHHMM, timeOfDay) {
@@ -1391,7 +1387,7 @@ async function resolveOfferCoords({
 // read-only quoting tools) share one source of truth for the config window.
 async function loadBookingConfig() {
   return (await db('booking_config').first()) || {
-    advance_days_min: 1, advance_days_max: 14,
+    advance_days_min: 0, advance_days_max: 14,
     slot_duration_minutes: 60,
     day_start: '08:00', day_end: '18:00',
     max_self_books_per_day: 3,
@@ -1671,7 +1667,7 @@ function validateBookingSlotDate(slotDateStr, config = {}, now = new Date()) {
   if (!isRealCalendarDate(slotDateStr)) {
     return 'That date isn\'t a real calendar day — please pick another.';
   }
-  const minDate = etDateString(addETDays(now, config.advance_days_min ?? 1));
+  const minDate = etDateString(addETDays(now, config.advance_days_min ?? 0));
   const maxDate = etDateString(addETDays(now, MAX_BOOKING_HORIZON_DAYS));
   if (slotDateStr < minDate) {
     return 'That date is no longer open for online booking — please pick a later day.';
@@ -1767,7 +1763,13 @@ function bookSlotGrace(graceBuild, slot) {
 // same rule the commit applies via bookClashesWaivable — everything else is
 // the unchanged strict violatesTravelGap.
 function travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied }) {
-  if (!graceBuild || !(slotGrace > 0)) return violatesTravelGap(candidateEntity, dayOccupied);
+  if (!graceBuild || !(slotGrace > 0)) {
+    return violatesTravelGap(candidateEntity, dayOccupied, {
+      arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
+      technicianId: slot?.technician?.id || null,
+      requireAssignedTech: true,
+    });
+  }
   return !bookGapAdmits(candidateEntity, dayOccupied, {
     technicianId: slot.technician.id, grace: slotGrace, arrivalDelayMinutes: slot.arrival_delay_minutes,
   });
@@ -1860,8 +1862,7 @@ function crewSlots(slots, crew) {
 // voice-agent callers (relay-tools.js, relay-booking.js) deliberately leave
 // this false — the call agent is unaffected by the notice rule.
 // `rankProfile`: opt-in, unset for every caller except reservice-public.js
-// (which always passes 'reservice'). Only takes effect when
-// GATE_RESERVICE_RANK_AFTER_NEW is also live — see applyReserviceProfile,
+// (which always passes 'reservice'). See applyReserviceProfile,
 // which owns every decision this profile makes (curateReserviceStrip's
 // packed-first, at-most-3, latency-guarded strip and the is_best_fit
 // lookup), so this function itself carries none of that branching. It only
@@ -1964,25 +1965,23 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // reads a fresh config row on every request — the exact offer/commit
   // parity break this predicate exists to prevent (push-audit P1 on #4663).
   await refreshCustomerBookingWindowConfig();
-  // Rain chips (GATE_BOOKING_RAIN_CHIPS): kick off ONE bounded office-point
-  // daily outlook so it overlaps the slot computation; stamped onto days/slots
-  // just before the return. Bounded + cached + fail-open in the service (null
-  // → nothing stamped, payload keeps today's exact shape); the extra .catch is
-  // belt-and-braces — weather decoration must never break or delay availability.
-  // `paidLookups: false` (availabilityForPin's read-only caller) reads no
-  // forecast at all: the service's backup is the paid Open-Meteo key.
-  const { isEnabled } = require('../config/feature-gates');
-  const rainOutlookPromise = paidLookups !== false && isEnabled('bookingRainChips')
+  // Rain chips: kick off ONE bounded office-point daily outlook so it overlaps
+  // the slot computation; stamped onto days/slots just before the return.
+  // Bounded + cached + fail-open in the service (null → nothing stamped); the
+  // extra .catch is belt-and-braces — weather decoration must never break or
+  // delay availability. `paidLookups: false` (availabilityForPin's read-only
+  // caller) reads no forecast at all: the service's backup is the paid
+  // Open-Meteo key.
+  const rainOutlookPromise = paidLookups !== false
     ? require('../services/weather-forecast')
       .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
       .catch(() => null)
     : null;
 
-  // Rain ranking (GATE_CUSTOMER_RAIN_RANK, dark): a tier per candidate just
-  // before the sort. The booking's rain fit and the forecast are read only
-  // once a candidate inside the next 3 dates exists. Today's order with the
-  // gate off, under the re-service profile, with `paidLookups: false` (no
-  // forecast, as for the rain chips above), or on any failure.
+  // Rain ranking: a tier per candidate just before the sort. The booking's
+  // rain fit and the forecast are read only once a candidate inside the next
+  // 3 dates exists. Today's order under the re-service profile, with
+  // `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
     serviceIdentity, serviceLabels, lat, lng, today, skip: paidLookups === false || reserviceRankIsActive(rankProfile), db,
@@ -2220,12 +2219,13 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       // bookGapAdmits instead — the SAME rule createSelfBooking's commit
       // probe applies (bookClashesWaivable) — which waives ONLY the buffer
       // against the previous assigned committed stop, within grace.
+      const mirrorExpectedMinutes = capExpectedMinutesWithRamp(candidateExpectedMinutes, slot.ramp_extra_minutes, duration);
       const candidateEntity = {
-        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       };
       if (dayOccupied && travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied })) return;
       idleMinutes = idleMinutesAgainst(dayOccupied, startMin, endMin, {
-        lat, lng, durationMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        lat, lng, durationMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       });
     }
     const startTime = fmt(startMin);
@@ -2454,7 +2454,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
 // horizon a caller-supplied range is clamped to.
 function bookingOfferWindow(config, today) {
   return {
-    minDate: etDateString(addETDays(today, config.advance_days_min ?? 1)),
+    minDate: etDateString(addETDays(today, config.advance_days_min ?? 0)),
     maxDate: etDateString(addETDays(today, MAX_BOOKING_HORIZON_DAYS)),
     defaultTo: etDateString(addETDays(today, config.advance_days_max ?? 14)),
   };
@@ -2642,7 +2642,7 @@ router.get('/availability', requireSelfBookingEnabled, availabilityLimiter, vali
     } = req.query;
 
     const config = (await db('booking_config').first()) || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       slot_duration_minutes: 60,
       day_start: '08:00', day_end: '18:00',
       max_self_books_per_day: 3,
@@ -2760,7 +2760,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
     if (cleanQuery.length > 500) return res.status(400).json({ error: 'query too long' });
 
     const config = (await db('booking_config').first()) || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       slot_duration_minutes: 60,
       day_start: '08:00', day_end: '18:00',
       max_self_books_per_day: 3,
@@ -2784,7 +2784,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
     const { parseWhen, summarizeWindow } = require('../services/scheduling/parse-when');
     const when = await parseWhen(cleanQuery, {
       now: today,
-      minDaysOut: config.advance_days_min ?? 1,
+      minDaysOut: config.advance_days_min ?? 0,
       maxDaysOut: MAX_BOOKING_HORIZON_DAYS,
       defaultWindowDays: config.advance_days_max ?? 14,
     });
@@ -2912,6 +2912,19 @@ const ADDRESS_UNVERIFIED_REFUSAL = () => ({
   code: 'ADDRESS_UNVERIFIED',
   error: 'County records could not confirm this house number. Our office will verify the address with you before scheduling.',
 });
+
+// Every self-booked visit anchors to the customer's saved property when it has
+// exactly one active property (never guessed on multi-property accounts, and
+// never overriding a stamp that already carries a property or its own street).
+// Without this the visit lands with a blank property_id and stays invisible to
+// property-keyed routing/hygiene until a human links it.
+async function selfBookingPropertyId(trx, { customerId, sourceEstimateId, stamp }) {
+  if (!(await trx.schema.hasColumn('scheduled_services', 'property_id'))) return null;
+  const target = { customer_id: customerId, source_estimate_id: sourceEstimateId || null, ...(stamp || {}) };
+  const cols = { property_id: true, source_estimate_id: true, service_address_line1: true };
+  await require('../services/customer-properties').anchorSoleProperty(target, cols, trx);
+  return target.property_id || null;
+}
 
 async function createSelfBooking(payload = {}) {
     const {
@@ -4768,6 +4781,9 @@ async function createSelfBooking(payload = {}) {
           // Same credit buildBookingAvailability offered this window under.
           // expectedIdentity: consultation page only (#4737 r1 P2).
           expectedMinutes: await bookingExpectedMinutes(trx, serviceKey, duration, callbackVisit?.expectedIdentity || null),
+          allowArrivalGrace: true,
+          serviceType: resolvedServiceType,
+          isCallback: Boolean(callbackVisit),
         },
       });
       // GATE_BOOK_ARRIVAL_GRACE: waive ONLY the graced offer's previous-side
@@ -4869,6 +4885,9 @@ async function createSelfBooking(payload = {}) {
         err.code = 'SLOT_TAKEN';
         throw err;
       }
+      const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
+        customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
+      });
       const [scheduledRow] = await trx('scheduled_services').insert({
         // A geocoded fallback has no customer pin to inherit. Persist the
         // exact checked pair and its address on THIS visit, not the profile.
@@ -4878,6 +4897,7 @@ async function createSelfBooking(payload = {}) {
           ? { source_estimate_generation: sourceEstimateGeneration }
           : {}),
         customer_id: custId,
+        ...(selfBookingPropertyAnchor ? { property_id: selfBookingPropertyAnchor } : {}),
         technician_id: technician_id || null,
         scheduled_date: slotDateStr,
         window_start: slot_start,
@@ -7989,8 +8009,7 @@ module.exports._internals = {
   bookingOfferLocationKey,
   idleMinutesAgainst,
   BOOKING_FUNNEL_SERVICE_DURATIONS,
-  // Re-service rank profile (GATE_RESERVICE_RANK_AFTER_NEW) primitives,
-  // exported for direct unit coverage.
+  // Re-service rank profile primitives, exported for direct unit coverage.
   compareRankedSlots,
   curateSlots,
   reserviceAdjustedScore,

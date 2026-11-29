@@ -5930,6 +5930,12 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       measurements: boraCareMeasurements,
     };
   }
+  if (sel.has('FIRE_ANT')) {
+    services.fireAnt = { areaSqFt: o.fireAntAreaSqFt };
+  }
+  if (sel.has('TICK_CONTROL')) {
+    services.tickControl = { areaSqFt: o.tickAreaSqFt, visits: o.tickVisits };
+  }
   if (sel.has('PRESLAB')) {
     services.preSlabTermiticide = {
       productKey: o.preslabProductKey || o.preSlabProductKey || o.productKey || 'termidor_sc',
@@ -6441,7 +6447,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
 
 router.post('/calculate-estimate', async (req, res) => {
   try {
-    const { profile, selectedServices, options, lead } = req.body;
+    const { profile, selectedServices, options, lead, operatorSetupFeeWaiver, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });
     const turfConfirmation = needsTurfManualConfirmation(profile, selectedServices || [], options || {});
     if (turfConfirmation) {
@@ -6456,6 +6462,33 @@ router.post('/calculate-estimate', async (req, res) => {
     const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
     if (pricingEngine.needsSync && pricingEngine.needsSync()) {
       await pricingEngine.syncConstantsFromDB();
+    }
+    const FirstVisitDiscount = require('../services/estimate-first-visit-discount');
+    let previewFirstVisitDiscount = null;
+    if (operatorFirstVisitDiscount !== undefined && operatorFirstVisitDiscount !== null) {
+      if (req.techRole !== 'admin') {
+        return res.status(403).json({ error: 'Only an admin can apply a first-visit discount.' });
+      }
+      if (typeof operatorFirstVisitDiscount !== 'object') {
+        return res.status(400).json({ error: 'Enter a valid amount and internal reason for the first-visit discount.' });
+      }
+      previewFirstVisitDiscount = FirstVisitDiscount.normalizeFirstVisitDiscount(operatorFirstVisitDiscount, { requireReason: true });
+      if (!previewFirstVisitDiscount) {
+        return res.status(400).json({ error: 'Enter a valid amount and internal reason for the first-visit discount.' });
+      }
+    }
+    // Admin manual $99 WaveGuard setup-fee waiver preview (owner 2026-11-29).
+    // Mirrors the save path (admin-estimate-persistence sanitizeClientSetupFeeWaivers):
+    // admin-only, requires a non-empty internal reason, and zeroes the fee before mapping.
+    let manualSetupFeeWaived = false;
+    if (operatorSetupFeeWaiver && operatorSetupFeeWaiver.waiveSetupFee === true) {
+      if (req.techRole !== 'admin') {
+        return res.status(403).json({ error: 'Only an admin can waive the WaveGuard setup fee.' });
+      }
+      if (!String(operatorSetupFeeWaiver.internalReason || '').trim()) {
+        return res.status(400).json({ error: 'Enter an internal reason to waive the WaveGuard setup fee.' });
+      }
+      manualSetupFeeWaived = true;
     }
     // Moving PR B1 (GATE_MOVING_ESTIMATE): a new-home estimate previews with
     // the $99 setup fee waived, exactly as its save stamps it (owner Q2). The
@@ -6500,6 +6533,13 @@ router.post('/calculate-estimate', async (req, res) => {
       evidence = await resolveCalculateQualifyingEvidence(options || {});
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+      if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
+        const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');
+        v1Input.verifiedActiveMonthlyCommercialPestPlan = await hasActiveMonthlyCommercialPestPlan(
+          require('../models/db'),
+          String(options.existingCustomerId),
+        );
+      }
     } catch (lookupErr) {
       return res.status(503).json({
         error: 'Account service lookup is temporarily unavailable — please retry in a moment.',
@@ -6554,16 +6594,29 @@ router.post('/calculate-estimate', async (req, res) => {
     const v1 = require('../services/estimate-flea-size-replay').generateWithFleaRecord(pricingEngine.generateEstimate, v1Input, fleaRecord);
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
-    if (moveSetupFeeWaived) {
+    const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;
+    if (setupFeeWaivedByOperatorOrMove) {
       Returning.waiveSetupFeeOnEngineResult(v1);
     }
-    // The same decision the save-time recompute makes, on the same server-priced plan (a move's waiver already
-    // covers the fee). The tool shows the reason; the dates are for an admin only (this router admits technicians).
+    // The same decision the save-time recompute makes, on the same server-priced plan (a move's or
+    // explicit staff waiver already covers the fee). The tool shows the reason; dates are admin-only.
     const { mapped, waiver: returningWaiver } = Returning.mapWithReturningWaiver(
-      v1, mapV1ToLegacyShape, { history: moveSetupFeeWaived ? null : returningVisitHistory },
+      v1, mapV1ToLegacyShape, { history: setupFeeWaivedByOperatorOrMove ? null : returningVisitHistory },
     );
     if (moveSetupFeeWaived) mapped.moveSetupFeeWaived = true;
+    if (
+      manualSetupFeeWaived
+      && !moveSetupFeeWaived
+      && v1Input.recurringCustomer !== true
+      && !(Array.isArray(v1Input.priorQualifyingServices) && v1Input.priorQualifyingServices.length > 0)
+      && require('../services/estimate-converter').recurringMixHasMembershipFeeService(mapped?.recurring?.services || [])
+    ) {
+      mapped.operatorSetupFeeWaived = true;
+    }
     if (returningWaiver) mapped.returningSetupFeeWaiver = req.techRole === 'admin' ? returningWaiver : { rule: returningWaiver.rule };
+    if (previewFirstVisitDiscount) {
+      FirstVisitDiscount.applyFirstVisitDiscountToMappedResult(mapped, previewFirstVisitDiscount);
+    }
     // Good / Better / Best (GATE_ESTIMATE_OFFER_TIERS): tell the estimate tool
     // when this result may be marked for the tier picker, so it can default
     // the option on. Same stored-facts predicate the save applies (plus the
@@ -6590,6 +6643,7 @@ router.post('/calculate-estimate', async (req, res) => {
     // GATE_BORACARE_ATTIC_V2: separate live gate flag so the estimator knows the
     // server gate state independently of whether a reopened quote replayed legacy.
     if (require('../config/feature-gates').boraCareAtticV2Live?.() === true) mapped.boraCareAtticV2 = true;
+    if (require('../config/feature-gates').estimatorNewServicesV1Live?.() === true) mapped.estimatorNewServicesV1 = true;
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

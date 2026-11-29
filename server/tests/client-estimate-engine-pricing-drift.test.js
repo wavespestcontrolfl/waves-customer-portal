@@ -621,7 +621,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(generate).toContain('bedbugPrepStatus: form.bedbugPrepStatus');
     expect(generate).toContain('bedbugOccupancyType: form.bedbugOccupancyType');
     expect(generate).toContain('fetch("/api/admin/estimator/calculate-estimate"');
-    expect(generate).toContain('body: JSON.stringify({ profile, selectedServices, options, lead })');
+    expect(generate).toMatch(/body:\s*JSON\.stringify\(\{\s*profile,\s*selectedServices,\s*options,\s*lead\b/);
 
     // A positive server-request check alone would still pass if a rejected
     // request fell back to the deprecated client calculator. Keep the live
@@ -795,6 +795,6 @@ describe('deprecated client estimator pricing drift guards', () => {
     const generate = adminToolViewSource.slice(generateAt, saveAt);
     expect(generate).toContain('existingCustomerId: existingCustomerMatch?.id || form.customerId || null');
     expect(generate).toContain('fetch("/api/admin/estimator/calculate-estimate"');
-    expect(generate).toContain('body: JSON.stringify({ profile, selectedServices, options, lead })');
+    expect(generate).toMatch(/body:\s*JSON\.stringify\(\{\s*profile,\s*selectedServices,\s*options,\s*lead\b/);
   });
 });

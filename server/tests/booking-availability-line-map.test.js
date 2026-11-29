@@ -135,12 +135,6 @@ describe('buildBookingAvailability — serviceLines (line map live)', () => {
   });
 
   describe('re-service profile (displacement rule)', () => {
-    const GATE = 'GATE_RESERVICE_RANK_AFTER_NEW';
-    const withGate = async (fn) => {
-      const previous = process.env[GATE];
-      process.env[GATE] = 'true';
-      try { return await fn(); } finally { if (previous === undefined) delete process.env[GATE]; else process.env[GATE] = previous; }
-    };
     // The gap technician has a stop that day (a packed day), the home technician has none: the
     // profile would displace the home technician's empty-day slot at 10:00.
     const slots = () => [slotOf('tech-home', '10:00', { score: 5 }), slotOf('tech-gap', '10:00', { score: 5, stops_that_day: 2 })];
@@ -148,13 +142,13 @@ describe('buildBookingAvailability — serviceLines (line map live)', () => {
 
     test('without the line rule the packed gap day displaces the empty home day (the control)', async () => {
       loadPackingAnchors.mockResolvedValue([anchor]);
-      const result = await withGate(() => build(slots(), { rankProfile: 'reservice' }));
+      const result = await build(slots(), { rankProfile: 'reservice' });
       expect(offers(result)).toEqual(['10:00:tech-gap']);
     });
 
     test('with the line rule the gap technician cannot displace the home technician', async () => {
       loadPackingAnchors.mockResolvedValue([anchor]);
-      const result = await withGate(() => build(slots(), { rankProfile: 'reservice', serviceLines: ['general'] }));
+      const result = await build(slots(), { rankProfile: 'reservice', serviceLines: ['general'] });
       expect(offers(result)).toEqual(['10:00:tech-home']);
     });
   });

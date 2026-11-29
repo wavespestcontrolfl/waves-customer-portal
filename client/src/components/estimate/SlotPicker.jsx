@@ -12,7 +12,9 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import WavesAIScheduleSearch from '../booking/WavesAIScheduleSearch';
-import SchedulePicker, { pickerDayLabel, pickerRange } from '../booking/SchedulePicker';
+import SchedulePicker, {
+  PickerBestTimes, SchedulePickerStyles, pickerDayLabel, pickerRange, rankBestTimes,
+} from '../booking/SchedulePicker';
 import { estimateCard, ESTIMATE_INNER_SHADOW } from './cardStyles';
 import {
   glassCopyActive,
@@ -214,6 +216,7 @@ export default function SlotPicker({
   const [pickedDateFocused, setPickedDateFocused] = useState(false);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
+  const [moreTimesToggled, setMoreTimesToggled] = useState(null);
   const latestPickedRequestRef = useRef(0);
   const pickedDateInputId = useId();
   // Glass copy pack (PR B) — availability-first phrasing.
@@ -323,6 +326,7 @@ export default function SlotPicker({
     setPickedData(null);
     setPickedError(false);
     setPickedLoading(false);
+    setMoreTimesToggled(null);
     latestPickedRequestRef.current += 1;
     setSearchResetKey((k) => k + 1);
     const params = new URLSearchParams();
@@ -470,6 +474,7 @@ export default function SlotPicker({
     setPickedError(false);
     setPickedDay(null);
     setPickedLoading(false);
+    setMoreTimesToggled(null);
     selectSlot(null);
   };
 
@@ -545,7 +550,7 @@ export default function SlotPicker({
   const availability = toAvailability(gridSlots, rangeBounds);
   // The API lists are engine-ordered (soonest / route-optimal first) — the
   // top three feed the picker's "Our best times" strip.
-  // display_tier (GATE_CUSTOMER_RAIN_RANK): the server's rain tier for a slot
+  // display_tier: the server's rain tier for a slot
   // it moved behind drier ones; the strip sorts by it first, so its
   // nearby-first re-sort cannot lift a wet slot back up.
   // Look-ahead slots keep date order: the tier (the strip's first sort key) is their position.
@@ -562,14 +567,23 @@ export default function SlotPicker({
     ? <>No open times then. {callUs} and we&apos;ll fit you in.</>
     : <>No open slots in the next 14 days — try searching a specific date below, or {callUs} and we&apos;ll fit you in.</>;
 
+  const websiteTopPicks = website && rankedSlots
+    ? rankBestTimes(rankedSlots, availability.days).slice(0, 3)
+    : [];
+  const collapseWebsitePicker = website && websiteTopPicks.length > 0 && !activePayload && !pickedDate && !pickedLoading && !pickedError;
+  const selectedOutsideTopPicks = Boolean(
+    collapseWebsitePicker && selectedSlotId && !websiteTopPicks.some(({ s }) => s.slotId === selectedSlotId),
+  );
+  const showMoreTimes = collapseWebsitePicker ? (moreTimesToggled ?? selectedOutsideTopPicks) : true;
+
   const picker = (
     <>
-      {view.notice ? <div style={{ fontSize: 14, color: W.textBody, marginBottom: 12 }}>{view.notice}</div> : null}
-      <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={!!activePayload} answer={data} slots={shownSlots} />
+      {!collapseWebsitePicker && view.notice ? <div style={{ fontSize: 14, color: W.textBody, marginBottom: 12 }}>{view.notice}</div> : null}
+      {!collapseWebsitePicker ? <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={!!activePayload} answer={data} slots={shownSlots} /> : null}
       <SchedulePicker
         frame="inner"
         availability={availability}
-        rankedSlots={rankedSlots}
+        rankedSlots={collapseWebsitePicker ? null : rankedSlots}
         selectedDate={pickedDay}
         onSelectDay={(date) => { setPickedDay(date); selectSlot(null); }}
         selectedSlot={pickerSelected}
@@ -585,6 +599,37 @@ export default function SlotPicker({
       />
     </>
   );
+
+  const websiteTopPicker = collapseWebsitePicker ? (
+    <>
+      <SchedulePickerStyles />
+      {view.notice ? <div style={{ fontSize: 14, color: W.textBody, marginBottom: 12 }}>{view.notice}</div> : null}
+      <NoTimeSoonNote blocked={blocked || !!firstVisitFrom} searching={false} answer={data} slots={shownSlots} />
+      <PickerBestTimes
+        frame="inner"
+        slots={rankedSlots}
+        days={availability.days}
+        selectedSlot={pickerSelected}
+        formatWhen={(slot, day) => `${day.fullDate} · ${formatSlotDate(slot.date, slot.windowStart).window}`}
+        onPick={(slot, day) => {
+          setPickedDay(day.date);
+          selectSlot({ ...slot, date: day.date, fullDate: day.fullDate });
+        }}
+        // Look-ahead picks are the soonest openings, not route fits: map the
+        // strip's bestTitle/bestIntro (null = hide) onto this component's props.
+        title={view.stripProps.bestTitle}
+        intro={view.stripProps.bestIntro}
+      />
+      <button
+        type="button"
+        className="website-more-times"
+        aria-expanded={showMoreTimes}
+        onClick={() => setMoreTimesToggled(!showMoreTimes)}
+      >
+        {showMoreTimes ? 'Hide extra days & times' : 'See more days & times'}
+      </button>
+    </>
+  ) : null;
 
   // Waves AI search sits above the picker; the 90-day date input below it
   // reaches past the two-week window (same order as /book).
@@ -741,14 +786,19 @@ export default function SlotPicker({
       ) : glass && heldSelection && !glassSlotIsStale(heldSelection) ? (
         <GlassTechChip slotMeta={heldSelection} licenseNumber={licenseNumber} />
       ) : null}
-      {search}
-      {glass && !activePayload && !pickedDate && !pickedLoading ? (
-        <GlassScarcityBadge info={glassScarcityInfo(allSlots, data?.metadata?.firstDayAvailability)} />
+      {websiteTopPicker}
+      {showMoreTimes ? (
+        <>
+          {search}
+          {glass && !activePayload && !pickedDate && !pickedLoading ? (
+            <GlassScarcityBadge info={glassScarcityInfo(allSlots, data?.metadata?.firstDayAvailability)} />
+          ) : null}
+          {pickedLoading ? <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 12 }}>Loading times…</div> : pickedError ? (
+            <PickedDateError error={pickedError} onRetry={() => onPickDate(pickedDate)} />
+          ) : picker}
+          {dateFinder}
+        </>
       ) : null}
-      {pickedLoading ? <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 12 }}>Loading times…</div> : pickedError ? (
-        <PickedDateError error={pickedError} onRetry={() => onPickDate(pickedDate)} />
-      ) : picker}
-      {dateFinder}
     </div>
   );
 }
