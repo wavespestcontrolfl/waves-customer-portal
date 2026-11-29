@@ -1266,6 +1266,7 @@ app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
+app.use('/api/tech/sos', require('./routes/tech-sos'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
 app.use('/api/admin', require('./routes/admin-billing-health'));
