@@ -59,11 +59,20 @@ textarea {
     font-size: 16px !important;
   }
 
-  /* Touch devices: 16px prevents iOS focus zoom and 44px min-height keeps
-     controls usable across booking, estimate, tech, and admin surfaces. */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]),
-  textarea,
-  select {
+  /* Touch devices: default 44px floor with low specificity so taller
+     component textareas (e.g. 96px editors) keep their own min-height. */
+  :where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]), textarea, select) {
+    min-height: max(44px, var(--ui-control-height, 44px));
+  }
+
+  /* Safari home-screen admin: 16px prevents focus zoom, while a 44px control
+     box keeps fields and portaled-dialog actions usable above the home
+     indicator. html.admin-app is mounted by AdminSafariShell (App.jsx) for
+     the whole /admin/* tree, including /admin/login, so this also covers
+     React portals rendered as direct body children. */
+  html.admin-app input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]),
+  html.admin-app textarea,
+  html.admin-app select {
     min-height: max(44px, var(--ui-control-height, 44px)) !important;
     font-size: 16px !important;
   }

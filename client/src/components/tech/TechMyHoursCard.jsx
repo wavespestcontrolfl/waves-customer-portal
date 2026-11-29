@@ -71,8 +71,10 @@ export default function TechMyHoursCard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const latest = useRef(0);
+  const requestedWeekRef = useRef(undefined);
 
   const load = useCallback(async (weekStart) => {
+    requestedWeekRef.current = weekStart;
     const mine = latest.current + 1;
     latest.current = mine;
     setLoading(true);
@@ -110,7 +112,7 @@ export default function TechMyHoursCard() {
           {error && (
             <div role="alert" style={{ color: P.red, fontSize: 14, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <span>{error}</span>
-              <button type="button" disabled={loading} onClick={() => load(data?.weekStart)} style={{ ...actionStyle(loading), flex: '0 0 auto' }}>Retry</button>
+              <button type="button" disabled={loading} onClick={() => load(requestedWeekRef.current)} style={{ ...actionStyle(loading), flex: '0 0 auto' }}>Retry</button>
             </div>
           )}
           {loading && !data && <div role="status" style={{ color: P.muted, fontSize: 14 }}>Loading hours…</div>}

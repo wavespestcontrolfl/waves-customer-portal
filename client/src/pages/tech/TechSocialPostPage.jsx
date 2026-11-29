@@ -188,6 +188,7 @@ export default function TechSocialPostPage() {
   };
 
   const publish = async () => {
+    if (busy) return;
     const platforms = PLATFORMS.filter((p) => selected.has(p.key)).map((p) => p.key);
     if (!platforms.length) { setError('Pick at least one platform.'); return; }
     setBusy('publish'); setError(''); setNotice('');
@@ -319,7 +320,7 @@ export default function TechSocialPostPage() {
               {photo ? <img src={photo.dataUrl} alt="field" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} /> : null}
               <div style={{ fontSize: 13, color: D.muted }}>
                 Google Business posts to <span style={{ color: D.text, fontWeight: 500 }}>{resolvedLocation?.name || '—'}</span>.
-                <button onClick={reset} style={{ ...btn('transparent', D.teal), padding: 0, minHeight: 0, fontSize: 13, marginLeft: 6 }}>Change</button>
+                <button onClick={reset} disabled={!!busy} style={{ ...btn('transparent', D.teal, !!busy), padding: 0, minHeight: 0, fontSize: 13, marginLeft: 6 }}>Change</button>
               </div>
             </div>
           </Card>
@@ -364,7 +365,7 @@ export default function TechSocialPostPage() {
           })}
 
           <div style={{ display: 'grid', gap: 8 }}>
-            <button onClick={publish} disabled={busy === 'publish' || nativeRemaining === 0} style={btn(D.teal, D.white, busy === 'publish' || nativeRemaining === 0)}>
+            <button onClick={publish} disabled={!!busy || nativeRemaining === 0} style={btn(D.teal, D.white, !!busy || nativeRemaining === 0)}>
               {busy === 'publish' ? 'Publishing…' : posted.size > 0 ? 'Publish remaining' : 'Publish selected'}
             </button>
             <button onClick={reset} disabled={!!busy} style={btn('transparent', D.muted, !!busy)}>Start over</button>
