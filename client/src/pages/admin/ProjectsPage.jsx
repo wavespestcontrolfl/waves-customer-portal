@@ -15,6 +15,7 @@ import useDictationPending from "../../hooks/dictationPending";
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from "../../lib/wdoProfileToFindings";
 import {
   INTERNAL_FINDING_KEYS,
+  isWdoFieldVisible,
   redactInspectionFeeCues,
   redactSpecificAmounts,
   resolveFeeValuesForScrub,
@@ -798,7 +799,7 @@ function ProjectPreviewBookingCta({ upcomingAppointment, text }) {
   );
 }
 
-function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment }) {
+function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment, allowBookingCta = true }) {
   const sections = parseProjectRecommendationSections(text);
   const wrapStyle = {
     marginTop: 12,
@@ -819,7 +820,8 @@ function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment }) {
             <div style={{ fontSize: 13, color: "#465569", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
               {section.body}
             </div>
-            {section.heading === "WHAT WE RECOMMEND" &&
+            {allowBookingCta &&
+              section.heading === "WHAT WE RECOMMEND" &&
               shouldShowProjectBookingCta(section.body) && (
                 <ProjectPreviewBookingCta upcomingAppointment={upcomingAppointment} text={section.body} />
               )}
@@ -837,7 +839,7 @@ function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment }) {
       <div style={{ fontSize: 13, color: "#465569", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
         {text}
       </div>
-      {shouldShowProjectBookingCta(text) && (
+      {allowBookingCta && shouldShowProjectBookingCta(text) && (
         <ProjectPreviewBookingCta upcomingAppointment={upcomingAppointment} text={text} />
       )}
     </div>
@@ -862,7 +864,8 @@ function ProjectPreviewPhotoTile({ photo, projectId }) {
     };
   }, [photo.id, projectId]);
 
-  const label = photo.caption || (photo.category || "Service photo").replace(/_/g, " ");
+  const fallbackCategory = (photo.category || "Service photo").replace(/_/g, " ").replace(/\bwdo\b/gi, "WDO");
+  const label = photo.caption || (fallbackCategory.charAt(0).toUpperCase() + fallbackCategory.slice(1));
   return (
     <div
       style={{
@@ -900,7 +903,6 @@ function ProjectPreviewPhotoTile({ photo, projectId }) {
           fontSize: 12,
           fontWeight: 700,
           color: "#1B2C5B",
-          textTransform: "capitalize",
         }}
       >
         {label}
@@ -1014,12 +1016,13 @@ function CustomerProjectReportPreview({
     ? parseSections(String(customerRecommendations))
     : null;
   const suppressFindingsForNarrative = Boolean(aiNarrativeSections)
-    && (project.project_type !== WDO_TYPE || Boolean(project.fdacs_pdf_available));
+    && project.project_type !== WDO_TYPE;
+  const isOfficialPaperDoc = project.project_type === WDO_TYPE || project.project_type === CERTIFICATE_TYPE;
   // The certificate previews as the same notice + details block the public
   // page renders (so staff approve what the customer gets); the raw list hides.
   const stickerCertificate = project.project_type === CERTIFICATE_TYPE;
   const findingsEntries = (suppressFindingsForNarrative || stickerCertificate) ? [] : Object.entries(findings || {}).filter(
-    ([k, v]) => !INTERNAL_FINDING_KEYS.has(k) && hasMeaningfulValue(formatProjectPreviewValue(v)),
+    ([k, v]) => !INTERNAL_FINDING_KEYS.has(k) && isWdoFieldVisible(project.project_type, k, findings) && hasMeaningfulValue(formatProjectPreviewValue(v)),
   );
   // Same compliance-block rule as the public page (preview == final,
   // Codex P2 r4): when the narrative suppresses the raw findings, the
@@ -1206,6 +1209,7 @@ function CustomerProjectReportPreview({
             <ProjectPreviewRecommendationsBlock
               text={customerRecommendations}
               upcomingAppointment={upcomingAppointment}
+              allowBookingCta={!isOfficialPaperDoc}
             />
           ) : null}
 
@@ -2807,28 +2811,26 @@ export function ProjectDetail({
                 Open blank template
               </a>
             </div>{" "}
-            {/* The filled-form endpoint is admin-only (requireAdmin); only show
-                the action to operators who can actually call it, so techs (who
-                see this card too) aren't handed a button that always 403s. */}
-            {canAdminActions && (
-              <button
-                type="button"
-                onClick={viewFilledFdacsPdf}
-                style={{
-                  flexShrink: 0,
-                  padding: "7px 10px",
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: "#09090B",
-                  cursor: "pointer",
-                  background: "#FFFFFF",
-                  border: `1px solid #D4D4D8`,
-                }}
-              >
-                View filled form
-              </button>
-            )}{" "}
+            {/* GET /:id/fdacs-pdf is tech-or-admin scoped via requireProjectAccess,
+                so field inspectors and office admins can both preview the exact
+                filled FDACS-13645 PDF before signing or sending. */}
+            <button
+              type="button"
+              onClick={viewFilledFdacsPdf}
+              style={{
+                flexShrink: 0,
+                padding: "7px 10px",
+                borderRadius: 6,
+                fontSize: 11,
+                fontWeight: 500,
+                color: "#09090B",
+                cursor: "pointer",
+                background: "#FFFFFF",
+                border: `1px solid #D4D4D8`,
+              }}
+            >
+              View filled form
+            </button>{" "}
           </div>
         )}
         <ReadinessPanel readiness={readiness} />
@@ -2907,13 +2909,15 @@ export function ProjectDetail({
           />
         )}
         {/* Type-specific findings */}
-        {typeCfg?.findingsFields?.map((field, fieldIndex) => (
+        {(typeCfg?.findingsFields || [])
+          .filter((field) => isWdoFieldVisible(project.project_type, field.key, editFindings))
+          .map((field, fieldIndex, visibleFields) => (
           <div key={field.key}>
             {/* Sectioned schemas (WDO, pre-treat cert): header above the
                 first field of each section — same scan-in-groups pattern as
                 the typed CompletionPanel and CreateProjectModal. */}
             {field.section &&
-              field.section !== typeCfg.findingsFields[fieldIndex - 1]?.section && (
+              field.section !== visibleFields[fieldIndex - 1]?.section && (
                 <div
                   style={{
                     fontSize: 12,

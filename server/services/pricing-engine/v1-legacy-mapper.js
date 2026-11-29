@@ -964,7 +964,17 @@ function mapV1ToLegacyShape(v1Result) {
     });
   }
   if (tbLI && !tbLI.quoteRequired && !tbLI.requiresMeasurement) {
-    svcAdd('Termite Bait', tbLI, { service: 'termite_bait' });
+    const tbLegacyDiscount = tbLI.legacyTermiteBaitPercentDiscount === true;
+    svcAdd('Termite Bait', tbLI, {
+      service: 'termite_bait',
+      countsTowardWaveGuardTier: true,
+      waveGuardTierEligible: true,
+      discountable: tbLegacyDiscount,
+      discountEligible: tbLegacyDiscount,
+      waveGuardDiscountEligible: tbLegacyDiscount,
+      excludeFromPctDiscount: !tbLegacyDiscount,
+      legacyTermiteBaitPercentDiscount: tbLegacyDiscount,
+    });
     // Termite bond rider (owner 2026-07-20) — standalone recurring line in
     // the totals, NOT tier-counted and NOT bundle-discountable (fixed
     // warranty rate; same posture as Recurring Foam). The row name is the

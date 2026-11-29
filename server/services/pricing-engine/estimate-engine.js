@@ -1142,6 +1142,42 @@ function legacyLawnOneLane(input) {
   return input?.legacyLawnOneLane === true;
 }
 
+// Termite bait excluded from WaveGuard % discounts (new quotes only, owner 2026-11-28):
+// termite_bait still counts toward WaveGuard tier (stays in WAVEGUARD.qualifyingServices)
+// but receives 0% tier/bundle discount on fresh quotes. Saved quotes priced before the rule
+// replay with input.legacyTermiteBaitPercentDiscount === true (derived from their own stamp
+// via estimate-floor-signal-replay.js savedLegacyTermiteBaitPercentDiscountSignal).
+const TERMITE_BAIT_PCT_EXCL_SERVICES = new Set(['termite_bait']);
+function legacyTermiteBaitPercentDiscount(input) {
+  return input?.legacyTermiteBaitPercentDiscount === true
+    && !(Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('termite_bait'));
+}
+
+function termiteBaitPercentDiscountOption(item, input) {
+  return item.service === 'termite_bait' && legacyTermiteBaitPercentDiscount(input)
+    ? { ignorePercentExclusion: true }
+    : {};
+}
+
+function applyTermiteBaitPercentDiscountPolicy(item, input) {
+  if (!item || item.service !== 'termite_bait') return;
+  const legacyTb = legacyTermiteBaitPercentDiscount(input);
+  item.countsTowardWaveGuardTier = true;
+  item.waveGuardTierEligible = true;
+  item.discountable = legacyTb;
+  item.discountEligible = legacyTb;
+  item.waveGuardDiscountEligible = legacyTb;
+  item.excludeFromPctDiscount = !legacyTb;
+  item.legacyTermiteBaitPercentDiscount = legacyTb;
+  if (!legacyTb && item.discount) item.discount.discountable = false;
+}
+
+function stampTermiteBaitRuleOnLine(line, input) {
+  if (line && TERMITE_BAIT_PCT_EXCL_SERVICES.has(line.service)) {
+    line.legacyTermiteBaitPercentDiscount = legacyTermiteBaitPercentDiscount(input);
+  }
+}
+
 // The plan line's quarterly per-app rate without its home-age step (a new one-time visit has none): the one shared helper
 // (one-time-pest-home-age.js quarterlyPerAppWithoutHomeAge), also used by the estimate page, with the quote-time floor.
 function ageFreeQuarterly(planLine, floor) {
@@ -1445,6 +1481,8 @@ function generateEstimate(input) {
     // Specialty prices stamp (see legacySpecialty1126 above): true = priced before them (old room curve, hand-priced lots above 2
     // acres, $250 wasp level).
     legacySpecialty1126: legacySpecialty1126(input),
+    // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
+    legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -3177,9 +3215,14 @@ function generateEstimate(input) {
         && !lineFlagsBlockPercentDiscount(item)
         ? { ignorePercentExclusion: true }
         : {}),
+      // Saved legacy termite_bait quote priced before the 2026-11-28 exclusion:
+      // keeps its WaveGuard tier % on replay. Fresh quotes get 0%.
+      ...termiteBaitPercentDiscountOption(item, input),
     });
 
     item.discount = discount;
+
+    applyTermiteBaitPercentDiscountPolicy(item, input);
 
     if (item.service === 'lawn_care' && item.annual) {
       const md = input.manualDiscount;
@@ -3770,6 +3813,7 @@ function generateEstimate(input) {
     if (line && PEST_ABOVE_TABLE_SERVICES.has(line.service)) line.legacyPestAboveTable = legacyPestAboveTable(input);
     if (line && WHOLE_HOME_SIZING_SERVICES.has(line.service)) line.legacyWholeHomeSizing = legacyWholeHomeSizing(input);
     if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
+    stampTermiteBaitRuleOnLine(line, input);
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 
