@@ -27,6 +27,7 @@ const { recordAuditEvent } = require('./audit-log');
 const { PayrollError } = require('./payroll-w4');
 const { payrollPayLinesLive, payrollReviewBonusImportLive } = require('../config/feature-gates');
 const { STAFF_TIME_ZONE, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
+const { validDateOnly } = require('../utils/date-only');
 // Only the sources the Reviews page shows and pays ('google_review'); legacy review_request
 // payouts stay out of payroll as they stay out of the Reviews page's mark-paid.
 const {
@@ -62,7 +63,7 @@ const earnedOnSql = (conn) => conn.raw("to_char((p.earned_at AT TIME ZONE ?)::da
 const PAYOUT_COLUMNS = ['p.id', 'p.technician_id', 'p.amount_cents', 'p.status', 'p.source', 'p.earned_at'];
 
 const isStepEnabled = (policy) => Boolean(policy && policy.stepThresholdCount && policy.stepAmountCents);
-const monthOfDate = (dateStr) => (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr.slice(0, 7) : null);
+const monthOfDate = (dateStr) => (validDateOnly(dateStr) ? dateStr.slice(0, 7) : null);
 const monthKey = (technicianId, yearMonth) => `${String(technicianId).toLowerCase()}:${yearMonth}`;
 
 function catchupNote(policy) {
