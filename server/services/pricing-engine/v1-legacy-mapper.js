@@ -1905,6 +1905,21 @@ function areaAddOnsGatedStaffMessage(action) {
 // The staff-facing refusal for a stored estimate whose gated add-on is switched off: the
 // bermudagrass-suppression add-on first, then an area add-on. { code, message } or null; `action`
 // completes "...before <action>." ("sending", "accepting", "booking from it").
+const NEW_SERVICES_V1_KEYS = new Set(['area_addon_fire_ant_yard', 'tick_control']);
+function estimateNewServicesV1Gated(estimateDataRaw, options) {
+  if (require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true) return false;
+  const auth = require('../estimate-result-container').storedEstimateContainer(estimateDataRaw, options) || {};
+  const data = typeof estimateDataRaw === 'string' ? null : (estimateDataRaw || {});
+  const proposal = data.proposal?.enabled ? data.proposal : null;
+  const buildingLines = (proposal?.buildings || []).flatMap((b) => b?.lineItems || []);
+  const rows = [
+    auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems,
+    auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems,
+    proposal?.lineItems, buildingLines, proposal?.correctiveWork,
+  ].filter(Array.isArray).flat();
+  return rows.some((r) => r && (NEW_SERVICES_V1_KEYS.has(r.service) || NEW_SERVICES_V1_KEYS.has(r.catalogServiceKey)));
+}
+
 function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {
   if (estimateDataCarriesBermudaSuppression(estimateDataRaw)
     && !require('../../config/feature-gates').gateEnvValue('GATE_BERMUDA_SUPPRESSION')) {
@@ -1934,6 +1949,12 @@ function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {
       message: MOSQUITO_MISTING_INSTALL_UNRESOLVED_STAFF_MESSAGE,
     };
   }
+  if (estimateNewServicesV1Gated(estimateDataRaw, options)) {
+    return {
+      code: 'ESTIMATOR_NEW_SERVICES_DISABLED',
+      message: `This estimate includes Fire Ant or Tick Control, which is currently disabled (GATE_ESTIMATOR_NEW_SERVICES_V1). Re-enable the gate or rebuild the estimate without it before ${action}.`,
+    };
+  }
   return estimateAreaAddOnsGated(estimateDataRaw, options)
     ? { code: AREA_ADDONS_GATED_CODE, message: areaAddOnsGatedStaffMessage(action) } : null;
 }
@@ -1961,6 +1982,9 @@ function gatedAddOnCustomerRefusal(estimateDataRaw, options) {
   }
   if (!(options && options.allowAcceptPending) && estimateMistingInstallUnresolved(estimateDataRaw, options)) {
     return { error: AREA_ADDONS_GATED_CUSTOMER_MESSAGE, code: MOSQUITO_MISTING_INSTALL_UNRESOLVED_CODE, reason: MOSQUITO_MISTING_INSTALL_UNRESOLVED_REASON };
+  }
+  if (estimateNewServicesV1Gated(estimateDataRaw, options)) {
+    return { error: AREA_ADDONS_GATED_CUSTOMER_MESSAGE, code: 'ESTIMATOR_NEW_SERVICES_DISABLED' };
   }
   return estimateAreaAddOnsGated(estimateDataRaw, options)
     ? { error: AREA_ADDONS_GATED_CUSTOMER_MESSAGE, code: AREA_ADDONS_GATED_CODE } : null;

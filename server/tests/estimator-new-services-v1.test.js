@@ -35,6 +35,12 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
       lawnSqFt: 5000,
       services: { tickControl: { areaSqFt: 5000, visits: 1 } },
     })).toThrow(/disabled/i);
+
+    // Persisted Fire Ant / Tick Control estimates are also refused on accept/send when gate is off
+    const { gatedAddOnCustomerRefusal, gatedAddOnStaffRefusal } = require('../services/pricing-engine/v1-legacy-mapper');
+    const storedFireAnt = { engineResult: { lineItems: [{ service: 'area_addon_fire_ant_yard', price: 199 }] } };
+    expect(gatedAddOnCustomerRefusal(storedFireAnt)?.code).toBe('ESTIMATOR_NEW_SERVICES_DISABLED');
+    expect(gatedAddOnStaffRefusal(storedFireAnt, 'sending')?.code).toBe('ESTIMATOR_NEW_SERVICES_DISABLED');
   });
 
   test('gate ON prices standalone Fire Ant Yard Treatment cleanly with $199 floor and >20k custom quote', () => {
