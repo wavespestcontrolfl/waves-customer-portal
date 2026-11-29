@@ -576,11 +576,12 @@ function callArgObjectKeys(callNode) {
   return keys;
 }
 
-function isTwilioMessagesCreate(callNode) {
-  const recv = callNode.callee?.object?.object;
-  if (recv?.type === 'Identifier' && /twilio/i.test(recv.name)) return true;
-  const keys = callArgObjectKeys(callNode);
-  if (!keys) return false;
+function isTwilioMessagesReceiver(messagesExpr) {
+  const recv = messagesExpr?.object;
+  return Boolean(recv?.type === 'Identifier' && /twilio/i.test(recv.name));
+}
+
+function keysLookTwilioOnly(keys) {
   let hasTwilioKey = false;
   let hasAnthropicKey = false;
   for (const k of keys) {
@@ -590,25 +591,79 @@ function isTwilioMessagesCreate(callNode) {
   return hasTwilioKey && !hasAnthropicKey;
 }
 
-function isMessagesCreateCall(expr, hasAnthropicSignal) {
-  if (!isNamedProp(expr.callee, 'create') || !isNamedProp(expr.callee.object, 'messages') || isTwilioMessagesCreate(expr)) {
+function isTwilioMessagesCreate(callNode) {
+  if (isTwilioMessagesReceiver(callNode.callee?.object)) return true;
+  const keys = callArgObjectKeys(callNode);
+  return keys ? keysLookTwilioOnly(keys) : false;
+}
+
+function extractIndirectArgObj(expr, indirect) {
+  if (!indirect) return expr.arguments?.[0];
+  if (indirect === 'call') return expr.arguments?.[1];
+  const arr = expr.arguments?.[1];
+  return arr?.type === 'ArrayExpression' ? arr.elements?.[0] : null;
+}
+
+function isMessagesCreateCall(expr, hasAnthropicSignal, callee = expr.callee, argExpr = expr.arguments?.[0]) {
+  if (!isNamedProp(callee, 'create') || !isNamedProp(callee.object, 'messages') || isTwilioMessagesReceiver(callee.object)) {
     return false;
   }
-  const keys = callArgObjectKeys(expr);
+  const probe = argExpr ? { callee, arguments: [argExpr] } : { callee, arguments: [] };
+  if (isTwilioMessagesCreate(probe)) return false;
+  const keys = callArgObjectKeys(probe);
   return hasAnthropicSignal || Boolean(keys && (keys.has('model') || keys.has('messages') || keys.has('max_tokens')));
 }
 
 function isDirectRawAnthropicCall(node, hasAnthropicSignal) {
   const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
   if (!isCallLike(expr)) return false;
-  const callee = expr.callee;
+  const indirect = indirectCallKind(expr.callee);
+  const callee = indirect ? expr.callee.object : expr.callee;
   if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') return true;
   if (isNamedProp(callee, 'createIbMessage')) return true;
   if (isNamedProp(callee, 'finalMessage') && (hasAnthropicSignal || isDirectRawAnthropicCall(unwrapPromisePassthrough(callee.object), hasAnthropicSignal))) {
     return true;
   }
   if (isNamedProp(callee, 'stream') && isNamedProp(callee.object, 'messages')) return true;
-  return isMessagesCreateCall(expr, hasAnthropicSignal);
+  return isMessagesCreateCall(expr, hasAnthropicSignal, callee, extractIndirectArgObj(expr, indirect));
+}
+
+const RAW_SDK_CREATE_FN = Object.freeze({ type: 'RawSdkFn', start: 'sdk:create', rawSdkKind: 'create', params: [], body: null });
+const RAW_SDK_STREAM_FN = Object.freeze({ type: 'RawSdkFn', start: 'sdk:stream', rawSdkKind: 'stream', params: [], body: null });
+const RAW_SDK_IB_FN = Object.freeze({ type: 'RawSdkFn', start: 'sdk:ib', rawSdkKind: 'ib', params: [], body: null });
+const RAW_SDK_FINAL_FN = Object.freeze({ type: 'RawSdkFn', start: 'sdk:final', rawSdkKind: 'finalMessage', params: [], body: null });
+
+function resolveRawSdkMethodNode(expr, scopes, callIndexedSource) {
+  if (!callIndexedSource?.isAnthropic || !expr) return null;
+  if ((expr.type === 'Identifier' && expr.name === 'createIbMessage') || isNamedProp(expr, 'createIbMessage')) return RAW_SDK_IB_FN;
+  if (isNamedProp(expr, 'create') && isNamedProp(expr.object, 'messages') && !isTwilioMessagesReceiver(expr.object)) {
+    return RAW_SDK_CREATE_FN;
+  }
+  if (isNamedProp(expr, 'stream') && isNamedProp(expr.object, 'messages') && !isTwilioMessagesReceiver(expr.object)) {
+    return RAW_SDK_STREAM_FN;
+  }
+  if (
+    isNamedProp(expr, 'finalMessage')
+    && (callIndexedSource.hasAnthropicSignal || isRawResponseExpr(expr.object, scopes, false, callIndexedSource))
+  ) {
+    return RAW_SDK_FINAL_FN;
+  }
+  return null;
+}
+
+function isRawSdkEntryCallValid(entry, argSnaps, hasAnthropicSignal) {
+  if (entry.node?.rawSdkKind !== 'create') return true;
+  const boundRecv = entry.boundThis?.expr;
+  if (boundRecv && isNamedProp(boundRecv, 'messages') && isTwilioMessagesReceiver(boundRecv)) return false;
+  const firstExpr = (entry.boundArgs?.[0] || argSnaps?.[0])?.expr;
+  if (firstExpr?.type === 'ObjectExpression') {
+    const keys = callArgObjectKeys({ arguments: [firstExpr] });
+    if (keys) {
+      if (keysLookTwilioOnly(keys)) return false;
+      return hasAnthropicSignal || keys.has('model') || keys.has('messages') || keys.has('max_tokens');
+    }
+  }
+  return hasAnthropicSignal;
 }
 
 function isPromiseStaticCall(expr, name) {
@@ -692,12 +747,21 @@ function isRawAnthropicCall(node, hasAnthropicSignal) {
   return (expr.arguments || []).some((arg) => callbackReturnsRawAnthropicCall(arg, hasAnthropicSignal));
 }
 
+function isRawSdkPrecheckNode(node, hasAnthropicSignal) {
+  if (isDirectRawAnthropicCall(node, hasAnthropicSignal)) return true;
+  if ((isNamedProp(node, 'create') || isNamedProp(node, 'stream')) && isNamedProp(node.object, 'messages') && !isTwilioMessagesReceiver(node.object)) {
+    return true;
+  }
+  if ((node.type === 'Identifier' && node.name === 'createIbMessage') || isNamedProp(node, 'createIbMessage')) return true;
+  return Boolean(hasAnthropicSignal && isNamedProp(node, 'messages') && !isTwilioMessagesReceiver(node));
+}
+
 function astHasRawAnthropicCall(ast, src) {
   const hasAnthropicSignal = ANTHROPIC_FILE_SIGNAL_RX.test(src);
   let found = false;
   walkAst(ast.program, (node) => {
     if (found) return false;
-    if (isDirectRawAnthropicCall(node, hasAnthropicSignal)) { found = true; return false; }
+    if (isRawSdkPrecheckNode(node, hasAnthropicSignal)) { found = true; return false; }
     return undefined;
   });
   return found;
@@ -1624,7 +1688,14 @@ function collectObjectPropSnaps(expr, makeSnap, scopes, callIndexedSource = null
   if (isCallLike(cur)) return cloneSinglePropMap(lookupCallProps(callIndexedSource, cur), depth);
   if (isMemberLike(cur)) {
     const snap = lookupPropOrigin(scopes, cur, callIndexedSource) || lookupIndexedOrigin(scopes, cur, callIndexedSource);
-    return cloneSinglePropMap(snap?.props, depth);
+    if (snap?.props?.size) return cloneSinglePropMap(snap.props, depth);
+    if (callIndexedSource?.isAnthropic && isNamedProp(cur, 'messages') && !isTwilioMessagesReceiver(cur)) {
+      return new Map([
+        ['create', toCleanIndexedSnap({ fns: [{ node: RAW_SDK_CREATE_FN, depth: 0 }] })],
+        ['stream', toCleanIndexedSnap({ fns: [{ node: RAW_SDK_STREAM_FN, depth: 0 }] })],
+      ]);
+    }
+    return null;
   }
   if (cur.type === 'ConditionalExpression' || cur.type === 'LogicalExpression') {
     return cloneSinglePropMap(resolveBranchPropMap(scopes, cur, callIndexedSource), depth);
@@ -2019,13 +2090,22 @@ function lookupIndexedOrigin(scopes, expr, callIndexedSource = null) {
 function resolveFnAtom(expr, scopes, callReturnFns, callIndexedSource = null) {
   if (FUNC_NODE_TYPES.has(expr.type)) return [{ node: expr, depth: scopes.length }];
   const refKey = identOrThisName(expr);
-  if (refKey) return lookupLocalFnEntries(scopes, refKey);
+  if (refKey) {
+    const localEntries = lookupLocalFnEntries(scopes, refKey);
+    if (localEntries.length || expr.type !== 'Identifier' || scopes.some((s) => s.localFns.has(expr.name))) {
+      return localEntries;
+    }
+  }
   const propOrigin = lookupPropOrigin(scopes, expr, callIndexedSource);
   if (propOrigin?.fns?.length) return propOrigin.fns;
   const indexed = lookupIndexedOrigin(scopes, expr, callIndexedSource);
   if (indexed?.fns?.length) return indexed.fns;
-  if (callReturnFns && isCallLike(expr)) return callReturnFns.get(expr) || null;
-  return null;
+  if (callReturnFns && isCallLike(expr)) {
+    const retFns = callReturnFns.get(expr);
+    if (retFns?.length) return retFns;
+  }
+  const sdkFn = resolveRawSdkMethodNode(expr, scopes, callIndexedSource);
+  return sdkFn ? [{ node: sdkFn, depth: 0 }] : null;
 }
 
 function resolveFnNodes(expr, scopes, callReturnFns = null, callIndexedSource = null) {
@@ -4186,6 +4266,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   callReturnOrigins.propsMap = callReturnProps;
   callReturnOrigins.memberReadSnaps = memberReadSnaps;
   callReturnOrigins.rawObjRefs = rawObjRefs;
+  callReturnOrigins.isAnthropic = true;
+  callReturnOrigins.hasAnthropicSignal = hasAnthropicSignal;
   let callReturnFns = new WeakMap();
   let scopes = [newAnthropicScope(true)];
   let terminated = false;
@@ -4270,6 +4352,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     callReturnOrigins.propsMap = callReturnProps;
     callReturnOrigins.memberReadSnaps = memberReadSnaps;
     callReturnOrigins.rawObjRefs = rawObjRefs;
+    callReturnOrigins.isAnthropic = true;
+    callReturnOrigins.hasAnthropicSignal = hasAnthropicSignal;
     callReturnFns = new WeakMap();
     try {
       if (setupParams) setupParams();
@@ -4846,8 +4930,16 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
+  const invokeRawSdkMethodEntry = (entry, argSnaps, callNode) => {
+    if (callNode && isRawSdkEntryCallValid(entry, argSnaps, hasAnthropicSignal)) {
+      recordCallReturnOrigin(callReturnOrigins, callNode, { returnsRawResp: true });
+      if (callNode.type) rawObjRefs.set(callNode, new Set([getAstObjRefId(callNode)]));
+    }
+  };
+
   const invokeLocalHelper = (entry, argSnaps, propagateEffects, callNode = null, thisSnap = null) => {
     const fnNode = entry.node;
+    if (fnNode?.rawSdkKind) { invokeRawSdkMethodEntry(entry, argSnaps, callNode); return; }
     const fullArgSnaps = entry.boundArgs?.length ? [...entry.boundArgs, ...argSnaps] : argSnaps;
     const rawThis = fnNode.type === 'ArrowFunctionExpression' ? null : (entry.boundThis || thisSnap);
     const activeThis = (rawThis && getFnCleanPropFlags(fnNode).hasThis) ? rawThis : null;
@@ -8702,6 +8794,37 @@ function shadowVirtualParamNames(params, fnScope) {
   }
 }
 
+function buildVirtualRestEntry(supplied, excludedKeys, allocObjId) {
+  if (!supplied) return null;
+  let restProps = null;
+  if (supplied.props?.size) {
+    restProps = new Map();
+    for (const [k, v] of supplied.props.entries()) {
+      if (!excludedKeys.has(k)) restProps.set(k, cloneVirtualEntry(v));
+    }
+    if (!restProps.size) restProps = null;
+  }
+  let restVirtualState = null;
+  if (!excludedKeys.has('virtual')) {
+    restVirtualState = restProps?.has('virtual') ? (restProps.get('virtual')?.boolVal ?? null) : (supplied.virtualState ?? null);
+  }
+  if (restVirtualState === null && !restProps) return null;
+  return {
+    virtualState: restVirtualState,
+    boolVal: true,
+    strVal: null,
+    objIds: allocObjId ? new Set([allocObjId()]) : null,
+    props: restProps,
+  };
+}
+
+function stmtAlwaysTerminates(stmt) {
+  if (!stmt) return false;
+  if (stmt.type === 'BreakStatement' || stmt.type === 'ReturnStatement' || stmt.type === 'ThrowStatement') return true;
+  if (stmt.type === 'BlockStatement' && stmt.body?.length) return stmtAlwaysTerminates(stmt.body[stmt.body.length - 1]);
+  return false;
+}
+
 const VIRTUAL_WRAPPER_HOOKS = new Set(['beforeEach', 'beforeAll']);
 
 function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
@@ -8743,15 +8866,18 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   let bindVirtualPattern;
 
   const bindVirtualObjPattern = (pattern, supplied, assignName) => {
+    const excludedKeys = new Set();
     for (const prop of pattern.properties || []) {
       if (prop.type === 'RestElement') {
-        for (const name of collectPatternIdentifiers(prop.argument)) assignName(name, null);
+        const restEntry = buildVirtualRestEntry(supplied, excludedKeys, allocObjId);
+        bindVirtualPattern(prop.argument, restEntry, !restEntry, assignName);
         continue;
       }
       if (prop.type !== 'ObjectProperty') continue;
       if (prop.computed && prop.key) walk(prop.key);
       const key = propKeyName(prop);
       if (!key) continue;
+      excludedKeys.add(key);
       const sub = extractVirtualPatternPropValue(key, supplied);
       bindVirtualPattern(prop.value, sub, !sub, assignName);
     }
@@ -8955,6 +9081,51 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     if (node.finalizer) walk(node.finalizer);
   };
 
+  const walkVirtualCaseStmts = (stmts, startScopes) => {
+    const saved = scopes;
+    scopes = startScopes;
+    let broke = false;
+    try {
+      for (const stmt of stmts || []) {
+        walk(stmt);
+        if (stmtAlwaysTerminates(stmt)) { broke = true; break; }
+      }
+      return { outScopes: scopes, broke };
+    } finally { scopes = saved; }
+  };
+
+  const walkVirtualSwitch = (node) => {
+    walk(node.discriminant);
+    const cases = node.cases || [];
+    const hasDefault = cases.some((c) => !c.test);
+    scopes.push(new Map());
+    try {
+      for (const c of cases) hoistVirtualFunctions(c.consequent, scopes[scopes.length - 1]);
+      let testScopes = cloneVirtualScopes(scopes);
+      const entryByCase = new Map();
+      for (const c of cases) {
+        if (!c.test) continue;
+        testScopes = walkBranch(c.test, cloneVirtualScopes(testScopes));
+        entryByCase.set(c, cloneVirtualScopes(testScopes));
+      }
+      let exits = hasDefault ? null : cloneVirtualScopes(testScopes);
+      let fallthrough = null;
+      for (const c of cases) {
+        const entry = c.test ? entryByCase.get(c) : cloneVirtualScopes(testScopes);
+        const start = fallthrough ? joinVirtualScopes(entry, fallthrough) : entry;
+        const { outScopes, broke } = walkVirtualCaseStmts(c.consequent, cloneVirtualScopes(start));
+        if (broke) {
+          exits = exits ? joinVirtualScopes(exits, outScopes) : outScopes;
+          fallthrough = null;
+        } else {
+          fallthrough = outScopes;
+        }
+      }
+      if (fallthrough) exits = exits ? joinVirtualScopes(exits, fallthrough) : fallthrough;
+      if (exits) scopes = exits;
+    } finally { scopes.pop(); }
+  };
+
   const virtualHandlers = {
     VariableDeclaration: walkVirtualVarDecl,
     AssignmentExpression: walkVirtualAssignment,
@@ -8966,6 +9137,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     ForOfStatement: walkVirtualLoop,
     WhileStatement: walkVirtualLoop,
     DoWhileStatement: walkVirtualDoWhile,
+    SwitchStatement: walkVirtualSwitch,
     TryStatement: walkVirtualTry,
     CatchClause: walkVirtualCatch,
     CallExpression: handleVirtualCall,
