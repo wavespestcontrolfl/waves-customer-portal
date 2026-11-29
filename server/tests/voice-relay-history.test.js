@@ -817,6 +817,48 @@ describe('Session RECENT TEXTS block', () => {
     expect(block).not.toContain('Earlier staff email before reassignment');
   });
 
+  test('buildRecentEmailsBlock withholds emails predating the current customer account creation (delayed import after reassignment)', async () => {
+    const newOwner = { ...CUSTOMER, email: 'reassigned@example.com', created_at: '2026-11-25T00:00:00Z' };
+    primeDb({
+      customers: [newOwner],
+      emails: [
+        {
+          customer_id: CUSTOMER_ID,
+          gmail_thread_id: 'th-old-import',
+          from_address: 'reassigned@example.com',
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          reply_to: null,
+          authentication_results: 'mx.google.com; dkim=pass header.d=example.com',
+          classification: 'customer_request',
+          label_ids: JSON.stringify(['INBOX']),
+          subject: 'Old owner email imported late',
+          body_text: 'Must be withheld because it predates newOwner.created_at.',
+          received_at: '2026-11-20T14:00:00Z',
+        },
+        {
+          customer_id: CUSTOMER_ID,
+          gmail_thread_id: 'th-new-owner',
+          from_address: 'reassigned@example.com',
+          to_address: 'contact@wavespestcontrol.com',
+          cc_address: '',
+          bcc_address: '',
+          reply_to: null,
+          authentication_results: 'mx.google.com; dkim=pass header.d=example.com',
+          classification: 'customer_request',
+          label_ids: JSON.stringify(['INBOX']),
+          subject: 'New owner valid email',
+          body_text: 'Sent after newOwner.created_at.',
+          received_at: '2026-11-27T14:00:00Z',
+        },
+      ],
+    });
+    const block = await relayHistory.buildRecentEmailsBlock(CUSTOMER_ID);
+    expect(block).toContain('New owner valid email');
+    expect(block).not.toContain('Old owner email imported late');
+  });
+
   test('buildRecentEmailsBlock fails closed when two non-deleted customers share the same email address', async () => {
     primeDb({
       customers: [

@@ -311,12 +311,16 @@ function isVerifiedSentVoiceEmail(row, from, to, customerEmail, mailboxAddress, 
   return Number.isFinite(earliestOwnedMs) && Number.isFinite(sentMs) && earliestOwnedMs <= sentMs;
 }
 
-function isVerifiedInboundVoiceEmail(row, from, to, customerEmail, mailboxAddress, customerId) {
+function isVerifiedInboundVoiceEmail(row, from, to, customerEmail, mailboxAddress, customerId, minValidMs) {
   const { extractEmailAddresses } = require('../email/email-customer-link');
   const { domainFromAddress } = require('../email/spam-blocker');
   const { ownMailboxAddress } = require('../email/email-source-tag');
   const { hasAlignedAuth } = require('../email/inbox-hygiene');
   if (row.customer_id == null || String(row.customer_id) !== String(customerId)) return false;
+  if (Number.isFinite(minValidMs)) {
+    const msgMs = emailTimestampMs(row);
+    if (!Number.isFinite(msgMs) || msgMs < minValidMs) return false;
+  }
   if (!ALLOWED_VOICE_EMAIL_CATEGORIES.has(String(row.classification || ''))) return false;
   if (from !== customerEmail || ownMailboxAddress(to) !== mailboxAddress) return false;
   if (row.reply_to) {
@@ -326,7 +330,7 @@ function isVerifiedInboundVoiceEmail(row, from, to, customerEmail, mailboxAddres
   return hasAlignedAuth(row.authentication_results, domainFromAddress(customerEmail), { strict: true });
 }
 
-function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId, ownedThreads) {
+function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId, ownedThreads, minValidMs) {
   const { extractEmailAddresses } = require('../email/email-customer-link');
   const labels = parseEmailLabels(row.label_ids);
   if (labels.some((label) => EXCLUDED_VOICE_EMAIL_LABELS.has(label))) return false;
@@ -336,9 +340,13 @@ function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, custome
   const toList = extractEmailAddresses(row.to_address);
   if (fromList.length !== 1 || toList.length !== 1) return false;
   if (isSentByWaves(row)) {
+    if (Number.isFinite(minValidMs)) {
+      const msgMs = emailTimestampMs(row);
+      if (!Number.isFinite(msgMs) || msgMs < minValidMs) return false;
+    }
     return isVerifiedSentVoiceEmail(row, fromList[0], toList[0], customerEmail, mailboxAddress, customerId, ownedThreads);
   }
-  return isVerifiedInboundVoiceEmail(row, fromList[0], toList[0], customerEmail, mailboxAddress, customerId);
+  return isVerifiedInboundVoiceEmail(row, fromList[0], toList[0], customerEmail, mailboxAddress, customerId, minValidMs);
 }
 
 async function loadCustomerOwnedThreads(db, customerId, rows) {
@@ -396,7 +404,7 @@ function formatRecentEmailEntry(row) {
 
 async function resolveUniqueCustomerEmail(db, customerId) {
   const { extractEmailAddresses } = require('../email/email-customer-link');
-  const customerRow = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('email');
+  const customerRow = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('email', 'created_at');
   const customerEmail = extractEmailAddresses(customerRow?.email)[0] || '';
   if (!customerEmail) return null;
   // Require unambiguous email ownership across non-deleted accounts: if two customers share an email
@@ -408,7 +416,8 @@ async function resolveUniqueCustomerEmail(db, customerId) {
     .select('id')
     .limit(2);
   if (!Array.isArray(owners) || owners.length !== 1 || String(owners[0].id) !== String(customerId)) return null;
-  return customerEmail;
+  const createdMs = customerRow?.created_at ? emailTimestampMs({ received_at: customerRow.created_at }) : NaN;
+  return { email: customerEmail, createdMs };
 }
 
 /**
@@ -424,8 +433,10 @@ async function buildRecentEmailsBlock(customerId) {
     const db = require('../../models/db');
     const { personSentFilter } = require('../email/email-customer-link');
     const { ownMailboxAddress } = require('../email/email-source-tag');
-    const customerEmail = await resolveUniqueCustomerEmail(db, customerId);
-    if (!customerEmail) return null;
+    const resolved = await resolveUniqueCustomerEmail(db, customerId);
+    if (!resolved || !resolved.email) return null;
+    const customerEmail = resolved.email;
+    const minValidMs = resolved.createdMs;
     const mailboxAddress = ownMailboxAddress(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
     const since = new Date(Date.now() - RECENT_EMAILS_DAYS * 24 * 60 * 60 * 1000);
     // Include both customer-linked inbound rows AND staff SENT rows (email-sync leaves
@@ -454,7 +465,7 @@ async function buildRecentEmailsBlock(customerId) {
       );
     const ownedThreads = await loadCustomerOwnedThreads(db, customerId, rows);
     const matched = (rows || [])
-      .filter((row) => voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId, ownedThreads))
+      .filter((row) => voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId, ownedThreads, minValidMs))
       .slice(0, RECENT_EMAILS_BLOCK_LIMIT)
       .reverse()
       .map((row) => formatRecentEmailEntry(row))

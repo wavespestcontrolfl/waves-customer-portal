@@ -1206,7 +1206,15 @@ function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
     ? (occupiedByDate.get(slot.date) || [])
     : null;
   const hasAssignedStop = Boolean(
-    rows && techId && rows.some((row) => !row.hold && row.technician_id != null && String(row.technician_id) === techId),
+    rows && techId && rows.some((row) => (
+      !row.hold
+      && row.technician_id != null
+      && String(row.technician_id) === techId
+      && row.lat != null
+      && row.lng != null
+      && Number.isFinite(Number(row.lat))
+      && Number.isFinite(Number(row.lng))
+    )),
   );
   const inArea = hasAssignedStop && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MINUTES;
   return { ...slot, tech_already_in_area: inArea };

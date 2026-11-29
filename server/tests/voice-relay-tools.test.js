@@ -177,12 +177,16 @@ describe('slot formatting (speakable)', () => {
     expect(out).toContain('July 3 at 2 PM (slot_ref: S3)');
   });
 
-  test('booking withVoiceAreaCue computes tech_already_in_area only for confirmed stops assigned to that technician with detour <= 15', () => {
+  test('booking withVoiceAreaCue computes tech_already_in_area only for confirmed stops with coordinates assigned to that technician and detour <= 15', () => {
     const { withVoiceAreaCue } = jest.requireActual('../routes/booking')._internals;
     const occupiedByDate = new Map([
-      ['2026-07-01', [{ technician_id: 'tech-1', hold: false }]],
-      ['2026-07-02', [{ technician_id: 'tech-1', hold: false }]],
-      ['2026-07-03', [{ technician_id: null, hold: false }, { technician_id: 'tech-1', hold: true }]],
+      ['2026-07-01', [{ technician_id: 'tech-1', hold: false, lat: 27.5, lng: -82.57 }]],
+      ['2026-07-02', [{ technician_id: 'tech-1', hold: false, lat: 27.5, lng: -82.57 }]],
+      ['2026-07-03', [
+        { technician_id: null, hold: false, lat: 27.5, lng: -82.57 },
+        { technician_id: 'tech-1', hold: true, lat: 27.5, lng: -82.57 },
+        { technician_id: 'tech-1', hold: false, lat: null, lng: null },
+      ]],
     ]);
     // Non-voice callers remain byte-identical (no field added).
     expect(withVoiceAreaCue({ date: '2026-07-01', start_label: '9:00 AM', technician_id: 'tech-1', detour_minutes: 6 }, occupiedByDate, false))
