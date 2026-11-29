@@ -59,6 +59,7 @@ import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 
@@ -795,6 +796,10 @@ function adminFetch(path, options = {}) {
       try { body = await r.json(); } catch { /* non-JSON error */ }
       const err = new Error(body?.error || `HTTP ${r.status}`);
       err.status = r.status;
+      if (body) {
+        err.body = body;
+        err.details = body;
+      }
       if (body?.code) err.code = body.code;
       if (body?.violations) err.violations = body.violations;
       // Collective series moves: a refused ack hands back the refreshed
@@ -833,16 +838,6 @@ async function generateAiReport(payload) {
 function googleMapsUrl(address) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
-
-// Token per category that /admin/protocols/photos/relevant classifies to the
-// same line the panel renders (its filter matches literal tokens only).
-const PHOTO_LOOKUP_TYPE_BY_CATEGORY = {
-  lawn: "lawn",
-  tree_shrub: "tree shrub",
-  pest: "pest",
-  mosquito: "mosquito",
-  termite: "termite",
-};
 
 // An appointment whose own service is an area add-on (GATE_AREA_ADDONS) is generic work. The name
 // reads "lawn" for "Lawn Insect Spot Treatment" and "pest" for "Web Sweep", and
@@ -7354,8 +7349,8 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
 }
 
 // `ticks`: the Use ticks (comma list) the card was read with; the search reads the same plan.
-function JobCardTank({ tank, serviceId, ticks = "", D }) {
-  const [gallons, setGallons] = useState(110);
+function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
+  const [gallons, setGallons] = useState(primaryGallons);
   // A rig row picked in place of the 110 / 1 gal presets: a full tank of
   // that rig, dosed on its own carrier and volume.
   const [rigId, setRigId] = useState(null);
@@ -7446,7 +7441,7 @@ function JobCardTank({ tank, serviceId, ticks = "", D }) {
           <div style={{ fontSize: 13, color: "#C8312F" }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
         <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" style={pill(!rig && gallons === 110)} onClick={() => { setGallons(110); setRigId(null); }}>110 gal</button>
+          <button type="button" style={pill(!rig && gallons === primaryGallons)} onClick={() => { setGallons(primaryGallons); setRigId(null); }}>{primaryGallons} gal</button>
           <button type="button" style={pill(!rig && gallons === 1)} onClick={() => { setGallons(1); setRigId(null); }}>1 gal</button>
         </div>
         {rigs.length > 0 && (
@@ -7642,6 +7637,52 @@ export function JobCardAwayWatch({ lines, D }) {
   ));
 }
 
+function JobCardWeatherSection({ card, products, D }) {
+  if (!card.hideSprayCheck) return <JobCardSprayCheck sprayCheck={card.sprayCheck} products={products} D={D} />;
+  const heat = card.sprayCheck?.heatSafety;
+  if (!heat?.text) return null;
+  return (
+    <div
+      data-testid="job-card-heat-safety"
+      style={{
+        border: `1px solid ${D.border}`,
+        borderRadius: 2,
+        padding: "10px 12px",
+        marginBottom: 10,
+        fontSize: 13,
+        color: "#B45309",
+        fontWeight: heat.level === "extreme" ? 600 : 500,
+      }}
+    >
+      {heat.text}
+    </div>
+  );
+}
+
+function JobCardMixSection({ card, lawn, D }) {
+  if (lawn?.pending) return null;
+  const ticks = lawn?.ticks || "";
+  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
+  return (
+    <>
+      {!card.hideTank && (
+        <JobCardTank
+          key={`${card.serviceId}:${ticks}:${primaryGallons}`}
+          tank={card.tank}
+          serviceId={card.serviceId}
+          primaryGallons={primaryGallons}
+          ticks={ticks}
+          D={D}
+        />
+      )}
+      <JobCardMixingOrder title="Mixing order" steps={card.mixingOrder} D={D} />
+      <JobCardRequired title="Required for the mix" notes={card.mixRequired} D={D} />
+      <JobCardMixingOrder title="Bermuda backpack mix" steps={card.bermudaMixingOrder} D={D} />
+      <JobCardRequired title="Required for the Bermuda backpack mix" notes={card.bermudaRequired} D={D} />
+    </>
+  );
+}
+
 // `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), onOpenPlan() } from the panel, which
 // holds the "Use" ticks. Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
@@ -7657,6 +7698,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
+      <HomeNoteSection key={card.serviceId} request={adminFetch} serviceId={card.serviceId} framed />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
@@ -7676,16 +7718,8 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
       {card.notes?.visitNotes && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>Visit note: {card.notes.visitNotes}</p>
       )}
-      <JobCardSprayCheck sprayCheck={card.sprayCheck} products={products} D={D} />
-      {!lawn?.pending && (
-        <>
-          <JobCardTank key={lawn?.ticks || ""} tank={card.tank} serviceId={card.serviceId} ticks={lawn?.ticks || ""} D={D} />
-          <JobCardMixingOrder title="Mixing order" steps={card.mixingOrder} D={D} />
-          <JobCardRequired title="Required for the mix" notes={card.mixRequired} D={D} />
-          <JobCardMixingOrder title="Bermuda backpack mix" steps={card.bermudaMixingOrder} D={D} />
-          <JobCardRequired title="Required for the Bermuda backpack mix" notes={card.bermudaRequired} D={D} />
-        </>
-      )}
+      <JobCardWeatherSection card={card} products={products} D={D} />
+      <JobCardMixSection card={card} lawn={lawn} D={D} />
       {!lawn?.pending && card.planBlocks?.length > 0 && (
         <div style={{ border: "1px solid #C8312F", borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
           <div style={{ fontWeight: 500, color: "#C8312F", marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
@@ -7775,10 +7809,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
     heading: "#18181B",
     inputBorder: "#D4D4D8",
   };
-  const [photos, setPhotos] = useState([]);
-  const [seasonal, setSeasonal] = useState([]);
-  const [scripts, setScripts] = useState([]);
-  const [equipment, setEquipment] = useState([]);
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
   const [lawnContext, setLawnContext] = useState({
@@ -7834,7 +7864,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
     ? "job_card"
     : isLawn
       ? "lawn_protocol"
-      : "overview");
+      : "service_protocol");
   const [requestedSection, setActiveSection] = useState(defaultSection);
   const userPickedSectionRef = useRef(false);
   const selectSection = useCallback((sectionId) => {
@@ -7937,10 +7967,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 
     setLoading(true);
     setLoadErrors([]);
-    setPhotos([]);
-    setSeasonal([]);
-    setScripts([]);
-    setEquipment([]);
     setLawnProtocol(null);
     setLawnMix(null);
     setLawnContext({ trackKey: null, lawnSqft: null });
@@ -7982,27 +8008,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 
       const visitMonth = protocolMonthForService(service);
       const results = await Promise.allSettled([
-        adminFetch(
-          // The photos endpoint derives its line from literal tokens
-          // (lawn/turf, tree/shrub, pest, mosquito, termite) — send the
-          // panel's CLASSIFIED category as that token so the lookup always
-          // matches the panel's line, even for raw aliases ("Bora-Care",
-          // "Aeration") carrying none of the tokens. "pest" is also the
-          // classifier's rodent/unknown fallback though, so that token is
-          // only sent when the label genuinely says pest — rodent and
-          // unknown labels keep their token-less (unfiltered) lookup.
-          `/admin/protocols/photos/relevant?serviceType=${encodeURIComponent(
-            (serviceCategory !== "pest" ||
-            /\bpest\b/.test(panelServiceType.toLowerCase())
-              ? PHOTO_LOOKUP_TYPE_BY_CATEGORY[serviceCategory]
-              : null) || service.serviceType,
-          )}&month=${month}`,
-        ),
-        adminFetch(
-          `/admin/protocols/seasonal-index?month=${month}&service_line=${line}`,
-        ),
-        adminFetch(`/admin/protocols/scripts?service_line=${line}`),
-        adminFetch(`/admin/protocols/equipment?service_line=${line}`),
         isLawn && trackKey
           ? adminFetch(`/admin/protocols/programs?track=${trackKey}`)
           : Promise.resolve(null),
@@ -8022,19 +8027,12 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
       ]);
 
       if (cancelled) return;
-      const sectionNames = [
-        "ID guide", "Pest pressure", "Scripts", "Equipment",
-        "Lawn protocol", "Mix quantities", "Service protocol",
-      ];
+      const sectionNames = ["Lawn protocol", "Mix quantities", "Service protocol"];
       results.forEach((result, index) => {
         if (result.status === "rejected") failedSections.push(sectionNames[index]);
       });
-      const [p, s, sc, eq, lp, lm, sp] = results.map((result) => result.value);
+      const [lp, lm, sp] = results.map((result) => result.value);
       setLoadErrors(failedSections);
-      setPhotos(p?.photos || []);
-      setSeasonal(s?.pests || []);
-      setScripts(sc?.scripts || []);
-      setEquipment(eq?.checklists || []);
       setLawnProtocol(lp?.track || null);
       setLawnMix(lm || null);
       setLawnContext({ trackKey, lawnSqft });
@@ -8092,26 +8090,11 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           },
         ]
       : []),
-    { id: "overview", label: "Overview", count: null },
-    { id: "seasonal", label: "Pressure", count: seasonal.length },
-    { id: "photos", label: "Guide", count: photos.length },
-    { id: "scripts", label: "Scripts", count: scripts.length },
-    { id: "equipment", label: "Equipment", count: equipment.length },
   ];
 
   const activeSection = SECTIONS.some((section) => section.id === requestedSection)
     ? requestedSection
     : defaultSection;
-
-  // Pest pressure stays ordinal but monochrome — peak gets alert-fg because
-  // it's a genuine "act now" signal; the rest step down a zinc ramp.
-  const pressureColors = {
-    peak: "#C8312F",
-    high: "#18181B",
-    moderate: "#52525B",
-    low: "#71717A",
-    dormant: "#A1A1AA",
-  };
 
   return createPortal(
     <div
@@ -9053,566 +9036,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                 </div>
               )}
 
-            {/* OVERVIEW */}
-            {activeSection === "overview" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 12,
-                  }}
-                >
-                  Service Overview
-                </div>{" "}
-                <div
-                  style={{
-                    background: D.bg,
-                    borderRadius: 10,
-                    padding: 14,
-                    border: `1px solid ${D.border}`,
-                    marginBottom: 12,
-                  }}
-                >
-                  {" "}
-                  <div
-                    style={{ fontSize: 13, color: D.heading, fontWeight: 500 }}
-                  >
-                    {service.serviceType}
-                  </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 4 }}>
-                    {service.customerName} — {service.address}
-                  </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-                    Est. duration: {service.estimatedDuration || 30} min
-                  </div>
-                  {service.lawnType && (
-                    <div style={{ fontSize: 12, color: D.teal, marginTop: 2 }}>
-                      {service.lawnType} —{" "}
-                      {service.lotSqft?.toLocaleString() || "?"} sf lot
-                    </div>
-                  )}
-                </div>
-                {/* Quick stats */}
-                <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                  {" "}
-                  <div
-                    style={{
-                      flex: 1,
-                      background: D.bg,
-                      borderRadius: 8,
-                      padding: 10,
-                      border: `1px solid ${D.border}`,
-                      textAlign: "center",
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-                    >
-                      {seasonal.length}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontSize: 9,
-                        color: D.muted,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      Active Pests
-                    </div>{" "}
-                  </div>{" "}
-                  <div
-                    style={{
-                      flex: 1,
-                      background: D.bg,
-                      borderRadius: 8,
-                      padding: 10,
-                      border: `1px solid ${D.border}`,
-                      textAlign: "center",
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-                    >
-                      {photos.length}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontSize: 9,
-                        color: D.muted,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      ID Refs
-                    </div>{" "}
-                  </div>{" "}
-                  <div
-                    style={{
-                      flex: 1,
-                      background: D.bg,
-                      borderRadius: 8,
-                      padding: 10,
-                      border: `1px solid ${D.border}`,
-                      textAlign: "center",
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-                    >
-                      {scripts.length}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontSize: 9,
-                        color: D.muted,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      Scripts
-                    </div>{" "}
-                  </div>{" "}
-                </div>
-                {/* Property alerts */}
-                {service.propertyAlerts?.length > 0 && (
-                  <div style={{ marginBottom: 12 }}>
-                    {" "}
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 500,
-                        color: D.heading,
-                        marginBottom: 6,
-                      }}
-                    >
-                      Property Alerts
-                    </div>
-                    {service.propertyAlerts.map((a, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          fontSize: 12,
-                          color: a.type === "chemical" ? D.red : D.text,
-                          marginBottom: 3,
-                          paddingLeft: 8,
-                          borderLeft: `2px solid ${a.type === "chemical" ? D.red : D.heading}`,
-                        }}
-                      >
-                        {a.text}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {/* Last service notes — line-scoped (lastLineServiceNotes) so a
-                    pest dashboard never shows the customer's lawn visit notes.
-                    No fallback to the any-line field: cross-line notes here
-                    were the bug, not a degraded mode. */}
-                {service.lastLineServiceNotes &&
-                  stripLegacyBoilerplate(service.lastLineServiceNotes) && (
-                    <div
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 12,
-                        border: `1px solid ${D.border}`,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 500,
-                          color: D.muted,
-                          textTransform: "uppercase",
-                          letterSpacing: 0.5,
-                          marginBottom: 4,
-                        }}
-                      >
-                        Last Visit Notes
-                      </div>{" "}
-                      <div
-                        style={{ fontSize: 12, color: D.text, lineHeight: 1.5 }}
-                      >
-                        {stripLegacyBoilerplate(service.lastLineServiceNotes)}
-                      </div>{" "}
-                    </div>
-                  )}
-              </div>
-            )}
-
-            {/* SEASONAL PEST PRESSURE */}
-            {activeSection === "seasonal" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  This Month in SWFL
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  What to look for and how to respond
-                </div>
-                {seasonal.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("Pest pressure") ? "Pest pressure unavailable" : "No seasonal data for this service line"}
-                  </div>
-                ) : (
-                  seasonal.map((p, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 14,
-                        border: `1px solid ${D.border}`,
-                        marginBottom: 8,
-                        borderLeft: `3px solid ${pressureColors[p.pressure_level] || D.gray}`,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          marginBottom: 4,
-                        }}
-                      >
-                        {" "}
-                        <span
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 500,
-                            color: D.heading,
-                          }}
-                        >
-                          {p.pest_name}
-                        </span>{" "}
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 500,
-                            textTransform: "uppercase",
-                            padding: "2px 8px",
-                            borderRadius: 8,
-                            background: `${pressureColors[p.pressure_level]}22`,
-                            color: pressureColors[p.pressure_level],
-                          }}
-                        >
-                          {p.pressure_level}
-                        </span>{" "}
-                      </div>{" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: D.muted,
-                          lineHeight: 1.5,
-                        }}
-                      >
-                        {p.description}
-                      </div>
-                      {p.treatment_if_found && (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: D.teal,
-                            marginTop: 6,
-                            paddingTop: 6,
-                            borderTop: `1px solid ${D.border}`,
-                          }}
-                        >
-                          {" "}
-                          <strong>If found:</strong>
-                          {p.treatment_if_found}
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* PHOTO ID GUIDE */}
-            {activeSection === "photos" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  Identification References
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  Visual ID guides for this service type
-                </div>
-                {photos.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("ID guide") ? "ID guide unavailable" : "No photo references for this service"}
-                  </div>
-                ) : (
-                  photos.map((p, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 14,
-                        border: `1px solid ${D.border}`,
-                        marginBottom: 8,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 500,
-                          color: D.teal,
-                          marginBottom: 6,
-                        }}
-                      >
-                        {p.name}
-                      </div>{" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: D.text,
-                          lineHeight: 1.6,
-                          whiteSpace: "pre-wrap",
-                        }}
-                      >
-                        {p.description}
-                      </div>
-                      {p.photoUrl && (
-                        <img
-                          src={p.photoUrl}
-                          alt={p.name}
-                          style={{
-                            width: "100%",
-                            borderRadius: 8,
-                            marginTop: 8,
-                          }}
-                        />
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* COMMUNICATION SCRIPTS */}
-            {activeSection === "scripts" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  Customer Communication Scripts
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  What to say on the property
-                </div>
-                {scripts.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("Scripts") ? "Scripts unavailable" : "No scripts for this service line"}
-                  </div>
-                ) : (
-                  scripts.map((s, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 14,
-                        border: `1px solid ${D.border}`,
-                        marginBottom: 8,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 500,
-                          color: D.heading,
-                          marginBottom: 6,
-                        }}
-                      >
-                        {s.title}
-                      </div>{" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: D.text,
-                          lineHeight: 1.6,
-                          whiteSpace: "pre-wrap",
-                        }}
-                      >
-                        {s.script}
-                      </div>
-                      {s.tone_notes && (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: D.amber,
-                            marginTop: 8,
-                            fontStyle: "italic",
-                          }}
-                        >
-                          {s.tone_notes}
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* EQUIPMENT CHECKLIST */}
-            {activeSection === "equipment" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  Equipment Checklist
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  What to grab before this service
-                </div>
-                {equipment.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("Equipment") ? "Equipment checklist unavailable" : "No checklist for this service type"}
-                  </div>
-                ) : (
-                  equipment.map((checklist, ci) => (
-                    <div key={ci}>
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 500,
-                          color: D.teal,
-                          marginBottom: 8,
-                        }}
-                      >
-                        {checklist.service_type || checklist.serviceType}
-                      </div>
-                      {(
-                        checklist.checklist_items ||
-                        checklist.checklistItems ||
-                        []
-                      ).map((cat, cati) => (
-                        <div key={cati} style={{ marginBottom: 12 }}>
-                          {" "}
-                          <div
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 500,
-                              color: D.amber,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.8,
-                              marginBottom: 6,
-                            }}
-                          >
-                            {cat.category}
-                          </div>
-                          {(cat.items || []).map((item, ii) => (
-                            <div
-                              key={ii}
-                              style={{
-                                display: "flex",
-                                gap: 8,
-                                alignItems: "flex-start",
-                                marginBottom: 4,
-                              }}
-                            >
-                              {" "}
-                              <span
-                                style={{
-                                  fontSize: 14,
-                                  color: item.required ? D.green : D.muted,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {item.required ? "" : "○"}
-                              </span>{" "}
-                              <div>
-                                {" "}
-                                <div style={{ fontSize: 12, color: D.text }}>
-                                  {item.item}
-                                </div>
-                                {item.note && (
-                                  <div
-                                    style={{
-                                      fontSize: 10,
-                                      color: D.muted,
-                                      marginTop: 1,
-                                    }}
-                                  >
-                                    {item.note}
-                                  </div>
-                                )}
-                              </div>{" "}
-                            </div>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  ))
-                )}
+            {!isLawn && !serviceProtocol && (
+              <div style={{ color: D.muted, fontSize: 13, padding: 20, textAlign: "center" }}>
+                {loadErrors.includes("Service protocol") ? "Service protocol unavailable" : "No protocol matched this visit."}
               </div>
             )}
           </>

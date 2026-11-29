@@ -434,6 +434,27 @@ async function resolveRequestQuietly(requestId, customerId, note, { notAfter = n
   return rows.length;
 }
 
+async function resolveChatQuietly(escalationId, customerId, note, { notAfter = null, conn = db, now = new Date() } = {}) {
+  if (!escalationId || !customerId) return 0;
+  const boundary = notAfter ? new Date(notAfter) : null;
+  if (!boundary || Number.isNaN(boundary.getTime())) return 0;
+  const cleaned = cut(note, 200);
+  const rows = await conn('ai_escalations')
+    .where({ id: escalationId, customer_id: customerId, status: 'pending' })
+    .whereRaw("lower(coalesce(reason, '')) NOT IN ('complaint', 'cancellation')")
+    .whereRaw("date_trunc('milliseconds', updated_at) <= ?", [boundary])
+    .update({
+      status: 'resolved',
+      resolution_notes: conn.raw(
+        "CASE WHEN coalesce(resolution_notes, '') = '' THEN ?::text ELSE resolution_notes || E'\\n' || ?::text END",
+        [cleaned, cleaned],
+      ),
+      updated_at: now,
+    })
+    .returning('id');
+  return rows.length;
+}
+
 function parseCloseCutoff(raw, now = new Date()) {
   const when = new Date(raw);
   if (!raw || Number.isNaN(when.getTime())) return { error: 'cutoff must be an ISO date' };
@@ -442,7 +463,10 @@ function parseCloseCutoff(raw, now = new Date()) {
 }
 
 async function closeChatsOlder(trx, cutoff, now) {
-  const ids = await openChats(trx).where('e.created_at', '<=', cutoff).pluck('e.id');
+  const ids = await openChats(trx)
+    .where('e.created_at', '<=', cutoff)
+    .whereRaw("lower(coalesce(e.reason, '')) NOT IN ('complaint', 'cancellation')")
+    .pluck('e.id');
   if (!ids.length) return [];
   return trx('ai_escalations')
     .whereIn('id', ids)
@@ -455,6 +479,7 @@ async function closeChatsOlder(trx, cutoff, now) {
 async function closeRequestsOlder(trx, cutoff, now) {
   const rows = await openRequests(trx)
     .where('r.created_at', '<=', cutoff)
+    .whereRaw("lower(coalesce(r.category, '')) NOT IN ('complaint', 'cancellation')")
     .update({
       status: 'resolved',
       resolved_at: now,
@@ -559,5 +584,6 @@ module.exports = {
   closeAlertsWhenHandled,
   closeRequestAlertsOnResolve,
   resolveRequestQuietly,
+  resolveChatQuietly,
   parseCloseCutoff,
 };

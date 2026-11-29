@@ -165,6 +165,17 @@ function executePropertyLinkUpdate({ trx, proposal, visit, matched }) {
       )`
     );
 
+  if (matched.match_kind === 'quote_address_sole_property') {
+    // The quote's own address was matched at propose time; re-assert the same
+    // quote and the sole-active-property rule in the conditional UPDATE.
+    query
+      .where('source_estimate_id', visit.source_estimate_id)
+      .whereRaw(
+        `(SELECT count(*) FROM customer_properties cp2
+           WHERE cp2.customer_id = scheduled_services.customer_id
+             AND cp2.active = true) = 1`
+      );
+  }
   if (matched.match_kind === 'single_property_blank_visit_addr') {
     query
       .whereNull('source_estimate_id')
@@ -194,11 +205,13 @@ async function applyScheduledServicePropertyLink({ trx, proposal }) {
   // second_service_address holds, then re-assert them in the conditional UPDATE.
   const visit = await trx('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .leftJoin('estimates as est', 'est.id', 'ss.source_estimate_id')
     .select(
       'ss.id',
       'ss.customer_id',
       'ss.property_id',
       'ss.source_estimate_id',
+      'est.address as quote_address',
       'ss.status',
       'ss.service_address_line1',
       'ss.service_address_line2',

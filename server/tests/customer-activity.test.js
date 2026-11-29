@@ -1,5 +1,5 @@
 /**
- * Customer activity (GATE_PORTAL_ACTIVITY): the throttled last_seen_at stamp
+ * Customer activity: the throttled last_seen_at stamp
  * (stamped only by the foreground beacons, never the auth middleware), the
  * portal page-view and push-open beacon routes (push opens are server-attributed:
  * recorded only for a bell notification owned by the signed-in customer), and the
@@ -60,7 +60,6 @@ beforeAll((done) => {
 });
 afterAll((done) => { server.close(done); });
 
-const savedGate = process.env.GATE_PORTAL_ACTIVITY;
 const savedAdminIps = process.env.WAVES_ADMIN_IPS;
 // notification id -> the customer it is addressed to (notifications.recipient_id)
 let notificationOwners;
@@ -77,11 +76,9 @@ beforeEach(() => {
   notificationOwners = new Map([[NOTIFICATION_ID, CUSTOMER_ID]]);
   mockRaw.mockImplementation(defaultRaw);
   mockCustomer = { id: CUSTOMER_ID, account_id: CUSTOMER_ID, active: true, deleted_at: null };
-  process.env.GATE_PORTAL_ACTIVITY = 'true';
   delete process.env.WAVES_ADMIN_IPS;
 });
 afterAll(() => {
-  if (savedGate === undefined) delete process.env.GATE_PORTAL_ACTIVITY; else process.env.GATE_PORTAL_ACTIVITY = savedGate;
   if (savedAdminIps === undefined) delete process.env.WAVES_ADMIN_IPS; else process.env.WAVES_ADMIN_IPS = savedAdminIps;
 });
 
@@ -141,14 +138,11 @@ describe('last_seen_at stamp (foreground beacons only)', () => {
     expect(inserts()).toHaveLength(0);
   });
 
-  test('the heartbeat is authenticated, gate-dark safe, and skips staff browsers', async () => {
+  test('the heartbeat is authenticated and skips staff browsers', async () => {
     expect((await call('POST', '/api/customer/activity/heartbeat', { auth: false, body: {} })).status).toBe(401);
     const marker = jwt.sign({ kind: 'admin_marker', sub: 'staff-1' }, config.jwt.secret);
     const staff = await call('POST', '/api/customer/activity/heartbeat', { body: {}, headers: { cookie: `waves_admin=${encodeURIComponent(marker)}` } });
     expect(staff.status).toBe(200);
-    delete process.env.GATE_PORTAL_ACTIVITY;
-    const dark = await call('POST', '/api/customer/activity/heartbeat', { body: {} });
-    expect(dark.body).toEqual({ ok: true, enabled: false });
     await tick();
     expect(updates()).toHaveLength(0);
   });
@@ -156,15 +150,6 @@ describe('last_seen_at stamp (foreground beacons only)', () => {
   test('a refused (invalid route) beacon does not stamp', async () => {
     const res = await call('POST', '/api/customer/activity/page-view', { body: { route: 'a1b2c3' } });
     expect(res.status).toBe(400);
-    await tick();
-    expect(updates()).toHaveLength(0);
-  });
-
-  test('gate off: no stamp and the beacon answers enabled:false', async () => {
-    delete process.env.GATE_PORTAL_ACTIVITY;
-    const res = await beaconCall();
-    expect(res.status).toBe(200);
-    expect(res.body.enabled).toBe(false);
     await tick();
     expect(updates()).toHaveLength(0);
   });
@@ -253,15 +238,6 @@ describe('POST /api/customer/activity/page-view', () => {
       await tick();
       expect(inserts()).toHaveLength(0);
     }
-  });
-
-  test('gate off: answers enabled:false and writes nothing', async () => {
-    delete process.env.GATE_PORTAL_ACTIVITY;
-    const res = await call('POST', '/api/customer/activity/page-view', { body: { route: 'visits' } });
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, enabled: false });
-    await tick();
-    expect(inserts()).toHaveLength(0);
   });
 
   test('a staff browser gets the same answer but no row', async () => {
@@ -365,14 +341,6 @@ describe('POST /api/customer/activity/push-open', () => {
     await tick();
     expect(inserts()).toHaveLength(0);
     expect(updates()).toHaveLength(0);
-  });
-
-  test('gate off: nothing written', async () => {
-    delete process.env.GATE_PORTAL_ACTIVITY;
-    const res = await call('POST', '/api/customer/activity/push-open', { body: { notificationId: NOTIFICATION_ID } });
-    expect(res.body).toEqual({ ok: true, enabled: false });
-    await tick();
-    expect(inserts()).toHaveLength(0);
   });
 });
 

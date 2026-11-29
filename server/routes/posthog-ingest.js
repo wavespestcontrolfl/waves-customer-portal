@@ -108,9 +108,10 @@ const DROP_RESPONSE_HEADERS = new Set([
   'alt-svc',
 ]);
 
-function upstreamUrl(req) {
+function resolveUpstreamTarget(req) {
   // originalUrl keeps the query string; baseUrl is the mount point ('/ingest').
   const raw = String(req.originalUrl || '').slice(String(req.baseUrl || '').length);
+  if (/[\x00-\x1f\x7f]/.test(raw)) throw new Error('invalid upstream url');
   // Pin to the fixed origin: a protocol-relative tail ('//evil.com/e/') or a
   // backslash one ('/\\evil.com') would otherwise resolve OFF the PostHog host
   // (WHATWG URL treats '\\' as '/' for https). Collapse every leading slash /
@@ -118,10 +119,22 @@ function upstreamUrl(req) {
   const tail = '/' + raw.replace(/^[\\/]+/, '');
   // Same split as PostHog's own Cloudflare proxy: static assets AND the
   // /array/<key>/config remote-config files live on the assets host.
-  const base = (tail.startsWith('/static/') || tail.startsWith('/array/')) ? ASSET_HOST : API_HOST;
-  const url = new URL(tail, base);
-  if (url.origin !== base) throw new Error('upstream origin escaped');
-  return url.toString();
+  const isStatic = tail.startsWith('/static/') || tail.startsWith('/array/');
+  const base = isStatic ? ASSET_HOST : API_HOST;
+  const parsed = new URL(tail, base);
+  if (parsed.origin !== base || parsed.username || parsed.password || parsed.port) {
+    throw new Error('upstream origin escaped');
+  }
+  const pathAndQuery = `${parsed.pathname}${parsed.search}`;
+  if (!pathAndQuery.startsWith('/') || pathAndQuery.startsWith('//')) {
+    throw new Error('invalid upstream path');
+  }
+  return { category: isStatic ? 'static' : 'ingest', pathAndQuery };
+}
+
+function upstreamUrl(req) {
+  const target = resolveUpstreamTarget(req);
+  return `${target.category === 'static' ? ASSET_HOST : API_HOST}${target.pathAndQuery}`;
 }
 
 function upstreamHeaders(req) {
@@ -177,14 +190,14 @@ async function proxy(req, res) {
     clearTimeout(res.locals.ingestUploadTimer);
     res.locals.ingestUploadTimer = null;
   }
-  let url;
+  let target;
   try {
-    url = upstreamUrl(req);
+    target = resolveUpstreamTarget(req);
   } catch {
     releaseSlot(res);
     return res.status(400).end();
   }
-  const category = url.startsWith(ASSET_HOST) ? 'static' : 'ingest';
+  const { category, pathAndQuery } = target;
   const controller = new AbortController();
   // Phase 1 deadline: upstream must answer (headers) within UPSTREAM_TIMEOUT_MS.
   let timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -199,13 +212,16 @@ async function proxy(req, res) {
   let sizeExceeded = false;
   try {
     const hasBody = req.method === 'POST' && Buffer.isBuffer(req.body) && req.body.length > 0;
-    const upstream = await fetch(url, {
-      method: req.method,
-      headers: upstreamHeaders(req),
-      body: hasBody ? req.body : undefined,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
+    const upstream = await fetch(
+      category === 'static' ? `${ASSET_HOST}${pathAndQuery}` : `${API_HOST}${pathAndQuery}`,
+      {
+        method: req.method,
+        headers: upstreamHeaders(req),
+        body: hasBody ? req.body : undefined,
+        redirect: 'manual',
+        signal: controller.signal,
+      },
+    );
     clearTimeout(timer);
     // Phase 2 deadline: the whole downstream write must finish within
     // RESPONSE_WRITE_TIMEOUT_MS — a reader that stops consuming is cut off,

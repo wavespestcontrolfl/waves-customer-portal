@@ -1547,34 +1547,85 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(card.notes.instructions).toContain('do not treat the vegetable garden');
   });
 
-  test('the card lists every active rig with its tank volume for the Tank section, whatever the visit names', async () => {
+  test('the card scopes rigs and default carrier by service line and keeps an explicitly assigned rig', async () => {
     const deps = { getRecentCalls: async () => [], getHourly: async () => null, protocols: { programs: [] } };
     const rigs = [
-      { id: 'cal-3', equipment_system_id: 'sys-3', system_type: 'backpack', system_name: 'FlowZone Typhoon 3.0 #1', carrier_gal_per_1000: 1.33, calibration_status: 'estimated_not_field_verified', tank_capacity_gal: '4.00' },
+      { id: 'cal-3', equipment_system_id: 'sys-3', system_type: 'backpack', system_name: 'FlowZone Typhoon 3.0 #1', carrier_gal_per_1000: 2, calibration_status: 'estimated_not_field_verified', tank_capacity_gal: '4.00' },
       { id: 'cal-1', equipment_system_id: 'sys-1', system_type: 'tank', system_name: '110-Gallon Spray Tank #1', carrier_gal_per_1000: 2, calibration_status: 'field_verified', tank_capacity_gal: '110.00' },
-      { id: 'cal-2', equipment_system_id: 'sys-2', system_type: 'tank', system_name: 'Tank #2', carrier_gal_per_1000: 2, calibration_status: 'estimated_not_field_verified', tank_capacity_gal: '110.00' },
+      { id: 'cal-2', equipment_system_id: 'sys-2', system_type: 'tank', system_name: 'Udor KAPPA-18/12V-HP + 110-gal tank #2 - Lawn Gun', carrier_gal_per_1000: 4, calibration_status: 'estimated_not_field_verified', tank_capacity_gal: '110.00' },
     ];
-    // The list is the fleet itself: Tank #1 has no calibration on file and still lists (Codex r1 P2).
     const systems = [
       { id: 'sys-3', name: 'FlowZone Typhoon 3.0 #1', system_type: 'backpack', tank_capacity_gal: '4.00' },
       { id: 'sys-1', name: '110-Gallon Spray Tank #1', system_type: 'tank', tank_capacity_gal: '110.00' },
-      { id: 'sys-2', name: 'Tank #2', system_type: 'tank', tank_capacity_gal: '110.00' },
+      { id: 'sys-2', name: 'Udor KAPPA-18/12V-HP + 110-gal tank #2 - Lawn Gun', system_type: 'tank', tank_capacity_gal: '110.00' },
     ];
-    const base = factsDb({ 'scheduled_services as ss': { ...visit(false), assigned_equipment_system_id: 'sys-2', assigned_calibration_id: 'cal-2' }, property_preferences: prefs });
-    // The rig reads are awaited as lists (factsDb's chain only answers .first / .catch).
-    const lists = { 'equipment_calibrations as ec': rigs.filter((r) => r.id !== 'cal-1'), equipment_systems: systems };
-    const dbh = Object.assign((table) => Object.assign(base(table), {
-      update: () => ({ catch: async () => null }),
-      ...(lists[table] ? { then: (res, rej) => Promise.resolve(lists[table]).then(res, rej) } : {}),
-    }), { raw: base.raw });
+    const runCard = async (rowOverride, calRows = rigs) => {
+      const base = factsDb({ 'scheduled_services as ss': { ...visit(false), ...rowOverride }, property_preferences: prefs });
+      const lists = { 'equipment_calibrations as ec': calRows, equipment_systems: systems };
+      const dbh = Object.assign((table) => Object.assign(base(table), {
+        update: () => ({ catch: async () => null }),
+        ...(lists[table] ? { then: (res, rej) => Promise.resolve(lists[table]).then(res, rej) } : {}),
+      }), { raw: base.raw });
+      return jobCard.buildJobCard('svc1', { dbh, deps, now: new Date('2026-09-04T12:00:00Z') });
+    };
+
+    // Unassigned Pest visit: hides 110-gal tanks, uses FlowZone 2.0 gal/1k (no false NO CARRIER).
+    const pest = await runCard({ service_type: 'Quarterly Pest Control' });
+    expect(pest.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 2, tankCapacityGal: 4, systemName: 'FlowZone Typhoon 3.0 #1' });
+    expect(pest.tank.rigs).toEqual([{ equipmentSystemId: 'sys-3', name: 'FlowZone Typhoon 3.0 #1', tankCapacityGal: 4 }]);
+    expect(pest.hideTank).toBe(false);
+    expect(pest.hideSprayCheck).toBe(false);
+
+    // Explicitly assigned rig on Pest still uses that rig and keeps it in the rig list.
+    const assigned = await runCard({ assigned_equipment_system_id: 'sys-2', assigned_calibration_id: 'cal-2' }, rigs.filter((r) => r.id !== 'cal-1'));
+    expect(assigned.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
+    expect(assigned.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
+
+    // Tree & Shrub visit: defaults to Tank #2 (4.0 gal/1k), hides Tank #1 (never doubles concentration).
+    const ts = await runCard({ service_type: 'Tree & Shrub Care' });
+    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
+    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
+
+    // Tree & Shrub with Tank #2 offline must NEVER silently fall back to Tank #1 (2.0 gal/1k) or backpack.
+    const tsNoTank2 = await runCard({ service_type: 'Tree & Shrub Care' }, rigs.filter((r) => r.id !== 'cal-2'));
+    expect(tsNoTank2.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+
+    // Lawn visit: defaults to Tank #1 (2.0 gal/1k), hides Tank #2, keeps FlowZone backpack.
+    const lawn = await runCard({ service_type: 'Lawn Care' });
+    expect(lawn.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 2, tankCapacityGal: 110, systemName: '110-Gallon Spray Tank #1' });
+    expect(lawn.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-1', 'sys-3']);
+  });
+
+  test('word-boundary call summary, no duplicate Visit note in paragraph, and hidden Tank/Spray check on assessments', async () => {
+    const longCall = 'Adam called back regarding her request for a pest control estimate for wasp nest removal. He let her know he would send over the estimate shortly after checking.';
+    const deps = {
+      getRecentCalls: async () => [{ call_summary: longCall, direction: 'outbound', created_at: new Date('2026-09-03T15:00:00Z') }],
+      getHourly: async () => null,
+      protocols: { programs: [] },
+    };
+    const base = factsDb({
+      'scheduled_services as ss': {
+        ...visit(false),
+        service_type: 'Waves Assessment',
+        service_category: 'inspection',
+        service_key: 'lawn_inspection',
+        notes: 'Self-booked via portal',
+      },
+      property_preferences: { ...prefs, special_instructions: null, access_notes: null, parking_notes: null, pet_details: null, pets_secured_plan: null, chemical_sensitivities: false, away_mode_until: null, property_gate_code: null },
+    });
+    const dbh = Object.assign((table) => Object.assign(base(table), { update: () => ({ catch: async () => null }) }), { raw: base.raw });
     const card = await jobCard.buildJobCard('svc1', { dbh, deps, now: new Date('2026-09-04T12:00:00Z') });
-    // The visit's own rig still supplies the carrier; the list is the whole fleet, tanks first.
-    expect(card.tank).toMatchObject({ calibrated: true, source: 'rig', systemName: 'Tank #2', tankCapacityGal: 110 });
-    expect(card.tank.rigs).toEqual([
-      { equipmentSystemId: 'sys-1', name: '110-Gallon Spray Tank #1', tankCapacityGal: 110 },
-      { equipmentSystemId: 'sys-2', name: 'Tank #2', tankCapacityGal: 110 },
-      { equipmentSystemId: 'sys-3', name: 'FlowZone Typhoon 3.0 #1', tankCapacityGal: 4 },
-    ]);
+
+    // Call summary truncates at a word boundary with an ellipsis (never mid-word "estima").
+    expect(card.paragraph.text).not.toMatch(/\bestima\b/);
+    expect(card.paragraph.text).toContain('estimate…');
+    expect(card.paragraph.text).not.toContain('….');
+    // Visit note renders under notes.visitNotes and is NOT duplicated inside paragraph.text.
+    expect(card.notes.visitNotes).toBe('Self-booked via portal');
+    expect(card.paragraph.text).not.toContain('note: Self-booked via portal');
+    // Assessment stop hides Tank and Spray check.
+    expect(card.hideTank).toBe(true);
+    expect(card.hideSprayCheck).toBe(true);
   });
 
   describe('why they booked (GATE_JOB_CARD_CUSTOMER_CONTEXT)', () => {

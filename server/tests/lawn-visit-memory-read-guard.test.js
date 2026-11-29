@@ -42,9 +42,9 @@ const BLOCKS = {
   'buildLawnAssessmentReportData (assessment, photos, turf profile, prefs, week weather, week plan)': () => between(
     'async function buildLawnAssessmentReportData(', 'GATE_LAWN_WATERING_RULE: the visit\'s one watering instruction',
   ),
-  'mowing height-of-cut reads': () => between('let mowingHeight = null;', 'const lawnProgramOverview'),
+  'mowing height-of-cut reads': () => between('async function loadLawnMowingHeightContext(', 'return { mowingHeight, mowingTrendFallback };'),
   'lawn reportV2 inputs (water snapshot, water gap history, watering inputs)': () => between(
-    'let waterSnapshot = null;', 'reportV2 = buildLawnReportV2({',
+    'const [{ waterSnapshot, waterGapHistory },', 'reportV2 = buildLawnReportV2({',
   ),
 };
 

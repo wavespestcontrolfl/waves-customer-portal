@@ -27,6 +27,7 @@ const config = require('../config');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
 const { etParts } = require('../utils/datetime-et');
+const { isTrustedWavesUrl, resolveTrustedWavesUrl } = require('../utils/trusted-waves-url');
 const { linkedinArticleCard } = require('./linkedin-article');
 
 const FACEBOOK_PAGE_ID = process.env.FACEBOOK_PAGE_ID;
@@ -1510,38 +1511,39 @@ async function blogHeroSocialImageUrl(link) {
   try {
     // SSRF guard (same discipline as the GBP watermark fetch and the LinkedIn
     // thumbnail upload): both server-side hops — the page and the og:image it
-    // names — must be on our own hosts (isTrustedImageHost: hub + social CDN),
+    // names — must be on our own hosts (resolveTrustedWavesUrl: hub + social CDN),
     // and redirects are refused outright so a trusted host can never 302 the
     // server to a private/metadata address. A page whose og:image points
     // anywhere else simply gets no hero (card fallback), never a fetch.
-    let pageUrl = new URL(String(link || ''));
-    if (!isTrustedImageHost(pageUrl.href)) return null;
+    const safeInitialUrl = resolveTrustedWavesUrl(link);
+    if (!safeInitialUrl) return null;
+    let pageUrl = new URL(safeInitialUrl);
     // Blog-share lanes pass normalizeUrl'd links (trailing slash stripped) and
     // the hub 301s those to its canonical slash form — allow exactly ONE
     // redirect hop, and only to a trusted host, validated before it is
     // fetched; a second hop or an off-host Location is a miss (no hero).
-    let pageRes = await fetch(pageUrl.href, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    let pageRes = await fetch(safeInitialUrl, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
     if ([301, 302, 307, 308].includes(pageRes.status)) {
       // Release the redirect body before anything else — an unconsumed manual
       // redirect pins its undici connection (same discipline as linkIsLive).
       if (pageRes.body && typeof pageRes.body.cancel === 'function') await pageRes.body.cancel().catch(() => {});
       const location = pageRes.headers?.get?.('location');
-      const hop = location ? new URL(location, pageUrl) : null;
-      if (!hop || !isTrustedImageHost(hop.href)) return null;
-      pageUrl = hop;
-      pageRes = await fetch(pageUrl.href, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+      const safeHopUrl = location ? resolveTrustedWavesUrl(new URL(location, pageUrl).href) : null;
+      if (!safeHopUrl) return null;
+      pageUrl = new URL(safeHopUrl);
+      pageRes = await fetch(safeHopUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     }
     if (pageRes.status !== 200) return null;
     const html = await pageRes.text();
     const match = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
       || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
     if (!match) return null;
-    const imageUrl = new URL(match[1], pageUrl).href;
-    if (!isTrustedImageHost(imageUrl)) {
+    const safeImageUrl = resolveTrustedWavesUrl(new URL(match[1], pageUrl).href);
+    if (!safeImageUrl) {
       logger.warn(`[social] blog hero og:image is off-host for ${link} — no hero`);
       return null;
     }
-    const imgRes = await fetch(imageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const imgRes = await fetch(safeImageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (imgRes.status !== 200) return null;
     const buffer = Buffer.from(await imgRes.arrayBuffer());
     if (!buffer.length) return null;
@@ -2014,17 +2016,7 @@ async function postToTwitter(text, link, imageUrl) {
 // not us), so loopback/private/metadata endpoints are unreachable and
 // redirects are refused outright (our hosts don't redirect).
 function isTrustedImageHost(value) {
-  try {
-    const url = new URL(String(value));
-    if (url.protocol !== 'https:') return false;
-    const host = url.hostname.toLowerCase();
-    const cdn = String(process.env.SOCIAL_MEDIA_CDN_DOMAIN || '')
-      .toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-    if (cdn && host === cdn) return true;
-    return host === 'wavespestcontrol.com' || host.endsWith('.wavespestcontrol.com');
-  } catch {
-    return false;
-  }
+  return isTrustedWavesUrl(value);
 }
 
 // Cache is TTL'd, not process-lifetime: a 4-location fan-out (seconds apart)
@@ -2035,13 +2027,14 @@ const _gbpWatermarkCache = new Map();
 const GBP_WATERMARK_CACHE_TTL_MS = 10 * 60 * 1000;
 async function watermarkGbpImage(imageUrl) {
   try {
-    if (!isTrustedImageHost(imageUrl)) return imageUrl;
-    const cached = _gbpWatermarkCache.get(imageUrl);
+    const safeImageUrl = resolveTrustedWavesUrl(imageUrl);
+    if (!safeImageUrl) return imageUrl;
+    const cached = _gbpWatermarkCache.get(safeImageUrl);
     if (cached && (Date.now() - cached.at) < GBP_WATERMARK_CACHE_TTL_MS) return cached.out;
     const SocialCardRenderer = require('./social-card-renderer');
     const logo = await SocialCardRenderer.getLogoPngBuffer();
     if (!logo) return imageUrl;
-    const res = await fetch(imageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const res = await fetch(safeImageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (!res.ok) return imageUrl;
     const src = Buffer.from(await res.arrayBuffer());
     if (!src.length) return imageUrl;
@@ -2073,7 +2066,7 @@ async function watermarkGbpImage(imageUrl) {
     const hash = require('crypto').createHash('sha1').update(src).update(logo).digest('hex').slice(0, 12);
     const url = await uploadImageToS3(composited.toString('base64'), `gbp-wm-${hash}.jpg`);
     const out = url || imageUrl;
-    _gbpWatermarkCache.set(imageUrl, { out, at: Date.now() });
+    _gbpWatermarkCache.set(safeImageUrl, { out, at: Date.now() });
     return out;
   } catch (err) {
     logger.warn(`[social] GBP watermark failed (posting original image): ${err.message}`);
@@ -3499,3 +3492,4 @@ module.exports.gbpLocationIdFromUrl = gbpLocationIdFromUrl;
 module.exports.pickGbpServicePath = pickGbpServicePath;
 module.exports.resolveGbpCtaUrl = resolveGbpCtaUrl;
 module.exports.GBP_SERVICE_PAGES_BY_LOCATION = GBP_SERVICE_PAGES_BY_LOCATION;
+module.exports.isTrustedImageHost = isTrustedImageHost;
