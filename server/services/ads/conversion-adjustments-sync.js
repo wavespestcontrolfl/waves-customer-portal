@@ -147,10 +147,16 @@ function summarizePaymentRefunds(matched) {
     const rStatus = String(p.refund_status || '').trim().toLowerCase();
     const isFull = pStatus === 'refunded' || rStatus === 'full';
     const rAmt = parseFiniteNumber(p.refund_amount);
+    const rawRefund = Number.isFinite(rAmt) && rAmt > 0 ? rAmt : 0;
+    const surCents = parseFiniteNumber(p.refunded_surcharge_cents);
+    const surchargeRefund = Number.isFinite(surCents) && surCents > 0 ? surCents / 100 : 0;
+    // Partial refunds include prorated card surcharge in refund_amount while invoices.total
+    // excludes surcharge — subtract refunded_surcharge_cents so net matches base revenue.
+    const baseRefund = Math.max(rawRefund - surchargeRefund, 0);
     if (isFull) fullyRefunded = true;
-    else if (Number.isFinite(rAmt) && rAmt > 0) partialRefundAmount += rAmt;
+    else if (baseRefund > 0) partialRefundAmount += baseRefund;
 
-    const ts = (isFull || (Number.isFinite(rAmt) && rAmt > 0)) ? (p.refunded_at || p.updated_at || null) : null;
+    const ts = (isFull || rawRefund > 0) ? (p.refunded_at || p.updated_at || null) : null;
     if (ts && (!refundedAt || new Date(ts) > new Date(refundedAt))) {
       refundedAt = ts;
     }
@@ -178,6 +184,7 @@ async function loadRefundSignalsForInvoices(knex, invoicesById) {
       'status',
       'refund_status',
       'refund_amount',
+      'refunded_surcharge_cents',
       'stripe_charge_id',
       'stripe_payment_intent_id',
       'refunded_at',
@@ -328,38 +335,48 @@ function evaluateSentUploadRow(row, context) {
   return null;
 }
 
-/**
- * Find sent conversion uploads within the 55-day lookback window that need
- * a RETRACTION or RESTATEMENT adjustment.
- */
-async function findConversionAdjustmentCandidates({ limit, now, knex = db } = {}) {
-  const nowDate = resolveNow(now);
-  const cutoff = new Date(nowDate.getTime() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
-  const cappedLimit = normalizeLimit(limit);
+const SCAN_PAGE_SIZE = 500;
+const MAX_SCAN_PAGES = 100;
+const SENT_UPLOAD_SELECT_COLUMNS = [
+  'id',
+  'conversion_type',
+  'transaction_id',
+  'event_timestamp',
+  'conversion_value',
+  'currency',
+  'lead_id',
+  'invoice_id',
+  'service_record_id',
+  'payload_summary',
+  'sent_at',
+  'updated_at',
+  'created_at',
+];
 
-  const sentRows = await knex('google_ads_conversion_uploads')
+async function loadSentUploadsPage(knex, { cutoffIso, cursor, scanPageSize }) {
+  let query = knex('google_ads_conversion_uploads')
     .where('status', 'sent')
-    .where('event_timestamp', '>=', cutoff.toISOString())
-    .select(
-      'id',
-      'conversion_type',
-      'transaction_id',
-      'event_timestamp',
-      'conversion_value',
-      'currency',
-      'lead_id',
-      'invoice_id',
-      'service_record_id',
-      'payload_summary',
-      'sent_at',
-      'updated_at',
-      'created_at',
-    )
+    .where('event_timestamp', '>=', cutoffIso)
+    .select(...SENT_UPLOAD_SELECT_COLUMNS)
     .orderBy('event_timestamp', 'desc')
-    .limit(cappedLimit);
+    .orderBy('id', 'desc')
+    .limit(scanPageSize);
 
-  if (!Array.isArray(sentRows) || !sentRows.length) return [];
+  if (cursor) {
+    query = query.where((q) => {
+      q.where('event_timestamp', '<', cursor.eventTimestamp)
+        .orWhere((q2) => {
+          q2.where('event_timestamp', '=', cursor.eventTimestamp)
+            .where('id', '<', cursor.id);
+        });
+    });
+  }
 
+  const rows = await query;
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function evaluateSentUploadsPage(knex, sentRows, nowDate) {
   const invoiceIds = sentRows
     .filter((r) => r.conversion_type === 'completed_job_revenue' && r.invoice_id)
     .map((r) => r.invoice_id);
@@ -375,6 +392,50 @@ async function findConversionAdjustmentCandidates({ limit, now, knex = db } = {}
 
   const context = { invoicesById, refundSignalsByInvoiceId, leadsById, nowDate };
   return sentRows.map((row) => evaluateSentUploadRow(row, context)).filter(Boolean);
+}
+
+/**
+ * Find sent conversion uploads within the 55-day lookback window that need
+ * a RETRACTION or RESTATEMENT adjustment. Paginates through all eligible
+ * sent uploads in pages so unchanged rows never crowd out older adjustments,
+ * applying `limit` to the resulting adjustment candidates.
+ */
+async function findConversionAdjustmentCandidates({ limit, now, pageSize, knex = db } = {}) {
+  const nowDate = resolveNow(now);
+  const cutoffIso = new Date(nowDate.getTime() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const cappedLimit = normalizeLimit(limit);
+  const scanPageSize = Math.max(1, Math.min(parseInt(pageSize, 10) || SCAN_PAGE_SIZE, SCAN_PAGE_SIZE));
+
+  const candidates = [];
+  const seenIds = new Set();
+  let cursor = null;
+
+  for (let page = 0; page < MAX_SCAN_PAGES && candidates.length < cappedLimit; page += 1) {
+    const sentRows = await loadSentUploadsPage(knex, { cutoffIso, cursor, scanPageSize });
+    if (!sentRows.length) break;
+
+    const freshRows = sentRows.filter((r) => !seenIds.has(String(r.id)));
+    for (const r of freshRows) seenIds.add(String(r.id));
+    if (!freshRows.length) break;
+
+    const pageCandidates = await evaluateSentUploadsPage(knex, freshRows, nowDate);
+    for (const c of pageCandidates) {
+      candidates.push(c);
+      if (candidates.length >= cappedLimit) break;
+    }
+
+    if (sentRows.length < scanPageSize) break;
+    const lastRow = sentRows[sentRows.length - 1];
+    if (!lastRow?.event_timestamp || lastRow?.id == null) break;
+    cursor = {
+      eventTimestamp: lastRow.event_timestamp instanceof Date
+        ? lastRow.event_timestamp.toISOString()
+        : String(lastRow.event_timestamp),
+      id: lastRow.id,
+    };
+  }
+
+  return candidates;
 }
 
 function summarizeCounts(candidates) {

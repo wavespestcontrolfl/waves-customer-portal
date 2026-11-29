@@ -40,39 +40,96 @@ function matchesCondition(row, field, op, val) {
   const actual = row[field];
   if (op === '=') return actual === val;
   if (op === '>=') return new Date(actual).getTime() >= new Date(val).getTime();
+  if (op === '<') {
+    if (field === 'event_timestamp') return new Date(actual).getTime() < new Date(val).getTime();
+    return String(actual) < String(val);
+  }
   return false;
+}
+
+function createClauseList() {
+  const andClauses = [];
+  const orClauses = [];
+  const sub = {
+    where(arg1, arg2, arg3) {
+      if (typeof arg1 === 'function') {
+        const nested = createClauseList();
+        arg1(nested);
+        andClauses.push((r) => nested.eval(r));
+      } else if (arg3 !== undefined) {
+        andClauses.push((r) => matchesCondition(r, arg1, arg2, arg3));
+      } else {
+        andClauses.push((r) => matchesCondition(r, arg1, '=', arg2));
+      }
+      return sub;
+    },
+    orWhere(arg1, arg2, arg3) {
+      if (typeof arg1 === 'function') {
+        const nested = createClauseList();
+        arg1(nested);
+        orClauses.push((r) => nested.eval(r));
+      } else if (arg3 !== undefined) {
+        orClauses.push((r) => matchesCondition(r, arg1, arg2, arg3));
+      } else {
+        orClauses.push((r) => matchesCondition(r, arg1, '=', arg2));
+      }
+      return sub;
+    },
+    whereIn(field, vals) {
+      const set = new Set(vals.map(String));
+      andClauses.push((r) => r[field] != null && set.has(String(r[field])));
+      return sub;
+    },
+    orWhereIn(field, vals) {
+      const set = new Set(vals.map(String));
+      orClauses.push((r) => r[field] != null && set.has(String(r[field])));
+      return sub;
+    },
+    eval(row) {
+      const hasAnd = andClauses.length > 0;
+      const hasOr = orClauses.length > 0;
+      if (hasAnd && hasOr) return andClauses.every((fn) => fn(row)) || orClauses.some((fn) => fn(row));
+      if (hasAnd) return andClauses.every((fn) => fn(row));
+      if (hasOr) return orClauses.some((fn) => fn(row));
+      return true;
+    },
+  };
+  return sub;
 }
 
 function createQueryBuilder(table) {
   const filters = [];
+  const fnFilters = [];
   let inFilter = null;
-  let orInFilters = [];
   let limitVal = null;
-  let orderSpec = null;
+  const orderSpecs = [];
 
   const applyFilters = (rows) => {
     let out = rows.filter((r) => {
       for (const f of filters) {
         if (!matchesCondition(r, f.field, f.op, f.val)) return false;
       }
+      for (const fn of fnFilters) {
+        if (!fn(r)) return false;
+      }
       if (inFilter) {
         const set = new Set(inFilter.vals.map(String));
         if (!set.has(String(r[inFilter.field]))) return false;
       }
-      if (orInFilters.length) {
-        const anyMatch = orInFilters.some(({ field, vals }) => {
-          const set = new Set(vals.map(String));
-          return r[field] != null && set.has(String(r[field]));
-        });
-        if (!anyMatch) return false;
-      }
       return true;
     });
-    if (orderSpec) {
-      const { col, dir } = orderSpec;
+    if (orderSpecs.length) {
       out = [...out].sort((a, b) => {
-        const diff = new Date(a[col]).getTime() - new Date(b[col]).getTime();
-        return dir === 'desc' ? -diff : diff;
+        for (const { col, dir } of orderSpecs) {
+          let diff = 0;
+          if (col === 'event_timestamp') {
+            diff = new Date(a[col]).getTime() - new Date(b[col]).getTime();
+          } else {
+            diff = String(a[col] || '').localeCompare(String(b[col] || ''));
+          }
+          if (diff !== 0) return dir === 'desc' ? -diff : diff;
+        }
+        return 0;
       });
     }
     if (limitVal != null) out = out.slice(0, limitVal);
@@ -82,11 +139,9 @@ function createQueryBuilder(table) {
   const builder = {
     where(arg1, arg2, arg3) {
       if (typeof arg1 === 'function') {
-        const sub = {
-          whereIn(field, vals) { orInFilters.push({ field, vals }); return sub; },
-          orWhereIn(field, vals) { orInFilters.push({ field, vals }); return sub; },
-        };
+        const sub = createClauseList();
         arg1(sub);
+        fnFilters.push((r) => sub.eval(r));
       } else if (arg1 && typeof arg1 === 'object') {
         for (const [k, v] of Object.entries(arg1)) filters.push({ field: k, op: '=', val: v });
       } else if (arg3 !== undefined) {
@@ -101,7 +156,7 @@ function createQueryBuilder(table) {
       return builder;
     },
     select() { return builder; },
-    orderBy(col, dir = 'asc') { orderSpec = { col, dir }; return builder; },
+    orderBy(col, dir = 'asc') { orderSpecs.push({ col, dir }); return builder; },
     limit(n) { limitVal = n; return builder; },
     first() {
       const rows = applyFilters(dbState[table === 'google_ads_conversion_uploads' ? 'uploads' : table] || []);
@@ -118,7 +173,7 @@ function createQueryBuilder(table) {
     },
     then(resolve, reject) {
       const key = table === 'google_ads_conversion_uploads' ? 'uploads' : table;
-      dbState.queries.push({ table, filters: [...filters], inFilter, orInFilters, limitVal });
+      dbState.queries.push({ table, filters: [...filters], fnFilterCount: fnFilters.length, inFilter, limitVal });
       const rows = applyFilters(dbState[key] || []);
       return Promise.resolve(rows).then(resolve, reject);
     },
@@ -901,5 +956,105 @@ describe('admin-ads conversion-adjustments HTTP routes', () => {
     mockCurrentRole = 'technician';
     expect((await call('GET', '/conversion-adjustments/preview')).status).toBe(403);
     expect((await call('POST', '/conversion-adjustments/run', {})).status).toBe(403);
+  });
+
+  test('excludes refunded_surcharge_cents when computing base partial refund net value', async () => {
+    const now = new Date('2026-11-29T10:00:00Z');
+    dbState.uploads = [
+      {
+        id: 'u-sur-1',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-sur',
+        event_timestamp: new Date(now.getTime() - 3 * 86400000).toISOString(),
+        conversion_value: '200.00',
+        invoice_id: 'inv-sur',
+        status: 'sent',
+        payload_summary: {},
+        updated_at: now.toISOString(),
+      },
+    ];
+    dbState.invoices = [
+      {
+        id: 'inv-sur',
+        status: 'paid',
+        total: '200.00',
+        stripe_charge_id: 'ch_sur_1',
+        updated_at: now.toISOString(),
+      },
+    ];
+    dbState.payments = [
+      {
+        id: 'pay-sur-1',
+        status: 'partially_refunded',
+        refund_status: 'partial',
+        refund_amount: '53.50',
+        refunded_surcharge_cents: 350,
+        stripe_charge_id: 'ch_sur_1',
+        refunded_at: now.toISOString(),
+      },
+    ];
+
+    const candidates = await syncService.findConversionAdjustmentCandidates({ now });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].adjustmentType).toBe('RESTATEMENT');
+    // Base refund = 53.50 - 3.50 = 50.00 -> net revenue = 200.00 - 50.00 = 150.00
+    expect(candidates[0].adjustedValue).toBe(150);
+  });
+
+  test('paginates across >500 sent uploads so unchanged rows never starve older adjustments', async () => {
+    const now = new Date('2026-11-29T10:00:00Z');
+    const uploads = [];
+    const invoices = [];
+
+    for (let i = 0; i < 550; i += 1) {
+      const invId = `inv-ok-${i}`;
+      uploads.push({
+        id: `u-ok-${String(i).padStart(4, '0')}`,
+        conversion_type: 'completed_job_revenue',
+        transaction_id: `waves_completed_job:sr-ok-${i}`,
+        event_timestamp: new Date(now.getTime() - (i + 1) * 60000).toISOString(),
+        conversion_value: '200.00',
+        invoice_id: invId,
+        status: 'sent',
+        payload_summary: {},
+        updated_at: now.toISOString(),
+      });
+      invoices.push({
+        id: invId,
+        status: 'paid',
+        total: '200.00',
+        updated_at: now.toISOString(),
+      });
+    }
+
+    // Older row (#551 in newest-first order) inside the 55-day window is voided
+    uploads.push({
+      id: 'u-old-void',
+      conversion_type: 'completed_job_revenue',
+      transaction_id: 'waves_completed_job:sr-old-void',
+      event_timestamp: new Date(now.getTime() - 10 * 86400000).toISOString(),
+      conversion_value: '250.00',
+      invoice_id: 'inv-old-void',
+      status: 'sent',
+      payload_summary: {},
+      updated_at: now.toISOString(),
+    });
+    invoices.push({
+      id: 'inv-old-void',
+      status: 'void',
+      total: '250.00',
+      updated_at: now.toISOString(),
+    });
+
+    dbState.uploads = uploads;
+    dbState.invoices = invoices;
+
+    const candidates = await syncService.findConversionAdjustmentCandidates({ now, limit: 500 });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      uploadId: 'u-old-void',
+      adjustmentType: 'RETRACTION',
+      reason: 'invoice_void',
+    });
   });
 });
