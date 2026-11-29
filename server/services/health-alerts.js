@@ -28,7 +28,14 @@ const ALERT_RULES = [
     type: 'critical_risk',
     severity: 'critical',
     check: (data) => data.churnRisk === 'critical',
-    hasRecoveryData: (data) => typeof data?.churnRisk === 'string' && data.churnRisk.length > 0,
+    hasRecoveryData: (data) => typeof data?.churnRisk === 'string'
+      && data.churnRisk.length > 0
+      && data?.signalsVerified === true
+      && data?.paymentDetails?.verified === true
+      && data?.satisfactionDetails?.verified === true
+      && data?.loyaltyDetails?.verified === true
+      && typeof data?.overall === 'number'
+      && Number.isFinite(data.overall),
     title: (data) => `Critical churn risk: ${fullName(data.customer)}`,
     description: (data) => `Score ${data.overall} (${data.grade}). Probability of churn: ${Math.round((data.churnProbability || 0) * 100)}%. Estimated ${data.daysUntilChurn || '?'} days until churn.`,
     actions: [

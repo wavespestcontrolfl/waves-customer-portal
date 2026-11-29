@@ -51,6 +51,7 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       churnRisk: 'low',
       churnProbability: 5,
       churnSignals: [],
+      signalsVerified: true,
       serviceDetails: { daysSinceLastService: 14 },
       paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
       engagementDetails: { daysSinceLastContact: 3 },
@@ -76,6 +77,27 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       });
       expect(patch.resolved_at).toBeInstanceOf(Date);
     }
+  });
+
+  test('does NOT resolve critical_risk when customer_signals failed (signalsVerified=false) even if churnRisk fell back to low', async () => {
+    const signalFailureScore = {
+      overall: 85,
+      payment: 90,
+      engagement: 80,
+      satisfaction: 85,
+      scoreChange30d: 0,
+      churnRisk: 'low',
+      churnSignals: [],
+      signalsVerified: false,
+      serviceDetails: { daysSinceLastService: 14 },
+      paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
+      engagementDetails: { daysSinceLastContact: 3 },
+      satisfactionDetails: { complaintCount: 0, verified: true },
+      loyaltyDetails: { tenureMonths: 18, verified: true },
+    };
+
+    await generateAlerts('cust-signal-err', signalFailureScore);
+    expect(mockUpdateFilters.map((f) => f.filters[0].alert_type)).not.toContain('critical_risk');
   });
 
   test('does NOT resolve alerts on numeric default fallbacks when queries fail or return unverified defaults', async () => {

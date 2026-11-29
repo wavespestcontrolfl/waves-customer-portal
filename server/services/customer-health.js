@@ -588,13 +588,14 @@ async function computeTrend(customerId) {
 // ---------------------------------------------------------------------------
 async function loadBehavioralSignals(customerId) {
   try {
-    if (!(await tableExists('customer_signals'))) return [];
-    return await db('customer_signals')
+    if (!(await tableExists('customer_signals'))) return { rows: [], verified: false };
+    const rows = await db('customer_signals')
       .where('customer_id', customerId)
       .where('resolved', false);
+    return { rows, verified: true };
   } catch (err) {
     logger.debug(`[health] signal load error for ${customerId}: ${err.message}`);
-    return [];
+    return { rows: [], verified: false };
   }
 }
 
@@ -658,7 +659,7 @@ async function scoreCustomer(customerId) {
     // caught, and so the drivers surface in the churn-signal list. Bounded so
     // the 6-factor diagnostic stays dominant and the radar never diverges from
     // the headline by more than the cap.
-    const behavioralRows = await loadBehavioralSignals(customerId);
+    const { rows: behavioralRows, verified: signalsVerified } = await loadBehavioralSignals(customerId);
     const behavioral = summarizeBehavioralSignals(behavioralRows);
     const overall = clamp(baseOverall + behavioral.adjustment);
 
@@ -683,6 +684,7 @@ async function scoreCustomer(customerId) {
       loyaltyDetails: loyalty.details,
       growthDetails: growth.details,
       scoreChange30d: change30d,
+      signalsVerified,
     };
 
     // Churn signals — diagnostic (sub-score derived) + behavioral (signal-detector).
