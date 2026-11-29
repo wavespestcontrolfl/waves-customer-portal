@@ -415,6 +415,21 @@ describe('computeEditSummary', () => {
     });
     expect(soloMosquitoSent.setupFeeOnlyChange).toBe(true);
     expect(soloMosquitoSent.sentUnedited).toBe(true);
+    // Waiving the $99 setup fee on an engine draft leaves scalar totals 0 -> 0
+    // but is a real customer-facing price edit (Codex P2).
+    const waivedByOperator = computeEditSummary({
+      baseline: pestBaselineWithFee,
+      sentRow: sentRow({
+        onetime_total: '0.00',
+        estimate_data: {
+          ...builderData({ membershipFee: 0, total: 0 }),
+          operatorPriceAdjustment: { waiveSetupFee: true },
+        },
+      }),
+    });
+    expect(waivedByOperator.totalsChanged).toBeUndefined();
+    expect(waivedByOperator.setupFeeChanged).toEqual({ from: 99, to: 0 });
+    expect(waivedByOperator.sentUnedited).toBe(false);
     // Without baseline fee evidence, the increase stays a real edit.
     const noBaselineFee = computeEditSummary({
       baseline: baselineRow(),

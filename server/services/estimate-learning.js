@@ -190,36 +190,41 @@ function builderSetupFee(data) {
   return Number.isFinite(fee) && fee > 0 ? money(fee) : 0;
 }
 
+function quotedSetupFeeOverride(data) {
+  const quote = data?.setupFeeQuote;
+  if (!quote || typeof quote !== 'object') return null;
+  if (quote.waived) return 0;
+  const quoted = parseFloat(quote.amount);
+  return Number.isFinite(quoted) ? (quoted > 0 ? money(quoted) : 0) : null;
+}
+
 function baselineEngineSetupFee(data) {
   if (!data || typeof data !== 'object') return 0;
-  if (data.membershipSnapshot?.isExistingCustomer === true) return 0;
-  if (data.operatorPriceAdjustment?.waiveSetupFee === true) return 0;
-  if (data.setupFeeQuote && typeof data.setupFeeQuote === 'object') {
-    if (Boolean(data.setupFeeQuote.waived)) return 0;
-    const quoted = parseFloat(data.setupFeeQuote.amount);
-    if (Number.isFinite(quoted)) return quoted > 0 ? money(quoted) : 0;
-  }
+  if (data.membershipSnapshot?.isExistingCustomer === true || data.operatorPriceAdjustment?.waiveSetupFee === true) return 0;
+  const override = quotedSetupFeeOverride(data);
+  if (override !== null) return override;
   const v1Result = data.engineResult;
-  if (!v1Result || typeof v1Result !== 'object' || v1Result.membershipSetupFeeWaived === true) return 0;
-  const items = v1Result.lineItems;
-  if (!Array.isArray(items) || !items.length) return 0;
-  const recurring = items.filter((item) => item && item.type !== 'one_time' && item.recurring !== false && item.quoteRequired !== true);
-  if (!recurring.length) return 0;
-  const { recurringMixHasMembershipFeeService } = require('./estimate-converter');
-  if (!recurringMixHasMembershipFeeService(recurring)) return 0;
+  if (!v1Result || v1Result.membershipSetupFeeWaived === true || !Array.isArray(v1Result.lineItems)) return 0;
+  const recurring = v1Result.lineItems.filter((item) => item && item.type !== 'one_time' && item.recurring !== false && item.quoteRequired !== true);
+  if (!recurring.length || !require('./estimate-converter').recurringMixHasMembershipFeeService(recurring)) return 0;
   const pestLI = recurring.find((item) => item.service === 'pest' || item.service === 'pest_control');
   const rawFee = pestLI ? parseFloat(pestLI.initialFee) : Number(require('./pricing-engine/constants').PEST.initialFee);
   return Number.isFinite(rawFee) && rawFee > 0 ? money(rawFee) : 0;
 }
 
+function effectiveSetupFee(data) {
+  if (Array.isArray(data?.engineRequest?.selectedServices)) return builderSetupFee(data);
+  return baselineEngineSetupFee(data);
+}
+
 // True when the ONLY total that moved is onetime_total increasing by the exact
 // setup fee that the engine baseline already owed (stored separately on engine drafts).
-function isSetupFeeOnlyTotalChange(totals, sentSetupFee, baselineData) {
+function isSetupFeeOnlyTotalChange(totals, sentSetupFee, baselineFee) {
   if (!totals || !sentSetupFee) return false;
   const keys = Object.keys(totals);
   if (keys.length !== 1 || keys[0] !== 'onetime_total') return false;
   const expected = money(sentSetupFee);
-  if (baselineEngineSetupFee(baselineData) !== expected) return false;
+  if (baselineFee !== expected) return false;
   const { from, to } = totals.onetime_total;
   return money(to - from) === expected;
 }
@@ -246,6 +251,7 @@ function hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange) {
     || summary.categoryChanged
     || summary.notesChanged
     || summary.optionsChanged
+    || summary.setupFeeChanged
     || summary.servicesAdded
     || summary.servicesRemoved,
   );
@@ -311,8 +317,14 @@ function computeEditSummary({ baseline, sentRow }) {
   }
   const optionsComparable = compareDisplayOptions(fields, sentRow, summary);
 
-  const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee, baselineData);
+  const baselineFee = effectiveSetupFee(baselineData);
+  const sentFee = effectiveSetupFee(sentData);
+  const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee, baselineFee);
   if (setupFeeOnlyChange) summary.setupFeeOnlyChange = true;
+  if (baselineFee !== sentFee
+    || Boolean(baselineData?.operatorPriceAdjustment?.waiveSetupFee) !== Boolean(sentData?.operatorPriceAdjustment?.waiveSetupFee)) {
+    summary.setupFeeChanged = { from: baselineFee, to: sentFee };
+  }
   const hasSubstantiveTotalsChange = Boolean(summary.totalsChanged) && !setupFeeOnlyChange;
 
   summary.sentUnedited = summary.servicesComparable !== false
