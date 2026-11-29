@@ -134,6 +134,17 @@ describe('tech-scorecard-arrival', () => {
       expect(earlyRes.firstStopScore).toBe(100);
       expect(earlyRes.allStopsScore).toBe(0);
       expect(earlyRes.score).toBe(50);
+
+      // Stop 3: superseding day-only notice (told_window_unknown: true) excludes the stop rather than reviving window_start
+      const withdrawnStop = makeStop({
+        day: '2027-03-03',
+        routeOrder: 1,
+        arrivedIso: '2027-03-03T18:00:00.000Z',
+        extra: { rendered_slot_ms: null, window_start: '08:00:00', told_window_unknown: true },
+      });
+      const withdrawnRes = evaluateArrivalStops([withdrawnStop]);
+      expect(withdrawnRes.status).toBe('low_volume');
+      expect(withdrawnRes.excluded.missing_told_window).toBe(1);
     });
 
     test('returns low_volume when no measurable stops exist', () => {

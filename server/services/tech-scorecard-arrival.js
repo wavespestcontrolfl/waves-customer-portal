@@ -103,6 +103,7 @@ function exclusionReason(stop, rainDaysSet) {
   if (toldSentMs != null && movedMs != null && movedMs > toldSentMs) return 'office_moved';
   const arrivalMs = toTimestampMs(stop.gps_arrived_at) ?? toTimestampMs(stop.arrived_at);
   if (arrivalMs == null) return 'gps_gap';
+  if (stop.told_window_unknown === true) return 'missing_told_window';
   if (toldStartMsForStop(stop) == null) return 'missing_told_window';
   return null;
 }
@@ -220,11 +221,15 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
        SELECT DISTINCT ON (a.appointment_id)
               a.appointment_id,
               a.metadata->>'rendered_slot_ms' AS rendered_slot_ms,
+              (COALESCE(a.metadata->>'window_unknown', '') = 'true') AS told_window_unknown,
               a.sent_at AS told_sent_at
          FROM messaging_audit_log a
          LEFT JOIN sms_log s ON s.twilio_sid = a.provider_message_id
         WHERE a.appointment_id IS NOT NULL
-          AND a.metadata->>'rendered_slot_ms' IS NOT NULL
+          AND (
+            a.metadata->>'rendered_slot_ms' IS NOT NULL
+            OR COALESCE(a.metadata->>'window_unknown', '') = 'true'
+          )
           AND a.blocked_code IS NULL
           AND a.sent_at IS NOT NULL
           AND a.provider_error IS NULL
@@ -246,6 +251,7 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
             g.gps_arrived_at,
             g.gps_on_site_minutes,
             t.rendered_slot_ms,
+            t.told_window_unknown,
             t.told_sent_at
        FROM scheduled_services ss
        LEFT JOIN gps g ON g.scheduled_service_id = ss.id
