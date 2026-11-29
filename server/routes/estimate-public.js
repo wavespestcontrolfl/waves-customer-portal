@@ -33823,32 +33823,55 @@ function estimateAskIpHash(req) {
   return key ? crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 32) : '';
 }
 
-async function consumeEstimateAskBudget(estimate, req, deps = {}) {
-  if (!estimate?.id) return false;
-  const consume = deps.consumeSharedDailyCap || require('../middleware/public-llm-shared-cap').consumeSharedDailyCap;
-  const perEst = await consume({
-    bucket: `estimate-ask:est:${estimate.id}`,
-    ...ESTIMATE_ASK_DAILY.estimate,
-    failClosed: true,
-  });
-  if (!perEst?.allowed) return false;
-
+function estimateAskBudgetBuckets(estimate, req) {
+  const { resolveMax } = require('../middleware/public-llm-shared-cap');
+  const buckets = [
+    { bucket: `estimate-ask:est:${estimate.id}`, max: resolveMax(ESTIMATE_ASK_DAILY.estimate.envVar, ESTIMATE_ASK_DAILY.estimate.defaultMax) },
+    { bucket: 'estimate-ask:global', max: resolveMax(ESTIMATE_ASK_DAILY.global.envVar, ESTIMATE_ASK_DAILY.global.defaultMax) },
+  ];
   const ipHash = estimateAskIpHash(req);
   if (ipHash) {
-    const perIp = await consume({
-      bucket: `estimate-ask:ip:${ipHash}`,
-      ...ESTIMATE_ASK_DAILY.ip,
-      failClosed: true,
-    });
-    if (!perIp?.allowed) return false;
+    buckets.push({ bucket: `estimate-ask:ip:${ipHash}`, max: resolveMax(ESTIMATE_ASK_DAILY.ip.envVar, ESTIMATE_ASK_DAILY.ip.defaultMax) });
   }
+  return buckets.sort((a, b) => a.bucket.localeCompare(b.bucket));
+}
 
-  const globalCap = await consume({
-    bucket: 'estimate-ask:global',
-    ...ESTIMATE_ASK_DAILY.global,
-    failClosed: true,
+async function reserveAtomicEstimateAskBudget(buckets, dbConn = db) {
+  const day = etDateString(new Date());
+  return dbConn.transaction(async (trx) => {
+    for (const { bucket } of buckets) {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [bucket]);
+    }
+    const rows = await trx('public_llm_daily_usage')
+      .whereIn('bucket', buckets.map((b) => b.bucket))
+      .whereRaw('day = ?::date', [day])
+      .select('bucket', 'count');
+    const counts = new Map(rows.map((r) => [r.bucket, Number(r.count) || 0]));
+    for (const { bucket, max } of buckets) {
+      if ((counts.get(bucket) || 0) >= max) return false;
+    }
+    for (const { bucket } of buckets) {
+      await trx.raw(
+        `INSERT INTO public_llm_daily_usage (bucket, day, count)
+         VALUES (?, ?::date, 1)
+         ON CONFLICT (bucket, day)
+         DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()`,
+        [bucket, day],
+      );
+    }
+    return true;
   });
-  return Boolean(globalCap?.allowed);
+}
+
+async function consumeEstimateAskBudget(estimate, req, deps = {}) {
+  if (!estimate?.id) return false;
+  const buckets = estimateAskBudgetBuckets(estimate, req);
+  try {
+    return Boolean(await (deps.reserveAtomic || reserveAtomicEstimateAskBudget)(buckets, deps.db || db));
+  } catch (err) {
+    logger.warn(`[estimate-ask] shared daily budget unavailable (${err.message}); failing closed`);
+    return false;
+  }
 }
 
 async function prepareEstimateAskContext(estimate) {
@@ -33912,18 +33935,19 @@ async function handleEstimateAsk(req, res, next) {
     // accept flow self-correct.
     const askCtx = await prepareEstimateAskContext(estimate);
 
-    if (!(await consumeEstimateAskBudget(estimate, req))) {
-      const { DAILY_LIMIT_MESSAGE } = require('../middleware/public-llm-shared-cap');
-      return res.status(429).json(DAILY_LIMIT_MESSAGE);
-    }
-
     const result = await answerEstimateQuestion({
       question,
       estimate,
       selectedFrequency,
       serviceMode,
       ...askCtx,
+      takeBudget: () => consumeEstimateAskBudget(estimate, req),
     });
+
+    if (result?.budgetExhausted) {
+      const { DAILY_LIMIT_MESSAGE } = require('../middleware/public-llm-shared-cap');
+      return res.status(429).json(DAILY_LIMIT_MESSAGE);
+    }
 
     await db('intelligence_bar_queries').insert(buildEstimateAskQueryLog({
       estimateId: estimate.id,

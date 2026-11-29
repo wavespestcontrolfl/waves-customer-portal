@@ -1030,7 +1030,17 @@ not the route,
 persisted offers; a combined visit includes its billed packet members, matched
 by packet and customer identity. Unrelated visits and payer-billed invoices
 never expose homeowner credit terms), `/api/contracts/:token`, `/api/booking/*`,
-`/api/public/estimates/:token/ask`,
+`/api/public/estimates/:token/ask` (in addition to the per-IP 20/min limiter,
+paid-LLM answers enforce an atomic Postgres-backed daily budget in
+`public_llm_daily_usage` per Eastern calendar day: 40 per estimate
+(`PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK_PER_ESTIMATE`), 120 per IPv6-/64/IPv4 hash
+(`PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK_PER_IP`), and 1,000 globally
+(`PUBLIC_LLM_DAILY_CAP_ESTIMATE_ASK`). Deterministic rule answers — quote-required
+billing, per-service guarantee terms, Bora-Care, and pesticide/product/safety
+questions — bypass the budget and never consume quota. Quota is reserved
+atomically across all three buckets immediately before the first paid model
+call (no counter increments if any bucket is at its limit), and fails closed on
+counter/DB errors, returning `429` with the shared `DAILY_LIMIT_MESSAGE`),
 `/api/public/estimates/:token/find-slots`,
 `/api/public/estimates/:token/available-slots`, `/reserve` and
 `/reserve/:scheduledServiceId/extend` (the recurring

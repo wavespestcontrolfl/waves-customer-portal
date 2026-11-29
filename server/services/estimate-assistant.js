@@ -2129,6 +2129,7 @@ async function answerEstimateQuestion({
   noEstimateWideGuarantee = false,
   commercialScope = false,
   database = db,
+  takeBudget = null,
 } = {}) {
   const cleanQuestion = cleanText(question);
   // A linked customer with no first name must not be addressed by the surname the
@@ -2195,6 +2196,17 @@ async function answerEstimateQuestion({
     return {
       answer: answerEstimateQuestionFallback(cleanQuestion, context),
       source: 'fallback',
+    };
+  }
+
+  // Reserve daily paid-LLM budget only after every deterministic branch above,
+  // immediately before the first paid provider call, so free rule answers never
+  // burn quota and continue working even when the LLM budget is exhausted.
+  if (typeof takeBudget === 'function' && !(await takeBudget())) {
+    return {
+      answer: null,
+      source: 'budget_exhausted',
+      budgetExhausted: true,
     };
   }
 
