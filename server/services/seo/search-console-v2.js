@@ -101,6 +101,7 @@ function throwIfAborted(signal) {
 
 const HUNTSMAN_SEGMENT_RE = /(?:^|\/)florida-huntsman-spider(?:\/|$)/i;
 const BLOG_SEGMENT_RE = /^(?:\/(?:pest-control|lawn-care|mosquito|termite|tree-shrub|rodent|seasonal)\/[^/]+|\/blog(?:\/|$))/i;
+const SWFL_BUYER_SEGMENT_RE = /^(?:\/$|\/(?:pest-control|lawn-care|termite|mosquito|cockroach-control|rodent-control|termite-control|commercial|inspections|pest-inspection|termite-inspection|mosquito-misting-systems|waveguard-memberships|service-areas|field-report|pest-pressure-index|quote|book|contact|pest-control-reviews|pest-control-deals|pest-control-calculator|pest-control-quote|pest-control-services)\/?$|\/(?:estimate|lp)\/|\/[a-z0-9-]+-fl\/?$)/i;
 
 function classifyGscPageSegment(url) {
   let pathname = '';
@@ -109,9 +110,11 @@ function classifyGscPageSegment(url) {
   } catch {
     pathname = String(url || '').split(/[?#]/)[0].toLowerCase();
   }
+  if (!pathname) pathname = '/';
   if (HUNTSMAN_SEGMENT_RE.test(pathname)) return 'huntsmanNational';
   if (BLOG_SEGMENT_RE.test(pathname)) return 'regularBlog';
-  return 'swflBuyer';
+  if (SWFL_BUYER_SEGMENT_RE.test(pathname)) return 'swflBuyer';
+  return 'other';
 }
 
 function summarizeGscSegments(rows = []) {
@@ -120,6 +123,7 @@ function summarizeGscSegments(rows = []) {
     swflBuyer: empty(),
     regularBlog: empty(),
     huntsmanNational: empty(),
+    other: empty(),
   };
   for (const row of Array.isArray(rows) ? rows : []) {
     const url = row?.page_url || row?.url || '';
@@ -139,7 +143,7 @@ function summarizeGscSegments(rows = []) {
 function segmentDelta(curSegments, prevSegments) {
   const pct = (c, p) => (p > 0 ? Math.round(((c - p) / p) * 100) : 0);
   const out = {};
-  for (const key of ['swflBuyer', 'regularBlog', 'huntsmanNational']) {
+  for (const key of ['swflBuyer', 'regularBlog', 'huntsmanNational', 'other']) {
     out[key] = {
       clicks: pct(curSegments[key].clicks, prevSegments[key].clicks),
       impressions: pct(curSegments[key].impressions, prevSegments[key].impressions),

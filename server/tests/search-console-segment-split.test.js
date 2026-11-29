@@ -25,6 +25,12 @@ describe('Search Console SWFL buyer vs. Huntsman Spider segment split', () => {
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/field-report/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/estimate/pest-control/')).toBe('swflBuyer');
     expect(classifyGscPageSegment('https://www.wavespestcontrol.com/service-areas/')).toBe('swflBuyer');
+
+    // Informational / utility pages stay separate from local commercial buyer pages
+    expect(classifyGscPageSegment('https://www.wavespestcontrol.com/which-florida-spider-is-this/')).toBe('other');
+    expect(classifyGscPageSegment('https://www.wavespestcontrol.com/about/authors/adam-benetti/')).toBe('other');
+    expect(classifyGscPageSegment('https://www.wavespestcontrol.com/newsletter/archive/foo/')).toBe('other');
+    expect(classifyGscPageSegment('https://www.wavespestcontrol.com/privacy-policy/')).toBe('other');
   });
 
   test('summarizes clicks, impressions, CTR, and page counts per segment', () => {
@@ -33,11 +39,13 @@ describe('Search Console SWFL buyer vs. Huntsman Spider segment split', () => {
       { page_url: 'https://www.wavespestcontrol.com/field-report/', clicks: 10, impressions: 200 },
       { page_url: 'https://www.wavespestcontrol.com/pest-control/get-rid-of-ants/', clicks: 25, impressions: 500 },
       { page_url: 'https://www.wavespestcontrol.com/pest-control/florida-huntsman-spider/', clicks: 300, impressions: 6000 },
+      { page_url: 'https://www.wavespestcontrol.com/which-florida-spider-is-this/', clicks: 15, impressions: 300 },
     ]);
 
     expect(summary.swflBuyer).toEqual({ clicks: 50, impressions: 1000, ctr: 0.05, pages: 2 });
     expect(summary.regularBlog).toEqual({ clicks: 25, impressions: 500, ctr: 0.05, pages: 1 });
     expect(summary.huntsmanNational).toEqual({ clicks: 300, impressions: 6000, ctr: 0.05, pages: 1 });
+    expect(summary.other).toEqual({ clicks: 15, impressions: 300, ctr: 0.05, pages: 1 });
   });
 
   test('getPerformanceSummary returns segments current, previous, and change', async () => {

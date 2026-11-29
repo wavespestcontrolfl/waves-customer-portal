@@ -5646,6 +5646,41 @@ describe('autonomous body images (owner rule 2026-08-27: ≥3 images per post)',
     expect(read.update).toHaveBeenCalledWith(expect.not.objectContaining({
       astro_status: expect.anything(),
     }));
+    // Pre-spend guard: MDX refusal must fire before any hero image generation.
+    expect(heroImageGenerator.generate).not.toHaveBeenCalled();
+  });
+
+  test('publishAstro live update preserves original published date and advances updated to today ET', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const post = {
+      id: 'post-upd-date', title: 'Ant Trails in Bradenton', slug: 'ant-trails-bradenton',
+      status: 'published', astro_status: 'live', publish_date: '2025-04-15',
+      meta_description: 'Bradenton homeowners can use this guide to identify ant trails, reduce entry points, and spot trouble early. Learn more on the Waves blog.',
+      keyword: 'ant control Bradenton', category: 'pest-control', post_type: 'location', service_areas_tag: ['Bradenton'], related_services: [], target_sites: ['wavespestcontrol.com'],
+      author_slug: 'adam', reviewer_slug: 'reviewer', technically_reviewed_at: '2026-05-08', fact_checked_by: 'Virginia Gelser', fact_checked_at: '2026-05-08',
+      featured_image_url: PATTERNS[4], hero_image_alt: 'Ant trail near a Bradenton patio',
+      content: '## What you are seeing\n\nAnt trails follow scent lines along patio edges.\n\n## What to do first\n\nWipe the trail and seal the entry point.',
+    };
+    const liveBody = '## What you are seeing\n\nAnt trails follow scent lines along patio edges.\n\n![Live alt one](/images/blog/ant-trails-bradenton/body-1.webp)\n\n## What to do first\n\nWipe the trail and seal the entry point.\n\n![Live alt two](/images/blog/ant-trails-bradenton/body-2.webp)\n';
+    const liveMd = fmModule.stringify(validFrontmatter({ slug: '/pest-control/ant-trails-bradenton/', title: post.title, hero_image: { src: '/images/blog/ant-trails-bradenton/hero.webp', alt: 'h' }, og_image: '/images/blog/ant-trails-bradenton/hero.webp' }), liveBody);
+    const webp = async (i) => (await AstroPublisher._internals.compressToWebp(Buffer.from(PATTERNS[i].split(',')[1], 'base64'), { width: 1200 })).toString('base64');
+    const bytes = { 'body-1': await webp(1), 'body-2': await webp(2) };
+    const read = chain({ first: jest.fn().mockResolvedValue(post) });
+    db.mockImplementation(() => read);
+    gh.getFile.mockImplementation(async (path) => {
+      if (path === 'src/content/blog/ant-trails-bradenton.md') return { content: liveMd, sha: 'live' };
+      const m = path.match(/ant-trails-bradenton\/(body-1|body-2)\.webp$/);
+      return m ? { content: '', sha: m[1], raw: { content: bytes[m[1]] } } : null;
+    });
+    gh.commitFiles.mockResolvedValue({ commit: { sha: 'upd-sha' } });
+    gh.createPr.mockResolvedValue({ number: 80, html_url: 'https://github.com/x/pull/80', head: { sha: 'upd-sha' } });
+
+    await AstroPublisher.publishAstro('post-upd-date', { humanApproved: true });
+
+    const committedMd = gh.commitFiles.mock.calls[0][0].files.find((f) => f.path.endsWith('.md')).content;
+    const parsedFm = fmModule.parse(committedMd).data;
+    expect(parsedFm.published).toBe('2025-04-15');
+    expect(parsedFm.updated).toBe(etDateString());
   });
 
   test('unpublishAstro removes the generated body-N.webp assets with the hero (GH r19)', async () => {

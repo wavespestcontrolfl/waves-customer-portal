@@ -603,13 +603,13 @@ function PostEditor({ post, onBack, onUpdate }) {
   };
 
   const handlePublishAstro = async () => {
-    try {
-      await handleSave({ notify: false });
-    } catch {
-      return;
-    }
     setAstroPublishing(true);
     try {
+      try {
+        await handleSave({ notify: false });
+      } catch {
+        return;
+      }
       const result = await adminPost(
         `/admin/content/blog/${post.id}/publish-astro`,
         {},
@@ -624,8 +624,9 @@ function PostEditor({ post, onBack, onUpdate }) {
       }));
     } catch (err) {
       alert("Astro publish failed: " + err.message);
+    } finally {
+      setAstroPublishing(false);
     }
-    setAstroPublishing(false);
   };
 
   const handleMergeAstro = async () => {
