@@ -561,6 +561,16 @@ async function emailResubscribeField(req) {
   }
 }
 
+async function emailBounceField(req) {
+  if (req.contactSession) return null;
+  try {
+    const holder = await holderEmailForResubscribe(req.customerId);
+    return holder ? await require('../services/email-bounce-notice').bounceStatus(holder.email, { dbh: db }) : null;
+  } catch {
+    return null; // fail open so preferences screen stays usable
+  }
+}
+
 // Build the account-level preferences payload: per-property toggles/contacts
 // come from the current customer; delivery channels come from the account's
 // primary profile.
@@ -571,6 +581,7 @@ async function loadPreferencePayload(req) {
   const accountHasEmail = await accountEmailAvailable(req.customerId, primaryId);
   const billingHasEmail = await customerEmailAvailable(req.customerId) || deliverableEmail(prefs.billing_email);
   const emailResubscribe = await emailResubscribeField(req);
+  const emailBounce = await emailBounceField(req);
   const payload = {
     ...preferencePayload({
       ...prefs,
@@ -589,6 +600,7 @@ async function loadPreferencePayload(req) {
     channelEmailAvailable: accountHasEmail,
     // Never changes emailEnabled; absent unless the holder's address carries a customer unsubscribe.
     ...(emailResubscribe ? { emailResubscribe } : {}),
+    ...(emailBounce ? { emailBounce } : {}),
   };
   return payload;
 }

@@ -101,6 +101,9 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   clipHandlerRef.current = options.clipHandler;
   const resendWantedRef = useRef(options.resendWanted);
   resendWantedRef.current = options.resendWanted;
+  // Optional ref to a mic control that mounts after a one-tap start replaces the trigger button.
+  const externalMicRefRef = useRef(options.micRef || null);
+  externalMicRefRef.current = options.micRef || null;
   const [listening, setListening] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadAvailable, setUploadAvailable] = useState(false);
@@ -618,11 +621,14 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") stopLive();
     };
+    const isActiveMicTarget = (el) => Boolean(
+      el && (micElRef.current?.contains(el) || externalMicRefRef.current?.current?.contains(el)),
+    );
     // Capture-phase click: fires for pointer AND keyboard (Enter / Space)
     // activation, and on the document before the button's own handler runs.
     const onClick = (event) => {
       const el = event.target instanceof Element ? event.target : null;
-      if (!el || micElRef.current?.contains(el)) return;
+      if (!el || isActiveMicTarget(el)) return;
       if (el.closest('button, [role="button"], input[type="submit"], input[type="button"], a[href]')) {
         stopLive({ discard: true });
       }
@@ -634,7 +640,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     const onKeyDown = (event) => {
       if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
       const el = event.target instanceof Element ? event.target : null;
-      if (el && micElRef.current?.contains(el)) return;
+      if (isActiveMicTarget(el)) return;
       stopLive({ discard: true });
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
