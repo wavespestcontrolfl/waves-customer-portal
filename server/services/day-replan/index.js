@@ -383,7 +383,7 @@ function hasOtherTechSameCustomer(row, ctx) {
 }
 
 function fixedReason(row, ctx) {
-  const { dateStr, now, visitCounts, sent24 } = ctx;
+  const { dateStr, now, visitCounts, customerCounts, sent24 } = ctx;
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
@@ -391,7 +391,11 @@ function fixedReason(row, ctx) {
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';
   if (row.visit_id != null && visitCounts.get(row.visit_id) > 1) return 'grouped';
-  if (hasOtherTechSameCustomer(row, ctx)) return 'same_customer';
+  if (ctx.allowSameTechSameCustomer === true) {
+    if (hasOtherTechSameCustomer(row, ctx)) return 'same_customer';
+  } else if (row.customer_id != null && customerCounts && customerCounts.get(row.customer_id) > 1) {
+    return 'same_customer';
+  }
   if (!startsMoreThanLockAway(row, dateStr, now)) return 'within_24h';
   if (sent24.has(row.id)) return 'reminder_24h_sent';
   // The 24-hour reminder carries the new hour; when it will not go out, nothing tells the customer. A context without
@@ -611,7 +615,8 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const blocks = await loadBlocks(conn, dateStr, techId);
   if (blocksWholeDay(blocks, env.openMin, env.closeMin)) return { skip: { reason: 'DAY_BLOCKED' } };
   const origin = homeFromMap(env.techHomes, techId);
-  const entries = rows.map((row) => ({ row, why: fixedReason(row, dayContext) || outsideShift(row, env.shift), pref: null }));
+  const techCtx = { ...dayContext, allowSameTechSameCustomer: true };
+  const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   const planned = planEntries(env, { rows, entries, blocks, origin, techId, dayContext });
@@ -625,13 +630,27 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
  * The planner and the app's simulation for one tech-day's entries. env.plannerOptions: planner settings for the
  * close-gaps P1 measurement (the pack objective); the live plan passes none. No database.
  */
-/** Propagate any sibling lock or preference conflict across a co-visit group so fixedList and lockedGaps see every fixed member. */
+/**
+ * Propagate any sibling lock or preference conflict across a co-visit group so fixedList and lockedGaps see every
+ * fixed member, and keep unmerged same-customer rows at the same hour fixed so ambiguous pairs are never split.
+ */
 function syncCoVisitReasons(groups) {
+  const byCustHour = new Map();
   for (const group of groups) {
+    const lead = group[0].row;
+    if (lead.customer_id != null && lead.window_start) {
+      const key = `${lead.customer_id}|${hhmmToMin(lead.window_start)}`;
+      if (!byCustHour.has(key)) byCustHour.set(key, []);
+      byCustHour.get(key).push(group);
+    }
     if (group.length <= 1) continue;
     const siblingWhy = group.find((e) => e.why)?.why || (mergeGroupPrefs(group).conflict ? 'co_visit_pref_conflict' : null);
     if (!siblingWhy) continue;
     for (const e of group) if (!e.why) e.why = siblingWhy;
+  }
+  for (const list of byCustHour.values()) {
+    if (list.length <= 1) continue;
+    for (const group of list) for (const e of group) if (!e.why) e.why = 'same_customer';
   }
 }
 

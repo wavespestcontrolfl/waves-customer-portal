@@ -225,7 +225,7 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
-async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
+async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSameCustomer = false }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
     'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
@@ -248,6 +248,8 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
     dateStr,
     now: deps.now(),
     visitCounts: new Map(row.visit_id != null ? [[row.visit_id, mate ? 2 : 1]] : []),
+    customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomerRows.length > 0 ? 2 : 1]] : []),
+    allowSameTechSameCustomer,
     otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
     sent24: new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []),
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
@@ -368,7 +370,7 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, planI
   await deps.lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
   await deps.lockDayRows(trx, dateStr);
   await verifyLockedDay(trx, deps, { dateStr, techId, fresh, route });
-  for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart });
+  for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written });
   await writeRouteOrder(trx, deps, { dateStr, techId, order: route.order, finalStarts: route.finalStarts });

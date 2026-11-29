@@ -556,9 +556,17 @@ describe('movable or fixed', () => {
     expect(_internals.fixedReason(stop({ status: 'dispatched' }), base())).toBe('status');
     expect(_internals.fixedReason(stop({ visit_id: 'v1' }), { ...base(), visitCounts: new Map([['v1', 2]]) })).toBe('grouped');
     expect(_internals.fixedReason(stop({ visit_id: 'v1' }), { ...base(), visitCounts: new Map([['v1', 1]]) })).toBeNull();
-    expect(_internals.fixedReason(stop(), { ...base(), customerCounts: new Map([['c1', 2]]) })).toBeNull();
+    // Default (e.g. booking-make-room) preserves same_customer; day-replan opts in via allowSameTechSameCustomer.
+    expect(_internals.fixedReason(stop(), { ...base(), customerCounts: new Map([['c1', 2]]) })).toBe('same_customer');
     expect(_internals.fixedReason(stop({ technician_id: 't1' }), {
       ...base(),
+      allowSameTechSameCustomer: true,
+      customerCounts: new Map([['c1', 2]]),
+      allRows: [stop({ id: 's1', technician_id: 't1', customer_id: 'c1' }), stop({ id: 's2', technician_id: 't1', customer_id: 'c1' })],
+    })).toBeNull();
+    expect(_internals.fixedReason(stop({ technician_id: 't1' }), {
+      ...base(),
+      allowSameTechSameCustomer: true,
       allRows: [stop({ id: 's1', technician_id: 't1', customer_id: 'c1' }), stop({ id: 's2', technician_id: 't2', customer_id: 'c1' })],
     })).toBe('same_customer');
   });
