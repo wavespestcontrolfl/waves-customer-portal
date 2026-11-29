@@ -1613,3 +1613,27 @@ describe('lawn $55/application minimum on inputs-only ladders and split cards (o
     expect(plain.minimumAfterDiscountApplied).toBeUndefined();
   });
 });
+
+describe('lawn minimum markers on tiers the engine already lifted (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, lawnFrequenciesFromResultStats } = require('../routes/estimate-public');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const small = () => generateEstimate(baseInput({ measuredTurfSf: 1450, services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+
+  test('engine-result ladder: a small lawn with no discount still says the minimum applies', () => {
+    const ladder = lawnFrequenciesFromEngineResult(small(), { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+    expect(ladder.length).toBeGreaterThan(0);
+    for (const entry of ladder) {
+      expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+      expect(entry.minimumAfterDiscountApplied).toBe(true);
+      expect(entry.minimumAfterDiscountPerVisit).toBe(55);
+    }
+  });
+
+  test('stored-row ladder (mapped result): the tier provenance carries the marker', () => {
+    const estimate = small();
+    const stored = { engineResult: estimate, result: mapV1ToLegacyShape(estimate) };
+    const ladder = lawnFrequenciesFromResultStats(stored);
+    expect(ladder.length).toBeGreaterThan(0);
+    for (const entry of ladder) expect(entry.minimumAfterDiscountPerVisit).toBe(55);
+  });
+});

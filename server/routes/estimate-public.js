@@ -25504,7 +25504,7 @@ function lawnNetMinimumUnlessBreached(breachAuthorized, netMinPerVisit) {
 }
 // The stamp a ladder row carries when the minimum set its price (new quotes only; the engine may have lifted the row itself).
 function lawnNetMinimumTierStamp(bound, row, netMinPerVisit) {
-  return netMinPerVisit > 0 && (bound || row?.minimumAfterDiscountApplied === true)
+  return netMinPerVisit > 0 && (bound || row?.minimumAfterDiscountApplied === true || Number(row?.prov?.minimumAfterDiscountPerVisit) > 0)
     ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: netMinPerVisit }
     : {};
 }
@@ -26038,6 +26038,8 @@ function lawnFrequenciesFromEngineResult(engineResult = {}, estData = {}) {
       // (lawnFrequenciesFromRows flags it; display hides it).
       pricingSource: t.pricingSource || null,
       pricingBasis: t.pricingBasis || null,
+      // The engine lifted this tier to the per-application minimum itself (market list under it, new quotes).
+      minimumAfterDiscountApplied: t.minimumAfterDiscountApplied === true,
       // Per-cadence 35% collected-margin floor — the ladder clamp enforces it
       // alongside the program minimum so no cadence renders below ITS floor.
       marginFloorAnnual: finiteNumberOrNull(t.minimumCollectedAnnualPrice ?? t.costFloorAnnual),
