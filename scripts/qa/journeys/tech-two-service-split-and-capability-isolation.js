@@ -135,6 +135,9 @@ module.exports = {
         data: { technicianId: techTwoId },
       }));
       assert.equal(lawnWarnAssign.success, true);
+      assert.equal(lawnWarnAssign.job.technician_id, techTwoId, 'Warning-only lawn assignment must still save Tech #2');
+      const lawnWarnRow = await db('scheduled_services').where({ id: fixture.techSplitLawnAppointmentId }).first('technician_id');
+      assert.equal(lawnWarnRow.technician_id, techTwoId, 'Warning-only lawn assignment must persist Tech #2 in DB');
       assert.ok(
         (lawnWarnAssign.warnings || []).some((w) => /lawn/i.test(String(w))),
         `Assigning lawn to lawn-off Tech #2 must return a lawn capability warning, got ${JSON.stringify(lawnWarnAssign.warnings)}`,
@@ -155,6 +158,9 @@ module.exports = {
         data: { technicianId: techTwoId },
       }));
       assert.equal(offDayAssign.success, true);
+      assert.equal(offDayAssign.job.technician_id, techTwoId, 'Warning-only off-day assignment must still save Tech #2');
+      const offDayRow = await db('scheduled_services').where({ id: fixture.techSplitOffDayAppointmentId }).first('technician_id');
+      assert.equal(offDayRow.technician_id, techTwoId, 'Warning-only off-day assignment must persist Tech #2 in DB');
       assert.ok(
         (offDayAssign.warnings || []).some((w) => /Fridays/i.test(String(w))),
         `Assigning Friday to Mon-Thu Tech #2 must warn about Fridays, got ${JSON.stringify(offDayAssign.warnings)}`,

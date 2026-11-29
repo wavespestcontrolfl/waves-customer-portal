@@ -101,7 +101,7 @@ module.exports = {
     const newTexts = readCaptures().slice(beforeCount).filter((entry) => entry.kind === 'sms');
     assert.equal(newTexts.length, 0, 'Zero reminder SMS may be sent for a held visit');
 
-    // 5. While the 2:00 PM slot is free, direct hold release succeeds and returns the visit to the active day feed.
+    // 5. While the 2:00 PM slot is free, direct hold release succeeds and returns the visit to both active day feeds.
     const freeRelease = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold/release`, {
       headers: adminHeaders,
     }));
@@ -109,6 +109,13 @@ module.exports = {
     const releasedRow = await db('scheduled_services').where({ id }).first('held_at', 'hold_released_at');
     assert.equal(releasedRow.held_at, null, 'Free-slot hold release must clear held_at');
     assert.ok(releasedRow.hold_released_at, 'Free-slot hold release must stamp hold_released_at');
+
+    const adminDayReleased = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${holdDate}`, { headers: adminHeaders }));
+    assert.equal(collectDayFeedVisitIds(adminDayReleased).has(String(id)), true, 'Released visit must return to admin day feed');
+    const techDayReleased = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${holdDate}`, { headers: techHeaders }));
+    assert.equal(collectDayFeedVisitIds(techDayReleased).has(String(id)), true, 'Released visit must return to owning tech day feed');
+    const onHoldReleased = await json(await page.request.get(`${baseUrl}/api/admin/schedule/on-hold`, { headers: adminHeaders }));
+    assert.equal((onHoldReleased.visits || []).some((v) => String(v.id) === String(id)), false, 'Released visit must leave /on-hold');
 
     // Re-hold the visit, then book another visit into 2:00 PM -> release must now refuse with 409 SLOT_TAKEN.
     const reheld = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold`, {
