@@ -4398,24 +4398,24 @@ async function loadTracedTreatmentZoneContext({
       .where({ scheduled_service_id: service.scheduled_service_id })
       .first()
       .catch(() => null);
-    if (!tracedRow?.snapshot_s3_key || !PhotoService
-      || !require('../treatment-zone-maps').traceJudgedAllows(structured, tracedRow)) {
-      return { tracedTreatmentZone: null, imageResolutionFailures: 0 };
+    if (tracedRow?.snapshot_s3_key && PhotoService
+      && require('../treatment-zone-maps').traceJudgedAllows(structured, tracedRow)) {
+      const needsMask = tracedRow.capture_mode === 'lawn_highlight' && tracedRow.mask_s3_key;
+      const [tracedSnapshotUrl, tracedMaskUrl] = await Promise.all([
+        PhotoService.getViewUrl(tracedRow.snapshot_s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS).catch(() => null),
+        needsMask
+          ? PhotoService.getViewUrl(tracedRow.mask_s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (!tracedSnapshotUrl) return { tracedTreatmentZone: null, imageResolutionFailures: 1 };
+      return {
+        tracedTreatmentZone: buildTracedTreatmentZonePayload(tracedRow, {
+          tracedSnapshotUrl, tracedMaskUrl, traceEligibilityGateOn, satelliteVerdict,
+        }),
+        imageResolutionFailures: 0,
+      };
     }
-    const needsMask = tracedRow.capture_mode === 'lawn_highlight' && tracedRow.mask_s3_key;
-    const [tracedSnapshotUrl, tracedMaskUrl] = await Promise.all([
-      PhotoService.getViewUrl(tracedRow.snapshot_s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS).catch(() => null),
-      needsMask
-        ? PhotoService.getViewUrl(tracedRow.mask_s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS).catch(() => null)
-        : Promise.resolve(null),
-    ]);
-    if (!tracedSnapshotUrl) return { tracedTreatmentZone: null, imageResolutionFailures: 1 };
-    return {
-      tracedTreatmentZone: buildTracedTreatmentZonePayload(tracedRow, {
-        tracedSnapshotUrl, tracedMaskUrl, traceEligibilityGateOn, satelliteVerdict,
-      }),
-      imageResolutionFailures: 0,
-    };
+    return { tracedTreatmentZone: null, imageResolutionFailures: 0 };
   } catch {
     return { tracedTreatmentZone: null, imageResolutionFailures: 0 };
   }
@@ -6085,7 +6085,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           : Promise.resolve(false),
         lawnNextVisitAtProperty(service, afterIso, knex, readFailures)
           .then((res) => ({ ok: true, res }))
-          .catch(() => ({ ok: false, res: null })),
+          .catch(() => { readFailures.add('next_visit'); return { ok: false, res: null }; }),
       ]);
 
       const wateringInstruction = wateringResult.instruction;
@@ -6115,6 +6115,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
             resolveRecordedProtocolVersion(knex, service),
             resolveVisitRound(knex, service),
           ]);
+        // read-failure-exempt: only the program line depends on the pin and the round; an unreadable one drops it (old season note), no treatment-memory input.
         } catch { programVisit = false; }
       }
       reportV2 = buildLawnReportV2({
