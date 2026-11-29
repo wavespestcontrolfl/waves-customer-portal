@@ -14,7 +14,8 @@ const {
   breaksSameTechCoVisit,
 } = require('../services/auto-dispatch/move-rules');
 const { confirmOnRoads, ROAD_LEGS } = require('../services/auto-dispatch/road-check');
-const { assertCoVisitPartnerActive } = require('../services/auto-dispatch/apply');
+const { assertCoVisitPartnerActive, assertDoesNotBreakSourceCoVisit } = require('../services/auto-dispatch/apply');
+const { isCoVisitPairingEnabled } = require('../services/auto-dispatch/config');
 
 const { hasSameTechCoVisit, scoreOnSharedModel } = candidateInternals;
 
@@ -30,6 +31,7 @@ const CONFIG = {
   minutesRuleSecondMoveSavingMinutes: 15,
   roadCheckEnabled: true,
   conflictMaxAddedDriveMinutes: 20,
+  coVisitPairingEnabled: true,
 };
 
 const HOME_GEO = { lat: 27.3364, lng: -82.5307 };
@@ -147,10 +149,24 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
       date: '2027-01-28', // Thursday (Lawn partner already there)
       detour_minutes: 0,
       same_tech_co_visit: true,
+      adjacent_same_tech_co_visit: true,
     });
     const currentScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
     const candScore = scoreAppointmentPlacement(pairedCand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
 
+    // Gate OFF (default): pairing-only exception stays dark ($0 proofreader spend).
+    expect(isCoVisitPairingEnabled()).toBe(false);
+    const rankedOff = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [{ cand: pairedCand, sc: candScore }],
+      threshold: 15,
+      config: { ...CONFIG, coVisitPairingEnabled: false },
+    });
+    expect(rankedOff.qualifies).toBe(false);
+
+    // Gate ON: qualifies via pairing-only exception with affirmative adjacency + finite 0 detour.
     const ranked = rankCandidates({
       service: BASE_SERVICE,
       current,
@@ -163,6 +179,7 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
     expect(ranked.qualifies).toBe(true);
     expect(ranked.byCoVisitPairing).toBe(true);
     expect(ranked.best.date).toBe('2027-01-28');
+    expect(ranked.best.co_visit_pairing_applied).toBe(true);
   });
 
   test('already-paired visit never splits onto an unpaired day under ordinary optimization (zero oscillation)', () => {
@@ -269,23 +286,28 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
     const curSc = { customer_preference_score: 25, default_time_score: 0, dry_time_score: 0, technician_score: 15, workload_score: 5 };
     const goodSc = { ...curSc };
 
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc })).toBe(true);
-    // Non-adjacent slot on partner day refused
-    expect(coVisitPairingOk({ current, cand: { ...baseCand, adjacent_same_tech_co_visit: false }, currentScore: curSc, candScore: goodSc })).toBe(false);
-    // Positive detour slot on partner day refused
-    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 2 }, currentScore: curSc, candScore: goodSc })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(true);
+    // Gate off refused
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc, config: { ...CONFIG, coVisitPairingEnabled: false } })).toBe(false);
+    // Missing or false adjacency refused
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, adjacent_same_tech_co_visit: undefined }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, adjacent_same_tech_co_visit: false }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    // Missing, NaN, or positive detour refused
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: undefined }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: Number.NaN }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 2 }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
     // Sunday refused
-    expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
     // Added detour refused
-    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 5 }, currentScore: curSc, candScore: goodSc })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 5 }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
     // Preference regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, customer_preference_score: 12.5 } })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, customer_preference_score: 12.5 }, config: CONFIG })).toBe(false);
     // Technician skill regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, technician_score: 9.75 } })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, technician_score: 9.75 }, config: CONFIG })).toBe(false);
     // Workload regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 } })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 }, config: CONFIG })).toBe(false);
     // Grouped visit refused
-    expect(coVisitPairingOk({ current: { ...current, grouped: true }, cand: baseCand, currentScore: curSc, candScore: goodSc })).toBe(false);
+    expect(coVisitPairingOk({ current: { ...current, grouped: true }, cand: baseCand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
   });
 
   test('same-day technician change that splits an existing pair is blocked by breaksSameTechCoVisit', () => {
@@ -442,8 +464,10 @@ describe('road-check integration for same-tech co-visit pairing', () => {
       travel: mockTravel({ '2027-01-25': 3 }),
     });
     expect(ok.qualifies).toBe(true);
+    expect(ok.byMinutes).toBe(false);
     expect(ok.byCoVisitPairing).toBe(true);
     expect(ok.best.co_visit_pairing_required).toBe(true);
+    expect(ok.best.co_visit_pairing_applied).toBe(true);
   });
 });
 
@@ -621,6 +645,34 @@ describe('partner adjacency & apply.js transaction partner recheck', () => {
       adjBest,
       'tech-adam',
       refuse,
+    )).rejects.toMatchObject({ statusCode: 409 });
+
+    // Certified route order rejects a partner whose coordinates drifted since scoring!
+    const certBest = {
+      date: '2027-01-28',
+      start_time: '09:00',
+      co_visit_pairing_required: true,
+      co_visit_adjacency_required: true,
+      route_order_ids: ['svc-lawn-1', '__candidate__'],
+    };
+    const driftedPartner = { ...activePartner, lat: 27.45, lng: -82.40 };
+    await expect(assertCoVisitPartnerActive(
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [driftedPartner] }),
+      { ...BASE_SERVICE, lat: HOME_GEO.lat, lng: HOME_GEO.lng },
+      certBest,
+      'tech-adam',
+      refuse,
+    )).rejects.toMatchObject({ statusCode: 409 });
+
+    // Post-scoring source-day pair guard refuses an ordinary move to an unpaired day if a partner appeared on source day!
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [activePartner] }),
+      BASE_SERVICE,
+      { date: '2027-01-28' },
+      'tech-adam',
+      refuse,
+      { sourceCoVisitCheck: true },
+      { date: '2027-01-28' },
     )).rejects.toMatchObject({ statusCode: 409 });
 
     // Non-pairing move skips recheck cleanly.

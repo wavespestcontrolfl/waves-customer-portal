@@ -486,7 +486,7 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
     await assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse);
     return;
   }
-  const { _internals: { isSameTechCoVisitPartner } } = require('./candidate-slots');
+  const { _internals: { isSameTechCoVisitPartner, sameCoords } } = require('./candidate-slots');
   const { isActiveRouteStop } = require('./overlap-predicate');
   const partners = await queryDestinationRouteStops(trx, fullRow, best, receiving, false);
   const custById = await loadCustomersById(trx, [fullRow.customer_id]);
@@ -501,9 +501,43 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
   }
   if (best.co_visit_adjacency_required === true && expected) {
     const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
-    if (!matching.some((p) => expectedIds.has(String(p.id)))) {
+    const movingGeo = resolveGeo(moving);
+    const hasCertifiedZeroDetourNeighbor = matching.some((p) => expectedIds.has(String(p.id))
+      && sameCoords(movingGeo, resolveGeo(p)));
+    if (!hasCertifiedZeroDetourNeighbor) {
       throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
     }
+  }
+}
+
+// Protect pairs formed AFTER scoring (e.g. staff added a matching same-tech
+// visit on the source day while proofreading ran): an ordinary date/tech move
+// to an unpaired destination must not silently split the newly formed pair.
+async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination) {
+  if (!config || config.sourceCoVisitCheck !== true || !destination) return;
+  if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
+  if (best && best.co_visit_pairing_required === true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!fullRow || !fullRow.customer_id || !fullRow.technician_id || !fullRow.scheduled_date) return;
+  const sourceDate = toDateStr(fullRow.scheduled_date);
+  const changesDayOrTech = sourceDate !== best.date
+    || String(fullRow.technician_id) !== String(receiving || '');
+  if (!changesDayOrTech) return;
+  const { _internals: { hasSameTechCoVisit } } = require('./candidate-slots');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const sourcePartners = await queryDestinationRouteStops(
+    trx,
+    fullRow,
+    { date: sourceDate },
+    fullRow.technician_id,
+    false,
+  );
+  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+  const customer = custById.get(String(fullRow.customer_id));
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const active = (sourcePartners || []).filter(isActiveRouteStop).map((p) => withCustomerGeoFields(p, customer));
+  if (hasSameTechCoVisit(moving, fullRow.technician_id, active)) {
+    throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
   }
 }
 
@@ -537,6 +571,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     await preferences.assertDestinationClear(trx, row, best.date, refuse, [row.service_type]);
     const receiving = best.technician_id || technicianId || row.technician_id || null;
     await assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config);
+    await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
     // unassigned one. That is the receiving technician and the one this transaction writes (`technicianId`, the
@@ -1539,3 +1574,4 @@ module.exports.assertNotToldOnMove = assertNotToldOnMove;
 module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
 module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
+module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;

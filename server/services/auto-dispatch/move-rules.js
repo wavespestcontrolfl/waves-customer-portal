@@ -144,18 +144,23 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
     && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
 }
 
-// Owner 2026-11-28 (same-tech co-visit pairing): an unpaired visit may move
-// onto a Monday-Saturday day where the SAME technician already has another
-// active visit for the same customer at the same premise (e.g. Lawn + T&S on
-// Adam, or Pest + Rodent/Termite on Tech #2) ONLY at a slot directly adjacent
-// to that stop (detour_minutes === 0, adjacent_same_tech_co_visit !== false)
-// so real-road added drive is mathematically 0 with zero extra paid Google
-// road-check calls, while giving up no customer preference, technician
-// capability, or day workload. Separate visits/invoices stay intact.
-function coVisitPairingOk({ current, cand, currentScore, candScore }) {
+// Owner 2026-11-28 (same-tech co-visit pairing, behind
+// GATE_AUTO_DISPATCH_CO_VISIT_PAIRING / config.coVisitPairingEnabled): an
+// unpaired visit may move onto a Monday-Saturday day where the SAME technician
+// already has another active visit for the same customer at the same premise
+// (e.g. Lawn + T&S on Adam, or Pest + Rodent/Termite on Tech #2) ONLY at a
+// slot directly adjacent to that stop (finite detour_minutes === 0 and
+// affirmative adjacent_same_tech_co_visit === true) so real-road added drive
+// is mathematically 0 with zero extra paid Google road-check calls, while
+// giving up no customer preference, technician capability, or day workload.
+// Separate visits/invoices stay intact.
+function coVisitPairingOk({ service, current, cand, currentScore, candScore, config }) {
+  if (!config || config.coVisitPairingEnabled !== true) return false;
   if (!current || !cand || !isDayMove(current, cand) || current.grouped || current.detour_group_blind) return false;
+  if (service && service.visit_id != null) return false;
   if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true) return false;
-  if (cand.adjacent_same_tech_co_visit === false || (Number(cand.detour_minutes) || 0) !== 0) return false;
+  if (cand.adjacent_same_tech_co_visit !== true) return false;
+  if (cand.detour_minutes == null || !Number.isFinite(Number(cand.detour_minutes)) || Number(cand.detour_minutes) !== 0) return false;
   if (isSundayDate(cand.date)) return false;
   return driveSavingMinutes(current, cand) >= 0
     && ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
@@ -204,7 +209,7 @@ function scoreCandidateRow({ cand, sc }, index, {
   const barMet = normalFloorOk && (gain >= threshold || rawMinutesOk);
   const wouldQualifyWithoutPair = !bounceBlocked && barMet;
   const minutesOk = !breaksCoVisit && rawMinutesOk;
-  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc });
+  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc, config });
   const barOrMinutesOk = !breaksCoVisit && barMet;
   const pairingOnly = pairingOk && !barOrMinutesOk;
   const byMinutes = !forced && minutesOk;
@@ -287,7 +292,7 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     return {
       ...r.cand,
       co_visit_pairing_required: true,
-      ...(r.byCoVisitPairing ? { co_visit_adjacency_required: true } : {}),
+      ...(r.byCoVisitPairing ? { co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
     };
   };
   return {
@@ -332,12 +337,15 @@ function normalBestOf(conflict, rows, service, config) {
     .sort((a, b) => byBarThenSaving(a, b, 'minutesOk', (x, y) => y.gain - x.gain || x.index - y.index));
   const top = sorted[0];
   if (!top) return {};
+  const projectedCand = (r) => (r.pairingOnly
+    ? { ...r.cand, co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true }
+    : r.cand);
   // The road floor the projected move must keep (road-check.js withProjectionChecked).
   return {
-    normalBest: top.cand,
+    normalBest: projectedCand(top),
     normalBestScore: top.sc,
     normalRankedRows: sorted.map((r) => ({
-      cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.minutesOk, byCoVisitPairing: r.pairingOnly, pairingEligible: r.pairingOk,
+      cand: projectedCand(r), sc: r.sc, gain: r.gain, byMinutes: r.minutesOk, byCoVisitPairing: r.pairingOnly, pairingEligible: r.pairingOk,
     })),
     ...(top.minutesOk ? { normalBestMinutesFloor: minutesRuleFloor(service, config) } : {}),
     ...(top.minutesOk && !(top.gain > 0) ? { normalBestNeedsRoad: true } : {}),

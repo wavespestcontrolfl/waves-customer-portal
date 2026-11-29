@@ -112,6 +112,18 @@ function isProofreaderEnabled() {
   }
 }
 
+// GATE_AUTO_DISPATCH_CO_VISIT_PAIRING: strict 'true', dark by default.
+// Gates pairing-only moves below the ordinary score/drive bar (which can invoke
+// the paid nightly move proofreader); tiebreaker + pair protection stay live.
+function isCoVisitPairingEnabled() {
+  const { gateEnvValue } = require('../../config/feature-gates');
+  try {
+    return gateEnvValue('GATE_AUTO_DISPATCH_CO_VISIT_PAIRING');
+  } catch (_) {
+    return false;
+  }
+}
+
 // GATE_AUTO_DISPATCH_ARRIVAL_SEARCH: 'shadow', 'true' or 'off', same
 // call-time, fail-closed convention. Off unless the shared model is on: an
 // arrival-search slot may sit in an hour the writer's one-stop-per-hour probe
@@ -216,6 +228,7 @@ function moveRuleConfig(overrides, flexTierEnabled) {
     // unknown tells a person. The cap is the most model calls one run may
     // make; past it a move waits for the next run.
     proofreaderEnabled: overrides.proofreaderEnabled ?? isProofreaderEnabled(),
+    coVisitPairingEnabled: overrides.coVisitPairingEnabled ?? isCoVisitPairingEnabled(),
     proofreaderMaxCalls: overrides.proofreaderMaxCalls
       ?? intEnv('AUTO_DISPATCH_PROOFREADER_MAX_CALLS', 60, { min: 0, max: 1000 }),
     // No proofreader call starts later than this many seconds into the run.
@@ -332,5 +345,5 @@ function flexPolicyFacts(flexTierEnabled) {
 }
 
 module.exports = {
-  getAutoDispatchConfig, isApplyAllowed, isRouteTiersEnabled, isFlexTierEnabled, isConflictMovesEnabled, isRoadCheckEnabled, isProofreaderEnabled, isCustomerRecurringDispatchEnabled, VALID_MODES,
+  getAutoDispatchConfig, isApplyAllowed, isRouteTiersEnabled, isFlexTierEnabled, isConflictMovesEnabled, isRoadCheckEnabled, isProofreaderEnabled, isCoVisitPairingEnabled, isCustomerRecurringDispatchEnabled, VALID_MODES,
 };

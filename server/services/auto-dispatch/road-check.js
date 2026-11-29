@@ -132,7 +132,8 @@ async function roadSaving(current, cand, travel) {
 // with ZERO Google Routes API calls ($0 incremental spend).
 function zeroSpendPairingResult(current, row) {
   if (!row || !row.byCoVisitPairing || !row.cand) return null;
-  if ((Number(row.cand.detour_minutes) || 0) !== 0 || row.cand.adjacent_same_tech_co_visit === false) return null;
+  if (row.cand.detour_minutes == null || !Number.isFinite(Number(row.cand.detour_minutes)) || Number(row.cand.detour_minutes) !== 0) return null;
+  if (row.cand.adjacent_same_tech_co_visit !== true) return null;
   const legs = row.cand[ROAD_LEGS];
   if (legs && !isZeroDriveAdjacentStop(row.cand)) return null;
   const cur = round2(Math.max(0, Number(current && current.detour_minutes) || 0));
@@ -181,11 +182,11 @@ function settledProjection(ranked, row, road, rowFloor) {
     ...dropNormalBest(ranked),
     normalBest: {
       ...row.cand,
-      ...(reliedOnPairing ? { co_visit_pairing_required: true, co_visit_adjacency_required: true } : {}),
+      ...(reliedOnPairing ? { co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
       [ROAD_RESULT]: road || { source: 'estimate' },
     },
     normalBestScore: row.sc,
-    ...(row.byMinutes ? { normalBestMinutesFloor: rowFloor } : {}),
+    ...(row.byMinutes && !reliedOnPairing ? { normalBestMinutesFloor: rowFloor } : {}),
     ...(needsConfirmedRoad(row) ? { normalBestNeedsRoad: true } : {}),
     ...(reliedOnPairing ? { normalBestByCoVisitPairing: true } : {}),
     ...(row.pairingEligible ? { normalBestPairingEligible: true } : {}),
@@ -272,7 +273,12 @@ function evaluatedRoadSlot(row, road, baseFloor) {
   const effectiveFloor = row.pairingEligible ? 0 : baseFloor;
   const reliedOnPairing = Boolean(row.byCoVisitPairing || (row.pairingEligible && road && road.saving_minutes < baseFloor));
   const withFlag = reliedOnPairing
-    ? { ...row, byCoVisitPairing: true, cand: { ...row.cand, co_visit_pairing_required: true, co_visit_adjacency_required: true } }
+    ? {
+      ...row,
+      byMinutes: false,
+      byCoVisitPairing: true,
+      cand: { ...row.cand, co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true },
+    }
     : row;
   const checked = { ...withRoad(withFlag, road), floor: effectiveFloor, unavailable: !road };
   const passed = (!road && !needsConfirmedRoad(row)) || (road && road.saving_minutes >= effectiveFloor);
