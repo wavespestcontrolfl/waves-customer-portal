@@ -57,6 +57,10 @@ const TECHNICIAN_ALLOW_LIST = [
   // Instant answers (next stop, access notes, last treatment): read-only, and the
   // service pins every answer to the caller's own visits (tech-answers.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
+  // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
+  // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/mix-plan(\/sds-index)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/mix-plan\/calculate$/ },
   // Voice-to-text for every staff mic (GATE_SERVER_DICTATION): returns only the words the
   // caller spoke; a customer or visit id only steers spelling hints, never returns data.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/dictation\/availability$/ },
