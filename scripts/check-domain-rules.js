@@ -474,9 +474,16 @@ function lookupScopeFlag(scopes, kind, name) {
 
 function isRawResponseExpr(expr, scopes, hasAnthropicSignal) {
   if (!expr || isSafeAnthropicCall(expr)) return false;
+  if (expr.type === 'AwaitExpression') return isRawResponseExpr(expr.argument, scopes, hasAnthropicSignal);
   if (isRawAnthropicCall(expr, hasAnthropicSignal)) return true;
-  if (expr.type === 'LogicalExpression' && (expr.operator === '||' || expr.operator === '??')) {
-    return isRawResponseExpr(expr.left, scopes, hasAnthropicSignal) || isRawResponseExpr(expr.right, scopes, hasAnthropicSignal);
+  if (expr.type === 'ConditionalExpression') {
+    return isRawResponseExpr(expr.consequent, scopes, hasAnthropicSignal) || isRawResponseExpr(expr.alternate, scopes, hasAnthropicSignal);
+  }
+  if (expr.type === 'LogicalExpression') {
+    if (expr.operator === '&&') return isRawResponseExpr(expr.right, scopes, hasAnthropicSignal);
+    if (expr.operator === '||' || expr.operator === '??') {
+      return isRawResponseExpr(expr.left, scopes, hasAnthropicSignal) || isRawResponseExpr(expr.right, scopes, hasAnthropicSignal);
+    }
   }
   if (expr.type === 'Identifier') return lookupScopeFlag(scopes, 'rawResponses', expr.name);
   return false;
@@ -484,8 +491,15 @@ function isRawResponseExpr(expr, scopes, hasAnthropicSignal) {
 
 function isRawContentExpr(expr, scopes, hasAnthropicSignal) {
   if (!expr) return false;
-  if (expr.type === 'LogicalExpression' && (expr.operator === '||' || expr.operator === '??')) {
-    return isRawContentExpr(expr.left, scopes, hasAnthropicSignal) || isRawContentExpr(expr.right, scopes, hasAnthropicSignal);
+  if (expr.type === 'AwaitExpression') return isRawContentExpr(expr.argument, scopes, hasAnthropicSignal);
+  if (expr.type === 'ConditionalExpression') {
+    return isRawContentExpr(expr.consequent, scopes, hasAnthropicSignal) || isRawContentExpr(expr.alternate, scopes, hasAnthropicSignal);
+  }
+  if (expr.type === 'LogicalExpression') {
+    if (expr.operator === '&&') return isRawContentExpr(expr.right, scopes, hasAnthropicSignal);
+    if (expr.operator === '||' || expr.operator === '??') {
+      return isRawContentExpr(expr.left, scopes, hasAnthropicSignal) || isRawContentExpr(expr.right, scopes, hasAnthropicSignal);
+    }
   }
   if (isNamedProp(expr, 'content')) return isRawResponseExpr(expr.object, scopes, hasAnthropicSignal);
   if (expr.type === 'Identifier') return lookupScopeFlag(scopes, 'rawContentArrays', expr.name);
@@ -616,12 +630,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const walkVarDecl = (node) => {
-    const cur = scopes[scopes.length - 1];
     for (const decl of node.declarations) {
       if (decl.init) walk(decl.init);
       if (decl.id?.type === 'ArrayPattern' && decl.id.elements?.[0] && isRawContentExpr(decl.init, scopes, hasAnthropicSignal)) {
         recordHit(decl);
       }
+      const cur = scopes[scopes.length - 1];
       const flags = {
         isRawResp: isRawResponseExpr(decl.init, scopes, hasAnthropicSignal),
         isRawContent: isRawContentExpr(decl.init, scopes, hasAnthropicSignal),
@@ -648,24 +662,30 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const key = `${callNode.callee.name}:${tainted.map((t) => `${t.name}=${t.kind}`).join(',')}`;
     if (checkedHelperArgs.has(key)) return;
     checkedHelperArgs.add(key);
-    scopes.push(newAnthropicScope());
-    const fnScope = scopes[scopes.length - 1];
+    const isolated = cloneScopes(scopes);
+    const fnScope = newAnthropicScope();
+    isolated.push(fnScope);
     for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
     for (const t of tainted) fnScope[t.kind].set(t.name, true);
-    walk(fnNode.body);
-    scopes.pop();
+    walkInScopes(fnNode.body, isolated);
   };
 
   const walkFunction = (node) => {
     if (node.type === 'FunctionDeclaration' && node.id?.name) bindPatternClean(node.id, scopes[scopes.length - 1]);
-    scopes.push(newAnthropicScope());
-    const fnScope = scopes[scopes.length - 1];
-    for (const param of (node.params || [])) {
-      bindPatternClean(param, fnScope);
-      walk(param);
+    const isolated = cloneScopes(scopes);
+    const fnScope = newAnthropicScope();
+    isolated.push(fnScope);
+    const saved = scopes;
+    scopes = isolated;
+    try {
+      for (const param of (node.params || [])) {
+        bindPatternClean(param, fnScope);
+        walk(param);
+      }
+      walk(node.body);
+    } finally {
+      scopes = saved;
     }
-    walk(node.body);
-    scopes.pop();
   };
 
   const walkScopeBlock = (node) => {

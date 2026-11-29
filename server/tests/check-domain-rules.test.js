@@ -440,6 +440,77 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
     });
+
+    test('propagates ternary raw origins and isolates nested function definitions', () => {
+      // Ternary picking a raw response on one branch -> flagged.
+      expect(ruleIds('server/services/ternary-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, retry) {
+          const response = retry ? await client.messages.create({ model: 'x', messages: [] }) : await createDeepMessage(client, {});
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Awaited ternary picking a raw response on one branch -> flagged.
+      expect(ruleIds('server/services/awaited-ternary-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, retry) {
+          const response = await (retry ? client.messages.create({ model: 'x', messages: [] }) : createDeepMessage(client, {}));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Ternary picking a raw content array -> flagged.
+      expect(ruleIds('server/services/ternary-content-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, flag) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const blocks = flag ? raw.content : safe.content;
+          return blocks[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Ternary where both branches are normalized/safe -> passes.
+      expect(ruleIds('server/services/ternary-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage, stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, retry) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const response = retry ? await createDeepMessage(client, {}) : stripThinkingBlocks(raw);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // Uncalled nested function normalizing outer variable must not clear outer taint -> flagged.
+      expect(ruleIds('server/services/nested-fn-normalizes.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          function normalizeLater() { response = stripThinkingBlocks(response); }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Nested callback reading an enclosing raw response still flags.
+      expect(ruleIds('server/services/nested-fn-reads-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return () => response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+    });
   });
 
   describe('node-cron-requires-et-timezone', () => {
