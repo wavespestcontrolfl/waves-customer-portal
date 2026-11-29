@@ -1222,12 +1222,95 @@ function secondLookProviderHandoff(est, email, outcome, ctx) {
   };
 }
 
+// Shared follow-up accounting (codex 2736 r3 / #8895 r3): every delivered
+// Second-Look email is also written to the estimate_followup_sends ledger AND
+// counted on estimates.follow_up_count / last_follow_up_at, so the engagement
+// engine's 12-hour spacing guard and per-estimate cap see it. ONE atomic,
+// idempotent statement (unique estimate_id + rule_key), keyed per claim so a
+// later 90-day-cooldown Second-Look still counts.
+const SECOND_LOOK_LEDGER_PREFIX = 'second_look:';
+
+async function recordSecondLookInSharedCounters(estimateId, claimId, sentAt) {
+  try {
+    await db.raw(
+      `WITH ins AS (
+         INSERT INTO estimate_followup_sends
+           (estimate_id, rule_key, template_key, trigger, sent_at, counted_at)
+         VALUES (?, ?, ?, ?::jsonb, ?, now())
+         ON CONFLICT (estimate_id, rule_key) DO NOTHING
+         RETURNING sent_at
+       )
+       UPDATE estimates SET
+         follow_up_count = COALESCE(follow_up_count, 0) + 1,
+         last_follow_up_at = GREATEST(COALESCE(last_follow_up_at, '-infinity'::timestamptz), (SELECT max(sent_at) FROM ins))
+       WHERE id = ? AND EXISTS (SELECT 1 FROM ins)`,
+      [
+        estimateId,
+        `${SECOND_LOOK_LEDGER_PREFIX}${claimId}`,
+        SECOND_LOOK_TEMPLATE_KEY,
+        JSON.stringify({ source: 'second_look', claim_id: claimId }),
+        sentAt,
+        estimateId,
+      ],
+    );
+    return true;
+  } catch (err) {
+    logger.warn(`[estimate-second-look] shared counter record failed for ${claimId}: ${err?.code || err?.name || 'error'}`);
+    return false;
+  }
+}
+
+// Idempotent repair: any claim recorded 'sent' with no shared-ledger row (the
+// atomic record above failed) is ledgered + counted now. Exact — counts rows,
+// and the NOT EXISTS + ON CONFLICT make a re-run a no-op.
+async function repairSecondLookSharedCounters() {
+  try {
+    await db.raw(
+      `WITH missing AS (
+         SELECT s.id, s.estimate_id, s.sent_at
+         FROM estimate_second_look_sends s
+         WHERE s.status = 'sent' AND s.sent_at IS NOT NULL
+           AND s.sent_at >= now() - interval '120 days'
+           AND NOT EXISTS (
+             SELECT 1 FROM estimate_followup_sends f
+             WHERE f.estimate_id = s.estimate_id
+               AND f.rule_key = ? || s.id::text
+           )
+       ), ins AS (
+         INSERT INTO estimate_followup_sends
+           (estimate_id, rule_key, template_key, trigger, sent_at, counted_at)
+         SELECT m.estimate_id, ? || m.id::text, ?,
+                jsonb_build_object('source', 'second_look_repair', 'claim_id', m.id), m.sent_at, now()
+         FROM missing m
+         ON CONFLICT (estimate_id, rule_key) DO NOTHING
+         RETURNING estimate_id, sent_at
+       ), agg AS (
+         SELECT estimate_id, count(*) AS cnt, max(sent_at) AS max_sent FROM ins GROUP BY estimate_id
+       )
+       UPDATE estimates e SET
+         follow_up_count = COALESCE(e.follow_up_count, 0) + agg.cnt,
+         last_follow_up_at = GREATEST(COALESCE(e.last_follow_up_at, '-infinity'::timestamptz), agg.max_sent)
+       FROM agg WHERE e.id = agg.estimate_id`,
+      [SECOND_LOOK_LEDGER_PREFIX, SECOND_LOOK_LEDGER_PREFIX, SECOND_LOOK_TEMPLATE_KEY],
+    );
+    return true;
+  } catch (err) {
+    logger.warn(`[estimate-second-look] shared counter repair failed: ${err?.code || err?.name || 'error'}`);
+    return false;
+  }
+}
+
 async function settleSentDispatch(est, claim, sendRes, extendedAt) {
   const rawId = sendRes.message?.id || sendRes.messageId || null;
   const emailMessageId = rawId ? String(rawId) : null;
+  const sentAt = new Date();
+  // Shared counters FIRST (retry once), so the engine's spacing guard sees the
+  // email even if the claim bookkeeping below fails.
+  let counted = await recordSecondLookInSharedCounters(est.id, claim.id, sentAt);
+  if (!counted) counted = await recordSecondLookInSharedCounters(est.id, claim.id, sentAt);
   const recorded = await updateClaimSafely(claim.id, {
     status: 'sent',
-    sent_at: new Date(),
+    sent_at: sentAt,
     extended_at: extendedAt,
     email_message_id: emailMessageId,
     error_message: null,
@@ -1236,7 +1319,7 @@ async function settleSentDispatch(est, claim, sendRes, extendedAt) {
     estimateId: est.id,
     status: 'sent',
     emailMessageId,
-    ...(recorded ? {} : { bookkeepingFailed: true }),
+    ...(recorded && counted ? {} : { bookkeepingFailed: true }),
   };
 }
 
@@ -1390,6 +1473,10 @@ async function approveAndSendSecondLook({
   let skipped = 0;
   let failed = 0;
 
+  // Heal any earlier Second-Look send whose shared-counter record was lost,
+  // before judging this batch (idempotent; best-effort).
+  await repairSecondLookSharedCounters();
+
   for (const estimateId of parsed.ids) {
     const outcome = await processSingleApprove(estimateId, ctx);
     results.push(outcome);
@@ -1404,7 +1491,10 @@ async function approveAndSendSecondLook({
 module.exports = {
   listSecondLookCandidates,
   approveAndSendSecondLook,
+  repairSecondLookSharedCounters,
   _private: {
+    recordSecondLookInSharedCounters,
+    SECOND_LOOK_LEDGER_PREFIX,
     clampInt,
     extractCityFromAddress,
     formatQuotedDate,

@@ -1138,6 +1138,41 @@ describe('estimate-second-look service', () => {
       expect(uncertainUpdates[uncertainUpdates.length - 1].status).toBeUndefined();
       expect(uncertainUpdates[uncertainUpdates.length - 1].error_message).not.toContain('jordan.home@example.invalid');
     });
+
+    it('records a delivered send in the shared follow-up counters and flags a lost record (#8895 r3)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+      const est = makeEstimate({ id: UUID_1, customer_id: 'cust-1' });
+      setupApproveDb({
+        est,
+        customerRow: { id: 'cust-1', email: est.customer_email, deleted_at: null },
+        updates: [],
+      });
+      const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res.sent).toBe(1);
+      expect(res.results[0].bookkeepingFailed).toBeUndefined();
+      const ledgerCalls = db.raw.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO estimate_followup_sends'));
+      // one repair sweep at batch start + one atomic record after delivery
+      expect(ledgerCalls.some(([sql]) => String(sql).includes('last_follow_up_at'))).toBe(true);
+      const record = ledgerCalls.find(([, binds]) => Array.isArray(binds) && binds[0] === UUID_1 && String(binds[1]).startsWith('second_look:'));
+      expect(record).toBeTruthy();
+      expect(record[1][0]).toBe(UUID_1);
+      expect(record[1][2]).toBe('estimate.second_look');
+
+      // Both record attempts fail -> still sent, but flagged for the repair sweep.
+      db.raw.mockImplementation(async (sql) => {
+        if (String(sql).includes('INSERT INTO estimate_followup_sends') && String(sql).includes('VALUES')) {
+          throw new Error('db blip');
+        }
+        return { rows: [] };
+      });
+      setupApproveDb({
+        est,
+        customerRow: { id: 'cust-1', email: est.customer_email, deleted_at: null },
+        updates: [],
+      });
+      const failRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(failRes.results[0]).toMatchObject({ status: 'sent', bookkeepingFailed: true });
+    });
   });
 
   describe('migration template & price-increase helper verification', () => {

@@ -23,7 +23,7 @@ const CLONED_TABLES = [
   'email_suppressions',
   'email_messages',
   'estimate_checkout_events',
-  'invoices',
+  'estimate_followup_sends',  'invoices',
   'scheduled_services',
   'leads',
   'email_preference_groups',
@@ -688,9 +688,38 @@ postgres('estimate second-look migration, partial unique indexes, and marketing_
       expect(providerSends).toEqual(['open-control-pg@example.invalid']);
       const openClaim = await scoped('estimate_second_look_sends')
         .where({ estimate_id: openEstId })
-        .first('status', 'sent_at');
+        .first('id', 'status', 'sent_at');
       expect(openClaim.status).toBe('sent');
       expect(openClaim.sent_at).toBeTruthy();
+
+      // D (#8895 r3): the delivered send lands in the SHARED follow-up counters
+      // so the engagement engine's 12h spacing guard sees it.
+      const ledgerKey = `second_look:${openClaim.id}`;
+      const countedEst = await scoped('estimates').where({ id: openEstId }).first('follow_up_count', 'last_follow_up_at');
+      expect(Number(countedEst.follow_up_count)).toBe(1);
+      expect(countedEst.last_follow_up_at).toBeTruthy();
+      const ledgerRow = await scoped('estimate_followup_sends')
+        .where({ estimate_id: openEstId, rule_key: ledgerKey })
+        .first('template_key', 'counted_at');
+      expect(ledgerRow).toMatchObject({ template_key: 'estimate.second_look' });
+      expect(ledgerRow.counted_at).toBeTruthy();
+
+      // Idempotent: re-recording the same claim changes nothing.
+      await secondLookService._private.recordSecondLookInSharedCounters(openEstId, openClaim.id, new Date());
+      expect(Number((await scoped('estimates').where({ id: openEstId }).first('follow_up_count')).follow_up_count)).toBe(1);
+
+      // Repair: a lost record (no ledger row, counters never bumped) is healed once, never twice.
+      await scoped('estimate_followup_sends').where({ estimate_id: openEstId, rule_key: ledgerKey }).del();
+      await scoped('estimates').where({ id: openEstId }).update({ follow_up_count: 0, last_follow_up_at: null });
+      await secondLookService.repairSecondLookSharedCounters();
+      await secondLookService.repairSecondLookSharedCounters();
+      const healedEst = await scoped('estimates').where({ id: openEstId }).first('follow_up_count', 'last_follow_up_at');
+      expect(Number(healedEst.follow_up_count)).toBe(1);
+      expect(healedEst.last_follow_up_at).toBeTruthy();
+      const ledgerCount = await scoped('estimate_followup_sends')
+        .where({ estimate_id: openEstId, rule_key: ledgerKey })
+        .count({ c: '*' });
+      expect(Number(ledgerCount[0].c)).toBe(1);
     } finally {
       if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;
       else process.env.GATE_ESTIMATE_SECOND_LOOK = savedGate;
