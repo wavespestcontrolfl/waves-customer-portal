@@ -229,7 +229,6 @@
     "services/job-costing.js": 1,
     "services/lawn-area-days.js": 1,
     "services/lawn-last-visit-scores.js": 1,
-    "services/lawn-rounds.js": 1,
     "services/lawn-sod-report-card.js": 1,
     "services/lifecycle-email-sweeps.js": 1,
     "services/live-eta-destination.js": 1,
