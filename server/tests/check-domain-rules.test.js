@@ -763,6 +763,86 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Reassigning a variable to its own .content preserves raw origin before write.
+      expect(ruleIds('server/services/self-reassign-content.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          response = response.content;
+          return response[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Pending break/continue exits through try..finally apply finalizer effects.
+      expect(ruleIds('server/services/try-break-finally-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          let response = await createDeepMessage(client, {});
+          do {
+            try {
+              break;
+            } finally {
+              response = await client.messages.create({ model: 'x', messages: [] });
+            }
+          } while (false);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/try-break-finally-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          do {
+            try {
+              break;
+            } finally {
+              response = stripThinkingBlocks(response);
+            }
+          } while (false);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/try-continue-finally-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, cond) {
+          let response = await createDeepMessage(client, {});
+          do {
+            try {
+              continue;
+            } finally {
+              response = await client.messages.create({ model: 'x', messages: [] });
+            }
+          } while (cond);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/try-continue-finally-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, cond) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          do {
+            try {
+              continue;
+            } finally {
+              response = stripThinkingBlocks(response);
+            }
+          } while (cond);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 

@@ -834,8 +834,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     scopes = joinScopes(before, rightScopes);
     if (node.left?.type === 'Identifier') {
       const targetScope = findBindingScope(scopes, node.left.name);
-      if (isRawResponseExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawResponses.set(node.left.name, true);
-      if (isRawContentExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawContentArrays.set(node.left.name, true);
+      const isRawResp = isRawResponseExpr(node.right, rightScopes, hasAnthropicSignal);
+      const isRawContent = isRawContentExpr(node.right, rightScopes, hasAnthropicSignal);
+      if (isRawResp) targetScope.rawResponses.set(node.left.name, true);
+      if (isRawContent) targetScope.rawContentArrays.set(node.left.name, true);
     } else if (node.left) {
       walk(node.left);
     }
@@ -866,8 +868,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       return;
     }
     const targetScope = findBindingScope(scopes, node.left.name);
-    targetScope.rawResponses.set(node.left.name, isRawResponseExpr(node.right, scopes, hasAnthropicSignal));
-    targetScope.rawContentArrays.set(node.left.name, isRawContentExpr(node.right, scopes, hasAnthropicSignal));
+    const isRawResp = isRawResponseExpr(node.right, scopes, hasAnthropicSignal);
+    const isRawContent = isRawContentExpr(node.right, scopes, hasAnthropicSignal);
+    targetScope.rawResponses.set(node.left.name, isRawResp);
+    targetScope.rawContentArrays.set(node.left.name, isRawContent);
     if (FUNC_NODE_TYPES.has(node.right?.type)) targetScope.localFns.set(node.left.name, node.right);
     else if (node.operator === '=') targetScope.localFns.set(node.left.name, null);
     recordPossibleThrow();
@@ -929,8 +933,41 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (merged) { scopes = merged; terminated = false; }
   };
 
+  const detachOuterJumps = () => breakTargets.map((t) => {
+    const snap = { target: t, breaks: t.breaks, continues: t.continues };
+    t.breaks = null;
+    t.continues = null;
+    return snap;
+  });
+
+  const runFinalizerOnJump = (jumpScopes, targetBaseLen, finalizer, before) => {
+    const padded = jumpScopes.length < before.length
+      ? [...cloneScopes(jumpScopes), ...cloneScopes(before.slice(jumpScopes.length))]
+      : cloneScopes(jumpScopes);
+    const finRes = walkWithStatus(finalizer, padded);
+    return finRes.terminated ? null : finRes.scopes.slice(0, targetBaseLen);
+  };
+
+  const applyFinalizerToOuterJumps = (snapshots, finalizer, before) => {
+    const captured = snapshots.map((s) => {
+      const entry = { target: s.target, newBreaks: s.target.breaks, newContinues: s.target.continues };
+      s.target.breaks = s.breaks;
+      s.target.continues = s.continues;
+      return entry;
+    });
+    for (const { target, newBreaks, newContinues } of captured) {
+      if (newBreaks) {
+        target.breaks = joinOptionalScopes(target.breaks, runFinalizerOnJump(newBreaks, target.baseLen, finalizer, before));
+      }
+      if (newContinues) {
+        target.continues = joinOptionalScopes(target.continues, runFinalizerOnJump(newContinues, target.baseLen, finalizer, before));
+      }
+    }
+  };
+
   const walkTry = (node) => {
     const before = cloneScopes(scopes);
+    const outerJumps = node.finalizer ? detachOuterJumps() : null;
     const throwEntry = { baseLen: before.length, state: cloneScopes(before) };
     tryThrowStack.push(throwEntry);
     let tryRes;
@@ -946,21 +983,28 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       scopes = comb.scopes;
       terminated = comb.terminated;
     } else {
-      if (tryThrowStack.length) {
-        const outerTop = tryThrowStack[tryThrowStack.length - 1];
-        outerTop.state = joinScopes(outerTop.state, throwEntry.state.slice(0, outerTop.baseLen));
-      }
       scopes = tryRes.scopes;
       terminated = tryRes.terminated;
     }
-    if (node.finalizer) {
-      if (!terminated) {
-        const finRes = walkWithStatus(node.finalizer, scopes);
-        scopes = finRes.scopes;
-        terminated = finRes.terminated;
-      } else {
-        walkWithStatus(node.finalizer, joinScopes(throwEntry.state, scopes));
+    if (!node.finalizer) {
+      if (!node.handler && tryThrowStack.length) {
+        const outerTop = tryThrowStack[tryThrowStack.length - 1];
+        outerTop.state = joinScopes(outerTop.state, throwEntry.state.slice(0, outerTop.baseLen));
       }
+      return;
+    }
+    applyFinalizerToOuterJumps(outerJumps, node.finalizer, before);
+    if (!node.handler && tryThrowStack.length) {
+      const outerTop = tryThrowStack[tryThrowStack.length - 1];
+      const throwFin = walkWithStatus(node.finalizer, cloneScopes(throwEntry.state));
+      if (!throwFin.terminated) outerTop.state = joinScopes(outerTop.state, throwFin.scopes.slice(0, outerTop.baseLen));
+    }
+    if (!terminated) {
+      const finRes = walkWithStatus(node.finalizer, scopes);
+      scopes = finRes.scopes;
+      terminated = finRes.terminated;
+    } else {
+      walkWithStatus(node.finalizer, joinScopes(throwEntry.state, scopes));
     }
   };
 
