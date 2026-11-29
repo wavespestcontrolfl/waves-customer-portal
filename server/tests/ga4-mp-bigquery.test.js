@@ -77,6 +77,20 @@ describe('GA4 Measurement Protocol offline events', () => {
     });
   });
 
+  test('accepts standard GA4 browser client IDs with 10-digit timestamps', async () => {
+    delete process.env.GATE_GA4_MEASUREMENT_PROTOCOL;
+    const browserClientId = '1842901234.1732848000';
+
+    const result = await ga4Mp.sendPhoneBooking({
+      clientId: browserClientId,
+      value: 199,
+      params: { service_line: 'general_pest' },
+    });
+
+    expect(result.skipped).toBe('gate_off');
+    expect(result.payload.client_id).toBe(browserClientId);
+  });
+
   test('gate-on with missing credentials returns skipped: "unconfigured" without network calls', async () => {
     process.env.GATE_GA4_MEASUREMENT_PROTOCOL = 'true';
     const fetchFn = jest.fn();
@@ -133,24 +147,37 @@ describe('GA4 Measurement Protocol offline events', () => {
     expect(result).toMatchObject({ sent: true, debug: false, status: 204 });
   });
 
-  test('debug: true sends to /debug/mp/collect and returns validationMessages', async () => {
+  test('debug: true sends to /debug/mp/collect and returns sent: false with validated flag', async () => {
     process.env.GATE_GA4_MEASUREMENT_PROTOCOL = 'true';
-    const fetchFn = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ validationMessages: [] }),
-    });
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ validationMessages: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ validationMessages: [{ description: 'Bad param' }] }),
+      });
 
-    const result = await ga4Mp.sendPhoneBooking(
+    const okRes = await ga4Mp.sendPhoneBooking(
       { clientId: ga4Mp.hashClientId('lead-12'), value: 0, debug: true },
-      {
-        fetchFn,
-        env: { GA4_MEASUREMENT_ID: 'G-WAVES999', GA4_API_SECRET: 'sec_dbg_123' },
-      }
+      { fetchFn, env: { GA4_MEASUREMENT_ID: 'G-WAVES999', GA4_API_SECRET: 'sec_dbg_123' } }
     );
-
     expect(fetchFn.mock.calls[0][0]).toContain('https://www.google-analytics.com/debug/mp/collect?');
-    expect(result).toMatchObject({ sent: true, debug: true, status: 200, validationMessages: [] });
+    expect(okRes).toMatchObject({ sent: false, debug: true, validated: true, status: 200, validationMessages: [] });
+
+    const badRes = await ga4Mp.sendPhoneBooking(
+      { clientId: ga4Mp.hashClientId('lead-12'), value: 0, debug: true },
+      { fetchFn, env: { GA4_MEASUREMENT_ID: 'G-WAVES999', GA4_API_SECRET: 'sec_dbg_123' } }
+    );
+    expect(badRes).toMatchObject({
+      sent: false,
+      debug: true,
+      validated: false,
+      validationMessages: [{ description: 'Bad param' }],
+    });
   });
 
   test('redacts api_secret from thrown errors and logs on network and HTTP failures', async () => {
@@ -198,36 +225,37 @@ describe('GA4 Measurement Protocol offline events', () => {
     expect(errSpy.mock.calls[0][0]).not.toContain(secret);
   });
 
-  test('rejects PII in client_id, param keys, and param values', async () => {
+  test('enforces strict client_id format and per-event non-PII param allowlist', async () => {
     const validId = ga4Mp.hashClientId('cust-1');
 
+    // Non-conforming / PII client IDs rejected
+    for (const badId of ['jane@example.com', '941-555-1234', 'Jane Doe', '123 Main St']) {
+      await expect(
+        ga4Mp.sendPhoneBooking({ clientId: badId, value: 100 })
+      ).rejects.toThrow(/client_id must be a valid/i);
+    }
+
+    // Free-text or PII params rejected by strict allowlist (including numeric phone)
+    for (const badParams of [
+      { notes: 'Jane Doe at 123 Main St' },
+      { email: 'jane@example.com' },
+      { customer_name: 'Jane Doe' },
+      { phone_number: 9415551234 },
+      { ref: 9415551234 },
+    ]) {
+      await expect(
+        ga4Mp.sendPhoneBooking({ clientId: validId, params: badParams })
+      ).rejects.toThrow(/not allowlisted/i);
+    }
+
+    // Allowlisted param with invalid value (e.g. email or numeric phone in slug field) rejected
     await expect(
-      ga4Mp.sendPhoneBooking({ clientId: 'jane@example.com', value: 100 })
-    ).rejects.toThrow(/pseudonymous/i);
+      ga4Mp.sendPhoneBooking({ clientId: validId, params: { call_source: 'jane@example.com' } })
+    ).rejects.toThrow(/invalid value/i);
 
     await expect(
-      ga4Mp.sendPhoneBooking({ clientId: '941-555-1234', value: 100 })
-    ).rejects.toThrow(/pseudonymous/i);
-
-    await expect(
-      ga4Mp.sendPhoneBooking({ clientId: validId, params: { email: 'anything' } })
-    ).rejects.toThrow(/PII param key/i);
-
-    await expect(
-      ga4Mp.sendPhoneBooking({ clientId: validId, params: { customer_name: 'Jane Doe' } })
-    ).rejects.toThrow(/PII param key/i);
-
-    await expect(
-      ga4Mp.sendPhoneBooking({ clientId: validId, params: { phone_number: 'none' } })
-    ).rejects.toThrow(/PII param key/i);
-
-    await expect(
-      ga4Mp.sendPhoneBooking({ clientId: validId, params: { notes: 'contact john.smith@waves.test' } })
-    ).rejects.toThrow(/PII value detected/i);
-
-    await expect(
-      ga4Mp.sendPhoneBooking({ clientId: validId, params: { ref: 'call (941) 555-0199' } })
-    ).rejects.toThrow(/PII value detected/i);
+      ga4Mp.sendPhoneBooking({ clientId: validId, params: { service_line: 9415551234 } })
+    ).rejects.toThrow(/invalid value/i);
   });
 
   test('validates event name, currency USD, and finite non-negative value', async () => {
@@ -239,15 +267,15 @@ describe('GA4 Measurement Protocol offline events', () => {
 
     await expect(
       ga4Mp.sendJobCompletedRevenue({ clientId: validId, value: -10 })
-    ).rejects.toThrow(/finite non-negative/i);
+    ).rejects.toThrow(/invalid value for param 'value'/i);
 
     await expect(
       ga4Mp.sendJobCompletedRevenue({ clientId: validId, value: Number.NaN })
-    ).rejects.toThrow(/finite non-negative/i);
+    ).rejects.toThrow(/invalid value for param 'value'/i);
 
     await expect(
       ga4Mp.sendJobCompletedRevenue({ clientId: validId, value: 100, currency: 'EUR' })
-    ).rejects.toThrow(/currency must be 'USD'/i);
+    ).rejects.toThrow(/invalid value for param 'currency'/i);
   });
 
   test('getStatus reports readiness without exposing secret values', () => {
@@ -370,7 +398,13 @@ describe('BigQuery export read-only query helper', () => {
     });
   });
 
-  test('queryGa4Attribution uses parameterized _TABLE_SUFFIX window and parses numeric metrics', async () => {
+  test('queryGa4Attribution aligns suffix window to Eastern calendar dates with inclusive days-1 bounds', async () => {
+    // 2026-11-29T02:00:00Z is 2026-11-28 21:00 EST -> inclusive 7 days = 20261122..20261128
+    expect(bq.buildDateSuffixRange(7, new Date('2026-11-29T02:00:00Z'))).toEqual({
+      startSuffix: '20261122',
+      endSuffix: '20261128',
+    });
+
     const fetchFn = jest.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -410,7 +444,7 @@ describe('BigQuery export read-only query helper', () => {
       {
         fetchFn,
         getAccessToken: async () => 'fake-oauth-token',
-        now: new Date('2026-11-28T15:00:00Z'),
+        now: new Date('2026-11-29T02:00:00Z'),
         env: {
           GOOGLE_BIGQUERY_PROJECT_ID: 'waves-analytics-prod',
           GA4_BIGQUERY_DATASET: 'analytics_487785917',
@@ -422,7 +456,7 @@ describe('BigQuery export read-only query helper', () => {
     expect(body.parameterMode).toBe('NAMED');
     expect(body.query).toContain('_TABLE_SUFFIX BETWEEN @start_suffix AND @end_suffix');
     expect(body.queryParameters).toEqual([
-      { name: 'start_suffix', parameterType: { type: 'STRING' }, parameterValue: { value: '20261121' } },
+      { name: 'start_suffix', parameterType: { type: 'STRING' }, parameterValue: { value: '20261122' } },
       { name: 'end_suffix', parameterType: { type: 'STRING' }, parameterValue: { value: '20261128' } },
       { name: 'limit', parameterType: { type: 'INT64' }, parameterValue: { value: '100' } },
     ]);
@@ -442,7 +476,87 @@ describe('BigQuery export read-only query helper', () => {
     ]);
   });
 
-  test('enforces maximumBytesBilled <= 1 GB cap even if caller requests more', async () => {
+  test('polls unfinished jobs and fetches subsequent result pages via getQueryResults', async () => {
+    const schema = { fields: [{ name: 'query', type: 'STRING' }, { name: 'clicks', type: 'INT64' }] };
+    const fetchFn = jest.fn()
+      // 1. Initial POST returns unfinished job
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          jobComplete: false,
+          jobReference: { jobId: 'job_abc_123', location: 'US' },
+        }),
+      })
+      // 2. First GET returns page 1 with pageToken
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          jobComplete: true,
+          jobReference: { jobId: 'job_abc_123', location: 'US' },
+          schema,
+          rows: [{ f: [{ v: 'term one' }, { v: '10' }] }],
+          pageToken: 'tok_page_2',
+          totalBytesProcessed: '2048',
+        }),
+      })
+      // 3. Second GET returns page 2 with no pageToken
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          jobComplete: true,
+          jobReference: { jobId: 'job_abc_123', location: 'US' },
+          schema,
+          rows: [{ f: [{ v: 'term two' }, { v: '20' }] }],
+          totalBytesProcessed: '2048',
+        }),
+      });
+
+    const result = await bq.runBigQueryQuery(
+      { projectId: 'waves-analytics-prod', query: 'SELECT query, clicks FROM `a.b.c`' },
+      { fetchFn, getAccessToken: async () => 'token' }
+    );
+
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(fetchFn.mock.calls[1][0]).toContain('/queries/job_abc_123?');
+    expect(fetchFn.mock.calls[1][0]).toContain('location=US');
+    expect(fetchFn.mock.calls[2][0]).toContain('pageToken=tok_page_2');
+    expect(result.rows).toEqual([
+      { query: 'term one', clicks: 10 },
+      { query: 'term two', clicks: 20 },
+    ]);
+    expect(result.jobComplete).toBe(true);
+  });
+
+  test('logs only structured status and reason on BigQuery HTTP errors (no raw error body)', async () => {
+    const errSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    const fetchFn = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({
+        error: {
+          code: 403,
+          status: 'PERMISSION_DENIED',
+          message: 'Access Denied: sa-secret@waves-prod.iam.gserviceaccount.com lacks bigquery.jobs.create',
+          errors: [{ reason: 'accessDenied' }],
+        },
+      }),
+    });
+
+    await expect(
+      bq.runBigQueryQuery(
+        { projectId: 'waves-analytics-prod', query: 'SELECT 1' },
+        { fetchFn, getAccessToken: async () => 'token' }
+      )
+    ).rejects.toThrow('BigQuery HTTP 403 (accessDenied)');
+
+    expect(errSpy).toHaveBeenCalledWith('[BigQuery] BigQuery HTTP 403 (accessDenied)');
+    expect(errSpy.mock.calls[0][0]).not.toContain('gserviceaccount.com');
+  });
+
+  test('enforces maximumBytesBilled <= 1 GiB cap even if caller requests more', async () => {
     expect(bq.clampMaximumBytesBilled()).toBe(bq.HARD_MAX_BYTES_BILLED);
     expect(bq.clampMaximumBytesBilled(500 * 1024 * 1024)).toBe(500 * 1024 * 1024);
     expect(bq.clampMaximumBytesBilled(50 * 1024 * 1024 * 1024)).toBe(bq.HARD_MAX_BYTES_BILLED);

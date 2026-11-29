@@ -1,8 +1,10 @@
 /**
  * Google Analytics 4 (GA4) Measurement Protocol — Offline Conversion Events
  *
- * Sends server-side offline conversion events (phone_booking, estimate_accepted,
- * job_completed_revenue) to GA4 Measurement Protocol.
+ * Helper service for sending server-side offline conversion events
+ * (phone_booking, estimate_accepted, job_completed_revenue) to GA4 Measurement
+ * Protocol. Strictly allowlists non-PII event fields and validated client_id
+ * formats so customer details can never leave through GA4.
  *
  * Feature Gate:
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (dark/off by default; read at call time)
@@ -26,13 +28,53 @@ const ALLOWED_EVENTS = Object.freeze([
   'estimate_accepted',
   'job_completed_revenue',
 ]);
-const ALLOWED_EVENT_SET = new Set(ALLOWED_EVENTS);
 
-const PARAM_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/;
-const PII_KEY_RE = /(?:^|_)(?:e?mail|phone|mobile|tel|telephone|cell|name|first_name|last_name|full_name|customer_name|address|street|ssn|social_security|dob|birth_date|credit_card|card_number|ip|ip_address)(?:$|_)/i;
-const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const PHONE_RE = /(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/;
-const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/;
+// Accepted client_id formats:
+// 1. Standard GA4 browser client ID: "<random_digits>.<10_digit_unix_timestamp>"
+// 2. Pseudonymous SHA-256 hash produced by hashClientId(): "waves.<32_hex_chars>"
+const GA_BROWSER_CLIENT_ID_RE = /^\d{1,20}\.\d{10}$/;
+const HASHED_CLIENT_ID_RE = /^waves\.[0-9a-f]{32}$/;
+
+const SLUG_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+const OPAQUE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const SESSION_ID_RE = /^\d{1,20}$/;
+
+const isSlug = (v) => typeof v === 'string' && SLUG_RE.test(v);
+const isOpaqueId = (v) => typeof v === 'string' && OPAQUE_ID_RE.test(v);
+const isNonNegativeNumber = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isPositiveInt = (v) => typeof v === 'number' && Number.isInteger(v) && v > 0;
+const isCurrencyUsd = (v) => v === ALLOWED_CURRENCY;
+const isSessionId = (v) => (
+  (typeof v === 'string' && SESSION_ID_RE.test(v)) || isPositiveInt(v)
+);
+
+const COMMON_PARAM_VALIDATORS = Object.freeze({
+  value: isNonNegativeNumber,
+  currency: isCurrencyUsd,
+  service_line: isSlug,
+  transaction_id: isOpaqueId,
+  engagement_time_msec: isPositiveInt,
+  session_id: isSessionId,
+});
+
+// Strict per-event allowlist: only explicitly permitted non-PII fields may leave.
+const EVENT_PARAM_VALIDATORS = Object.freeze({
+  phone_booking: Object.freeze({
+    ...COMMON_PARAM_VALIDATORS,
+    call_source: isSlug,
+    booking_channel: isSlug,
+  }),
+  estimate_accepted: Object.freeze({
+    ...COMMON_PARAM_VALIDATORS,
+    estimate_type: isSlug,
+    plan_frequency: isSlug,
+  }),
+  job_completed_revenue: Object.freeze({
+    ...COMMON_PARAM_VALIDATORS,
+    service_type: isSlug,
+    plan_frequency: isSlug,
+  }),
+});
 
 /**
  * Create a pseudonymous GA4 client_id from an internal identifier (never raw PII).
@@ -69,72 +111,43 @@ function redactSecret(text, apiSecret) {
   return out;
 }
 
-function containsPiiValue(value) {
-  if (typeof value !== 'string') return false;
-  return EMAIL_RE.test(value) || PHONE_RE.test(value) || SSN_RE.test(value);
-}
-
 function validateClientId(clientId) {
   if (typeof clientId !== 'string' || !clientId.trim()) {
-    throw new Error('GA4 Measurement Protocol: pseudonymous client_id is required');
+    throw new Error('GA4 Measurement Protocol: client_id is required');
   }
   const trimmed = clientId.trim();
-  if (trimmed.length > 128) {
-    throw new Error('GA4 Measurement Protocol: client_id exceeds 128 characters');
-  }
-  if (containsPiiValue(trimmed)) {
-    throw new Error('GA4 Measurement Protocol: client_id must be pseudonymous (no email, phone, or SSN)');
+  if (!GA_BROWSER_CLIENT_ID_RE.test(trimmed) && !HASHED_CLIENT_ID_RE.test(trimmed)) {
+    throw new Error(
+      'GA4 Measurement Protocol: client_id must be a valid GA browser ID (<digits>.<10-digit-ts>) or hashClientId() value'
+    );
   }
   return trimmed;
 }
 
-function validateValueAndCurrency(merged) {
-  if (merged.value !== undefined) {
-    if (typeof merged.value !== 'number' || !Number.isFinite(merged.value) || merged.value < 0) {
-      throw new Error('GA4 Measurement Protocol: value must be a finite non-negative number');
-    }
-    if (merged.currency === undefined) {
-      merged.currency = ALLOWED_CURRENCY;
-    }
-  }
-  if (merged.currency !== undefined && merged.currency !== ALLOWED_CURRENCY) {
-    throw new Error(`GA4 Measurement Protocol: currency must be '${ALLOWED_CURRENCY}'`);
-  }
-}
-
-function assertCleanParamEntry(key, val) {
-  if (!PARAM_KEY_RE.test(key)) {
-    throw new Error(`GA4 Measurement Protocol: invalid param key '${key}'`);
-  }
-  if (PII_KEY_RE.test(key)) {
-    throw new Error(`GA4 Measurement Protocol: PII param key '${key}' is not allowed`);
-  }
-  if (typeof val === 'object') {
-    throw new Error(`GA4 Measurement Protocol: param '${key}' must be a primitive value`);
-  }
-  if (typeof val === 'number' && !Number.isFinite(val)) {
-    throw new Error(`GA4 Measurement Protocol: param '${key}' must be a finite number`);
-  }
-  if (typeof val === 'string' && containsPiiValue(val)) {
-    throw new Error(`GA4 Measurement Protocol: PII value detected in param '${key}'`);
-  }
-}
-
-function validateEventParams(params, value, currency) {
+function validateEventParams(eventName, params, value, currency) {
   if (params !== undefined && (typeof params !== 'object' || params === null || Array.isArray(params))) {
     throw new Error('GA4 Measurement Protocol: params must be a plain object');
   }
 
+  const validators = EVENT_PARAM_VALIDATORS[eventName];
   const merged = { ...(params || {}) };
   if (value !== undefined) merged.value = value;
   if (currency !== undefined) merged.currency = currency;
 
-  validateValueAndCurrency(merged);
+  if (merged.value !== undefined && merged.currency === undefined) {
+    merged.currency = ALLOWED_CURRENCY;
+  }
 
   const clean = {};
   for (const [key, val] of Object.entries(merged)) {
     if (val === undefined || val === null) continue;
-    assertCleanParamEntry(key, val);
+    const validator = validators[key];
+    if (!validator) {
+      throw new Error(`GA4 Measurement Protocol: param '${key}' is not allowlisted for '${eventName}'`);
+    }
+    if (!validator(val)) {
+      throw new Error(`GA4 Measurement Protocol: invalid value for param '${key}'`);
+    }
     clean[key] = val;
   }
 
@@ -150,14 +163,14 @@ function validateEventPayload({
   timestampMicros,
   nonPersonalizedAds,
 } = {}) {
-  if (!ALLOWED_EVENT_SET.has(eventName)) {
+  if (!EVENT_PARAM_VALIDATORS[eventName]) {
     throw new Error(
       `GA4 Measurement Protocol: unsupported event '${eventName}' (allowed: ${ALLOWED_EVENTS.join(', ')})`
     );
   }
 
   const validClientId = validateClientId(clientId);
-  const cleanParams = validateEventParams(params, value, currency);
+  const cleanParams = validateEventParams(eventName, params, value, currency);
 
   const payload = {
     client_id: validClientId,
@@ -170,7 +183,7 @@ function validateEventPayload({
   };
 
   if (timestampMicros !== undefined && timestampMicros !== null) {
-    if (typeof timestampMicros !== 'number' || !Number.isInteger(timestampMicros) || timestampMicros <= 0) {
+    if (!isPositiveInt(timestampMicros)) {
       throw new Error('GA4 Measurement Protocol: timestampMicros must be a positive integer');
     }
     payload.timestamp_micros = timestampMicros;
@@ -196,6 +209,8 @@ function buildCollectUrl(measurementId, apiSecret, debug) {
  * Send one offline conversion event to GA4 Measurement Protocol.
  * Returns { sent: false, skipped: 'gate_off' | 'unconfigured', payload } when
  * the feature gate is off or credentials are missing.
+ * Debug calls validate against /debug/mp/collect (excluded from GA4 reports)
+ * and return { sent: false, debug: true, validated, status, validationMessages, payload }.
  */
 async function sendOfflineEvent(input = {}, options = {}) {
   const payload = validateEventPayload(input);
@@ -248,11 +263,13 @@ async function sendOfflineEvent(input = {}, options = {}) {
 
   if (debug) {
     const body = await response.json();
+    const validationMessages = Array.isArray(body?.validationMessages) ? body.validationMessages : [];
     return {
-      sent: true,
+      sent: false,
       debug: true,
+      validated: validationMessages.length === 0,
       status: response.status,
-      validationMessages: Array.isArray(body?.validationMessages) ? body.validationMessages : [],
+      validationMessages,
       payload,
     };
   }
@@ -292,6 +309,7 @@ function getStatus(env = process.env) {
 module.exports = {
   ALLOWED_EVENTS,
   ALLOWED_CURRENCY,
+  EVENT_PARAM_VALIDATORS,
   MP_COLLECT_URL,
   MP_DEBUG_COLLECT_URL,
   hashClientId,

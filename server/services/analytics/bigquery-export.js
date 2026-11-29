@@ -1,9 +1,10 @@
 /**
  * BigQuery Export Read-Only Query Helper (GSC + GA4)
  *
- * Queries BigQuery REST API using existing Google Service Account credentials
- * with `maximumBytesBilled` strictly capped at <= 1 GB per query so usage
- * always stays inside BigQuery's free tier (1 TB/mo queries, 10 GB storage).
+ * Queries BigQuery REST API using existing Google Service Account credentials.
+ * Caps each query at `maximumBytesBilled <= 1 GiB` as a per-query cost guard.
+ * Note: BigQuery's free tier is 1 TiB/month aggregate across all queries, so
+ * callers/schedulers must also bound query frequency before relying on $0 usage.
  *
  * ENV:
  *   GOOGLE_BIGQUERY_PROJECT_ID  — GCP project ID hosting the BigQuery datasets
@@ -14,12 +15,14 @@
  */
 
 const logger = require('../logger');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const BIGQUERY_API_BASE = 'https://bigquery.googleapis.com/bigquery/v2/projects';
 const BIGQUERY_READONLY_SCOPE = 'https://www.googleapis.com/auth/bigquery.readonly';
-const DEFAULT_MAX_BYTES_BILLED = 1024 * 1024 * 1024; // 1 GB
-const HARD_MAX_BYTES_BILLED = 1024 * 1024 * 1024; // 1 GB hard ceiling (free-tier guard)
+const DEFAULT_MAX_BYTES_BILLED = 1024 * 1024 * 1024; // 1 GiB per query
+const HARD_MAX_BYTES_BILLED = 1024 * 1024 * 1024; // 1 GiB hard per-query ceiling
 const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_MAX_PAGES = 20;
 
 const PROJECT_ID_RE = /^[a-zA-Z0-9._:-]{1,128}$/;
 const DATASET_ID_RE = /^[A-Za-z0-9_]{1,128}$/;
@@ -146,25 +149,113 @@ function parseBigQueryRows(schema, rows) {
   });
 }
 
-function formatUtcSuffix(date) {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(date.getUTCDate()).padStart(2, '0');
-  return `${y}${m}${d}`;
-}
-
+/**
+ * Build inclusive Eastern-calendar YYYYMMDD suffix bounds covering `days` days
+ * ending on today's Eastern date (e.g. days=7 selects exactly 7 calendar dates).
+ */
 function buildDateSuffixRange(days, now = new Date()) {
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(end.getTime());
-  start.setUTCDate(start.getUTCDate() - days);
+  const endDate = etDateString(now);
+  const startDate = etDateString(addETDays(now, -(days - 1)));
   return {
-    startSuffix: formatUtcSuffix(start),
-    endSuffix: formatUtcSuffix(end),
+    startSuffix: startDate.replace(/-/g, ''),
+    endSuffix: endDate.replace(/-/g, ''),
   };
 }
 
 /**
+ * Extract structured error reason from a failed BigQuery response without
+ * ever logging raw response text (which can echo service-account email or inputs).
+ */
+async function buildSafeBigQueryError(response) {
+  let reason = 'unknown';
+  try {
+    const body = await response.json();
+    const firstReason = body?.error?.errors?.[0]?.reason;
+    const statusCode = body?.error?.status;
+    if (typeof firstReason === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(firstReason)) {
+      reason = firstReason;
+    } else if (typeof statusCode === 'string' && /^[A-Z0-9_]{1,64}$/.test(statusCode)) {
+      reason = statusCode;
+    }
+  } catch {
+    reason = 'unparseable_error_body';
+  }
+  const msg = `BigQuery HTTP ${response.status} (${reason})`;
+  logger.error(`[BigQuery] ${msg}`);
+  const err = new Error(msg);
+  err.status = response.status;
+  err.reason = reason;
+  return err;
+}
+
+async function fetchQueryResultsPage({
+  fetchFn,
+  accessToken,
+  projectId,
+  jobId,
+  location,
+  pageToken,
+  timeoutMs,
+}) {
+  const qs = new URLSearchParams({ timeoutMs: String(timeoutMs) });
+  if (location) qs.set('location', location);
+  if (pageToken) qs.set('pageToken', pageToken);
+
+  const url = `${BIGQUERY_API_BASE}/${encodeURIComponent(projectId)}/queries/${encodeURIComponent(jobId)}?${qs.toString()}`;
+  const response = await fetchFn(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (!response.ok) {
+    throw await buildSafeBigQueryError(response);
+  }
+  return response.json();
+}
+
+async function collectRemainingQueryResults({
+  initialData,
+  fetchFn,
+  accessToken,
+  projectId,
+  timeoutMs,
+  maxPages,
+}) {
+  let data = initialData;
+  let schema = data.schema;
+  const allRows = data.jobComplete !== false ? parseBigQueryRows(schema, data.rows) : [];
+  const jobId = data.jobReference?.jobId;
+  const location = data.jobReference?.location;
+
+  let hops = 0;
+  while (jobId && (data.jobComplete === false || data.pageToken) && hops < maxPages) {
+    hops += 1;
+    data = await fetchQueryResultsPage({
+      fetchFn,
+      accessToken,
+      projectId,
+      jobId,
+      location,
+      pageToken: data.jobComplete === false ? undefined : data.pageToken,
+      timeoutMs,
+    });
+    if (data.schema) schema = data.schema;
+    if (data.jobComplete !== false) {
+      allRows.push(...parseBigQueryRows(schema, data.rows));
+    }
+  }
+
+  if (data.jobComplete === false || data.pageToken) {
+    throw new Error('BigQuery: query did not complete or exceeded maximum result page limit');
+  }
+
+  return { rows: allRows, finalData: data };
+}
+
+/**
  * Execute a read-only parameterized BigQuery SQL query via REST API.
+ * Polls unfinished jobs and fetches subsequent result pages via getQueryResults.
  */
 async function runBigQueryQuery(
   { projectId, query, queryParameters = [], maximumBytesBilled, timeoutMs = DEFAULT_TIMEOUT_MS },
@@ -173,6 +264,7 @@ async function runBigQueryQuery(
   const safeProject = assertSafeProjectId(projectId);
   assertReadOnlyQuery(query);
   const cappedBytes = clampMaximumBytesBilled(maximumBytesBilled);
+  const maxPages = clampInt(options.maxPages, DEFAULT_MAX_PAGES, 1, 100);
 
   const env = options.env || process.env;
   const fetchFn = options.fetchFn || globalThis.fetch;
@@ -184,47 +276,44 @@ async function runBigQueryQuery(
   }
 
   const url = `${BIGQUERY_API_BASE}/${encodeURIComponent(safeProject)}/queries`;
-  const requestBody = {
-    query,
-    useLegacySql: false,
-    parameterMode: 'NAMED',
-    queryParameters,
-    maximumBytesBilled: String(cappedBytes),
-    timeoutMs,
-  };
-
   const response = await fetchFn(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(requestBody),
+    body: JSON.stringify({
+      query,
+      useLegacySql: false,
+      parameterMode: 'NAMED',
+      queryParameters,
+      maximumBytesBilled: String(cappedBytes),
+      timeoutMs,
+    }),
     signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
-    let bodyText = '';
-    try {
-      bodyText = await response.text();
-    } catch {
-      bodyText = '';
-    }
-    const msg = `BigQuery HTTP ${response.status}${bodyText ? `: ${bodyText.slice(0, 300)}` : ''}`;
-    logger.error(`[BigQuery] ${msg}`);
-    const err = new Error(msg);
-    err.status = response.status;
-    throw err;
+    throw await buildSafeBigQueryError(response);
   }
 
-  const data = await response.json();
+  const initialData = await response.json();
+  const { rows, finalData } = await collectRemainingQueryResults({
+    initialData,
+    fetchFn,
+    accessToken,
+    projectId: safeProject,
+    timeoutMs,
+    maxPages,
+  });
+
   return {
     configured: true,
-    rows: parseBigQueryRows(data.schema, data.rows),
-    totalBytesProcessed: data.totalBytesProcessed != null ? Number(data.totalBytesProcessed) : 0,
+    rows,
+    totalBytesProcessed: finalData.totalBytesProcessed != null ? Number(finalData.totalBytesProcessed) : 0,
     maximumBytesBilled: cappedBytes,
-    cacheHit: Boolean(data.cacheHit),
-    jobComplete: data.jobComplete !== false,
+    cacheHit: Boolean(finalData.cacheHit),
+    jobComplete: true,
   };
 }
 
@@ -275,7 +364,7 @@ async function queryGscSearchData({ days = 28, domain, limit = 1000 } = {}, opti
       SAFE_DIVIDE(SUM(clicks), NULLIF(SUM(impressions), 0)) AS ctr,
       SAFE_DIVIDE(SUM(sum_position), NULLIF(SUM(impressions), 0)) + 1 AS avg_position
     FROM \`${safeProject}.${safeDataset}.searchdata_url_impression\`
-    WHERE data_date >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
+    WHERE data_date >= DATE_SUB(CURRENT_DATE('America/New_York'), INTERVAL @days DAY)
       ${domainFilter}
     GROUP BY data_date, site_url, url, query
     ORDER BY impressions DESC, clicks DESC
@@ -296,6 +385,7 @@ async function queryGscSearchData({ days = 28, domain, limit = 1000 } = {}, opti
 
 /**
  * Query GA4 BigQuery daily export (`events_*`) for offline & online conversion attribution.
+ * Uses inclusive Eastern-calendar date suffixes covering exactly `days` days.
  * Gracefully returns { configured: false, rows: [] } when env vars aren't set.
  */
 async function queryGa4Attribution({ days = 28, limit = 500 } = {}, options = {}) {
@@ -381,6 +471,7 @@ module.exports = {
   BIGQUERY_READONLY_SCOPE,
   DEFAULT_MAX_BYTES_BILLED,
   HARD_MAX_BYTES_BILLED,
+  buildDateSuffixRange,
   clampMaximumBytesBilled,
   parseBigQueryRows,
   runBigQueryQuery,
