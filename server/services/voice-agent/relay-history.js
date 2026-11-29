@@ -291,24 +291,23 @@ function isSentByWaves(row) {
   return labels.includes('SENT') && !labels.includes('INBOX');
 }
 
-function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId) {
+function isVerifiedSentVoiceEmail(row, from, to, customerEmail, mailboxAddress, customerId, ownedThreads) {
+  const { ownMailboxAddress } = require('../email/email-source-tag');
+  if (ownMailboxAddress(from) !== mailboxAddress || to !== customerEmail) return false;
+  if (row.customer_id != null) return String(row.customer_id) === String(customerId);
+  // email-sync leaves customer_id NULL on Waves-sent replies. Never rely on recipient
+  // email alone (an address may have moved from another account within 30 days): require
+  // a gmail_thread_id proven to belong exclusively to this customerId.
+  const tid = String(row.gmail_thread_id || '').trim();
+  return Boolean(tid && ownedThreads && ownedThreads.has(tid));
+}
+
+function isVerifiedInboundVoiceEmail(row, from, to, customerEmail, mailboxAddress, customerId) {
   const { extractEmailAddresses } = require('../email/email-customer-link');
   const { domainFromAddress } = require('../email/spam-blocker');
   const { ownMailboxAddress } = require('../email/email-source-tag');
   const { hasAlignedAuth } = require('../email/inbox-hygiene');
-  const labels = parseEmailLabels(row.label_ids);
-  if (labels.some((label) => EXCLUDED_VOICE_EMAIL_LABELS.has(label))) return false;
-  if (row.cc_address == null || row.bcc_address == null) return false;
-  if (String(row.cc_address).trim() !== '' || String(row.bcc_address).trim() !== '') return false;
-  const fromList = extractEmailAddresses(row.from_address);
-  const toList = extractEmailAddresses(row.to_address);
-  if (fromList.length !== 1 || toList.length !== 1) return false;
-  const from = fromList[0];
-  const to = toList[0];
-  if (isSentByWaves(row)) {
-    if (row.customer_id != null && String(row.customer_id) !== String(customerId)) return false;
-    return ownMailboxAddress(from) === mailboxAddress && to === customerEmail;
-  }
+  if (row.customer_id == null || String(row.customer_id) !== String(customerId)) return false;
   if (!ALLOWED_VOICE_EMAIL_CATEGORIES.has(String(row.classification || ''))) return false;
   if (from !== customerEmail || ownMailboxAddress(to) !== mailboxAddress) return false;
   if (row.reply_to) {
@@ -316,6 +315,47 @@ function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, custome
     if (replyList.length !== 1 || replyList[0] !== customerEmail) return false;
   }
   return hasAlignedAuth(row.authentication_results, domainFromAddress(customerEmail), { strict: true });
+}
+
+function voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId, ownedThreads) {
+  const { extractEmailAddresses } = require('../email/email-customer-link');
+  const labels = parseEmailLabels(row.label_ids);
+  if (labels.some((label) => EXCLUDED_VOICE_EMAIL_LABELS.has(label))) return false;
+  if (row.cc_address == null || row.bcc_address == null) return false;
+  if (String(row.cc_address).trim() !== '' || String(row.bcc_address).trim() !== '') return false;
+  const fromList = extractEmailAddresses(row.from_address);
+  const toList = extractEmailAddresses(row.to_address);
+  if (fromList.length !== 1 || toList.length !== 1) return false;
+  if (isSentByWaves(row)) {
+    return isVerifiedSentVoiceEmail(row, fromList[0], toList[0], customerEmail, mailboxAddress, customerId, ownedThreads);
+  }
+  return isVerifiedInboundVoiceEmail(row, fromList[0], toList[0], customerEmail, mailboxAddress, customerId);
+}
+
+async function loadCustomerOwnedThreads(db, customerId, rows) {
+  const threadIds = [...new Set(
+    (rows || [])
+      .filter((row) => isSentByWaves(row) && row.customer_id == null && row.gmail_thread_id)
+      .map((row) => String(row.gmail_thread_id).trim())
+      .filter(Boolean),
+  )];
+  if (!threadIds.length) return new Set();
+  const linked = await db('emails')
+    .whereIn('gmail_thread_id', threadIds)
+    .whereNotNull('customer_id')
+    .select('gmail_thread_id', 'customer_id');
+  const ownersByThread = new Map();
+  for (const item of linked || []) {
+    const tid = String(item.gmail_thread_id || '').trim();
+    if (!tid || item.customer_id == null) continue;
+    if (!ownersByThread.has(tid)) ownersByThread.set(tid, new Set());
+    ownersByThread.get(tid).add(String(item.customer_id));
+  }
+  const owned = new Set();
+  for (const [tid, owners] of ownersByThread.entries()) {
+    if (owners.size === 1 && owners.has(String(customerId))) owned.add(tid);
+  }
+  return owned;
 }
 
 function formatRecentEmailEntry(row) {
@@ -387,12 +427,13 @@ async function buildRecentEmailsBlock(customerId) {
       .orderBy('received_at', 'desc')
       .limit(12)
       .select(
-        'customer_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
+        'customer_id', 'gmail_thread_id', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'reply_to',
         'authentication_results', 'classification', 'label_ids', 'subject',
         'body_text', 'body_html', 'snippet', 'received_at',
       );
+    const ownedThreads = await loadCustomerOwnedThreads(db, customerId, rows);
     const matched = (rows || [])
-      .filter((row) => voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId))
+      .filter((row) => voiceEmailBelongsToCustomer(row, customerEmail, mailboxAddress, customerId, ownedThreads))
       .slice(0, RECENT_EMAILS_BLOCK_LIMIT)
       .reverse()
       .map((row) => formatRecentEmailEntry(row))

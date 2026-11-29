@@ -9340,9 +9340,11 @@ recent-texts block, and the session's recent-emails block (last 30 days, up to
 tokens, PANs, access codes, and prompt-injection lines stripped — injected strictly
 in the user-role `dataTurn`, never in `system`; full-tier + STIR/SHAKEN attestation A
 only, single-recipient non-CC/BCC correspondence with an email uniquely owned by this
-active account, Gmail `SENT`-without-`INBOX` required for staff replies, strict
-`hasAlignedAuth` + allowed classification on inbound mail, excluding
-`DRAFT`/`SPAM`/`TRASH`, and not fetched at all without full-tier attestation). Enforced in
+active account, Gmail `SENT`-without-`INBOX` plus direct customer linkage or exclusive
+customer thread ownership required for staff replies (withholding any reply whose account
+ownership is uncertain after email reassignment), strict `hasAlignedAuth` + allowed
+classification + direct customer linkage on inbound mail, excluding `DRAFT`/`SPAM`/`TRASH`,
+and not fetched at all without full-tier attestation). Enforced in
 `relay-tools.ATTESTATION_ONLY_TOOLS` BEFORE the tool runs, so a new sensitive
 tool cannot be added without deciding which side of the line it is on; fails
 closed on a missing flag. When gating a read, gate EVERY reader of the same

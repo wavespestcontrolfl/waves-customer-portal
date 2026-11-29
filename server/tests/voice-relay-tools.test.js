@@ -163,12 +163,11 @@ describe('slot formatting (speakable)', () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ date: '2026-07-0' + (i + 1), start_label: '9:00 AM' }));
     expect(formatSlots(many).split('; ')).toHaveLength(4);
   });
-  test('formatSlots marks route-dense slots (stops_that_day > 0 and detour_minutes <= 15) as [tech already in your area] and skips empty days', () => {
+  test('formatSlots marks slots with tech_already_in_area: true as [tech already in your area] and preserves slot_ref', () => {
     const slots = [
-      { date: '2026-07-01', start_label: '9:00 AM', stops_that_day: 2, detour_minutes: 6 },
-      { date: '2026-07-02', start_label: '11:00 AM', stops_that_day: 2, detour_minutes: 22 },
-      { date: '2026-07-03', start_label: '2:00 PM', stops_that_day: 0, detour_minutes: 5 },
-      { date: '2026-07-04', start_label: '3:00 PM' },
+      { date: '2026-07-01', start_label: '9:00 AM', tech_already_in_area: true },
+      { date: '2026-07-02', start_label: '11:00 AM', tech_already_in_area: false },
+      { date: '2026-07-03', start_label: '2:00 PM' },
     ];
     let n = 0;
     const out = formatSlots(slots, 4, () => `S${++n}`);
@@ -176,8 +175,24 @@ describe('slot formatting (speakable)', () => {
     expect(out).toContain('July 2 at 11 AM (slot_ref: S2)');
     expect(out).not.toContain('July 2 at 11 AM [tech already in your area]');
     expect(out).toContain('July 3 at 2 PM (slot_ref: S3)');
-    expect(out).not.toContain('July 3 at 2 PM [tech already in your area]');
-    expect(out).toContain('July 4 at 3 PM (slot_ref: S4)');
+  });
+
+  test('booking withVoiceAreaCue computes tech_already_in_area only for voice callers with stops_that_day > 0 and detour <= 15', () => {
+    const { withVoiceAreaCue } = jest.requireActual('../routes/booking')._internals;
+    // Non-voice callers remain byte-identical (no field added).
+    expect(withVoiceAreaCue({ date: '2026-07-01', start_label: '9:00 AM', detour_minutes: 6 }, 2, false))
+      .not.toHaveProperty('tech_already_in_area');
+    // Voice callers get true only when stops_that_day > 0 AND 0 <= detour_minutes <= 15.
+    const voiceSlots = [
+      withVoiceAreaCue({ date: '2026-07-01', start_label: '9:00 AM', detour_minutes: 6 }, 2, true),
+      withVoiceAreaCue({ date: '2026-07-02', start_label: '11:00 AM', detour_minutes: 22 }, 2, true),
+      withVoiceAreaCue({ date: '2026-07-03', start_label: '2:00 PM', detour_minutes: 5 }, 0, true),
+    ];
+    expect(voiceSlots.map((s) => s.tech_already_in_area)).toEqual([true, false, false]);
+    const spoken = formatSlots(voiceSlots, 4);
+    expect(spoken).toContain('July 1 at 9 AM [tech already in your area]');
+    expect(spoken).not.toContain('July 2 at 11 AM [tech already in your area]');
+    expect(spoken).not.toContain('July 3 at 2 PM [tech already in your area]');
   });
 });
 

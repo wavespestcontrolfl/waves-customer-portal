@@ -532,18 +532,11 @@ function speakSlot(slot) {
  * lookup_customer refs: the model echoes an opaque handle, and an invented one
  * resolves to nothing.
  */
-const NEARBY_DETOUR_MAX_MINUTES = 15; // matches routes/booking.js proximityReason "in your area" threshold
-
 function formatSlots(slots, max = 4, rememberSlot = null, offerContext = null) {
   return (slots || []).slice(0, max).map((slot) => {
     const spoken = speakSlot(slot);
     if (!spoken) return null;
-    const stopsThatDay = slot && slot.stops_that_day != null ? Number(slot.stops_that_day) : 0;
-    const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
-    const nearbyTag = Number.isFinite(stopsThatDay) && stopsThatDay > 0
-      && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MAX_MINUTES
-      ? ' [tech already in your area]'
-      : '';
+    const nearbyTag = slot && slot.tech_already_in_area === true ? ' [tech already in your area]' : '';
     const ref = typeof rememberSlot === 'function' ? rememberSlot(slot, offerContext) : null;
     return ref ? `${spoken}${nearbyTag} (slot_ref: ${ref})` : `${spoken}${nearbyTag}`;
   }).filter(Boolean).join('; ');
@@ -692,6 +685,7 @@ async function resolvePracticeAvailability({ city }) {
       noCustomerReads: true,
       verifiedOnly: true,
       mintSignedOffers: false,
+      includeVoiceAreaCue: true,
     });
     return { status: 'ok', availability, summary: null, offerContext: null };
   } catch (err) {
@@ -759,6 +753,7 @@ async function resolveAvailability({ address_line1, city, zip, when, account = n
       lat: coords.lat, lng: coords.lng, duration,
       rangeFrom: w.dateFrom, rangeTo: w.dateTo, config, today,
       timeOfDay: w.timeOfDay, expandOpenDays: true, surface: 'voice', mintSignedOffers: false,
+      includeVoiceAreaCue: true,
     });
     const count = (availability.days || []).reduce((n, d) => n + (Array.isArray(d.slots) ? d.slots.length : 0), 0);
     return {
@@ -778,6 +773,7 @@ async function resolveAvailability({ address_line1, city, zip, when, account = n
 
   const availability = await booking.buildBookingAvailability({
     lat: coords.lat, lng: coords.lng, duration, rangeFrom, rangeTo, config, today, surface: 'voice', mintSignedOffers: false,
+    includeVoiceAreaCue: true,
   });
   return {
     status: 'ok',
