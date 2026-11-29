@@ -75,6 +75,7 @@ function pickHoldingReply(words) {
   return BRAIN_STILL_REPLY;
 }
 const AGENT_TEXT_MAX_CHARS = 300; // what GPT-Live said, kept for the brain's context (the latest part)
+const AGENT_TRIM_HEAD_MAX_CHARS = 2000; // head prefix retained per agent utterance so interruption trimming never indexes past discarded leading chars
 const AGENT_UTTERANCES_KEPT = 4;
 const INTERRUPTED_SUFFIX = ' [interrupted]';
 const PENDING_MARKS_MAX = 200; // bounded map of unacked Twilio playback marks (counts/ms only, never words)
@@ -867,15 +868,21 @@ class LiveBridge {
     // Separate transcript entries across audio replies even when gaps < UTTERANCE_GAP_MS.
     this.agentFragmentEndMs = null;
     const pendingPreAudio = this.bargeInDropBuffer.splice(0).filter((entry) => entry.t >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS);
-    if (this.agentRecent.length && this.agentRecent[this.agentRecent.length - 1].replyId === 0) {
+    if (this.agentRecent.length) {
       const last = this.agentRecent[this.agentRecent.length - 1];
-      if (!last.interrupted && last.updatedWall >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS) last.replyId = this.replySeq;
+      if (last.replyId === this.replySeq) {
+        last.preAudio = false;
+        last.provisional = false;
+      } else if (last.provisional && !last.interrupted && last.updatedWall >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS) {
+        last.replyId = this.replySeq;
+        last.provisional = false;
+      }
     }
     this.replyStartWall = t;
     this.replyVoiceWall = voiceAt;
-    for (const entry of pendingPreAudio) this.appendAgentTranscriptDelta(entry.msg, entry.t, true);
     this.replyDelayIn = null;
     this.callerSpokeSinceReply = false;
+    for (const entry of pendingPreAudio) this.appendAgentTranscriptDelta(entry.msg, entry.t);
     if (!spoke) return; // no caller speech since the reply before this one began
     // Both times are the bridge's wall clock (deps.now), as every time in this
     // file. Never negative when that clock steps back, as before this change.
@@ -922,15 +929,70 @@ class LiveBridge {
 
   // Keep only the spoken prefix of an interrupted utterance (by word ratio) so
   // the helper brain never assumes the caller heard a cut-off price or slot.
-  static trimTextByRatio(text, ratio) {
-    const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
-    if (!cleaned || !(ratio > 0)) return '';
+  // Reads head-retained text + overflow word count when an utterance exceeded
+  // CALLER_TEXT_MAX_CHARS so ratio indexing never maps onto a tail slice.
+  static trimTextByRatio(source, ratio) {
+    if (!(ratio > 0)) return '';
+    if (source && typeof source === 'object') {
+      const overflow = source.overflowWords || 0;
+      const head = String(source.headText ?? source.text ?? '').replace(/\s+/g, ' ').trim();
+      const fullTail = String(source.text ?? '').replace(/\s+/g, ' ').trim();
+      if (!overflow) return LiveBridge.trimTextByRatio(head || fullTail, ratio);
+      const headWords = head ? head.split(' ') : [];
+      const totalWords = headWords.length + overflow;
+      if (ratio >= 1) return fullTail;
+      const keepWords = Math.floor(totalWords * ratio);
+      if (keepWords <= 0) return '';
+      if (keepWords >= totalWords) return fullTail;
+      if (keepWords <= headWords.length) return `${headWords.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
+      const tailWords = fullTail ? fullTail.split(' ') : [];
+      const tailStart = totalWords - tailWords.length;
+      const prefix = keepWords > tailStart
+        ? tailWords.slice(0, keepWords - tailStart).join(' ')
+        : headWords.join(' ');
+      return prefix ? `${prefix}${INTERRUPTED_SUFFIX}` : '';
+    }
+    const cleaned = String(source || '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '';
     if (ratio >= 1) return cleaned;
     const words = cleaned.split(' ');
     const keepWords = Math.floor(words.length * ratio);
     if (keepWords <= 0) return '';
     if (keepWords >= words.length) return cleaned;
     return `${words.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
+  }
+
+  // Track head prefix + overflow word count for an agent utterance so long
+  // (>CALLER_TEXT_MAX_CHARS) replies still trim from word 1 accurately.
+  static trackAgentHeadPrefix(entry, rawDelta, isFresh) {
+    if (isFresh) {
+      entry.headText = rawDelta.slice(0, AGENT_TRIM_HEAD_MAX_CHARS);
+      entry.overflowWords = 0;
+      entry.inWord = !/\s$/.test(entry.headText);
+      const overflow = rawDelta.slice(AGENT_TRIM_HEAD_MAX_CHARS);
+      if (overflow) LiveBridge.countOverflowWords(entry, overflow);
+      return;
+    }
+    const room = AGENT_TRIM_HEAD_MAX_CHARS - (entry.headText ? entry.headText.length : 0);
+    if (room > 0) {
+      const toHead = rawDelta.slice(0, room);
+      entry.headText = (entry.headText || '') + toHead;
+      entry.inWord = !/\s$/.test(entry.headText);
+    }
+    const overflow = room > 0 ? rawDelta.slice(room) : rawDelta;
+    if (overflow) LiveBridge.countOverflowWords(entry, overflow);
+  }
+
+  static countOverflowWords(entry, overflow) {
+    let inW = entry.inWord === true;
+    let words = entry.overflowWords || 0;
+    for (let i = 0; i < overflow.length; i += 1) {
+      const isWs = /\s/.test(overflow[i]);
+      if (!isWs && !inW) words += 1;
+      inW = !isWs;
+    }
+    entry.overflowWords = words;
+    entry.inWord = inW;
   }
 
   // Estimates how much of the active reply's voiced audio actually played before
@@ -948,13 +1010,13 @@ class LiveBridge {
     this.bargeInDropBuffer = [];
     if (!this.agentRecent.length) return;
     const last = this.agentRecent[this.agentRecent.length - 1];
-    const belongsToReply = last.replyId === this.replySeq
-      || (last.replyId === 0 && !last.interrupted && this.replyStartWall !== null && last.updatedWall >= this.replyStartWall - PRE_AUDIO_TRANSCRIPT_LEAD_MS);
-    if (!belongsToReply || last.interrupted) return;
-    const trimmed = LiveBridge.trimTextByRatio(last.text, ratio);
+    if (last.replyId !== this.replySeq || last.interrupted) return;
+    const trimmed = LiveBridge.trimTextByRatio(last, ratio);
     if (!trimmed) this.agentRecent.pop();
     else {
       last.text = trimmed;
+      last.headText = trimmed;
+      last.overflowWords = 0;
       last.interrupted = true;
     }
     // Never glue the next reply's transcript onto an interrupted utterance.
@@ -1116,16 +1178,25 @@ class LiveBridge {
 
   appendAgentTranscriptDelta(msg, t) {
     const prevLast = this.agentRecent.length ? this.agentRecent[this.agentRecent.length - 1] : null;
+    const preAudioNext = this.replySeq === 0 || this.callerSpokeSinceReply === true;
+    const targetReplyId = preAudioNext ? this.replySeq + 1 : this.replySeq;
     const forceNew = Boolean(
       prevLast
-      && prevLast.replyId !== 0
-      && prevLast.replyId !== this.replySeq,
+      && prevLast.replyId !== targetReplyId,
     );
-    if ((!prevLast || forceNew) && typeof msg.delta === 'string' && !msg.delta.trim()) return;
+    const rawDelta = typeof msg.delta === 'string' ? msg.delta : '';
+    if ((!prevLast || forceNew) && !rawDelta.trim()) return;
     this.agentFragmentEndMs = LiveBridge.addFragment(this.agentRecent, this.agentFragmentEndMs, msg, AGENT_UTTERANCES_KEPT, forceNew);
     if (this.agentRecent.length) {
       const last = this.agentRecent[this.agentRecent.length - 1];
-      if (last !== prevLast || last.replyId === undefined) last.replyId = this.replySeq;
+      const createdNew = last !== prevLast;
+      LiveBridge.trackAgentHeadPrefix(last, rawDelta, createdNew);
+      if (createdNew || last.replyId === undefined) {
+        last.replyId = targetReplyId;
+        last.preAudio = preAudioNext;
+        // A fresh utterance arriving without caller speech may also slightly precede its audio reply.
+        last.provisional = !preAudioNext && Boolean(prevLast && prevLast.replyId === this.replySeq);
+      }
       last.updatedWall = t;
     }
   }

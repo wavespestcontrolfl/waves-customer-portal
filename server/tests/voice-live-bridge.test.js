@@ -2187,6 +2187,52 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Sure, Wednesday works too.\nCaller said: Hold on. Book it.');
   });
 
+  test('associates reply 2+ pre-audio transcripts with the upcoming reply without misattributing or keeping unacked words', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // Reply 1 finishes cleanly with mark ack.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    const mark1 = t.twilio.sent.find((m) => m.event === 'mark');
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: mark1.mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Welcome to Waves.', start_ms: 1000, end_ms: 1500 });
+    // Caller speaks cleanly after reply 1.
+    t.advance(600);
+    t.twilio.emit('message', JSON.stringify({ event: 'media', media: { payload: Buffer.alloc(960, 0x00).toString('base64'), timestamp: '0' } }));
+    t.openai.receive(said('How much is pest?', 1550, 1650));
+    // Reply 2's transcript arrives 200 ms BEFORE its audio chunk.
+    t.advance(200);
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Our plan is ninety nine dollars.', start_ms: 1700, end_ms: 2100 });
+    t.advance(200);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    // Caller interrupts Reply 2 before any mark ack plays.
+    t.advance(200);
+    t.openai.receive(said('Wait a second.', 2100, 2300));
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual(['Welcome to Waves.']);
+  });
+
+  test('accounts for discarded transcript prefixes so >1000-char utterances trim from word 1 rather than tail words', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    const words = Array.from({ length: 200 }, (_, i) => `word${String(i + 1).padStart(3, '0')}`);
+    const fullText = words.join(' ');
+    expect(fullText.length).toBeGreaterThan(1000);
+    t.advance(1000);
+    // Queue 2000 ms of voiced audio across 4 marks (500 ms each) and ack 1 mark (25%).
+    for (let i = 0; i < 4; i += 1) {
+      t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    }
+    const marks = t.twilio.sent.filter((m) => m.event === 'mark');
+    expect(marks).toHaveLength(4);
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: marks[0].mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: fullText, start_ms: 1000, end_ms: 3000 });
+    t.advance(600);
+    t.openai.receive(said('Hold on.', 1400, 1700));
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      `${words.slice(0, 50).join(' ')} [interrupted]`,
+    ]);
+  });
+
   test('the summary counts asks, soft and hard timeouts and each ask\'s timing parts, and holds no words', async () => {
     const { t, brain } = toolsSetup({
       reply: async () => { t.advance(700); return 'Your next visit is Tuesday, the secret-gate-code reply.'; },
