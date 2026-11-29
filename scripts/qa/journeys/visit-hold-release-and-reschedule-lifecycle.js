@@ -4,11 +4,33 @@ const assert = require('node:assert/strict');
 const { etDateString, addETDays } = require('../../../server/utils/datetime-et');
 const { insertVisit } = require('../fixtures');
 
+function collectDayFeedVisitIds(payload) {
+  const ids = new Set();
+  const addList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (item && item.id != null) ids.add(String(item.id));
+    }
+  };
+  if (Array.isArray(payload)) {
+    addList(payload);
+    return ids;
+  }
+  addList(payload?.services);
+  addList(payload?.appointments);
+  addList(payload?.unassigned);
+  for (const tech of (payload?.techSummary || [])) {
+    addList(tech?.services);
+  }
+  return ids;
+}
+
 // Full visit-hold lifecycle against real HTTP + Postgres + reminder sweep:
 // another tech cannot hold someone else's visit; a held visit leaves the active
-// day feed, joins /on-hold, stays quiet during appointment-reminders, refuses
-// release with 409 SLOT_TAKEN when another visit takes its hour, and clears its
-// hold atomically when the office reschedules it to an open slot.
+// day feed, joins /on-hold, stays quiet during appointment-reminders, releases
+// cleanly when its slot is free, refuses release with 409 SLOT_TAKEN once
+// another visit takes its hour, and clears its hold atomically when the office
+// reschedules it to an open slot.
 module.exports = {
   name: 'visit-hold-release-and-reschedule-lifecycle',
   async run(ctx) {
@@ -19,14 +41,14 @@ module.exports = {
 
     const id = fixture.holdAppointmentId;
     const blockerId = fixture.holdBlockerAppointmentId;
-    // Two days out at 1:00 PM ET sits inside the 72h reminder band (distinct from
-    // reminderAppointmentId at 12:00 PM ET, which already fired in the prior journey).
+    // Two days out at 2:00 PM ET sits inside the 72h reminder band and leaves
+    // room after reminderAppointmentId (12:00 PM - 1:30 PM ET on the same day).
     const holdDate = etDateString(addETDays(new Date(), 2));
 
     await insertVisit(db, fixture, {
       id,
       scheduledDate: holdDate,
-      windowStart: '13:00:00',
+      windowStart: '14:00:00',
       created_at: addETDays(new Date(), -7),
     });
 
@@ -64,12 +86,10 @@ module.exports = {
     assert.ok((onHold.visits || []).some((v) => String(v.id) === String(id)), 'Held visit must appear in /on-hold');
 
     const adminDay = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${holdDate}`, { headers: adminHeaders }));
-    const adminDayRows = Array.isArray(adminDay) ? adminDay : (adminDay.services || adminDay.appointments || []);
-    assert.equal(adminDayRows.some((v) => String(v.id) === String(id)), false, 'Held visit must not appear on admin day feed');
+    assert.equal(collectDayFeedVisitIds(adminDay).has(String(id)), false, 'Held visit must not appear on admin day feed');
 
     const techDay = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${holdDate}`, { headers: techHeaders }));
-    const techDayRows = Array.isArray(techDay) ? techDay : (techDay.services || techDay.appointments || []);
-    assert.equal(techDayRows.some((v) => String(v.id) === String(id)), false, 'Held visit must not appear on tech day feed');
+    assert.equal(collectDayFeedVisitIds(techDay).has(String(id)), false, 'Held visit must not appear on tech day feed');
 
     // 4. Held visit receives zero reminder SMS during the reminder job.
     const readCaptures = () => fs.readFileSync(ctx.captureFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -81,12 +101,28 @@ module.exports = {
     const newTexts = readCaptures().slice(beforeCount).filter((entry) => entry.kind === 'sms');
     assert.equal(newTexts.length, 0, 'Zero reminder SMS may be sent for a held visit');
 
-    // 5. Another booking occupies the freed hour -> direct hold release refuses with 409 SLOT_TAKEN.
+    // 5. While the 2:00 PM slot is free, direct hold release succeeds and returns the visit to the active day feed.
+    const freeRelease = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold/release`, {
+      headers: adminHeaders,
+    }));
+    assert.equal(freeRelease.success, true);
+    const releasedRow = await db('scheduled_services').where({ id }).first('held_at', 'hold_released_at');
+    assert.equal(releasedRow.held_at, null, 'Free-slot hold release must clear held_at');
+    assert.ok(releasedRow.hold_released_at, 'Free-slot hold release must stamp hold_released_at');
+
+    // Re-hold the visit, then book another visit into 2:00 PM -> release must now refuse with 409 SLOT_TAKEN.
+    const reheld = await json(await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold`, {
+      headers: adminHeaders,
+      data: { note: 'Held again before slot fills' },
+    }));
+    assert.equal(reheld.success, true);
+    assert.equal(reheld.changed, true);
+
     await insertVisit(db, fixture, {
       id: blockerId,
       customer_id: fixture.siblingCustomerId,
       scheduledDate: holdDate,
-      windowStart: '13:00:00',
+      windowStart: '14:00:00',
     });
     const blockedRelease = await page.request.post(`${baseUrl}/api/admin/schedule/${id}/hold/release`, {
       headers: adminHeaders,

@@ -15,6 +15,28 @@ function nextOpenWeekday(targetWeekday, blackouts) {
   throw new Error(`No open scheduling date found for weekday ${targetWeekday}`);
 }
 
+function collectAllScheduleVisitIds(payload) {
+  const ids = new Set();
+  const addList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (item && item.id != null) ids.add(String(item.id));
+    }
+  };
+  if (Array.isArray(payload)) {
+    addList(payload);
+    return ids;
+  }
+  addList(payload?.services);
+  addList(payload?.appointments);
+  addList(payload?.unassigned);
+  addList(payload?.onHold);
+  for (const tech of (payload?.techSummary || [])) {
+    addList(tech?.services);
+  }
+  return ids;
+}
+
 // Synthetic Tech #2 service-line split, Mon-Thu work-days guard, capability-off
 // advisory warnings, and strict per-technician schedule isolation.
 module.exports = {
@@ -138,16 +160,20 @@ module.exports = {
         `Assigning Friday to Mon-Thu Tech #2 must warn about Fridays, got ${JSON.stringify(offDayAssign.warnings)}`,
       );
 
-      // 8. Strict per-technician day feed & write isolation.
+      // 8. Strict per-technician day feed & write isolation across all returned collections.
       const techTwoDay = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${mondayDate}`, { headers: techHeaders }));
       const techTwoRows = Array.isArray(techTwoDay) ? techTwoDay : (techTwoDay.services || techTwoDay.appointments || []);
+      const techTwoAllIds = collectAllScheduleVisitIds(techTwoDay);
       assert.equal(techTwoRows.some((v) => String(v.id) === String(fixture.techSplitPestAppointmentId)), true, 'Tech #2 must see his own pest visit');
-      assert.equal(techTwoRows.some((v) => String(v.id) === String(fixture.techSplitLawnAppointmentId)), false, 'Tech #2 must not see owner tech lawn visit');
+      assert.equal(techTwoAllIds.has(String(fixture.techSplitLawnAppointmentId)), false, 'Tech #2 must not see owner tech lawn visit in any schedule collection');
+      assert.equal(JSON.stringify(techTwoDay).includes(String(fixture.techSplitLawnAppointmentId)), false, 'Owner tech lawn visit ID must not appear anywhere in Tech #2 day response');
 
       const ownerDay = await json(await page.request.get(`${baseUrl}/api/admin/schedule?date=${mondayDate}`, { headers: otherTechHeaders }));
       const ownerRows = Array.isArray(ownerDay) ? ownerDay : (ownerDay.services || ownerDay.appointments || []);
+      const ownerAllIds = collectAllScheduleVisitIds(ownerDay);
       assert.equal(ownerRows.some((v) => String(v.id) === String(fixture.techSplitLawnAppointmentId)), true, 'Owner tech must see his own lawn visit');
-      assert.equal(ownerRows.some((v) => String(v.id) === String(fixture.techSplitPestAppointmentId)), false, 'Owner tech must not see Tech #2 pest visit');
+      assert.equal(ownerAllIds.has(String(fixture.techSplitPestAppointmentId)), false, 'Owner tech must not see Tech #2 pest visit in any schedule collection');
+      assert.equal(JSON.stringify(ownerDay).includes(String(fixture.techSplitPestAppointmentId)), false, 'Tech #2 pest visit ID must not appear anywhere in owner tech day response');
 
       const foreignStatus = await page.request.put(`${baseUrl}/api/admin/schedule/${fixture.techSplitLawnAppointmentId}/status`, {
         headers: techHeaders,
