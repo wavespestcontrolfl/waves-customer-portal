@@ -144,6 +144,14 @@ describe('check-domain-rules promoted AST gates', () => {
       `);
       expect(hits).toHaveLength(5);
       expect(hits.every((h) => Boolean(h.reason))).toBe(true);
+
+      const keywordFreeHits = checkVirtualMocksInSource(sampleTestPath, `
+        const opts = { ['vir' + 'tual']: true };
+        jest.doMock(...['../utils/date-only', () => ({}), opts]);
+        jest[method]('../utils/date-only', () => ({}), opts);
+      `);
+      expect(keywordFreeHits).toHaveLength(2);
+      expect(keywordFreeHits.every((h) => Boolean(h.reason))).toBe(true);
     });
 
     test('allows nonexistent { virtual: true }, inline { virtual: false }, and standard 2-arg factory mocks', () => {

@@ -443,9 +443,7 @@ function isJestMockCallee(callee) {
 
 function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   if (!src.includes('jest')) return [];
-  const mentionsVirtual = src.includes('virtual');
-  const hasMockCall = /\bjest\s*(?:\.\s*(?:do)?[Mm]ock|\[\s*['"`](?:do)?[Mm]ock['"`]\s*\])/.test(src);
-  if (!mentionsVirtual && !hasMockCall) return [];
+  if (!/\bjest\s*(?:\.\s*(?:do)?[Mm]ock|\[)/.test(src)) return [];
   const ast = parseAst(src, file);
   if (!ast) return matchLines(src, /\bvirtual\s*:\s*true\b/).map((h) => ({ ...h, spec: '<unparsed>', reason: null }));
   const lines = src.split('\n');
@@ -461,14 +459,14 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     if (!isCallLike(node)) return;
     const isDynamicJest = isMemberLike(node.callee) && node.callee.object?.type === 'Identifier'
       && node.callee.object.name === 'jest' && node.callee.computed && memberPropName(node.callee) === null;
-    if (isDynamicJest && mentionsVirtual) {
-      recordHit(node, '<dynamic>', 'dynamic jest[...] call in file mentioning virtual');
+    if (isDynamicJest) {
+      recordHit(node, '<dynamic>', 'dynamic jest[...] call');
       return;
     }
     if (!isJestMockCallee(node.callee)) return;
     const args = node.arguments || [];
     if (args.some((a) => a?.type === 'SpreadElement')) {
-      if (mentionsVirtual) recordHit(node, '<spread>', 'spread argument in jest.mock/jest.doMock');
+      recordHit(node, '<spread>', 'spread argument in jest.mock/jest.doMock');
       return;
     }
     const optsNode = args.length >= 3 ? args[2] : (args[1]?.type === 'ObjectExpression' ? args[1] : null);
