@@ -815,9 +815,19 @@ function redraftEligible(row) {
   return !isAutomatedSender(row.from_address);
 }
 
-async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNewerSent }) {
+function earliestSentAfter(msgs, inboundAt) {
+  let earliest = null;
+  for (const m of msgs || []) {
+    if (!(m.labelIds || []).includes('SENT')) continue;
+    const ms = Number(m.internalDate || 0);
+    if (ms > inboundAt && (!earliest || ms < earliest.ms)) earliest = { ms, msg: m };
+  }
+  return earliest;
+}
+
+async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, newerSent }) {
   const claimState = row.draft_gmail_id || 'pending';
-  const recoverAutoReply = !hasDraft && hasNewerSent
+  const recoverAutoReply = !hasDraft && Boolean(newerSent)
     && claimState === 'pending_auto_send' && Boolean(row.lead_id);
   if (!recoverAutoReply) {
     return db('emails')
@@ -838,13 +848,15 @@ async function settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNew
       .whereNull('deleted_at')
       .first('customer_id');
     if (leadRow) {
+      const respondedAt = Number.isFinite(newerSent?.ms) ? new Date(newerSent.ms) : null;
       await markLeadContactedFromEvidence({
         database: trx,
         leadId: row.lead_id,
         customerId: leadRow.customer_id ?? null,
         evidenceType: 'lead_email_auto_reply',
-        evidenceId: String(row.id),
+        evidenceId: String(newerSent?.msg?.id || row.id),
         performedBy: 'Email Auto-Reply',
+        ...(respondedAt ? { respondedAt } : {}),
         identity: { email: String(row.from_address || '').trim().toLowerCase() },
       });
     }
@@ -867,7 +879,8 @@ async function reconcilePendingDrafts(now = new Date()) {
       // A SENT reply newer than the inbound message settles the thread —
       // never release-and-redraft over an operator's own answer.
       const inboundAt = new Date(row.received_at || 0).getTime();
-      const hasNewerSent = msgs.some((m) => (m.labelIds || []).includes('SENT') && Number(m.internalDate || 0) > inboundAt);
+      const newerSent = earliestSentAfter(msgs, inboundAt);
+      const hasNewerSent = Boolean(newerSent);
       const patch = hasDraft
         ? { draft_gmail_id: 'reconciled_existing_draft' }
         : (hasNewerSent
@@ -878,7 +891,7 @@ async function reconcilePendingDrafts(now = new Date()) {
       // would let another worker mint a duplicate draft mid-flight. When an
       // auto-reply attempt crashed after Gmail accepted the send, commit email
       // settlement + lead status + activity together inside one transaction.
-      const n = await settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, hasNewerSent });
+      const n = await settlePendingDraftRow({ row, staleCutoff, patch, hasDraft, newerSent });
       if (n) counts[(hasDraft || hasNewerSent) ? 'settled' : 'released'] += 1;
       // A release is only useful if something retries — classification and
       // auto-actions ran once at insert, so re-draft eligible rows here

@@ -372,5 +372,13 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(deletedRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
     expect(mockMarkLeadContactedFromEvidence).not.toHaveBeenCalled();
+
+    // Staff-flagged commercial / non-residential lead → downgraded to draft even with residential email wording
+    mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, is_commercial: true, is_residential: false };
+    const commFlagRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(commFlagRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 });

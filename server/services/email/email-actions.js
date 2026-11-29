@@ -1725,8 +1725,11 @@ async function checkLeadOpenForFirstTouch(effectiveLeadId, emailId) {
     const leadRow = await db('leads')
       .where({ id: effectiveLeadId })
       .whereNull('deleted_at')
-      .first('status', 'service_interest', 'customer_id');
+      .first('status', 'service_interest', 'customer_id', 'is_commercial', 'is_residential');
     if (!leadRow || leadRow.status !== 'new') return { ok: false, reason: 'lead_already_contacted_or_missing' };
+    if (leadRow.is_commercial === true || leadRow.is_residential === false) {
+      return { ok: false, reason: 'termite_or_commercial_hold' };
+    }
     if (leadRow.service_interest && LEAD_AUTO_REPLY_HOLD_RE.test(String(leadRow.service_interest))) {
       return { ok: false, reason: 'termite_or_commercial_hold' };
     }
@@ -2055,7 +2058,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
       inReplyTo,
       autoSend: deliveryCheck.autoSend,
       leadId: effectiveLeadId,
-      leadCustomerId: autoReplyEligibility.leadCustomerId ?? null,
+      leadCustomerId: autoReplyEligibility.leadCustomerId,
     });
   } catch (e) {
     // ALL failure paths keep the 'pending' claim — the daily reconciler is

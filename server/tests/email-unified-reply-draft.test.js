@@ -36,6 +36,7 @@ jest.mock('../models/db', () => {
   const fn = jest.fn((table) => {
     const qb = {
       where: () => qb,
+      whereIn: () => qb,
       whereNull: () => qb,
       whereNotExists: () => qb,
       whereRaw: () => qb,
