@@ -403,23 +403,30 @@ function lookupPaidLineAmount(paidLineAmountByPayoutId, payoutId) {
   return Object.hasOwn(paidLineAmountByPayoutId, payoutId) ? paidLineAmountByPayoutId[payoutId] : undefined;
 }
 
-function accumulatePaidCatchup(cappedPayouts, stepAmountCents, paidLineAmountByPayoutId) {
+function accumulatePaidCatchup(cappedPayouts, stepAmountCents, paidLineAmountByPayoutId, paidCatchupByPayoutId) {
   let grossCatchupOwed = 0;
+  let netCatchupCents = 0;
+  const catchupByPayoutId = new Map();
   const underpaidPayoutIds = [];
-  const underpaidDates = [];
   for (const payout of cappedPayouts) {
     if (payout.status !== 'paid') continue;
     const linePaid = lookupPaidLineAmount(paidLineAmountByPayoutId, payout.id);
     const actualPaidCents = linePaid != null ? Number(linePaid) : Number(payout.amount_cents);
-    const delta = Math.max(0, stepAmountCents - actualPaidCents);
-    if (delta <= 0) continue;
-    grossCatchupOwed += delta;
+    const grossDelta = Math.max(0, stepAmountCents - actualPaidCents);
+    if (grossDelta <= 0) continue;
+    grossCatchupOwed += grossDelta;
+    const priorCatchup = Math.max(0, Number(lookupPaidLineAmount(paidCatchupByPayoutId, payout.id)) || 0);
+    const netDelta = Math.max(0, grossDelta - priorCatchup);
+    if (netDelta <= 0) continue;
+    netCatchupCents += netDelta;
     underpaidPayoutIds.push(payout.id);
-    const day = payoutEarnedOn(payout);
-    if (day) underpaidDates.push(day);
+    catchupByPayoutId.set(payout.id, {
+      payoutId: payout.id,
+      amountCents: netDelta,
+      earnedOn: payoutEarnedOn(payout),
+    });
   }
-  underpaidDates.sort();
-  return { grossCatchupOwed, underpaidPayoutIds, underpaidDates };
+  return { grossCatchupOwed, netCatchupCents, catchupByPayoutId, underpaidPayoutIds };
 }
 
 function buildEffectiveAmounts(cappedPayouts, stepReached, stepAmountCents) {
@@ -436,14 +443,14 @@ function buildEffectiveAmounts(cappedPayouts, stepReached, stepAmountCents) {
  * Pure monthly review step calculation for one technician in one ET calendar month (owner 2026-11-27).
  * Ranks eligible payouts by (status = 'paid') DESC, earned_at ASC, id ASC, applies monthlyCapCount,
  * determines whether stepThresholdCount is reached, computes effectiveAmountCents for each earned
- * within-cap payout, and calculates net retroactive catch-up owed across already-paid within-cap
- * payouts (crediting actual paid payroll_pay_lines amounts and prior paid catch-up cents).
+ * within-cap payout, and calculates per-payout retroactive catch-up owed across already-paid within-cap
+ * payouts (allocating each catch-up to that review's own earned workweek for exact FLSA overtime).
  */
 function computeMonthlyReviewStepPlan({
   policy = DEFAULT_POLICY,
   payouts = [],
   paidLineAmountByPayoutId = new Map(),
-  paidCatchupCents = 0,
+  paidCatchupByPayoutId = new Map(),
 } = {}) {
   const cfg = policy || DEFAULT_POLICY;
   const cap = normalizeMonthlyCap(cfg.monthlyCapCount);
@@ -462,12 +469,14 @@ function computeMonthlyReviewStepPlan({
   const overCapIds = new Set((cap ? eligible.slice(cap) : []).map((p) => p.id));
   const stepReached = Boolean(step.stepThresholdCount && step.stepAmountCents && cappedPayouts.length >= step.stepThresholdCount);
   const effectiveAmountByPayoutId = buildEffectiveAmounts(cappedPayouts, stepReached, step.stepAmountCents);
-  const { grossCatchupOwed, underpaidPayoutIds, underpaidDates } = stepReached
-    ? accumulatePaidCatchup(cappedPayouts, step.stepAmountCents, paidLineAmountByPayoutId)
-    : { grossCatchupOwed: 0, underpaidPayoutIds: [], underpaidDates: [] };
-  const alreadyCaughtUp = Math.max(0, Number(paidCatchupCents) || 0);
-  const netCatchupCents = stepReached ? Math.max(0, grossCatchupOwed - alreadyCaughtUp) : 0;
-  const hasSpan = netCatchupCents > 0 && underpaidDates.length > 0;
+  const {
+    grossCatchupOwed,
+    netCatchupCents,
+    catchupByPayoutId,
+    underpaidPayoutIds,
+  } = stepReached
+    ? accumulatePaidCatchup(cappedPayouts, step.stepAmountCents, paidLineAmountByPayoutId, paidCatchupByPayoutId)
+    : { grossCatchupOwed: 0, netCatchupCents: 0, catchupByPayoutId: new Map(), underpaidPayoutIds: [] };
   return {
     stepReached,
     countedCount: cappedPayouts.length,
@@ -477,11 +486,9 @@ function computeMonthlyReviewStepPlan({
     cappedPayouts,
     overCapPayoutIds: overCapIds,
     effectiveAmountByPayoutId,
+    catchupByPayoutId,
     grossCatchupOwed,
-    paidCatchupCents: alreadyCaughtUp,
     netCatchupCents,
-    coversFrom: hasSpan ? underpaidDates[0] : null,
-    coversTo: hasSpan ? underpaidDates[underpaidDates.length - 1] : null,
     underpaidPayoutIds,
   };
 }

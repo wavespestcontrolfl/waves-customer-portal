@@ -123,12 +123,11 @@ describe('review-bonus-step (PR 7: $20 step at 8+/mo + 15/mo cap)', () => {
       expect(plan.stepReached).toBe(false);
       expect(plan.countedCount).toBe(7);
       expect(plan.netCatchupCents).toBe(0);
-      expect(plan.coversFrom).toBeNull();
-      expect(plan.coversTo).toBeNull();
+      expect(plan.catchupByPayoutId.size).toBe(0);
       expect(plan.effectiveAmountByPayoutId.get(payouts[4].id)).toBe(1500);
     });
 
-    test('8th review triggers $20 rate for earned #8 and $35 catch-up across 7 paid $15 reviews', () => {
+    test('8th review triggers $20 rate for earned #8 and per-payout $5 catch-ups on each of 7 paid $15 reviews', () => {
       const paid = Array.from({ length: 7 }, (_, i) => makePayout(i + 1, { status: 'paid', day: 2 + i * 2 }));
       const eighth = makePayout(8, { status: 'earned', day: 18 });
       const plan = computeMonthlyReviewStepPlan({ policy, payouts: [...paid, eighth] });
@@ -137,33 +136,42 @@ describe('review-bonus-step (PR 7: $20 step at 8+/mo + 15/mo cap)', () => {
       expect(plan.effectiveAmountByPayoutId.get(eighth.id)).toBe(2000);
       expect(plan.grossCatchupOwed).toBe(3500);
       expect(plan.netCatchupCents).toBe(3500);
-      expect(plan.coversFrom).toBe('2027-02-02');
-      expect(plan.coversTo).toBe('2027-02-14');
-      expect(plan.underpaidPayoutIds).toHaveLength(7);
+      expect(plan.catchupByPayoutId.size).toBe(7);
+      expect(plan.catchupByPayoutId.get(paid[0].id)).toEqual({
+        payoutId: paid[0].id,
+        amountCents: 500,
+        earnedOn: '2027-02-02',
+      });
+      expect(plan.catchupByPayoutId.get(paid[6].id)).toEqual({
+        payoutId: paid[6].id,
+        amountCents: 500,
+        earnedOn: '2027-02-14',
+      });
     });
 
-    test('9th review after Week 3 finalized (#8 paid at $20 on pay line + $35 catch-up paid) yields $20 for #9 and $0 duplicate catch-up', () => {
+    test('9th review after Week 3 finalized (#8 paid at $20 on pay line + #1..#7 catch-ups paid) yields $20 for #9 and $0 duplicate catch-up', () => {
       const paid1to7 = Array.from({ length: 7 }, (_, i) => makePayout(i + 1, { status: 'paid', day: 2 + i }));
       const paid8 = makePayout(8, { status: 'paid', amountCents: 1500, day: 16 });
       const ninth = makePayout(9, { status: 'earned', amountCents: 1500, day: 22 });
       const paidLineAmountByPayoutId = new Map([
         ...paid1to7.map((p) => [p.id, 1500]),
-        [paid8.id, 2000], // paid at $20 on payroll_pay_lines even though payout row stores $15 base
+        [paid8.id, 2000],
       ]);
+      const paidCatchupByPayoutId = new Map(paid1to7.map((p) => [p.id, 500]));
       const plan = computeMonthlyReviewStepPlan({
         policy,
         payouts: [...paid1to7, paid8, ninth],
         paidLineAmountByPayoutId,
-        paidCatchupCents: 3500,
+        paidCatchupByPayoutId,
       });
       expect(plan.stepReached).toBe(true);
       expect(plan.effectiveAmountByPayoutId.get(ninth.id)).toBe(2000);
       expect(plan.grossCatchupOwed).toBe(3500);
       expect(plan.netCatchupCents).toBe(0);
-      expect(plan.coversFrom).toBeNull();
+      expect(plan.catchupByPayoutId.size).toBe(0);
     });
 
-    test('manual $15 mark-paid on #9 after prior catch-up emits exact $5 second-wave catch-up', () => {
+    test('manual $15 mark-paid on #9 after prior catch-ups emits ONLY a $5 catch-up allocated to #9 earned date', () => {
       const paid1to7 = Array.from({ length: 7 }, (_, i) => makePayout(i + 1, { status: 'paid', day: 2 + i }));
       const paid8 = makePayout(8, { status: 'paid', amountCents: 1500, day: 16 });
       const paid9Manual = makePayout(9, { status: 'paid', amountCents: 1500, day: 21 });
@@ -171,15 +179,20 @@ describe('review-bonus-step (PR 7: $20 step at 8+/mo + 15/mo cap)', () => {
         ...paid1to7.map((p) => [p.id, 1500]),
         [paid8.id, 2000],
       ]);
+      const paidCatchupByPayoutId = new Map(paid1to7.map((p) => [p.id, 500]));
       const plan = computeMonthlyReviewStepPlan({
         policy,
         payouts: [...paid1to7, paid8, paid9Manual],
         paidLineAmountByPayoutId,
-        paidCatchupCents: 3500,
+        paidCatchupByPayoutId,
       });
       expect(plan.grossCatchupOwed).toBe(4000);
       expect(plan.netCatchupCents).toBe(500);
-      expect(plan.underpaidPayoutIds).toContain(paid9Manual.id);
+      expect([...plan.catchupByPayoutId.values()]).toEqual([{
+        payoutId: paid9Manual.id,
+        amountCents: 500,
+        earnedOn: '2027-02-21',
+      }]);
     });
 
     test('16th review past 15/mo cap is overCap and gets no effective amount (max $300/mo)', () => {

@@ -15,15 +15,11 @@
  * threshold in an ET calendar month (within monthlyCapCount) pays stepAmountCents on
  * every counted review that month:
  *   - open 'review_incentive_payout' lines for earned reviews sync at max(base, stepAmountCents);
- *   - reviews already finalized on earlier weekly checks are never mutated; instead one
- *     idempotent 'review_incentive_step_catchup' pay line (kind 'review_bonus',
- *     covers_from..covers_to spanning the earlier reviews' ET dates for 29 CFR 778.209
- *     regular-rate overtime) pays the net retroactive delta minus prior paid catch-ups.
- *
- * The imported lines are derived data. syncReviewBonusLines runs at the start of
- * draft, recompute and finalize, under the payroll lock, and makes the open imported
- * lines match the payouts again: a bonus the owner marked paid by hand on the Reviews
- * page, or moved to another technician, is never paid by payroll too.
+ *   - reviews already finalized on earlier weekly checks are never mutated; instead each
+ *     underpaid paid review receives its own idempotent 'review_incentive_step_catchup'
+ *     pay line (source_id = payout.id, kind = 'review_bonus', earned_week_start = that
+ *     review's own earned workweek, no multi-week span) so payroll-regular-rate.js
+ *     allocates the exact delta to the review's actual earned week (29 CFR 778.209).
  *
  * Audit events carry ids and counts, never an amount.
  */
@@ -45,7 +41,6 @@ const {
 const SOURCE_TYPE = 'review_incentive_payout';
 const CATCHUP_SOURCE_TYPE = 'review_incentive_step_catchup';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CATCHUP_SOURCE_ID_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d{4}-\d{2})(?::(\d+))?$/i;
 const NOTE = 'Google review bonus';
 
 // The typeof guards keep a test mock of feature-gates that lacks a reader working (off).
@@ -60,37 +55,15 @@ const isStepEnabled = (policy) => Boolean(policy && policy.stepThresholdCount &&
 const monthOfDate = (dateStr) => (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr.slice(0, 7) : null);
 const monthKey = (technicianId, yearMonth) => `${String(technicianId).toLowerCase()}:${yearMonth}`;
 
-function parseCatchupSourceId(sourceId) {
-  const m = CATCHUP_SOURCE_ID_RE.exec(String(sourceId || ''));
-  if (!m) return null;
-  return { technicianId: m[1].toLowerCase(), yearMonth: m[2], seq: m[3] ? Number(m[3]) : 1 };
-}
-
 function catchupNote(policy) {
   const dollars = Math.round(policy.stepAmountCents / 100);
   return `Google review bonus step-up ($${dollars} rate at ${policy.stepThresholdCount}+ reviews)`;
 }
 
-/** The open imported payout lines, locked FOR UPDATE when `lock` is set. */
-async function readOpenLines(trx, lock) {
-  const query = trx('payroll_pay_lines').where({ source_type: SOURCE_TYPE, status: 'open' })
+/** The open imported lines of `sourceType`, locked FOR UPDATE when `lock` is set. */
+async function readOpenLinesBySource(trx, sourceType, lock) {
+  const query = trx('payroll_pay_lines').where({ source_type: sourceType, status: 'open' })
     .select('id', 'technician_id', 'amount_cents', 'source_id', trx.raw("to_char(earned_week_start, 'YYYY-MM-DD') as earned_week_start"));
-  if (lock) query.forUpdate();
-  return query;
-}
-
-/** The open step catch-up lines, locked FOR UPDATE when `lock` is set. */
-async function readOpenCatchupLines(trx, lock) {
-  const query = trx('payroll_pay_lines').where({ source_type: CATCHUP_SOURCE_TYPE, status: 'open' })
-    .select(
-      'id',
-      'technician_id',
-      'amount_cents',
-      'source_id',
-      trx.raw("to_char(earned_week_start, 'YYYY-MM-DD') as earned_week_start"),
-      trx.raw("to_char(covers_from, 'YYYY-MM-DD') as covers_from"),
-      trx.raw("to_char(covers_to, 'YYYY-MM-DD') as covers_to"),
-    );
   if (lock) query.forUpdate();
   return query;
 }
@@ -99,16 +72,17 @@ const lineIds = (lines) => lines.map((line) => line.source_id).filter((id) => UU
 
 /** The payouts the open lines point at, keyed by id. Lock them first (lockPayoutRows) when it matters. */
 async function readLinePayouts(trx, lines) {
-  if (!lines.length) return new Map();
+  const ids = lineIds(lines);
+  if (!ids.length) return new Map();
   const query = trx('review_incentive_payouts as p')
-    .whereIn('p.id', lineIds(lines))
+    .whereIn('p.id', ids)
     .select([...PAYOUT_COLUMNS, earnedOnSql(trx)]);
   return new Map((await query).map((row) => [row.id, row]));
 }
 
 /** Every earned payout of a W-2 technician up to weekEnd. Lock them first (lockPayoutRows) when it matters. */
 async function readCandidates(trx, weekEnd) {
-  const query = trx('review_incentive_payouts as p')
+  return trx('review_incentive_payouts as p')
     .join('technicians as t', 't.id', 'p.technician_id')
     .where('p.status', 'earned')
     .whereIn('p.source', PAYOUT_ELIGIBLE_SOURCES)
@@ -117,15 +91,10 @@ async function readCandidates(trx, weekEnd) {
     .whereRaw('(p.earned_at AT TIME ZONE ?)::date <= ?::date', [STAFF_TIME_ZONE, weekEnd])
     .orderBy([{ column: 'p.earned_at' }, { column: 'p.id' }])
     .select([...PAYOUT_COLUMNS, earnedOnSql(trx)]);
-  return query;
 }
 
-/**
- * Every eligible earned or paid payout of W-2 technicians earned on or before `weekEnd`
- * (or all months present in `extraTechMonths`). Used only when step pricing is enabled so
- * monthly counts and paid-review catch-up math share one locked snapshot.
- */
-async function readStepMonthPayouts(trx, { weekEnd, technicianIds = null, yearMonths = null }) {
+/** Eligible earned or paid payouts of W-2 technicians earned on or before `weekEnd`. */
+async function readStepMonthPayouts(trx, { weekEnd, technicianIds = null }) {
   const query = trx('review_incentive_payouts as p')
     .join('technicians as t', 't.id', 'p.technician_id')
     .whereIn('p.status', ['earned', 'paid'])
@@ -134,58 +103,26 @@ async function readStepMonthPayouts(trx, { weekEnd, technicianIds = null, yearMo
     .where('t.employment_type', 'w2')
     .orderBy([{ column: 'p.earned_at' }, { column: 'p.id' }])
     .select([...PAYOUT_COLUMNS, earnedOnSql(trx)]);
-  if (weekEnd) {
-    query.whereRaw('(p.earned_at AT TIME ZONE ?)::date <= ?::date', [STAFF_TIME_ZONE, weekEnd]);
-  }
-  if (technicianIds && technicianIds.length) {
-    query.whereIn('p.technician_id', technicianIds);
-  }
-  if (yearMonths && yearMonths.length) {
-    query.whereRaw("to_char((p.earned_at AT TIME ZONE ?)::date, 'YYYY-MM') = ANY(?)", [STAFF_TIME_ZONE, yearMonths]);
-  }
+  if (weekEnd) query.whereRaw('(p.earned_at AT TIME ZONE ?)::date <= ?::date', [STAFF_TIME_ZONE, weekEnd]);
+  if (technicianIds && technicianIds.length) query.whereIn('p.technician_id', technicianIds);
   return query;
 }
 
-/** Paid payroll_pay_lines amounts for individual payouts (excluding `excludeRunId` when finalizing). */
-async function readPaidLineAmounts(trx, payoutIds, excludeRunId = null) {
-  if (!payoutIds.length) return new Map();
+/** Paid payroll_pay_lines amounts keyed by payout id (`source_id`), excluding `excludeRunId` when finalizing. */
+async function readPaidLinesBySource(trx, sourceType, payoutIds, excludeRunId = null) {
+  const totals = new Map();
+  if (!payoutIds.length) return totals;
   const query = trx('payroll_pay_lines as l')
-    .where({ 'l.source_type': SOURCE_TYPE, 'l.status': 'paid' })
+    .where({ 'l.source_type': sourceType, 'l.status': 'paid' })
     .whereIn('l.source_id', payoutIds)
     .select('l.source_id', 'l.amount_cents');
   if (excludeRunId) {
     query.whereNotIn('l.check_id', trx('payroll_checks').where({ run_id: excludeRunId }).select('id'));
   }
-  return new Map((await query).map((row) => [row.source_id, Number(row.amount_cents)]));
-}
-
-/** Paid catch-up totals and used sequence numbers per `techId:YYYY-MM` (excluding `excludeRunId` when finalizing). */
-async function readPaidCatchupHistory(trx, technicianIds, excludeRunId = null) {
-  const byMonth = new Map();
-  if (!technicianIds.length) return byMonth;
-  const query = trx('payroll_pay_lines as l')
-    .where({ 'l.source_type': CATCHUP_SOURCE_TYPE, 'l.status': 'paid' })
-    .whereIn('l.technician_id', technicianIds)
-    .select('l.technician_id', 'l.source_id', 'l.amount_cents');
-  if (excludeRunId) {
-    query.whereNotIn('l.check_id', trx('payroll_checks').where({ run_id: excludeRunId }).select('id'));
-  }
   for (const row of await query) {
-    const parsed = parseCatchupSourceId(row.source_id);
-    if (!parsed) continue;
-    const key = monthKey(parsed.technicianId, parsed.yearMonth);
-    const cur = byMonth.get(key) || { paidCents: 0, maxSeq: 0 };
-    cur.paidCents += Number(row.amount_cents) || 0;
-    cur.maxSeq = Math.max(cur.maxSeq, parsed.seq);
-    byMonth.set(key, cur);
+    totals.set(row.source_id, (totals.get(row.source_id) || 0) + Number(row.amount_cents));
   }
-  return byMonth;
-}
-
-function nextCatchupSourceId(technicianId, yearMonth, historyEntry) {
-  const base = monthKey(technicianId, yearMonth);
-  if (!historyEntry || historyEntry.maxSeq === 0) return base;
-  return `${base}:${historyEntry.maxSeq + 1}`;
+  return totals;
 }
 
 function groupPayoutsByTechMonth(payouts) {
@@ -204,31 +141,31 @@ function groupPayoutsByTechMonth(payouts) {
 async function computeStepState(trx, { policy, monthPayouts, excludeRunId = null }) {
   const grouped = groupPayoutsByTechMonth(monthPayouts);
   const paidIds = monthPayouts.filter((p) => p.status === 'paid').map((p) => p.id);
-  const techIds = [...new Set(monthPayouts.map((p) => p.technician_id).filter(Boolean))];
-  const paidLineAmounts = await readPaidLineAmounts(trx, paidIds, excludeRunId);
-  const catchupHistory = await readPaidCatchupHistory(trx, techIds, excludeRunId);
+  const paidLineAmounts = await readPaidLinesBySource(trx, SOURCE_TYPE, paidIds, excludeRunId);
+  const paidCatchupAmounts = await readPaidLinesBySource(trx, CATCHUP_SOURCE_TYPE, paidIds, excludeRunId);
 
   const effectiveAmounts = new Map();
-  const plansByMonth = new Map();
-  for (const [key, group] of grouped) {
-    const hist = catchupHistory.get(key) || { paidCents: 0, maxSeq: 0 };
+  const desiredCatchups = new Map();
+  for (const [, group] of grouped) {
     const plan = computeMonthlyReviewStepPlan({
       policy,
       payouts: group.payouts,
       paidLineAmountByPayoutId: paidLineAmounts,
-      paidCatchupCents: hist.paidCents,
-    });
-    plansByMonth.set(key, {
-      technicianId: group.technicianId,
-      yearMonth: group.yearMonth,
-      plan,
-      nextSourceId: nextCatchupSourceId(group.technicianId, group.yearMonth, hist),
+      paidCatchupByPayoutId: paidCatchupAmounts,
     });
     for (const [payoutId, cents] of plan.effectiveAmountByPayoutId) {
       effectiveAmounts.set(payoutId, cents);
     }
+    for (const [payoutId, item] of plan.catchupByPayoutId) {
+      if (!item.earnedOn) continue;
+      desiredCatchups.set(payoutId, {
+        technicianId: group.technicianId,
+        amountCents: item.amountCents,
+        earnedWeekStart: staffWeekStartForWorkDate(item.earnedOn),
+      });
+    }
   }
-  return { effectiveAmounts, plansByMonth };
+  return { effectiveAmounts, desiredCatchups };
 }
 
 /**
@@ -247,11 +184,7 @@ function targetAmountFor(payout, effectiveAmounts) {
   return Number(payout.amount_cents);
 }
 
-/**
- * Deletes the open imported lines whose payout no longer matches them (paid, gone,
- * moved to another technician, other amount or week, or in the over-cap set: owner 2026-11-20
- * D4), or every open imported line with dropAll (the import gate is off). Returns payout ids dropped.
- */
+/** Deletes open 'review_incentive_payout' lines that no longer match their payout or target rate. */
 async function dropStaleLines(trx, { lines, payouts, dropAll, overCap, effectiveAmounts }) {
   if (!lines.length) return [];
   const stale = dropAll ? lines : lines.filter((line) => {
@@ -265,10 +198,7 @@ async function dropStaleLines(trx, { lines, payouts, dropAll, overCap, effective
   return stale.map((line) => line.source_id);
 }
 
-/**
- * Inserts a line for every candidate payout (the sync's snapshot) that has none, except a payout in
- * the over-cap set (owner 2026-11-20 D4). Uses stepped effective amount when step threshold is reached.
- */
+/** Inserts open 'review_incentive_payout' lines for earned within-cap candidates at their effective rate. */
 async function addMissingLines(trx, candidates, overCap, effectiveAmounts) {
   const payouts = candidates.filter((payout) => !overCap.has(payout.id));
   if (!payouts.length) return [];
@@ -289,78 +219,51 @@ async function addMissingLines(trx, candidates, overCap, effectiveAmounts) {
   return inserted.map((row) => (row && row.source_id ? row.source_id : row));
 }
 
-function catchupMatchesDesired(line, desired) {
+function catchupMatches(line, desired) {
   return Boolean(desired)
-    && line.source_id === desired.source_id
-    && Number(line.amount_cents) === Number(desired.amount_cents)
-    && line.earned_week_start === desired.earned_week_start
-    && line.covers_from === desired.covers_from
-    && line.covers_to === desired.covers_to;
+    && line.technician_id === desired.technicianId
+    && Number(line.amount_cents) === Number(desired.amountCents)
+    && line.earned_week_start === desired.earnedWeekStart;
 }
 
-function buildDesiredCatchupByMonth({ plansByMonth, policy, runWeekStart, dropAll }) {
-  const desiredByMonth = new Map();
-  if (dropAll || !isStepEnabled(policy)) return desiredByMonth;
-  const note = catchupNote(policy);
-  for (const [key, entry] of plansByMonth) {
-    const { plan } = entry;
-    if (!plan.stepReached || !(plan.netCatchupCents > 0) || !plan.coversFrom || !plan.coversTo) continue;
-    if (staffWeekStartForWorkDate(plan.coversTo) > runWeekStart) continue;
-    desiredByMonth.set(key, {
-      technician_id: entry.technicianId,
-      kind: 'review_bonus',
-      amount_cents: plan.netCatchupCents,
-      earned_week_start: runWeekStart,
-      covers_from: plan.coversFrom,
-      covers_to: plan.coversTo,
-      source_type: CATCHUP_SOURCE_TYPE,
-      source_id: entry.nextSourceId,
-      note,
-      created_by: null,
-    });
-  }
-  return desiredByMonth;
-}
-
-function classifyOpenCatchupLines({ openCatchupLines, desiredByMonth, policy, weekEnd, dropAll }) {
-  const stale = [];
-  const keptMonths = new Set();
+/**
+ * Syncs per-payout open 'review_incentive_step_catchup' lines (allocated to each
+ * review's own earned workweek for exact 29 CFR 778.209 regular-rate overtime).
+ */
+async function syncCatchupLines(trx, { openCatchupLines, desiredCatchups, policy, dropAll }) {
   const activeStep = !dropAll && isStepEnabled(policy);
+  const stale = [];
+  const keptIds = new Set();
   for (const line of openCatchupLines) {
-    if (!activeStep) {
-      stale.push(line);
-      continue;
-    }
-    if (line.earned_week_start > weekEnd) continue;
-    const parsed = parseCatchupSourceId(line.source_id);
-    const key = parsed ? monthKey(parsed.technicianId, parsed.yearMonth) : null;
-    const desired = key ? desiredByMonth.get(key) : null;
-    if (catchupMatchesDesired(line, desired) && !keptMonths.has(key)) {
-      keptMonths.add(key);
+    const desired = activeStep ? desiredCatchups.get(line.source_id) : null;
+    if (catchupMatches(line, desired) && !keptIds.has(line.source_id)) {
+      keptIds.add(line.source_id);
     } else {
       stale.push(line);
     }
   }
-  return { stale, keptMonths };
-}
-
-/**
- * Syncs open 'review_incentive_step_catchup' lines for all touched technician-months.
- * Leaves open catch-up lines belonging to a LATER pay week untouched while the gate and
- * step policy remain active (multi-draft safety).
- */
-async function syncCatchupLines(trx, { openCatchupLines, plansByMonth, policy, weekEnd, dropAll }) {
-  const runWeekStart = staffWeekStartForWorkDate(weekEnd);
-  const desiredByMonth = buildDesiredCatchupByMonth({ plansByMonth, policy, runWeekStart, dropAll });
-  const { stale, keptMonths } = classifyOpenCatchupLines({ openCatchupLines, desiredByMonth, policy, weekEnd, dropAll });
-
   if (stale.length) {
     await trx('payroll_pay_lines').whereIn('id', stale.map((line) => line.id)).del();
   }
 
-  const toInsert = [...desiredByMonth.entries()]
-    .filter(([key]) => !keptMonths.has(key))
-    .map(([, desired]) => desired);
+  const toInsert = [];
+  if (activeStep) {
+    const note = catchupNote(policy);
+    for (const [payoutId, desired] of desiredCatchups) {
+      if (keptIds.has(payoutId)) continue;
+      toInsert.push({
+        technician_id: desired.technicianId,
+        kind: 'review_bonus',
+        amount_cents: desired.amountCents,
+        earned_week_start: desired.earnedWeekStart,
+        source_type: CATCHUP_SOURCE_TYPE,
+        source_id: payoutId,
+        note,
+        created_by: null,
+      });
+    }
+  }
+
   let addedIds = [];
   if (toInsert.length) {
     const inserted = await trx('payroll_pay_lines')
@@ -370,7 +273,6 @@ async function syncCatchupLines(trx, { openCatchupLines, plansByMonth, policy, w
       .returning('source_id');
     addedIds = inserted.map((row) => (row && row.source_id ? row.source_id : row));
   }
-
   return { removedIds: stale.map((line) => line.source_id), addedIds };
 }
 
@@ -384,10 +286,15 @@ function collectTouchedTechnicians({ lines, openCatchupLines, linePayouts, candi
   ].filter(Boolean))];
 }
 
-async function lockSyncSnapshot(trx, { importing, stepOn, lines, weekEnd }) {
+async function lockSyncSnapshot(trx, { importing, stepOn, lines, openCatchupLines, weekEnd }) {
   const seen = importing ? await readCandidates(trx, weekEnd) : [];
   const stepSeen = stepOn ? await readStepMonthPayouts(trx, { weekEnd }) : [];
-  const lockIds = [...lineIds(lines), ...seen.map((p) => p.id), ...stepSeen.map((p) => p.id)];
+  const lockIds = [
+    ...lineIds(lines),
+    ...lineIds(openCatchupLines),
+    ...seen.map((p) => p.id),
+    ...stepSeen.map((p) => p.id),
+  ];
   return new Set((await lockPayoutRows(trx, lockIds)).map((row) => row.id));
 }
 
@@ -420,14 +327,12 @@ async function recordSyncAudit(trx, { actorId, weekEnd, removedIds, addedIds, ca
 async function syncReviewBonusLines(trx, { weekEnd, lock = false, actorId = null } = {}) {
   if (!payLinesOn()) return { removed: 0, added: 0 };
   const importing = importOn();
-  // Lock order everywhere (owner 2026-11-20 D4): the settings lock with the strict policy read first,
-  // then the pay lines and payout rows, then the technician locks.
   const policy = importing ? await getPolicyForPayment(trx) : null;
   const cap = policy ? policy.monthlyCapCount : null;
   const stepOn = Boolean(importing && isStepEnabled(policy));
-  const lines = await readOpenLines(trx, lock);
-  const openCatchupLines = await readOpenCatchupLines(trx, lock);
-  const snapshotIds = lock ? await lockSyncSnapshot(trx, { importing, stepOn, lines, weekEnd }) : null;
+  const lines = await readOpenLinesBySource(trx, SOURCE_TYPE, lock);
+  const openCatchupLines = await readOpenLinesBySource(trx, CATCHUP_SOURCE_TYPE, lock);
+  const snapshotIds = lock ? await lockSyncSnapshot(trx, { importing, stepOn, lines, openCatchupLines, weekEnd }) : null;
   const inSnapshot = (payout) => !snapshotIds || snapshotIds.has(payout.id);
 
   const linePayouts = await readLinePayouts(trx, lines);
@@ -436,30 +341,24 @@ async function syncReviewBonusLines(trx, { weekEnd, lock = false, actorId = null
 
   const technicianIds = collectTouchedTechnicians({ lines, openCatchupLines, linePayouts, candidates, monthPayouts });
   const overCap = importing && (cap || stepOn) ? await decideOverCap(trx, cap, technicianIds) : new Set();
-  const { effectiveAmounts, plansByMonth } = stepOn
+  const { effectiveAmounts, desiredCatchups } = stepOn
     ? await computeStepState(trx, { policy, monthPayouts })
-    : { effectiveAmounts: null, plansByMonth: new Map() };
+    : { effectiveAmounts: null, desiredCatchups: new Map() };
 
   const removedIds = await dropStaleLines(trx, { lines, payouts: linePayouts, dropAll: !importing, overCap, effectiveAmounts });
   const addedIds = importing ? await addMissingLines(trx, candidates, overCap, effectiveAmounts) : [];
-  const catchup = await syncCatchupLines(trx, {
-    openCatchupLines, plansByMonth, policy, weekEnd, dropAll: !importing,
-  });
+  const catchup = await syncCatchupLines(trx, { openCatchupLines, desiredCatchups, policy, dropAll: !importing });
   return recordSyncAudit(trx, { actorId, weekEnd, removedIds, addedIds, catchup });
 }
 
-function assertFinalizeStepAmounts({ payoutLines, catchupLines, effectiveAmounts, plansByMonth, changedError }) {
+function assertFinalizeStepAmounts({ payoutLines, catchupLines, effectiveAmounts, desiredCatchups, changedError }) {
   for (const line of payoutLines) {
     const expected = effectiveAmounts.get(line.source_id);
     if (expected === undefined || Number(line.amount_cents) !== expected) throw changedError;
   }
   for (const line of catchupLines) {
-    const parsed = parseCatchupSourceId(line.source_id);
-    if (!parsed || parsed.technicianId !== String(line.technician_id).toLowerCase()) throw changedError;
-    const entry = plansByMonth.get(monthKey(parsed.technicianId, parsed.yearMonth));
-    if (!entry || !entry.plan.stepReached || Number(line.amount_cents) !== entry.plan.netCatchupCents) {
-      throw changedError;
-    }
+    const desired = desiredCatchups.get(line.source_id);
+    if (!catchupMatches(line, desired)) throw changedError;
   }
 }
 
@@ -471,10 +370,8 @@ async function readRunWeekEnd(trx, runId) {
 }
 
 /**
- * Verifies finalize-time monthly cap AND step-up consistency under the exact lock order:
- * policy lock -> payout rows lock -> technician cap lock. Refuses finalize (409) if any
- * payout moved over cap, if a stepped payout rate no longer matches, or if a catch-up
- * line's threshold or net delta changed.
+ * Verifies finalize-time monthly cap AND per-payout step-up consistency under the exact
+ * lock order: policy lock -> payout rows lock -> technician cap lock.
  */
 async function guardFinalizeReviewLines(trx, { runId, payoutLines, catchupLines, changedError }) {
   const policy = await getPolicyForPayment(trx);
@@ -483,12 +380,13 @@ async function guardFinalizeReviewLines(trx, { runId, payoutLines, catchupLines,
 
   const techIds = [...new Set([...payoutLines, ...catchupLines].map((l) => l.technician_id).filter(Boolean))];
   const payoutIds = payoutLines.map((l) => l.source_id);
+  const catchupIds = catchupLines.map((l) => l.source_id);
   const weekEnd = stepOn ? await readRunWeekEnd(trx, runId) : null;
   const stepMonthPayouts = stepOn && techIds.length
     ? await readStepMonthPayouts(trx, { weekEnd, technicianIds: techIds })
     : [];
 
-  await lockPayoutRows(trx, [...payoutIds, ...stepMonthPayouts.map((p) => p.id)]);
+  await lockPayoutRows(trx, [...payoutIds, ...catchupIds, ...stepMonthPayouts.map((p) => p.id)]);
   if (policy.monthlyCapCount || stepOn) await lockTechnicianCap(trx, techIds);
 
   if (policy.monthlyCapCount && payoutIds.length) {
@@ -497,12 +395,11 @@ async function guardFinalizeReviewLines(trx, { runId, payoutLines, catchupLines,
   }
   if (!stepOn) return;
 
-  // Re-read month payouts under lock and recompute step plans EXCLUDING this finalizing run's own lines.
   const lockedMonthPayouts = await readStepMonthPayouts(trx, { weekEnd, technicianIds: techIds });
-  const { effectiveAmounts, plansByMonth } = await computeStepState(trx, {
+  const { effectiveAmounts, desiredCatchups } = await computeStepState(trx, {
     policy, monthPayouts: lockedMonthPayouts, excludeRunId: runId,
   });
-  assertFinalizeStepAmounts({ payoutLines, catchupLines, effectiveAmounts, plansByMonth, changedError });
+  assertFinalizeStepAmounts({ payoutLines, catchupLines, effectiveAmounts, desiredCatchups, changedError });
 }
 
 /**
@@ -516,15 +413,21 @@ async function markPayoutsPaid(trx, runId, actorId) {
   const allLines = await trx('payroll_pay_lines')
     .whereIn('check_id', runChecks)
     .whereIn('source_type', [SOURCE_TYPE, CATCHUP_SOURCE_TYPE])
-    .select('source_type', 'source_id', 'technician_id', 'amount_cents');
+    .select(
+      'source_type',
+      'source_id',
+      'technician_id',
+      'amount_cents',
+      trx.raw("to_char(earned_week_start, 'YYYY-MM-DD') as earned_week_start"),
+    );
   const payoutLines = allLines.filter((l) => l.source_type === SOURCE_TYPE);
   const catchupLines = allLines.filter((l) => l.source_type === CATCHUP_SOURCE_TYPE);
 
   const changedError = new PayrollError(409, 'A review bonus changed while the run was finalized. Review the new numbers.');
-  const allIds = payoutLines.map((line) => line.source_id);
+  const allIds = allLines.map((line) => line.source_id);
   if (!allIds.every((id) => UUID_RE.test(id))) throw changedError;
 
-  if (allIds.length || catchupLines.length) {
+  if (allIds.length) {
     await guardFinalizeReviewLines(trx, { runId, payoutLines, catchupLines, changedError });
   }
 
