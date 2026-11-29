@@ -2,7 +2,6 @@ const { recurringDispatchDuePatch } = require('./scheduling/recurring-dispatch-d
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const crypto = require('crypto');
 const db = require('../models/db');
-const RULES = require('../config/reschedule-rules');
 const logger = require('./logger');
 const { assertAssignableTechnician, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const { techWorkDaysLive, techShiftHoursLive } = require('../config/feature-gates');
@@ -90,6 +89,8 @@ const { findConflictingVisits, acquireOccupancyLock, acquireOccupancyLocks, tech
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { resolveStopCoords } = require('./scheduling/travel-gap');
 const { arrivalWindowRoutingEnabled, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, placeMovedVisit } = require('./scheduling/arrival-route');
+const { clearLoneSourceDayRouteOrder } = require('./scheduling/lone-route-order');
+const { recordAutoRescheduleEscalation } = require('./scheduling/reschedule-escalation');
 const { guardedCoordSelects, preloadServiceLocations } = require('./scheduling/day-stops');
 const { getIo } = require('../sockets');
 const visitLiveActivity = require('./visit-live-activity');
@@ -2941,6 +2942,12 @@ class SmartRebooker {
       // When a shared-hour overlap was cleared, persist its certified route_order
       // unconditionally so the committed board order matches the verified simulation.
       await persistSharedArrivalRouteOrder(trx, sharedRouteOrder);
+      if (routeOrderInvalidated && service.technician_id) {
+        await clearLoneSourceDayRouteOrder(trx, {
+          date: originalDate,
+          technicianId: service.technician_id,
+        });
+      }
 
       if (service.status !== landedStatus) {
         await trx('job_status_history').insert({
@@ -3080,12 +3087,14 @@ class SmartRebooker {
     }
 
     try {
-      const count = await db('reschedule_log').where({ scheduled_service_id: serviceId }).count('* as count').first();
-      if (parseInt(count.count) >= RULES.escalation.max_auto_reschedules_per_service) {
-        logger.warn(`[rebooker] service ${serviceId} (customer ${service.customer_id}) has been rescheduled ${count.count} times — needs manual review`);
-        await db('reschedule_log').where({ scheduled_service_id: serviceId }).orderBy('created_at', 'desc').first()
-          .then(log => log && db('reschedule_log').where({ id: log.id }).update({ escalated: true }));
-      }
+      await recordAutoRescheduleEscalation(db, {
+        serviceId,
+        customerId: service.customer_id,
+        initiatedBy,
+        originalDate,
+        newDate: newDateStr,
+        originalWindow: service.window_start ? `${service.window_start}-${service.window_end}` : null,
+      });
     } catch (escErr) {
       logger.warn(`[rebooker] escalation check failed for ${serviceId} (move already committed): ${escErr.message}`);
     }
@@ -5040,6 +5049,19 @@ class SmartRebooker {
         serviceIds: moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after))).map((r) => r.id),
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
       });
+      const vacatedDays = new Map();
+      for (const r of moveRows) {
+        if (!r.before?.technician_id) continue;
+        if (r.before.scheduled_date !== r.after?.scheduled_date || r.before.technician_id !== (r.after?.technician_id || null)) {
+          vacatedDays.set(`${r.before.scheduled_date}|${r.before.technician_id}`, {
+            date: r.before.scheduled_date,
+            technicianId: r.before.technician_id,
+          });
+        }
+      }
+      for (const vacated of vacatedDays.values()) {
+        await clearLoneSourceDayRouteOrder(trx, vacated);
+      }
 
       return touched;
     }).catch(async (err) => {
@@ -5131,14 +5153,15 @@ class SmartRebooker {
     // is still a reschedule of this visit, and the manual-review threshold
     // must not be bypassable by qualifying for the series path.
     try {
-      const count = await db('reschedule_log')
-        .where({ scheduled_service_id: serviceId })
-        .count('* as count').first();
-      if (parseInt(count.count) >= RULES.escalation.max_auto_reschedules_per_service) {
-        logger.warn(`Service ${serviceId} has been rescheduled ${count.count} times (latest as a series re-anchor) — needs manual review`);
-        await db('reschedule_log').where({ scheduled_service_id: serviceId }).orderBy('created_at', 'desc').first()
-          .then((log) => log && db('reschedule_log').where({ id: log.id }).update({ escalated: true }));
-      }
+      await recordAutoRescheduleEscalation(db, {
+        serviceId,
+        customerId: service.customer_id,
+        initiatedBy,
+        originalDate: service.scheduled_date,
+        newDate,
+        originalWindow: service.window_start ? `${service.window_start}-${service.window_end}` : null,
+        logContext: 'latest as a series re-anchor',
+      });
     } catch (err) {
       logger.warn(`[rebooker] series escalation check failed for ${serviceId}: ${err.message}`);
     }
