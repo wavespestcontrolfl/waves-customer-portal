@@ -475,7 +475,7 @@ async function readRecentDealEmails(knex, productNames, now) {
   if (!productNames.length || !knex?.schema?.hasTable) return new Map();
   try {
     if (!(await knex.schema.hasTable('emails'))) return new Map();
-    const { candidateEmailQuery, isDealEmail, matchProducts, extractDeadline } = require('./siteone-deals-digest');
+    const { candidateEmailQuery, isDealEmail, matchProducts, extractOfferEndDate } = require('./siteone-deals-digest');
     const since = new Date(now.getTime() - 14 * 86400e3);
     const rows = await candidateEmailQuery(knex, since, now);
     const today = etDateString(now);
@@ -484,7 +484,7 @@ async function readRecentDealEmails(knex, productNames, now) {
       if (!isDealEmail(row)) continue;
       const body = row.body_text || String(row.body_html || '').replace(/<[^>]*>/g, ' ');
       const text = `${row.subject || ''}\n${body}`;
-      const endsAt = extractDeadline(text, row.received_at);
+      const endsAt = extractOfferEndDate(text, row.received_at);
       if (endsAt && endsAt < today) continue;
       for (const name of matchProducts(text, productNames, { limit: null })) {
         if (!byName.has(name)) {

@@ -990,4 +990,32 @@ describe('buildWeeklyBuyList read wiring', () => {
     qSpy.mockRestore();
     dealSpy.mockRestore();
   });
+
+  test('deal email expiry filter uses promotion end date rather than start date in a range', async () => {
+    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+    const digest = require('../services/procurement/siteone-deals-digest');
+    const activeRange = {
+      id: 'em-range',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Synthetic Liquid sale',
+      body_text: 'Synthetic Liquid sale runs Nov 23 through Dec 15, 2026',
+      received_at: '2026-11-23T12:00:00Z',
+    };
+    const expiredRange = {
+      id: 'em-old',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Old Promo',
+      body_text: 'Synthetic Liquid sale ran Nov 20 through Nov 25, 2026',
+      received_at: '2026-11-20T12:00:00Z',
+    };
+    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([expiredRange, activeRange]);
+    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValue(true);
+
+    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
+    expect(out.get('Synthetic Liquid')).toMatchObject({ vendorName: 'SiteOne', endsAt: '2026-12-15' });
+    qSpy.mockRestore();
+    dealSpy.mockRestore();
+  });
 });
