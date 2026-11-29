@@ -45,6 +45,11 @@ function fixtureIdentity(runId = crypto.randomUUID()) {
     prepayConsentId: id('prepay-consent'), prepayAppointmentId: id('prepay-appointment'), prepayEventId: `evt_qa_prepay_${suffix}`,
     // Reminder and completion-text journeys: each books its own visit for the fixture customer.
     reminderAppointmentId: id('reminder-appointment'), completionTextAppointmentId: id('completion-text-appointment'),
+    // Visit-hold and Tech #2 service-split/capability journeys: isolated synthetic visits.
+    holdAppointmentId: id('hold-appointment'), holdBlockerAppointmentId: id('hold-blocker-appointment'),
+    techSplitPestAppointmentId: id('tech-split-pest-appointment'),
+    techSplitLawnAppointmentId: id('tech-split-lawn-appointment'),
+    techSplitOffDayAppointmentId: id('tech-split-off-day-appointment'),
     // Refund journey: its signed Stripe events (a2 is a second event about the first refund).
     refundEventIds: ['a', 'a2', 'b'].map((part) => `evt_qa_refund_${part}_${suffix}`) };
 }
@@ -219,6 +224,7 @@ async function cleanup(db, f) {
     // OTP login adopts an account-less customer as their own account.
     await trx('customer_accounts').whereIn('id', [f.customerId, f.foreignCustomerId].filter(Boolean)).del();
     await trx('admin_usage_events').whereIn('technician_id', [f.adminId, f.technicianId, f.otherTechnicianId].filter(Boolean)).del();
+    await trx('technician_capabilities').whereIn('technician_id', [f.adminId, f.technicianId, f.otherTechnicianId].filter(Boolean)).del();
     await trx('technicians').whereIn('id', [f.adminId, f.technicianId, f.otherTechnicianId].filter(Boolean)).del();
   });
 }
