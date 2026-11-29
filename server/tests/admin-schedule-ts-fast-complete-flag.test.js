@@ -1,8 +1,8 @@
 /**
  * Schedule payload flag `treeShrubFastCompleteEnabled` (T&S Fast Complete):
- * true exactly when GATE_TS_FAST_COMPLETE is 'true', for every technician (owner
- * 2026-10-01: no per-tech flag). Rides beside
- * `reserviceFastCompleteEnabled` on the same per-service completion context.
+ * always true for every technician (owner 2026-10-01: no per-tech flag).
+ * Rides beside `reserviceFastCompleteEnabled` on the same per-service
+ * completion context.
  */
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('linked-project lookup is optional'); }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -25,18 +25,7 @@ const flags = async () => {
 };
 
 describe('treeShrubFastCompleteEnabled', () => {
-  const savedGate = process.env.GATE_TS_FAST_COMPLETE;
-  afterEach(() => {
-    if (savedGate === undefined) delete process.env.GATE_TS_FAST_COMPLETE; else process.env.GATE_TS_FAST_COMPLETE = savedGate;
-  });
-
-  test('gate live: true for every service, no per-user flag involved', async () => {
-    process.env.GATE_TS_FAST_COMPLETE = 'true';
+  test('true for every service, no per-user flag involved', async () => {
     expect(await flags()).toEqual([true, true]);
-  });
-
-  test.each([undefined, '', 'false', '1', 'TRUE'])('gate %p: false', async (value) => {
-    if (value === undefined) delete process.env.GATE_TS_FAST_COMPLETE; else process.env.GATE_TS_FAST_COMPLETE = value;
-    expect(await flags()).toEqual([false, false]);
   });
 });

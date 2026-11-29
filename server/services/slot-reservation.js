@@ -63,6 +63,7 @@ const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
 const { serviceDurationMinutes } = require('./service-library');
 const { expectedServiceMinutes, expectedMinutesForServices, ensureCatalogLoaded } = require('./scheduling/expected-service-minutes');
+const { loadTechRampMinutes } = require('./scheduling/tech-ramp');
 const { violatesTravelGap } = require('./scheduling/travel-gap');
 const { primaryProfileService, writeAreaAddOnVisitRows } = require('./area-addon-visit-rows');
 
@@ -820,14 +821,20 @@ async function refuseGracedOfferOnRivalHoldConflict(trx, {
   // test that never exercises a graced offer), so nothing should pay for the
   // require at module-load time.
   const { expandRowsWithCredit, capacityNeighbourEntity } = require('./scheduling/find-time')._internals;
+  const techRamp = await loadTechRampMinutes(trx, techId);
+  const baseExpected = Number.isFinite(candidateExpectedMinutes)
+    ? candidateExpectedMinutes
+    : effectiveDurationMinutes;
   const candidate = {
     startMin: slotStartMinutes, endMin: slotStartMinutes + effectiveDurationMinutes,
     lat: holdPin?.lat ?? null, lng: holdPin?.lng ?? null, windowMinutes: effectiveDurationMinutes,
-    expectedMinutes: Number.isFinite(candidateExpectedMinutes)
-      ? Math.min(candidateExpectedMinutes, effectiveDurationMinutes) : effectiveDurationMinutes,
+    expectedMinutes: Math.min(baseExpected + techRamp, effectiveDurationMinutes),
   };
   for (const row of expandRowsWithCredit(rivalHolds)) {
     const neighbour = capacityNeighbourEntity(row);
+    if (neighbour && techRamp > 0 && row.technician_id === techId && Number.isFinite(neighbour.expectedMinutes)) {
+      neighbour.expectedMinutes += techRamp;
+    }
     if (neighbour && violatesTravelGap(candidate, [neighbour])) throw capacityError('rival_hold_travel_gap');
   }
 }
@@ -1742,6 +1749,7 @@ async function reserveSlot({
           // reselected profile — the stale row's stamp is only the fallback.
           travel: {
             ...(holdPin || { lat: null, lng: null }),
+            technicianId: techId,
             expectedMinutes: candidateExpectedMinutes
               ?? await candidateExpectedMinutesFromRow(trx, sameSlotHold, effectiveDurationMinutes),
           },
@@ -1924,7 +1932,7 @@ async function reserveSlot({
         // above; null → buffer-only, never a skipped check. Same
         // expected-minutes credit find-time/filterCollidingSlots resolved
         // when this window was offered (owner ruling 2026-09-23).
-        travel: { ...(holdPin || { lat: null, lng: null }), expectedMinutes: candidateExpectedMinutes },
+        travel: { ...(holdPin || { lat: null, lng: null }), technicianId: techId, expectedMinutes: candidateExpectedMinutes },
       });
       if (committedClash.length) {
         const err = new Error('slot no longer available');
@@ -2488,6 +2496,7 @@ async function commitReservation({
         // own stamp is only the fallback when no profile resolved.
         travel: {
           lat: row.lat ?? null, lng: row.lng ?? null,
+          technicianId: row.technician_id,
           expectedMinutes: (await candidateExpectedMinutesFromProfile(client, serviceProfile, probeWindowMinutes))
             ?? (await candidateExpectedMinutesFromRow(client, row, probeWindowMinutes)),
         },
@@ -3169,6 +3178,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       // resolved when this window was offered (owner ruling 2026-09-23).
       travel: {
         lat: row.lat ?? null, lng: row.lng ?? null,
+        technicianId: row.technician_id,
         expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes),
       },
     });

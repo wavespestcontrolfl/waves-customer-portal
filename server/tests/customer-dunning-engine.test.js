@@ -1537,6 +1537,8 @@ describe('transient email failures stay retryable, terminal ones pause (real sen
     test('the shared redactor: the email library\'s redactEmailAddresses is the same single implementation, and phones are scrubbed', () => {
       const { redactContact, redactEmailAddresses } = require('../utils/redact-contact');
       expect(redactEmailAddresses('a b@c.co d')).toBe('a [redacted-email] d');
+      expect(redactEmailAddresses('mailto:foo@bar@baz.com <x@y.z>')).toBe('mailto:foo@[redacted-email] <[redacted-email]>');
+      expect(redactEmailAddresses(`${'!'.repeat(20000)}@${'!'.repeat(20000)}`)).toBe(`${'!'.repeat(20000)}@${'!'.repeat(20000)}`);
       expect(redactContact('call +19415550100 or (941) 555-0100 or 941.555.0100')).toBe('call [redacted-phone] or [redacted-phone] or [redacted-phone]');
       expect(redactContact('invoice W-2026-0412 total 129.00')).toBe('invoice W-2026-0412 total 129.00'); // ordinary numbers survive
       expect(redactContact(undefined)).toBe('');

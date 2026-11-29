@@ -1,0 +1,645 @@
+/**
+ * Shared 2-hour arrival windows + `home 6` nightly packing policy
+ * (owner ruling 2026-11-29: "ok do your reccomendations", Phase 1).
+ *
+ * Single source of truth for all Phase 1 nightly seams behind
+ * GATE_SHARED_ARRIVAL_WINDOWS ('off' | 'shadow' | 'true'):
+ *   - Up to MAX_STOPS_PER_SHARED_HOUR (2) nearby physical stops may start in
+ *     the same clock hour (sharing that 2-hour customer arrival window) when
+ *     route simulation on the free GPS-fitted drive clock proves every stop
+ *     arrives inside its 2-hour window with at least ARRIVAL_MARGIN_MIN (15)
+ *     minutes of cushion.
+ *   - Only standard <=60-min ungrouped stops may share an hour; longer jobs
+ *     (>60 min booked span or planned work), grouped visits (visit_id),
+ *     v2 combined allocations, live holds, unassigned rows, and booked
+ *     interviews remain strictly exclusive.
+ *   - Automatic nightly end-of-day cutoff (`home 6`):
+ *       * Hired technicians (role !== 'admin', or any explicit shift) pack up
+ *         to 6:00 PM ET (or shift end if earlier) AND must return to their
+ *         start point / Bradenton office by that cutoff (returnAtMin <= returnByMin).
+ *       * Admin (role === 'admin' with no explicit shift) packs up to 6:00 PM
+ *         ET with no forced return-to-office cutoff (flexible late finish).
+ *   - Zero Google API calls ($0/mo): uses RouteOptimizer.fallbackLegMetrics
+ *     through route-reorder-window-fit.js simulateArrivalRoute only.
+ *   - Fail closed: missing coordinates, missing times, or failed verification
+ *     never authorize a shared arrival window.
+ */
+const RouteOptimizer = require('../route-optimizer');
+const {
+  currentOrder,
+  effectiveWindowRange,
+  simulateArrivalRoute,
+  workDuration,
+  isCoVisitPair,
+  startCoVisitChain,
+  advanceCoVisit,
+} = require('../route-reorder-window-fit');
+const { allocationKey } = require('./visit-capacity');
+const { isHoldStop } = require('./travel-gap');
+const { parseHHMM } = require('./window-rules');
+
+const MAX_STOPS_PER_SHARED_HOUR = 2;
+const ARRIVAL_MARGIN_MIN = 15;
+const SHARED_WINDOW_MAX_WIDTH_MIN = 60;
+const PACK_CLOSE_MIN = 18 * 60;
+const HOME_BY_SIX_MIN = 18 * 60;
+const MAX_SHARED_PERMUTATIONS = 64;
+
+/** Call-time gate mode reader; resilient to partial feature-gates mocks in unit tests. */
+function sharedArrivalWindowsMode() {
+  try {
+    const gates = require('../../config/feature-gates');
+    const mode = typeof gates.sharedArrivalWindowsMode === 'function' ? gates.sharedArrivalWindowsMode() : 'off';
+    return mode === 'true' || mode === 'shadow' ? mode : 'off';
+  } catch {
+    return 'off';
+  }
+}
+
+function sharedArrivalWindowsLive() {
+  return sharedArrivalWindowsMode() === 'true';
+}
+
+function sharedArrivalWindowsShadow() {
+  return sharedArrivalWindowsMode() === 'shadow';
+}
+
+/** Valid non-zero coordinate check (same guard as day-replan and day-quality). */
+function hasUsableCoords(row) {
+  if (!row || row.lat == null || row.lng == null) return false;
+  const lat = Number(row.lat);
+  const lng = Number(row.lng);
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
+}
+
+/** Booked span in minutes for a stop/row: window_end - window_start, else estimate, else 60. */
+function rowSlotWidthMin(row) {
+  if (!row) return 60;
+  if (Number.isFinite(Number(row.slotWidthMin)) && Number(row.slotWidthMin) > 0) {
+    return Number(row.slotWidthMin);
+  }
+  const start = parseHHMM(row.window_start);
+  const end = parseHHMM(row.window_end);
+  if (start != null && end != null && end > start) return end - start;
+  const est = Number(row.estimated_duration_minutes);
+  return Number.isFinite(est) && est > 0 ? est : 60;
+}
+
+/** Whole clock hours a stop/row covers from startMin through startMin + widthMin. */
+function coveredHours(startMin, widthMin) {
+  const first = Math.floor(startMin / 60);
+  const last = Math.max(first, Math.ceil(Math.max(startMin + widthMin, startMin + 1) / 60) - 1);
+  const out = [];
+  for (let h = first; h <= last; h += 1) out.push(h);
+  return out;
+}
+
+/**
+ * True when a stop or row is eligible to share its clock hour with one other
+ * nearby stop (standard <=60 min ungrouped work). Long jobs (>60m), grouped
+ * visits, v2 allocations, live holds, and interviews stay strictly exclusive.
+ */
+function canShareHour(stopOrRow) {
+  if (!stopOrRow || stopOrRow.shareable === false) return false;
+  if (stopOrRow._interview === true || stopOrRow.kind === 'interview') return false;
+  if (stopOrRow.visit_id != null) return false;
+  if (allocationKey(stopOrRow)) return false;
+  if (isHoldStop(stopOrRow)) return false;
+  const width = rowSlotWidthMin(stopOrRow);
+  if (!Number.isFinite(width) || width <= 0 || width > SHARED_WINDOW_MAX_WIDTH_MIN) return false;
+  const work = stopOrRow.workMin != null ? Number(stopOrRow.workMin) : workDuration(stopOrRow);
+  if (!Number.isFinite(work) || work <= 0 || work > SHARED_WINDOW_MAX_WIDTH_MIN) return false;
+  return true;
+}
+
+/**
+ * Nightly automatic packing cutoff policy (`home 6`, owner 2026-11-29).
+ * Distinguishes admin (role === 'admin' with no explicit shift -> flexible
+ * late finish, no return-to-office cap) from hired technicians (role !== 'admin'
+ * or any explicit shift -> back at office/start point by 6:00 PM or shift end).
+ * Unknown role fails closed to hired-tech safety.
+ */
+function packingPolicyForTech({ role = null, shift = null } = {}) {
+  if (shift && Number.isFinite(shift.endMin)) {
+    const closeMin = Math.min(PACK_CLOSE_MIN, shift.endMin);
+    return {
+      maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
+      closeMin,
+      returnByMin: closeMin,
+      homeBySixEnforced: true,
+    };
+  }
+  const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
+  if (isAdmin) {
+    return {
+      maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
+      closeMin: PACK_CLOSE_MIN,
+      returnByMin: null,
+      homeBySixEnforced: false,
+    };
+  }
+  return {
+    maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
+    closeMin: PACK_CLOSE_MIN,
+    returnByMin: HOME_BY_SIX_MIN,
+    homeBySixEnforced: true,
+  };
+}
+
+/**
+ * True when an overlapping row is a HARD conflict that can NEVER be cleared as
+ * a same-tech shared arrival window (booked interview, unassigned visit, other
+ * technician's visit, unbooked live hold, or grouped/combined visit).
+ */
+function isHardConflictRow(row, techId) {
+  if (!row || techId == null) return true;
+  if (row._interview === true || row.kind === 'interview') return true;
+  if (row.technician_id == null || String(row.technician_id) !== String(techId)) return true;
+  if (isHoldStop(row)) return true;
+  if (row.visit_id != null || allocationKey(row)) return true;
+  return false;
+}
+
+/** Group ordered rows into physical stops (visit_id, allocationKey, or adjacent co-visit chain). */
+function collapsePhysicalStops(orderedRows) {
+  const groups = [];
+  const byKey = new Map();
+  for (const row of orderedRows) {
+    const key = row.visit_id != null ? `visit:${row.visit_id}` : (allocationKey(row) ? `alloc:${allocationKey(row)}` : null);
+    if (key) {
+      if (byKey.has(key)) {
+        byKey.get(key).rows.push(row);
+      } else {
+        const g = { rows: [row], grouped: true };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      continue;
+    }
+    const prev = groups.at(-1);
+    if (prev && !prev.grouped && isCoVisitPair(effectiveWindowRange, prev.rows.at(-1), row)) {
+      prev.rows.push(row);
+    } else {
+      groups.push({ rows: [row], grouped: false });
+    }
+  }
+  return groups.map(summarizePhysicalStop);
+}
+
+function groupOccupiedHours(rows, startMin, grouped) {
+  const hourSet = new Set();
+  let summedSpan = 0;
+  for (const r of rows) {
+    const start = parseHHMM(r.window_start);
+    const width = rowSlotWidthMin(r);
+    summedSpan += width;
+    if (start == null) continue;
+    for (const h of coveredHours(start, width)) hourSet.add(h);
+  }
+  // A grouped/combined visit (visit_id or v2 allocation) also occupies the summed
+  // span of its members from its anchor, so stacked-start groups stay exclusive too.
+  if (grouped && startMin != null && summedSpan > 0) {
+    for (const h of coveredHours(startMin, summedSpan)) hourSet.add(h);
+  }
+  return [...hourSet].sort((a, b) => a - b);
+}
+
+function summarizePhysicalStop(group) {
+  const lead = group.rows[0];
+  const starts = group.rows.map((r) => parseHHMM(r.window_start)).filter((v) => v != null);
+  const startMin = starts.length ? Math.min(...starts) : null;
+  const widthMin = Math.max(...group.rows.map((r) => rowSlotWidthMin(r)));
+  let workMin;
+  if (group.rows.length === 1) {
+    workMin = workDuration(lead);
+  } else {
+    let chain = { clock: 0, arrivalMin: 0, ...startCoVisitChain(group.rows[0]) };
+    for (const r of group.rows.slice(1)) chain = advanceCoVisit(chain, r);
+    workMin = chain.coMerged;
+  }
+  const shareable = !group.grouped
+    && startMin != null
+    && startMin % 60 === 0
+    && widthMin <= SHARED_WINDOW_MAX_WIDTH_MIN
+    && workMin <= SHARED_WINDOW_MAX_WIDTH_MIN
+    && group.rows.every((r) => !isHoldStop(r) && !r._interview && r.kind !== 'interview');
+  return {
+    lead,
+    rows: group.rows,
+    startMin,
+    widthMin,
+    workMin,
+    hours: groupOccupiedHours(group.rows, startMin, group.grouped),
+    shareable,
+  };
+}
+
+/** Validate per-hour physical stop caps and exclusive-stop rules across a day. */
+function checkSharedHourOccupancy(physicalStops, { maxPerHour = MAX_STOPS_PER_SHARED_HOUR } = {}) {
+  const byHour = new Map();
+  for (const ps of physicalStops) {
+    for (const h of ps.hours) {
+      if (!byHour.has(h)) byHour.set(h, []);
+      byHour.get(h).push(ps);
+    }
+  }
+  const sharedHours = [];
+  const invalidHours = new Map();
+  for (const [hour, list] of byHour.entries()) {
+    if (list.length <= 1) continue;
+    const reason = hourViolationReason(list, maxPerHour);
+    if (reason) invalidHours.set(hour, reason);
+    else sharedHours.push(hour);
+  }
+  sharedHours.sort((a, b) => a - b);
+  if (invalidHours.size > 0) {
+    const firstEntry = [...invalidHours.entries()].sort((a, b) => a[0] - b[0])[0];
+    return { ok: false, reason: firstEntry[1], hour: firstEntry[0], sharedHours, invalidHours };
+  }
+  return { ok: true, reason: null, hour: null, sharedHours, invalidHours };
+}
+
+function hourViolationReason(list, maxPerHour) {
+  if (list.length > maxPerHour) return 'shared_hour_cap_exceeded';
+  if (list.some((ps) => !ps.shareable)) return 'exclusive_stop_overlap';
+  const firstStart = list[0].startMin;
+  if (list.some((ps) => ps.startMin !== firstStart)) return 'non_aligned_overlap';
+  return null;
+}
+
+/** True when every simulated arrival stays inside its 2-hour window with `marginMin` cushion. */
+function arrivalsKeepMargin(sim, seq, marginMin = ARRIVAL_MARGIN_MIN) {
+  if (!sim || !Array.isArray(sim.arrivals) || sim.arrivals.length !== seq.length) return false;
+  return sim.arrivals.every((a, i) => {
+    const range = effectiveWindowRange(seq[i]);
+    if (!range) return true;
+    return Number.isFinite(a.arrivalMin) && a.arrivalMin <= range.endMin - marginMin;
+  });
+}
+
+/** Generate up to MAX_SHARED_PERMUTATIONS sequences by swapping pairs of equal-start physical stops. */
+function candidateSequences(physicalStops, allowEqualHourPermutations) {
+  const base = physicalStops.flatMap((ps) => ps.rows);
+  if (!allowEqualHourPermutations) return [base];
+  const swapIndexes = [];
+  for (let i = 0; i < physicalStops.length - 1; i += 1) {
+    if (physicalStops[i].startMin != null && physicalStops[i].startMin === physicalStops[i + 1].startMin) {
+      swapIndexes.push(i);
+      i += 1;
+    }
+  }
+  if (!swapIndexes.length) return [base];
+  const seqs = [];
+  const limit = Math.min(MAX_SHARED_PERMUTATIONS, 1 << Math.min(swapIndexes.length, 6));
+  for (let mask = 0; mask < limit; mask += 1) {
+    const list = physicalStops.slice();
+    for (let bit = 0; bit < swapIndexes.length; bit += 1) {
+      if ((mask & (1 << bit)) !== 0) {
+        const idx = swapIndexes[bit];
+        [list[idx], list[idx + 1]] = [list[idx + 1], list[idx]];
+      }
+    }
+    seqs.push(list.flatMap((ps) => ps.rows));
+  }
+  return seqs;
+}
+
+function evaluateSharedSequence(seq, { origin, departureMin, marginMin, blockedIntervals, returnByMin }) {
+  const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, seq, {
+    startMin: departureMin, origin, end: origin, reportLate: true, blockedIntervals,
+  });
+  if (!sim) return { ok: false, reason: 'simulation_failed' };
+  if (!arrivalsKeepMargin(sim, seq, marginMin)) return { ok: false, reason: 'arrival_margin_exceeded' };
+  if (returnByMin != null && sim.returnAtMin > returnByMin) return { ok: false, reason: 'past_return_cutoff' };
+  return { ok: true, sim, seq };
+}
+
+/**
+ * Order stops for simulation. Already-booked routes use exact `currentOrder(stops)`.
+ * When inserting a new/moved candidate (`candidateId` set, for writers that persist
+ * the resulting `route_order`), keep existing stops in `currentOrder` and insert the
+ * candidate at its proposed chronological hour (right after any existing stop at the
+ * same or earlier hour) so it sits adjacent to its shared-hour partner rather than
+ * at the end of a numbered day.
+ */
+function orderStopsForSharedCheck(stops, candidateId = null) {
+  if (candidateId == null) return currentOrder(stops);
+  const candKey = String(candidateId);
+  const candidate = stops.find((s) => String(s.id) === candKey);
+  if (!candidate) return currentOrder(stops);
+  const existing = currentOrder(stops.filter((s) => String(s.id) !== candKey));
+  const candStart = parseHHMM(candidate.window_start);
+  if (candStart == null) return [...existing, candidate];
+  let insertAt = 0;
+  for (let i = 0; i < existing.length; i += 1) {
+    const sStart = parseHHMM(existing[i].window_start);
+    if (sStart != null && sStart <= candStart) insertAt = i + 1;
+  }
+  return [...existing.slice(0, insertAt), candidate, ...existing.slice(insertAt)];
+}
+
+/**
+ * Certify that a technician-day's stops satisfy every Phase 1 shared-window
+ * invariant under the free GPS-fitted drive clock (zero Google calls).
+ */
+function routeFitsSharedHour({
+  stops,
+  origin = RouteOptimizer.HQ,
+  departureMin = 8 * 60,
+  marginMin = ARRIVAL_MARGIN_MIN,
+  maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
+  blockedIntervals = [],
+  returnByMin = null,
+  allowEqualHourPermutations = false,
+  candidateId = null,
+} = {}) {
+  if (!Array.isArray(stops) || stops.length === 0) return { fits: false, reason: 'no_stops' };
+  const precheck = precheckStopsForSharedRoute(stops);
+  if (precheck) return { fits: false, reason: precheck };
+  const physical = collapsePhysicalStops(orderStopsForSharedCheck(stops, candidateId));
+  const occ = checkSharedHourOccupancy(physical, { maxPerHour });
+  if (!occ.ok) return { fits: false, reason: occ.reason, hour: occ.hour };
+  const simOpts = { origin, departureMin, marginMin, blockedIntervals, returnByMin };
+  let best = null;
+  let lastFail = 'arrival_margin_exceeded';
+  for (const seq of candidateSequences(physical, allowEqualHourPermutations)) {
+    const verdict = evaluateSharedSequence(seq, simOpts);
+    if (!verdict.ok) { lastFail = verdict.reason; continue; }
+    if (!best || verdict.sim.travelMin < best.sim.travelMin) best = verdict;
+  }
+  if (!best) return { fits: false, reason: lastFail };
+  return {
+    fits: true,
+    reason: null,
+    sim: best.sim,
+    order: best.seq.map((s) => s.id),
+    sharedHours: occ.sharedHours,
+    returnAtMin: best.sim.returnAtMin,
+  };
+}
+
+function precheckStopsForSharedRoute(stops) {
+  for (const s of stops) {
+    if (!s || parseHHMM(s.window_start) == null) return 'untimed_stop';
+    if (!hasUsableCoords(s)) return 'missing_coordinates';
+    if (s._interview === true || s.kind === 'interview') return 'interview_overlap';
+    if (isHoldStop(s)) return 'live_hold_overlap';
+  }
+  return null;
+}
+
+/**
+ * Filter day-quality.js doubleBookedPairs: suppress a pair ONLY when the day's
+ * route simulation proves zero lateness with ARRIVAL_MARGIN_MIN cushion AND
+ * that pair's hour is a valid shared arrival window (<=2 shareable physical
+ * stops, aligned on the hour). When `simulation` is null solely because an
+ * unrelated `visit_id` grouped stop exists on the day (and every stop has
+ * usable coordinates), run a local group-aware route simulation so an
+ * unrelated afternoon group does not trigger false morning double-booking alerts.
+ */
+function resolveDayQualitySimulation(ordered, simulation, { origin, departureMin }) {
+  if (simulation) return simulation;
+  if (!origin || !Number.isFinite(departureMin)) return null;
+  if (precheckStopsForSharedRoute(ordered)) return null;
+  return simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, {
+    startMin: departureMin, origin, end: origin, reportLate: true,
+  });
+}
+
+function filterVerifiedDoubleBookedPairs({
+  pairs,
+  stops,
+  simulation,
+  origin = null,
+  departureMin = null,
+  marginMin = ARRIVAL_MARGIN_MIN,
+  maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
+} = {}) {
+  if (!Array.isArray(pairs) || pairs.length === 0) return pairs || [];
+  const ordered = currentOrder(stops || []);
+  const sim = resolveDayQualitySimulation(ordered, simulation, { origin, departureMin });
+  if (!sim) return pairs;
+  if (!arrivalsKeepMargin(sim, ordered, marginMin)) return pairs;
+  const physical = collapsePhysicalStops(ordered);
+  const occ = checkSharedHourOccupancy(physical, { maxPerHour });
+  const verifiedHours = new Set(occ.sharedHours);
+  const stopById = new Map(ordered.map((s) => [String(s.id), s]));
+  return pairs.filter((pair) => !pairIsVerifiedShared(pair, stopById, verifiedHours));
+}
+
+function pairIsVerifiedShared(pair, stopById, verifiedHours) {
+  const members = (pair.ids || []).map((id) => stopById.get(String(id))).filter(Boolean);
+  if (members.length < 2) return false;
+  const starts = members.map((s) => parseHHMM(s.window_start));
+  if (starts.some((v) => v == null || v % 60 !== 0)) return false;
+  const hour = starts[0] / 60;
+  if (starts.some((v) => v !== starts[0])) return false;
+  if (!verifiedHours.has(hour)) return false;
+  return members.every((s) => canShareHour(s));
+}
+
+async function loadLiveShiftForTechDay(conn, techId, dateStr, preloadedShift) {
+  if (preloadedShift !== undefined) return preloadedShift;
+  const { loadTechShifts } = require('../technician-eligibility');
+  const shiftOf = await loadTechShifts(conn, { technicianIds: [techId] });
+  return shiftOf(techId, dateStr);
+}
+
+/**
+ * Load one technician's live timed day stops, home point, departure time,
+ * schedule blocks, role, and live shift for transactional/conflict checks.
+ */
+async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false }) {
+  const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
+  const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
+  const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
+  const { dayDepartureMinutes } = require('./departure-time');
+  const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+  const statuses = excludeStatuses || [...NOT_A_ROUTE_STOP_STATUSES, 'completed'];
+  const stops = await dayStopsQuery(conn, {
+    dateStr,
+    technicianId: techId,
+    excludeStatuses: statuses,
+    select: [
+      'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',
+      'scheduled_services.property_id', 'scheduled_services.visit_id', 'scheduled_services.route_order',
+      'scheduled_services.created_at', 'scheduled_services.status', 'scheduled_services.service_type',
+      'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+      'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.time_window',
+      'scheduled_services.estimated_duration_minutes', 'scheduled_services.reservation_expires_at',
+      'scheduled_services.reservation_service_mix', 'scheduled_services.reservation_policy_version',
+      'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+      'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+      'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
+      'customers.city as customer_city', 'customers.state as customer_state', 'customers.zip as customer_zip',
+      ...guardedCoordSelects(conn),
+    ],
+  }).where(bookedVisitOrLiveHold);
+
+  const { loadTechRampMinutes } = require('./tech-ramp');
+  const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await Promise.all([
+    loadTechStartPoints(conn, [techId]).catch(() => new Map()),
+    dayDepartureMinutes(conn).catch(() => 8 * 60),
+    conn('tech_schedule_blocks')
+      .where({ date: dateStr })
+      .whereNot('block_type', 'available')
+      .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
+      .select('start_time', 'end_time')
+      .catch(() => []),
+    conn('technicians').where({ id: techId }).first('role').catch(() => null),
+    loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null),
+    loadTechRampMinutes(conn, techId).catch(() => 0),
+  ]);
+  const blockedIntervals = (blockRows || [])
+    .map((b) => ({ startMin: parseHHMM(b.start_time), endMin: parseHHMM(b.end_time) }))
+    .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
+  const annotatedStops = (stops || []).map((s) => (
+    rampExtraMinutes > 0 && s && s.ramp_extra_minutes == null
+      ? { ...s, ramp_extra_minutes: rampExtraMinutes }
+      : s
+  ));
+  return {
+    stops: annotatedStops,
+    origin: homeFromMap(techHomes, techId),
+    departureMin,
+    blockedIntervals,
+    role: techRow?.role || null,
+    shift: resolvedShift,
+    rampExtraMinutes,
+  };
+}
+
+function attachRampIfMissing(stop, rampExtraMinutes) {
+  if (!stop || !rampExtraMinutes || stop.ramp_extra_minutes != null) return stop;
+  return { ...stop, ramp_extra_minutes: rampExtraMinutes };
+}
+
+/**
+ * End-to-end DB-backed verification of one technician's day (optionally with an
+ * in-memory candidate stop added or an existing stop replaced at its new slot).
+ * Fails closed ({ fits: false }) on any missing coordinate, untimed stop, or
+ * read error (including an unreadable shift when GATE_TECH_SHIFT_HOURS is on).
+ */
+async function verifyTechDaySharedHours(conn, {
+  dateStr,
+  techId,
+  candidateStop = null,
+  candidateId = null,
+  replaceServiceId = null,
+  excludeServiceIds = [],
+  excludeStatuses = null,
+  enforceReturnBySix = false,
+  allowEqualHourPermutations = false,
+  shift = undefined,
+} = {}) {
+  if (!conn || !dateStr || !techId) return { fits: false, reason: 'missing_context' };
+  try {
+    const day = await loadTechDayForSharedCheck(conn, {
+      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix,
+    });
+    const excluded = new Set((excludeServiceIds || []).map(String));
+    if (replaceServiceId != null) excluded.add(String(replaceServiceId));
+    const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
+    if (candidateStop) combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
+    const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
+    return routeFitsSharedHour({
+      stops: combined,
+      origin: day.origin,
+      departureMin: day.departureMin,
+      blockedIntervals: day.blockedIntervals,
+      returnByMin: policy ? policy.returnByMin : null,
+      allowEqualHourPermutations,
+      candidateId,
+    });
+  } catch {
+    return { fits: false, reason: 'verification_error' };
+  }
+}
+
+/**
+ * Resolve divergence-guarded coordinates for one scheduled service (independent
+ * of GATE_SLOT_TRAVEL_GAP). Returns { lat, lng } or null when unusable.
+ */
+async function loadServiceCoordsForSharedCheck(conn, serviceId) {
+  if (!conn || !serviceId) return null;
+  try {
+    const { guardedCoordSelects } = require('./day-stops');
+    const row = await conn('scheduled_services')
+      .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+      .where('scheduled_services.id', serviceId)
+      .first(...guardedCoordSelects(conn));
+    return hasUsableCoords(row) ? { lat: Number(row.lat), lng: Number(row.lng) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify a non-overlapping automatic placement obeys the technician's role/shift
+ * return-by cutoff (`home 6` or earlier shift end). Admin with no explicit shift
+ * has no return cutoff and passes immediately; hired technicians and shifted
+ * technicians must prove simulated `returnAtMin <= returnByMin` (fail closed).
+ */
+async function verifyNonOverlappingReturnCutoff(conn, {
+  dateStr,
+  techId,
+  candidateStop,
+  serviceId,
+  excludeServiceIds = [],
+  shift = undefined,
+} = {}) {
+  if (!conn || !dateStr || !techId || !candidateStop) return { fits: false, reason: 'missing_context' };
+  try {
+    const day = await loadTechDayForSharedCheck(conn, {
+      dateStr, techId, shift, loadShift: true,
+    });
+    const policy = packingPolicyForTech({ role: day.role, shift: day.shift });
+    if (policy.returnByMin == null) return { fits: true, reason: null };
+    const endMin = parseHHMM(candidateStop.window_end)
+      ?? ((parseHHMM(candidateStop.window_start) ?? 0) + rowSlotWidthMin(candidateStop));
+    // Only gate placements that enter the newly unlocked >17:00 window or the final hour of an explicit shift.
+    const cutoffGateStart = day.shift ? Math.min(17 * 60, policy.returnByMin - 60) : 17 * 60;
+    if (endMin <= cutoffGateStart) return { fits: true, reason: null };
+    const excluded = new Set((excludeServiceIds || []).map(String));
+    if (serviceId != null) excluded.add(String(serviceId));
+    const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
+    combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
+    return routeFitsSharedHour({
+      stops: combined,
+      origin: day.origin,
+      departureMin: day.departureMin,
+      blockedIntervals: day.blockedIntervals,
+      returnByMin: policy.returnByMin,
+      allowEqualHourPermutations: true,
+      candidateId: candidateStop.id,
+    });
+  } catch {
+    return { fits: false, reason: 'verification_error' };
+  }
+}
+
+module.exports = {
+  MAX_STOPS_PER_SHARED_HOUR,
+  ARRIVAL_MARGIN_MIN,
+  SHARED_WINDOW_MAX_WIDTH_MIN,
+  PACK_CLOSE_MIN,
+  HOME_BY_SIX_MIN,
+  sharedArrivalWindowsMode,
+  sharedArrivalWindowsLive,
+  sharedArrivalWindowsShadow,
+  hasUsableCoords,
+  rowSlotWidthMin,
+  coveredHours,
+  canShareHour,
+  packingPolicyForTech,
+  isHardConflictRow,
+  collapsePhysicalStops,
+  checkSharedHourOccupancy,
+  arrivalsKeepMargin,
+  routeFitsSharedHour,
+  filterVerifiedDoubleBookedPairs,
+  loadTechDayForSharedCheck,
+  loadServiceCoordsForSharedCheck,
+  verifyTechDaySharedHours,
+  verifyNonOverlappingReturnCutoff,
+};

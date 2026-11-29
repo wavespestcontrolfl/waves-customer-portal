@@ -287,7 +287,6 @@ function lawnRowMeasure(row, last) {
 }
 const LAWN_TRANSCRIBE_WORDS = 'broadcast, spot treatment, granular, spreader, soil drench, foliar, pounds, ounces, gallons, per thousand, square feet, front lawn, back lawn, side lawns, weeds, dollarweed, sedge, crabgrass, chinch bugs, sod webworms, fungus, fertilizer, pre-emergent, no wait, same as last time';
 async function loadLawnReserviceContext(serviceId, knex = db) {
-  if (!require('../config/feature-gates').lawnReserviceFastCompleteLive()) return { ok: false, reason: 'not_eligible' };
   const lawn = await require('./lawn-reservice-fast-context').buildLawnReserviceFastContext(serviceId, knex);
   if (!lawn.ok) return { ok: false, reason: lawn.reason === 'not_found' ? 'not_found' : 'not_eligible' };
   if (!lawn.eligible) {

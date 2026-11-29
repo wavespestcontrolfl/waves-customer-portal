@@ -10,6 +10,9 @@ const {
   SUGGESTED_STATUS,
   SUGGEST_WORKFLOW,
   EXPIRY_HOURS,
+  LEGACY_SHADOW_WORKFLOWS,
+  LEGACY_SHADOW_EXPIRY_DAYS,
+  expireLegacyShadowDecisions,
   isEscalationIntent,
   hasRedactionPlaceholder,
   hasPriceQuote,
@@ -345,5 +348,34 @@ describe('sanitizeIntendedActions — what publishSuggestion persists on the rev
     expect(sanitized).toHaveLength(10);
     expect(sanitized[0]).toEqual({ type: 'action_0' });
     expect(sanitized[9]).toEqual({ type: 'action_9' });
+  });
+});
+
+describe('Track 5C: expireLegacyShadowDecisions', () => {
+  test('marks obsolete June-era pending_review rows older than 7 days as expired without touching sms_suggest', async () => {
+    const calls = { whereIn: null, whereObj: null, whereLt: null, update: null };
+    const q = {
+      whereIn(col, vals) { calls.whereIn = { col, vals }; return q; },
+      where(cond, op, val) {
+        if (typeof cond === 'object') calls.whereObj = cond;
+        else calls.whereLt = { cond, op, val };
+        return q;
+      },
+      async update(patch) { calls.update = patch; return 4; },
+    };
+    const fakeDb = jest.fn(() => q);
+
+    const before = Date.now();
+    const count = await expireLegacyShadowDecisions({ database: fakeDb });
+    expect(count).toBe(4);
+    expect(fakeDb).toHaveBeenCalledWith('agent_decisions');
+    expect(calls.whereIn).toEqual({ col: 'workflow', vals: LEGACY_SHADOW_WORKFLOWS });
+    expect(calls.whereIn.vals).not.toContain(SUGGEST_WORKFLOW);
+    expect(calls.whereObj).toEqual({ status: 'pending_review' });
+    expect(calls.whereLt.cond).toBe('created_at');
+    expect(calls.whereLt.op).toBe('<');
+    const ageMs = before - calls.whereLt.val.getTime();
+    expect(ageMs).toBeGreaterThanOrEqual((LEGACY_SHADOW_EXPIRY_DAYS * 86400000) - 500);
+    expect(calls.update).toMatchObject({ status: 'expired' });
   });
 });

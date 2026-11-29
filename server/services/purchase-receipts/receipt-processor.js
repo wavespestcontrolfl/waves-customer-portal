@@ -85,7 +85,8 @@ const { convertInventoryQuantity } = require('../inventory-units');
 const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request');
 const { adjustStock } = require('../inventory-operations');
 const { closeRequestCoveredByLine } = require('./siteone-request-close');
-const { VENDOR: SITEONE_VENDOR, queuedLinePurchaseOrder } = require('./siteone-invoices');
+const { VENDOR: SITEONE_VENDOR, queuedLineAttribution } = require('./siteone-invoices');
+const { resolveSiteOneTechnician } = require('./siteone-tech-attribution');
 
 // GATE_INVENTORY_AGENT (inventory-agent.js): read at call time here too, so
 // a flip needs no redeploy. Off, these three statuses are held for a
@@ -365,7 +366,7 @@ function lineDisposition(found, { forcedStatus, holdAs } = {}, { agentOn = false
  *   { status: 'possible_duplicate', product, receivedQty, receivedUnit }  — held, no movement
  *   { status: 'logged', product, receivedQty, receivedUnit, movement, hasOpenRestockRequest, closedRestockRequestId? }
  */
-async function processReceiptLine({ vendor, email, orderNumber, shipmentKey, item, lineNo, forcedStatus, holdAs, purchaseOrder, ringBell = async () => {} }, conn = db) {
+async function processReceiptLine({ vendor, email, orderNumber, shipmentKey, item, lineNo, forcedStatus, holdAs, purchaseOrder, branchName, branchNumber, technicianId, ringBell = async () => {} }, conn = db) {
   if (!shipmentKey) {
     logger.warn(`[purchase-receipts] email ${email.id} line ${lineNo}: no shipment key, skipped`);
     return { skipped: true, reason: 'no_shipment_key' };
@@ -385,7 +386,7 @@ async function processReceiptLine({ vendor, email, orderNumber, shipmentKey, ite
     });
     if (!claim) return { ...ALREADY_PROCESSED };
     const outcome = classified.status === 'logged'
-      ? await performLoggedMovement(trx, { vendor, claim, classified, orderNumber, email, item, purchaseOrder })
+      ? await performLoggedMovement(trx, { vendor, claim, classified, orderNumber, email, item, purchaseOrder, branchName, branchNumber, technicianId })
       : {
         status: classified.status, inserted: true, product: classified.product || null,
         ...(classified.unmatchedHold ? { unmatchedHold: classified.unmatchedHold } : {}),
@@ -424,15 +425,28 @@ function findPossibleDuplicateMovement(trx, productId, receivedAt) {
 // product row is already locked (classifyUnderLock), so no manual
 // adjustment commits between the duplicate check and the movement;
 // adjustStock locks the same row again, which Postgres treats as a no-op.
-async function performLoggedMovement(trx, { vendor, claim, classified, orderNumber, email, item, purchaseOrder }) {
+async function performLoggedMovement(trx, { vendor, claim, classified, orderNumber, email, item, purchaseOrder, branchName, branchNumber, technicianId }) {
   const { product, receivedQty, receivedUnit } = classified;
   if (await findPossibleDuplicateMovement(trx, classified.productId, email.received_at)) {
     await trx('purchase_receipt_lines').where({ id: claim.id }).update({ status: 'possible_duplicate' });
     return { status: 'possible_duplicate', product, receivedQty, receivedUnit };
   }
 
+  let resolvedTechnicianId = technicianId ?? null;
+  if (technicianId === undefined && vendor === SITEONE_VENDOR && (purchaseOrder || branchName || branchNumber)) {
+    resolvedTechnicianId = await resolveSiteOneTechnician(
+      { purchaseOrder, branchName, branchNumber, productId: classified.productId, email },
+      trx,
+    );
+  }
+
   const result = await adjustStock(classified.productId, { movementType: 'restock', quantity: receivedQty, unit: receivedUnit },
-    { source: SOURCES[vendor], extraMetadata: { orderNumber, emailId: email.id, rawTitle: item.title }, trx });
+    {
+      source: SOURCES[vendor],
+      extraMetadata: { orderNumber, emailId: email.id, rawTitle: item.title },
+      trx,
+      ...(resolvedTechnicianId ? { technicianId: resolvedTechnicianId } : {}),
+    });
   await trx('purchase_receipt_lines').where({ id: claim.id }).update({ movement_id: result.movement.id });
   // The only request write in this lane: the robot's own SiteOne request this line covers.
   const closedRequestId = await closeRequestCoveredByLine(trx, {
@@ -464,10 +478,23 @@ async function logQueuedLine(trx, { line, email }) {
     status: 'logged', product_id: classified.productId, received_qty: classified.receivedQty, received_unit: classified.receivedUnit,
   });
   const orderNumber = line.order_number === UNKNOWN_ORDER ? null : line.order_number;
-  // A SiteOne line keeps its invoice's printed PO (re-verified against the stored invoice and this
-  // exact line), so a queued line that posts later can still close the robot's own request.
-  const purchaseOrder = line.vendor === SITEONE_VENDOR ? await queuedLinePurchaseOrder(line, trx) : undefined;
-  return performLoggedMovement(trx, { vendor: line.vendor, claim: line, classified, orderNumber, email, item, purchaseOrder });
+  // A SiteOne line keeps its invoice's printed PO and branch info (re-verified against the stored
+  // invoice and this exact line), so a queued line that posts later can still close the robot's
+  // own request and carry deterministic tech attribution.
+  const attribution = line.vendor === SITEONE_VENDOR
+    ? await queuedLineAttribution(line, trx)
+    : { purchaseOrder: undefined, branchName: undefined, branchNumber: undefined };
+  return performLoggedMovement(trx, {
+    vendor: line.vendor,
+    claim: line,
+    classified,
+    orderNumber,
+    email,
+    item,
+    purchaseOrder: attribution.purchaseOrder,
+    branchName: attribution.branchName,
+    branchNumber: attribution.branchNumber,
+  });
 }
 
 module.exports = {

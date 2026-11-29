@@ -1,6 +1,6 @@
 /** Planned route measurements. No writes, geocoding, traffic calls or invented
  * stop capacity. Gross calendar gaps are not automatically bookable time. */
-const { currentOrder, effectiveWindowRange, simulateArrivalRoute, workDuration, isCoVisitPair,
+const { currentOrder, effectiveWindowRange, simulateArrivalRoute, baseWorkDuration, workDuration, isCoVisitPair,
   startCoVisitChain, advanceCoVisit } = require('../route-reorder-window-fit');
 const { allocationKey, occupiedRows } = require('./visit-capacity');
 const { isHoldStop } = require('./travel-gap');
@@ -14,6 +14,16 @@ const QUALITY_EXCLUDED_STATUSES = [...require('../stops-ahead').NOT_A_ROUTE_STOP
 const { parseHHMM } = require('./window-rules');
 const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
+const { normalizeRampMinutes, rampFromMap, annotateStopsWithRamp } = require('./tech-ramp');
+const { sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs } = require('./shared-arrival-windows');
+
+function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin, RouteOptimizer } = {}) {
+  const pairs = doubleBookedPairs(stops);
+  if (!sharedArrivalWindowsLive()) return pairs;
+  return filterVerifiedDoubleBookedPairs({
+    pairs, stops, simulation, origin: origin || RouteOptimizer?.HQ || null, departureMin,
+  });
+}
 
 // Two customers promised the same technician at the same time. Staff and
 // phone-reschedule saves commit through such a clash by owner ruling
@@ -139,6 +149,7 @@ function coVisitOnSiteMinutes(stops, { sumAllocations = true } = {}) {
   const ordered = currentOrder(stops);
   const allocations = sumAllocations ? allocationTotals(ordered) : new Map();
   let total = [...allocations.values()].reduce((sum, minutes) => sum + minutes, 0);
+  const seenVisitIds = new Set();
   let chain = null;
   let chainTail = null;
   for (const stop of ordered) {
@@ -147,6 +158,17 @@ function coVisitOnSiteMinutes(stops, { sumAllocations = true } = {}) {
       chain = null;
       chainTail = null;
       continue;
+    }
+    if (stop.visit_id != null) {
+      const vid = String(stop.visit_id);
+      if (seenVisitIds.has(vid)) {
+        if (chain) total += chain.coMerged;
+        total += baseWorkDuration(stop);
+        chain = null;
+        chainTail = stop;
+        continue;
+      }
+      seenVisitIds.add(vid);
     }
     if (chainTail && isCoVisitPair(effectiveWindowRange, chainTail, stop)) {
       chain = advanceCoVisit(chain, stop);
@@ -240,7 +262,6 @@ function measureDayQuality(RouteOptimizer, stops, {
     overlapMinutes += Math.max(0, Math.min(end, block.end) - block.start);
     end = Math.max(end, block.end);
   }
-  const doubleBookedVisits = doubleBookedPairs(stops);
   const missingCoordinates = stops.filter(stop => !Number.isFinite(Number(stop.lat)) || !Number.isFinite(Number(stop.lng))
     || !Number(stop.lat) || !Number(stop.lng)).map(stop => stop.id);
   // An owner-planned stop has a known duration even with no stored estimate.
@@ -266,6 +287,7 @@ function measureDayQuality(RouteOptimizer, stops, {
   // simulation; an overloaded route still needs measurable lateness here.
   const simulation = !missingCoordinates.length && !grouped
     ? simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: modeledDeparture, reportLate: true, origin: home, end: home }) : null;
+  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { origin: home, departureMin: modeledDeparture, RouteOptimizer });
   const budget = !unknown.length && simulation
     ? targetReturnMinutes - departureMinutes - serviceMinutes - simulation.travelMin - breakMinutes : null;
   return {
@@ -351,10 +373,11 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
   }
   const candidate = input.candidate_service_id
     ? await require('./gap-candidates').loadGapCandidate(input.candidate_service_id, conn) : null;
-  const techs = await applyAssignable(conn('technicians')).select('technicians.id', 'technicians.name');
+  const techs = await applyAssignable(conn('technicians')).select('technicians.id', 'technicians.name', 'technicians.ramp_extra_minutes');
   // Every tech's start point in one query (none with the gate off); a tech
   // without one is measured from the office. Coordinates stay out of results.
   const techHomes = await loadTechStartPoints(conn, techs.map(tech => tech.id));
+  const techRampMap = new Map(techs.map(t => [String(t.id).toLowerCase(), normalizeRampMinutes(t.ramp_extra_minutes)]));
   // Strict lookup: a failed closure read must not certify open capacity.
   const blackouts = await getBlackoutLayers(from, to, conn);
   const days = [];
@@ -363,6 +386,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
     const stops = await dayStopsQuery(conn, { dateStr: date, excludeStatuses: QUALITY_EXCLUDED_STATUSES,
       select: dayStopSelect(conn),
     }).whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())');
+    annotateStopsWithRamp(stops, techRampMap);
     const unallocated = stops.filter(stop => !techs.some(tech => tech.id === stop.technician_id));
     const closed = blackouts.dates.has(date);
     const byTech = techs.map(tech => {
@@ -381,7 +405,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
       }
       const candidateAnalysis = candidate ? require('./gap-candidates').analyzeGapCandidate(candidate, stops, {
         date, technicianId: tech.id, now, today, departureMinutes, targetReturnMinutes, breakMinutes, closed,
-        home, modeledDepartureMinutes,
+        home, modeledDepartureMinutes, rampExtraMinutes: rampFromMap(techRampMap, tech.id),
       }) : null;
       if (candidateAnalysis) {
         quality.feasibleInsertionWindows = candidateAnalysis.feasibleInsertionWindows;

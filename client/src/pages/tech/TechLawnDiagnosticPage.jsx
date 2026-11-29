@@ -16,6 +16,12 @@
 import { useState, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import {
+  SERVICE_PHOTO_PRESET,
+  encodeJpegDataUrl,
+  isAnimatedImage,
+  isCompressibleImage,
+} from '../../utils/imageCompression';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -60,26 +66,18 @@ function fileToDataUrl(file) {
   });
 }
 
-// Downscale phone photos before upload (mirrors the admin lawn assessment flow).
-// Raw camera shots are several MB each; five originals can blow the server's JSON
-// limit or stall on field LTE before /analyze. Falls through with the original on
-// decode error so capture never hard-fails.
-function resizeImage(dataUrl, maxEdge = 1600, quality = 0.85) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const longEdge = Math.max(img.width, img.height);
-      if (longEdge <= maxEdge) { resolve(dataUrl); return; }
-      const scale = maxEdge / longEdge;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
-  });
+// Downscale phone photos sequentially via Waves' shared EXIF-aware canvas
+// pipeline (imageCompression.js) so multi-photo camera captures stay light on
+// mobile RAM and LTE uploads. Falls back to the raw data URL on decode error.
+async function encodeDiagnosticPhotoDataUrl(file) {
+  if (isCompressibleImage(file) && !(await isAnimatedImage(file))) {
+    const encoded = await encodeJpegDataUrl(file, {
+      maxEdge: SERVICE_PHOTO_PRESET.maxEdge,
+      quality: SERVICE_PHOTO_PRESET.quality,
+    });
+    if (encoded) return encoded;
+  }
+  return fileToDataUrl(file);
 }
 
 function mimeFromDataUrl(dataUrl, fallback = 'image/jpeg') {
@@ -133,11 +131,18 @@ export default function TechLawnDiagnosticPage() {
     setError('');
     const files = Array.from(fileList || []).slice(0, MAX_PHOTOS - photos.length);
     try {
-      const added = await Promise.all(files.map(async (file, i) => {
-        const original = await fileToDataUrl(file);
-        const dataUrl = await resizeImage(original, 1600, 0.85);
-        return { id: `${Date.now()}-${i}`, dataUrl, base64: dataUrl.split(',')[1] || '', mimeType: mimeFromDataUrl(dataUrl, file.type || 'image/jpeg') };
-      }));
+      // Sequential decode/encode so 5 full-size phone photos never spike mobile RAM concurrently.
+      const added = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        const dataUrl = await encodeDiagnosticPhotoDataUrl(file);
+        added.push({
+          id: `${Date.now()}-${i}`,
+          dataUrl,
+          base64: dataUrl.split(',')[1] || '',
+          mimeType: mimeFromDataUrl(dataUrl, file.type || 'image/jpeg'),
+        });
+      }
       setPhotos((p) => [...p, ...added].slice(0, MAX_PHOTOS));
     } catch (err) {
       setError(err.message);
