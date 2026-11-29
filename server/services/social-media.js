@@ -2134,22 +2134,23 @@ const GBP_TOPIC_PATTERNS = [
   ['termite', /\b(termites?|swarmers?|wdo|mud\s+tubes?)\b/i, 'pest'],
   ['chinch_bug', /\bchinch\s*bugs?\b/i, 'lawn_care'],
   ['mosquito', /\bmosquito(?:es)?\b/i, 'pest'],
-  ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i, 'lawn_care'],
   ['tree_shrub', /\b(tree|shrub|crape\s+myrtle|ficus|whitefly|scale\s+insect|palm\s+fronds?)\b/i, 'lawn_care'],
+  ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i, 'lawn_care'],
   ['pest', /\b(ants?|roach(?:es)?|cockroach(?:es)?|bed\s*bugs?|fleas?|ticks?|wasps?|hornets?|spiders?|silverfish|millipedes?|centipedes?|springtails?|earwigs?|bees?|exterminat\w*|pests?)\b/i, 'pest'],
   ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz|mow(?:ing)?|irrigat|sprinkler|topsoil|ryegrass)\b/i, 'lawn_care'],
 ];
 
 // Derive city-slug URL patterns from the canonical REVIEW_CITY_TO_LOCATION table
 // (CITY_TO_LOCATION + neighborhood extras in config/locations.js), longest slug
-// first so multi-word names match before shorter prefixes.
+// first so multi-word names match before shorter prefixes. Matches both
+// city-suffix (/rodent-control-venice-fl/) and city-first (/venice-pest-control/).
 const GBP_URL_CITY_LOCATION_RULES = Object.entries(REVIEW_CITY_TO_LOCATION)
   .map(([city, locId]) => [city.trim().toLowerCase().replace(/\s+/g, '-'), locId])
   .filter(([slug]) => slug.length >= 4)
   .sort((a, b) => b[0].length - a[0].length)
   .map(([slug, locId]) => [
     locId,
-    new RegExp(`(?:^|[-/])${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-fl)?(?:/|$)`, 'i'),
+    new RegExp(`(?:^|[-/])${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-fl)?(?:[-/]|$)`, 'i'),
   ]);
 
 function gbpLocationIdFromUrl(rawUrl) {
@@ -2178,7 +2179,7 @@ function pickGbpServicePath(locationId, summary, now = new Date()) {
   const loc = WAVES_LOCATIONS.find((l) => l.id === locationId);
   if (!catalog) return loc?.gbpWebsitePath || '/pest-control-bradenton-fl/';
 
-  const text = String(summary || '');
+  const text = String(summary || '').replace(/\bwaves\s+pest\s+control\b/gi, ' ');
   for (const [topicKey, pattern, fallbackKey] of GBP_TOPIC_PATTERNS) {
     if (pattern.test(text)) {
       return catalog[topicKey] || catalog[fallbackKey] || catalog.pest;

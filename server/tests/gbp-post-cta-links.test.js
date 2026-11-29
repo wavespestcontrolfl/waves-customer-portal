@@ -22,6 +22,8 @@ describe('gbpLocationIdFromUrl', () => {
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/rodent-control-sarasota-fl/')).toBe('sarasota');
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/pest-control-university-park-fl/')).toBe('bradenton');
     expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/termite-control-port-charlotte-fl/')).toBe('venice');
+    expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/venice-pest-control/')).toBe('venice');
+    expect(gbpLocationIdFromUrl('https://www.wavespestcontrol.com/sarasota-lawn-aeration/')).toBe('sarasota');
   });
 
   test('returns null for city-agnostic or invalid URLs', () => {
@@ -113,6 +115,10 @@ describe('resolveGbpCtaUrl', () => {
     // Recognizable pest topics (ants, roaches, bed bugs) route to the local pest page, not lawn care rotation.
     expect(pickGbpServicePath('sarasota', 'Total-release foggers scatter roaches', fixedDate)).toBe('/pest-control-sarasota-fl/');
     expect(pickGbpServicePath('bradenton', 'Emergency spray for ants in the pantry', fixedDate)).toBe('/pest-control-bradenton-fl/');
+    // Company name "Waves Pest Control" must not override a lawn care summary.
+    expect(pickGbpServicePath('sarasota', 'Waves Pest Control shares lawn watering tips', fixedDate)).toBe('/lawn-care-sarasota-fl/');
+    // Tree/shrub plant names take precedence over mildew/fungus keywords.
+    expect(pickGbpServicePath('parrish', 'Crape myrtle powdery mildew in Parrish', fixedDate)).toBe('/tree-and-shrub-care-parrish-fl/');
 
     const rotated = new Set();
     for (let day = 1; day <= 10; day += 1) {
