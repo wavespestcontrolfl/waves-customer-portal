@@ -1,0 +1,347 @@
+/**
+ * Auto-dispatch same-tech co-visit pairing (owner 2026-11-28).
+ *
+ * Pairs two separate visits of the SAME customer at the SAME premise worked by
+ * the SAME technician onto the same Monday-Saturday route day (e.g. Lawn +
+ * Tree & Shrub on Adam; Pest + Rodent/Termite on Tech #2) while keeping
+ * separate visits/invoices and zero oscillation once paired.
+ */
+const { _internals: candidateInternals } = require('../services/auto-dispatch/candidate-slots');
+const { scoreAppointmentPlacement } = require('../services/auto-dispatch/scoring');
+const {
+  rankCandidates,
+  coVisitPairingOk,
+  breaksSameTechCoVisit,
+} = require('../services/auto-dispatch/move-rules');
+const { confirmOnRoads, ROAD_LEGS } = require('../services/auto-dispatch/road-check');
+
+const { hasSameTechCoVisit, scoreOnSharedModel } = candidateInternals;
+
+const PREFS_OPEN = {
+  preferred_day_indexes: [],
+  preferred_time_window: null,
+  effective_time_window: { startMin: 8 * 60, endMin: 12 * 60 },
+};
+
+const CONFIG = {
+  minDayMoveDriveSavingMinutes: 6,
+  minutesRuleSavingMinutes: 10,
+  minutesRuleSecondMoveSavingMinutes: 15,
+  roadCheckEnabled: true,
+  conflictMaxAddedDriveMinutes: 20,
+};
+
+const HOME_GEO = { lat: 27.3364, lng: -82.5307 };
+const OTHER_GEO = { lat: 27.3900, lng: -82.5000 };
+
+const BASE_SERVICE = {
+  id: 'svc-ts-1',
+  customer_id: 'cust-1',
+  property_id: 'prop-1',
+  technician_id: 'tech-adam',
+  service_type: 'Tree & Shrub',
+  scheduled_date: '2027-01-25',
+  window_start: '10:00',
+  window_end: '12:00',
+  estimated_duration_minutes: 30,
+  service_address_line1: '100 Palm Ave',
+  service_address_city: 'Sarasota',
+  service_address_zip: '34236',
+  auto_dispatch_change_count: 0,
+};
+
+const PARTNER_LAWN = {
+  id: 'svc-lawn-1',
+  customer_id: 'cust-1',
+  property_id: 'prop-1',
+  technician_id: 'tech-adam',
+  service_type: 'Lawn Care Service',
+  window_start: '08:00',
+  window_end: '10:00',
+  startMin: 8 * 60,
+  endMin: 10 * 60,
+  estimated_duration_minutes: 30,
+  service_address_line1: '100 Palm Ave',
+  service_address_city: 'Sarasota',
+  service_address_zip: '34236',
+  geo: HOME_GEO,
+};
+
+function makePlacement(overrides = {}) {
+  return {
+    is_current: false,
+    date: '2027-01-28', // Thursday
+    start_time: '10:00',
+    technician_id: 'tech-adam',
+    detour_minutes: 0,
+    stops_that_day: 4,
+    route_minutes: 240,
+    same_area_share: 0.5,
+    capability_level: 'qualified',
+    same_tech_co_visit: false,
+    ...overrides,
+  };
+}
+
+describe('hasSameTechCoVisit detection', () => {
+  test('matches same customer, same technician, and same property_id (Lawn + T&S on Adam; Pest + Rodent on Tech #2)', () => {
+    expect(hasSameTechCoVisit(BASE_SERVICE, 'tech-adam', [PARTNER_LAWN])).toBe(true);
+
+    const pestSvc = { ...BASE_SERVICE, id: 'svc-pest-1', technician_id: 'tech-2', service_type: 'General Pest Control' };
+    const rodentStop = { ...PARTNER_LAWN, id: 'svc-rodent-1', technician_id: 'tech-2', service_type: 'Rodent Bait Stations' };
+    expect(hasSameTechCoVisit(pestSvc, 'tech-2', [rodentStop])).toBe(true);
+  });
+
+  test('matches same normalized address when property_id is absent, and refuses different unit or second property', () => {
+    const svcNoProp = { ...BASE_SERVICE, property_id: null };
+    const stopSameAddr = { ...PARTNER_LAWN, property_id: null };
+    expect(hasSameTechCoVisit(svcNoProp, 'tech-adam', [stopSameAddr])).toBe(true);
+
+    const stopOtherProp = { ...PARTNER_LAWN, property_id: 'prop-2', service_address_line1: '999 Oak Rd' };
+    expect(hasSameTechCoVisit(BASE_SERVICE, 'tech-adam', [stopOtherProp])).toBe(false);
+
+    const stopOtherUnit = {
+      ...PARTNER_LAWN,
+      property_id: null,
+      service_address_line2: 'Unit 204',
+    };
+    expect(hasSameTechCoVisit({ ...svcNoProp, service_address_line2: 'Unit 101' }, 'tech-adam', [stopOtherUnit])).toBe(false);
+  });
+
+  test('refuses different technician, unassigned stop, or different customer', () => {
+    expect(hasSameTechCoVisit(BASE_SERVICE, 'tech-adam', [{ ...PARTNER_LAWN, technician_id: 'tech-matt' }])).toBe(false);
+    expect(hasSameTechCoVisit(BASE_SERVICE, 'tech-adam', [{ ...PARTNER_LAWN, technician_id: null }])).toBe(false);
+    expect(hasSameTechCoVisit(BASE_SERVICE, 'tech-adam', [{ ...PARTNER_LAWN, customer_id: 'cust-other' }])).toBe(false);
+  });
+
+  test('scoreOnSharedModel stamps same_tech_co_visit and scoring emits PAIRED_SAME_TECH_CO_VISIT', () => {
+    const cand = { date: '2027-01-28', start_time: '10:00', technician_id: 'tech-adam', capability_level: 'qualified' };
+    const placement = { targets: [] };
+    const paired = scoreOnSharedModel(BASE_SERVICE, HOME_GEO, cand, [PARTNER_LAWN], [], placement, OTHER_GEO);
+    expect(paired.same_tech_co_visit).toBe(true);
+    expect(paired.detour_minutes).toBe(0);
+
+    const unpaired = scoreOnSharedModel(BASE_SERVICE, HOME_GEO, cand, [{ ...PARTNER_LAWN, customer_id: 'cust-2', geo: OTHER_GEO }], [], placement, OTHER_GEO);
+    expect(unpaired.same_tech_co_visit).toBe(false);
+
+    const pairedScore = scoreAppointmentPlacement(paired, PREFS_OPEN, { currentTechnicianId: 'tech-adam', changeCount: 0 });
+    expect(pairedScore.reason_codes).toContain('PAIRED_SAME_TECH_CO_VISIT');
+
+    const currentScore = scoreAppointmentPlacement({ ...paired, is_current: true }, PREFS_OPEN, { currentTechnicianId: 'tech-adam', changeCount: 0 });
+    expect(currentScore.reason_codes).not.toContain('PAIRED_SAME_TECH_CO_VISIT');
+  });
+});
+
+describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
+  test('pairs an unpaired visit onto a same-tech partner day even below the 6-min drive floor and 15-pt score bar', () => {
+    const current = makePlacement({
+      is_current: true,
+      date: '2027-01-25', // Monday
+      detour_minutes: 4, // below ordinary 6-min drive floor
+      same_tech_co_visit: false,
+    });
+    const pairedCand = makePlacement({
+      date: '2027-01-28', // Thursday (Lawn partner already there)
+      detour_minutes: 0,
+      same_tech_co_visit: true,
+    });
+    const currentScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+    const candScore = scoreAppointmentPlacement(pairedCand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+
+    const ranked = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [{ cand: pairedCand, sc: candScore }],
+      threshold: 15,
+      config: CONFIG,
+    });
+
+    expect(ranked.qualifies).toBe(true);
+    expect(ranked.byCoVisitPairing).toBe(true);
+    expect(ranked.best.date).toBe('2027-01-28');
+  });
+
+  test('already-paired visit never splits onto an unpaired day under ordinary optimization (zero oscillation)', () => {
+    const current = makePlacement({
+      is_current: true,
+      date: '2027-01-28',
+      detour_minutes: 20, // e.g. non-adjacent on paired day (20 min -> 0 saves +17.78 pts)
+      same_area_share: 0.1,
+      same_tech_co_visit: true,
+    });
+    const unpairedDayCand = makePlacement({
+      date: '2027-01-29', // Friday (unpaired)
+      detour_minutes: 0, // saves 10 min + big score gain, but breaks the pair!
+      same_area_share: 1.0,
+      same_tech_co_visit: false,
+    });
+    const currentScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+    const candScore = scoreAppointmentPlacement(unpairedDayCand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+
+    expect(breaksSameTechCoVisit({ current, cand: unpairedDayCand })).toBe(true);
+    const ranked = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [{ cand: unpairedDayCand, sc: candScore }],
+      threshold: 15,
+      config: CONFIG,
+    });
+    expect(ranked.qualifies).toBe(false);
+
+    // Same-day re-time on the paired day IS still allowed when it saves drive!
+    const sameDayAdjacent = makePlacement({
+      date: '2027-01-28',
+      start_time: '09:00',
+      detour_minutes: 0,
+      same_area_share: 1.0,
+      same_tech_co_visit: true,
+    });
+    const sameDayScore = scoreAppointmentPlacement(sameDayAdjacent, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+    const rankedSameDay = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [{ cand: sameDayAdjacent, sc: sameDayScore }],
+      threshold: 15,
+      config: CONFIG,
+    });
+    expect(rankedSameDay.qualifies).toBe(true);
+    expect(rankedSameDay.best.date).toBe('2027-01-28');
+  });
+
+  test('forced conflict still moves an already-paired visit while normalOk stays false', () => {
+    const current = makePlacement({
+      is_current: true,
+      date: '2027-01-28',
+      detour_minutes: 10,
+      same_tech_co_visit: true,
+      conflict: { kind: 'mowing_day', date: '2027-01-28' },
+    });
+    const unpairedCand = makePlacement({
+      date: '2027-01-29',
+      detour_minutes: 0,
+      same_area_share: 1.0,
+      same_tech_co_visit: false,
+    });
+    const currentScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+    const candScore = scoreAppointmentPlacement(unpairedCand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+
+    const ranked = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [{ cand: unpairedCand, sc: candScore }],
+      threshold: 15,
+      config: CONFIG,
+    });
+    expect(ranked.qualifies).toBe(true);
+    expect(ranked.movesWithoutConflict).toBe(false);
+  });
+
+  test('coVisitPairingOk blocks Sunday, added detour, preference/capability/workload regression, and grouped units', () => {
+    const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4, same_tech_co_visit: false });
+    const baseCand = makePlacement({ date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true });
+    const curSc = { customer_preference_score: 25, default_time_score: 0, dry_time_score: 0, technician_score: 15, workload_score: 5 };
+    const goodSc = { ...curSc };
+
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc })).toBe(true);
+    // Sunday refused
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc })).toBe(false);
+    // Added detour refused
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 5 }, currentScore: curSc, candScore: goodSc })).toBe(false);
+    // Preference regression refused
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, customer_preference_score: 12.5 } })).toBe(false);
+    // Technician skill regression refused
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, technician_score: 9.75 } })).toBe(false);
+    // Workload regression refused
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 } })).toBe(false);
+    // Grouped visit refused
+    expect(coVisitPairingOk({ current: { ...current, grouped: true }, cand: baseCand, currentScore: curSc, candScore: goodSc })).toBe(false);
+  });
+
+  test('prefers same-tech co-visit slot over an unpaired slot when modeled drive savings tie', () => {
+    const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 15, same_tech_co_visit: false });
+    const unpaired = makePlacement({ date: '2027-01-27', detour_minutes: 0, same_tech_co_visit: false });
+    const paired = makePlacement({ date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true });
+
+    const currentScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
+    const ranked = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore,
+      scored: [
+        { cand: unpaired, sc: scoreAppointmentPlacement(unpaired, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) },
+        { cand: paired, sc: scoreAppointmentPlacement(paired, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) },
+      ],
+      threshold: 10,
+      config: CONFIG,
+    });
+
+    expect(ranked.qualifies).toBe(true);
+    expect(ranked.best.date).toBe('2027-01-28');
+  });
+});
+
+describe('road-check integration for same-tech co-visit pairing', () => {
+  const legs = (date) => ({
+    prev: { lat: 27.30, lng: -82.50 },
+    stop: HOME_GEO,
+    next: { lat: 27.36, lng: -82.55 },
+    date,
+    startMin: 10 * 60,
+  });
+
+  function mockTravel(detourByDate) {
+    return {
+      preload: jest.fn().mockResolvedValue(undefined),
+      lookup: jest.fn((leg) => {
+        const d = detourByDate[leg.date];
+        if (d == null) return null;
+        // Make in + out - base = d cleanly: prev->stop = d, stop->next = 10, prev->next = 10
+        if (leg.from.lat === 27.30 && leg.to.lat === HOME_GEO.lat) return { source: 'google_traffic', minutes: d };
+        return { source: 'google_traffic', minutes: 10 };
+      }),
+    };
+  }
+
+  test('passes a co-visit pairing move when Google confirms >= 0 min saving (even below 6-min ordinary floor)', async () => {
+    const current = makePlacement({
+      is_current: true, date: '2027-01-25', detour_minutes: 4, same_tech_co_visit: false, [ROAD_LEGS]: legs('2027-01-25'),
+    });
+    const cand = makePlacement({
+      date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, [ROAD_LEGS]: legs('2027-01-28'),
+    });
+    const ranked = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore: scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }),
+      scored: [{ cand, sc: scoreAppointmentPlacement(cand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }],
+      threshold: 15,
+      config: CONFIG,
+    });
+    expect(ranked.byCoVisitPairing).toBe(true);
+
+    // Real roads confirm 3 min saved (below ordinary 6-min floor, >= 0 pairing floor -> PASS).
+    const ok = await confirmOnRoads(ranked, {
+      service: BASE_SERVICE,
+      current,
+      config: CONFIG,
+      travel: mockTravel({ '2027-01-25': 3, '2027-01-28': 0 }),
+    });
+    expect(ok.qualifies).toBe(true);
+    expect(ok.byCoVisitPairing).toBe(true);
+
+    // Real roads show pairing slot ADDS 4 min (-4 saving < 0 -> REJECT).
+    const bad = await confirmOnRoads(ranked, {
+      service: BASE_SERVICE,
+      current,
+      config: CONFIG,
+      travel: mockTravel({ '2027-01-25': 2, '2027-01-28': 6 }),
+    });
+    expect(bad.qualifies).toBe(false);
+    expect(bad.roadFailed).toBe(true);
+    expect(bad.roadFloor).toBe(0);
+  });
+});

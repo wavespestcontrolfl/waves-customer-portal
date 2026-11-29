@@ -130,6 +130,7 @@ function dropNormalBest(ranked) {
     normalBestScore: _score,
     normalBestMinutesFloor: _floor,
     normalBestNeedsRoad: _needs,
+    normalBestByCoVisitPairing: _pair,
     ...rest
   } = ranked;
   return rest;
@@ -142,6 +143,7 @@ function settledProjection(ranked, row, road, rowFloor) {
     normalBestScore: row.sc,
     ...(row.byMinutes ? { normalBestMinutesFloor: rowFloor } : {}),
     ...(needsConfirmedRoad(row) ? { normalBestNeedsRoad: true } : {}),
+    ...(row.byCoVisitPairing ? { normalBestByCoVisitPairing: true } : {}),
   };
 }
 
@@ -152,10 +154,12 @@ function projectionRows(ranked) {
     sc: ranked.normalBestScore,
     gain: ranked.normalBestNeedsRoad ? 0 : 1,
     byMinutes: Boolean(ranked.normalBestMinutesFloor || ranked.normalBestNeedsRoad),
+    byCoVisitPairing: Boolean(ranked.normalBestByCoVisitPairing),
   }];
 }
 
 function projectionFloor(row, floor, ranked, ctx) {
+  if (row.byCoVisitPairing) return 0;
   if (!row.byMinutes) return floor;
   const moveRules = require('./move-rules');
   return Math.max(floor, ranked.normalBestMinutesFloor || 0, moveRules.minutesRuleFloor(ctx.service, ctx.config));
@@ -281,9 +285,11 @@ function withoutUncheckedMinutes(ranked) {
   return { ...ranked, rankedRows: rows, ranked: rows.map((row) => row.cand) };
 }
 
-// The road floor of one slot: the ordinary drive floor, or for a minutes-rule
-// slot (move-rules.js minutesRuleOk) its own minutes, whichever is higher.
+// The road floor of one slot: 0 for same-tech co-visit pairing (real roads
+// must not add drive time), else the ordinary drive floor, or for a
+// minutes-rule slot (move-rules.js minutesRuleOk) its own minutes, whichever is higher.
 function floorOfRow(row, floor, ctx) {
+  if (row.byCoVisitPairing) return 0;
   const moveRules = require('./move-rules');
   return row.byMinutes ? Math.max(floor, moveRules.minutesRuleFloor(ctx.service, ctx.config)) : floor;
 }
@@ -296,12 +302,13 @@ function settled(ranked, row, passed) {
     gain: row.gain,
     qualifies: passed,
     byMinutes: passed && !!row.byMinutes,
+    byCoVisitPairing: passed && !!row.byCoVisitPairing,
     roadFailed: !passed,
     roadUnavailable: !passed && Boolean(row.unavailable),
     // The floor the road check held this slot to (index.js noMoveReason).
     roadFloor: row.floor,
     ranked: passed ? [row.cand] : [],
-    rankedRows: passed ? [{ cand: row.cand, sc: row.sc, gain: row.gain, byMinutes: row.byMinutes }] : [],
+    rankedRows: passed ? [{ cand: row.cand, sc: row.sc, gain: row.gain, byMinutes: row.byMinutes, byCoVisitPairing: row.byCoVisitPairing }] : [],
   };
 }
 

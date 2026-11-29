@@ -144,6 +144,32 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
     && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
 }
 
+// Owner 2026-11-28 (same-tech co-visit pairing): an unpaired visit may move
+// onto a Monday-Saturday day where the SAME technician already has another
+// active visit for the same customer at the same premise (e.g. Lawn + T&S on
+// Adam, or Pest + Rodent/Termite on Tech #2) even when straight-line detour
+// savings fall below the ordinary 6-min drive floor or 15-pt score bar — as
+// long as it adds no detour (saving >= 0) and gives up no customer preference,
+// technician capability, or day workload. Separate visits/invoices stay intact.
+function coVisitPairingOk({ current, cand, currentScore, candScore }) {
+  if (!current || !cand || !isDayMove(current, cand) || current.grouped || current.detour_group_blind) return false;
+  if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true) return false;
+  if (isSundayDate(cand.date)) return false;
+  return driveSavingMinutes(current, cand) >= 0
+    && ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
+    && (Number(candScore.technician_score) || 0) >= (Number(currentScore.technician_score) || 0)
+    && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
+}
+
+// Protect an already-paired visit from ordinary optimization splitting it back
+// onto an unpaired day (zero oscillation). Forced conflict moves still bypass.
+function breaksSameTechCoVisit({ current, cand }) {
+  return Boolean(current && cand)
+    && isDayMove(current, cand)
+    && current.same_tech_co_visit === true
+    && cand.same_tech_co_visit !== true;
+}
+
 // A visit that must leave its slot whatever the score says.
 function mustMove(service, current) {
   return isUnplacedDueDate(service) || !!(current && current.conflict);
@@ -158,20 +184,29 @@ function scoreCandidateRow({ cand, sc }, index, {
   const ceilingOk = !conflict || withinConflictCeiling({ current, cand, config });
   const dayMove = isDayMove(current, cand);
   const bounceBlocked = dayMove && isBounceBackDate(recentLeftDates, cand.date);
+  const breaksCoVisit = breaksSameTechCoVisit({ current, cand });
   // Qualifies on minutes alone (no conflict to force it). A visit in conflict
   // still uses it for the move it would make once the conflict is gone (normalOk).
-  const minutesOk = normalFloorOk && gain < threshold
+  const minutesOk = !breaksCoVisit && normalFloorOk && gain < threshold
     && minutesRuleOk({ service, current, cand, currentScore, candScore: sc, gain, config });
+  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc });
+  const barOrMinutesOk = !breaksCoVisit && normalFloorOk && (gain >= threshold || minutesOk);
+  const pairingOnly = pairingOk && !barOrMinutesOk;
   const byMinutes = !forced && minutesOk;
-  const ordinaryQualifies = normalFloorOk && (gain >= threshold || minutesOk);
+  const byCoVisitPairing = !forced && pairingOnly;
+  const ordinaryQualifies = barOrMinutesOk || pairingOk;
   return {
     cand, sc, gain, index, floorOk, ceilingOk, bounceBlocked, ordinaryQualifies,
     // Would this slot move the visit with no conflict to force it?
     normalOk: !bounceBlocked && ordinaryQualifies,
     minutesOk,
+    pairingOk,
+    pairingOnly,
+    breaksCoVisit,
     saving: driveSavingMinutes(current, cand),
-    qualifies: forced ? ceilingOk : (!bounceBlocked && floorOk && (gain >= threshold || byMinutes)),
+    qualifies: forced ? ceilingOk : (!bounceBlocked && ordinaryQualifies),
     byMinutes,
+    byCoVisitPairing,
     sameDay: !dayMove,
     sunday: isSundayDate(cand.date),
   };
@@ -228,6 +263,8 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     qualifies: qualifying.length > 0,
     // The slot taken qualifies only by the minutes rule (audit + road floor).
     byMinutes: Boolean(qualifying[0] && qualifying[0].byMinutes),
+    // The slot taken qualifies via same-tech co-visit pairing (road check holds >= 0).
+    byCoVisitPairing: Boolean(qualifying[0] && qualifying[0].byCoVisitPairing),
     ...noQualifyingFlags({ qualifying, bouncedTop, top, forced, conflict, threshold }),
     // A visit in conflict that an ordinary optimization would move anyway:
     // it still moves after its overlapping partner has left.
@@ -237,16 +274,17 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     ...normalBestOf(conflict, rows, service, config),
     ranked: qualifying.map((r) => r.cand),
     // The same list with each slot's score and gain (road-check.js).
-    rankedRows: qualifying.map((r) => ({ cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.byMinutes })),
+    rankedRows: qualifying.map((r) => ({ cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.byMinutes, byCoVisitPairing: r.byCoVisitPairing })),
   };
 }
 
 // Order of qualifying slots (strict weak ordering — transitive across every
 // permutation): Sunday last (owner 2026-10-24); then bigger modeled drive
-// saving first; then `rest` (gain, encounter order).
+// saving first; then same-tech co-visit pairing on saving ties; then `rest`.
 function byBarThenSaving(a, b, _flag, rest) {
   return Number(a.sunday) - Number(b.sunday)
     || b.saving - a.saving
+    || Number(Boolean(b.cand && b.cand.same_tech_co_visit)) - Number(Boolean(a.cand && a.cand.same_tech_co_visit))
     || rest(a, b);
 }
 
@@ -262,13 +300,16 @@ function normalBestOf(conflict, rows, service, config) {
   return {
     normalBest: top.cand,
     normalBestScore: top.sc,
-    normalRankedRows: sorted.map((r) => ({ cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.minutesOk })),
+    normalRankedRows: sorted.map((r) => ({
+      cand: r.cand, sc: r.sc, gain: r.gain, byMinutes: r.minutesOk, byCoVisitPairing: r.pairingOnly,
+    })),
     ...(top.minutesOk ? { normalBestMinutesFloor: minutesRuleFloor(service, config) } : {}),
     ...(top.minutesOk && !(top.gain > 0) ? { normalBestNeedsRoad: true } : {}),
+    ...(top.pairingOnly ? { normalBestByCoVisitPairing: true } : {}),
   };
 }
 
 module.exports = {
   isUnplacedDueDate, isDayMove, driveSavingMinutes, moveGain, meetsDriveFloor, withinConflictCeiling, mustMove, rankCandidates,
-  isSundayDate, minutesRuleOk, minutesRuleFloor, ownPreferenceScore,
+  isSundayDate, minutesRuleOk, minutesRuleFloor, ownPreferenceScore, coVisitPairingOk, breaksSameTechCoVisit,
 };
