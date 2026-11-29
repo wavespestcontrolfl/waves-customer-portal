@@ -404,17 +404,45 @@ function isDirectRawAnthropicCall(node, hasAnthropicSignal) {
   return false;
 }
 
+function unwrapPromisePassthrough(expr) {
+  let cur = expr;
+  while (cur) {
+    if (cur.type === 'AwaitExpression') { cur = cur.argument; continue; }
+    if (cur.type === 'CallExpression' && (isNamedProp(cur.callee, 'catch') || isNamedProp(cur.callee, 'finally'))) {
+      cur = cur.callee.object;
+      continue;
+    }
+    if (
+      cur.type === 'CallExpression'
+      && isNamedProp(cur.callee, 'resolve')
+      && cur.callee.object?.type === 'Identifier'
+      && cur.callee.object.name === 'Promise'
+      && cur.arguments?.[0]
+    ) {
+      cur = cur.arguments[0];
+      continue;
+    }
+    break;
+  }
+  return cur;
+}
+
 function callbackReturnsRawAnthropicCall(fnNode, hasAnthropicSignal) {
   if (!fnNode || (fnNode.type !== 'ArrowFunctionExpression' && fnNode.type !== 'FunctionExpression')) return false;
   if (fnNode.body && fnNode.body.type !== 'BlockStatement') {
-    return !isSafeAnthropicCall(fnNode.body) && isDirectRawAnthropicCall(fnNode.body, hasAnthropicSignal);
+    const innerBody = unwrapPromisePassthrough(fnNode.body);
+    return !isSafeAnthropicCall(fnNode.body) && !isSafeAnthropicCall(innerBody) && isDirectRawAnthropicCall(innerBody, hasAnthropicSignal);
   }
   let returnsRaw = false;
   walkAst(fnNode.body, (inner) => {
     if (returnsRaw) return false;
     if (inner !== fnNode && FUNC_NODE_TYPES.has(inner.type)) return false;
     if (inner.type === 'ReturnStatement' && inner.argument && !isSafeAnthropicCall(inner.argument)) {
-      if (isDirectRawAnthropicCall(inner.argument, hasAnthropicSignal)) { returnsRaw = true; return false; }
+      const unwrapped = unwrapPromisePassthrough(inner.argument);
+      if (!isSafeAnthropicCall(unwrapped) && isDirectRawAnthropicCall(unwrapped, hasAnthropicSignal)) {
+        returnsRaw = true;
+        return false;
+      }
     }
     return undefined;
   });
@@ -422,7 +450,7 @@ function callbackReturnsRawAnthropicCall(fnNode, hasAnthropicSignal) {
 }
 
 function isRawAnthropicCall(node, hasAnthropicSignal) {
-  const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
+  const expr = unwrapPromisePassthrough(node);
   if (!expr || expr.type !== 'CallExpression') return false;
   if (isDirectRawAnthropicCall(expr, hasAnthropicSignal)) return true;
   const isLedger = (expr.callee?.type === 'Identifier' && expr.callee.name === 'ledgerCall')
@@ -466,11 +494,23 @@ function findBindingScope(scopes, name) {
   return scopes[scopes.length - 1];
 }
 
-function lookupLocalFn(scopes, name) {
+function lookupLocalFnEntry(scopes, name) {
   for (let i = scopes.length - 1; i >= 0; i -= 1) {
-    if (scopes[i].localFns.has(name)) return scopes[i].localFns.get(name);
+    if (scopes[i].localFns.has(name)) {
+      const node = scopes[i].localFns.get(name);
+      return node ? { node, depth: i + 1 } : null;
+    }
   }
   return null;
+}
+
+function capturedRawSignature(capturedScopes) {
+  const parts = [];
+  for (let i = 0; i < capturedScopes.length; i += 1) {
+    for (const [k, v] of capturedScopes[i].rawResponses.entries()) if (v) parts.push(`${i}:R:${k}`);
+    for (const [k, v] of capturedScopes[i].rawContentArrays.entries()) if (v) parts.push(`${i}:C:${k}`);
+  }
+  return parts.sort().join(',');
 }
 
 function lookupScopeFlag(scopes, kind, name) {
@@ -482,7 +522,8 @@ function lookupScopeFlag(scopes, kind, name) {
 
 function isRawResponseExpr(expr, scopes, hasAnthropicSignal) {
   if (!expr || isSafeAnthropicCall(expr)) return false;
-  if (expr.type === 'AwaitExpression') return isRawResponseExpr(expr.argument, scopes, hasAnthropicSignal);
+  const unwrapped = unwrapPromisePassthrough(expr);
+  if (unwrapped !== expr) return isRawResponseExpr(unwrapped, scopes, hasAnthropicSignal);
   if (isRawAnthropicCall(expr, hasAnthropicSignal)) return true;
   if (expr.type === 'ConditionalExpression') {
     return isRawResponseExpr(expr.consequent, scopes, hasAnthropicSignal) || isRawResponseExpr(expr.alternate, scopes, hasAnthropicSignal);
@@ -499,7 +540,8 @@ function isRawResponseExpr(expr, scopes, hasAnthropicSignal) {
 
 function isRawContentExpr(expr, scopes, hasAnthropicSignal) {
   if (!expr) return false;
-  if (expr.type === 'AwaitExpression') return isRawContentExpr(expr.argument, scopes, hasAnthropicSignal);
+  const unwrapped = unwrapPromisePassthrough(expr);
+  if (unwrapped !== expr) return isRawContentExpr(unwrapped, scopes, hasAnthropicSignal);
   if (expr.type === 'ConditionalExpression') {
     return isRawContentExpr(expr.consequent, scopes, hasAnthropicSignal) || isRawContentExpr(expr.alternate, scopes, hasAnthropicSignal);
   }
@@ -793,8 +835,9 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const walkHelperCall = (callNode) => {
     if (callNode.callee?.type !== 'Identifier') return;
-    const fnNode = lookupLocalFn(scopes, callNode.callee.name);
-    if (!fnNode) return;
+    const entry = lookupLocalFnEntry(scopes, callNode.callee.name);
+    if (!entry) return;
+    const fnNode = entry.node;
     const tainted = [];
     (callNode.arguments || []).forEach((arg, idx) => {
       const param = fnNode.params?.[idx];
@@ -802,15 +845,16 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       if (isRawResponseExpr(arg, scopes, hasAnthropicSignal)) tainted.push({ name: param.name, kind: 'rawResponses' });
       else if (isRawContentExpr(arg, scopes, hasAnthropicSignal)) tainted.push({ name: param.name, kind: 'rawContentArrays' });
     });
-    if (!tainted.length) return;
-    const sig = tainted.map((t) => `${t.name}=${t.kind}`).join(',');
+    const captured = cloneScopes(scopes.slice(0, entry.depth));
+    const capSig = capturedRawSignature(captured);
+    if (!tainted.length && !capSig) return;
+    const sig = `${tainted.map((t) => `${t.name}=${t.kind}`).join(',')}|${capSig}`;
     if (markHelperChecked(checkedHelperArgs, fnNode, sig)) return;
-    const isolated = cloneScopes(scopes);
     const fnScope = newAnthropicScope(true);
-    isolated.push(fnScope);
+    captured.push(fnScope);
     for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
     for (const t of tainted) fnScope[t.kind].set(t.name, true);
-    runIsolatedFnBody(isolated, null, fnNode.body);
+    runIsolatedFnBody(captured, null, fnNode.body);
   };
 
   const walkFunction = (node) => {
@@ -1389,7 +1433,64 @@ function checkCronTimezone(file, src, ast) {
     }
   };
 
+  const walkCronLogical = (node) => {
+    walk(node.left);
+    const before = cloneCronScopes(scopes);
+    const right = walkCronInScopes(node.right, cloneCronScopes(before));
+    scopes = joinCronScopes(before, right);
+  };
+
+  const walkCronTry = (node) => {
+    const before = cloneCronScopes(scopes);
+    const tryOut = walkCronInScopes(node.block, cloneCronScopes(before));
+    let next = tryOut;
+    if (node.handler) {
+      const catchOut = walkCronInScopes(node.handler, joinCronScopes(before, tryOut));
+      next = joinCronScopes(tryOut, catchOut);
+    }
+    scopes = node.finalizer ? walkCronInScopes(node.finalizer, next) : next;
+  };
+
+  const walkCronSwitch = (node) => {
+    walk(node.discriminant);
+    const before = cloneCronScopes(scopes);
+    let merged = cloneCronScopes(before);
+    for (const c of node.cases || []) {
+      if (c.test) walkCronInScopes(c.test, cloneCronScopes(before));
+      const caseOut = walkCronInScopes({ type: 'BlockStatement', body: c.consequent || [] }, cloneCronScopes(before));
+      merged = joinCronScopes(merged, caseOut.slice(0, before.length));
+    }
+    scopes = merged;
+  };
+
+  const walkCronLoop = (node) => {
+    const hasLoopScope = node.type !== 'WhileStatement' && node.type !== 'DoWhileStatement';
+    if (hasLoopScope) scopes.push(newCronScope(false));
+    try {
+      for (const part of [node.init, node.right, node.left, node.test]) if (part) walk(part);
+      const before = cloneCronScopes(scopes);
+      const bodyOut = walkCronInScopes(node.body, cloneCronScopes(before));
+      const joined = joinCronScopes(before, bodyOut);
+      if (node.update) walkCronInScopes(node.update, cloneCronScopes(joined));
+      scopes = joined;
+    } finally {
+      if (hasLoopScope) scopes.pop();
+    }
+  };
+
   const walkCronAssignment = (node) => {
+    if (node.operator === '&&=' || node.operator === '||=' || node.operator === '??=') {
+      const before = cloneCronScopes(scopes);
+      const right = walkCronInScopes(node.right, cloneCronScopes(before));
+      scopes = joinCronScopes(before, right);
+      if (node.left?.type === 'Identifier') {
+        const rightKind = evalCronKind(node.right, right);
+        if (rightKind) findCronOwnerScope(scopes, node.left.name).bindings.set(node.left.name, rightKind);
+      } else if (node.left) {
+        walk(node.left);
+      }
+      return;
+    }
     walk(node.right);
     if (node.operator === '=') {
       recordCronBinding(node.left, evalCronKind(node.right, scopes), scopes, true);
@@ -1403,6 +1504,10 @@ function checkCronTimezone(file, src, ast) {
     ClassPrivateProperty: walkCronClassProp,
     IfStatement: walkCronIf,
     ConditionalExpression: walkCronIf,
+    LogicalExpression: walkCronLogical,
+    TryStatement: walkCronTry,
+    SwitchStatement: walkCronSwitch,
+    DoWhileStatement: walkCronLoop,
     VariableDeclaration: walkCronVarDecl,
     AssignmentExpression: walkCronAssignment,
   };
@@ -1412,11 +1517,7 @@ function checkCronTimezone(file, src, ast) {
     if (FUNC_NODE_TYPES.has(node.type)) { walkCronFunction(node); return; }
     if (SCOPE_BLOCK_TYPES.has(node.type)) { walkCronBlock(node); return; }
     if (cronHandlers[node.type]) { cronHandlers[node.type](node); return; }
-    if (LOOP_NODE_TYPES.has(node.type) && node.type !== 'WhileStatement') {
-      scopes.push(newCronScope(false));
-      try { visitChildren(node); } finally { scopes.pop(); }
-      return;
-    }
+    if (LOOP_NODE_TYPES.has(node.type)) { walkCronLoop(node); return; }
     if (node.type === 'CallExpression' && evalCronKind(node.callee, scopes) === 'schedule') {
       if (!inlineObjectHasEtTimezone(node.arguments[2])) {
         const line = node.loc?.start?.line || 1;

@@ -1011,6 +1011,72 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Promise .catch() and .finally() handlers preserve raw vs safe response origins.
+      expect(ruleIds('server/services/promise-catch-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] }).catch((err) => {
+            throw err;
+          });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/promise-finally-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const pending = client.messages.create({ model: 'x', messages: [] });
+          const response = await pending.finally(() => {});
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/promise-catch-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const response = await createDeepMessage(client, {}).catch((err) => {
+            throw err;
+          });
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // Zero-arg local helpers reanalyze captured enclosing raw response origins at call time.
+      expect(ruleIds('server/services/captured-helper-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let response;
+          function read() {
+            return response.content[0].text;
+          }
+          response = await client.messages.create({ model: 'x', messages: [] });
+          return read();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/captured-helper-shadow-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, flag) {
+          const response = await createDeepMessage(client, {});
+          function read() {
+            return response.content[0].text;
+          }
+          if (flag) {
+            const response = await client.messages.create({ model: 'x', messages: [] });
+            console.log(response.id);
+            return read();
+          }
+          return null;
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -1080,6 +1146,27 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         schedule('0 8 * * *', () => {});
         module.exports = H;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-short-circuit-reassign.js', `
+        let schedule = require('node-cron').schedule;
+        const override = false;
+        override && (schedule = () => {});
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-logical-assign-reassign.js', `
+        let schedule = require('node-cron').schedule;
+        schedule &&= () => {};
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-try-catch-reassign.js', `
+        let schedule = require('node-cron').schedule;
+        try {
+          schedule = () => {};
+        } catch (e) {}
+        schedule('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
