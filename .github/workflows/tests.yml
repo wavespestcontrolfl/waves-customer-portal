@@ -1212,7 +1212,7 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             # --no-renames: a rename is listed as its old path AND its new one, so
             # moving a build input into a skip-safe directory still builds.
-            files=$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD" || true)
+            files=$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD") || files=""
           elif [ "$EVENT_NAME" = "push" ]; then
             # Compare against the last SUCCESSFUL main tests run (never a failed run
             # or PUSH_BEFORE on API error) so a broken native build or cancelled
@@ -1223,7 +1223,7 @@ jobs:
               && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
               && git cat-file -e "${base_sha}^{commit}" 2>/dev/null \
               && git merge-base --is-ancestor "$base_sha" "$PUSH_AFTER" 2>/dev/null; then
-              files=$(git diff --name-only --no-renames "${base_sha}..${PUSH_AFTER}" || true)
+              files=$(git diff --name-only --no-renames "${base_sha}..${PUSH_AFTER}") || files=""
             fi
           fi
           if [ -n "$files" ]; then
