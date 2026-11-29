@@ -70,8 +70,13 @@ function matchedSecond(matchedAt) {
   return Math.floor(matchedAt.getTime() / 1000);
 }
 
+const ET_TIMEZONE = 'America/New_York';
+
 function schedule(expression, task, options) {
-  const opts = { recoverMissedExecutions: true, ...options };
+  if (options && options.timezone !== undefined && options.timezone !== ET_TIMEZONE) {
+    throw new Error(`scheduled-cron: timezone must be '${ET_TIMEZONE}' (got ${JSON.stringify(options.timezone)})`);
+  }
+  const opts = { recoverMissedExecutions: true, ...options, timezone: ET_TIMEZONE };
   const nowInZone = wallClock(opts.timezone);
   let lastSecond = null;
   return nodeCron.schedule(
