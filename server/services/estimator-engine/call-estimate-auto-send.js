@@ -263,8 +263,11 @@ function callExtractionBlocksSend(callRow) {
   if (['spam_discarded', 'wrong_number_closed'].includes(String(callRow.disposition || ''))) {
     return 'call_closed_spam_or_wrong_number';
   }
+  // Honor recorded opt-outs from ANY stored extraction, valid or schema_failed
+  // (matches server/utils/call-dnc.js: an unrelated schema error must never
+  // bypass a recorded do-not-contact veto).
   const v1 = parseJsonObject(callRow.ai_extraction);
-  const v2 = callRow.v2_extraction_status === 'valid' ? parseJsonObject(callRow.ai_extraction_enriched) : {};
+  const v2 = parseJsonObject(callRow.ai_extraction_enriched);
   const extractions = [v1, v2];
   if (extractions.some((x) => x.consent?.do_not_contact_request === true || x.do_not_contact_request === true)) {
     return 'do_not_contact_requested';

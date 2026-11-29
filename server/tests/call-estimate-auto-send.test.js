@@ -283,6 +283,24 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
     });
     expect(reprocRes).toMatchObject({ scanned: 1, sent: 0, blocked: 0, skipped: 1 });
 
+    // Schema-failed V2 extraction with recorded do_not_contact_request still vetoes delivery
+    const dncSchemaFail = makeFakeDb({
+      callRow: {
+        id: 'call-1',
+        created_at: '2026-12-01T09:50:00Z',
+        customer_id: 'cust-1',
+        disposition: 'estimate_send',
+        v2_extraction_status: 'schema_failed',
+        ai_extraction_enriched: { consent: { do_not_contact_request: true } },
+      },
+    });
+    const dncRes = await processCallEstimateAutoSendBatch({
+      database: dncSchemaFail.dbi, now,
+      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 240, staleClaimMinutes: 30, limit: 10, sendMethod: 'email' },
+      sendEstimateNow,
+    });
+    expect(dncRes).toMatchObject({ scanned: 1, sent: 0, blocked: 1 });
+
     // Clean pass succeeds and protects sent status on metadata DB failure
     const metaErrDb = makeFakeDb({ throwOnPostSendMeta: true });
     const metaRes = await processCallEstimateAutoSendBatch({
