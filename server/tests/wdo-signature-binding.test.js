@@ -904,4 +904,52 @@ describe('WDO signature content binding', () => {
       });
     });
   });
+
+  test('POST wdo-signature rejects concurrent findings or project_date edits instead of rebinding the signature (409 wdo_content_changed)', async () => {
+    const initial = wdoProject({
+      project_date: '2026-06-10',
+      findings: { wdo_finding: 'No visible signs of WDO observed' },
+    });
+    const concurrentRows = [
+      {
+        ...initial,
+        findings: { wdo_finding: 'Visible evidence of WDO observed', live_wdo: 'Subterranean termites at garage door' },
+      },
+      {
+        ...initial,
+        project_date: '2026-06-11',
+      },
+    ];
+
+    for (const lockedRow of concurrentRows) {
+      const projectRead = chain({ first: jest.fn().mockResolvedValue(initial) });
+      const colInfo = chain();
+      const lockRead = chain({ first: jest.fn().mockResolvedValue(lockedRow) });
+      const sigUpdate = chain();
+      const projectQueries = [projectRead, colInfo, lockRead, sigUpdate];
+      db.mockImplementation((table) => {
+        if (table === 'projects') return projectQueries.shift();
+        if (table === 'technicians') {
+          return chain({
+            whereRaw: jest.fn().mockReturnThis(),
+            whereIn: jest.fn().mockReturnThis(),
+            select: jest.fn().mockResolvedValue([]),
+          });
+        }
+        return chain({ first: jest.fn().mockResolvedValue(null), select: jest.fn().mockResolvedValue([]) });
+      });
+
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects/project-1/wdo-signature`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech-1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ signature: PNG_DATA_URL, signer_name: 'Adam Benetti', signer_id_card: 'JF000000' }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(409);
+        expect(body.code).toBe('wdo_content_changed');
+        expect(sigUpdate.update).not.toHaveBeenCalled();
+      });
+    }
+  });
 });

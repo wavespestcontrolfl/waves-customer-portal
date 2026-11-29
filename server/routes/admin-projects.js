@@ -5416,25 +5416,35 @@ router.post('/:id/wdo-signature', requireTechOrAdmin, async (req, res, next) => 
         // Same lock/guard as photo mutations — including the crashed-claim
         // recovery, so a dead send can't block re-signing indefinitely.
         // Also lock findings + project_date so a concurrent edit cannot race
-        // past the Section 2 check or leave a mismatched content_hash.
+        // past the Section 2 check or bind this signature to unseen changes.
         const locked = await lockProjectForPhotoMutation(
           project,
           trx,
           'the signature',
           ['wdo_signature', 'delivery_status', 'project_type', 'findings', 'project_date'],
         );
-        if (locked?.findings !== undefined) {
-          const lockedSectionTwo = wdoSectionTwoContradiction(locked) || wdoCoreFindingsIncomplete(locked);
+        if (locked && (locked.findings !== undefined || locked.project_date !== undefined)) {
+          const lockedSnapshot = {
+            ...project,
+            ...(locked.findings !== undefined ? { findings: locked.findings } : {}),
+            ...(locked.project_date !== undefined ? { project_date: locked.project_date } : {}),
+          };
+          if (wdoContentHash(lockedSnapshot, feeValues) !== signature.content_hash) {
+            throw Object.assign(
+              new Error('Report findings or inspection date changed while signing — reload, review the updated report, and sign again.'),
+              { code: 'wdo_content_changed' },
+            );
+          }
+          const lockedSectionTwo = wdoSectionTwoContradiction(lockedSnapshot) || wdoCoreFindingsIncomplete(lockedSnapshot);
           if (lockedSectionTwo) {
             throw Object.assign(new Error(lockedSectionTwo), { code: 'wdo_section_two_invalid' });
           }
-          signature.content_hash = wdoContentHash(locked, feeValues);
         }
         signature.photo_set_hash = wdoPhotoSetHash(await loadWdoAddendumPhotoRows(project, trx));
         await trx('projects').where({ id: project.id }).update({ wdo_signature: JSON.stringify(signature), updated_at: db.fn.now() });
       });
     } catch (e) {
-      if (e.code === 'send_in_progress') return res.status(409).json({ error: e.message, code: e.code });
+      if (e.code === 'send_in_progress' || e.code === 'wdo_content_changed') return res.status(409).json({ error: e.message, code: e.code });
       if (e.code === 'wdo_section_two_invalid') return res.status(422).json({ error: e.message, code: e.code });
       throw e;
     }
