@@ -26,6 +26,7 @@ function CashStat({ label, value, sub, alert = false }) {
 export default function CashRunwayCard({ data }) {
   if (!data || !data.opening) return <EmptyState>Cash forecast unavailable</EmptyState>;
   const bankUsd = data.opening.bank_usd;
+  const openingKnown = bankUsd != null;
   const cardOwed = data.opening.card_owed_usd;
   const lowBooked = data.lowest?.booked;
   const lowExpected = data.lowest?.expected;
@@ -36,8 +37,8 @@ export default function CashRunwayCard({ data }) {
         <CashStat
           label="Checking Balance"
           value={fmtSignedMoney(bankUsd)}
-          sub={data.opening.partial ? "partial bank feed" : "live bank pool"}
-          alert={bankUsd != null && bankUsd < 0}
+          sub={openingKnown ? (data.opening.partial ? "partial bank feed" : "live bank pool") : "bank feed unavailable"}
+          alert={openingKnown && bankUsd < 0}
         />
         <CashStat
           label="Card Balance Owed"
@@ -45,29 +46,37 @@ export default function CashRunwayCard({ data }) {
           sub="open credit card balance"
         />
         <CashStat
-          label="13-Wk Low (Booked)"
+          label={openingKnown ? "13-Wk Low (Booked)" : "13-Wk Net Low (Booked)"}
           value={fmtSignedMoney(lowBooked?.usd)}
-          sub={lowBooked?.week_start ? `week of ${lowBooked.week_start}` : "booked work only"}
-          alert={lowBooked?.usd != null && lowBooked.usd < 0}
+          sub={
+            !openingKnown
+              ? "net cash change · opening balance unknown"
+              : lowBooked?.week_start
+                ? `week of ${lowBooked.week_start}`
+                : "booked work only"
+          }
+          alert={openingKnown && lowBooked?.usd != null && lowBooked.usd < 0}
         />
         <CashStat
-          label="13-Wk Low (Expected)"
+          label={openingKnown ? "13-Wk Low (Expected)" : "13-Wk Net Low (Expected)"}
           value={fmtSignedMoney(lowExpected?.usd)}
           sub={
-            lowExpected?.week_start
-              ? `week of ${lowExpected.week_start}`
-              : data.expected_available === false
-                ? "needs prior-year receipts"
-                : "booked + seasonal new work"
+            !openingKnown
+              ? "net cash change · opening balance unknown"
+              : lowExpected?.week_start
+                ? `week of ${lowExpected.week_start}`
+                : data.expected_available === false
+                  ? "needs prior-year receipts"
+                  : "booked + seasonal new work"
           }
-          alert={lowExpected?.usd != null && lowExpected.usd < 0}
+          alert={openingKnown && lowExpected?.usd != null && lowExpected.usd < 0}
         />
       </div>
       <div className="mt-2.5 flex items-center justify-between gap-2 text-ui-caption text-ink-secondary">
         <span className="u-nums">
           {data.window_end ? `13-week window through ${data.window_end}` : "13-week rolling cash forecast"}
         </span>
-        <Link to="/admin/banking?tab=cash-forecast" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline">
+        <Link to="/admin/banking?tab=forecast" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline">
           Open cash forecast →
         </Link>
       </div>

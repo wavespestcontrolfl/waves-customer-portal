@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 const { cacheRoute } = require('../utils/route-cache');
 const featureGates = require('../config/feature-gates');
@@ -2692,6 +2693,24 @@ router.get('/organic-traffic', dashboardCache, async (_req, res, next) => {
   try {
     const { computeOrganicTraffic } = require('../services/dashboard-organic-traffic');
     res.json(await computeOrganicTraffic());
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dashboard/cash-runway — 10-min cached owner-only 13-week
+// cash runway summary so 60s dashboard refreshes never hammer Plaid/Stripe.
+router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res, next) => {
+  try {
+    const { loadForecastInput } = require('../services/cash-forecast/load');
+    const { computeForecast } = require('../services/cash-forecast/engine');
+    const forecast = computeForecast(await loadForecastInput());
+    res.json({
+      fetched_at: new Date().toISOString(),
+      today: forecast.today,
+      window_end: forecast.window_end,
+      opening: forecast.opening,
+      expected_available: forecast.expected_available,
+      lowest: forecast.lowest,
+    });
   } catch (err) { next(err); }
 });
 

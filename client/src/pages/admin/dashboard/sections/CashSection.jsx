@@ -24,9 +24,11 @@ function PrepaidAndDraftsTile({ staleDrafts, buyerView }) {
       : "—";
   const label = prepaid != null ? "Prepaid Owed" : "Stale Draft Invoices";
   const sub = prepaid != null
-    ? hasDrafts
-      ? `${draftCount} unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`
-      : "unearned prepay · 0 stale drafts"
+    ? draftCount == null
+      ? "unearned prepay · draft count unavailable"
+      : hasDrafts
+        ? `${draftCount} unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`
+        : "unearned prepay · 0 stale drafts"
     : draftCount != null
       ? `${draftCount} unsent 3+ days · invisible to dunning`
       : "unavailable";

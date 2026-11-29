@@ -27,10 +27,10 @@ function ReportQualityTile({ reportEngagement }) {
   const openNote = openRate != null ? `${openRate}% reports opened` : "report opens unavailable";
   return (
     <KpiTile
-      label="14d Re-Service"
+      label="14d Re-Service (30d)"
       n={visits || null}
       value={rate != null ? `${rate}%` : "—"}
-      sub={visits > 0 ? `${reserviced}/${visits} visits · ${openNote}` : openNote}
+      sub={visits > 0 ? `${reserviced}/${visits} visits (last 30d) · ${openNote}` : `${openNote} · last 30d`}
       alert={rate != null && visits >= 5 && rate >= 5}
       chart={{ kind: "gauge", value: rate, max: 15 }}
     />

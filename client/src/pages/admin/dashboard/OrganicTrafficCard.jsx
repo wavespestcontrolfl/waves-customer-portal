@@ -46,7 +46,7 @@ function Ga4Block({ ga4 }) {
         <DeltaTag delta={ga4.sessionsDeltaPct} />
       </div>
       <div className="mt-1 text-ui-caption text-ink-secondary u-nums">
-        {fmtInt(ga4.users)} users · {fmtInt(ga4.conversions)} conversions · {fmtInt(ga4.pageviews)} views
+        {fmtInt(ga4.users)} user-days · {fmtInt(ga4.conversions)} conversions · {fmtInt(ga4.pageviews)} views
       </div>
     </div>
   );
