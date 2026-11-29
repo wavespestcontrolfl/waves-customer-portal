@@ -145,7 +145,7 @@ function byline(note) {
   return `Updated ${when}${note.updatedByFirstName ? ` by ${note.updatedByFirstName}` : ''}`;
 }
 
-function NoteEditor({ draft, setDraft, state, onSave, onCancel, dictation, dictationPending }) {
+function NoteEditor({ draft, setDraft, state, onSave, onCancel, dictation, onToggleMic, micButtonRef, dictationPending }) {
   const over = draft.length > MAX;
   const saveBlocked = state.busy || over || dictationPending;
   const micBusy = dictation.uploading;
@@ -169,8 +169,9 @@ function NoteEditor({ draft, setDraft, state, onSave, onCancel, dictation, dicta
         </button>
         {dictation.supported && (
           <button
+            ref={micButtonRef}
             type="button"
-            onClick={dictation.toggle}
+            onClick={onToggleMic}
             disabled={state.busy || micBusy}
             aria-pressed={dictation.listening}
             aria-busy={micBusy || undefined}
@@ -203,7 +204,7 @@ function Conflict({ note, onKeep, onCancel }) {
   );
 }
 
-function NoteReadView({ note, onEdit, onSpeak, canSpeak }) {
+function NoteReadView({ note, onEdit, onSpeak, canSpeak, speakDisabled }) {
   return (
     <>
       {note ? (
@@ -214,9 +215,9 @@ function NoteReadView({ note, onEdit, onSpeak, canSpeak }) {
       ) : <p style={lineStyle}>No note yet.</p>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
         {canSpeak && (
-          <button type="button" onClick={onSpeak} style={primaryBtn}>
+          <button type="button" onClick={onSpeak} disabled={speakDisabled} style={{ ...primaryBtn, opacity: speakDisabled ? 0.6 : 1 }}>
             <MicGlyph />
-            <span>Speak note</span>
+            <span>{speakDisabled ? 'Transcribing…' : 'Speak note'}</span>
           </button>
         )}
         <button type="button" onClick={onEdit} style={quietBtn}>{note ? 'Edit' : 'Add note'}</button>
@@ -259,19 +260,28 @@ const noteRoute = (picked, pin, fed, path, serviceId) => {
   return !fed && serviceId ? visitNotePath(serviceId) : null;
 };
 
-function useHomeNoteDictation({ customerId, serviceId, pinRef, onSpoken }) {
+function useHomeNoteDictation({ customerId, serviceId, pinRef, editSessionRef, onSpoken }) {
+  const micButtonRef = useRef(null);
+  // Each started recording binds to the exact edit session that launched it, so a cancelled upload's
+  // late transcript can never append into a freshly reopened editor for the same customer.
+  const recordingSessionRef = useRef(0);
+  const sameEditSession = useCallback(
+    () => Boolean(pinRef.current && editSessionRef.current > 0 && editSessionRef.current === recordingSessionRef.current),
+    [pinRef, editSessionRef],
+  );
   const dictationContext = useMemo(() => {
     if (!customerId && !serviceId) return undefined;
     return { ...(customerId ? { customerId } : {}), ...(serviceId ? { serviceId } : {}) };
   }, [customerId, serviceId]);
   const appendDictated = useCallback((spoken) => {
-    if (!pinRef.current) return;
+    if (!sameEditSession()) return;
     onSpoken(spoken);
-  }, [pinRef, onSpoken]);
+  }, [sameEditSession, onSpoken]);
   const dictation = useSpeechDictation(appendDictated, {
     uploadServiceId: serviceId || undefined,
     dictationContext,
-    resendWanted: () => Boolean(pinRef.current),
+    micRef: micButtonRef,
+    resendWanted: sameEditSession,
   });
   const pending = Boolean(dictation.starting || dictation.uploading || (dictation.mode === 'upload' && dictation.listening));
   const pendingId = useId();
@@ -280,15 +290,23 @@ function useHomeNoteDictation({ customerId, serviceId, pinRef, onSpoken }) {
     return () => setDictationPending(pendingId, false);
   }, [pending, pendingId]);
   useEscapeCancelRecording(Boolean(dictation.recording && typeof dictation.abandon === 'function'), dictation.abandon);
+  const toggleMic = useCallback((event) => {
+    if (dictation.uploading) return;
+    if (!dictation.listening && !dictation.starting) {
+      recordingSessionRef.current = editSessionRef.current;
+    }
+    dictation.toggle(event);
+  }, [dictation, editSessionRef]);
   const stopRef = useRef(() => {});
   stopRef.current = () => {
+    recordingSessionRef.current = 0;
     if (dictation.recording && typeof dictation.abandon === 'function') dictation.abandon();
     else if (dictation.listening || dictation.starting) dictation.cancel();
   };
-  return { dictation, pending, stopRef };
+  return { dictation, pending, stopRef, toggleMic, micButtonRef };
 }
 
-function HomeNoteBody({ load, shownDraft, setDraft, state, read, startEdit, startSpeak, save, cancelEdit, keepMine, dictation, dictationPending }) {
+function HomeNoteBody({ load, shownDraft, setDraft, state, read, startEdit, startSpeak, save, cancelEdit, keepMine, dictation, onToggleMic, micButtonRef, dictationPending }) {
   return (
     <>
       {load.status === 'loading' && <p style={lineStyle}>Loading…</p>}
@@ -298,7 +316,7 @@ function HomeNoteBody({ load, shownDraft, setDraft, state, read, startEdit, star
         </p>
       )}
       {load.status === 'ready' && shownDraft === null && (
-        <NoteReadView note={load.note} onEdit={startEdit} onSpeak={startSpeak} canSpeak={Boolean(dictation.supported)} />
+        <NoteReadView note={load.note} onEdit={startEdit} onSpeak={startSpeak} canSpeak={Boolean(dictation.supported)} speakDisabled={Boolean(dictation.uploading)} />
       )}
       {shownDraft !== null && (
         <NoteEditor
@@ -308,6 +326,8 @@ function HomeNoteBody({ load, shownDraft, setDraft, state, read, startEdit, star
           onSave={save}
           onCancel={cancelEdit}
           dictation={dictation}
+          onToggleMic={onToggleMic}
+          micButtonRef={micButtonRef}
           dictationPending={dictationPending}
         />
       )}
@@ -331,11 +351,15 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   const route = noteRoute(picked, livePin, fed, path, serviceId);
   const pinRef = useRef(null);
   pinRef.current = livePin;
+  const editSessionCounterRef = useRef(0);
+  const editSessionRef = useRef(0);
+  const prevSourceRef = useRef({ fed, path, serviceId });
   const onSpoken = useCallback((spoken) => setDraft((prev) => appendHomeNoteText(prev, spoken)), []);
-  const { dictation, pending: dictationPending, stopRef: stopDictationRef } = useHomeNoteDictation({
+  const { dictation, pending: dictationPending, stopRef: stopDictationRef, toggleMic, micButtonRef } = useHomeNoteDictation({
     customerId: livePin?.customerId || load.customerId || null,
     serviceId: serviceId || picked?.id || null,
     pinRef,
+    editSessionRef,
     onSpoken,
   });
   const read = useCallback(() => {
@@ -345,15 +369,22 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   useEffect(() => { if (!fed && request && route) read(); }, [fed, request, route, read]);
   const { note: pickedNote, customerId: pickedCustomer = null, answer } = picked || {};
   useEffect(() => { if (answer !== undefined) setLoad({ status: 'ready', note: pickedNote, customerId: pickedCustomer }); }, [answer]);
+  // Stop dictation unconditionally when dropping the draft: `livePin` (and `pinRef`) may already have
+  // gone null during render when the Visit Brief changes stop or customer mid-recording.
   const dropDraft = useCallback(() => {
-    if (pinRef.current) stopDictationRef.current();
+    editSessionRef.current = 0;
+    stopDictationRef.current();
     setDraft(null);
     setPin(null);
     setState(IDLE);
   }, [stopDictationRef]);
   useEffect(() => { if (movedToOtherCustomer(livePin, pickedCustomer)) dropDraft(); }, [pickedCustomer, livePin, dropDraft]);
   useEffect(() => { if (pin && !livePin) dropDraft(); }, [pin, livePin, stopKey, wrongCustomer, pinMoved, dropDraft]);
-  useEffect(() => { if (!fed) dropDraft(); }, [fed, path, dropDraft]);
+  useEffect(() => {
+    const prev = prevSourceRef.current;
+    prevSourceRef.current = { fed, path, serviceId };
+    if (!fed && (prev.fed !== fed || prev.path !== path || prev.serviceId !== serviceId)) dropDraft();
+  }, [fed, path, serviceId, dropDraft]);
 
   async function save() {
     if (state.busy || !livePin || dictationPending) return;
@@ -363,6 +394,7 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
     try {
       const out = await request(saveRouteFor(services, currentPin), { method: 'PUT', body: JSON.stringify({ body: draft, expectedNoteId: currentPin.noteId, expectedRevision: currentPin.revision, expectedCustomerId: currentPin.customerId }) });
       if (pinRef.current !== currentPin) return;
+      editSessionRef.current = 0;
       setLoad({ status: 'ready', note: confirmedNote(out), customerId: currentPin.customerId });
       setDraft(null);
       setPin(null);
@@ -374,15 +406,17 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
     }
   }
   const startEdit = () => {
+    editSessionCounterRef.current += 1;
+    editSessionRef.current = editSessionCounterRef.current;
     const nextPin = pinFor(route, stopKey, load, picked && picked.id);
     pinRef.current = nextPin;
     setPin(nextPin);
     setDraft(load.note?.body || '');
     setState(IDLE);
   };
-  const startSpeak = () => { startEdit(); dictation.toggle(); };
+  const startSpeak = (event) => { startEdit(); toggleMic(event); };
   const keepMine = () => { setPin(repinned(livePin, state.conflict.note)); setLoad({ ...load, note: state.conflict.note }); setState(IDLE); };
-  const cancelEdit = () => { stopDictationRef.current(); if (state.conflict) setLoad({ ...load, note: state.conflict.note }); setDraft(null); setPin(null); setState(IDLE); };
+  const cancelEdit = () => { editSessionRef.current = 0; stopDictationRef.current(); if (state.conflict) setLoad({ ...load, note: state.conflict.note }); setDraft(null); setPin(null); setState(IDLE); };
 
   if (!request || !route || load.status === 'none') return load.message ? <p style={lineStyle}>{load.message}</p> : null;
   const headingStyle = framed ? { ...labelStyle, margin: '0 0 6px' } : labelStyle;
@@ -401,6 +435,8 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
         cancelEdit={cancelEdit}
         keepMine={keepMine}
         dictation={dictation}
+        onToggleMic={toggleMic}
+        micButtonRef={micButtonRef}
         dictationPending={dictationPending}
       />
     </div>

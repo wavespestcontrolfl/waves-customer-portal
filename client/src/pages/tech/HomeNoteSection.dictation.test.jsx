@@ -102,4 +102,77 @@ describe('HomeNoteSection voice dictation', () => {
     expect(abandon).toHaveBeenCalled();
     expect(screen.queryByTestId('home-note-editor')).toBeNull();
   });
+
+  it('abandons active recording when Visit Brief stopKey or customer changes mid-recording', () => {
+    const abandon = vi.fn();
+    resetSpeech({ listening: true, recording: true, abandon });
+    const request = vi.fn();
+    const s1 = [{ id: 'svc-1', status: 'scheduled', customer_id: 'cust-1' }];
+    const b1 = { 'svc-1': { brief: { homeNote: { note: NOTE, customerId: 'cust-1' } } } };
+    const { rerender } = render(
+      <HomeNoteSection request={request} stopKey="stop-1" services={s1} byService={b1} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Speak note/i }));
+    expect(screen.getByTestId('home-note-editor')).toBeInTheDocument();
+
+    // Switching stopKey invalidates livePin during render; recording must still be abandoned.
+    const s2 = [{ id: 'svc-2', status: 'scheduled', customer_id: 'cust-2' }];
+    const b2 = { 'svc-2': { brief: { homeNote: { note: null, customerId: 'cust-2' } } } };
+    rerender(<HomeNoteSection request={request} stopKey="stop-2" services={s2} byService={b2} />);
+    expect(abandon).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('home-note-editor')).toBeNull();
+
+    // Moving the pinned visit to another customer must also abandon active recording.
+    abandon.mockClear();
+    rerender(<HomeNoteSection request={request} stopKey="stop-1" services={s1} byService={b1} />);
+    fireEvent.click(screen.getByRole('button', { name: /Speak note/i }));
+    const moved = [{ id: 'svc-1', status: 'scheduled', customer_id: 'cust-9' }];
+    rerender(<HomeNoteSection request={request} stopKey="stop-1" services={moved} byService={b1} />);
+    expect(abandon).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('home-note-editor')).toBeNull();
+  });
+
+  it('rejects a cancelled upload transcript and resend even after reopening Edit on the same home', async () => {
+    const request = vi.fn(async () => ({ note: NOTE, editable: true, customerId: 'cust-1' }));
+    const { rerender } = render(<HomeNoteSection request={request} path={PATH} serviceId="svc-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Speak note/i }));
+
+    // Stop recording -> clip is now uploading in flight.
+    resetSpeech({ listening: false, recording: false, uploading: true });
+    rerender(<HomeNoteSection request={request} path={PATH} serviceId="svc-1" />);
+    expect(speech.lastOptions.resendWanted()).toBe(true);
+
+    // User cancels while the upload is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(speech.lastOptions.resendWanted()).toBe(false);
+    // Read-view Speak note stays disabled while the cancelled upload settles.
+    expect(screen.getByRole('button', { name: /Transcribing/i })).toBeDisabled();
+
+    // User reopens Edit for the SAME home before the cancelled upload returns.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('About this home')).toHaveValue('Side gate sticks.');
+    expect(speech.lastOptions.resendWanted()).toBe(false);
+
+    // Cancelled upload finishes late: must NOT append into the reopened draft.
+    act(() => { speech.onTranscript('Words from cancelled recording'); });
+    expect(screen.getByLabelText('About this home')).toHaveValue('Side gate sticks.');
+  });
+
+  it('still allows dictation after a 409 save conflict and Keep editing', async () => {
+    const conflictErr = Object.assign(new Error('Conflict'), {
+      status: 409,
+      details: { note: { ...NOTE, body: 'Newer office text.', revision: 3 } },
+    });
+    const request = vi.fn(async (_url, opts) => {
+      if (opts?.method === 'PUT') throw conflictErr;
+      return { note: NOTE, editable: true, customerId: 'cust-1' };
+    });
+    render(<HomeNoteSection request={request} path={PATH} serviceId="svc-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    fireEvent.click(screen.getByRole('button', { name: /Speak note/i }));
+    act(() => { speech.onTranscript('Check back shed.'); });
+    expect(screen.getByLabelText('About this home')).toHaveValue('Side gate sticks. Check back shed.');
+  });
 });
