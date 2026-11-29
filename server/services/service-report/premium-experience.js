@@ -727,9 +727,10 @@ async function buildPremiumExperienceContext({
   dynamicContext = {},
   now = new Date(),
   knex = db,
+  preloadedRows = null,
 } = {}) {
   if (!record?.id) return undefined;
-  const rows = await loadPremiumRows(record, knex);
+  const rows = preloadedRows || await loadPremiumRows(record, knex);
   const primaryMove = buildPrimaryMoveContext({ findings: rows.findings });
   const aiSummaryPersonality = buildAiSummaryPersonalityContext({
     aiSummary: dynamicContext.aiSummary,
@@ -781,6 +782,7 @@ module.exports = {
   buildPremiumExperienceContext,
   buildAiSummaryPersonalityContext,
   buildBugFilesContext,
+  loadPremiumRows,
   buildPremiumExperienceContextFromRows: ({
     record = {},
     findings = [],

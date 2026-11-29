@@ -70,11 +70,20 @@ const DEFAULT_OPTIONS = Object.freeze({
   // earliest among plans driving at most this many minutes more than the current route (then less drive, fewer
   // changes). Unset (the live plan): least drive first.
   packAllowanceMin: null,
+  // GATE_SHARED_ARRIVAL_WINDOWS (owner 2026-11-29): max standard <=60-min stops allowed to start in the same clock
+  // hour (1 = legacy exclusive hours; 2 = shared 2-hour arrival windows).
+  maxPerHour: 1,
+  // `home 6` cutoff (owner 2026-11-29): when set, the simulated return to origin (last service end + return drive)
+  // must be <= returnByMin. Null = no return-to-origin cap (legacy / admin flexible).
+  returnByMin: null,
 });
 
 const MAX_LOCAL_PASSES = 500;
+const SHARED_MAX_WIDTH_MIN = 60;
 
-// Hours held by stops are a bitmask (hour h = bit h); hours are 0..23.
+// Hours held by stops are two bitmasks (hour h = bit h); hours are 0..23:
+//   used1: at least one stop holds hour h;
+//   used2: hour h is full (reached maxPerHour, or held exclusively by a >60m/unshareable stop or blockedHours).
 function hourBit(hour) {
   return 1 << hour;
 }
@@ -91,6 +100,21 @@ function widthHours(stop) {
   return Math.max(1, Math.ceil((Number(stop.slotWidthMin) || 60) / 60));
 }
 
+/** True when a stop is eligible to share its clock hour (standard <=60-min ungrouped work). */
+function isShareableStop(stop) {
+  if (!stop || stop.shareable === false) return false;
+  const width = Number(stop.slotWidthMin) || 60;
+  const work = Number(stop.workMin) || 0;
+  return widthHours(stop) === 1 && width <= SHARED_MAX_WIDTH_MIN && work <= SHARED_MAX_WIDTH_MIN;
+}
+
+/** Advance (used1, used2) bitmasks when placing a stop covering `mask`. */
+function markHourOccupancy(used1, used2, mask, shareable, maxPerHour) {
+  if (maxPerHour <= 1 || !shareable) return { used1: used1 | mask, used2: used2 | mask };
+  if ((used1 & mask) !== 0) return { used1, used2: used2 | mask };
+  return { used1: used1 | mask, used2 };
+}
+
 /** The hours a FIXED stop's booked window covers: floor(start/60) through ceil((start+width)/60) - 1, at least 1. */
 function fixedHoursMask(stop) {
   const first = Math.floor(stop.slotStartMin / 60);
@@ -103,6 +127,7 @@ function resolveOptions(options) {
   for (const key of Object.keys(DEFAULT_OPTIONS)) {
     if (options && options[key] != null && Number.isFinite(Number(options[key]))) merged[key] = Number(options[key]);
   }
+  merged.maxPerHour = Math.max(1, Math.min(2, Math.floor(merged.maxPerHour || 1)));
   // Not a number: set by the runner for a day a technician's shift closes (lastStartHour).
   merged.closeByWork = options?.closeByWork === true;
   return merged;
@@ -151,14 +176,22 @@ function buildContext(stops, origin, departureMin, legMin, options) {
       bookedOverlaps.set(i, blockOverlaps(blocks, s.slotStartMin, s.workMin));
     }
   });
-  let fixedMask = 0;
-  for (const s of stops) {
-    if (!s.movable) fixedMask |= fixedHoursMask(s);
-  }
+  let fixedUsed1 = 0;
+  let fixedUsed2 = 0;
   // Hours held by rows that are NOT this day's route stops (unassigned visits, other technicians' visits):
-  // no movable stop may take them, and they add no drive.
+  // always exclusive — no movable stop may take or share them, and they add no drive.
   for (const hour of (options && options.blockedHours) || []) {
-    if (Number.isInteger(hour) && hour >= 0 && hour < 31) fixedMask |= hourBit(hour);
+    if (Number.isInteger(hour) && hour >= 0 && hour < 31) {
+      const bit = hourBit(hour);
+      fixedUsed1 |= bit;
+      fixedUsed2 |= bit;
+    }
+  }
+  for (const s of stops) {
+    if (s.movable) continue;
+    const next = markHourOccupancy(fixedUsed1, fixedUsed2, fixedHoursMask(s), isShareableStop(s), opts.maxPerHour);
+    fixedUsed1 = next.used1;
+    fixedUsed2 = next.used2;
   }
   return {
     stops,
@@ -167,7 +200,9 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     departureMin,
     opts,
     bound: opts.promiseMin - opts.marginMin,
-    fixedMask,
+    fixedMask: fixedUsed2,
+    fixedUsed1,
+    fixedUsed2,
     blocks,
     grandfathered,
     bookedOverlaps,
@@ -190,25 +225,29 @@ function lastStartHour(ctx, stop) {
   return Math.floor((ctx.opts.closeMin - block) / 60);
 }
 
-function hourUsable(ctx, stop, hour, used) {
+function hourUsable(ctx, stop, hour, used1, used2) {
   if (hour < ctx.opts.firstHour || hour > lastStartHour(ctx, stop)) return false;
-  // A movable stop holds every hour its own window covers, so all of them must be free.
-  return (used & hoursMask(hour, widthHours(stop))) === 0 && prefAllows(stop.pref, hour);
+  if (!prefAllows(stop.pref, hour)) return false;
+  const mask = hoursMask(hour, widthHours(stop));
+  // Standard <=60-min stop under maxPerHour=2 may share an hour with at most one other shareable stop (used2 bit clear);
+  // longer or unshareable stops (and legacy maxPerHour=1) require every covered hour to be completely empty (used1 clear).
+  if (ctx.opts.maxPerHour > 1 && isShareableStop(stop)) return (used2 & mask) === 0;
+  return (used1 & mask) === 0;
 }
 
 /**
  * The arrival hour (minutes) a movable stop takes when the van gets there at t, or null. `minSlot` is the hour of
  * the stop before it in the order: the stop takes no earlier hour (the route reads in hour order, see the header).
  */
-function pickHour(ctx, stop, t, used, minSlot) {
+function pickHour(ctx, stop, t, used1, used2, minSlot) {
   const h0 = Math.floor(t / 60);
   // The service itself ([start, start + work)) may not run through a block.
   const clear = (hour) => !hitsBlock(ctx.blocks, Math.max(t, hour * 60), stop.workMin);
   for (const hour of [h0 - 1, h0]) {
-    if (hour * 60 >= minSlot && hourUsable(ctx, stop, hour, used) && t >= hour * 60 && t - hour * 60 <= ctx.bound && clear(hour)) return hour * 60;
+    if (hour * 60 >= minSlot && hourUsable(ctx, stop, hour, used1, used2) && t >= hour * 60 && t - hour * 60 <= ctx.bound && clear(hour)) return hour * 60;
   }
   for (let hour = Math.max(ctx.opts.firstHour, h0 + 1, Math.ceil(minSlot / 60)); hour <= lastStartHour(ctx, stop); hour += 1) {
-    if (hourUsable(ctx, stop, hour, used) && clear(hour)) return hour * 60;
+    if (hourUsable(ctx, stop, hour, used1, used2) && clear(hour)) return hour * 60;
   }
   return null;
 }
@@ -218,12 +257,14 @@ function step(ctx, state, idx) {
   const stop = ctx.stops[idx];
   const d = ctx.leg[state.prev][idx];
   let t = state.t + d;
-  let used = state.used;
+  let { used1, used2 } = state;
   let slot;
   if (stop.movable) {
-    slot = pickHour(ctx, stop, t, used, state.lastSlot);
+    slot = pickHour(ctx, stop, t, used1, used2, state.lastSlot);
     if (slot == null) return null;
-    used |= hoursMask(slot / 60, widthHours(stop));
+    const nextUsed = markHourOccupancy(used1, used2, hoursMask(slot / 60, widthHours(stop)), isShareableStop(stop), ctx.opts.maxPerHour);
+    used1 = nextUsed.used1;
+    used2 = nextUsed.used2;
   } else {
     slot = stop.slotStartMin;
     // The route reads in hour order: a fixed stop may not follow a stop with a later hour.
@@ -234,14 +275,16 @@ function step(ctx, state, idx) {
   if (t < slot) t = slot;
   t += stop.workMin;
   if (t > ctx.dayEndMin) return null;
+  // `home 6` early prune: cannot return to origin by returnByMin if service itself ends after returnByMin.
+  if (ctx.opts.returnByMin != null && t > ctx.opts.returnByMin) return null;
   // A shift closes the day (closeByWork): a movable stop's simulated work ends by the close, however late in its hour
   // the van arrives. A fixed stop keeps its hour, and the current route is measured as it is (simulateCurrent).
   if (ctx.opts.closeByWork === true && stop.movable && t > ctx.opts.closeMin) return null;
-  return { t, prev: idx, drive: state.drive + d, used, slot, lastSlot: slot };
+  return { t, prev: idx, drive: state.drive + d, used1, used2, slot, lastSlot: slot };
 }
 
 function startState(ctx) {
-  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used: ctx.fixedMask, slot: null, lastSlot: -Infinity };
+  return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity };
 }
 
 /** Full simulation of one order (array of stop indexes); null when infeasible. */
@@ -257,8 +300,11 @@ function evaluate(ctx, order) {
 }
 
 function finish(ctx, state, order, slots) {
+  const returnLeg = ctx.leg[state.prev][ctx.n];
+  const returnAtMin = state.t + returnLeg;
+  if (ctx.opts.returnByMin != null && returnAtMin > ctx.opts.returnByMin) return null;
   return {
-    driveMin: state.drive + ctx.leg[state.prev][ctx.n],
+    driveMin: state.drive + returnLeg,
     endMin: state.t,
     order: order.slice(),
     slots: slots.slice(),
@@ -310,7 +356,7 @@ function exhaustiveSearch(ctx) {
   const visit = (state) => {
     if (order.length === ctx.n) {
       const plan = finish(ctx, state, order, slots);
-      if (betterPlan(ctx, plan, best)) best = plan;
+      if (plan && betterPlan(ctx, plan, best)) best = plan;
       return;
     }
     for (let idx = 0; idx < ctx.n; idx += 1) {
@@ -388,8 +434,53 @@ function currentOrderIndexes(stops) {
   return stops.map((_, i) => i).sort((a, b) => (stops[a].slotStartMin - stops[b].slotStartMin) || (a - b));
 }
 
+/**
+ * Fixed-order-preserving greedy seed for 10+ stop days under shared arrival windows:
+ * anchors fixed stops in chronological order, then inserts each movable stop at the
+ * cheapest feasible position so local search always starts from a valid route when one exists.
+ */
+function greedyFeasibleOrder(ctx) {
+  const fixed = [];
+  const movable = [];
+  for (let i = 0; i < ctx.n; i += 1) {
+    if (ctx.stops[i].movable) movable.push(i);
+    else fixed.push(i);
+  }
+  fixed.sort((a, b) => (ctx.stops[a].slotStartMin - ctx.stops[b].slotStartMin) || (a - b));
+  movable.sort((a, b) => (ctx.stops[a].slotStartMin - ctx.stops[b].slotStartMin) || (a - b));
+  const order = fixed.slice();
+  for (const idx of movable) {
+    let bestPos = null;
+    let bestDrive = Infinity;
+    for (let pos = 0; pos <= order.length; pos += 1) {
+      const trial = [...order.slice(0, pos), idx, ...order.slice(pos)];
+      const sim = evaluatePartial(ctx, trial);
+      if (sim && sim.drive < bestDrive) {
+        bestDrive = sim.drive;
+        bestPos = pos;
+      }
+    }
+    if (bestPos == null) return null;
+    order.splice(bestPos, 0, idx);
+  }
+  return order.length === ctx.n ? order : null;
+}
+
+function evaluatePartial(ctx, partialOrder) {
+  let state = startState(ctx);
+  for (const idx of partialOrder) {
+    state = step(ctx, state, idx);
+    if (!state) return null;
+  }
+  return { drive: state.drive + ctx.leg[state.prev][ctx.n] };
+}
+
 function localSearch(ctx) {
   const starts = [ctx.baseOrder, nearestNeighbourOrder(ctx)];
+  if (ctx.opts.maxPerHour > 1) {
+    const greedy = greedyFeasibleOrder(ctx);
+    if (greedy) starts.push(greedy);
+  }
   let best = null;
   for (const start of starts) {
     const plan = descend(ctx, start);

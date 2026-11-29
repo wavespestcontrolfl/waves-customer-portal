@@ -196,6 +196,17 @@ function mustMove(service, current) {
   return isUnplacedDueDate(service) || !!(current && current.conflict);
 }
 
+const MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES = 15;
+
+// Optional optimization moves keep at least 15 minutes before window close so
+// traffic variation does not trigger a late arrival. Forced conflict/unplaced
+// repairs remain exempt so broken visits can always move.
+function arrivalMarginTooTight({ cand, forced }) {
+  if (forced) return false;
+  const margin = cand && cand.arrival_margin_minutes;
+  return Number.isFinite(margin) && margin < MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES;
+}
+
 function scoreCandidateRow({ cand, sc }, index, {
   service, current, currentScore, threshold, config, forced, conflict, recentLeftDates,
 }) {
@@ -205,11 +216,11 @@ function scoreCandidateRow({ cand, sc }, index, {
   const ceilingOk = !conflict || withinConflictCeiling({ current, cand, config });
   const dayMove = isDayMove(current, cand);
   const bounceBlocked = dayMove && isBounceBackDate(recentLeftDates, cand.date);
+  const tightArrival = arrivalMarginTooTight({ cand });
   const breaksCoVisit = breaksSameTechCoVisit({ current, cand });
   const rawMinutesOk = normalFloorOk && gain < threshold
     && minutesRuleOk({ service, current, cand, currentScore, candScore: sc, gain, config });
   const barMet = normalFloorOk && (gain >= threshold || rawMinutesOk);
-  const wouldQualifyWithoutPair = !bounceBlocked && barMet;
   const minutesOk = !breaksCoVisit && rawMinutesOk;
   const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc, config });
   const barOrMinutesOk = !breaksCoVisit && barMet;
@@ -217,19 +228,20 @@ function scoreCandidateRow({ cand, sc }, index, {
   const byMinutes = !forced && minutesOk;
   const byCoVisitPairing = !forced && pairingOnly;
   const ordinaryQualifies = barOrMinutesOk || pairingOk;
+  const normalOk = !bounceBlocked && !tightArrival && ordinaryQualifies;
   const needsPartnerCheck = requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced });
   return {
-    cand, sc, gain, index, floorOk, ceilingOk, bounceBlocked, ordinaryQualifies,
+    cand, sc, gain, index, floorOk, ceilingOk, bounceBlocked, tightArrival, ordinaryQualifies,
     // Would this slot move the visit with no conflict to force it?
-    normalOk: !bounceBlocked && ordinaryQualifies,
+    normalOk,
     minutesOk,
     pairingOk,
     pairingOnly,
     breaksCoVisit,
-    wouldQualifyWithoutPair,
+    wouldQualifyWithoutPair: !bounceBlocked && !tightArrival && barMet,
     needsPartnerCheck,
     saving: driveSavingMinutes(current, cand),
-    qualifies: forced ? ceilingOk : (!bounceBlocked && ordinaryQualifies),
+    qualifies: forced ? ceilingOk : normalOk,
     byMinutes,
     byCoVisitPairing,
     sameDay: !dayMove,
@@ -239,22 +251,29 @@ function scoreCandidateRow({ cand, sc }, index, {
 
 function pickBouncedTop(rows, forced, qualifying, byGain) {
   if (forced || qualifying.length > 0) return null;
-  const bounced = rows.filter((r) => r.bounceBlocked && r.ordinaryQualifies);
+  const bounced = rows.filter((r) => r.bounceBlocked && !r.tightArrival && r.ordinaryQualifies);
   return bounced.sort((a, b) => byBarThenSaving(a, b, 'byMinutes', byGain))[0] || null;
 }
 
-function pickPairProtectedTop(rows, forced, qualifying, bouncedTop, byGain) {
+function pickTightArrivalTop(rows, forced, qualifying, bouncedTop, byGain) {
   if (forced || qualifying.length > 0 || bouncedTop) return null;
+  const tight = rows.filter((r) => r.tightArrival && !r.bounceBlocked && r.ordinaryQualifies);
+  return tight.sort((a, b) => byBarThenSaving(a, b, 'byMinutes', byGain))[0] || null;
+}
+
+function pickPairProtectedTop(rows, forced, qualifying, bouncedTop, tightTop, byGain) {
+  if (forced || qualifying.length > 0 || bouncedTop || tightTop) return null;
   const blocked = rows.filter((r) => r.breaksCoVisit && r.wouldQualifyWithoutPair);
   return blocked.sort((a, b) => byBarThenSaving(a, b, 'byMinutes', byGain))[0] || null;
 }
 
-function noQualifyingFlags({ qualifying, bouncedTop, pairProtectedTop, top, forced, conflict, threshold }) {
+function noQualifyingFlags({ qualifying, bouncedTop, tightTop, pairProtectedTop, top, forced, conflict, threshold }) {
   const none = qualifying.length === 0 && Boolean(top);
   return {
     bounceBlocked: Boolean(bouncedTop),
+    tightArrivalBlocked: Boolean(tightTop),
     pairProtected: Boolean(pairProtectedTop),
-    floorFailed: none && !bouncedTop && !pairProtectedTop && !forced && !top.floorOk && top.gain >= threshold,
+    floorFailed: none && !bouncedTop && !tightTop && !pairProtectedTop && !forced && !top.floorOk && top.gain >= threshold,
     ceilingFailed: none && Boolean(conflict) && !top.ceilingOk,
   };
 }
@@ -286,9 +305,10 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
   const qualifying = rows.filter((r) => r.qualifies).sort((a, b) => (sameDayFirst ? Number(b.sameDay) - Number(a.sameDay) : 0)
     || byBarThenSaving(a, b, 'byMinutes', byGain));
   const bouncedTop = pickBouncedTop(rows, forced, qualifying, byGain);
-  const pairProtectedTop = pickPairProtectedTop(rows, forced, qualifying, bouncedTop, byGain);
-  // Nothing qualifies: the audit shows the bounced/pair-protected winner (if any), else the nearest miss.
-  const top = qualifying[0] || bouncedTop || pairProtectedTop || rows.slice().sort(byGain)[0] || null;
+  const tightTop = pickTightArrivalTop(rows, forced, qualifying, bouncedTop, byGain);
+  const pairProtectedTop = pickPairProtectedTop(rows, forced, qualifying, bouncedTop, tightTop, byGain);
+  // Nothing qualifies: the audit shows the bounced/tight/pair-protected winner (if any), else the nearest miss.
+  const top = qualifying[0] || bouncedTop || tightTop || pairProtectedTop || rows.slice().sort(byGain)[0] || null;
   const candWithPairingFlag = (r) => {
     if (!r.needsPartnerCheck) return r.cand;
     return {
@@ -306,7 +326,7 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     byMinutes: Boolean(qualifying[0] && qualifying[0].byMinutes),
     // The slot taken qualifies via same-tech co-visit pairing (0-detour adjacent stop).
     byCoVisitPairing: Boolean(qualifying[0] && qualifying[0].byCoVisitPairing),
-    ...noQualifyingFlags({ qualifying, bouncedTop, pairProtectedTop, top, forced, conflict, threshold }),
+    ...noQualifyingFlags({ qualifying, bouncedTop, tightTop, pairProtectedTop, top, forced, conflict, threshold }),
     // A visit in conflict that an ordinary optimization would move anyway:
     // it still moves after its overlapping partner has left.
     movesWithoutConflict: Boolean(conflict) && rows.some((r) => r.normalOk && !r.cand.past_cap),
@@ -359,4 +379,5 @@ function normalBestOf(conflict, rows, service, config) {
 module.exports = {
   isUnplacedDueDate, isDayMove, driveSavingMinutes, moveGain, meetsDriveFloor, withinConflictCeiling, mustMove, rankCandidates,
   isSundayDate, minutesRuleOk, minutesRuleFloor, ownPreferenceScore, coVisitPairingOk, breaksSameTechCoVisit,
+  MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES, arrivalMarginTooTight,
 };

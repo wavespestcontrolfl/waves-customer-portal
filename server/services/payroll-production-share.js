@@ -91,6 +91,7 @@ function snapshotOf({ weekStart, settings, result, stops, degraded = false, take
       singleStopExcessRateBps: settings.singleStopExcessRateBps,
       pooledCreditedCents: result.pooledCreditedCents,
       singleStopExcessCents: result.singleStopExcessCents,
+      singleStopExcessAboveBarCents: result.singleStopExcessAboveBarCents,
       singleStopExcessShareCents: result.singleStopExcessShareCents,
     } : {}),
     // Refund take-backs moved this week (signed), and the paid stops with a new refund the owner has not answered (see the header).
@@ -366,6 +367,9 @@ function waterfallBreakdownOf(snapshot) {
     out.singleStopExcessRateBps = Number(snapshot.singleStopExcessRateBps || 0);
     out.pooledCreditedCents = Number(snapshot.pooledCreditedCents || 0);
     out.singleStopExcessCents = Number(snapshot.singleStopExcessCents || 0);
+    out.singleStopExcessAboveBarCents = snapshot.singleStopExcessAboveBarCents == null
+      ? out.singleStopExcessCents
+      : Number(snapshot.singleStopExcessAboveBarCents);
     out.singleStopExcessShareCents = Number(snapshot.singleStopExcessShareCents || 0);
   }
   return out;

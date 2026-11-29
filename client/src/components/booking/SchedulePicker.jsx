@@ -181,35 +181,45 @@ export function PickerBestTimes({
   slots, days, onPick, frame,
   title = 'Our best times for you',
   intro = 'These fit our route near you best — easiest for everyone.',
+  selectedSlot = undefined,
+  formatWhen = null,
 }) {
   const picks = rankBestTimes(slots, days).slice(0, 3);
   if (!picks.length) return null;
+  const trackPressed = selectedSlot !== undefined;
   return (
     <Section frame={frame}>
       {title ? <SectionTitle>{title}</SectionTitle> : null}
       {intro ? <div className="wpk-intro">{intro}</div> : null}
       <div className="wpk-best-row">
-        {picks.map(({ s: slot, day, nearby }) => (
-          <button
-            type="button"
-            data-glass="chip"
-            key={slot.slotId || `${day.date}|${slot.start_time}`}
-            className="wpk-best-chip"
-            onClick={() => onPick(slot, day)}
-          >
-            <span>
-              <span className="wpk-best-when">{day.fullDate} {'·'} {slot.start_label}</span>
-              <span className="wpk-best-why">
-                {nearby ? "We're servicing a property close to you that day" : 'Available appointment'}
-                {/* Rain marker (GATE_BOOKING_RAIN_CHIPS): appended only ≥40% */}
-                {Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
-                  ? ` · ${Math.round(day.rainChance ?? slot.rainChance)}% rain`
-                  : ''}
+        {picks.map(({ s: slot, day, nearby }) => {
+          const stamped = { ...slot, date: day.date, fullDate: day.fullDate };
+          const picked = trackPressed && selectedSlot ? sameSlot(selectedSlot, stamped) : false;
+          const whenText = formatWhen ? formatWhen(stamped, day) : `${day.fullDate} · ${slot.start_label}`;
+          return (
+            <button
+              type="button"
+              data-glass="chip"
+              data-estimate-slot={trackPressed ? '' : undefined}
+              aria-pressed={trackPressed ? picked : undefined}
+              key={slot.slotId || `${day.date}|${slot.start_time}`}
+              className="wpk-best-chip"
+              onClick={() => onPick(slot, day)}
+            >
+              <span>
+                <span className="wpk-best-when">{whenText}</span>
+                <span className="wpk-best-why">
+                  {nearby ? "We're servicing a property close to you that day" : 'Available appointment'}
+                  {/* Rain marker (GATE_BOOKING_RAIN_CHIPS): appended only ≥40% */}
+                  {Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
+                    ? ` · ${Math.round(day.rainChance ?? slot.rainChance)}% rain`
+                    : ''}
+                </span>
               </span>
-            </span>
-            <span className="wpk-best-go">Pick {'→'}</span>
-          </button>
-        ))}
+              <span className="wpk-best-go">{picked ? 'Picked' : 'Pick →'}</span>
+            </button>
+          );
+        })}
       </div>
     </Section>
   );

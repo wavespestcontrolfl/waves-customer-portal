@@ -227,6 +227,19 @@ function computeTieredBreakdown(pooled, barCents, scale, rateBps, wf) {
   };
 }
 
+// Offer Letter v3: when total weekly credited production is at or below the weekly bar,
+// the share is $0. If pooled production falls short of the bar, single-stop excess first
+// bridges that shortfall before earning the flat excess rate.
+function computeExcessShare(pooled, excess, barCents, wf) {
+  if (!wf.hasCap) return { excessAboveBar: 0n, excessShare: 0n };
+  const barShortfall = pooled < barCents ? barCents - pooled : 0n;
+  const excessAboveBar = excess > barShortfall ? excess - barShortfall : 0n;
+  return {
+    excessAboveBar,
+    excessShare: roundDiv(excessAboveBar * wf.singleStopExcessRateBps, 10000n),
+  };
+}
+
 /**
  * The share of one pay week, pure. All money is whole cents.
  *   credits        the week's credits: numbers, or rows with creditCents (and optional stopKey for multi-service stops)
@@ -265,14 +278,16 @@ function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents
   }
 
   const { pooled, excess } = splitPooledAndExcess(stopTotals, wf.hasCap ? wf.singleStopCap : null, takeBack);
-  const { above, tieredShare, fields } = computeTieredBreakdown(pooled, barCents, scale, rateBps, wf);
-  const excessShare = wf.hasCap ? roundDiv(excess * wf.singleStopExcessRateBps, 10000n) : 0n;
+  const { tieredShare, fields } = computeTieredBreakdown(pooled, barCents, scale, rateBps, wf);
+  const { excessAboveBar, excessShare } = computeExcessShare(pooled, excess, barCents, wf);
+  const totalCredited = pooled + excess;
+  const totalAboveBar = totalCredited > barCents ? totalCredited - barCents : 0n;
 
   return {
-    creditedCents: Number(pooled + excess),
+    creditedCents: Number(totalCredited),
     pooledCreditedCents: Number(pooled),
     barCents: Number(barCents),
-    aboveBarCents: Number(above),
+    aboveBarCents: Number(totalAboveBar),
     shareCents: Number(tieredShare + excessShare),
     shifts,
     configured: true,
@@ -280,6 +295,7 @@ function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents
     ...(wf.hasCap ? {
       singleStopCapCents: Number(wf.singleStopCap),
       singleStopExcessCents: Number(excess),
+      singleStopExcessAboveBarCents: Number(excessAboveBar),
       singleStopExcessShareCents: Number(excessShare),
     } : {}),
   };
@@ -1690,6 +1706,8 @@ function weekRowsOf(paidWeek, week) {
   return { frozen, recordedNone, stops, days: shiftDays(stops) };
 }
 
+const num0 = (v) => Number(v || 0);
+
 // The take-backs, the share figures and the outstanding take-back of a week: a take-back the owner set for a refund on a paid stop comes off the
 // week's credited production, as the pay run takes it; a week a final check covers shows what that check froze. outstanding = null omits the line
 // (a check finalized before it was recorded).
@@ -1705,27 +1723,28 @@ function weekFigures({ frozen, recordedNone, stops, week, settings, days }) {
   }
   const recorded = frozen.outstandingTakeBackCents;
   return {
-    applied: { takeBacks: Array.isArray(frozen.takeBacks) ? frozen.takeBacks : [], refundTakeBackCents: Number(frozen.refundTakeBackCents || 0) },
+    applied: { takeBacks: Array.isArray(frozen.takeBacks) ? frozen.takeBacks : [], refundTakeBackCents: num0(frozen.refundTakeBackCents) },
     result: {
       creditedCents: Number(frozen.creditedCents), barCents: Number(frozen.barCents), aboveBarCents: Number(frozen.aboveBarCents), shareCents: Number(frozen.shareCents),
       shifts: Number(frozen.shifts), configured: true,
       ...(frozen.pooledCreditedCents == null ? {} : { pooledCreditedCents: Number(frozen.pooledCreditedCents) }),
       ...(frozen.tier1CapCents == null ? {} : {
         tier1CapCents: Number(frozen.tier1CapCents),
-        tier1Cents: Number(frozen.tier1Cents || 0),
-        tier1ShareCents: Number(frozen.tier1ShareCents || 0),
-        tier2Cents: Number(frozen.tier2Cents || 0),
-        tier2ShareCents: Number(frozen.tier2ShareCents || 0),
+        tier1Cents: num0(frozen.tier1Cents),
+        tier1ShareCents: num0(frozen.tier1ShareCents),
+        tier2Cents: num0(frozen.tier2Cents),
+        tier2ShareCents: num0(frozen.tier2ShareCents),
       }),
       ...(frozen.tier2CapCents == null ? {} : {
         tier2CapCents: Number(frozen.tier2CapCents),
-        tier3Cents: Number(frozen.tier3Cents || 0),
-        tier3ShareCents: Number(frozen.tier3ShareCents || 0),
+        tier3Cents: num0(frozen.tier3Cents),
+        tier3ShareCents: num0(frozen.tier3ShareCents),
       }),
       ...(frozen.singleStopCapCents == null ? {} : {
         singleStopCapCents: Number(frozen.singleStopCapCents),
-        singleStopExcessCents: Number(frozen.singleStopExcessCents || 0),
-        singleStopExcessShareCents: Number(frozen.singleStopExcessShareCents || 0),
+        singleStopExcessCents: num0(frozen.singleStopExcessCents),
+        singleStopExcessAboveBarCents: num0(frozen.singleStopExcessAboveBarCents ?? frozen.singleStopExcessCents),
+        singleStopExcessShareCents: num0(frozen.singleStopExcessShareCents),
       }),
     },
     outstanding: recorded == null || !Number.isFinite(Number(recorded)) ? null : Number(recorded),

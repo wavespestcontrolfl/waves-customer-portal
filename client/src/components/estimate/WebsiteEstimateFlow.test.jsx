@@ -32,20 +32,81 @@ it('shows recurring prices and additional one-time work without repeating a setu
   expect(screen.getByText('Available times')).toBeInTheDocument();
 });
 
-it('a locked section (a fixed quote) has no cadence step and no way back to one', () => {
-  const pest = { key: 'pest_control', label: 'Pest Control', isRecurring: true, frequencies: [
-    { key: 'quarterly', visitsPerYear: 4, perTreatment: 99 }, { key: 'monthly', visitsPerYear: 12, perTreatment: 45 }] };
+it('a locked section (a fixed quote) shows only its fixed plan while an unlocked section shows all frequencies with prices on Your Quote', () => {
+  const onFrequencyChange = vi.fn();
+  const pest = { key: 'pest_control', label: 'Pest Control', isRecurring: true, isPest: true, frequencies: [
+    { key: 'quarterly', visitsPerYear: 4, perTreatment: 99 },
+    { key: 'bimonthly', visitsPerYear: 6, perTreatment: 79 },
+    { key: 'monthly', visitsPerYear: 12, perTreatment: 45 },
+  ] };
   const flow = (lockedSection) => (
-    <WebsiteEstimateFlow {...base} oneTime={false} services={[pest]} selected={{ pest_control: 'quarterly' }} lockedSection={lockedSection} />
+    <WebsiteEstimateFlow
+      {...base}
+      onFrequencyChange={onFrequencyChange}
+      oneTime={false}
+      services={[pest]}
+      selected={{ pest_control: 'quarterly' }}
+      lockedSection={lockedSection}
+    />
   );
   const { unmount } = render(flow(() => true));
   expect(screen.getByRole('heading', { name: 'Your Quote' })).toBeInTheDocument();
   expect(screen.getByText('Quarterly Pest Control Service')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /change frequency/i })).not.toBeInTheDocument();
+  expect(screen.queryByText('Monthly Pest Control Service')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /monthly pest control service/i })).not.toBeInTheDocument();
   unmount();
-  // The same section unlocked opens on the cadence step.
+
+  // Unlocked opens straight on Your Quote (no blind "How often?" step) with all 3 prices visible.
   render(flow(() => false));
-  expect(screen.getByRole('heading', { name: 'How often for Pest Control?' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Your Quote' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: /how often/i })).not.toBeInTheDocument();
+  const quarterlyBtn = screen.getByRole('button', { name: /^quarterly pest control service/i });
+  const biMonthlyBtn = screen.getByRole('button', { name: /^bi-monthly pest control service/i });
+  const monthlyBtn = screen.getByRole('button', { name: /^monthly pest control service/i });
+  expect(quarterlyBtn).toHaveAttribute('aria-pressed', 'true');
+  expect(quarterlyBtn).toHaveTextContent('Most Popular');
+  expect(quarterlyBtn).toHaveTextContent('$99.00');
+  expect(biMonthlyBtn).toHaveTextContent('$79.00');
+  expect(monthlyBtn).toHaveTextContent('$45.00');
+  fireEvent.click(monthlyBtn);
+  expect(onFrequencyChange).toHaveBeenCalledWith('pest_control', 'monthly');
+});
+
+it('uses serviceCadenceCombos net prices for unselected bundle options when present', () => {
+  const pest = { key: 'pest_control', label: 'Pest Control', isRecurring: true, isPest: true, frequencies: [
+    { key: 'quarterly', visitsPerYear: 4, perTreatment: 100 },
+    { key: 'bimonthly', visitsPerYear: 6, perTreatment: 80 },
+  ] };
+  const lawn = { key: 'lawn_care', label: 'Lawn Care', isRecurring: true, frequencies: [
+    { key: 'seasonal9', visitsPerYear: 9, perTreatment: 70 },
+  ] };
+  render(
+    <WebsiteEstimateFlow
+      {...base}
+      oneTime={false}
+      services={[pest, lawn]}
+      selected={{ pest_control: 'quarterly', lawn_care: 'seasonal9' }}
+      serviceCadenceCombos={[
+        {
+          selection: { pest_control: 'quarterly', lawn_care: 'seasonal9' },
+          perServiceTreatments: [
+            { service: 'pest_control', visitsPerYear: 4, displayPrice: 90 },
+            { service: 'lawn_care', visitsPerYear: 9, displayPrice: 63 },
+          ],
+        },
+        {
+          selection: { pest_control: 'bimonthly', lawn_care: 'seasonal9' },
+          perServiceTreatments: [
+            { service: 'pest_control', visitsPerYear: 6, displayPrice: 72 },
+            { service: 'lawn_care', visitsPerYear: 9, displayPrice: 63 },
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByRole('button', { name: /quarterly pest control service/i })).toHaveTextContent('$90.00');
+  expect(screen.getByRole('button', { name: /bi-monthly pest control service/i })).toHaveTextContent('$72.00');
+  expect(screen.getByText('$63.00')).toBeInTheDocument();
 });
 
 it('keeps booking unavailable when a line has no quoted amount', () => {
