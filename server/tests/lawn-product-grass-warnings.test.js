@@ -75,6 +75,8 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(clean.rules, 'Monument 75WG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Tribute Total WDG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/Floratam or Bitterblue.*50–85°F/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue.*50–85°F/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Broadleaf')).toEqual([]);
     expect(matchMessages(clean.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/ProVista/i);
 
     const carpetgrass = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: ['carpetgrass'] });
@@ -149,6 +151,9 @@ describe('grassBriefWarnings & DB loaders', () => {
     loadLawnLimitFlags.mockResolvedValue({ grassKey: 'st_augustine', otherGrasses: [] });
     const mockKnex = jest.fn((table) => ({
       where: () => ({
+        select: async () => (table === 'customer_properties'
+          ? [{ id: 'prop-only', address_line1: '500 Pine St', address_line2: null, city: 'Sarasota', zip: '34231' }]
+          : []),
         first: async () => (table === 'estimates'
           ? { address: '999 Oak Ave, Sarasota, FL 34231' }
           : { address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34231' }),
@@ -157,7 +162,7 @@ describe('grassBriefWarnings & DB loaders', () => {
     const stamped = await buildGrassProductWarningContext({
       id: 'v-other',
       customer_id: 'c1',
-      service_address_line1: '999 Oak Ave',
+      service_address_line1: '100 Main St',
       service_address_city: 'Sarasota',
       service_address_zip: '34231',
     }, mockKnex);

@@ -67,7 +67,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'speedzone_southern',
     shortName: 'SpeedZone Southern',
-    pattern: 'speed\\s*zone',
+    pattern: 'speed\\s*zone\\s+southern',
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
     restrictedMessage: '',
@@ -304,6 +304,18 @@ function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
   };
 }
 
+async function loadReferenceAddress(svc, knex) {
+  if (svc.property_id) {
+    return knex('customer_properties').where({ id: svc.property_id }).first('address_line1', 'address_line2', 'city', 'zip');
+  }
+  const props = await knex('customer_properties')
+    .where({ customer_id: svc.customer_id, active: true })
+    .select('id', 'address_line1', 'address_line2', 'city', 'zip');
+  if (Array.isArray(props) && props.length === 1) return props[0];
+  if (Array.isArray(props) && props.length > 1) return null;
+  return knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+}
+
 async function visitMatchesProfileAddress(svc, knex) {
   if (!svc?.service_address_line1 && !svc?.source_estimate_id) return true;
   if (typeof knex !== 'function') return false;
@@ -314,9 +326,7 @@ async function visitMatchesProfileAddress(svc, knex) {
   if (failed) return false;
   if (!scope?.hasEvidence) return true;
   if (!scope.key) return false;
-  const ref = svc.property_id
-    ? await knex('customer_properties').where({ id: svc.property_id }).first('address_line1', 'address_line2', 'city', 'zip')
-    : await knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+  const ref = await loadReferenceAddress(svc, knex);
   const refKey = ref ? linkage.normalizedStampedStreet(ref.address_line1, ref.address_line2, ref.city, ref.zip) : null;
   return Boolean(refKey && !linkage.scopeKeyLacksLocality(refKey) && sameResolvedProperty(scope.key, refKey));
 }
