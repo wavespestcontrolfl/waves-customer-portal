@@ -149,6 +149,32 @@ function unitCostInCanonicalUnit(row) {
   return cost * oneCanonicalInCostUnit;
 }
 
+function summarizeProductRow(p) {
+  const expectedQty = Number(p.expectedQty) || 0;
+  const actualQty = Number(p.actualQty) || 0;
+  const buyCount = Number(p.buyCount) || 0;
+  const serviceCount = Number(p.serviceCount) || 0;
+  const canonicalCost = unitCostInCanonicalUnit(p);
+  const expectedCostRaw = canonicalCost != null ? expectedQty * canonicalCost : null;
+  const actualCostRaw = canonicalCost != null ? actualQty * canonicalCost : null;
+  const deviationPct = expectedQty > 0 ? round2(((actualQty - expectedQty) / expectedQty) * 100) : null;
+  return {
+    raw: { expectedQty, actualQty, expectedCostRaw, actualCostRaw, buyCount, serviceCount },
+    display: {
+      productId: p.productId,
+      name: p.name || null,
+      unit: p.unit || null,
+      expectedQty: round2(expectedQty),
+      actualQty: round2(actualQty),
+      expectedCost: expectedCostRaw != null ? round2(expectedCostRaw) : null,
+      actualCost: actualCostRaw != null ? round2(actualCostRaw) : null,
+      deviationPct,
+      buyCount,
+      serviceCount,
+    },
+  };
+}
+
 /**
  * Pure aggregator: compares expected protocol quantities vs actual SiteOne buys per product.
  * Each item in `products` has:
@@ -171,46 +197,15 @@ function evaluateProductUse(products, opts = {}) {
     };
   }
 
-  let totalBuyCount = 0;
-  let totalServiceCount = 0;
-  let totalExpectedCost = 0;
-  let totalActualCost = 0;
-  let costedCount = 0;
-
-  const rows = [];
-  const rawPairs = [];
-  for (const p of tracked) {
-    const expectedQty = Number(p.expectedQty) || 0;
-    const actualQty = Number(p.actualQty) || 0;
-    const buyCount = Number(p.buyCount) || 0;
-    const serviceCount = Number(p.serviceCount) || 0;
-    const canonicalCost = unitCostInCanonicalUnit(p);
-    const expectedCostRaw = canonicalCost != null ? expectedQty * canonicalCost : null;
-    const actualCostRaw = canonicalCost != null ? actualQty * canonicalCost : null;
-
-    totalBuyCount += buyCount;
-    totalServiceCount += serviceCount;
-    if (expectedCostRaw != null && actualCostRaw != null) {
-      totalExpectedCost += expectedCostRaw;
-      totalActualCost += actualCostRaw;
-      costedCount += 1;
-    }
-
-    rawPairs.push({ expectedQty, actualQty });
-    const deviationPct = expectedQty > 0 ? round2(((actualQty - expectedQty) / expectedQty) * 100) : null;
-    rows.push({
-      productId: p.productId,
-      name: p.name || null,
-      unit: p.unit || null,
-      expectedQty: round2(expectedQty),
-      actualQty: round2(actualQty),
-      expectedCost: expectedCostRaw != null ? round2(expectedCostRaw) : null,
-      actualCost: actualCostRaw != null ? round2(actualCostRaw) : null,
-      deviationPct,
-      buyCount,
-      serviceCount,
-    });
-  }
+  const summaries = tracked.map(summarizeProductRow);
+  const rows = summaries.map((s) => s.display);
+  const totalBuyCount = summaries.reduce((acc, s) => acc + s.raw.buyCount, 0);
+  const totalServiceCount = opts.distinctVisitCount != null
+    ? opts.distinctVisitCount
+    : summaries.reduce((acc, s) => acc + s.raw.serviceCount, 0);
+  const costed = summaries.filter((s) => s.raw.expectedCostRaw != null && s.raw.actualCostRaw != null);
+  const totalExpectedCost = costed.reduce((acc, s) => acc + s.raw.expectedCostRaw, 0);
+  const totalActualCost = costed.reduce((acc, s) => acc + s.raw.actualCostRaw, 0);
 
   if (totalBuyCount === 0) {
     return {
@@ -230,12 +225,11 @@ function evaluateProductUse(products, opts = {}) {
     };
   }
 
-  if (costedCount > 0 && totalExpectedCost > 0) {
-    const score = scoreDeviation(totalActualCost, totalExpectedCost, opts);
+  if (costed.length > 0 && totalExpectedCost > 0) {
     return {
       status: 'scored',
       reason: null,
-      score,
+      score: scoreDeviation(totalActualCost, totalExpectedCost, opts),
       basis: 'cost_weighted',
       deviationPct: round2(((totalActualCost - totalExpectedCost) / totalExpectedCost) * 100),
       totals: {
@@ -250,8 +244,8 @@ function evaluateProductUse(products, opts = {}) {
   }
 
   // Fallback when catalog unit costs are absent: score unrounded quantities before display rounding
-  const perProductScores = rawPairs
-    .map((r) => scoreDeviation(r.actualQty, r.expectedQty, opts))
+  const perProductScores = summaries
+    .map((s) => scoreDeviation(s.raw.actualQty, s.raw.expectedQty, opts))
     .filter((s) => s !== null);
   const avgScore = perProductScores.length
     ? round2(perProductScores.reduce((a, b) => a + b, 0) / perProductScores.length)
@@ -292,12 +286,12 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
                 WHEN COALESCE(ss.service_type, sr.service_type) ILIKE '%lawn%'
                   OR COALESCE(ss.service_type, sr.service_type) ILIKE '%fertiliz%'
                   OR COALESCE(ss.service_type, sr.service_type) ILIKE '%weed%'
-                THEN COALESCE(ctp.lawn_sqft, p.lot_sqft, 0)
-                ELSE COALESCE(p.home_sqft, 0)
+                THEN COALESCE(ctp.lawn_sqft, cp.property_sqft, 0)
+                ELSE COALESCE(cp.property_sqft, 0)
               END AS treatment_area_sqft
          FROM service_records sr
          LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
-         LEFT JOIN properties p ON p.id = ss.property_id
+         LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = ss.customer_id
          LEFT JOIN customer_turf_profiles ctp ON ctp.customer_id = sr.customer_id
         WHERE sr.technician_id = ?
           AND sr.status = 'completed'
@@ -307,7 +301,8 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
           AND sr.service_date >= ?::date AND sr.service_date <= ?::date
         ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC
      )
-     SELECT spu.product_id,
+     SELECT tv.visit_key,
+            spu.product_id,
             pc.name AS product_name,
             pc.inventory_unit,
             pc.cost_per_unit,
@@ -347,6 +342,7 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   )).rows;
 
   const byProduct = new Map();
+  const distinctVisits = new Set();
   for (const row of expectedRows) {
     const pid = String(row.product_id);
     const existing = byProduct.get(pid);
@@ -355,6 +351,7 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
     if (!(visitUsage > 0)) continue;
     const converted = convertInventoryQuantity(visitUsage, baseQuantityUnit(row.usage_unit), baseQuantityUnit(canonicalUnit));
     if (converted == null) continue;
+    if (row.visit_key) distinctVisits.add(String(row.visit_key));
     const entry = existing || {
       productId: pid,
       name: row.product_name,
@@ -384,7 +381,10 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   return {
     technicianId,
     window: { from, to },
-    ...evaluateProductUse(Array.from(byProduct.values()), opts),
+    ...evaluateProductUse(Array.from(byProduct.values()), {
+      ...opts,
+      ...(distinctVisits.size > 0 ? { distinctVisitCount: distinctVisits.size } : {}),
+    }),
   };
 }
 
