@@ -592,6 +592,7 @@ export default function MobileServiceEditModal({
           disabled={saving}
           boxSize={22}
           helperColor="#71717A"
+          coveredByAskedTime={service?.customerAskedTime === true}
           rowProps={{ className: 'bg-white border-b border-hairline border-zinc-200 text-zinc-900', style: { padding: '14px 16px' } }}
         />
 

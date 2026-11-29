@@ -18,8 +18,28 @@ export function autoDispatchLockSeed(service) {
   return service?.autoDispatchLocked === true;
 }
 
-export default function AutoDispatchLockBox({ service, checked, onChange, disabled, rowProps, boxSize = 17, helperColor }) {
+export default function AutoDispatchLockBox({
+  service,
+  checked,
+  onChange,
+  disabled,
+  rowProps,
+  boxSize = 17,
+  helperColor,
+  coveredByAskedTime = false,
+}) {
   if (!service || (!service.isRecurring && service.recurringParentId)) return null;
+  if (coveredByAskedTime) {
+    return (
+      <div
+        {...rowProps}
+        data-testid="auto-dispatch-covered-note"
+        style={{ fontSize: 13, color: helperColor, ...rowProps?.style }}
+      >
+        Auto-dispatch is already off because the customer asked for this time.
+      </div>
+    );
+  }
   return (
     <label {...rowProps} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', ...rowProps?.style }}>
       <input
@@ -32,7 +52,7 @@ export default function AutoDispatchLockBox({ service, checked, onChange, disabl
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 14, fontWeight: 500 }}>Keep auto-dispatch off this visit</div>
         <div style={{ fontSize: 14, marginTop: 2, color: helperColor }}>
-          Auto-dispatch will not move this visit. Tick this when the customer asked for this day or time.
+          Auto-dispatch will not move this visit. Use this for a promised day or special coordination when no exact time was asked.
         </div>
       </div>
     </label>

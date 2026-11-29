@@ -145,6 +145,17 @@ describe('MobileServiceEditModal save payload', () => {
     it('an untouched box sends the same value twice, which the server reads as no decision', async () => {
       const onSaved = vi.fn();
       render(<MobileServiceEditModal desktopVisible service={OCCURRENCE} onClose={vi.fn()} onSaved={onSaved} />);
+      expect(screen.getByText('Auto-dispatch will not move this visit. Use this for a promised day or special coordination when no exact time was asked.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSaved).toHaveBeenCalled());
+      expect(saveBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true });
+    });
+
+    it('when customerAskedTime is true, shows the covered note instead of a duplicate checkbox and preserves the stored lock state on save', async () => {
+      const onSaved = vi.fn();
+      render(<MobileServiceEditModal desktopVisible service={{ ...OCCURRENCE, customerAskedTime: true }} onClose={vi.fn()} onSaved={onSaved} />);
+      expect(screen.getByTestId('auto-dispatch-covered-note')).toHaveTextContent('Auto-dispatch is already off because the customer asked for this time.');
+      expect(screen.queryByLabelText(new RegExp(LABEL))).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(saveBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true });

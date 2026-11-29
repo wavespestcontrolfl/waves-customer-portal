@@ -508,6 +508,7 @@ it('a cleared auto-dispatch box rides the save with the value the form opened wi
   fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).endsWith('/admin/discounts') ? [] : {}) }));
   const onSaved = vi.fn();
   const view = render(<EditServiceModal service={occurrence} technicians={[]} onClose={vi.fn()} onSaved={onSaved} />);
+  expect(screen.getByText('Auto-dispatch will not move this visit. Use this for a promised day or special coordination when no exact time was asked.')).toBeInTheDocument();
   const save = screen.getByRole('button', { name: 'Save', exact: true });
   await waitFor(() => expect(save).toBeEnabled(), { timeout: 2000 });
   fireEvent.click(screen.getByLabelText(/Keep auto-dispatch off this visit/));
@@ -524,6 +525,30 @@ it('a cleared auto-dispatch box rides the save with the value the form opened wi
   fireEvent.click(save2);
   await waitFor(() => expect(onSaved2).toHaveBeenCalledOnce());
   expect(savedBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true });
+});
+
+it('checking "Customer asked for this time" replaces the second auto-dispatch checkbox with an inline note without clearing the stored lock', async () => {
+  fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).endsWith('/admin/discounts') ? [] : {}) }));
+  const dialog = openModal(occurrence);
+  expect(screen.getByLabelText(/Keep auto-dispatch off this visit/)).toBeChecked();
+  // Move the visit so "Customer asked for this time" appears.
+  setDate(dialog, '2035-01-03');
+  const askedTime = screen.getByLabelText('Customer asked for this time');
+  expect(askedTime).not.toBeChecked();
+  expect(screen.getByLabelText(/Keep auto-dispatch off this visit/)).toBeChecked();
+  // Tick "Customer asked for this time": duplicate lock checkbox becomes an inline note.
+  fireEvent.click(askedTime);
+  expect(screen.getByTestId('auto-dispatch-covered-note')).toHaveTextContent('Auto-dispatch is already off because the customer asked for this time.');
+  expect(screen.queryByLabelText(/Keep auto-dispatch off this visit/)).not.toBeInTheDocument();
+  // Reverting the date back to original (no move) restores the checkbox because the save will not send customerAskedTime.
+  setDate(dialog, '2035-01-02');
+  expect(screen.getByLabelText(/Keep auto-dispatch off this visit/)).toBeChecked();
+  // Move again (askedTime is still checked in form state) and save: stored lock state is preserved untouched.
+  setDate(dialog, '2035-01-03');
+  expect(screen.getByTestId('auto-dispatch-covered-note')).toBeInTheDocument();
+  await clickSave();
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(savedBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true, customerAskedTime: true });
 });
 
 // ---- the open-times box (GATE_OPEN_TIMES_BOX, owner 2026-10-25) ----

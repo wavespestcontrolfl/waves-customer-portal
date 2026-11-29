@@ -6247,6 +6247,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 onChange={setAutoDispatchLocked}
                 disabled={saving}
                 helperColor={D.muted}
+                coveredByAskedTime={moveNotifyOffered ? customerAskedTime : service.customerAskedTime === true}
                 rowProps={{ style: { marginBottom: 14 } }}
               />
               <div
