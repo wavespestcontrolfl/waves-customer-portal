@@ -27484,6 +27484,28 @@ function lawnRowFloorMonthly(row) {
     : null;
 }
 
+// Operator floor breach on a v1-shaped (mapped) estimate: the pest ladder key the operator authorized — the priced pest tier
+// (the mapper marks it recommended). 'any' when the bundle has no pest axis (every entry prices the same saved rows); null
+// (fail closed) with no breach or no identifiable tier.
+function v1BreachAuthorizedPestKey(estData, v1) {
+  if (!estimateManualDiscountFloorBreached(estData)) return null;
+  const tiers = Array.isArray(v1?.pestTiers) ? v1.pestTiers : [];
+  if (!tiers.length) return 'any';
+  const marked = tiers.find((t) => t?.selected === true || t?.isSelected === true || t?.recommended === true || t?.isRecommended === true);
+  return (marked && V1_LABEL_TO_LADDER[marked.label]?.key) || null;
+}
+function v1PestKeyBreachAuthorized(authorizedKey, ladderKey) {
+  return authorizedKey != null && (authorizedKey === 'any' || authorizedKey === ladderKey);
+}
+// A combo keeps the saved lawn tier when it does not vary lawn or picks the stored selected/recommended lawn tier.
+function comboLawnTierIsSaved(tierBaseMap, selection = {}) {
+  const key = selection.lawn_care;
+  if (key == null) return true;
+  const tiers = Object.entries(tierBaseMap?.lawn_care || {});
+  const saved = tiers.find(([, t]) => t?.selected === true) || tiers.find(([, t]) => t?.recommended === true);
+  return saved != null && saved[0] === key;
+}
+
 // Authoritative shapeFromV1 entry for one cadence combination. `selection` maps
 // a service key to a tier key for non-pest services (pest cadence is the ladder).
 function comboPricingEntry(v1, ladder, pestTier, prefs, tierBaseMap, selection = {}, options = {}) {
@@ -27515,7 +27537,7 @@ function serviceCadenceComboKey(selection = {}) {
 // covers it. Per-service combos require a pest axis: the billing cadence /
 // interval is driven by the pest cadence, so a no-pest bundle must NOT inherit a
 // placeholder pest cadence (it would mis-resolve billing to quarterly/per-app).
-function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, programMinMonthly, lawnCostFloorArmed, lawnFloorMonthly, lawnNetMinPerVisit } = {}) {
+function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, programMinMonthly, lawnCostFloorArmed, lawnFloorMonthly, lawnNetMinPerVisit, breachAuthorizedPestKey = null } = {}) {
   if (!v1 || !Array.isArray(v1.services)) return null;
   const hasPest = Array.isArray(v1.pestTiers) && v1.pestTiers.length > 0;
   if (!hasPest) return null;
@@ -27551,6 +27573,8 @@ function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, p
       programMinMonthly,
       lawnCostFloorArmed,
       lawnNetMinPerVisit,
+      lawnFloorBreachAuthorized: v1PestKeyBreachAuthorized(breachAuthorizedPestKey, pest.ladder.key)
+        && comboLawnTierIsSaved(tierBaseMap, selection),
       ...(lawnFloorMonthly != null ? { lawnFloorMonthly } : {}),
     });
     return {
@@ -29685,7 +29709,10 @@ function shapeFromV1(v1, ladder, pestTier, prefs, options = {}) {
   // blocked one is suppressed (flag consumed by buildPricingBundle's
   // manual-discount wrapper so it is not re-attached).
   let manualDiscountSuppressed = false;
-  const lawnFloorProtectedMonthly = pestOnly ? 0 : nonPestServices.reduce((sum, svc) => {
+  // An operator-authorized floor breach (the saved selection only) lets the manual discount through the lawn floor, as the
+  // engine priced it; the post-WaveGuard lawn clamp above still holds. Alternate selections never carry the flag.
+  const lawnFloorBreachAuthorized = options.lawnFloorBreachAuthorized === true;
+  const lawnFloorProtectedMonthly = pestOnly || lawnFloorBreachAuthorized ? 0 : nonPestServices.reduce((sum, svc) => {
     if (recurringServiceKey(svc) !== 'lawn_care') return sum;
     const floorMonthly = lawnFloorMonthlyFor(svc);
     if (!(floorMonthly > 0)) return sum;
@@ -29804,7 +29831,7 @@ function shapeFromV1(v1, ladder, pestTier, prefs, options = {}) {
         label: svc?.displayName || recurringServiceDisplayName(recurringServiceKey(svc)) || svc?.name || 'Service',
         perTreatment: Number.isFinite(pa) && pa > 0 ? pa : null,
         displayPrice,
-        ...lawnTreatmentNetMinimumStamp(svc, displayPrice, visits, options.lawnNetMinPerVisit),
+        ...lawnTreatmentNetMinimumStamp(svc, displayPrice, visits, lawnNetMinimumUnlessBreached(lawnFloorBreachAuthorized, options.lawnNetMinPerVisit)),
         visitsPerYear: Number.isFinite(visits) && visits > 0 ? visits : null,
         monthlyBase: hasMonthly ? rawMonthly : null,
         monthly: hasMonthly ? roundMonthly(discountMonthly(rawMonthly, svc)) : null,
@@ -30807,13 +30834,10 @@ async function buildPricingBundleInner(estimate) {
   // This is the dominant path until Session 11 retires the client engine.
   if (v1) {
     const pestOnlyChoice = !!estimate.show_one_time_option && v1.pestTiers.length > 0;
-    // v1 shapes cannot carry an operator floor breach today (the operator
-    // adjustment channel persists engine-shaped drafts only), so this path
-    // fails CLOSED: unbreached program minimum, no breach disarm on the
-    // floor arm. A ladder-wide disarm here would bypass the floor on every
-    // cadence when the operator only authorized one. If v1 estimates ever
-    // gain operator breaches, scope the bypass per authorized cadence like
-    // lawnFrequenciesFromRows does — never ladder-wide.
+    // A persisted reprice maps an operator-adjusted engine result into this v1 shape (serverRecomputeFromEstimateData), so a
+    // floor breach CAN arrive here. The program minimum stays unbreached and the floor arm undisarmed; only the authorized
+    // selection (the saved pest cadence with the saved lawn tier) lets the manual discount through the lawn floor
+    // (shapeFromV1 lawnFloorBreachAuthorized). A ladder-wide bypass would drop the floor on cadences the operator never saw.
     const programMinMonthly = require('../services/estimate-converter')
       .resolveLawnProgramMinimumMonthlyIgnoringBreach(estData);
     // Cost-floor arm resolution for this estimate — same rules as the
@@ -30834,10 +30858,15 @@ async function buildPricingBundleInner(estimate) {
       lawnCostFloorArmed,
       ...(lawnFloorMonthly != null ? { lawnFloorMonthly } : {}),
     };
+    const breachAuthorizedPestKey = v1BreachAuthorizedPestKey(estData, v1);
     const frequencies = [];
     for (const [v1Label, ladder] of Object.entries(V1_LABEL_TO_LADDER)) {
       const pestTier = v1.pestTiers.find((t) => t?.label === v1Label) || null;
-      frequencies.push(shapeFromV1(v1, ladder, pestTier, prefs, { pestOnly: pestOnlyChoice, ...v1FloorOptions }));
+      frequencies.push(shapeFromV1(v1, ladder, pestTier, prefs, {
+        pestOnly: pestOnlyChoice,
+        ...v1FloorOptions,
+        lawnFloorBreachAuthorized: v1PestKeyBreachAuthorized(breachAuthorizedPestKey, ladder.key),
+      }));
     }
 
     // If no pest at all, drop the pest-cadence entries. Service-specific
@@ -30986,7 +31015,7 @@ async function buildPricingBundleInner(estimate) {
     // buildPricingServices only exposes own-cadence section ladders when the
     // backing combo pricing is present — the two never desync across snapshot /
     // engine / recompute paths.
-    const serviceCadenceCombos = buildServiceCadenceCombos(v1, prefs, recurringResultStats(estData), { pestOnly: pestOnlyChoice, ...v1FloorOptions });
+    const serviceCadenceCombos = buildServiceCadenceCombos(v1, prefs, recurringResultStats(estData), { pestOnly: pestOnlyChoice, ...v1FloorOptions, breachAuthorizedPestKey });
     const payload = stampTreeShrubPalmCount(finalizePricingBundle(withManualDiscount({
       frequencies: finalFreqs,
       waveGuardTier: v1.waveGuardTier || estimate.waveguard_tier || 'Bronze',
