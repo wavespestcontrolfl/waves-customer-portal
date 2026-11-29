@@ -62,13 +62,15 @@ Only three production files under `server/` may write `held_at` or
 The table below is the **base service-line map** across served ZIPs.
 Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
 
-**Territory override (`GATE_TERRITORY_ROUTING`):** When `GATE_TERRITORY_ROUTING` is on, a visit's ZIP has an assigned territory technician, and the line has a cover technician, `line-technician.js` overrides the home tech to the ZIP's territory technician for `TERRITORY_LINES` (`general`, `mosquito`, `rodent`, `termite`), with the line's own home (else gap) tech covering gaps. `lawn` and `exclusion` always keep the base service-line map; when the gate is off, the ZIP is unmapped, or no cover exists, the base service-line map applies unchanged.
+**Territory override (`GATE_TERRITORY_ROUTING`):** When `GATE_TERRITORY_ROUTING` is on, a visit's ZIP has an assigned territory technician, and the line has a cover technician, `line-technician.js` overrides the home tech to the ZIP's territory technician for `TERRITORY_LINES` (`general`, `mosquito`, `rodent`, `termite`), with the line's own home (else gap) tech covering gaps. Territory routing follows `GATE_SERVICE_LINE_MAP`'s mode: `shadow` only records the territory choice in `service_line_pick_shadow`, while `live` routes bookings by it. `lawn` and `exclusion` always keep the base service-line map; when the gate is off, the ZIP is unmapped, or no cover exists, the base service-line map applies unchanged.
 
 ```mermaid
 flowchart LR
     Job["New Visit or Assessment"] --> Check{"Base Service Line"}
-    Check -->|"general, mosquito, rodent (trap/bait), termite / WDO"| Tech2["Tech #2 (Home) · Adam covers gaps (or ZIP tech if GATE_TERRITORY_ROUTING on with cover)"]
-    Check -->|"Waves Assessment (pest/mosquito/termite only, incl. pest + mosquito)"| Tech2
+    Check -->|"general, mosquito, rodent (trap/bait), termite / WDO"| TerrCheck{"GATE_TERRITORY_ROUTING on + mapped ZIP + cover?"}
+    Check -->|"Waves Assessment (pest/mosquito/termite only, incl. pest + mosquito)"| TerrCheck
+    TerrCheck -->|"No (base map)"| Tech2["Tech #2 (Home) · Adam covers gaps"]
+    TerrCheck -->|"Yes (live routes; shadow records only)"| ZipTech["ZIP Territory Tech (Home) · Line home/gap covers gaps"]
     Check -->|"lawn (lawn, T&S, palm) or exclusion (seal, inspect, 1st rodent, sanitation)"| Adam["Adam Only (Home)"]
     Check -->|"Waves Assessment (any owner family present, or blank/unrecognized interest)"| Adam
 ```

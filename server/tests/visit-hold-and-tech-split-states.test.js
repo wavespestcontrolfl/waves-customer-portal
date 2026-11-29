@@ -68,45 +68,62 @@ function stripComments(source) {
     .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
 }
 
+const HOLD_PROP_RX = /(?:^|[^a-zA-Z0-9_$.])(?:held_at|hold_released_at)(?=\s*(?::|,|\}))/m;
+
+function balancedSlice(code, openIdx, openChar, closeChar) {
+  let depth = 0;
+  for (let i = openIdx; i < code.length; i += 1) {
+    const ch = code[i];
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) return code.slice(openIdx, i + 1);
+    }
+  }
+  return code.slice(openIdx);
+}
+
 function collectHoldPatchIdentifiers(code) {
   const vars = new Set();
-  const addMatch = (rx) => {
-    for (const m of code.matchAll(rx)) {
-      if (m[1]) vars.add(m[1]);
-    }
-  };
-  // const patch = { ... held_at: ... } or patch = { ... hold_released_at: ... }
-  addMatch(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*\{[^;{}]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/gm);
-  // patch.held_at = ... or patch['held_at'] = ...
-  addMatch(/\b([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\.(?:held_at|hold_released_at)|\[\s*['"`](?:held_at|hold_released_at)['"`]\s*\])\s*=/g);
-  // Object.assign(patch, { ... held_at: ... })
-  addMatch(/\bObject\.assign\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*,[^)]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/gm);
-  // const patch = visitHold.releasePatchFor(...) or const patch = releasePatchFor(...)
-  addMatch(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/g);
+  for (const m of code.matchAll(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*\{/g)) {
+    const body = balancedSlice(code, m.index + m[0].length - 1, '{', '}');
+    if (HOLD_PROP_RX.test(body)) vars.add(m[1]);
+  }
+  for (const m of code.matchAll(/\bfunction\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\([^)]*\)\s*\{/g)) {
+    const body = balancedSlice(code, m.index + m[0].length - 1, '{', '}');
+    if (HOLD_PROP_RX.test(body)) vars.add(m[1]);
+  }
+  for (const m of code.matchAll(/\b([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\.(?:held_at|hold_released_at)|\[\s*['"`](?:held_at|hold_released_at)['"`]\s*\])\s*=/g)) {
+    vars.add(m[1]);
+  }
+  for (const m of code.matchAll(/\bObject\.assign\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*,/g)) {
+    const callBody = balancedSlice(code, m.index + m[0].indexOf('('), '(', ')');
+    if (HOLD_PROP_RX.test(callBody)) vars.add(m[1]);
+  }
+  for (const m of code.matchAll(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/g)) {
+    vars.add(m[1]);
+  }
   return vars;
 }
 
-function hasPatchVarUpdate(code) {
-  const vars = collectHoldPatchIdentifiers(code);
-  for (const name of vars) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`\\.(?:update|insert)\\s*\\(\\s*${escaped}\\b`).test(code)) return true;
-    if (new RegExp(`\\.(?:update|insert)\\s*\\(\\s*\\{[^}]*\\.\\.\\.${escaped}\\b`, 's').test(code)) return true;
-  }
-  return false;
-}
-
 // Detect mutations to scheduled_services.held_at or hold_released_at while
-// allowing pure read predicates (`.where({ held_at: null })`, `WHERE ss.held_at = $1`).
+// allowing pure read predicates (`.where({ held_at: null })`, `.where({ hold_released_at: null })`).
 function hasScheduledServiceHoldWrite(source) {
   const code = stripComments(source);
   if (!code.includes('held_at') && !code.includes('hold_released_at') && !code.includes('releasePatchFor')) return false;
-  if (/\.(?:update|insert)\s*\(\s*(?:\{[^}]*\.\.\.)?\s*(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/s.test(code)) return true;
-  if (/\.(?:update|insert)\s*\(\s*['"`](?:held_at|hold_released_at)['"`]/s.test(code)) return true;
-  if (/\.(?:update|insert)\s*\(\s*\{[^}]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/s.test(code)) return true;
   if (/\bSET\b[^;]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*=/i.test(code)) return true;
-  if (/(?:^|[^a-zA-Z0-9_])hold_released_at\s*:/m.test(code)) return true;
-  if (hasPatchVarUpdate(code)) return true;
+
+  const patchVars = collectHoldPatchIdentifiers(code);
+  for (const m of code.matchAll(/\.(?:update|insert)\s*\(/g)) {
+    const args = balancedSlice(code, m.index + m[0].length - 1, '(', ')');
+    if (/^\(\s*['"`](?:held_at|hold_released_at)['"`]/.test(args)) return true;
+    if (/(?:^|\.\.\.|[^a-zA-Z0-9_$.])(?:[a-zA-Z_$][a-zA-Z0-9_$.]*\.)?releasePatchFor\s*\(/.test(args)) return true;
+    if (HOLD_PROP_RX.test(args)) return true;
+    for (const name of patchVars) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(?:^|\\.\\.\\.|[^a-zA-Z0-9_$.])${escaped}\\b`).test(args)) return true;
+    }
+  }
   return false;
 }
 
@@ -155,19 +172,21 @@ function extractSectionBackticks(doc, headingPrefix) {
 describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
   test('hold-write detector distinguishes legitimate readers from unauthorized writers', () => {
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ held_at: null }).select('id');")).toBe(false);
+    expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ hold_released_at: null }).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').andWhere({ id, held_at: null });")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const filter = { held_at: null }; db('scheduled_services').where(filter).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db.raw('SELECT id FROM scheduled_services ss WHERE ss.held_at = $1', [t]);")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const p = visitHoldLive() ? { held_at: null } : {};")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update('held_at', now);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at: now });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ hold_released_at });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const patch = { held_at: now }; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const patch = { status: 'pending' }; patch.held_at = now; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const extra = { held_at: null }; db('scheduled_services').where({ id }).update({ ...extra, updated_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update(visitHold.releasePatchFor(row));")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const p = releasePatchFor(row); db('scheduled_services').where({ id }).update({ ...p, status: 'confirmed' });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db.raw('UPDATE scheduled_services SET held_at = now() WHERE id = $1', [id]);")).toBe(true);
-    expect(hasScheduledServiceHoldWrite("return { held_at: null, hold_released_at: now };")).toBe(true);
   });
 
   test('every production server file writing scheduled_services hold columns is documented', () => {

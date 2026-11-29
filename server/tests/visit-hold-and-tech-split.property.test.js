@@ -39,15 +39,6 @@ const {
 } = require('../services/technician-eligibility');
 const visitHold = require('../services/visit-hold');
 
-const pad2 = (n) => String(n).padStart(2, '0');
-const dateKeyFromOffset = (baseDayIndex) => {
-  const ms = Date.UTC(2020, 0, 1) + baseDayIndex * 86400000;
-  const d = new Date(ms);
-  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-};
-
-const arbDateKey = fc.integer({ min: 0, max: 5500 }).map(dateKeyFromOffset);
-
 describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
   test('classifyServiceCategory always returns a valid CAPABILITY_CATEGORIES entry', () => {
     fc.assert(
