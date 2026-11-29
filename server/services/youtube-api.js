@@ -6,16 +6,20 @@
  * - Uploads technician-approved field video clips (`visual_service_moments`
  *   with `media_type = 'video'` and `youtube_ok_at IS NOT NULL`) as YouTube
  *   Shorts via Data API v3 resumable upload.
+ * - Live upload bytes are loaded exclusively from the approved row's
+ *   `media_storage_key` via S3 (never from an arbitrary caller-supplied buffer).
  * - Gated behind `GATE_YOUTUBE_AUTO_POST` (`isYouTubeAutoPostLive()`, dark by
  *   default). When off or unconfigured, `uploadShortClip` returns a dry-run
- *   result with zero network calls.
+ *   result with zero network or DB calls.
  * - Provides read-only YouTube Analytics API v2 + Data API v3 channel/video
  *   stats via `fetchYouTubeChannelStats`, degrading gracefully when
  *   unconfigured or unauthorized (401/403).
  */
 
 const crypto = require('crypto');
+const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
 const db = require('../models/db');
+const config = require('../config');
 const logger = require('./logger');
 const { isYouTubeAutoPostLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
@@ -24,6 +28,7 @@ const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const YOUTUBE_UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status';
 const YOUTUBE_ANALYTICS_URL = 'https://youtubeanalytics.googleapis.com/v2/reports';
 const YOUTUBE_DATA_BASE = 'https://www.googleapis.com/youtube/v3';
+const VISUAL_MOMENT_MEDIA_PREFIX = 'visual-service-notes/';
 
 const TOKEN_TIMEOUT_MS = 10_000;
 const API_TIMEOUT_MS = 15_000;
@@ -60,12 +65,23 @@ const SAFE_CLIP_COLUMNS = [
   'youtube_ok_at',
 ];
 
+let _s3Client = null;
+function getS3Client() {
+  if (!_s3Client) {
+    _s3Client = new S3Client({
+      region: config.s3?.region,
+      credentials: config.s3?.accessKeyId
+        ? { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey }
+        : undefined,
+    });
+  }
+  return _s3Client;
+}
+
 let tokenCache = { key: null, accessToken: null, expiresAt: 0 };
-const inFlightMoments = new Set();
 
 function clearTokenCache() {
   tokenCache = { key: null, accessToken: null, expiresAt: 0 };
-  inFlightMoments.clear();
 }
 
 function getOAuthConfig(env = process.env) {
@@ -266,7 +282,34 @@ function toVideoBuffer(videoBuffer) {
   return null;
 }
 
-async function verifyApprovedClip(momentId, knex) {
+async function readClipFromS3(storageKey) {
+  if (!config.s3?.bucket) {
+    throw createValidationError('S3 bucket is not configured for reading field clips', 'S3_NOT_CONFIGURED', 500);
+  }
+  const res = await getS3Client().send(new GetObjectCommand({
+    Bucket: config.s3.bucket,
+    Key: storageKey,
+  }));
+  const bytes = await res.Body.transformToByteArray();
+  return Buffer.from(bytes);
+}
+
+async function loadApprovedClipBytes(storageKey, loadClipBuffer) {
+  const key = String(storageKey || '').trim();
+  if (!key || !key.startsWith(VISUAL_MOMENT_MEDIA_PREFIX) || key.includes('..')) {
+    throw createValidationError('Approved clip has invalid media storage key', 'INVALID_STORAGE_KEY', 400);
+  }
+  const raw = typeof loadClipBuffer === 'function'
+    ? await loadClipBuffer(key)
+    : await readClipFromS3(key);
+  const buffer = toVideoBuffer(raw);
+  if (!buffer || buffer.length === 0) {
+    throw createValidationError('Approved clip media is empty', 'VIDEO_BUFFER_REQUIRED', 400);
+  }
+  return buffer;
+}
+
+async function claimApprovedClip(momentId, knex) {
   if (momentId == null || String(momentId).trim() === '') {
     throw createValidationError(
       'momentId is required to verify technician youtube_ok_at approval before upload',
@@ -275,35 +318,73 @@ async function verifyApprovedClip(momentId, knex) {
     );
   }
 
-  const row = await knex('visual_service_moments')
+  const claimPatch = JSON.stringify({
+    youtube_upload_status: 'uploading',
+    youtube_upload_claimed_at: new Date().toISOString(),
+  });
+
+  const claimed = await knex('visual_service_moments')
     .where({ id: momentId, media_type: 'video' })
     .whereNull('deleted_at')
     .whereNotNull('youtube_ok_at')
-    .first('id', 'media_storage_key', 'youtube_ok_at', 'metadata');
+    .whereRaw("COALESCE(metadata->>'youtube_upload_status', '') NOT IN ('uploading', 'uploaded')")
+    .whereRaw("metadata->>'youtube_video_id' IS NULL")
+    .update({
+      metadata: knex.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [claimPatch]),
+    })
+    .returning(['id', 'media_storage_key', 'youtube_ok_at']);
 
-  if (!row) {
+  if (Array.isArray(claimed) && claimed.length > 0) {
+    return { status: 'claimed', row: claimed[0] };
+  }
+
+  // Re-read to distinguish already-uploaded / in-progress from unapproved/deleted.
+  const existing = await knex('visual_service_moments')
+    .where({ id: momentId, media_type: 'video' })
+    .whereNull('deleted_at')
+    .whereNotNull('youtube_ok_at')
+    .first('id', 'metadata');
+
+  if (!existing) {
     throw createValidationError(
       'Clip is not eligible for YouTube upload (missing youtube_ok_at, deleted, or not a video)',
       'CLIP_NOT_APPROVED',
       403
     );
   }
-  return row;
+  if (existing.metadata?.youtube_video_id) {
+    return { status: 'already_uploaded', videoId: existing.metadata.youtube_video_id };
+  }
+  throw createValidationError(
+    `YouTube upload already in progress or pending reconciliation for moment ${momentId}`,
+    'UPLOAD_IN_PROGRESS',
+    409
+  );
 }
 
-async function persistUploadedVideoId(momentId, row, videoId, knex) {
+async function recordUploadSuccess(momentId, videoId, knex) {
+  const successPatch = JSON.stringify({
+    youtube_upload_status: 'uploaded',
+    youtube_video_id: videoId,
+    youtube_uploaded_at: new Date().toISOString(),
+  });
+  await knex('visual_service_moments')
+    .where({ id: momentId })
+    .update({
+      metadata: knex.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [successPatch]),
+    });
+}
+
+async function releaseUploadClaimOnPreUploadFailure(momentId, knex) {
   try {
-    const nextMeta = {
-      ...(row?.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
-      youtube_video_id: videoId,
-      youtube_uploaded_at: new Date().toISOString(),
-    };
-    const query = knex('visual_service_moments').where({ id: momentId });
-    if (typeof query.update === 'function') {
-      await query.update({ metadata: nextMeta });
-    }
+    await knex('visual_service_moments')
+      .where({ id: momentId })
+      .whereRaw("metadata->>'youtube_upload_status' = 'uploading'")
+      .update({
+        metadata: knex.raw("COALESCE(metadata, '{}'::jsonb) - 'youtube_upload_status' - 'youtube_upload_claimed_at'"),
+      });
   } catch (err) {
-    logger.warn(`[youtube-api] failed to persist youtube_video_id for moment ${momentId}: ${err.message}`);
+    logger.warn(`[youtube-api] failed to release claim for moment ${momentId}: ${err.message}`);
   }
 }
 
@@ -357,19 +438,9 @@ async function uploadVideoBytes({ uploadUrl, accessToken, buffer, mimeType, fetc
   return body.id;
 }
 
-async function resolveClipBuffer({ loadClipBuffer, row, videoBuffer }) {
-  const raw = typeof loadClipBuffer === 'function'
-    ? await loadClipBuffer(row.media_storage_key, row)
-    : videoBuffer;
-  const resolved = toVideoBuffer(raw);
-  if (!resolved || resolved.length === 0) {
-    throw createValidationError('videoBuffer must be a non-empty Buffer or Uint8Array', 'VIDEO_BUFFER_REQUIRED');
-  }
-  return resolved;
-}
-
 async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn }) {
   let accessToken = '';
+  let uploadStarted = false;
   try {
     accessToken = await getAccessToken({ env, fetchFn });
     const uploadUrl = await initiateResumableUpload({
@@ -380,6 +451,7 @@ async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn
       fetchFn,
       env,
     });
+    uploadStarted = true;
     return await uploadVideoBytes({
       uploadUrl,
       accessToken,
@@ -394,6 +466,7 @@ async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn
     const safeErr = new Error(safeMsg);
     safeErr.statusCode = err.statusCode;
     safeErr.code = err.code;
+    safeErr.uploadStarted = uploadStarted;
     throw safeErr;
   }
 }
@@ -404,16 +477,16 @@ async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn
  *
  * - When GATE_YOUTUBE_AUTO_POST is off (default) or credentials are missing,
  *   returns a clean dry-run result with zero network or DB calls.
- * - When live, rechecks `visual_service_moments` (`media_type = 'video'`,
- *   `deleted_at IS NULL`, `youtube_ok_at IS NOT NULL`) for `momentId` and
- *   guards against duplicate or concurrent uploads.
+ * - When live, atomically claims `visual_service_moments` (`media_type = 'video'`,
+ *   `deleted_at IS NULL`, `youtube_ok_at IS NOT NULL`, not already uploading or
+ *   uploaded), loads bytes exclusively from the approved row's `media_storage_key`,
+ *   uploads via 2-step resumable upload, and atomically records `youtube_video_id`.
  */
 async function uploadShortClip({
   momentId,
   title,
   description = '',
   tags = [],
-  videoBuffer,
   mimeType = 'video/mp4',
   privacyStatus = 'unlisted',
   madeForKids = false,
@@ -439,48 +512,54 @@ async function uploadShortClip({
     return { uploaded: false, skipped: 'unconfigured', metadata };
   }
 
-  const momentKey = momentId == null ? '' : String(momentId).trim();
-  if (momentKey && inFlightMoments.has(momentKey)) {
-    throw createValidationError(`Upload already in progress for moment ${momentKey}`, 'UPLOAD_IN_PROGRESS', 409);
-  }
-
-  const row = await verifyApprovedClip(momentId, knex);
-  const existingVideoId = row?.metadata?.youtube_video_id;
-  if (existingVideoId) {
+  const claim = await claimApprovedClip(momentId, knex);
+  if (claim.status === 'already_uploaded') {
     return {
       uploaded: false,
       skipped: 'already_uploaded',
-      videoId: existingVideoId,
-      url: `https://www.youtube.com/watch?v=${existingVideoId}`,
+      videoId: claim.videoId,
+      url: `https://www.youtube.com/watch?v=${claim.videoId}`,
       metadata,
     };
   }
 
-  const buffer = await resolveClipBuffer({ loadClipBuffer, row, videoBuffer });
-
-  inFlightMoments.add(momentKey);
+  let buffer;
   try {
-    const videoId = await executeResumableUpload({
+    buffer = await loadApprovedClipBytes(claim.row.media_storage_key, loadClipBuffer);
+  } catch (err) {
+    await releaseUploadClaimOnPreUploadFailure(momentId, knex);
+    throw err;
+  }
+
+  let videoId;
+  try {
+    videoId = await executeResumableUpload({
       metadata,
       buffer,
       mimeType: cleanMimeType,
       env,
       fetchFn,
     });
-    await persistUploadedVideoId(momentId, row, videoId, knex);
-    return {
-      uploaded: true,
-      videoId,
-      url: `https://www.youtube.com/watch?v=${videoId}`,
-      metadata,
-    };
-  } finally {
-    inFlightMoments.delete(momentKey);
+  } catch (err) {
+    // Only release claim if we failed BEFORE sending video bytes to YouTube;
+    // once PUT started, retain the uploading claim to prevent blind duplicates.
+    if (!err.uploadStarted) {
+      await releaseUploadClaimOnPreUploadFailure(momentId, knex);
+    }
+    throw err;
   }
+
+  await recordUploadSuccess(momentId, videoId, knex);
+  return {
+    uploaded: true,
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    metadata,
+  };
 }
 
 /**
- * List technician-approved field video clips eligible for YouTube review/posting.
+ * List unposted technician-approved field video clips eligible for YouTube.
  * Returns only non-PII clip descriptors (no storage keys or original filenames).
  */
 async function listEligibleFieldClips({ limit = 20, knex = db } = {}) {
@@ -489,6 +568,8 @@ async function listEligibleFieldClips({ limit = 20, knex = db } = {}) {
     .where({ media_type: 'video' })
     .whereNull('deleted_at')
     .whereNotNull('youtube_ok_at')
+    .whereRaw("COALESCE(metadata->>'youtube_upload_status', '') NOT IN ('uploading', 'uploaded')")
+    .whereRaw("metadata->>'youtube_video_id' IS NULL")
     .orderBy('captured_at', 'desc')
     .limit(safeLimit)
     .select(SAFE_CLIP_COLUMNS);

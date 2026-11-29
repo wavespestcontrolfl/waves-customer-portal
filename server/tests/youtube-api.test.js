@@ -23,17 +23,26 @@ function makeResponse({ ok = true, status = 200, json = {}, text = '', headers =
   };
 }
 
-function makeApprovedMomentKnex(row) {
-  const updateFn = jest.fn().mockResolvedValue(1);
+function makeClaimKnex({ claimedRows = [], existingRow = null } = {}) {
+  const updateFn = jest.fn();
+  const returningFn = jest.fn().mockResolvedValue(claimedRows);
+  const firstFn = jest.fn().mockResolvedValue(existingRow);
+
   const chain = {
     where: jest.fn().mockReturnThis(),
     whereNull: jest.fn().mockReturnThis(),
     whereNotNull: jest.fn().mockReturnThis(),
-    first: jest.fn().mockResolvedValue(row),
+    whereRaw: jest.fn().mockReturnThis(),
+    first: firstFn,
     update: updateFn,
+    returning: returningFn,
   };
+  // update() returns the chain (which is both thenable for plain updates and has .returning())
+  updateFn.mockImplementation(() => Object.assign(Promise.resolve(1), chain));
+
   const knex = jest.fn(() => chain);
-  return { knex, chain, updateFn };
+  knex.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
+  return { knex, chain, updateFn, returningFn, firstFn };
 }
 
 describe('youtube-api service', () => {
@@ -122,13 +131,12 @@ describe('youtube-api service', () => {
   describe('uploadShortClip', () => {
     test('returns gate_off dry-run with zero network or DB calls when gate is off', async () => {
       const fetchFn = jest.fn();
-      const { knex } = makeApprovedMomentKnex(null);
+      const { knex } = makeClaimKnex();
       const res = await uploadShortClip({
         momentId: 42,
         title: 'Mosquito Mist Demo — Waves Pest Control',
         description: 'Field clip from Sarasota.',
         tags: ['mosquito', 'sarasota'],
-        videoBuffer: Buffer.from('fake-mp4-bytes'),
         knex,
         env: {
           YOUTUBE_CLIENT_ID: 'cid',
@@ -152,7 +160,6 @@ describe('youtube-api service', () => {
         momentId: 42,
         title: 'Rodent Exclusion Tip — Waves Pest Control',
         description: 'Sealing roofline gaps.',
-        videoBuffer: Buffer.from('fake-mp4-bytes'),
         env: {},
         fetchFn,
       });
@@ -174,17 +181,15 @@ describe('youtube-api service', () => {
       await expect(uploadShortClip({
         title: 'Unbound Clip — Waves Pest Control',
         description: 'Should fail without momentId',
-        videoBuffer: Buffer.from('mp4'),
         env,
         fetchFn,
       })).rejects.toThrow(/momentId is required/i);
 
-      const { knex } = makeApprovedMomentKnex(null);
+      const { knex } = makeClaimKnex({ claimedRows: [], existingRow: null });
       await expect(uploadShortClip({
         momentId: 99,
         title: 'Revoked Clip — Waves Pest Control',
         description: 'Should fail when row is not approved',
-        videoBuffer: Buffer.from('mp4'),
         knex,
         env,
         fetchFn,
@@ -196,18 +201,18 @@ describe('youtube-api service', () => {
     test('skips duplicate upload when moment metadata already has youtube_video_id', async () => {
       process.env.GATE_YOUTUBE_AUTO_POST = 'true';
       const fetchFn = jest.fn();
-      const { knex } = makeApprovedMomentKnex({
-        id: 42,
-        media_storage_key: 'visual-service-notes/1001/clip.mp4',
-        youtube_ok_at: '2026-11-28T14:05:00.000Z',
-        metadata: { youtube_video_id: 'existingVid123' },
+      const { knex } = makeClaimKnex({
+        claimedRows: [],
+        existingRow: {
+          id: 42,
+          metadata: { youtube_video_id: 'existingVid123', youtube_upload_status: 'uploaded' },
+        },
       });
 
       const res = await uploadShortClip({
         momentId: 42,
         title: 'Already Uploaded — Waves Pest Control',
         description: 'Should not duplicate.',
-        videoBuffer: Buffer.from('mp4'),
         knex,
         env: {
           YOUTUBE_CLIENT_ID: 'cid',
@@ -224,15 +229,42 @@ describe('youtube-api service', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     });
 
-    test('performs 2-step resumable upload for approved clip, persists videoId, and falls back to GMAIL OAuth client', async () => {
+    test('rejects concurrent upload when atomic claim is already held (uploading)', async () => {
+      process.env.GATE_YOUTUBE_AUTO_POST = 'true';
+      const fetchFn = jest.fn();
+      const { knex } = makeClaimKnex({
+        claimedRows: [],
+        existingRow: {
+          id: 42,
+          metadata: { youtube_upload_status: 'uploading' },
+        },
+      });
+
+      await expect(uploadShortClip({
+        momentId: 42,
+        title: 'Concurrent Clip — Waves Pest Control',
+        description: 'Already uploading.',
+        knex,
+        env: {
+          YOUTUBE_CLIENT_ID: 'cid',
+          YOUTUBE_CLIENT_SECRET: 'csec',
+          YOUTUBE_REFRESH_TOKEN: 'rtok',
+        },
+        fetchFn,
+      })).rejects.toThrow(/already in progress/i);
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    test('claims approved clip, loads bytes from approved storage key, performs 2-step resumable upload, and merges videoId atomically', async () => {
       process.env.GATE_YOUTUBE_AUTO_POST = 'true';
       const videoBytes = Buffer.from('0123456789abcdef');
       const uploadLocation = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=abc123';
-      const { knex, updateFn } = makeApprovedMomentKnex({
-        id: 42,
-        media_storage_key: 'visual-service-notes/1001/clip.mp4',
-        youtube_ok_at: '2026-11-28T14:05:00.000Z',
-        metadata: {},
+      const { knex, updateFn } = makeClaimKnex({
+        claimedRows: [{
+          id: 42,
+          media_storage_key: 'visual-service-notes/1001/clip.mp4',
+          youtube_ok_at: '2026-11-28T14:05:00.000Z',
+        }],
       });
       const loadClipBuffer = jest.fn().mockResolvedValue(videoBytes);
 
@@ -292,10 +324,13 @@ describe('youtube-api service', () => {
         },
       });
 
-      expect(loadClipBuffer).toHaveBeenCalledWith('visual-service-notes/1001/clip.mp4', expect.objectContaining({ id: 42 }));
-      expect(updateFn).toHaveBeenCalledWith(expect.objectContaining({
-        metadata: expect.objectContaining({ youtube_video_id: 'dQw4w9WgXcQ' }),
-      }));
+      expect(loadClipBuffer).toHaveBeenCalledWith('visual-service-notes/1001/clip.mp4');
+      // 1st update = atomic claim, 2nd update = atomic success merge
+      expect(updateFn).toHaveBeenCalledTimes(2);
+      expect(knex.raw).toHaveBeenCalledWith(
+        "COALESCE(metadata, '{}'::jsonb) || ?::jsonb",
+        [expect.stringContaining('"youtube_video_id":"dQw4w9WgXcQ"')]
+      );
 
       expect(fetchFn).toHaveBeenCalledTimes(3);
       const [tokenUrl, tokenOpts] = fetchFn.mock.calls[0];
@@ -319,12 +354,14 @@ describe('youtube-api service', () => {
       const secretRefresh = '1//0gSuperSecretRefreshTokenValue';
       const secretClient = 'GOCSPX-SuperSecretClientValue';
       const accessTok = 'ya29.a0SuperSecretAccessTokenValue';
-      const { knex } = makeApprovedMomentKnex({
-        id: 42,
-        media_storage_key: 'visual-service-notes/1001/clip.mp4',
-        youtube_ok_at: '2026-11-28T14:05:00.000Z',
-        metadata: {},
+      const { knex } = makeClaimKnex({
+        claimedRows: [{
+          id: 42,
+          media_storage_key: 'visual-service-notes/1001/clip.mp4',
+          youtube_ok_at: '2026-11-28T14:05:00.000Z',
+        }],
       });
+      const loadClipBuffer = jest.fn().mockResolvedValue(Buffer.from('mp4'));
 
       const fetchFn = jest.fn()
         .mockResolvedValueOnce(makeResponse({
@@ -342,8 +379,8 @@ describe('youtube-api service', () => {
         momentId: 42,
         title: 'Test Clip — Waves Pest Control',
         description: 'Desc',
-        videoBuffer: Buffer.from('mp4'),
         knex,
+        loadClipBuffer,
         env: {
           YOUTUBE_CLIENT_ID: 'yt-cid',
           YOUTUBE_CLIENT_SECRET: secretClient,
@@ -358,8 +395,8 @@ describe('youtube-api service', () => {
           momentId: 42,
           title: 'Test Clip — Waves Pest Control',
           description: 'Desc',
-          videoBuffer: Buffer.from('mp4'),
           knex,
+          loadClipBuffer,
           env: {
             YOUTUBE_CLIENT_ID: 'yt-cid',
             YOUTUBE_CLIENT_SECRET: secretClient,
@@ -381,7 +418,7 @@ describe('youtube-api service', () => {
   });
 
   describe('listEligibleFieldClips', () => {
-    test('queries visual_service_moments for video clips with youtube_ok_at and strips PII and storage keys', async () => {
+    test('queries unposted approved video clips and strips PII and storage keys', async () => {
       const sampleRows = [
         {
           id: 42,
@@ -409,6 +446,7 @@ describe('youtube-api service', () => {
         where: jest.fn().mockReturnThis(),
         whereNull: jest.fn().mockReturnThis(),
         whereNotNull: jest.fn().mockReturnThis(),
+        whereRaw: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
         limit: jest.fn().mockReturnThis(),
         select: jest.fn().mockResolvedValue(sampleRows),
@@ -421,6 +459,8 @@ describe('youtube-api service', () => {
       expect(chain.where).toHaveBeenCalledWith({ media_type: 'video' });
       expect(chain.whereNull).toHaveBeenCalledWith('deleted_at');
       expect(chain.whereNotNull).toHaveBeenCalledWith('youtube_ok_at');
+      expect(chain.whereRaw).toHaveBeenCalledWith(expect.stringContaining('youtube_upload_status'));
+      expect(chain.whereRaw).toHaveBeenCalledWith(expect.stringContaining('youtube_video_id'));
       expect(chain.orderBy).toHaveBeenCalledWith('captured_at', 'desc');
       expect(chain.limit).toHaveBeenCalledWith(15);
 
@@ -532,7 +572,6 @@ describe('youtube-api service', () => {
           },
         }));
 
-      // 2026-11-29T01:30:00Z is 2026-11-28 8:30 PM EST — endDate must stay 2026-11-28!
       const res = await fetchYouTubeChannelStats({
         days: 28,
         env: {
