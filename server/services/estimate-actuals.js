@@ -25,6 +25,13 @@ const { runExclusive } = require('../utils/cron-lock');
 
 const DEFAULT_RESCAN_DAYS = 7;
 const MAX_BATCH = 500;
+// Any single-stop visit duration over 12 hours is an unclosed/forgotten
+// clock-out, not real time on site; excluding it prevents multi-day timers
+// from blowing up duration variance averages.
+const MAX_PLAUSIBLE_DURATION_MINUTES = 12 * 60;
+// Read-time ceiling for varianceSummary so historical multi-day clock-out rows
+// already written to estimate_actuals do not poison averages or draft warnings.
+const MAX_VARIANCE_DURATION_DELTA_PCT = 300;
 
 function isReconcileDisabled() {
   const flag = process.env.ESTIMATE_ACTUALS_DISABLED;
@@ -283,7 +290,9 @@ function isBackfilledRecord(serviceRecord) {
 // backfill policy writes it only from the operator's typed duration).
 function actualDurationMinutes(scheduledService, serviceRecord) {
   const tracked = positiveNumber(scheduledService?.actual_duration_minutes);
-  if (tracked) return Math.round(tracked);
+  if (tracked) {
+    return tracked <= MAX_PLAUSIBLE_DURATION_MINUTES ? Math.round(tracked) : null;
+  }
   // Grouped closeout freezes each service's share of the one measured visit
   // duration in durable record metadata. Zero is an observed integer share,
   // while null means the visit had no trustworthy server-side start. In both
@@ -294,7 +303,9 @@ function actualDurationMinutes(scheduledService, serviceRecord) {
   const allocation = notes?.visitDurationAllocation;
   if (allocation?.version === 1
     && Object.prototype.hasOwnProperty.call(allocation, 'allocatedMinutes')) {
-    return Number.isInteger(allocation.allocatedMinutes) && allocation.allocatedMinutes >= 0
+    return Number.isInteger(allocation.allocatedMinutes)
+      && allocation.allocatedMinutes >= 0
+      && allocation.allocatedMinutes <= MAX_PLAUSIBLE_DURATION_MINUTES
       ? allocation.allocatedMinutes : null;
   }
   if (isBackfilledRecord(serviceRecord)) return null;
@@ -306,7 +317,7 @@ function actualDurationMinutes(scheduledService, serviceRecord) {
   for (const [start, end] of spans) {
     if (!start || !end) continue;
     const minutes = (new Date(end).getTime() - new Date(start).getTime()) / 60000;
-    if (Number.isFinite(minutes) && minutes > 0 && minutes < 24 * 60) return Math.round(minutes);
+    if (Number.isFinite(minutes) && minutes > 0 && minutes <= MAX_PLAUSIBLE_DURATION_MINUTES) return Math.round(minutes);
   }
   return null;
 }
@@ -450,12 +461,14 @@ async function runEstimateActualsReconcile(options = {}) {
 async function varianceSummary({ days = 90 } = {}) {
   const rows = await db('estimate_actuals')
     .where('service_date', '>=', db.raw(`(now() at time zone 'America/New_York')::date - ?::int`, [days]))
-    .select('service_line')
+    .select(
+      'service_line',
+      db.raw('AVG(duration_delta_pct) FILTER (WHERE duration_delta_pct <= ?) AS avg_duration_delta_pct', [MAX_VARIANCE_DURATION_DELTA_PCT]),
+      db.raw('COUNT(duration_delta_pct) FILTER (WHERE duration_delta_pct <= ?) AS duration_samples', [MAX_VARIANCE_DURATION_DELTA_PCT]),
+    )
     .count({ services: '*' })
     .avg({ avg_turf_delta_pct: 'turf_delta_pct' })
-    .avg({ avg_duration_delta_pct: 'duration_delta_pct' })
     .count({ turf_samples: 'turf_delta_pct' })
-    .count({ duration_samples: 'duration_delta_pct' })
     .groupBy('service_line')
     .orderBy('services', 'desc');
 

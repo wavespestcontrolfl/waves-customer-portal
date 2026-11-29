@@ -182,6 +182,16 @@ function builderSetupFee(data) {
   return Number.isFinite(fee) && fee > 0 ? money(fee) : 0;
 }
 
+// True when the ONLY total that moved is onetime_total increasing by the exact
+// builder setup fee that the engine draft stored separately.
+function isSetupFeeOnlyTotalChange(totals, sentSetupFee) {
+  if (!totals || !sentSetupFee) return false;
+  const keys = Object.keys(totals);
+  if (keys.length !== 1 || keys[0] !== 'onetime_total') return false;
+  const { from, to } = totals.onetime_total;
+  return money(to - from) === money(sentSetupFee);
+}
+
 /**
  * Pure diff between the captured baseline row and the sent estimate row.
  * baseline === null ⇒ never revised ⇒ sent exactly as composed.
@@ -236,8 +246,12 @@ function computeEditSummary({ baseline, sentRow }) {
     summary.serviceInterestChanged = true;
   }
 
-  summary.sentUnedited = summary.reviseCount === 0
-    && !summary.totalsChanged
+  const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee);
+  if (setupFeeOnlyChange) summary.setupFeeOnlyChange = true;
+  const hasSubstantiveTotalsChange = Boolean(summary.totalsChanged) && !setupFeeOnlyChange;
+
+  summary.sentUnedited = summary.servicesComparable !== false
+    && !hasSubstantiveTotalsChange
     && !summary.addressChanged
     && !summary.contactChanged
     && !summary.tierChanged

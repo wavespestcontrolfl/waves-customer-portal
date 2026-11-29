@@ -147,12 +147,21 @@ describe('computeEditSummary', () => {
     expect(summary).toEqual({ reviseCount: 0, baselineCapture: null, sentUnedited: true });
   });
 
-  test('identical baseline and sent row still counts the revise', () => {
+  test('identical baseline and sent row records the save without marking it edited', () => {
     const summary = computeEditSummary({ baseline: baselineRow(), sentRow: sentRow() });
     expect(summary.reviseCount).toBe(1);
     expect(summary.totalsChanged).toBeUndefined();
     expect(summary.servicesComparable).toBe(true);
-    // A revise happened, so even a value-identical send is not "unedited".
+    // A no-op save with identical fields and comparable services counts as unedited.
+    expect(summary.sentUnedited).toBe(true);
+  });
+
+  test('non-comparable services stay marked edited even when scalar totals match', () => {
+    const summary = computeEditSummary({
+      baseline: baselineRow({ baseline_estimate_data: { freeform: true } }),
+      sentRow: sentRow(),
+    });
+    expect(summary.servicesComparable).toBe(false);
     expect(summary.sentUnedited).toBe(false);
   });
 
@@ -285,19 +294,29 @@ describe('computeEditSummary', () => {
     expect(summary.serviceInterestChanged).toBe(true);
   });
 
-  test('totals are compared as stored; the setup fee a builder row carries is recorded beside them', () => {
-    const builderData = (oneTime) => ({ engineRequest: { selectedServices: ['PEST'] }, result: { oneTime } });
+  test('totals are compared as stored; a builder setup-fee-only shift does not mark the draft edited', () => {
+    const builderData = (oneTime) => ({ engineRequest: { selectedServices: ['PEST', 'LAWN'] }, result: { oneTime } });
     const summary = computeEditSummary({
       baseline: baselineRow(),
       sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
     });
-    // Never netted out: whether the draft already owed the fee is not decided here.
+    // Raw stored delta and fee are kept for auditability, while sentUnedited stays true.
     expect(summary.totalsChanged.onetime_total).toEqual({ from: 0, to: 99 });
     expect(summary.sentSetupFee).toBe(99);
-    // An engine-shaped sent row carries no builder fee.
+    expect(summary.setupFeeOnlyChange).toBe(true);
+    expect(summary.sentUnedited).toBe(true);
+    // An extra one-time change beyond the setup fee still marks the draft edited.
+    const plusExtra = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ onetime_total: '150.00', estimate_data: builderData({ membershipFee: 99, total: 150 }) }),
+    });
+    expect(plusExtra.setupFeeOnlyChange).toBeUndefined();
+    expect(plusExtra.sentUnedited).toBe(false);
+    // An engine-shaped sent row carries no builder fee, so a $99 one-time jump is a real edit.
     const engineShape = computeEditSummary({ baseline: baselineRow(), sentRow: sentRow({ onetime_total: '99.00' }) });
     expect(engineShape.totalsChanged.onetime_total).toEqual({ from: 0, to: 99 });
     expect(engineShape.sentSetupFee).toBeUndefined();
+    expect(engineShape.sentUnedited).toBe(false);
     // Both sides builder-saved with the fee: nothing to note.
     const both = computeEditSummary({
       baseline: baselineRow({
@@ -308,6 +327,7 @@ describe('computeEditSummary', () => {
     });
     expect(both.totalsChanged).toBeUndefined();
     expect(both.sentSetupFee).toBeUndefined();
+    expect(both.sentUnedited).toBe(true);
   });
 });
 
