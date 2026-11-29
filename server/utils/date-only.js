@@ -37,6 +37,39 @@ function addMonthsSameDay(value, months) {
   return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
 }
 
+// Calendar-exact "+ N days" on a pure YYYY-MM-DD date-only value using UTC
+// calendar rollover (identical to ET calendar dates because pure dates have
+// no wall-clock hour or DST offset). Returns YYYY-MM-DD or null for invalid input.
+function addDateOnlyDays(value, days) {
+  const ymd = dateOnlyString(value);
+  if (!validDateOnly(ymd)) return null;
+  const offset = days === undefined ? 0 : Number(days);
+  if (!Number.isInteger(offset)) return null;
+  const [year, month, day] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(year, month - 1, day + offset));
+  if (Number.isNaN(dt.getTime())) return null;
+  return `${String(dt.getUTCFullYear()).padStart(4, '0')}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+// Day of week (0 = Sunday .. 6 = Saturday) for a pure YYYY-MM-DD calendar date.
+function dateOnlyWeekday(value) {
+  const ymd = dateOnlyString(value);
+  if (!validDateOnly(ymd)) return null;
+  const [year, month, day] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+// Whole calendar days from `fromValue` to `toValue` (`to - from`) for pure
+// YYYY-MM-DD calendar dates.
+function diffDateOnlyDays(fromValue, toValue) {
+  const fromYmd = dateOnlyString(fromValue);
+  const toYmd = dateOnlyString(toValue);
+  if (!validDateOnly(fromYmd) || !validDateOnly(toYmd)) return null;
+  const [fy, fm, fd] = fromYmd.split('-').map(Number);
+  const [ty, tm, td] = toYmd.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
+}
+
 function dateOnlyAtNoonUtc(value) {
   const ymd = dateOnlyString(value);
   return ymd ? new Date(`${ymd}T12:00:00Z`) : null;
@@ -105,9 +138,12 @@ function validDateOnly(value) {
 }
 
 module.exports = {
+  addDateOnlyDays,
   addMonthsSameDay,
   dateOnlyString,
   dateOnlyAtNoonUtc,
+  dateOnlyWeekday,
+  diffDateOnlyDays,
   formatDateOnly,
   formatDisplayDate,
   validDateOnly,

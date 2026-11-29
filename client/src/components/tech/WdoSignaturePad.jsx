@@ -27,10 +27,20 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
   const initGen = useRef(0);
   const [signerName, setSignerName] = useState(defaultSignerName);
   const [signerIdCard, setSignerIdCard] = useState(defaultSignerIdCard);
+  const nameDirtyRef = useRef(false);
+  const idDirtyRef = useRef(false);
   const [saving, setSavingState] = useState(false);
   const setSaving = (v) => { setSavingState(v); onBusyChange?.(v); };
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(!signature?.signed);
+
+  useEffect(() => {
+    if (!nameDirtyRef.current) setSignerName(defaultSignerName || "");
+  }, [defaultSignerName]);
+
+  useEffect(() => {
+    if (!idDirtyRef.current) setSignerIdCard(defaultSignerIdCard || "");
+  }, [defaultSignerIdCard]);
 
   const initCanvas = useCallback(({ preserveInk = false } = {}) => {
     const c = canvasRef.current;
@@ -237,14 +247,14 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
       <input
         type="text"
         value={signerName}
-        onChange={(e) => setSignerName(e.target.value)}
+        onChange={(e) => { nameDirtyRef.current = true; setSignerName(e.target.value); }}
         placeholder="Licensee / inspector printed name"
         style={{ width: "100%", maxWidth: 360, padding: "7px 10px", fontSize: 14, border: "1px solid var(--border-strong, #d4d4d8)", borderRadius: 8, marginBottom: 8 }}
       />
       <input
         type="text"
         value={signerIdCard}
-        onChange={(e) => setSignerIdCard(e.target.value)}
+        onChange={(e) => { idDirtyRef.current = true; setSignerIdCard(e.target.value); }}
         placeholder="FDACS ID card number"
         style={{ width: "100%", maxWidth: 360, padding: "7px 10px", fontSize: 14, border: "1px solid var(--border-strong, #d4d4d8)", borderRadius: 8, marginBottom: 8 }}
       />

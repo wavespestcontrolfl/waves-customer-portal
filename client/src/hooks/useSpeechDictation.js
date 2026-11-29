@@ -298,6 +298,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
           else onTranscriptRef.current(text);
         }
       } catch (e) {
+        if (e?.name === "AbortError") return;
         // 404 = the gate went off mid-session: the next tap uses the browser's mic again.
         if (clip.server && e?.status === 404 && mountedRef.current) dropServerMode();
         if (mountedRef.current) alert(`Dictation error: ${e.message}`);
@@ -392,8 +393,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     // A recording never runs behind a hidden or closing page, and a forgotten
     // mic on a visible page (a phone on a mount) ends by itself at the cutoff:
     // the clip stops and what was recorded is handed over.
-    const guarded = clipMode || serverMode;
-    const unguard = guarded ? guardRecording(stopRecording, clipMaxMs) : () => {};
+    const unguard = guardRecording(stopRecording, clipMaxMs);
     if (!unguard) {
       // Hidden while the permission prompt was open: the clip never starts.
       stream.getTracks().forEach((t) => t.stop());
@@ -461,7 +461,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     doneStarting();
     setActiveStream(stream);
     setListening(true);
-  }, [uploadClip, uploading, clipMode, serverMode, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
+  }, [uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
 
   const toggle = useCallback((event) => {
     const SR =

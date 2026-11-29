@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GBPManagement from "./GBPManagement";
@@ -235,8 +236,198 @@ describe("Google profile workspace", () => {
     routes["GET /admin/gbp/notifications"] = () => response({ error: "down" }, 503);
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the saved preferences: HTTP 503");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the saved preferences: HTTP 503: down");
     expect(screen.getByRole("button", { name: "Save Preferences" })).toBeDisabled();
+    expect(screen.getByRole("note")).toHaveTextContent(/Preferences only.*automatic email delivery is not yet active/);
     expect(calls.some((c) => c.method === "PUT" && c.path === "/admin/gbp/notifications")).toBe(false);
+  });
+
+  it("resets BusinessInfoTab, HoursTab, and ServicesTab cleanly when switching to a location with missing gbp fields", async () => {
+    routes["GET /admin/gbp/locations"] = () =>
+      response({
+        locations: [
+          location("sarasota", "Fixture Sarasota", {
+            business_name: "Waves Sarasota",
+            description: "Sarasota-only description",
+            website_url: "https://example.invalid/srq",
+            store_code: "SRQ-1",
+            regular_hours: JSON.stringify({ monday: { open: "09:30", close: "18:30" } }),
+            special_hours: JSON.stringify([{ date: "2026-12-25", closed: true }]),
+            services: JSON.stringify(["Ant Control", "Mosquito Barrier"]),
+          }),
+          {
+            id: "bradenton",
+            name: "Fixture Bradenton",
+            hasCredentials: true,
+            pendingUpdates: 0,
+            gbp: null,
+          },
+        ],
+      });
+    routes["GET /admin/gbp/services/suggestions"] = () => response({ services: [] });
+
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    expect(await screen.findByLabelText("Description")).toHaveValue("Sarasota-only description");
+    expect(screen.getByLabelText("Store Code")).toHaveValue("SRQ-1");
+
+    // Switch to Bradenton (gbp: null) -> Profile Info resets instead of keeping Sarasota's fields.
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    expect(await screen.findByLabelText("Description")).toHaveValue("");
+    expect(screen.getByLabelText("Store Code")).toHaveValue("");
+    expect(screen.getByLabelText("Business Name")).toHaveValue("Fixture Bradenton");
+
+    // Switch back to Sarasota, visit Hours, then switch to Bradenton -> Hours & Special Hours reset.
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Sarasota/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
+    expect(await screen.findByDisplayValue("2026-12-25")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
+    expect(await screen.findByText(/No special hours set/)).toBeInTheDocument();
+
+    // Visit Services on Sarasota, then switch to Bradenton -> Services reset.
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Sarasota/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Services" }));
+    expect(await screen.findByText("Ant Control")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Services" }));
+    expect(await screen.findByText("No services listed yet")).toBeInTheDocument();
+    expect(screen.queryByText("Ant Control")).toBeNull();
+  }, 15000);
+
+  it("handles malformed JSON fields without crashing and omits external Google links when googlePlaceId is absent", async () => {
+    routes["GET /admin/gbp/locations"] = () =>
+      response({
+        locations: [
+          {
+            id: "sarasota",
+            name: "Fixture Sarasota",
+            hasCredentials: true,
+            pendingUpdates: 0,
+            googlePlaceId: null,
+            gbp: {
+              business_name: "Fixture Sarasota",
+              hide_address: true,
+              service_areas: "{not-valid-json",
+              regular_hours: "{bad-json",
+              special_hours: "[bad-json",
+              services: "not-json",
+              photos: "{bad-photos",
+            },
+          },
+        ],
+      });
+    routes["GET /admin/gbp/services/suggestions"] = () => response({ services: [] });
+
+    render(<GBPManagement />);
+    await screen.findByText("Profile Summary");
+    // External links with undefined place ID are hidden.
+    expect(screen.queryByRole("link", { name: "Open Google Business" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create Google Post" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
+    expect(await screen.findByText(/No special hours set/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Services" }));
+    expect(await screen.findByText("No services listed yet")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Photos" }));
+    expect(await screen.findByText("No photos found")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Manage on Google" })).toBeNull();
+  });
+
+  it("BulkEditTab enforces degraded lockout, resets value on field change, and requires confirmation before bulk POST", async () => {
+    // 1. Degraded Places fallback disables BulkEditTab apply.
+    routes["GET /admin/gbp/locations"] = () => response({ error: "gbp offline" }, 503);
+    routes["GET /admin/reviews/gbp-locations"] = () =>
+      response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "p-1" }] });
+    render(<GBPManagement />);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select All" }));
+    expect(screen.getByRole("button", { name: /Apply to 1 Location/ })).toBeDisabled();
+    expect(screen.getByText(/The saved profile could not be loaded, so saving is off/)).toBeInTheDocument();
+
+    // 2. Normal mode: changing field resets value and confirmation dialog gates the bulk POST.
+    cleanup();
+    calls = [];
+    routes["GET /admin/gbp/locations"] = () =>
+      response({
+        locations: [
+          location("sarasota", "Fixture Sarasota"),
+          location("bradenton", "Fixture Bradenton"),
+        ],
+      });
+    routes["POST /admin/gbp/locations/bulk-edit"] = () => response({ success: true });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select All" }));
+    fireEvent.change(screen.getByLabelText("Field to Edit"), { target: { value: "phone" } });
+    fireEvent.change(screen.getByLabelText("New Value"), { target: { value: "9415550117" } });
+    expect(screen.getByLabelText("New Value")).toHaveValue("9415550117");
+
+    // Switching field to hide_address resets value to "false", then switching to website_url resets to "".
+    fireEvent.change(screen.getByLabelText("Field to Edit"), { target: { value: "hide_address" } });
+    expect(screen.getByLabelText("New Value")).toHaveValue("false");
+    fireEvent.change(screen.getByLabelText("Field to Edit"), { target: { value: "phone" } });
+    expect(screen.getByLabelText("New Value")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("New Value"), { target: { value: "9415550117" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply to 2 Location(s)" }));
+    expect(calls.some((c) => c.path === "/admin/gbp/locations/bulk-edit")).toBe(false);
+    const dialog = await screen.findByRole("dialog", { name: "Confirm bulk edit" });
+    expect(dialog).toHaveTextContent("Fixture Sarasota, Fixture Bradenton");
+    expect(dialog).toHaveTextContent("9415550117");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Bulk Edit" }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === "/admin/gbp/locations/bulk-edit")).toBe(true),
+    );
+    expect(calls.find((c) => c.path === "/admin/gbp/locations/bulk-edit").body).toEqual({
+      locationIds: ["sarasota", "bradenton"],
+      field: "phone",
+      value: "9415550117",
+    });
+  }, 15000);
+
+  it("UpdateQueueTab guards per-item Approve/Reject busy state and preserves selection when bulk-reject fails; ChangeHistoryTab wraps table in overflow-x-auto", async () => {
+    let resolveApprove;
+    routes["POST /admin/gbp/updates/:id/approve"] = () =>
+      new Promise((resolve) => {
+        resolveApprove = () => resolve(response({ success: true }));
+      });
+    routes["POST /admin/gbp/updates/bulk-reject"] = () =>
+      response({ error: "reject rejected" }, 500);
+
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
+    const approveBtn = await screen.findByRole("button", { name: "Approve" });
+    fireEvent.click(approveBtn);
+    fireEvent.click(approveBtn);
+    expect(calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Approving..." })).toBeDisabled();
+    resolveApprove();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled());
+
+    // Select item and fail bulk-reject -> selection is NOT cleared until bulk-reject succeeds.
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Reject Selected (1)" }));
+    expect(await screen.findByText(/Bulk reject failed: HTTP 500: reject rejected/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reject Selected (1)" })).toBeInTheDocument();
+
+    // ChangeHistoryTab table is wrapped in overflow-x-auto.
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const table = await screen.findByRole("table");
+    expect(table.parentElement).toHaveClass("overflow-x-auto");
   });
 });

@@ -216,6 +216,7 @@ describe('WDO signature content binding', () => {
     db.mockImplementation((table) => {
       if (table === 'projects') return projectQueries.shift();
       if (table === 'project_photos') return chain({ orderBy: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue([]) });
+      if (table === 'technicians') return chain({ whereRaw: jest.fn().mockReturnThis(), whereIn: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue([]) });
       if (table === 'activity_log') return activityLog;
       throw new Error(`Unexpected table query: ${table}`);
     });
@@ -762,5 +763,193 @@ describe('WDO signature content binding', () => {
       const actions = activityLog.insert.mock.calls.map(([row]) => row.action);
       expect(actions).toContain('project_wdo_signature_cleared');
     });
+  });
+
+  test('POST wdo-signature refuses incomplete or contradictory Section 2 findings (422 wdo_section_two_invalid)', async () => {
+    const cases = [
+      { wdo_finding: '' },
+      { wdo_finding: 'Visible evidence of WDO observed' },
+      { wdo_finding: 'No visible signs of WDO observed', live_wdo: 'Live termites in garage' },
+    ];
+    for (const badFindings of cases) {
+      const projectRead = chain({ first: jest.fn().mockResolvedValue(wdoProject({ findings: badFindings })) });
+      const colInfo = chain();
+      const projectQueries = [projectRead, colInfo];
+      db.mockImplementation((table) => {
+        if (table === 'projects') return projectQueries.shift();
+        throw new Error(`Unexpected table query: ${table}`);
+      });
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects/project-1/wdo-signature`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech-1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ signature: PNG_DATA_URL, signer_name: 'Adam Benetti', signer_id_card: 'JF000000' }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(422);
+        expect(body.code).toBe('wdo_section_two_invalid');
+      });
+    }
+  });
+
+  test('POST wdo-signature refuses an expired FDACS license (422 signer_license_expired)', async () => {
+    const projectRead = chain({ first: jest.fn().mockResolvedValue(wdoProject()) });
+    const colInfo = chain();
+    const projectQueries = [projectRead, colInfo];
+    db.mockImplementation((table) => {
+      if (table === 'projects') return projectQueries.shift();
+      if (table === 'technicians') {
+        return chain({
+          whereRaw: jest.fn().mockReturnThis(),
+          whereIn: jest.fn().mockReturnThis(),
+          select: jest.fn().mockResolvedValue([{
+            id: 'tech-1',
+            name: 'Alex',
+            applicator_printed_name: 'Alex Inspector',
+            fl_applicator_license: 'JF000000',
+            license_expiry: '2020-01-15',
+          }]),
+        });
+      }
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1/wdo-signature`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tech-1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ signature: PNG_DATA_URL, signer_name: 'Alex Inspector', signer_id_card: 'JF000000' }),
+      });
+      const body = await res.json();
+      expect(res.status).toBe(422);
+      expect(body.code).toBe('signer_license_expired');
+      expect(body.error).toContain('2020-01-15');
+    });
+  });
+
+  test('GET fdacs-pdf allows an assigned field technician and fails closed (503) if all inspection photos fail to load', async () => {
+    const project = wdoProject({ scheduled_service_id: 'svc-1', created_by_tech_id: 'tech-1' });
+    const photoRow = { id: 'ph-1', s3_key: 'photos/1.jpg', caption: 'Garage tubes', category: 'wdo_evidence', visit: 'primary' };
+    mockS3Send.mockRejectedValue(new Error('S3 unavailable'));
+    db.mockImplementation((table) => {
+      if (table === 'projects') return chain({ first: jest.fn().mockResolvedValue(project) });
+      if (table === 'customers') return chain({ first: jest.fn().mockResolvedValue({ id: 'customer-1', address_line1: '100 Oak St' }) });
+      if (table === 'project_photos') return chain({ orderBy: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue([photoRow]) });
+      if (table === 'scheduled_services') return chain({ first: jest.fn().mockResolvedValue({ id: 'svc-1', technician_id: 'tech-1' }) });
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1/fdacs-pdf`, {
+        headers: { Authorization: 'Bearer tech-1' },
+      });
+      const body = await res.json();
+      expect(res.status).toBe(503);
+      expect(body.code).toBe('photo_addendum_failed');
+    });
+
+    // With zero photos attached, the assigned technician gets the filled PDF preview (200).
+    db.mockImplementation((table) => {
+      if (table === 'projects') return chain({ first: jest.fn().mockResolvedValue(project) });
+      if (table === 'customers') return chain({ first: jest.fn().mockResolvedValue({ id: 'customer-1', address_line1: '100 Oak St' }) });
+      if (table === 'project_photos') return chain({ orderBy: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue([]) });
+      if (table === 'scheduled_services') return chain({ first: jest.fn().mockResolvedValue({ id: 'svc-1', technician_id: 'tech-1' }) });
+      return chain({ first: jest.fn().mockResolvedValue(null), select: jest.fn().mockResolvedValue([]) });
+    });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1/fdacs-pdf`, {
+        headers: { Authorization: 'Bearer tech-1' },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('application/pdf');
+    });
+  });
+
+  test('GET /:id resolves linked-visit technician printed name first and withholds expired license ID', async () => {
+    const project = wdoProject({
+      scheduled_service_id: 'svc-tech2',
+      created_by_tech_id: 'admin-1',
+      tech_name: 'Office Admin',
+      findings: { wdo_finding: 'No visible signs of WDO observed' },
+    });
+    db.mockImplementation((table) => {
+      if (table === 'projects as p' || table === 'projects') return chain({ first: jest.fn().mockResolvedValue(project) });
+      if (table === 'scheduled_services') return chain({ first: jest.fn().mockResolvedValue({ technician_id: 'tech-2' }) });
+      if (table === 'technicians') {
+        return chain({
+          first: jest.fn().mockResolvedValue({
+            id: 'tech-2',
+            name: 'Sam',
+            applicator_printed_name: 'Samuel Rivera',
+            fl_applicator_license: 'JE99999',
+            license_expiry: '2021-06-30',
+          }),
+        });
+      }
+      if (table === 'project_photos') return chain({ orderBy: jest.fn().mockResolvedValue([]) });
+      if (table === 'project_prep_guides') return chain({ first: jest.fn().mockResolvedValue(null) });
+      if (table === 'customers') return chain({ first: jest.fn().mockResolvedValue({ id: 'customer-1' }) });
+      return chain({ first: jest.fn().mockResolvedValue(null), orderBy: jest.fn().mockResolvedValue([]) });
+    });
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1`, {
+        headers: { Authorization: 'Bearer admin' },
+      });
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.project.wdo_applicator).toEqual({
+        name: 'Samuel Rivera',
+        idCardNo: '',
+        licenseExpired: true,
+        licenseExpiry: '2021-06-30',
+        technicianId: 'tech-2',
+      });
+    });
+  });
+
+  test('POST wdo-signature rejects concurrent findings or project_date edits instead of rebinding the signature (409 wdo_content_changed)', async () => {
+    const initial = wdoProject({
+      project_date: '2026-06-10',
+      findings: { wdo_finding: 'No visible signs of WDO observed' },
+    });
+    const concurrentRows = [
+      {
+        ...initial,
+        findings: { wdo_finding: 'Visible evidence of WDO observed', live_wdo: 'Subterranean termites at garage door' },
+      },
+      {
+        ...initial,
+        project_date: '2026-06-11',
+      },
+    ];
+
+    for (const lockedRow of concurrentRows) {
+      const projectRead = chain({ first: jest.fn().mockResolvedValue(initial) });
+      const colInfo = chain();
+      const lockRead = chain({ first: jest.fn().mockResolvedValue(lockedRow) });
+      const sigUpdate = chain();
+      const projectQueries = [projectRead, colInfo, lockRead, sigUpdate];
+      db.mockImplementation((table) => {
+        if (table === 'projects') return projectQueries.shift();
+        if (table === 'technicians') {
+          return chain({
+            whereRaw: jest.fn().mockReturnThis(),
+            whereIn: jest.fn().mockReturnThis(),
+            select: jest.fn().mockResolvedValue([]),
+          });
+        }
+        return chain({ first: jest.fn().mockResolvedValue(null), select: jest.fn().mockResolvedValue([]) });
+      });
+
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects/project-1/wdo-signature`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech-1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ signature: PNG_DATA_URL, signer_name: 'Adam Benetti', signer_id_card: 'JF000000' }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(409);
+        expect(body.code).toBe('wdo_content_changed');
+        expect(sigUpdate.update).not.toHaveBeenCalled();
+      });
+    }
   });
 });
