@@ -100,6 +100,7 @@ function lineFlagsBlockPercentDiscount(svc = {}) {
     svc.discount?.discountable === false ||
     svc.waveGuardDiscountEligible === false ||
     svc.discountEligible === false ||
+    svc.nonDiscountable === true ||
     svc.excludeFromPctDiscount === true;
 }
 

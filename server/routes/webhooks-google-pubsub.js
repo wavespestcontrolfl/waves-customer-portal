@@ -19,46 +19,56 @@ const express = require('express');
 const router = express.Router();
 const logger = require('../services/logger');
 const { isGooglePubsubAlertsLive } = require('../config/feature-gates');
-const {
-  verifyPubSubPushRequest,
-  handlePubSubPush,
-} = require('../services/google-pubsub-alerts');
+const googlePubsubAlerts = require('../services/google-pubsub-alerts');
 
-router.post('/', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Robots-Tag', 'noindex');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-
-  const auth = await verifyPubSubPushRequest(req);
-  if (!auth.ok) {
-    logger.warn(`[google-pubsub] Push auth rejected (${auth.reason})`);
-    return res.status(auth.status).json({ ok: false, error: auth.reason });
+function setPrivacyHeaders(res) {
+  if (!res.headersSent) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex');
+    res.setHeader('Referrer-Policy', 'no-referrer');
   }
+}
 
-  if (!isGooglePubsubAlertsLive()) {
-    return res.status(200).json({ ok: true, skipped: 'gate_off' });
-  }
+router.post('/', async (req, res, next) => {
+  setPrivacyHeaders(res);
 
-  const result = await handlePubSubPush(req.body);
-  if (!result.ok) {
-    if (result.retryAfterSec) {
-      res.setHeader('Retry-After', String(result.retryAfterSec));
+  try {
+    const auth = await googlePubsubAlerts.verifyPubSubPushRequest(req);
+    if (!auth.ok) {
+      logger.warn(`[google-pubsub] Push auth rejected (${auth.reason})`);
+      return res.status(auth.status).json({ ok: false, error: auth.reason });
     }
-    return res.status(result.status || 400).json({ ok: false, error: result.error });
-  }
 
-  return res.status(200).json(result);
+    if (!isGooglePubsubAlertsLive()) {
+      return res.status(200).json({ ok: true, skipped: 'gate_off' });
+    }
+
+    const result = await googlePubsubAlerts.handlePubSubPush(req.body);
+    if (!result.ok) {
+      if (result.retryAfterSec) {
+        res.setHeader('Retry-After', String(result.retryAfterSec));
+      }
+      return res.status(result.status || 400).json({ ok: false, error: result.error });
+    }
+
+    return res.status(200).json(result);
+  } catch (err) {
+    logger.error(`[google-pubsub] Unhandled push webhook error: ${err?.message || err}`);
+    if (res.headersSent) return next(err);
+    setPrivacyHeaders(res);
+    return res.status(500).json({ ok: false, error: 'Internal server error' });
+  }
 });
 
 function pubsubJsonErrorHandler(err, req, res, next) {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Robots-Tag', 'noindex');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  setPrivacyHeaders(res);
 
   if (err?.type === 'entity.too.large' || err?.status === 413) {
+    if (res.headersSent) return next(err);
     return res.status(413).json({ ok: false, error: 'Payload too large' });
   }
   if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err?.status === 400)) {
+    if (res.headersSent) return next(err);
     return res.status(400).json({ ok: false, error: 'Malformed JSON body' });
   }
   return next(err);
