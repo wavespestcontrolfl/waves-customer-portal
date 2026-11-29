@@ -78,10 +78,13 @@ async function technicianCustomerGuard(req, res, customerId) {
 // Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
 // read billing, invoice, payment, autopay, dunning, or card-credential SMS in
 // Communications -> Log. SQL filters before pagination/search; JS provides
-// defense-in-depth for PANs/card credentials and payment-status phrasing.
+// defense-in-depth for PANs/card credentials, financial checks, and billing phrasing
+// without hiding operational requests ("check the bait station", "sent a photo").
 const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
-const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|receipts?|deposits?|cash|venmo|zelle|fees?)\\y|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
+const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
 const TECH_HIDDEN_BILLING_TYPE_JS_RE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
+const TECH_HIDDEN_BILLING_EXTRA_JS_RE = /\b(?:auto[- ]?pay|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+const TECH_HIDDEN_FOREIGN_BILLING_RE = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
 
 function applyTechnicianBillingSmsFilter(query, req) {
   if (!isTechnicianRequest(req)) return query;
@@ -103,8 +106,10 @@ function isTechnicianHiddenBillingMessage(row) {
   const body = String(row?.body || '');
   if (!body) return false;
   const { hasMoneyWords, hasCardCredentials } = require('../services/tech-visit-texts');
-  const { isPaymentScopedText } = require('../services/payment-status-contract');
-  return hasMoneyWords(body) || hasCardCredentials(body) || isPaymentScopedText(body);
+  return hasMoneyWords(body)
+    || hasCardCredentials(body)
+    || TECH_HIDDEN_BILLING_EXTRA_JS_RE.test(body)
+    || TECH_HIDDEN_FOREIGN_BILLING_RE.test(body);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
