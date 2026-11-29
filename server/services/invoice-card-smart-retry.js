@@ -52,6 +52,8 @@ const {
   isBankMethodType,
 } = require('./autopay-eligibility');
 const { billByInvoiceInvoice } = require('./bill-by-invoice');
+const { annualPrepayCoversVisit } = require('./annual-prepay-renewals');
+const { resolveBillingLane } = require('./billing-lane');
 const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
 const { invoiceRecipientFor } = require('./invoice-email');
 const payerService = require('./payer');
@@ -152,7 +154,7 @@ function isInvoiceEligibleForSmartRetry(invoice, { allowSendingStatus = false } 
     : RETRYABLE_INVOICE_STATUSES;
   if (!allowed.includes(status)) return false;
   if (invoice.paid_at || invoice.archived_at) return false;
-  if (invoice.payer_id || invoice.payer_statement_id || invoice.annual_prepay_term_id) return false;
+  if (invoice.payer_id || invoice.payer_statement_id || invoice.annual_prepay_term_id || invoice.visit_completion_packet_id) return false;
   if (invoiceWithdrawnFromCustomer(invoice) || invoiceHeldForChemicalReview(invoice)) return false;
   return invoiceAmountDue(invoice) > 0;
 }
@@ -291,7 +293,10 @@ function evaluateFailedInvoiceRetryState({
   if (episodeAudits.some((row) => row.action === AUDIT_ACTION_PAY_LINK)) {
     return { action: 'skip', reason: 'pay_link_already_sent' };
   }
-  const declineCode = resolveAttemptDeclineCode(win.latestRow, chargeAttemptsById, chargeAttemptsByKey);
+  const durableHard = chargeAttempts.find((att) => classifyFailedCardDecline(normalizeDeclineCode(att?.decline_code)) === 'hard');
+  const declineCode = durableHard
+    ? normalizeDeclineCode(durableHard.decline_code)
+    : resolveAttemptDeclineCode(win.latestRow, chargeAttemptsById, chargeAttemptsByKey);
   const declineKind = classifyFailedCardDecline(declineCode);
   if (declineKind === 'unknown') return { action: 'skip', reason: 'unknown_decline_code' };
   if (declineKind === 'hard') {
@@ -498,9 +503,35 @@ function resolveChargeVisitScope(invoice) {
       requireInvoiceScheduledServiceBinding: true,
       requireCompletedVisit: true,
       requirePerformedVisit: true,
+      allowIssuedInvoiceCloseoutFor: invoice.id,
       requireNoUnappliedVisitPrepayment: true,
     },
   };
+}
+
+async function assertVisitBillingTermsUnchanged(trx, liveInv) {
+  if (!liveInv?.scheduled_service_id) return;
+  const [visit, customer] = await Promise.all([
+    trx('scheduled_services')
+      .where({ id: liveInv.scheduled_service_id, customer_id: liveInv.customer_id })
+      .first(),
+    trx('customers')
+      .where({ id: liveInv.customer_id })
+      .first('billing_mode', 'waveguard_tier', 'monthly_rate'),
+  ]);
+  if (visit && await annualPrepayCoversVisit(visit, trx, { throwOnError: true })) {
+    throw Object.assign(
+      new Error('Visit is now covered by an annual prepay term under lock; skipping charge.'),
+      { code: 'SMART_RETRY_STATE_DRIFT' },
+    );
+  }
+  const lane = customer ? resolveBillingLane(customer) : null;
+  if (lane && ['monthly_membership', 'annual_prepay'].includes(lane.mode)) {
+    throw Object.assign(
+      new Error(`Customer billing lane (${lane.mode}) covers routine visits under lock; skipping charge.`),
+      { code: 'SMART_RETRY_STATE_DRIFT' },
+    );
+  }
 }
 
 async function hasEpisodeScaEvidence(database, invoiceId) {
@@ -553,6 +584,7 @@ function buildLockedRetryStateVerifier({
         { code: 'SMART_RETRY_STATE_DRIFT' },
       );
     }
+    await assertVisitBillingTermsUnchanged(trx, liveInv);
     const liveState = evaluateFailedInvoiceRetryState({
       ...liveCtx,
       hasUnresolvedFence: false, // Stripe holds this attempt's own durable claim inside trx
@@ -681,7 +713,7 @@ function buildPayLinkOwnerVerifier(latestAt) {
 
 async function preflightPayLinkEmail(database, invoice) {
   try {
-    if (!invoice.scheduled_service_id && invoice.service_record_id) return false;
+    if (!invoice.scheduled_service_id && invoice.service_record_id) return { ok: false, email: null };
     const [hold, blocked, netTerms, payer, customer, prefs] = await Promise.all([
       messagingHeldByCollectionHold(invoice.customer_id, database),
       hasActivePlanOrStoppedDunning(database, invoice.id),
@@ -695,17 +727,19 @@ async function preflightPayLinkEmail(database, invoice) {
       database('customers').where({ id: invoice.customer_id }).whereNull('deleted_at').first(),
       database('notification_prefs').where({ customer_id: invoice.customer_id }).first(),
     ]);
-    if (hold?.held || blocked || netTerms || payer?.payerId || !customer) return false;
+    if (hold?.held || blocked || netTerms || payer?.payerId || !customer) return { ok: false, email: null };
     const { recipient } = invoiceRecipientFor(customer, prefs || {}, null);
-    return Boolean(recipient?.email && SIMPLE_EMAIL_RE.test(String(recipient.email).trim()));
+    const email = String(recipient?.email || '').trim().toLowerCase();
+    return SIMPLE_EMAIL_RE.test(email) ? { ok: true, email } : { ok: false, email: null };
   } catch (err) {
     logger.warn(`[invoice-card-smart-retry] pay-link preflight failed for invoice ${invoice.id} — fail closed: ${err.message}`);
-    return false;
+    return { ok: false, email: null };
   }
 }
 
 async function executePayLinkEmailFallback({ database, invoice, state, sendInvoice, results }) {
-  if (!(await preflightPayLinkEmail(database, invoice))) {
+  const preflight = await preflightPayLinkEmail(database, invoice);
+  if (!preflight.ok) {
     results.skipped += 1;
     return false;
   }
@@ -716,6 +750,7 @@ async function executePayLinkEmailFallback({ database, invoice, state, sendInvoi
       operatorInitiated: false,
       skipAccountCreditAutoApply: true,
       adoptsQueuedInvoiceSend: false,
+      expectedRecipients: { email: preflight.email },
       expectedTotal: Number(invoice.total),
       expectedVersion: {
         updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : null,
@@ -771,6 +806,7 @@ async function candidateFailedCardInvoicePage(database, createdAfter, limit, aft
     .whereNull('i.payer_id')
     .whereNull('i.payer_statement_id')
     .whereNull('i.annual_prepay_term_id')
+    .whereNull('i.visit_completion_packet_id')
     .whereNotExists(function noPriorPayLink() {
       this.select(database.raw('1'))
         .from('audit_log as al')

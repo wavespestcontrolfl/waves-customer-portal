@@ -445,6 +445,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       requireInvoiceScheduledServiceBinding: true,
       requireCompletedVisit: true,
       requirePerformedVisit: true,
+      allowIssuedInvoiceCloseoutFor: 'inv-soft',
       requireNoUnappliedVisitPrepayment: true,
       refuseWhenDunningStopped: true,
       refuseWhenActivePaymentPlan: true,
@@ -458,6 +459,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       operatorInitiated: false,
       skipAccountCreditAutoApply: true,
       adoptsQueuedInvoiceSend: false,
+      expectedRecipients: { email: 'homeowner@example.com' },
       expectedTotal: 125,
       refusalOnly: true,
     }));
