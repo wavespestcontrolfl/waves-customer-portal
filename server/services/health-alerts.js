@@ -105,7 +105,25 @@ async function generateAlerts(customerId, scoreData) {
 
   for (const rule of ALERT_RULES) {
     try {
-      if (!rule.check(scoreData)) continue;
+      if (!rule.check(scoreData)) {
+        // Track 5A: when a customer recovers past a rule's threshold on rescore,
+        // auto-resolve untouched 'new' alerts of that rule type so stale churn
+        // cards do not linger forever. Never touch 'acknowledged' rows (a person
+        // already claimed them).
+        const now = new Date();
+        const autoResolved = await db('customer_health_alerts')
+          .where({ customer_id: customerId, alert_type: rule.type, status: 'new' })
+          .update({
+            status: 'resolved',
+            resolved_at: now,
+            resolution_notes: 'Auto-resolved on health score recovery.',
+            updated_at: now,
+          });
+        if (autoResolved > 0) {
+          logger.info(`[health-alert] Auto-resolved ${autoResolved} recovered "${rule.type}" alert(s) for customer ${customerId}`);
+        }
+        continue;
+      }
 
       // Deduplication: skip if an active (new/acknowledged) alert of this type exists
       const existing = await db('customer_health_alerts')

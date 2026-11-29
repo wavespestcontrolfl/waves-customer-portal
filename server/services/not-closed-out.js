@@ -459,6 +459,54 @@ async function reopenUnconfirmedNoShows() {
  * the replacement card it raises counts in `raised`).
  * @returns {Promise<{raised: number, settled: number}>}
  */
+// Track 5B: close orphaned open visit_not_closed_out dispatch_alerts whose
+// linked scheduled_services row is already in a terminal resolved state
+// ('completed', 'cancelled', 'skipped') — e.g. when the reschedule_log row was
+// already closed or missing but its Action Queue card stayed open. Each repair
+// locks the visit row first and re-verifies status under lock before resolving.
+async function reconcileOrphanedDispatchAlerts() {
+  let closed = 0;
+  try {
+    const openCards = await db('dispatch_alerts')
+      .where({ type: ALERT_TYPE })
+      .whereNull('resolved_at')
+      .whereNotNull('job_id')
+      .select('id', 'job_id');
+    const seenJobs = new Set();
+    for (const card of Array.isArray(openCards) ? openCards : []) {
+      const visitId = card.job_id;
+      if (!visitId || seenJobs.has(String(visitId))) continue;
+      seenJobs.add(String(visitId));
+      try {
+        const glance = await db('scheduled_services').where({ id: visitId }).first('id', 'status');
+        if (!glance || !RESOLUTION_BY_STATUS[glance.status]) continue;
+        const count = await db.transaction(async (t) => {
+          const lockedVisit = await t('scheduled_services').where({ id: visitId }).forUpdate().first('id', 'status');
+          const resolution = lockedVisit ? RESOLUTION_BY_STATUS[lockedVisit.status] : null;
+          if (!resolution) return 0;
+          await t('reschedule_log')
+            .where({ scheduled_service_id: visitId, reason_code: 'customer_noshow' })
+            .whereNull('resolved_at')
+            .update({ resolved_at: t.fn.now(), resolution, resolved_by: 'system' });
+          const openForVisit = await t('dispatch_alerts')
+            .where({ type: ALERT_TYPE, job_id: visitId })
+            .whereNull('resolved_at')
+            .select('id');
+          if (!openForVisit || !openForVisit.length) return 0;
+          await closeCards(t, visitId, null);
+          return openForVisit.length;
+        });
+        closed += count;
+      } catch (err) {
+        logger.warn(`[not-closed-out] orphaned dispatch alert for visit ${visitId} not closed: ${err.message}`);
+      }
+    }
+  } catch (err) {
+    logger.warn(`[not-closed-out] orphan dispatch alert pass failed: ${err.message}`);
+  }
+  return { closed };
+}
+
 async function reconcileOpenRows() {
   let raised = 0;
   let settled = 0;
@@ -502,6 +550,7 @@ async function reconcileOpenRows() {
   } catch (err) {
     logger.warn(`[not-closed-out] repair pass failed: ${err.message}`);
   }
+  settled += (await reconcileOrphanedDispatchAlerts()).closed;
   if (queueEnabled()) raised += (await reopenUnconfirmedNoShows()).reopened;
   return { raised, settled };
 }
@@ -522,6 +571,7 @@ module.exports = {
   dismiss,
   markHandled,
   reopenUnconfirmedNoShows,
+  reconcileOrphanedDispatchAlerts,
   reconcileOpenRows,
   queueEnabled,
 };

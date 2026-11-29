@@ -1,0 +1,395 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
+const gates = require('../config/feature-gates');
+const {
+  SAFE_PROMISE_KINDS,
+  AUDIT_ACTION_ATTEMPT,
+  callPromiseAutoFulfillConfigFromEnv,
+  isWdoOrTermiteRecord,
+  hasGroundedEvidence,
+  commitmentRowEligible,
+  processCallPromiseAutoFulfillBatch,
+} = require('../services/call-promise-auto-fulfill');
+const { resolveFulfillment } = require('../services/call-commitments');
+
+const CUTOFF_ISO = '2026-11-28T18:00:00Z';
+const CUTOFF = new Date(CUTOFF_ISO);
+const NOW = new Date('2026-11-29T02:00:00Z');
+
+function withGate(val, fn) {
+  const prevGate = process.env.GATE_CALL_PROMISE_AUTO_FULFILL;
+  const prevAfter = process.env.CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER;
+  if (val === undefined) delete process.env.GATE_CALL_PROMISE_AUTO_FULFILL;
+  else process.env.GATE_CALL_PROMISE_AUTO_FULFILL = val;
+  process.env.CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER = CUTOFF_ISO;
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (prevGate === undefined) delete process.env.GATE_CALL_PROMISE_AUTO_FULFILL;
+      else process.env.GATE_CALL_PROMISE_AUTO_FULFILL = prevGate;
+      if (prevAfter === undefined) delete process.env.CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER;
+      else process.env.CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER = prevAfter;
+    });
+}
+
+function makeQuery(state, tableName) {
+  const alias = tableName.split(/\s+as\s+/i)[0].trim();
+  const q = {
+    join() { return q; },
+    leftJoin() { return q; },
+    where() { return q; },
+    whereNull() { return q; },
+    whereNotNull() { return q; },
+    whereNot() { return q; },
+    whereIn() { return q; },
+    whereNotIn() { return q; },
+    whereRaw() { return q; },
+    whereNotExists() { return q; },
+    modify(fn) {
+      if (typeof fn === 'function') fn(q);
+      return q;
+    },
+    orWhere() { return q; },
+    orWhereRaw() { return q; },
+    orWhereIn() { return q; },
+    orWhereNotIn() { return q; },
+    orderBy() { return q; },
+    limit() { return q; },
+    select() { return Promise.resolve(state.select(alias)); },
+    first() { return Promise.resolve(state.first(alias)); },
+    insert(row) {
+      state.inserts.push({ table: alias, row });
+      return Promise.resolve([row]);
+    },
+  };
+  return q;
+}
+
+function makeMockDb({
+  candidates = [],
+  dncHit = null,
+  collectionsFlagHit = null,
+  emailProofSequence = [],
+  upcomingVisits = [],
+  completedReports = [],
+  liveCommitment = { id: 'comm-1' },
+  priorAuditHit = null,
+} = {}) {
+  let candidateFetched = false;
+  const emailQueue = [...emailProofSequence];
+  const inserts = [];
+  const state = {
+    inserts,
+    select(tbl) {
+      if (tbl === 'call_commitments') {
+        if (!candidateFetched) {
+          candidateFetched = true;
+          return candidates;
+        }
+        return [];
+      }
+      if (tbl === 'scheduled_services') return upcomingVisits;
+      if (tbl === 'service_records') return completedReports;
+      return [];
+    },
+    first(tbl) {
+      if (tbl === 'call_log') return dncHit;
+      if (tbl === 'collections_flags') return collectionsFlagHit;
+      if (tbl === 'email_messages') return emailQueue.length ? emailQueue.shift() : null;
+      if (tbl === 'call_commitments') return liveCommitment;
+      if (tbl === 'audit_log') return priorAuditHit;
+      return null;
+    },
+  };
+  const dbFn = jest.fn((tbl) => makeQuery(state, tbl));
+  dbFn.raw = jest.fn((sql) => ({ __raw: sql }));
+  dbFn.transaction = jest.fn(async (fn) => fn(dbFn));
+  return { dbFn, inserts };
+}
+
+function baseRow(over = {}) {
+  return {
+    id: 'comm-1',
+    call_log_id: 'call-1',
+    customer_id: 'cust-1',
+    party: 'waves',
+    kind: 'send_appointment_confirmation',
+    status: 'open',
+    human_state: null,
+    channel: 'email',
+    evidence: [{ quote: 'I will email your appointment confirmation shortly.' }],
+    created_at: '2026-11-28T20:00:00Z',
+    created_at_exact: '2026-11-28T20:00:00+00',
+    call_created_at: '2026-11-28T19:59:00Z',
+    customer_email: 'resident@example.com',
+    customer_phone: '9415550101',
+    from_phone: '9415550101',
+    to_phone: '9415550199',
+    ...over,
+  };
+}
+
+describe('feature gate GATE_CALL_PROMISE_AUTO_FULFILL', () => {
+  test('is dark by default and strict === true', () => {
+    const prev = process.env.GATE_CALL_PROMISE_AUTO_FULFILL;
+    delete process.env.GATE_CALL_PROMISE_AUTO_FULFILL;
+    expect(gates.callPromiseAutoFulfillLive()).toBe(false);
+    process.env.GATE_CALL_PROMISE_AUTO_FULFILL = '1';
+    expect(gates.callPromiseAutoFulfillLive()).toBe(false);
+    process.env.GATE_CALL_PROMISE_AUTO_FULFILL = 'true';
+    expect(gates.callPromiseAutoFulfillLive()).toBe(true);
+    if (prev === undefined) delete process.env.GATE_CALL_PROMISE_AUTO_FULFILL;
+    else process.env.GATE_CALL_PROMISE_AUTO_FULFILL = prev;
+  });
+});
+
+describe('pure helpers: hasGroundedEvidence, commitmentRowEligible, isWdoOrTermiteRecord', () => {
+  test('hasGroundedEvidence accepts array or JSON string with non-blank quote and rejects empty', () => {
+    expect(hasGroundedEvidence([])).toBe(false);
+    expect(hasGroundedEvidence([{ quote: '   ' }])).toBe(false);
+    expect(hasGroundedEvidence('not json')).toBe(false);
+    expect(hasGroundedEvidence([{ quote: 'Emailing confirmation now.' }])).toBe(true);
+    expect(hasGroundedEvidence(JSON.stringify([{ quote: 'Sending report by email' }]))).toBe(true);
+  });
+
+  test('commitmentRowEligible enforces strict eligibility rules', () => {
+    expect(commitmentRowEligible(baseRow(), CUTOFF)).toEqual({ eligible: true, reason: null });
+    expect(commitmentRowEligible(baseRow({ channel: 'unknown' }), CUTOFF).eligible).toBe(true);
+    expect(commitmentRowEligible(baseRow({ channel: null }), CUTOFF).eligible).toBe(true);
+    expect(commitmentRowEligible(baseRow({ channel: 'sms' }), CUTOFF)).toEqual({
+      eligible: false, reason: 'non_email_channel_promised',
+    });
+    expect(commitmentRowEligible(baseRow({ channel: 'call' }), CUTOFF)).toEqual({
+      eligible: false, reason: 'non_email_channel_promised',
+    });
+    expect(commitmentRowEligible(baseRow({ kind: 'send_estimate' }), CUTOFF)).toEqual({
+      eligible: false, reason: 'unsupported_kind',
+    });
+    expect(commitmentRowEligible(baseRow({ human_state: 'acknowledged' }), CUTOFF).eligible).toBe(false);
+    expect(commitmentRowEligible(baseRow({ created_at: '2026-11-28T17:59:59Z' }), CUTOFF)).toEqual({
+      eligible: false, reason: 'predates_cutoff',
+    });
+    expect(commitmentRowEligible(baseRow({ evidence: [] }), CUTOFF)).toEqual({
+      eligible: false, reason: 'ungrounded_commitment',
+    });
+  });
+
+  test('isWdoOrTermiteRecord detects termite/WDO via service_line, service_type, or notes', () => {
+    expect(SAFE_PROMISE_KINDS).toEqual(['send_appointment_confirmation', 'send_report']);
+    expect(isWdoOrTermiteRecord({ service_line: 'termite' })).toBe(true);
+    expect(isWdoOrTermiteRecord({ service_type: 'WDO Inspection' })).toBe(true);
+    expect(isWdoOrTermiteRecord({ visit_service_type: 'Sentricon Monitoring' })).toBe(true);
+    expect(isWdoOrTermiteRecord({ structured_notes: { wdoReport: true } })).toBe(true);
+    expect(isWdoOrTermiteRecord({ service_type: 'Quarterly Pest Control', service_line: 'pest' })).toBe(false);
+  });
+
+  test('callPromiseAutoFulfillConfigFromEnv rejects zone-less timestamps', () => {
+    expect(callPromiseAutoFulfillConfigFromEnv({
+      CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER: '2026-11-28T18:00:00',
+    }).createdAfter).toBeNull();
+    expect(callPromiseAutoFulfillConfigFromEnv({
+      CALL_PROMISE_AUTO_FULFILL_CREATED_AFTER: CUTOFF_ISO,
+    }).createdAfter).toEqual(CUTOFF);
+  });
+});
+
+describe('processCallPromiseAutoFulfillBatch', () => {
+  test('returns gateOff with zero DB calls when gate is off', async () => {
+    const { dbFn } = makeMockDb();
+    const res = await withGate('false', () => processCallPromiseAutoFulfillBatch({ database: dbFn, now: NOW }));
+    expect(res).toMatchObject({ gateOff: true, scanned: 0 });
+    expect(dbFn).not.toHaveBeenCalled();
+  });
+
+  test('rejects missing or zone-less cutoff with zero DB calls', async () => {
+    const { dbFn } = makeMockDb();
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn,
+      now: NOW,
+      config: callPromiseAutoFulfillConfigFromEnv({}),
+    }));
+    expect(res.cutoffProblem).toBeTruthy();
+    expect(dbFn).not.toHaveBeenCalled();
+  });
+
+  test('holds on cross-call do_not_contact or active collections email block', async () => {
+    const dncMock = makeMockDb({ candidates: [baseRow()], dncHit: { id: 'call-dnc' } });
+    const sendConf = jest.fn();
+    const r1 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dncMock.dbFn, now: NOW, sendConfirmationEmail: sendConf,
+    }));
+    expect(r1).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+
+    const flagMock = makeMockDb({ candidates: [baseRow()], collectionsFlagHit: { id: 'flag-1' } });
+    const r2 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: flagMock.dbFn, now: NOW, sendConfirmationEmail: sendConf,
+    }));
+    expect(r2).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+  });
+
+  test('holds ambiguous multi-visit or WDO report promises', async () => {
+    const multiVisit = makeMockDb({
+      candidates: [baseRow()],
+      upcomingVisits: [
+        { id: 'v1', scheduled_date: '2026-12-01', window_start: '09:00:00', service_type: 'Pest' },
+        { id: 'v2', scheduled_date: '2026-12-05', window_start: '09:00:00', service_type: 'Lawn' },
+      ],
+    });
+    const sendConf = jest.fn();
+    const r1 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: multiVisit.dbFn, now: NOW, sendConfirmationEmail: sendConf,
+    }));
+    expect(r1).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+
+    const wdoReport = makeMockDb({
+      candidates: [baseRow({ kind: 'send_report' })],
+      completedReports: [{
+        id: 'rep-wdo', customer_id: 'cust-1', report_view_token: 'tok-1', service_type: 'Termite Baiting',
+      }],
+    });
+    const sendRep = jest.fn();
+    const r2 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: wdoReport.dbFn, now: NOW, sendServiceReportEmail: sendRep,
+    }));
+    expect(r2).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendRep).not.toHaveBeenCalled();
+  });
+
+  test('reconciles already-fulfilled email proof without re-sending', async () => {
+    const { dbFn } = makeMockDb({
+      candidates: [baseRow()],
+      emailProofSequence: [{ id: 'em-existing', sent_at: '2026-11-28T20:05:00Z' }],
+    });
+    const sendConf = jest.fn();
+    const refreshCall = jest.fn(async () => ({}));
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn, now: NOW, sendConfirmationEmail: sendConf, refreshCallCommitments: refreshCall,
+    }));
+    expect(res).toMatchObject({ scanned: 1, alreadyFulfilled: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+    expect(refreshCall).toHaveBeenCalledWith('call-1', dbFn);
+  });
+
+  test('fulfills unique appointment confirmation via email only after logged proof', async () => {
+    const { dbFn, inserts } = makeMockDb({
+      candidates: [baseRow()],
+      emailProofSequence: [null, { id: 'em-new-1', sent_at: '2026-11-29T02:00:05Z' }],
+      upcomingVisits: [{
+        id: 'visit-99',
+        scheduled_date: '2026-12-03',
+        window_start: '10:00:00',
+        service_type: 'Quarterly Pest Control',
+        status: 'confirmed',
+      }],
+    });
+    const sendConf = jest.fn(async () => ({ ok: true, messageId: 'em-new-1' }));
+    const refreshCall = jest.fn(async () => ({}));
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn, now: NOW, sendConfirmationEmail: sendConf, refreshCallCommitments: refreshCall,
+    }));
+    expect(res).toMatchObject({ scanned: 1, fulfilled: 1, failed: 0 });
+    expect(inserts).toContainEqual(expect.objectContaining({
+      table: 'audit_log',
+      row: expect.objectContaining({ action: AUDIT_ACTION_ATTEMPT, resource_id: 'comm-1' }),
+    }));
+    expect(sendConf).toHaveBeenCalledWith(expect.objectContaining({
+      customerId: 'cust-1',
+      scheduledServiceId: 'visit-99',
+      idempotencyKey: 'appointment.confirmation:visit-99:call_promise_comm-1',
+    }));
+    expect(refreshCall).toHaveBeenCalledWith('call-1', dbFn);
+  });
+
+  test('fulfills unique non-WDO service report via email with call-scoped idempotency suffix', async () => {
+    const { dbFn } = makeMockDb({
+      candidates: [baseRow({ id: 'comm-rep', kind: 'send_report' })],
+      emailProofSequence: [null, { id: 'em-rep-1', sent_at: '2026-11-29T02:00:05Z' }],
+      completedReports: [{
+        id: 'sr-42',
+        customer_id: 'cust-1',
+        report_view_token: 'view-tok-42',
+        service_type: 'Quarterly Pest Control',
+        service_line: 'pest',
+        structured_notes: {},
+      }],
+    });
+    const sendRep = jest.fn(async () => ({ ok: true, messageId: 'em-rep-1' }));
+    const refreshCall = jest.fn(async () => ({}));
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn, now: NOW, sendServiceReportEmail: sendRep, refreshCallCommitments: refreshCall,
+    }));
+    expect(res).toMatchObject({ scanned: 1, fulfilled: 1, failed: 0 });
+    expect(sendRep).toHaveBeenCalledWith('sr-42', {
+      token: 'view-tok-42',
+      idempotencyKeySuffix: 'call_promise_comm-rep',
+    });
+    expect(refreshCall).toHaveBeenCalledWith('call-1', dbFn);
+  });
+
+  test('does NOT close commitment when email send lacks logged email_messages proof', async () => {
+    const { dbFn } = makeMockDb({
+      candidates: [baseRow()],
+      emailProofSequence: [null, null],
+      upcomingVisits: [{
+        id: 'visit-99', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest',
+      }],
+    });
+    const sendConf = jest.fn(async () => ({ ok: true, messageId: 'unlogged' }));
+    const refreshCall = jest.fn(async () => ({}));
+    const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: dbFn, now: NOW, sendConfirmationEmail: sendConf, refreshCallCommitments: refreshCall,
+    }));
+    expect(res).toMatchObject({ scanned: 1, fulfilled: 0, failed: 1 });
+    expect(refreshCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('call-commitments resolveAppointmentConfirmation email proof', () => {
+  test('resolveFulfillment matches provider-accepted appointment.confirmation% email_messages row', async () => {
+    const fakeConn = jest.fn((table) => {
+      const q = {
+        where() { return q; },
+        whereIn() { return q; },
+        whereNotIn() { return q; },
+        modify(fn) { fn(q); return q; },
+        orderBy() { return q; },
+        first() {
+          if (table === 'email_messages') {
+            return Promise.resolve({ id: 'em-conf-77', sent_at: '2026-11-28T21:00:00Z' });
+          }
+          return Promise.resolve(null);
+        },
+      };
+      return q;
+    });
+
+    const proof = await resolveFulfillment(
+      fakeConn,
+      { id: 'comm-77', kind: 'send_appointment_confirmation', source: 'ai', party: 'waves' },
+      {
+        id: 'call-77',
+        created_at: '2026-11-28T19:59:00Z',
+        ended_at: '2026-11-28T20:00:00Z',
+        customer_id: 'cust-77',
+        direction: 'inbound',
+        from_phone: null,
+      },
+    );
+
+    expect(proof).toMatchObject({
+      kind: 'email_sent',
+      record_type: 'email_message',
+      record_id: 'em-conf-77',
+      matched_at: '2026-11-28T21:00:00Z',
+    });
+  });
+});
