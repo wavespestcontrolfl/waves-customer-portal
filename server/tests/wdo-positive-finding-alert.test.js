@@ -66,10 +66,14 @@ beforeEach(() => {
 });
 
 describe('isPositiveWdoProject', () => {
-  test('matches only WDO projects with visible WDO evidence', () => {
+  test('matches WDO projects with any Section 2 visible-evidence variant', () => {
     expect(isPositiveWdoProject({
       project_type: 'wdo_inspection',
       findings: { wdo_finding: 'Visible evidence of WDO observed' },
+    })).toBe(true);
+    expect(isPositiveWdoProject({
+      project_type: 'wdo_inspection',
+      findings: { wdo_finding: 'Visible evidence of WDOs was observed as follows' },
     })).toBe(true);
     expect(isPositiveWdoProject({
       project_type: 'wdo_inspection',
@@ -87,30 +91,54 @@ describe('isPositiveWdoProject', () => {
 });
 
 describe('isTermiteTreatmentEstimate', () => {
-  test('recognizes termite bait, liquid, spot, trench, and Bora-Care quotes', () => {
+  test('recognizes termite bait, liquid, spot, trench, pre-slab, foam, Bora-Care, and engineResult.lineItems quotes', () => {
     expect(isTermiteTreatmentEstimate({
       estimate_data: { inputs: { svcTermiteBait: true } },
     })).toBe(true);
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'termite_liquid', name: 'Termite Liquid Treatment' }] } } },
+      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'termite_liquid', name: 'Termite Liquid Treatment', price: 1100 }] } } },
     })).toBe(true);
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { result: { oneTime: { specItems: [{ serviceKey: 'onetime_boracare', name: 'Bora-Care Attic Treatment' }] } } },
+      estimate_data: { result: { oneTime: { specItems: [{ serviceKey: 'onetime_boracare', name: 'Bora-Care Attic Treatment', price: 890 }] } } },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { engineResult: { lineItems: [{ service: 'trenching', name: 'Trenching', price: 1450 }] } },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { engineResult: { lineItems: [{ service: 'foam_drill', name: 'Termite Foam Service', price: 650 }] } },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { oneTime: { items: [{ name: 'Trenching', price: 1450 }] } } },
+    })).toBe(true);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { oneTime: { items: [{ name: 'Pre-Slab', price: 980 }] } } },
     })).toBe(true);
   });
 
-  test('ignores WDO-only inspection quotes, rodent bait quotes, and plain pest quotes', () => {
+  test('ignores WDO-only inspection quotes, rodent bait quotes, unpriced quoteRequired placeholders, and plain pest quotes', () => {
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'wdo_inspection', service: 'wdo', name: 'WDO Inspection Service' }] } } },
+      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'wdo_inspection', service: 'wdo', name: 'WDO Inspection Service', price: 175 }] } } },
     })).toBe(false);
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { result: { recurring: { services: [{ serviceKey: 'rodent_bait', name: 'Rodent Bait Stations' }] } } },
+      estimate_data: { engineResult: { lineItems: [{ service: 'wdo_inspection', name: 'WDO Inspection', price: 175 }] } },
     })).toBe(false);
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { result: { recurring: { services: [{ serviceKey: 'commercial_rodent_bait', name: 'Commercial Rodent Bait Stations' }] } } },
+      estimate_data: {
+        inputs: { svcBoracare: true },
+        engineResult: { lineItems: [{ service: 'bora_care', name: 'Bora-Care Wood Treatment Service', quoteRequired: true, price: null }] },
+      },
     })).toBe(false);
     expect(isTermiteTreatmentEstimate({
-      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'onetime_pest', name: 'One-Time Pest Control' }] } } },
+      estimate_data: { result: { oneTime: { items: [{ name: 'Trenching', price: 0 }] } } },
+    })).toBe(false);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { recurring: { services: [{ serviceKey: 'rodent_bait', name: 'Rodent Bait Stations', mo: 49 }] } } },
+    })).toBe(false);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { recurring: { services: [{ serviceKey: 'commercial_rodent_bait', name: 'Commercial Rodent Bait Stations', mo: 89 }] } } },
+    })).toBe(false);
+    expect(isTermiteTreatmentEstimate({
+      estimate_data: { result: { oneTime: { items: [{ serviceKey: 'onetime_pest', name: 'One-Time Pest Control', price: 195 }] } } },
     })).toBe(false);
   });
 });
@@ -147,6 +175,7 @@ describe('notifyPositiveWdoFindingIfNeeded', () => {
     expect(title).toBe('Estimates — Quote WDO treatment for Taylor B.');
     expect(body).toBe('WDO inspection found visible WDO evidence with no treatment quote on file.');
     expect(opts.link).toBe(`/admin/projects?projectId=${positiveProject.id}`);
+    expect(opts.bellDefault).toBe(true);
     expect(opts.dedupeKey).toBe(`${DEDUPE_PREFIX}${positiveProject.id}`);
     expect(opts.metadata.doneWhen).toBe(ALERT_DONE_WHEN);
     expect(opts.metadata.customerId).toBe(positiveProject.customer_id);

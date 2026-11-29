@@ -269,7 +269,7 @@ async function runWdoReportAttentionSweep({ now = new Date() } = {}) {
     );
     // notifyAdmin returns null when the insert fails (its create() swallows
     // the error) — a bell that didn't land must fail the sweep loudly, not
-    // record a ring and go quiet for six hours. (Intentional suppression
+    // record a ring and go quiet until the next sweep. (Intentional suppression
     // returns a truthy sentinel and correctly counts as rung.)
     if (!bell) throw new Error('admin notification insert failed — bell not recorded');
     // The sentinel ({ id: null, suppressed: true }, the bell policy or an internal test customer) wrote no
