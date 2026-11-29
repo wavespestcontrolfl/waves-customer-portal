@@ -18,6 +18,14 @@ export function autoDispatchLockSeed(service) {
   return service?.autoDispatchLocked === true;
 }
 
+// Whether "Customer asked for this time" already keeps auto-dispatch off this
+// visit. Clearing the arrival time drops the requested time, so the manual lock
+// checkbox stays visible when no start time is set.
+export function isCoveredByAskedTime(service, { moveNotifyOffered = false, customerAskedTime = false, hasWindowStart = true } = {}) {
+  if (!hasWindowStart) return false;
+  return moveNotifyOffered ? customerAskedTime === true : service?.customerAskedTime === true;
+}
+
 export default function AutoDispatchLockBox({
   service,
   checked,

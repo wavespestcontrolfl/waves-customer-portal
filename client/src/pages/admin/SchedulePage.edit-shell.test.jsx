@@ -551,6 +551,17 @@ it('checking "Customer asked for this time" replaces the second auto-dispatch ch
   expect(savedBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true, customerAskedTime: true });
 });
 
+it('clearing both time fields on an unlocked visit with customerAskedTime restores the manual lock checkbox', () => {
+  const dialog = openModal({ ...service, isRecurring: true, recurringParentId: 'fixture-parent', autoDispatchLocked: false, customerAskedTime: true });
+  expect(screen.getByTestId('auto-dispatch-covered-note')).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Keep auto-dispatch off this visit/)).not.toBeInTheDocument();
+  const [start, end] = dialog.querySelectorAll('input[type="time"]');
+  fireEvent.change(start, { target: { value: '' } });
+  fireEvent.change(end, { target: { value: '' } });
+  expect(screen.queryByTestId('auto-dispatch-covered-note')).not.toBeInTheDocument();
+  expect(screen.getByLabelText(/Keep auto-dispatch off this visit/)).not.toBeChecked();
+});
+
 // ---- the open-times box (GATE_OPEN_TIMES_BOX, owner 2026-10-25) ----
 
 const openTimesRow = (date, start, detourMinutes, technicianId, technicianName) => ({

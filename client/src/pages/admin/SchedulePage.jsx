@@ -64,7 +64,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
-import AutoDispatchLockBox, { autoDispatchLockSeed } from "../../components/schedule/AutoDispatchLockBox";
+import AutoDispatchLockBox, { autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
 import { elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
@@ -6247,7 +6247,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 onChange={setAutoDispatchLocked}
                 disabled={saving}
                 helperColor={D.muted}
-                coveredByAskedTime={moveNotifyOffered ? customerAskedTime : service.customerAskedTime === true}
+                coveredByAskedTime={isCoveredByAskedTime(service, { moveNotifyOffered, customerAskedTime, hasWindowStart: Boolean(currentWindowStart) })}
                 rowProps={{ style: { marginBottom: 14 } }}
               />
               <div
