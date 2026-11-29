@@ -1,6 +1,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { SIGNAL_TYPES } = require('./signal-detector');
+const { whereLiveCustomer } = require('../customer-stages');
 
 // Intelligence ENRICHMENT layer.
 //
@@ -16,7 +17,7 @@ const { SIGNAL_TYPES } = require('./signal-detector');
 class HealthScorer {
 
   async enrichAllCustomers() {
-    const customers = await db('customers').where('active', true).whereNull('deleted_at').select('id');
+    const customers = await whereLiveCustomer(db('customers')).select('id');
     logger.info(`Customer enrichment: ${customers.length} customers`);
 
     let enriched = 0, upsells = 0;

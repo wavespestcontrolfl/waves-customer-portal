@@ -859,7 +859,7 @@ Analyze BOTH paid ads and organic SEO performance. Recommend only what is real, 
     for (let d = 0; d < 7; d++) {
       const dateStr = etDateString(addETDays(now, d));
       const etNoon = parseETDateTime(`${dateStr}T12:00`);
-      const cap = await BudgetManager.getCapacityForArea('general', dateStr);
+      const cap = await BudgetManager.getCapacityForArea('general', dateStr, { reporting: true });
       days.push({
         day: etNoon.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/New_York' }),
         date: dateStr,

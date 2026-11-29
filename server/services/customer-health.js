@@ -4,6 +4,8 @@ const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { SIGNAL_TYPES } = require('./customer-intelligence/signal-detector');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { whereLiveCustomer } = require('./customer-stages');
+const { intervalDaysForPattern, normalizeRecurringPattern, SEASONAL_FEB_OCT } = require('./recurring-appointment-seeder');
 
 // ---------------------------------------------------------------------------
 // Weights for composite score
@@ -166,6 +168,13 @@ async function computeServiceScore(customerId) {
         .limit(50);
       const skipped = scheduled.filter(s => s.status === 'skipped' || s.status === 'cancelled');
       details.skippedCount = skipped.length;
+
+      try {
+        const planRows = await db('scheduled_services')
+          .where('customer_id', customerId)
+          .limit(50);
+        details.cadenceGapDays = resolveActiveCadenceGapDays(planRows);
+      } catch { /* recurring columns may not exist in minimal mocks */ }
     }
 
     // Callback ratio tracking
@@ -197,11 +206,13 @@ async function computeServiceScore(customerId) {
     // Calculate score
     if (details.completedCount > 0) {
       score = 50;
-      // Recency bonus
+      // Recency bonus (scaled to active recurring cadence so quarterly/annual plans aren't penalized on schedule)
       if (details.daysSinceLastService !== null) {
-        if (details.daysSinceLastService <= 30) score += 20;
-        else if (details.daysSinceLastService <= 60) score += 10;
-        else if (details.daysSinceLastService <= 90) score += 5;
+        const targetGap = details.cadenceGapDays || 30;
+        const { serviceGapDays } = cadenceThresholdsForGapDays(details.cadenceGapDays);
+        if (details.daysSinceLastService <= Math.max(30, Math.round(targetGap * 0.5))) score += 20;
+        else if (details.daysSinceLastService <= Math.max(60, Math.round(targetGap * 0.85))) score += 10;
+        else if (details.daysSinceLastService <= serviceGapDays) score += 5;
         else score -= 10;
       }
       // Adherence bonus
@@ -434,6 +445,41 @@ async function computeGrowthScore(customerId) {
 }
 
 // ---------------------------------------------------------------------------
+// Cadence-aware gap thresholds
+// ---------------------------------------------------------------------------
+function resolveActiveCadenceGapDays(planRows, now = new Date()) {
+  const gaps = [];
+  const etMonth = parseInt(etDateString(now).slice(5, 7), 10);
+  const inWinterGap = etMonth === 11 || etMonth === 12 || etMonth === 1 || etMonth === 2;
+
+  for (const r of planRows || []) {
+    if (!r || r.status === 'cancelled') continue;
+    const pat = normalizeRecurringPattern(r.recurring_pattern) || r.recurring_pattern;
+    if (!pat || pat === 'one_time') continue;
+    if (pat === SEASONAL_FEB_OCT) {
+      gaps.push(inWinterGap ? 120 : 30);
+      continue;
+    }
+    if (pat === 'lawn_rounds_9') {
+      gaps.push(45);
+      continue;
+    }
+    const days = intervalDaysForPattern(pat, r.recurring_interval_days);
+    if (Number.isFinite(days) && days > 0) gaps.push(days);
+  }
+  return gaps.length > 0 ? Math.min(...gaps) : null;
+}
+
+function cadenceThresholdsForGapDays(cadenceGapDays) {
+  const gap = Number.isFinite(cadenceGapDays) && cadenceGapDays > 0 ? cadenceGapDays : 30;
+  const grace = Math.max(30, Math.min(45, Math.round(gap * 0.25)));
+  return {
+    serviceGapDays: Math.max(90, gap + grace),
+    engagementGapDays: Math.max(60, gap + grace),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Churn signal detection
 // ---------------------------------------------------------------------------
 async function detectChurnSignals(customerId, scores) {
@@ -453,9 +499,18 @@ async function detectChurnSignals(customerId, scores) {
       signals.push({ signal: 'rapid_decline', severity: 'high', message: `Score dropped ${Math.abs(scores.scoreChange30d)} points in 30 days` });
     }
 
-    // 3. No service in 90+ days
+    // 3. No service past plan-cadence window (min 90d; 120d for quarterly, 405d for annual)
     const serviceDetails = scores.serviceDetails || {};
-    if (serviceDetails.daysSinceLastService && serviceDetails.daysSinceLastService > 90) {
+    let cadenceGapDays = serviceDetails.cadenceGapDays;
+    if (cadenceGapDays === undefined && (await tableExists('scheduled_services'))) {
+      try {
+        const planRows = await db('scheduled_services').where('customer_id', customerId).limit(50);
+        cadenceGapDays = resolveActiveCadenceGapDays(planRows);
+      } catch { cadenceGapDays = null; }
+    }
+    const { serviceGapDays, engagementGapDays } = cadenceThresholdsForGapDays(cadenceGapDays);
+
+    if (serviceDetails.daysSinceLastService && serviceDetails.daysSinceLastService > serviceGapDays) {
       signals.push({ signal: 'service_gap', severity: 'high', message: `No service in ${serviceDetails.daysSinceLastService} days` });
     }
 
@@ -465,9 +520,9 @@ async function detectChurnSignals(customerId, scores) {
       signals.push({ signal: 'payment_failures', severity: 'high', message: `${paymentDetails.failedCount} failed payments` });
     }
 
-    // 5. Zero engagement in 60+ days
+    // 5. Zero engagement past plan-cadence window (min 60d; 120d for quarterly, 405d for annual)
     const engDetails = scores.engagementDetails || {};
-    if (engDetails.daysSinceLastContact && engDetails.daysSinceLastContact > 60) {
+    if (engDetails.daysSinceLastContact && engDetails.daysSinceLastContact > engagementGapDays) {
       signals.push({ signal: 'no_engagement', severity: 'moderate', message: `No contact in ${engDetails.daysSinceLastContact} days` });
     }
 
@@ -874,8 +929,8 @@ async function scoreAllCustomers() {
   let failed = 0;
 
   try {
-    // Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
-    const customers = await db('customers').where('active', true).whereNull('deleted_at').select('id');
+    // Score live paying customers only (active, non-deleted, and in CUSTOMER_STAGES — excludes leads/lost/churned).
+    const customers = await whereLiveCustomer(db('customers')).select('id');
     logger.info(`[health] Scoring ${customers.length} active customers`);
 
     for (const cust of customers) {
@@ -907,4 +962,7 @@ module.exports = {
   computeEngagementScore,
   // Exported for the never-attempted hold-deferral sample coverage (codex #5394).
   computePaymentScore,
+  detectChurnSignals,
+  resolveActiveCadenceGapDays,
+  cadenceThresholdsForGapDays,
 };
