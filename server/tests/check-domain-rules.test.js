@@ -6218,5 +6218,146 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         jest.doMock('../utils/date-only', () => ({}), a);
       `).map((h) => h.spec)).toEqual(['../utils/date-only']);
     });
+
+    test('applies finally mutations to pending return exits in helper functions', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        function enableInFinally() {
+          try {
+            return;
+          } finally {
+            options.virtual = true;
+          }
+        }
+        enableInFinally();
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        function disableInFinally() {
+          try {
+            return;
+          } finally {
+            options.virtual = false;
+          }
+        }
+        disableInFinally();
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function makeOpts() {
+          try {
+            return { virtual: false };
+          } finally {
+            return { virtual: true };
+          }
+        }
+        jest.doMock('../utils/date-only', () => ({}), makeOpts());
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function makeSafeOpts() {
+          const opts = { virtual: true };
+          try {
+            return opts;
+          } finally {
+            opts.virtual = false;
+          }
+        }
+        jest.doMock('../utils/date-only', () => ({}), makeSafeOpts());
+      `)).toEqual([]);
+    });
+
+    test('resolves helper writes against lexical declaration scope despite inner shadowing', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        function disable() { options.virtual = false; }
+        {
+          const options = { virtual: false };
+          disable();
+        }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        function enable() { options.virtual = true; }
+        {
+          const options = { virtual: false };
+          enable();
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        function enable() { options.virtual = true; }
+        {
+          const options = { virtual: false };
+          enable();
+        }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function disableArg(o) { o.virtual = false; }
+        {
+          const inner = { virtual: true };
+          disableArg(inner);
+          jest.doMock('../utils/date-only', () => ({}), inner);
+        }
+      `)).toEqual([]);
+    });
+
+    test('defers post-await helper mutations when async helper call is unawaited', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        async function laterEnable() {
+          await Promise.resolve();
+          options.virtual = true;
+        }
+        laterEnable();
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        async function syncEnableThenLaterDisable() {
+          options.virtual = true;
+          await Promise.resolve();
+          options.virtual = false;
+        }
+        syncEnableThenLaterDisable();
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        async function syncEnableThenLaterDisable() {
+          options.virtual = true;
+          await Promise.resolve();
+          options.virtual = false;
+        }
+        async function run() {
+          await syncEnableThenLaterDisable();
+          jest.doMock('../utils/date-only', () => ({}), options);
+        }
+        run();
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        async function asyncDisable() {
+          await Promise.resolve();
+          options.virtual = false;
+        }
+        beforeEach(async () => {
+          await asyncDisable();
+        });
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+    });
   });
 });
