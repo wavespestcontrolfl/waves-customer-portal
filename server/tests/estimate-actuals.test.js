@@ -522,9 +522,11 @@ describe('reconcileEstimateActuals', () => {
 describe('varianceSummary', () => {
   it('shapes per-service-line bias aggregates with rounded averages and filters multi-day duration outliers', async () => {
     const selectArgs = [];
+    let joinedTable = null;
     mockDbHandler = (table) => {
       expect(table).toBe('estimate_actuals');
       const builder = {
+        leftJoin(t) { joinedTable = t; return builder; },
         where() { return builder; },
         select(...args) { selectArgs.push(...args); return builder; },
         count() { return builder; },
@@ -545,11 +547,22 @@ describe('varianceSummary', () => {
       turf: { samples: 11, avgDeltaPct: 12.35 },
       duration: { samples: 9, avgDeltaPct: -11.72 },
     }]);
+    expect(joinedTable).toBe('service_records');
     expect(selectArgs).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        __raw: expect.stringContaining("(actual->>'durationMinutes')::numeric <= ?"),
-        __bindings: [720],
+        __raw: expect.stringContaining("(estimate_actuals.actual->>'durationMinutes')::numeric <= ?"),
+        __bindings: [720, 720],
       }),
     ]));
+    // Verify real Knex compiles every raw fragment cleanly with exact placeholder/binding parity.
+    const knex = require('knex')({ client: 'pg' });
+    for (const arg of selectArgs) {
+      if (arg && arg.__raw) {
+        const compiled = knex.raw(arg.__raw, arg.__bindings).toSQL();
+        expect(compiled.bindings).toEqual([720, 720]);
+        expect(compiled.sql).not.toContain('AND AND');
+      }
+    }
+    await knex.destroy();
   });
 });

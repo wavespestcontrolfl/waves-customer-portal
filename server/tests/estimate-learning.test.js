@@ -115,6 +115,8 @@ function baselineRow(overrides = {}) {
       service_interest: 'Pest + Lawn',
       category: 'RESIDENTIAL',
       notes_digest: 'e3b0c44298fc1c14',
+      show_one_time_option: false,
+      bill_by_invoice: false,
     },
     ...overrides,
   };
@@ -313,6 +315,20 @@ describe('computeEditSummary', () => {
     });
     expect(legacy.notesChanged).toBeUndefined();
     expect(legacy.sentUnedited).toBe(false);
+
+    // Toggling customer-visible offer options (show_one_time_option / bill_by_invoice) counts as an edit.
+    const toggledOption = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ show_one_time_option: true }),
+    });
+    expect(toggledOption.optionsChanged).toBe(true);
+    expect(toggledOption.sentUnedited).toBe(false);
+    const toggledInvoice = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ bill_by_invoice: true }),
+    });
+    expect(toggledInvoice.optionsChanged).toBe(true);
+    expect(toggledInvoice.sentUnedited).toBe(false);
   });
 
   test('totals are compared as stored; a builder setup-fee-only shift is unedited only when baseline owed that exact fee', () => {
@@ -349,6 +365,33 @@ describe('computeEditSummary', () => {
     });
     expect(unwaived.setupFeeOnlyChange).toBeUndefined();
     expect(unwaived.sentUnedited).toBe(false);
+    // Existing-customer membership waiver also blocks treating a restored setup fee as unedited.
+    const existingCustBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        membershipSnapshot: { isExistingCustomer: true },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    const existingCustRestored = computeEditSummary({
+      baseline: existingCustBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    });
+    expect(existingCustRestored.setupFeeOnlyChange).toBeUndefined();
+    expect(existingCustRestored.sentUnedited).toBe(false);
+    // Solo mosquito uses PEST.initialFee (99) even though the mosquito line lacks initialFee.
+    const soloMosquitoBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { mosquito: {} } },
+        engineResult: { lineItems: [{ service: 'mosquito', type: 'recurring' }] },
+      },
+    });
+    const soloMosquitoSent = computeEditSummary({
+      baseline: soloMosquitoBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }, ['MOSQUITO']) }),
+    });
+    expect(soloMosquitoSent.setupFeeOnlyChange).toBe(true);
+    expect(soloMosquitoSent.sentUnedited).toBe(true);
     // Without baseline fee evidence, the increase stays a real edit.
     const noBaselineFee = computeEditSummary({
       baseline: baselineRow(),

@@ -83,6 +83,8 @@ function baselineFieldsFrom(row) {
     service_interest: row.service_interest || null,
     category: row.category || null,
     notes_digest: notesDigest(row.notes),
+    show_one_time_option: Boolean(row.show_one_time_option),
+    bill_by_invoice: Boolean(row.bill_by_invoice),
   };
 }
 
@@ -189,13 +191,19 @@ function builderSetupFee(data) {
 }
 
 function baselineEngineSetupFee(data) {
-  if (!data || typeof data !== 'object' || data.setupFeeQuote?.waived === true) return 0;
-  const items = data.engineResult?.lineItems;
+  if (!data || typeof data !== 'object') return 0;
+  if (data.setupFeeQuote?.waived === true || data.membershipSnapshot?.isExistingCustomer === true) return 0;
+  const v1Result = data.engineResult;
+  if (!v1Result || typeof v1Result !== 'object' || v1Result.membershipSetupFeeWaived === true) return 0;
+  const items = v1Result.lineItems;
   if (!Array.isArray(items) || !items.length) return 0;
-  const recurring = items.filter((item) => item && item.type !== 'one_time' && item.recurring !== false);
-  if (recurring.length !== 1) return 0;
-  const fee = parseFloat(recurring[0]?.initialFee);
-  return Number.isFinite(fee) && fee > 0 ? money(fee) : 0;
+  const recurring = items.filter((item) => item && item.type !== 'one_time' && item.recurring !== false && item.quoteRequired !== true);
+  if (!recurring.length) return 0;
+  const { recurringMixHasMembershipFeeService } = require('./estimate-converter');
+  if (!recurringMixHasMembershipFeeService(recurring)) return 0;
+  const pestLI = recurring.find((item) => item.service === 'pest' || item.service === 'pest_control');
+  const rawFee = pestLI ? parseFloat(pestLI.initialFee) : Number(require('./pricing-engine/constants').PEST.initialFee);
+  return Number.isFinite(rawFee) && rawFee > 0 ? money(rawFee) : 0;
 }
 
 // True when the ONLY total that moved is onetime_total increasing by the exact
@@ -210,6 +218,18 @@ function isSetupFeeOnlyTotalChange(totals, sentSetupFee, baselineData) {
   return money(to - from) === expected;
 }
 
+function compareDisplayOptions(fields, sentRow, summary) {
+  const comparable = typeof fields.show_one_time_option === 'boolean'
+    && typeof fields.bill_by_invoice === 'boolean';
+  if (comparable && (
+    fields.show_one_time_option !== Boolean(sentRow.show_one_time_option)
+    || fields.bill_by_invoice !== Boolean(sentRow.bill_by_invoice)
+  )) {
+    summary.optionsChanged = true;
+  }
+  return comparable;
+}
+
 function hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange) {
   return Boolean(
     hasSubstantiveTotalsChange
@@ -219,6 +239,7 @@ function hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange) {
     || summary.serviceInterestChanged
     || summary.categoryChanged
     || summary.notesChanged
+    || summary.optionsChanged
     || summary.servicesAdded
     || summary.servicesRemoved,
   );
@@ -282,6 +303,7 @@ function computeEditSummary({ baseline, sentRow }) {
   if (notesComparable && fields.notes_digest !== notesDigest(sentRow.notes)) {
     summary.notesChanged = true;
   }
+  const optionsComparable = compareDisplayOptions(fields, sentRow, summary);
 
   const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee, baselineData);
   if (setupFeeOnlyChange) summary.setupFeeOnlyChange = true;
@@ -289,6 +311,7 @@ function computeEditSummary({ baseline, sentRow }) {
 
   summary.sentUnedited = summary.servicesComparable !== false
     && notesComparable
+    && optionsComparable
     && !hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange);
   return summary;
 }

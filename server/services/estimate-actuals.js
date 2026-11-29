@@ -472,18 +472,30 @@ async function runEstimateActualsReconcile(options = {}) {
 // line over a window — sample size, average and spread of each delta. The
 // bias READ is intentionally compute-on-read; the ledger is the artifact.
 async function varianceSummary({ days = 90 } = {}) {
-  const plausibleDurationFilter = "duration_delta_pct IS NOT NULL AND (actual->>'durationMinutes') ~ '^[0-9]+(\\.[0-9]+)?$' AND (actual->>'durationMinutes')::numeric <= ?";
+  const plausibleDurationFilter = [
+    'estimate_actuals.duration_delta_pct IS NOT NULL',
+    "AND jsonb_typeof(estimate_actuals.actual->'durationMinutes') = 'number'",
+    "AND (estimate_actuals.actual->>'durationMinutes')::numeric <= ?",
+    'AND NOT (',
+    "  jsonb_typeof(service_records.structured_notes->'visitDurationAllocation'->'visitTotalMinutes') = 'number'",
+    "  AND (service_records.structured_notes->'visitDurationAllocation'->>'visitTotalMinutes')::numeric > ?",
+    "  AND jsonb_typeof(service_records.structured_notes->'visitDurationAllocation'->'allocatedMinutes') = 'number'",
+    "  AND (estimate_actuals.actual->>'durationMinutes')::numeric = (service_records.structured_notes->'visitDurationAllocation'->>'allocatedMinutes')::numeric",
+    ')',
+  ].join(' ');
+  const durationBindings = [MAX_PLAUSIBLE_DURATION_MINUTES, MAX_PLAUSIBLE_DURATION_MINUTES];
   const rows = await db('estimate_actuals')
-    .where('service_date', '>=', db.raw(`(now() at time zone 'America/New_York')::date - ?::int`, [days]))
+    .leftJoin('service_records', 'service_records.id', 'estimate_actuals.service_record_id')
+    .where('estimate_actuals.service_date', '>=', db.raw(`(now() at time zone 'America/New_York')::date - ?::int`, [days]))
     .select(
-      'service_line',
-      db.raw(`AVG(duration_delta_pct) FILTER (WHERE ${plausibleDurationFilter}) AS avg_duration_delta_pct`, [MAX_PLAUSIBLE_DURATION_MINUTES]),
-      db.raw(`COUNT(duration_delta_pct) FILTER (WHERE ${plausibleDurationFilter}) AS duration_samples`, [MAX_PLAUSIBLE_DURATION_MINUTES]),
+      'estimate_actuals.service_line',
+      db.raw(`AVG(estimate_actuals.duration_delta_pct) FILTER (WHERE ${plausibleDurationFilter}) AS avg_duration_delta_pct`, durationBindings),
+      db.raw(`COUNT(estimate_actuals.duration_delta_pct) FILTER (WHERE ${plausibleDurationFilter}) AS duration_samples`, durationBindings),
     )
     .count({ services: '*' })
-    .avg({ avg_turf_delta_pct: 'turf_delta_pct' })
-    .count({ turf_samples: 'turf_delta_pct' })
-    .groupBy('service_line')
+    .avg({ avg_turf_delta_pct: 'estimate_actuals.turf_delta_pct' })
+    .count({ turf_samples: 'estimate_actuals.turf_delta_pct' })
+    .groupBy('estimate_actuals.service_line')
     .orderBy('services', 'desc');
 
   return rows.map((row) => ({
