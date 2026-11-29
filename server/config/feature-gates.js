@@ -5677,12 +5677,6 @@ function duplicatesSameNameLive() {
   return process.env.GATE_DUPLICATES_SAME_NAME === 'true';
 }
 
-// GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL — ships DARK, off unless exactly
-// 'true'. Same switch the text-back service reads through isEnabled().
-function missedCallTextBackEmptyVoicemailLive() {
-  return process.env.GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL === 'true';
-}
-
 // GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT read at CALL time — strict `=== 'true'`,
 // dark. On, the ten-minute sweep (assessment-estimate-closeout.js) completes
 // an open Waves Assessment visit once an estimate has been sent to its
@@ -8384,8 +8378,6 @@ module.exports.lawnRainfastWatchLive = lawnRainfastWatchLive;
 module.exports.lawnReportPhotoSetLive = lawnReportPhotoSetLive;
 // GATE_LAWN_REPORT_PHOTO_FINDINGS reader, on its own line so gate PRs never conflict.
 module.exports.lawnReportPhotoFindingsLive = lawnReportPhotoFindingsLive;
-// GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL reader, on its own line so gate PRs never conflict.
-module.exports.missedCallTextBackEmptyVoicemailLive = missedCallTextBackEmptyVoicemailLive;
 // GATE_RELAY_UNBOOKED_HANDOFF reader, on its own line so gate PRs never conflict.
 module.exports.relayUnbookedHandoffLive = relayUnbookedHandoffLive;
 // GATE_LAWN_TECH_PARAGRAPH reader, on its own line so gate PRs never conflict.

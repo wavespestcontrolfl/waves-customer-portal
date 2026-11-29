@@ -924,7 +924,8 @@ class CollectionsConversation {
             model: MODEL,
             max_tokens: MAX_TOKENS,
             system: this._systemBlocks,
-            thinking: { type: 'disabled' },
+            // Thinking-always-on models (Opus 5.5 / Sonnet 5.5) HTTP 400 on thinking: disabled.
+            ...(!MODELS.anthropicThinkingAlwaysOn(MODEL) ? { thinking: { type: 'disabled' } } : {}),
             // Haiku 4.5 / pre-5 Sonnets 400 on effort — omit it for them.
             ...(MODELS.anthropicAcceptsEffort(MODEL, VOICE_EFFORT) ? { output_config: { effort: VOICE_EFFORT } } : {}),
             // Tools are STATE-KEYED per round: the model never even sees a

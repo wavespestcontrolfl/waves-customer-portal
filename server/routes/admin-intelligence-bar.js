@@ -3974,7 +3974,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, toolSearch })
       : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
 
-    // For tech context, use a simpler model to reduce latency in the field
+    // For tech context, default to MODELS.FLAGSHIP unless INTELLIGENCE_BAR_TECH_MODEL overrides it
     const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.FLAGSHIP) : MODEL;
 
     // Build messages array (support multi-turn conversation). Attached photos
