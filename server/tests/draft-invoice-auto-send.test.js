@@ -108,8 +108,9 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     process.env.GATE_DRAFT_INVOICE_AUTO_SEND = 'true';
     expect(draftInvoiceAutoSendLive()).toBe(true);
 
-    const cfg = draftInvoiceAutoSendConfigFromEnv({});
+    const cfg = draftInvoiceAutoSendConfigFromEnv({ DRAFT_INVOICE_AUTO_SEND_CAP_MULTIPLIER: '20' });
     expect(cfg.minAgeHours).toBe(DEFAULT_MIN_AGE_HOURS);
+    expect(cfg.dailyCapMultiplier).toBe(2);
     expect(cfg.createdAfter).toBeNull();
   });
 
@@ -238,9 +239,9 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
       );
     };
 
-    const verifier = buildClaimOwnerVerifier({ config: cfg, now });
-    // Clean row passes
-    expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toBeNull();
+    const verifier = buildClaimOwnerVerifier({ config: cfg, now, preClaimUpdatedAt: '2026-12-01T10:00:00Z' });
+    // Clean row passes EVEN AFTER claimInvoiceForSend bumps claimedInvoice.updated_at to `now`
+    expect(await verifier(makeDraftInvoiceRow({ updated_at: now.toISOString() }), makeTrx())).toBeNull();
     // Live payer assigned after scan → refused under lock
     mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-42' });
     expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toMatch(/third-party payer/i);
@@ -329,16 +330,25 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
       }),
     }));
 
-    // Live third-party payer skips without calling sendInvoice
+    // Oversized third-party payer draft ($999 > $400 cap) is excluded BEFORE daily cap check,
+    // so the following $150 self-pay draft still sends cleanly.
     sendInvoice.mockClear();
-    mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-1' });
+    mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-1' }).mockResolvedValueOnce({ payerId: null });
     const payerRes = await processDraftInvoiceAutoSendBatch({
-      database: makeBatchDb({ trailing30dSum: 6000, todayTotalRef: { value: 0 }, pages: [[makeDraftInvoiceRow()]] }),
+      database: makeBatchDb({
+        trailing30dSum: 6000,
+        todayTotalRef: { value: 0 },
+        pages: [[
+          makeDraftInvoiceRow({ id: 'inv-big-payer', total: '999.00', estimated_price: '999.00' }),
+          makeDraftInvoiceRow({ id: 'inv-self-pay', total: '150.00', estimated_price: '150.00', customer_id: 'cust-2' }),
+        ]],
+      }),
       now,
       config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 10, dailyCapMultiplier: 2 },
       sendInvoice,
     });
-    expect(payerRes).toMatchObject({ scanned: 1, sent: 0, skipped: 1 });
-    expect(sendInvoice).not.toHaveBeenCalled();
+    expect(payerRes).toMatchObject({ scanned: 2, sent: 1, skipped: 1, pausedByDailyCap: false });
+    expect(sendInvoice).toHaveBeenCalledTimes(1);
+    expect(sendInvoice).toHaveBeenCalledWith('inv-self-pay', expect.any(Object));
   });
 });
