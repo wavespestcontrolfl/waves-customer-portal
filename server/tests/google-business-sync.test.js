@@ -420,8 +420,8 @@ describe('Google Business review sync', () => {
 
   test('paginates GBP reviews and upserts each page by GBP resource name', async () => {
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       if (String(url).includes('pageToken=next-page')) {
         return jsonResponse({ reviews: [{
@@ -456,8 +456,8 @@ describe('Google Business review sync', () => {
 
   test('one review row failing to store does not abort the location: the rest sync, reconcile is skipped, the alert names the row error', async () => {
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [
         { name: 'accounts/1/locations/2/reviews/rev-bad', reviewer: { displayName: 'Reviewer Alpha' }, starRating: 'FIVE', comment: 'Superb', createTime: '2026-05-26T19:52:51Z' },
@@ -497,8 +497,8 @@ describe('Google Business review sync', () => {
   test('a post-write side-effect failure is NOT a row storage failure: no gbp_row error, reconcile still runs', async () => {
     db.__state.rows.customers.push({ id: 'cust-1', first_name: 'Reviewer', last_name: 'Gamma', active: true, has_left_google_review: false });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [
         { name: 'accounts/1/locations/2/reviews/rev-3', reviewer: { displayName: 'Reviewer Gamma' }, starRating: 'FIVE', comment: 'Great', createTime: '2026-05-14T01:22:29Z' },
@@ -532,8 +532,8 @@ describe('Google Business review sync', () => {
       name: `accounts/1/locations/2/reviews/rev-${i}`, reviewer: { displayName: `Reviewer ${i}` }, starRating: 'FIVE', comment: 'ok', createTime: '2026-05-14T01:22:29Z',
     }));
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews });
     });
@@ -558,8 +558,8 @@ describe('Google Business review sync', () => {
       name: `accounts/1/locations/2/reviews/rev-${i}`, reviewer: { displayName: `Reviewer ${i}` }, starRating: 'FIVE', comment: 'ok', createTime: '2026-05-14T01:22:29Z',
     }));
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews });
     });
@@ -640,8 +640,8 @@ describe('Google Business review sync', () => {
       name: `accounts/1/locations/2/reviews/rev-${i}`, reviewer: { displayName: `Reviewer ${i}` }, starRating: 'FIVE', comment: 'ok', createTime: '2026-05-14T01:22:29Z',
     }));
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews });
     });
@@ -689,17 +689,17 @@ describe('Google Business review sync', () => {
         review_created_at: '2026-05-14T01:22:29Z',
       });
     }
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
         // The sample carries both stored reviews plus one the GBP loop never reached.
-        return { json: async () => ({ status: 'OK', result: { reviews: [
-          { author_name: 'Reviewer 1', rating: 5, text: 'ok', time: 1778721749 },
-          { author_name: 'Reviewer 3', rating: 5, text: 'ok', time: 1778721749 },
-          { author_name: 'Reviewer Fresh', rating: 5, text: 'new', time: 1778800000 },
-        ] } }) };
+        return { ok: true, json: async () => ({ reviews: [
+          { authorAttribution: { displayName: 'Reviewer 1' }, rating: 5, text: { text: 'ok' }, publishTime: new Date((1778721749) * 1000).toISOString() },
+          { authorAttribution: { displayName: 'Reviewer 3' }, rating: 5, text: { text: 'ok' }, publishTime: new Date((1778721749) * 1000).toISOString() },
+          { authorAttribution: { displayName: 'Reviewer Fresh' }, rating: 5, text: { text: 'new' }, publishTime: new Date((1778800000) * 1000).toISOString() },
+        ] }) };
       }
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews });
     });
@@ -796,8 +796,8 @@ describe('Google Business review sync', () => {
       auto_reply_reason: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -838,7 +838,7 @@ describe('Google Business review sync', () => {
     // _getStoredTokens records the failure and resolves {} → _getClient resolves null.
     service._getClient = jest.fn(async () => null);
     service._tokenLookupErrors.bradenton = 'Knex: Timeout acquiring a connection';
-    global.fetch = jest.fn(async () => ({ json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) }));
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) }));
     const degraded = jest.spyOn(service, '_notifyDegradedSync').mockResolvedValue();
     const places = jest.spyOn(service, '_syncPlacesReviewSampleForLocation').mockResolvedValue({ synced: 0, new: 0 });
     const health = jest.spyOn(service, '_assessReviewSyncHealth').mockResolvedValue({});
@@ -878,19 +878,19 @@ describe('Google Business review sync', () => {
 
   test('a Places answer of no reviews reaches the health check as a confirmed zero and stores no stats row; a failed Places call confirms nothing', async () => {
     const health = jest.spyOn(service, '_assessReviewSyncHealth').mockResolvedValue({});
-    const placesAnswers = (places) => {
-      global.fetch = jest.fn(async (url) => (String(url).includes('maps.googleapis.com')
-        ? { json: async () => places }
+    const placesAnswers = (places, ok = true) => {
+      global.fetch = jest.fn(async (url) => (String(url).includes('places.googleapis.com')
+        ? { ok, status: ok ? 200 : 403, json: async () => places }
         : jsonResponse({ reviews: [] })));
     };
 
     // The Venice shape: Google answers OK with no rating and no total.
-    placesAnswers({ status: 'OK', result: { name: 'Waves Pest Control Venice' } });
+    placesAnswers({ displayName: { text: 'Waves Pest Control Venice' } }, true);
     await service.syncAllReviews();
     expect(health.mock.calls[0][4]).toEqual({ bradenton: 0 });
     expect(db.__state.rows.google_reviews.filter((r) => r.reviewer_name === '_stats')).toHaveLength(0);
 
-    placesAnswers({ status: 'REQUEST_DENIED' });
+    placesAnswers({ error: { status: 'PERMISSION_DENIED' } }, false);
     await service.syncAllReviews();
     expect(health.mock.calls[1][4]).toEqual({});
   });
@@ -908,8 +908,8 @@ describe('Google Business review sync', () => {
       review_reply: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -944,8 +944,8 @@ describe('Google Business review sync', () => {
       reply_updated_at: '2026-05-25T13:00:00Z',
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -978,8 +978,8 @@ describe('Google Business review sync', () => {
       reply_updated_at: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -1013,8 +1013,8 @@ describe('Google Business review sync', () => {
       reply_updated_at: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-2',
@@ -1049,8 +1049,8 @@ describe('Google Business review sync', () => {
       auto_reply_attempts: 1,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -1081,11 +1081,11 @@ describe('Google Business review sync', () => {
     db.__state.rows.customers.push({ id: 'cust-9', first_name: 'Reviewer', last_name: 'Delta', active: true, has_left_google_review: false });
     service._getClient = jest.fn(async () => null); // force Places fallback
     const postedSeconds = 1778721749;
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{ author_name: 'Reviewer Delta', rating: 5, text: 'Great', time: postedSeconds }] } }) };
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{ authorAttribution: { displayName: 'Reviewer Delta' }, rating: 5, text: { text: 'Great' }, publishTime: new Date((postedSeconds) * 1000).toISOString() }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
     const enroll = jest.spyOn(require('../services/automation-enroll'), 'enrollReviewThankYou').mockResolvedValue({ enrolled: false, reason: 'review_too_old' });
 
@@ -1116,16 +1116,16 @@ describe('Google Business review sync', () => {
       reply_updated_at: '2026-04-10T00:00:00Z',
     });
     service._getClient = jest.fn(async () => null); // force Places fallback
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 5,
-          text: 'Edited text',
-          time: 1779307832, // edit moved the timestamp → brand-new places_* id
-        }] } }) };
+          text: { text: 'Edited text' },
+          publishTime: new Date((1779307832) * 1000).toISOString(), // edit moved the timestamp → brand-new places_* id
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -1156,17 +1156,17 @@ describe('Google Business review sync', () => {
       auto_reply_reason: null,
     });
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 5,
-          text: 'Edited text',
-          time: 1779307832,
+          text: { text: 'Edited text' },
+          publishTime: new Date((1779307832) * 1000).toISOString(),
           owner_response: { text: 'Thanks Paula, the owner rewrote this on Google.' },
-        }] } }) };
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -1197,16 +1197,16 @@ describe('Google Business review sync', () => {
       reply_updated_at: '2026-04-10T00:00:00Z',
     });
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 1,
-          text: 'Completely different text',
-          time: 1779307832,
-        }] } }) };
+          text: { text: 'Completely different text' },
+          publishTime: new Date((1779307832) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -1235,16 +1235,16 @@ describe('Google Business review sync', () => {
       reply_updated_at: '2026-04-10T00:00:00Z',
     });
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'New Person',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'New Person' },
           rating: 4,
-          text: 'First visit',
-          time: 1779307900,
-        }] } }) };
+          text: { text: 'First visit' },
+          publishTime: new Date((1779307900) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 31 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 31 }) };
     });
 
     await service.syncAllReviews();
@@ -1278,16 +1278,16 @@ describe('Google Business review sync', () => {
     const NotificationService = require('../services/notification-service');
     const spy = jest.spyOn(NotificationService, 'notifyAdmin').mockResolvedValue(null);
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 1,
-          text: 'Completely different text',
-          time: 1775768075, // == review_created_at second: identity corroborated (hook P1)
-        }] } }) };
+          text: { text: 'Completely different text' },
+          publishTime: new Date((1775768075) * 1000).toISOString(), // == review_created_at second: identity corroborated (hook P1)
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -1329,16 +1329,16 @@ describe('Google Business review sync', () => {
     const NotificationService = require('../services/notification-service');
     const spy = jest.spyOn(NotificationService, 'notifyAdmin').mockResolvedValue(null);
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 1,
-          text: 'A different Paula entirely',
-          time: 1779307832, // ≠ stored creation second: a different account with the same name
-        }] } }) };
+          text: { text: 'A different Paula entirely' },
+          publishTime: new Date((1779307832) * 1000).toISOString(), // ≠ stored creation second: a different account with the same name
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
     await service.syncAllReviews();
     const rows = db.__state.rows.google_reviews.filter(r => r.reviewer_name !== '_stats');
@@ -1364,16 +1364,16 @@ describe('Google Business review sync', () => {
       review_reply: null,
     });
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'John Smith',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'John Smith' },
           rating: 1,
-          text: 'A different John Smith',
-          time: 1779308000,
-        }] } }) };
+          text: { text: 'A different John Smith' },
+          publishTime: new Date((1779308000) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 4.8, user_ratings_total: 32 } }) };
+      return { ok: true, json: async () => ({ rating: 4.8, userRatingCount: 32 }) };
     });
 
     await service.syncAllReviews();
@@ -1397,8 +1397,8 @@ describe('Google Business review sync', () => {
       deleted_at: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -1428,8 +1428,8 @@ describe('Google Business review sync', () => {
       deleted_at: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-mi',
@@ -1457,8 +1457,8 @@ describe('Google Business review sync', () => {
       deleted_at: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-vd',
@@ -1482,8 +1482,8 @@ describe('Google Business review sync', () => {
       { id: 'cust-loose', first_name: 'Mary', last_name: 'Smith', has_left_google_review: false, review_marked_at: null, deleted_at: null },
     );
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-exact',
@@ -1510,8 +1510,8 @@ describe('Google Business review sync', () => {
       deleted_at: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-ma',
@@ -1531,8 +1531,8 @@ describe('Google Business review sync', () => {
   test('notifies admin when a newly synced review cannot be matched to a customer', async () => {
     // No customers seeded → the reviewer name resolves to no customer.
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-9',
@@ -1566,8 +1566,8 @@ describe('Google Business review sync', () => {
       review_reply: null,
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-9',
@@ -1593,8 +1593,8 @@ describe('Google Business review sync', () => {
       deleted_at: '2026-05-01T00:00:00Z', // soft-deleted → not a real link
     });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -1625,8 +1625,8 @@ describe('Google Business review sync', () => {
       { id: 'cust-b', first_name: 'John', last_name: 'Doe', has_left_google_review: false, review_marked_at: null, deleted_at: null },
     );
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews: [{
         name: 'accounts/1/locations/2/reviews/rev-1',
@@ -1677,8 +1677,8 @@ describe('Google Business review sync', () => {
 
   function gbpFeed(reviews) {
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return jsonResponse({ reviews });
     });
@@ -1901,19 +1901,19 @@ describe('Google Business review sync', () => {
       missing_since: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
     });
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 5,
-          text: 'Edited text',
+          text: { text: 'Edited text' },
           // Corroborates the seeded review_created_at (2026-05-25T12:00:00Z):
           // an unedited review's Places `time` is its creation time — the
           // identity requirement for clearing a removal stamp.
-          time: Math.floor(new Date('2026-05-25T12:00:00Z').getTime() / 1000),
-        }] } }) };
+          publishTime: new Date((Math.floor(new Date('2026-05-25T12:00:00Z').getTime() / 1000)) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -1940,16 +1940,16 @@ describe('Google Business review sync', () => {
       missing_since: stamp,
     });
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'Paula Placeholder',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'Paula Placeholder' },
           rating: 5,
-          text: 'Great service',
-          time: Math.floor(new Date('2026-05-25T12:00:00Z').getTime() / 1000),
-        }] } }) };
+          text: { text: 'Great service' },
+          publishTime: new Date((Math.floor(new Date('2026-05-25T12:00:00Z').getTime() / 1000)) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -2194,8 +2194,7 @@ describe('Google Business review sync', () => {
     expect(degraded[0].detail || degraded[0].body).toContain('pulled the GBP feed');
     // The admin brevity guard keeps a long bell's whole text in `detail`.
     expect(degraded[0].detail || degraded[0].body).toContain('REMOVALS will not be detected');
-    const urls = global.fetch.mock.calls.map(c => String(c[0]));
-    expect(urls.filter(u => u.includes('fields=reviews'))).toHaveLength(0);
+    expect(global.fetch.mock.calls.filter(c => String(c[1]?.headers?.['X-Goog-FieldMask'] || '').includes('reviews'))).toHaveLength(0);
   });
 
   test('an ordinary GBP sync links an existing unmatched review to the matching customer', async () => {
@@ -2255,16 +2254,16 @@ describe('Google Business review sync', () => {
       id: 'cust-places-attr', first_name: 'John', last_name: 'Doe', has_left_google_review: false, review_marked_at: null, deleted_at: null,
     });
     service._getClient = jest.fn(async () => null); // force Places fallback
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'John Doe',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'John Doe' },
           rating: 5,
-          text: 'Great work',
-          time: 1779307999,
-        }] } }) };
+          text: { text: 'Great work' },
+          publishTime: new Date((1779307999) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 5, user_ratings_total: 30 } }) };
+      return { ok: true, json: async () => ({ rating: 5, userRatingCount: 30 }) };
     });
 
     await service.syncAllReviews();
@@ -2340,17 +2339,16 @@ describe('Google Business review sync', () => {
     // original review. Pre-fix this merged: photo/customer overwritten and
     // synced_at refreshed on retained evidence.
     const copycatTime = Math.floor(new Date('2026-05-25T13:00:00Z').getTime() / 1000);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{
-          author_name: 'John Doe',
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{
+          authorAttribution: { displayName: 'John Doe', photoUri: 'https://copycat.example/photo.jpg' },
           rating: 5,
-          text: 'Great work',
-          time: copycatTime,
-          profile_photo_url: 'https://copycat.example/photo.jpg',
-        }] } }) };
+          text: { text: 'Great work' },
+          publishTime: new Date((copycatTime) * 1000).toISOString(),
+        }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
     });
 
     await service.syncAllReviews();
@@ -2366,11 +2364,11 @@ describe('Google Business review sync', () => {
   test('fails closed: no missing stamps on the Places fallback, and the degraded-sync alert fires once per 24h', async () => {
     seedSyncedReview({ id: 'stale-1' });
     service._getClient = jest.fn(async () => null); // token missing → Places fallback
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [] } }) };
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
     });
 
     await service.syncAllReviews();
@@ -2390,8 +2388,8 @@ describe('Google Business review sync', () => {
   test('fails closed when the GBP pull itself errors (no stamps, degraded alert instead)', async () => {
     seedSyncedReview({ id: 'stale-1' });
     global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('maps.googleapis.com')) {
-        return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
       }
       return { ok: false, status: 500, headers: { get: () => 'text/plain' }, text: async () => 'boom' };
     });
@@ -2422,7 +2420,7 @@ describe('Google Business review sync', () => {
     expect((db.__state.rows.notifications || []).some(n => n.title.includes('removed at'))).toBe(true);
     // No Places request went out without a key.
     const urls = global.fetch.mock.calls.map(c => String(c[0]));
-    expect(urls.some(u => u.includes('maps.googleapis.com'))).toBe(false);
+    expect(urls.some(u => u.includes('places.googleapis.com'))).toBe(false);
   });
 
   test('still alerts degraded sync when the key is absent AND GBP is down (no Places attempt)', async () => {
@@ -2442,7 +2440,7 @@ describe('Google Business review sync', () => {
     expect(degraded.detail || degraded.body).toContain('no Places fallback is available');
     expect(degraded.detail || degraded.body).not.toContain('Places sample');
     const urls = global.fetch.mock.calls.map(c => String(c[0]));
-    expect(urls.some(u => u.includes('maps.googleapis.com'))).toBe(false);
+    expect(urls.some(u => u.includes('places.googleapis.com'))).toBe(false);
   });
 
   test('an older sync snapshot cannot clear a stamp written by a newer reconciliation', async () => {
@@ -2535,8 +2533,8 @@ describe('Google Business review sync', () => {
 
     function feedWithUnmatchedReview() {
       global.fetch = jest.fn(async (url) => {
-        if (String(url).includes('maps.googleapis.com')) {
-          return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+        if (String(url).includes('places.googleapis.com')) {
+          return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
         }
         return jsonResponse({ reviews: [{
           name: 'accounts/1/locations/2/reviews/rev-click',
@@ -2708,8 +2706,8 @@ describe('Google Business review sync', () => {
       seedRival(1, 'bradenton');
       seedRival(2, 'sarasota');
       global.fetch = jest.fn(async (url) => {
-        if (String(url).includes('maps.googleapis.com')) {
-          return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+        if (String(url).includes('places.googleapis.com')) {
+          return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
         }
         return jsonResponse({ reviews: [] });
       });
@@ -2803,8 +2801,8 @@ describe('Google Business review sync', () => {
         review_reply: null,
       });
       global.fetch = jest.fn(async (url) => {
-        if (String(url).includes('maps.googleapis.com')) {
-          return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+        if (String(url).includes('places.googleapis.com')) {
+          return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
         }
         return jsonResponse({ reviews: [{
           name: 'accounts/1/locations/2/reviews/gid-parked-1',
@@ -2859,8 +2857,8 @@ describe('Google Business review sync', () => {
         });
       }
       global.fetch = jest.fn(async (url) => {
-        if (String(url).includes('maps.googleapis.com')) {
-          return { json: async () => ({ status: 'OK', result: { rating: 4.9, user_ratings_total: 20 } }) };
+        if (String(url).includes('places.googleapis.com')) {
+          return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 20 }) };
         }
         return jsonResponse({ reviews: [] });
       });
@@ -2896,11 +2894,11 @@ describe('bad-review bell: one pass after every review sync', () => {
 
   test('runs once, after the reviews are stored (Places fallback path)', async () => {
     service._getClient = jest.fn(async () => null);
-    global.fetch = jest.fn(async (url) => {
-      if (String(url).includes('fields=reviews')) {
-        return { json: async () => ({ status: 'OK', result: { reviews: [{ author_name: 'New Person', rating: 1, text: 'Never showed up', time: 1779307900 }] } }) };
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return { ok: true, json: async () => ({ reviews: [{ authorAttribution: { displayName: 'New Person' }, rating: 1, text: { text: 'Never showed up' }, publishTime: new Date((1779307900) * 1000).toISOString() }] }) };
       }
-      return { json: async () => ({ status: 'OK', result: { rating: 4, user_ratings_total: 31 } }) };
+      return { ok: true, json: async () => ({ rating: 4, userRatingCount: 31 }) };
     });
     let storedAtActivation = null;
     recordActivation.mockImplementation(async () => { storedAtActivation = db.__state.rows.google_reviews.some((r) => r.reviewer_name === 'New Person'); return null; });
@@ -2912,5 +2910,64 @@ describe('bad-review bell: one pass after every review sync', () => {
     // the boundary is fixed BEFORE the pull stores anything
     expect(recordActivation).toHaveBeenCalledTimes(1);
     expect(storedAtActivation).toBe(false);
+  });
+
+  test('GBP recovery catch-up ingests a new 1-star review absent from the Places relevance sample', async () => {
+    // Run 1: GBP down -> Places API (New) returns only relevance-ranked 5-star review
+    service._getClient = jest.fn(async () => null);
+    global.fetch = jest.fn(async (url, opts) => {
+      if (String(opts?.headers?.['X-Goog-FieldMask'] || '').includes('reviews')) {
+        return {
+          ok: true,
+          json: async () => ({
+            reviews: [{
+              authorAttribution: { displayName: 'Older Happy' },
+              rating: 5,
+              text: { text: 'Great service' },
+              publishTime: '2026-04-01T12:00:00Z',
+            }],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ rating: 4.9, userRatingCount: 32 }) };
+    });
+
+    await service.syncAllReviews();
+    expect(db.__state.rows.google_reviews.some((r) => r.reviewer_name === 'Missed One Star')).toBe(false);
+
+    // Run 2: GBP recovers -> full paginated GBP feed ingests the 1-star review absent from Places
+    service._getClient = jest.fn(async () => ({}));
+    global.fetch = jest.fn(async (url) => {
+      if (String(url).includes('places.googleapis.com')) {
+        return { ok: true, json: async () => ({ rating: 4.8, userRatingCount: 32 }) };
+      }
+      return jsonResponse({
+        reviews: [
+          {
+            name: 'accounts/1/locations/2/reviews/rev-old-5',
+            reviewer: { displayName: 'Older Happy' },
+            starRating: 'FIVE',
+            comment: 'Great service',
+            createTime: '2026-04-01T12:00:00Z',
+          },
+          {
+            name: 'accounts/1/locations/2/reviews/rev-new-1',
+            reviewer: { displayName: 'Missed One Star' },
+            starRating: 'ONE',
+            comment: 'Tech missed the backyard',
+            createTime: '2026-05-20T15:00:00Z',
+          },
+        ],
+      });
+    });
+
+    await service.syncAllReviews();
+    const caughtUp = db.__state.rows.google_reviews.find((r) => r.reviewer_name === 'Missed One Star');
+    expect(caughtUp).toMatchObject({
+      star_rating: 1,
+      review_text: 'Tech missed the backyard',
+      gbp_review_name: 'accounts/1/locations/2/reviews/rev-new-1',
+    });
+    expect(syncLowRatingReviewAlerts).toHaveBeenCalledTimes(2);
   });
 });
