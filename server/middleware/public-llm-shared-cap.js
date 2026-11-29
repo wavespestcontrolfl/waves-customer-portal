@@ -52,10 +52,52 @@ function resolveMax(envVar, defaultMax) {
 // Same text the per-IP daily limiters in index.js answer with.
 const DAILY_LIMIT_MESSAGE = { error: 'Daily limit reached — call (941) 297-5749 and a real person will help right away.' };
 
+async function reserveConditionalCap(conn, bucket, dayKey, max) {
+  const result = await conn.raw(
+    `INSERT INTO public_llm_daily_usage (bucket, day, count)
+     VALUES (?, ?::date, 1)
+     ON CONFLICT (bucket, day)
+     DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()
+     WHERE public_llm_daily_usage.count < ?
+     RETURNING count`,
+    [bucket, dayKey, max],
+  );
+  if (!result || !Array.isArray(result.rows)) throw new Error('counter returned no row');
+  if (result.rows.length === 0) return { allowed: false };
+  const count = Number(result.rows[0] && result.rows[0].count);
+  if (!Number.isFinite(count)) throw new Error('counter returned no row');
+  return { allowed: true, count };
+}
+
+async function incrementUnconditionalCap(conn, bucket, dayKey, max) {
+  const result = await conn.raw(
+    `INSERT INTO public_llm_daily_usage (bucket, day, count)
+     VALUES (?, ?::date, 1)
+     ON CONFLICT (bucket, day)
+     DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()
+     RETURNING count`,
+    [bucket, dayKey],
+  );
+  const count = Number(result && result.rows && result.rows[0] && result.rows[0].count);
+  if (!Number.isFinite(count)) throw new Error('counter returned no row');
+  return { allowed: count <= max };
+}
+
 // { allowed } — false only when the gate is on (or the budget is failClosed)
-// and the day's shared count is over the cap, or when a failClosed budget's
-// counter is unavailable. Never throws.
-async function consumeSharedDailyCap({ bucket, envVar, defaultMax, failClosed = false, gate = null }) {
+// and the period's shared count is over the cap, or when a failClosed budget's
+// counter is unavailable. Supports an explicit `periodKey` (YYYY-MM-DD, e.g.
+// month start date for monthly budgets) and `conditional: true` (atomic
+// reservation that refuses without incrementing past the cap). Never throws.
+async function consumeSharedDailyCap({
+  bucket,
+  envVar,
+  defaultMax,
+  failClosed = false,
+  gate = null,
+  periodKey = null,
+  conditional = false,
+  dbConn = null,
+}) {
   if (!failClosed) {
     try {
       // `gate` lets a route with its own gate (portal chat, per customer) reuse
@@ -68,21 +110,19 @@ async function consumeSharedDailyCap({ bucket, envVar, defaultMax, failClosed = 
     }
   }
 
+  const max = resolveMax(envVar, defaultMax);
+  const dayKey = periodKey || etDateString(new Date());
+  const conn = dbConn || db;
+
+  if (conditional && max <= 0) return { allowed: false };
+
   try {
-    const result = await db.raw(
-      `INSERT INTO public_llm_daily_usage (bucket, day, count)
-       VALUES (?, ?::date, 1)
-       ON CONFLICT (bucket, day)
-       DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()
-       RETURNING count`,
-      [bucket, etDateString(new Date())],
-    );
-    const count = Number(result && result.rows && result.rows[0] && result.rows[0].count);
-    if (!Number.isFinite(count)) throw new Error('counter returned no row');
-    return { allowed: count <= resolveMax(envVar, defaultMax) };
+    return conditional
+      ? await reserveConditionalCap(conn, bucket, dayKey, max)
+      : await incrementUnconditionalCap(conn, bucket, dayKey, max);
   } catch (err) {
     warnOncePerMinute(err, bucket, failClosed);
-    return { allowed: !failClosed };
+    return conditional ? { allowed: !failClosed, dbError: true } : { allowed: !failClosed };
   }
 }
 

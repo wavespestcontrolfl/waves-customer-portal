@@ -169,6 +169,42 @@ describe('consumeSharedDailyCap', () => {
     mockRaw.mockResolvedValueOnce({ rows: [] });
     expect(await consumeSharedDailyCap(BUG_ID_EXTENSION_CAP)).toEqual({ allowed: false });
   });
+
+  test('supports explicit periodKey + conditional atomic reservation for monthly budgets', async () => {
+    mockRaw.mockResolvedValueOnce({ rows: [{ count: 1 }] });
+    expect(await consumeSharedDailyCap({
+      bucket: 'google-solar-monthly',
+      defaultMax: 8000,
+      failClosed: true,
+      periodKey: '2026-11-01',
+      conditional: true,
+    })).toEqual({ allowed: true, count: 1 });
+
+    const [sql, params] = mockRaw.mock.calls[0];
+    expect(sql).toMatch(/INSERT INTO public_llm_daily_usage/);
+    expect(sql).toMatch(/WHERE public_llm_daily_usage\.count < \?/);
+    expect(params).toEqual(['google-solar-monthly', '2026-11-01', 8000]);
+
+    // Empty RETURNING rows means the row was already at cap and was not incremented
+    mockRaw.mockResolvedValueOnce({ rows: [] });
+    expect(await consumeSharedDailyCap({
+      bucket: 'google-solar-monthly',
+      defaultMax: 8000,
+      failClosed: true,
+      periodKey: '2026-11-01',
+      conditional: true,
+    })).toEqual({ allowed: false });
+
+    // DB error on conditional failClosed budget reports dbError: true and refuses
+    mockRaw.mockRejectedValueOnce(new Error('pg down'));
+    expect(await consumeSharedDailyCap({
+      bucket: 'google-solar-monthly',
+      defaultMax: 8000,
+      failClosed: true,
+      periodKey: '2026-11-01',
+      conditional: true,
+    })).toEqual({ allowed: false, dbError: true });
+  });
 });
 
 describe('lawn-assessment /analyze', () => {

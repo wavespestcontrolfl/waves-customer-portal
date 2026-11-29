@@ -19,6 +19,7 @@
  */
 
 const logger = require('./logger');
+const { consumeSharedDailyCap } = require('../middleware/public-llm-shared-cap');
 
 const SQFT_PER_SQM = 10.7639;
 const DEFAULT_SOLAR_MONTHLY_CAP = 8000;
@@ -69,47 +70,28 @@ function tryConsumeInMemoryQuota(bucket, cap, now = new Date()) {
   return true;
 }
 
-function resolveDb(options = {}) {
-  if (options.db !== undefined) return options.db;
-  try {
-    return require('../models/db');
-  } catch {
-    return null;
-  }
-}
-
 async function tryConsumeMonthlyQuota(bucket, cap, options = {}) {
   if (cap <= 0) return false;
   const now = options.now || new Date();
-  const db = resolveDb(options);
+  const result = await consumeSharedDailyCap({
+    bucket: QUOTA_BUCKETS[bucket],
+    defaultMax: cap,
+    failClosed: true,
+    periodKey: monthStartDate(now),
+    conditional: true,
+    dbConn: options.db || null,
+  });
 
-  if (db && typeof db.raw === 'function') {
-    try {
-      const dbBucket = QUOTA_BUCKETS[bucket];
-      const result = await db.raw(
-        `INSERT INTO public_llm_daily_usage (bucket, day, count)
-         VALUES (?, ?::date, 1)
-         ON CONFLICT (bucket, day)
-         DO UPDATE SET count = public_llm_daily_usage.count + 1, updated_at = now()
-         WHERE public_llm_daily_usage.count < ?
-         RETURNING count`,
-        [dbBucket, monthStartDate(now), cap],
-      );
-      const count = Number(result?.rows?.[0]?.count);
-      if (!Number.isFinite(count)) return false;
-      syncMonthBucket(now);
-      monthlyState[bucket] = Math.max(monthlyState[bucket], count);
-      return true;
-    } catch (err) {
-      logger.warn(`Solar/StreetView monthly quota DB reservation failed (${bucket}): ${err.message}`);
-      if (process.env.NODE_ENV === 'production') return false;
-    }
-  } else if (process.env.NODE_ENV === 'production') {
-    logger.warn(`Solar/StreetView monthly quota DB unavailable in production (${bucket}); failing closed`);
-    return false;
+  if (result.dbError && process.env.NODE_ENV !== 'production') {
+    return tryConsumeInMemoryQuota(bucket, cap, now);
   }
+  if (!result.allowed) return false;
 
-  return tryConsumeInMemoryQuota(bucket, cap, now);
+  syncMonthBucket(now);
+  if (Number.isFinite(result.count)) {
+    monthlyState[bucket] = Math.max(monthlyState[bucket], result.count);
+  }
+  return true;
 }
 
 function getMonthlyUsage(now = new Date()) {
