@@ -4362,6 +4362,39 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/fill-zero-arg-safe-and-raw-arg.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          responses.fill();
+          const safe = await createDeepMessage(client, {});
+          const dirty = [safe];
+          dirty.fill(raw);
+          return [responses[0]?.content[0].text, dirty[0].content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/shift-raw-content-and-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          return [
+            raw.content.shift().text,
+            (await client.messages.create({ model: 'x', messages: [] })).content.shift().text,
+            safe.content.shift().text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
     });
   });
 
@@ -6039,6 +6072,74 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
             options.virtual = false;
             break;
         }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+    });
+
+    test('propagates helper return options, array destructuring entries, and logical assignments', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function options() {
+          return { virtual: true };
+        }
+        jest.doMock('../utils/date-only', () => ({}), options());
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const makeOpts = () => ({ virtual: true });
+        const opts = makeOpts();
+        jest.doMock('../utils/date-only', () => ({}), opts);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        function options() {
+          return { virtual: false };
+        }
+        jest.doMock('../utils/date-only', () => ({}), options());
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const [options] = [{ virtual: true }];
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const [, ...rest] = [{ virtual: false }, { virtual: true }];
+        jest.doMock('../utils/date-only', () => ({}), rest[0]);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const [options] = [{ virtual: false }];
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        options.virtual ||= true;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        let options;
+        options ??= { virtual: true };
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        const alias = options;
+        alias.virtual ||= true;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        options.virtual &&= true;
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        options.virtual &&= false;
         jest.doMock('../utils/date-only', () => ({}), options);
       `)).toEqual([]);
     });
