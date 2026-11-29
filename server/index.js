@@ -1262,6 +1262,7 @@ app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
+app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));
 app.use('/api/notification-prefs', require('./routes/notification-prefs'));
 app.use('/api/bouncie', require('./routes/bouncie-webhook'));
@@ -1774,8 +1775,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // WDO report attention sweep — exception-based bell for reports stalled
     // BEFORE send (inspection never closed out, signed-but-unsent drafts,
     // holds failing release). Quiet when clean; cross-replica
-    // serialized inside the sweep itself. Every 6h with an early first run
-    // so a fresh deploy surfaces existing stalls the same morning.
+    // serialized inside the sweep itself. Runs hourly so the 6-hour
+    // signed-unsent handoff threshold surfaces promptly (not up to 12 hours
+    // later), with an early first run so a fresh deploy surfaces stalls.
     {
       const runWdoAttentionSweep = async () => {
         try {
@@ -1786,7 +1788,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         }
       };
       scheduledCron.scheduleTimeout(runWdoAttentionSweep, 2 * 60 * 1000).unref();
-      scheduledCron.scheduleInterval(runWdoAttentionSweep, 6 * 60 * 60 * 1000).unref();
+      scheduledCron.scheduleInterval(runWdoAttentionSweep, 60 * 60 * 1000).unref();
     }
 
     // WDO report hold release sweep — sends a held report once its invoice is paid or covered by

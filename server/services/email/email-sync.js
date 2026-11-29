@@ -384,6 +384,23 @@ async function addMissingAttachmentRows(emailId, attachments) {
   });
 }
 
+function replyToInvalidOnInsert(parsed) {
+  return parsed.reply_to_invalid != null ? Boolean(parsed.reply_to_invalid) : null;
+}
+
+function resolveReplyToFields(existing, parsed) {
+  if (parsed.reply_to_invalid === true) {
+    return { reply_to: null, reply_to_invalid: true };
+  }
+  if (parsed.reply_to_invalid === false) {
+    return { reply_to: parsed.reply_to || null, reply_to_invalid: false };
+  }
+  return {
+    reply_to: parsed.reply_to || existing.reply_to || null,
+    reply_to_invalid: existing.reply_to_invalid ?? null,
+  };
+}
+
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
 
@@ -445,6 +462,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // Validated single-mailbox Reply-To — reply drafts prefer it over a
     // relay's no-reply From address.
     reply_to: parsed.reply_to || null,
+    reply_to_invalid: replyToInvalidOnInsert(parsed),
     // Gmail's SPF/DKIM verdict — gates the spam-path unsubscribe and the
     // spam-folder rescue (spoof containment).
     authentication_results: parsed.authentication_results || null,
@@ -490,7 +508,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       // happened (NULL): a captured value is never overwritten.
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,
       bcc_address: existing.bcc_address ?? parsed.bcc_address ?? null,
-      reply_to: parsed.reply_to || existing.reply_to || null,
+      ...resolveReplyToFields(existing, parsed),
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };
@@ -911,4 +929,4 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
   return hasAlignedAuth(authenticationResults, domainFromAddress(fromAddress));
 }
 
-module.exports = { syncEmails, upsertEmail, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
+module.exports = { syncEmails, upsertEmail, replyToInvalidOnInsert, resolveReplyToFields, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
