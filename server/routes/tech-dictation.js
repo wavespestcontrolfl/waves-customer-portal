@@ -142,7 +142,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
     } catch (err) { return next(err); }
   });
 
-const EXPLICIT_MONEY_RE = /\$\s*\d|\b(dollars?|bucks?|cents?|price|charge|quote|invoice|total|credit|refund|balance)\b/i;
+const EXPLICIT_MONEY_RE = /\$\s*\d|\b\d+\.\d{2}\b|\b(dollars?|bucks?|cents?|price|charge|quote|invoice|total|credit|refund|balance|paid|pay|owe|cost|fee|rate|bill|billing|per\s+(?:visit|month|year|quarter|treatment))\b/i;
 
 async function maybeCleanupTranscript(heard) {
   if (!heard || featureGates.dictationCleanupLive?.() !== true) return heard;
