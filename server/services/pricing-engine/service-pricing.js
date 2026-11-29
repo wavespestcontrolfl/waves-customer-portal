@@ -8413,6 +8413,7 @@ function priceTickControl(property = {}, options = {}) {
   if (area <= 0) {
     return {
       service: 'tick_control',
+      catalogServiceKey: 'tick_control',
       label: 'Tick Control Yard Treatment',
       areaSqFt: 0,
       visits: 1,
@@ -8425,6 +8426,7 @@ function priceTickControl(property = {}, options = {}) {
   if (area > 20000) {
     return {
       service: 'tick_control',
+      catalogServiceKey: 'tick_control',
       label: 'Tick Control Yard Treatment — Custom Quote',
       areaSqFt: area,
       visits: 1,
@@ -8439,6 +8441,7 @@ function priceTickControl(property = {}, options = {}) {
   if (!ext.priced) {
     return {
       service: 'tick_control',
+      catalogServiceKey: 'tick_control',
       label: 'Tick Control Yard Treatment — Custom Quote',
       areaSqFt: area,
       visits: 1,
@@ -8452,6 +8455,7 @@ function priceTickControl(property = {}, options = {}) {
   const price = Math.max(175, Math.round(ext.initial));
   return {
     service: 'tick_control',
+    catalogServiceKey: 'tick_control',
     label: 'Tick Control Yard Treatment (One-Time)',
     areaSqFt: area,
     visits: 1,

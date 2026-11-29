@@ -179,6 +179,17 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
 
     const est = generateEstimate({ lawnSqFt: 5000, services: { tickControl: { areaSqFt: 5000 } } });
     expect(est.lineItems.find((l) => l.service === 'tick_control')?.price).toBe(oneVisit.price);
+    // Booking keeps the purchased catalog row (Tick Control Service), priced or custom quote.
+    expect(oneVisit.catalogServiceKey).toBe('tick_control');
+    expect(huge.catalogServiceKey).toBe('tick_control');
+    expect(est.lineItems.find((l) => l.service === 'tick_control')?.catalogServiceKey).toBe('tick_control');
+    const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+    const tickProfile = resolveEstimateSlotProfile({
+      id: 'est-tick',
+      service_interest: 'Tick Control',
+      estimate_data: { result: { oneTime: { specItems: [{ ...oneVisit, name: oneVisit.label }], total: oneVisit.price } } },
+    }, { serviceMode: 'one_time' });
+    expect(tickProfile.services[0].catalogServiceKey).toBe('tick_control');
 
     // Derived low-confidence turf without explicit area stamps manual review and withholds billable price
     const derivedEst = generateEstimate({ homeSqFt: 2000, lotSqFt: 10000, services: { tickControl: {} } });
