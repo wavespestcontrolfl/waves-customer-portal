@@ -870,6 +870,7 @@ const PROPERTY_FORM_FIELDS = [
   "boracareSurfaceHeightFt", "boracareTreatmentType", "boracareAtticHeight", "boracareAtticDifficulty",
   "preslabSqft", "preslabLabelConfirmed", "plugArea",
   "topDressArea", "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
+  "fireAntAreaSqFt", "tickAreaSqFt",
   // Area add-on tiers follow the property's measurements, so they clear with it,
   // and so does the one visit choice for the group.
   "areaAddOns", "areaAddOnVisit",
@@ -1764,6 +1765,83 @@ function RoachOverrideAppliedNote({ estimate, variant }) {
   );
 }
 
+// Admin manual $99 WaveGuard setup-fee waiver helpers (owner 2026-11-29).
+// The $99 fee applies only to a solo recurring Pest or solo recurring Mosquito
+// residential quote for a non-member (bundles, active members, moves, and
+// commercial quotes never carry it).
+export function isWaveGuardSetupFeeCandidate(
+  form = {},
+  { existingCustomerMatch = null, moveMode = false, editMoveEstimate = null } = {},
+) {
+  if (moveMode || editMoveEstimate) return false;
+  if (isCommercialEstimateInput(form)) return false;
+  if (form.isRecurringCustomer === "YES" || existingCustomerMatch?.hasActivePlan) return false;
+  const hasFeeService = Boolean(form.svcPest) !== Boolean(form.svcMosquito);
+  if (!hasFeeService) return false;
+  const hasOtherQualifying = Boolean(
+    form.svcLawn || form.svcTs || form.svcTermiteBait || form.svcRodentBait,
+  );
+  return !hasOtherQualifying;
+}
+
+function isAdminOperatorSession() {
+  try {
+    const raw = localStorage.getItem("waves_admin_user");
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.role === "string" && parsed.role.trim()) {
+      return parsed.role.trim().toLowerCase() === "admin";
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function resolveManualSetupFeeWaiver(form, ctx, isAdmin) {
+  if (!isAdmin || form.waiveWaveGuardSetupFee !== true) return { active: false, reason: "" };
+  if (!isWaveGuardSetupFeeCandidate(form, ctx)) return { active: false, reason: "" };
+  return { active: true, reason: String(form.waiveWaveGuardSetupFeeReason || "").trim() };
+}
+
+function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, onReasonChange }) {
+  return (
+    <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-3 space-y-2" data-testid="waveguard-setup-waiver-control">
+      <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
+        <Checkbox
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onToggle(e.target.checked)}
+          className="shrink-0"
+        />
+        <span>
+          <span className="font-medium">Waive $99 WaveGuard setup fee</span>
+          <span className="block text-14 text-ink-secondary">
+            Admin only — removes the $99 setup fee from this estimate and the first invoice.
+          </span>
+        </span>
+      </label>
+      {checked && !applicable && (
+        <div className="text-14 text-ink-secondary pl-6">
+          The $99 WaveGuard setup fee does not apply to this service mix — no waiver is sent.
+        </div>
+      )}
+      {checked && applicable && (
+        <div className="pl-6">
+          <Field label="Internal reason for setup fee waiver" id="estimate-waiveSetupFeeReason" className="mb-0">
+            <Input
+              id="estimate-waiveSetupFeeReason"
+              value={reason}
+              onChange={(e) => onReasonChange(e.target.value)}
+              placeholder="Required (e.g. Price match, Owner comp)"
+            />
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
@@ -1772,6 +1850,110 @@ function RoachOverrideAppliedNote({ estimate, variant }) {
 // Program picker and submitted as 6x, never as a tier the builder rejects.
 export function sellableTreeShrubTier(tier) {
   return tier === "enhanced" ? "enhanced" : "standard";
+}
+
+export function hasAnyRecurringServiceSelected(form = {}) {
+  return Boolean(
+    form.svcLawn
+    || form.svcPest
+    || form.svcTs
+    || form.svcMosquito
+    || form.svcTermiteBait
+    || form.svcMisting
+    || form.svcRodentBait
+    || form.svcFoamRecurring
+    || form.svcTrapOnlyRetainer
+    || form.svcRodentGuarantee,
+  );
+}
+
+function resolveOperatorFirstVisitDiscount(form = {}, isAdmin = false) {
+  if (!isAdmin) return { active: false, invalid: false, amount: 0, label: "", reason: "" };
+  const rawStr = String(form.firstVisitDiscountAmount ?? "").trim();
+  if (!rawStr) return { active: false, invalid: false, amount: 0, label: "", reason: "" };
+  const amount = Math.round(Number(rawStr) * 100) / 100;
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { active: false, invalid: true, amount: 0, label: "", reason: "" };
+  }
+  const label = String(form.firstVisitDiscountLabel || "").trim() || "First-visit discount";
+  const reason = String(form.firstVisitDiscountReason || "").trim();
+  return { active: true, invalid: false, amount, label, reason };
+}
+
+function FirstVisitDiscountControl({
+  amount,
+  recurringSelected,
+  onApplyPreset,
+  onClear,
+}) {
+  return (
+    <div
+      className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-3 space-y-3"
+      data-testid="first-visit-discount-control"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <PanelTitle className="mb-0">First-Visit-Only Discount (optional, admin)</PanelTitle>
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-zinc-900 hover:bg-zinc-100"
+            onClick={() => onApplyPreset("50", "$50 off first visit")}
+          >
+            $50 off first visit
+          </button>
+          <button
+            type="button"
+            className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-zinc-900 hover:bg-zinc-100"
+            onClick={() => onApplyPreset("50", "$50 off setup")}
+          >
+            $50 off setup
+          </button>
+          {String(amount || "").trim() !== "" && (
+            <button
+              type="button"
+              className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-ink-secondary hover:bg-zinc-100"
+              onClick={onClear}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Field label="Dollar $ off first bill" id="estimate-firstVisitDiscountAmount" className="mb-2">
+          <InputV2
+            k="firstVisitDiscountAmount"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="0"
+          />
+        </Field>
+        <Field label="Label (shown on customer bill)" id="estimate-firstVisitDiscountLabel" className="mb-2">
+          <InputV2
+            k="firstVisitDiscountLabel"
+            placeholder="e.g. $50 off first visit"
+          />
+        </Field>
+        <div className="sm:col-span-2">
+          <Field label="Internal reason (required when amount > $0)" id="estimate-firstVisitDiscountReason" className="mb-2">
+            <InputV2
+              k="firstVisitDiscountReason"
+              placeholder="Why is this first-visit discount granted?"
+            />
+          </Field>
+        </div>
+      </div>
+      {!recurringSelected && Number(amount) > 0 && (
+        <div className="text-12 text-amber-800">
+          Select a recurring service for this first-visit discount to apply. One-time-only estimates use the regular manual discount above.
+        </div>
+      )}
+      <div className="text-12 text-ink-tertiary">
+        Reduces ONLY the customer&apos;s first bill (first invoice or Year-1 prepay). Ongoing visit prices and Year 2+ stay unchanged. Re-click Generate Estimate to recalculate.
+      </div>
+    </div>
+  );
 }
 
 export default function EstimateToolViewV2({
@@ -1794,6 +1976,7 @@ export default function EstimateToolViewV2({
   onStartNew,
 } = {}) {
   const navigate = useNavigate();
+  const isAdminOperator = useMemo(() => isAdminOperatorSession(), []);
   // ── Google Maps script (verbatim from V1) ─────────────────────
   const addressRef = useRef(null);
   const autocompleteRef = useRef(null);
@@ -1976,6 +2159,11 @@ export default function EstimateToolViewV2({
     manualDiscountValue: "",
     manualDiscountLabel: "",
     manualDiscountInternalReason: "",
+    firstVisitDiscountAmount: "",
+    firstVisitDiscountLabel: "",
+    firstVisitDiscountReason: "",
+    waiveWaveGuardSetupFee: false,
+    waiveWaveGuardSetupFeeReason: "",
     serviceSpecificDiscountKeys: [],
     grassType: "st_augustine",
     mosquitoProgram: "monthly12",
@@ -2084,6 +2272,11 @@ export default function EstimateToolViewV2({
     svcRodentSanitation: false,
     svcRodentDeadAnimal: false,
     svcFlea: false,
+    svcFireAnt: false,
+    fireAntAreaSqFt: "",
+    svcTickControl: false,
+    tickAreaSqFt: "",
+    tickVisits: "1",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
     fleaExteriorSourceSuspected: false,
@@ -2326,6 +2519,8 @@ export default function EstimateToolViewV2({
       "svcFlea",
       "svcWasp",
       "svcRoach",
+      "svcFireAnt",
+      "svcTickControl",
       "svcBedbug",
       "svcExclusion",
       "svcRodentGuarantee",
@@ -2490,6 +2685,14 @@ export default function EstimateToolViewV2({
           // The saved form snapshot, else the add-on list the stored request carried.
           areaAddOns: savedAreaAddOns(d),
           areaAddOnVisit: savedAreaAddOnVisit(d),
+          firstVisitDiscountAmount: d.operatorFirstVisitDiscount?.amount > 0
+            ? String(d.operatorFirstVisitDiscount.amount)
+            : "",
+          firstVisitDiscountLabel: d.operatorFirstVisitDiscount?.label || "",
+          firstVisitDiscountReason: d.operatorFirstVisitDiscount?.internalReason || "",
+          // Authoritative admin manual setup-fee waiver (distinct from move & returning waivers).
+          waiveWaveGuardSetupFee: d.operatorSetupFeeWaiver?.waived === true,
+          waiveWaveGuardSetupFeeReason: d.operatorSetupFeeWaiver?.internalReason || "",
         };
   }
 
@@ -2708,7 +2911,12 @@ export default function EstimateToolViewV2({
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
         setEstimate(d.result && !stale
-          ? { ...d.result, engineRequest: d.engineRequest, ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
+          ? {
+            ...d.result,
+            engineRequest: d.engineRequest,
+            ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}),
+            ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
+          }
           : null);
         setSavedId(stale ? null : d.id);
         setReopenNotice(notice);
@@ -3787,6 +3995,7 @@ export default function EstimateToolViewV2({
   // Bora-Care attic v2 availability (GATE_BORACARE_ATTIC_V2, owner 2026-11-28).
   // Read from the same lawn_pricing_v2 startup fetch; explicit true only.
   const [boraCareAtticV2Available, setBoraCareAtticV2Available] = useState(false);
+  const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -3819,6 +4028,7 @@ export default function EstimateToolViewV2({
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
           if (row?.boraCareAtticV2 === true) setBoraCareAtticV2Available(true);
+          if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4588,6 +4798,8 @@ export default function EstimateToolViewV2({
       if (form.svcRodentSanitation) selectedServices.push("RODENT_SANITATION");
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
+      if (form.svcFireAnt) selectedServices.push("FIRE_ANT");
+      if (form.svcTickControl) selectedServices.push("TICK_CONTROL");
       if (form.svcWasp) selectedServices.push("STING");
       if (form.svcRoach) selectedServices.push("ROACH");
       if (form.svcBedbug) selectedServices.push("BEDBUG");
@@ -4629,6 +4841,23 @@ export default function EstimateToolViewV2({
         selectedPreset: selectedManualPreset,
         valueOverride: manualDiscountValue,
       });
+      const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(form, isAdminOperator);
+      if (firstVisitDiscountResolved.invalid) {
+        alert("First-visit discount amount must be greater than zero.");
+        return null;
+      }
+      if (firstVisitDiscountResolved.active && !firstVisitDiscountResolved.reason) {
+        alert("Enter an internal reason for the first-visit discount.");
+        return null;
+      }
+      const operatorFirstVisitDiscount = firstVisitDiscountResolved.active
+        && hasAnyRecurringServiceSelected(form)
+        ? {
+          amount: firstVisitDiscountResolved.amount,
+          label: firstVisitDiscountResolved.label,
+          internalReason: firstVisitDiscountResolved.reason,
+        }
+        : undefined;
       const serviceSpecificDiscounts = buildServiceSpecificDiscountPayloads({
         form,
         presets: serviceCreditPresets,
@@ -4862,6 +5091,8 @@ export default function EstimateToolViewV2({
           boracareAtticHeight: form.boracareAtticHeight || "standard",
           boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
         } : {}),
+        ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
+        ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined, tickVisits: parseInt(form.tickVisits, 10) || 1 } : {}),
         preslabSqft,
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -5139,10 +5370,29 @@ export default function EstimateToolViewV2({
       const lead = !editMode?.id && form.leadId
         ? { leadId: form.leadId, customerPhone: form.customerPhone || "", customerEmail: form.customerEmail || "" }
         : undefined;
+      const setupFeeWaiver = resolveManualSetupFeeWaiver(
+        form,
+        { existingCustomerMatch, moveMode, editMoveEstimate },
+        isAdminOperator,
+      );
+      if (setupFeeWaiver.active && !setupFeeWaiver.reason) {
+        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        return null;
+      }
+      const operatorSetupFeeWaiver = setupFeeWaiver.active
+        ? { waiveSetupFee: true, internalReason: setupFeeWaiver.reason }
+        : undefined;
       const r = await fetch("/api/admin/estimator/calculate-estimate", {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ profile, selectedServices, options, lead }),
+        body: JSON.stringify({
+          profile,
+          selectedServices,
+          options,
+          lead,
+          ...(operatorSetupFeeWaiver ? { operatorSetupFeeWaiver } : {}),
+          ...(operatorFirstVisitDiscount ? { operatorFirstVisitDiscount } : {}),
+        }),
       });
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
@@ -5311,8 +5561,30 @@ export default function EstimateToolViewV2({
         manualDiscount: E.manualDiscount || E.totals?.manualDiscount || null,
         serviceSpecificDiscounts: E.serviceSpecificDiscounts || E.totals?.serviceSpecificDiscounts || [],
       };
+      const saveSetupFeeWaiver = resolveManualSetupFeeWaiver(
+        savingInputs,
+        { existingCustomerMatch, moveMode, editMoveEstimate },
+        isAdminOperator,
+      );
+      if (saveSetupFeeWaiver.active && !saveSetupFeeWaiver.reason) {
+        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        return null;
+      }
+      const estimateDataPayload = {
+        inputs: savingInputs,
+        result: E,
+        summary: estimateSummary,
+        engineRequest: E.engineRequest || null,
+        ...(saveSetupFeeWaiver.active
+          ? { operatorPriceAdjustment: { waiveSetupFee: true, internalReason: saveSetupFeeWaiver.reason } }
+          : {}),
+      };
       const isEditRevision = !!editMode?.id;
       if (!isEditRevision && !draftIdRef.current) draftIdRef.current = crypto.randomUUID();
+      const savedFirstVisitDiscount = !quoteRequired
+        && (E.recurring?.services || []).length > 0
+        ? resolveOperatorFirstVisitDiscount(savingInputs, isAdminOperator)
+        : { active: false };
       const payload = {
         ...(isEditRevision ? { expectedEditVersion: editMode.editVersion } : { clientDraftId: draftIdRef.current }),
         propertyId: form.propertyId || null,
@@ -5322,7 +5594,18 @@ export default function EstimateToolViewV2({
         customerEmail: form.customerEmail || "",
         leadId: isEditRevision ? null : form.leadId || null,
         customerId: form.customerId || existingCustomerMatch?.id || null,
-        estimateData: { inputs: savingInputs, result: E, summary: estimateSummary, engineRequest: E.engineRequest || null },
+        estimateData: {
+          ...estimateDataPayload,
+          ...(savedFirstVisitDiscount.active
+            ? {
+              firstVisitDiscount: {
+                amount: savedFirstVisitDiscount.amount,
+                label: savedFirstVisitDiscount.label,
+                internalReason: savedFirstVisitDiscount.reason,
+              },
+            }
+            : {}),
+        },
         monthlyTotal,
         annualTotal: monthlyTotal * 12,
         onetimeTotal,
@@ -5599,6 +5882,11 @@ export default function EstimateToolViewV2({
       manualDiscountValue: "",
       manualDiscountLabel: "",
       manualDiscountInternalReason: "",
+      firstVisitDiscountAmount: "",
+      firstVisitDiscountLabel: "",
+      firstVisitDiscountReason: "",
+      waiveWaveGuardSetupFee: false,
+      waiveWaveGuardSetupFeeReason: "",
       serviceSpecificDiscountKeys: [],
       _termiteFootprintAuto: false,
       _footprintUnknownLookup: false,
@@ -5962,6 +6250,11 @@ export default function EstimateToolViewV2({
             {formatCalendarDate(E.returningSetupFeeWaiver.lastCompletedVisitDate) && (
               <> Last plan visit {formatCalendarDate(E.returningSetupFeeWaiver.lastCompletedVisitDate)}, {E.returningSetupFeeWaiver.gapDays} days ago. The fee comes back after {E.returningSetupFeeWaiver.windowDays} days.</>
             )}
+          </div>
+        )}
+        {E?.operatorSetupFeeWaived && !editMoveEstimate && !moveMode && (
+          <div className="mb-4 border-hairline border-zinc-900 rounded-xs bg-zinc-50 px-4 py-3 text-14 text-zinc-700" data-testid="operator-setup-fee-waived-banner">
+            Manual waiver: the $99 WaveGuard setup fee is waived on this estimate.
           </div>
         )}
         {editMode && (
@@ -8074,6 +8367,31 @@ export default function EstimateToolViewV2({
                   )}
                   {form.svcBoracare && (
                     <>
+                      {estimatorNewServicesV1Available && (
+                        <div className="mb-3">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              estimateVersionRef.current += 1;
+                              setEstimate(null);
+                              setSavedId(null);
+                              setSavedViewUrl(null);
+                              setForm((f) => ({
+                                ...f,
+                                boracareSqft: "",
+                                _boracareSqftAuto: false,
+                                boracareSurfaceLinearFt: String(f.boracareSurfaceLinearFt || "").trim() || String(f.termitePerimeterLF || "").trim(),
+                                boracareSurfaceHeightFt: "2",
+                                boracareTreatmentType: "curative",
+                              }));
+                            }}
+                          >
+                            Apply New Construction 2-ft Band Preset
+                          </Button>
+                        </div>
+                      )}
                       {boraCareAtticV2Available && (
                         <>
                           <Field label="Treatment Type" id="estimate-boracareTreatmentType" className="mb-4">
@@ -8244,6 +8562,26 @@ export default function EstimateToolViewV2({
               </div>
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
+              {estimatorNewServicesV1Available && (
+                <>
+                  <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
+                  {form.svcFireAnt && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+                      <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
+                        <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+                      </Field>
+                    </div>
+                  )}
+                  <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
+                  {form.svcTickControl && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+                      <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
+                        <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+                      </Field>
+                    </div>
+                  )}
+                </>
+              )}
               <CheckboxV2 k="svcOnetimeMosquito" label="One-Time Mosquito Control Service" />{" "}
               <CheckboxV2 k="svcFlea" label="Flea Control Service" />{" "}
               {form.svcFlea && (
@@ -8907,6 +9245,21 @@ export default function EstimateToolViewV2({
                 }}
               />
             )}
+            {isAdminOperator
+              && !moveMode
+              && !editMoveEstimate
+              && (isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate }) || form.waiveWaveGuardSetupFee) && (
+                <WaveGuardSetupWaiverControl
+                  checked={!!form.waiveWaveGuardSetupFee}
+                  reason={form.waiveWaveGuardSetupFeeReason || ""}
+                  applicable={isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate })}
+                  onToggle={(checked) => {
+                    set("waiveWaveGuardSetupFee", checked);
+                    if (!checked) set("waiveWaveGuardSetupFeeReason", "");
+                  }}
+                  onReasonChange={(val) => set("waiveWaveGuardSetupFeeReason", val)}
+                />
+              )}
             {/* Manual / Custom Discount */}
             <div>
               {" "}
@@ -8986,6 +9339,22 @@ export default function EstimateToolViewV2({
                 one-time services. Re-click Generate Estimate to recalculate.
               </div>{" "}
             </div>
+            {isAdminOperator
+              && (hasAnyRecurringServiceSelected(form) || String(form.firstVisitDiscountAmount || "").trim() !== "") && (
+                <FirstVisitDiscountControl
+                  amount={form.firstVisitDiscountAmount}
+                  recurringSelected={hasAnyRecurringServiceSelected(form)}
+                  onApplyPreset={(presetAmount, presetLabel) => {
+                    set("firstVisitDiscountAmount", presetAmount);
+                    set("firstVisitDiscountLabel", presetLabel);
+                  }}
+                  onClear={() => {
+                    set("firstVisitDiscountAmount", "");
+                    set("firstVisitDiscountLabel", "");
+                    set("firstVisitDiscountReason", "");
+                  }}
+                />
+              )}
             {serviceCreditPresets.length > 0 && (
               <div>
                 <PanelTitle>Service-Specific Credits</PanelTitle>
@@ -10345,6 +10714,27 @@ export default function EstimateToolViewV2({
                                   </div>
                                 )}
                             </>
+                          )}
+                          {E.firstVisitDiscount && E.firstVisitDiscount.amount > 0 && (
+                            <div
+                              className="py-1 text-14 text-emerald-700"
+                              data-testid="summary-first-visit-discount"
+                            >
+                              <div className="flex justify-between items-start gap-3">
+                                <span>
+                                  {E.firstVisitDiscount.label || "First-visit discount"}{" "}
+                                  <span className="text-14 text-ink-tertiary">(first bill only)</span>
+                                </span>
+                                <span className="text-14 font-medium u-nums">
+                                  -{fmt(E.firstVisitDiscount.amount)}
+                                </span>
+                              </div>
+                              {E.firstVisitDiscount.capped && (
+                                <div className="text-12 text-amber-800 mt-0.5">
+                                  Capped at first-bill total ({fmt(E.firstVisitDiscount.amount)}) — excess does not carry to visits 2+.
+                                </div>
+                              )}
+                            </div>
                           )}
                           <div className="flex justify-between items-center py-3 text-18 font-medium border-t-2 border-zinc-900 mt-2">
                             {" "}

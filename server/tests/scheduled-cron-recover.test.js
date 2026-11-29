@@ -121,7 +121,7 @@ describe('scheduled-cron recovery with real node-cron', () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const targetSecond = Math.floor(Date.now() / 1000) + 3;
       let fired = 0;
-      const task = scheduleFn(`${targetSecond % 60} * * * * *`, () => { fired += 1; }, { timezone: 'UTC' });
+      const task = scheduleFn(`${targetSecond % 60} * * * * *`, () => { fired += 1; }, { timezone: 'America/New_York' });
       try {
         await settle(targetSecond * 1000 - Date.now() - 600);
         if (Date.now() >= targetSecond * 1000 - 50) continue; // woke too late: fresh target
@@ -152,7 +152,7 @@ describe('scheduled-cron with the real node-cron scheduler', () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
     jest.setSystemTime(new Date('2026-10-22T10:59:59.300Z'));
     const body = jest.fn();
-    const task = scheduledCron.schedule('0 * * * *', body, { timezone: 'UTC' });
+    const task = scheduledCron.schedule('0 * * * *', body, { timezone: 'America/New_York' });
     for (let i = 0; i < 5; i += 1) jest.advanceTimersByTime(1000);
     task.stop();
     expect(body).toHaveBeenCalledTimes(1);

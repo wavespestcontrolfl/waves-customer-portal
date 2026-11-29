@@ -1,6 +1,6 @@
 /**
  * Tree & Shrub Fast Complete — what the one-screen completion sheet loads
- * (GET /:serviceId/tree-shrub/fast-context, GATE_TS_FAST_COMPLETE).
+ * (GET /:serviceId/tree-shrub/fast-context).
  *
  * Read-only. The sheet submits through the existing full /complete path with
  * tree_shrub structuredFindings, so every compliance rule still runs there;

@@ -373,7 +373,9 @@ export default function WavesSEODashboard() {
       keyword: r.keyword,
       aio: r.aioPresent,
       wavesCited: r.wavesCited,
-      citedBy: r.wavesCited ? "--" : r.sources?.[0]?.domain || "--",
+      citedBy: r.wavesCited
+        ? "--"
+        : (r.sources || []).find((s) => s && s.cited !== false)?.domain || "--",
       provider: r.aioPresent ? "Google AIO" : "--",
       status: r.wavesCited ? "cited" : r.aioPresent ? "competitor" : "no_aio",
     }));

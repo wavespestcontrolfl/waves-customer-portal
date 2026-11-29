@@ -8,7 +8,6 @@ suite('historical invoice addresses against isolated Postgres', () => {
   beforeAll(() => { ({ db, api, address, call } = fixture); });
 
   test('triage primary flip freezes historical invoices and refuses billing contention atomically', async () => {
-    process.env.GATE_CALL_PROPERTY_ROLE = 'true';
     process.env.GATE_IB_PLATFORM = 'false';
     const service = require('../services/customer-properties');
     const customerId = crypto.randomUUID(), invoiceId = crypto.randomUUID(), visitId = crypto.randomUUID(), callId = crypto.randomUUID(), cardId = crypto.randomUUID();

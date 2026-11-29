@@ -12,7 +12,12 @@ let mockGateOn = true;
 jest.mock('../config/feature-gates', () => ({ isEnabled: (name) => name === 'notClosedOutQueue' && mockGateOn }));
 
 const mockCreateAlertOnce = jest.fn(async () => ({ created: true, row: { id: 'alert-new' } }));
-const mockResolveAlert = jest.fn(async ({ id }) => ({ id }));
+const mockResolveAlert = jest.fn(async ({ id }) => {
+  for (const row of mockTables.dispatch_alerts) {
+    if (row.id === id && row.resolved_at == null) row.resolved_at = 'NOW';
+  }
+  return { id };
+});
 jest.mock('../services/dispatch-alerts', () => ({
   createAlertOnce: (...a) => mockCreateAlertOnce(...a),
   resolveAlert: (...a) => mockResolveAlert(...a),
@@ -493,5 +498,54 @@ describe('retry gaps of the nightly repair (gate on only)', () => {
       expect(await notClosedOut.reconcileOpenRows()).toEqual({ raised: 0, settled: 0 });
       expect(mockTables.reschedule_log[0].resolved_at).not.toBeNull();
     });
+  });
+});
+
+describe('Track 5B: reconcileOrphanedDispatchAlerts', () => {
+  test.each([
+    ['completed'],
+    ['cancelled'],
+    ['skipped'],
+  ])('closes orphaned open alert when linked visit is already %s', async (visitStatus) => {
+    mockTables.reschedule_log = [];
+    mockTables.scheduled_services = [{ ...service, status: visitStatus }];
+    mockTables.dispatch_alerts = [card()];
+
+    const out = await notClosedOut.reconcileOrphanedDispatchAlerts();
+    expect(out).toEqual({ closed: 1 });
+    expect(mockLocks).toContain('scheduled_services');
+    expect(mockResolveAlert).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'alert-1',
+      auto: true,
+      resolvedBy: null,
+    }));
+    expect(mockTables.dispatch_alerts[0].resolved_at).toBe('NOW');
+  });
+
+  test('closes orphaned open alert alongside an unclosed reschedule_log row', async () => {
+    mockTables.reschedule_log = [logRow()];
+    mockTables.scheduled_services = [{ ...service, status: 'completed' }];
+    mockTables.dispatch_alerts = [card()];
+
+    const out = await notClosedOut.reconcileOrphanedDispatchAlerts();
+    expect(out).toEqual({ closed: 1 });
+    expect(mockTables.reschedule_log[0]).toMatchObject({
+      resolution: 'completed',
+      resolved_by: 'system',
+    });
+    expect(mockTables.reschedule_log[0].resolved_at).not.toBeNull();
+  });
+
+  test('leaves active open visits and missing visit rows untouched', async () => {
+    mockTables.reschedule_log = [];
+    mockTables.scheduled_services = [{ ...service, status: 'confirmed' }];
+    mockTables.dispatch_alerts = [
+      card({ id: 'alert-active', job_id: 'visit-1' }),
+      card({ id: 'alert-missing', job_id: 'visit-missing' }),
+    ];
+
+    const out = await notClosedOut.reconcileOrphanedDispatchAlerts();
+    expect(out).toEqual({ closed: 0 });
+    expect(mockResolveAlert).not.toHaveBeenCalled();
   });
 });

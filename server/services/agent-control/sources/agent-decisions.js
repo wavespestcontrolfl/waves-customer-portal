@@ -108,13 +108,10 @@ const VERDICT = Object.freeze({
   dismissed: { verification: 'failed', disposition: 'rejected' },
   ignored: { verification: 'overridden', disposition: 'no_action' },
 });
-// The hub's Triage & Decisions tab (AgentsHubPage TABS.DECISIONS — an
-// unknown tab key falls back to Overview; Codex r13). A house-voice
-// suggestion is actionable only in its comms thread — the tab keeps its
-// pending rows out of the queue and the review route rejects them
-// (admin-agent-decisions): it links to the thread, the deep link the
-// ops digest and alerts already use.
-const DECISIONS_LINK = '/admin/agents?tab=decisions';
+// Non-suggest decisions link to the Agents Runs tab (TABS.DECISIONS retired in
+// Batch 4); a house-voice suggestion links to its comms thread, where it is
+// actionable.
+const DECISIONS_LINK = '/admin/agents?tab=activity';
 const SUGGEST_WORKFLOW = 'sms_house_voice_suggest';
 function linkFor(d) {
   if (d.workflow !== SUGGEST_WORKFLOW) return DECISIONS_LINK;

@@ -107,4 +107,19 @@ describe('GET /api/reviews/featured', () => {
     expect(missingExclusionIdx).toBeGreaterThanOrEqual(0);
     expect(firstLocationIdx).toBeGreaterThan(missingExclusionIdx);
   });
+
+  test.each([
+    ['?limit=999', 24],
+    ['?limit=25', 24],
+    ['?limit=-5', 1],
+    ['?limit=0', 6],
+    ['?limit=abc', 6],
+    ['', 6],
+    ['?limit=12', 12],
+  ])('clamps limit query %s safely to %d', async (qs, expected) => {
+    const res = await fetch(`${base}/api/reviews/featured${qs}`);
+    expect(res.status).toBe(200);
+    const limitCalls = mockDbCalls.filter(([method]) => method === 'limit');
+    expect(limitCalls).toEqual([['limit', expected]]);
+  });
 });

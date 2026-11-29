@@ -248,6 +248,41 @@ export function encodeJpegDataUrl(file, { maxEdge, quality }) {
   );
 }
 
+// Default on-device shrink preset for technician service & lawn proof photos:
+// 1600px long edge at JPEG 0.82 trims 4–10 MB camera shots down to ~150–350 KB
+// for fast field cellular uploads and lighter offline IndexedDB storage while
+// keeping fine pest/turf detail crisp on customer reports.
+export const SERVICE_PHOTO_PRESET = {
+  maxEdge: 1600,
+  quality: 0.82,
+  minBytesToCompress: 350 * 1024,
+};
+
+/**
+ * Shrink a single service photo before offline draft persistence and upload.
+ * Fails open: small files (<350 KB), non-JPEG/PNG formats, animated PNGs,
+ * undecodable files, or re-encodes that land larger return the original File
+ * byte-for-byte untouched.
+ */
+export async function shrinkServicePhotoFile(
+  file,
+  {
+    maxEdge = SERVICE_PHOTO_PRESET.maxEdge,
+    quality = SERVICE_PHOTO_PRESET.quality,
+    minBytesToCompress = SERVICE_PHOTO_PRESET.minBytesToCompress,
+    encodeImage = encodeJpegFile,
+    detectAnimated = isAnimatedImage,
+  } = {},
+) {
+  if (!file || typeof file !== "object") return file;
+  const size = Number(file.size || 0);
+  if (size > 0 && size < minBytesToCompress) return file;
+  if (!isCompressibleImage(file) || (await detectAnimated(file))) return file;
+  const encoded = await encodeImage(file, { maxEdge, quality });
+  if (!encoded || (size > 0 && encoded.size >= size)) return file;
+  return encoded;
+}
+
 /** Shared primitive → File. Used by the MMS budget ladder below. */
 export function encodeJpegFile(file, { maxEdge, quality }) {
   return withDownscaledCanvas(file, { maxEdge }, async (canvas) => {

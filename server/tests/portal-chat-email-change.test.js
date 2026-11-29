@@ -1,5 +1,5 @@
-// GATE_PORTAL_CHAT_EMAIL_CHANGE: an email change in portal chat is a confirmed
-// hand-off (owner ruling 2026-10-02). The chat reads the new address back,
+// An email change in portal chat is a confirmed hand-off (owner ruling
+// 2026-10-02). The chat reads the new address back,
 // the customer confirms it, and the office gets ONE bell with the address on
 // file and the new one; staff make the change. The model judges whether the
 // customer confirmed; the server verifies the address is one the customer
@@ -35,7 +35,6 @@ const { recordGap } = require('../services/agent-gap-reports');
 const assistant = require('../services/ai-assistant/assistant');
 const { portalToolsFor, executeToolCall, emailReadBackAwaitingAnswer } = require('../services/ai-assistant/tools');
 
-const GATE = 'GATE_PORTAL_CHAT_EMAIL_CHANGE';
 const NEW = 'Pat.New@Example.com';
 const conversation = {
   id: 'conv-1', channel: 'portal_chat', channel_identifier: 'sess-1', customer_id: 'cust-1',
@@ -50,7 +49,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   // Also drops replies a test queued and never used.
   mockCreate.mockReset();
-  process.env[GATE] = 'true';
   chat = [];
   failMessages = false;
   db.__queries.length = 0;
@@ -68,7 +66,6 @@ beforeEach(() => {
   };
   NotificationService.notifyAdmin.mockResolvedValue({ id: 'n-1', deduped: false });
 });
-afterAll(() => { delete process.env[GATE]; });
 
 const say = (message) => assistant.processMessage({ message, channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 const ask = (input) => ({ content: [{ type: 'tool_use', id: 't1', name: 'request_email_change', input }] });
@@ -88,22 +85,11 @@ const afterReadBack = (answer, reply = `I have ${NEW} as your new email. Is that
   return answer;
 };
 
-test('gate off: no tool, and an email change is still a plain hand-off', async () => {
-  delete process.env[GATE];
-  mockCreate.mockResolvedValueOnce(text('Hi.'));
-
-  await say('Hi');
-
-  const call = mockCreate.mock.calls[0][0];
-  expect(call.tools.map((t) => t.name)).not.toContain('request_email_change');
-  expect(call.system[0].text).toMatch(/Changes to the account: email, phone/);
-  expect(call.system[0].text).not.toMatch(/EMAIL CHANGE:/);
+test('the tool sits before escalate on non-replay turns, refuses execution outside the email-change lane, and first reads the address back as typed', async () => {
+  expect(portalToolsFor({}).map((t) => t.name).slice(-2)).toEqual(['request_email_change', 'escalate']);
+  expect(portalToolsFor({ emailChange: false }).map((t) => t.name)).not.toContain('request_email_change');
   expect(await executeToolCall('request_email_change', { new_email: NEW, customer_confirmed: true }, 'cust-1', [], null, { conversationId: 'conv-1' }))
     .toEqual({ error: 'Unknown tool: request_email_change' });
-});
-
-test('the tool sits before escalate, and the first call only reads the address back as the customer typed it', async () => {
-  expect(portalToolsFor({ emailChange: true }).map((t) => t.name).slice(-2)).toEqual(['request_email_change', 'escalate']);
   chat = [{ role: 'user', content: `Please change my email to ${NEW}.` }];
   mockCreate
     .mockResolvedValueOnce(ask({ new_email: NEW.toLowerCase(), customer_confirmed: false }))
@@ -234,11 +220,10 @@ test('a first read-back and an escalate call in one reply: the read-back wins, n
   expect(results).toEqual([expect.objectContaining({ read_back: NEW }), expect.objectContaining({ escalated: false })]);
 });
 
-test('the lane\'s fallback hand-off is saved as an account change, and only under the gate', async () => {
+test('the lane\'s fallback hand-off is saved as an account change on portal chat, not SMS', async () => {
   const conv = { id: 'conv-1', customer_id: 'cust-1', channel: 'portal_chat' };
   await assistant.escalate(conv, 'please change my email', 'could not check', { topic: 'account_change' });
-  delete process.env[GATE];
-  await assistant.escalate(conv, 'please change my email', 'could not check', { topic: 'account_change' });
+  await assistant.escalate({ ...conv, channel: 'sms' }, 'please change my email', 'could not check', { topic: 'account_change' });
 
   expect(db.__bindings[0]).toContain('account_change');
   expect(db.__bindings[1]).toContain('schedule_change');
@@ -426,8 +411,7 @@ test('an address the customer types is not read as asking for the owner', async 
   // Only the address is left out, not words that touch it.
   expect(assistant.matchedEscalationTrigger('use pat.new@example.com,cancel my service', 'portal_chat')).toBe('cancel');
   expect(assistant.matchedEscalationTrigger('use pat.new@example.com/cancel my service', 'portal_chat')).toBe('cancel');
-  delete process.env[GATE];
-  expect(assistant.matchedEscalationTrigger(message, 'portal_chat')).toBe('owner');
+  expect(assistant.matchedEscalationTrigger(message, 'sms')).toBe('owner');
 });
 
 

@@ -126,6 +126,12 @@ describe('matcher', () => {
     // A technician's own hours (GET /my-hours) ride the own-timesheet entry.
     ['GET', '/api/tech/timetracking/my-hours', true],
     ['GET', '/api/admin/auth/me', true],
+    ['POST', '/api/admin/auth/logout', true],
+    ['POST', '/api/admin/auth/logout-all', true],
+    ['GET', '/api/admin/sms-templates/issues', false],
+    ['GET', '/api/admin/sms-templates/ISSUES', false],
+    ['GET', '/api/admin/sms-templates/Issues', false],
+    ['GET', '/api/admin/sms-templates/welcome', true],
     ['GET', '/api/admin/feature-flags', true],
     ['GET', '/api/admin/drafts', false],
     ['GET', '/api/admin/drafts/stats', true], // matches the single-draft shape; the router's requireAdmin still wins

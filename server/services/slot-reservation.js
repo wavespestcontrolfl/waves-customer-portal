@@ -63,6 +63,7 @@ const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
 const { serviceDurationMinutes } = require('./service-library');
 const { expectedServiceMinutes, expectedMinutesForServices, ensureCatalogLoaded } = require('./scheduling/expected-service-minutes');
+const { loadTechRampMinutes } = require('./scheduling/tech-ramp');
 const { violatesTravelGap } = require('./scheduling/travel-gap');
 const { primaryProfileService, writeAreaAddOnVisitRows } = require('./area-addon-visit-rows');
 
@@ -820,14 +821,20 @@ async function refuseGracedOfferOnRivalHoldConflict(trx, {
   // test that never exercises a graced offer), so nothing should pay for the
   // require at module-load time.
   const { expandRowsWithCredit, capacityNeighbourEntity } = require('./scheduling/find-time')._internals;
+  const techRamp = await loadTechRampMinutes(trx, techId);
+  const baseExpected = Number.isFinite(candidateExpectedMinutes)
+    ? candidateExpectedMinutes
+    : effectiveDurationMinutes;
   const candidate = {
     startMin: slotStartMinutes, endMin: slotStartMinutes + effectiveDurationMinutes,
     lat: holdPin?.lat ?? null, lng: holdPin?.lng ?? null, windowMinutes: effectiveDurationMinutes,
-    expectedMinutes: Number.isFinite(candidateExpectedMinutes)
-      ? Math.min(candidateExpectedMinutes, effectiveDurationMinutes) : effectiveDurationMinutes,
+    expectedMinutes: Math.min(baseExpected + techRamp, effectiveDurationMinutes),
   };
   for (const row of expandRowsWithCredit(rivalHolds)) {
     const neighbour = capacityNeighbourEntity(row);
+    if (neighbour && techRamp > 0 && row.technician_id === techId && Number.isFinite(neighbour.expectedMinutes)) {
+      neighbour.expectedMinutes += techRamp;
+    }
     if (neighbour && violatesTravelGap(candidate, [neighbour])) throw capacityError('rival_hold_travel_gap');
   }
 }
@@ -1149,6 +1156,32 @@ function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
     throw err;
   }
   return seasonalSelection;
+}
+
+function reserveProspectiveService(serviceProfile, fallbackType = null) {
+  const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  if (!services.length) {
+    const label = serviceProfile?.serviceLabel || fallbackType || null;
+    return label ? { service_type: label } : {};
+  }
+  const label = services.map((s) => s.label || s.service).filter(Boolean).join(' ')
+    || serviceProfile?.serviceLabel
+    || fallbackType
+    || null;
+  return {
+    ...(label ? { service_type: label } : {}),
+    ...(services.length > 1 ? { combined_services: true } : {}),
+  };
+}
+
+function reserveTravelContext({ holdPin, techId, expectedMinutes, serviceProfile, fallbackType = null }) {
+  return {
+    ...(holdPin || { lat: null, lng: null }),
+    technicianId: techId,
+    allowArrivalGrace: true,
+    prospectiveService: reserveProspectiveService(serviceProfile, fallbackType),
+    expectedMinutes,
+  };
 }
 
 async function reserveSlot({
@@ -1740,11 +1773,14 @@ async function reserveSlot({
           // a same-slot reselect under another single-service mode still
           // matches sameSlotHold, and the commit check below reads the
           // reselected profile — the stale row's stamp is only the fallback.
-          travel: {
-            ...(holdPin || { lat: null, lng: null }),
+          travel: reserveTravelContext({
+            holdPin,
+            techId,
+            serviceProfile,
+            fallbackType: sameSlotHold.service_type,
             expectedMinutes: candidateExpectedMinutes
               ?? await candidateExpectedMinutesFromRow(trx, sameSlotHold, effectiveDurationMinutes),
-          },
+          }),
         });
         // Mode on: this hold's hour may have become another customer's make-room destination while it lapsed.
         const refreshDestinationHit = await destinationHitUnderGate(trx, makeRoom, slotId, { date, techId, windowStart, windowEnd, excludeId: sameSlotHold.id });
@@ -1922,9 +1958,15 @@ async function reserveSlot({
         ...(makeRoom ? { excludeServiceIds: makeRoom.moveIds } : {}),
         // Travel gap (GATE_SLOT_TRAVEL_GAP): the hold's own pin, resolved
         // above; null → buffer-only, never a skipped check. Same
-        // expected-minutes credit find-time/filterCollidingSlots resolved
-        // when this window was offered (owner ruling 2026-09-23).
-        travel: { ...(holdPin || { lat: null, lng: null }), expectedMinutes: candidateExpectedMinutes },
+        // expected-minutes credit and prospective service identity
+        // find-time/filterCollidingSlots/routeCheckedPool used when offered.
+        travel: reserveTravelContext({
+          holdPin,
+          techId,
+          serviceProfile,
+          fallbackType: serviceType,
+          expectedMinutes: candidateExpectedMinutes,
+        }),
       });
       if (committedClash.length) {
         const err = new Error('slot no longer available');
@@ -2488,6 +2530,9 @@ async function commitReservation({
         // own stamp is only the fallback when no profile resolved.
         travel: {
           lat: row.lat ?? null, lng: row.lng ?? null,
+          technicianId: row.technician_id,
+          allowArrivalGrace: true,
+          serviceId: row.id,
           expectedMinutes: (await candidateExpectedMinutesFromProfile(client, serviceProfile, probeWindowMinutes))
             ?? (await candidateExpectedMinutesFromRow(client, row, probeWindowMinutes)),
         },
@@ -3169,6 +3214,9 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       // resolved when this window was offered (owner ruling 2026-09-23).
       travel: {
         lat: row.lat ?? null, lng: row.lng ?? null,
+        technicianId: row.technician_id,
+        allowArrivalGrace: true,
+        serviceId: row.id,
         expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes),
       },
     });

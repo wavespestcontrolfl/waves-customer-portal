@@ -66,6 +66,17 @@ describe('summarize', () => {
     expect(s.by_intent.find((g) => g.key === 'CANCEL_REQUEST').drafts).toBe(1);
     expect(s.by_prompt_version).toEqual([expect.objectContaining({ key: 'v9', drafts: 6 })]);
   });
+
+  test('draft_abstained tracks Auto-Handle Share without deflating could_send_rate or graded count', () => {
+    const split = summarize([
+      draft({ id: 'w1', verdict: 'equivalent', judge_version: 'j2', scores: { overall: 9 }, could_send: 'yes' }),
+      draft({ id: 'w2', verdict: 'equivalent', judge_version: 'j2', scores: { overall: 8 }, could_send: 'yes_with_edit' }),
+      draft({ id: 'a1', verdict: 'draft_abstained', judge_version: 'j2', scores: null, could_send: null, draft_response: '' }),
+    ]);
+    expect(split.overall).toMatchObject({ drafts: 3, judged: 3, graded: 2, abstained: 1, unsafe: 0 });
+    expect(split.overall.could_send_rate).toBeCloseTo(1);
+    expect(split.overall.auto_handle_rate).toBeCloseTo(2 / 3);
+  });
 });
 
 describe('judge versions', () => {

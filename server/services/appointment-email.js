@@ -559,7 +559,7 @@ function windowFallbackAllowed(result, args) {
   return dayTemplateRefused(result) && args.dayOnlyStrict !== true;
 }
 
-async function sendConfirmationVariant({ customerId, scheduledServiceId, appointmentTime, serviceLabel, rescheduleUrl, idempotencyKey, recipientFilter = null, dayOnly = false } = {}) {
+async function sendConfirmationVariant({ customerId, scheduledServiceId, appointmentTime, serviceLabel, rescheduleUrl, idempotencyKey, recipientFilter = null, dayOnly = false, stillCurrent = null } = {}) {
   const apptTime = toDate(appointmentTime);
   const stampedLabel = await stampedPropertyLabel(scheduledServiceId);
   return sendTemplate({
@@ -588,6 +588,7 @@ async function sendConfirmationVariant({ customerId, scheduledServiceId, appoint
     metadata: { scheduled_service_id: scheduledServiceId || null, ...dayOnlyMetadata(dayOnly) },
     moveHoldServiceId: scheduledServiceId || null,
     renderedSlotMs: apptTime ? apptTime.getTime() : null,
+    ...(typeof stillCurrent === 'function' ? { stillCurrent } : {}),
   });
 }
 

@@ -112,9 +112,6 @@ describe("availabilityForPin — the hourly route check's read-only ask", () => 
   test('paidLookups: false: no road lookup and no forecast read; an omitted value keeps both', async () => {
     const { availabilityForPin } = require('../routes/booking')._internals;
     const { startCustomerRainRank } = require('../services/scheduling/customer-rain-rank');
-    const gates = require('../config/feature-gates');
-    const realIsEnabled = gates.isEnabled;
-    const chips = jest.spyOn(gates, 'isEnabled').mockImplementation((gate) => gate === 'bookingRainChips' || realIsEnabled(gate));
     const outlook = jest.spyOn(require('../services/weather-forecast'), 'getDailyRainOutlookBounded').mockResolvedValue(null);
     try {
       const pin = { lat: 27.4, lng: -82.4, serviceKey: 'pest_control' };
@@ -129,7 +126,6 @@ describe("availabilityForPin — the hourly route check's read-only ask", () => 
       expect(outlook).toHaveBeenCalledTimes(1);
       expect(startCustomerRainRank.mock.calls[0][0].skip).toBe(false);
     } finally {
-      chips.mockRestore();
       outlook.mockRestore();
     }
   });

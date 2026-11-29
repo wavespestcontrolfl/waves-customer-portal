@@ -20,9 +20,9 @@ const {
 const { MISTING_SERVICE_CATALOG_KEY: MISTING_SERVICE_KEY, MISTING_REFILL_CATALOG_KEY: MISTING_REFILL_KEY } = require('../utils/mosquito-misting-system');
 const areaAddOnGovernedRate = require('../services/area-addon-governed-rate');
 const { callAnthropic, callOpenAI } = require('../services/llm/call');
-const { isEnabled, discountStackingLive, reportPhotoContentLive, reportWriterRulesLive, visitPrepPhotosLive, tsFastCompleteLive } = require('../config/feature-gates');
+const { isEnabled, discountStackingLive, reportPhotoContentLive, reportWriterRulesLive, visitPrepPhotosLive } = require('../config/feature-gates');
 const { techWorkDaysLive } = require('../config/feature-gates');
-const { lawnReserviceFastCompleteLive, lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = require('../config/feature-gates');
+const { lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = require('../config/feature-gates');
 const { isReserviceVisit } = require('../services/reservice-asks');
 const { percentageDiscountDollars, stackGroupConflict: discountStackGroupConflict } = require('../services/discount-stack');
 const { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } = require('../../shared/legacy-visit-money-submission.cjs');
@@ -35,6 +35,7 @@ const { chooseWindowSafeOrder, inProgressStartMin, loadTechDayOrigins, assertTec
   resolveWindowSafeOrderByTechDay, windowSafeFigures,
   ROUTE_WRITE_GUARD_COLUMNS, CUSTOMER_PREMISE_ALIASES, routeWriteGuardSignature } = require('../services/route-reorder');
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('../services/scheduling/tech-start-point');
+const { withRampField } = require('../services/scheduling/tech-ramp');
 const {
   assertAdminAppointmentWindow, probeSlotOverlap, slotOverlapWarning, ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
   parseHHMM, minutesToHHMM, occupancyBlockFor, seriesCandidateDateClashRows,
@@ -6356,9 +6357,9 @@ async function loadLinkedProjectsByServiceId(serviceIds) {
 
 async function loadProjectCompletionContextByServiceId(services) {
   const rows = Array.isArray(services) ? services : [];
-  // GATE_TS_FAST_COMPLETE alone: every tech completes T&S on the Fast Complete
-  // sheet (owner 2026-10-01, no per-tech flag).
-  const treeShrubFastCompleteEnabled = tsFastCompleteLive();
+  // Every tech completes Tree & Shrub on the Fast Complete sheet (owner
+  // 2026-10-01, no per-tech flag); constant true for pre-deploy client tabs.
+  const treeShrubFastCompleteEnabled = true;
   const linkedProjectsByServiceId = await loadLinkedProjectsByServiceId(rows.map((s) => s.id));
   const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
   const addOnVisits = await areaAddOnVisitIdsForFeed(rows);
@@ -6428,10 +6429,9 @@ async function loadProjectCompletionContextByServiceId(services) {
       // combined visit. The client also needs the map known on
       // (pest-fast-complete.js isTypedReportEligible).
       stationFastCompleteEnabled: require('../services/visit-station-facts').stationFastCompleteEnabled(completionProfile),
-      // GATE_LAWN_RESERVICE_FAST_COMPLETE: TechHomePage opens the one-screen
-      // lawn re-service sheet (instead of the typed Dispatch form) when on.
-      // Read at call time; no per-tech flag.
-      lawnReserviceFastCompleteEnabled: lawnReserviceFastCompleteLive(),
+      // Every tech opens the one-screen lawn re-service sheet (instead of the
+      // typed Dispatch form); constant true for pre-deploy client tabs.
+      lawnReserviceFastCompleteEnabled: true,
       // GATE_RESERVICE_ASKS (step S2a): the Fast Complete sheet asks the tech to answer each thing the customer told us.
       // A pest or lawn re-service only (never the rodent trapping follow-up); the catalog key is the completion profile's.
       reserviceAsksEnabled: reserviceAsksLive()
@@ -7273,6 +7273,24 @@ router.get('/on-hold', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/schedule/open-hours-fill — interactive Fill Open Hours board (read-only, $0).
+router.get('/open-hours-fill', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
+    return res.json(board);
+  } catch (err) { return next(err); }
+});
+
+// POST /api/admin/schedule/open-hours-fill/refresh — same-day re-read after cancellations ($0).
+router.post('/open-hours-fill/refresh', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const board = await require('../services/day-replan/open-hours-board').getOpenHoursBoard({ conn: db });
+    return res.json(board);
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/schedule/:id/hold { note? } — put one visit on hold.
 router.post('/:id/hold', async (req, res, next) => {
   try {
@@ -7391,6 +7409,7 @@ router.get('/', async (req, res, next) => {
         'customers.billing_mode', 'customers.per_application_fee',
         'customers.service_paused_at',
         'technicians.name as tech_name',
+        'technicians.ramp_extra_minutes as tech_ramp_extra_minutes',
         // Whether the visit has a completion record. A status-only
         // 'completed' row (historical PUT /status completions) has none and
         // is what Billing Recovery deep-links here to finish through
@@ -7896,6 +7915,7 @@ router.get('/', async (req, res, next) => {
         // The stored estimate before the 60 fill: the drive-line late check
         // sums real estimates only (stop-drive-legs.js).
         rawEstimateMinutes: s.estimated_duration_minutes ?? null,
+        ...withRampField(s.tech_ramp_extra_minutes),
         // The effective service premise, for the late check's co-visit
         // rule (premiseStampConflicts reads these canonically).
         premise: { line1: s.address_line1 || null, line2: s.address_line2 || null, city: s.city || null, zip: s.zip || null },
@@ -25012,6 +25032,7 @@ async function assertGuardInputsFresh(trx, dateStr, technicianId, snapshot) {
     dateStr,
     technicianId: technicianId || null,
     excludeStatuses: ['cancelled', 'completed'],
+    includeTechRamp: true,
     select: ['scheduled_services.id', ...ROUTE_WRITE_GUARD_COLUMNS.map((c) => `scheduled_services.${c}`),
       ...CUSTOMER_PREMISE_ALIASES, ...guardedCoordSelects(trx)],
   }).forUpdate('scheduled_services');
@@ -25040,6 +25061,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
       dateStr,
       technicianId: technicianId || null,
       excludeStatuses: ['cancelled', 'completed'],
+      includeTechRamp: true,
       select: [
         'scheduled_services.id', 'scheduled_services.time_window',
         'scheduled_services.zone', 'scheduled_services.service_type',
@@ -25253,6 +25275,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
       dateStr,
       technicianId,
       excludeStatuses: ['cancelled', 'completed'],
+      includeTechRamp: true,
       select: [
         'scheduled_services.id', 'scheduled_services.time_window',
         'scheduled_services.zone', 'scheduled_services.service_type',
@@ -26345,6 +26368,9 @@ async function resolveSupersededInvoices({ visitIds, estimateId, customerId, con
     // or arbitrary office-edited lines still fail closed.
     // deposit_credit lines are exempt here only so the DEDICATED guard below
     // refuses them with its accurate ledger-restore reason.
+    if (lines.some((li) => String(li?.category || '') === 'first_visit_discount')) {
+      return { ok: false, blockReason: `can’t be switched here — ${invLabel} for this visit carries a first-visit discount. Void it from Invoices (which releases the discount) and handle the prepay from Customer 360` };
+    }
     const unrecognized = findUnrecognizedAcceptLine(lines);
     if (unrecognized) {
       return { ok: false, blockReason: `can’t be switched here — ${inv.invoice_number || 'the accept invoice'} carries charges beyond this plan’s setup fee and first application (“${String(unrecognized?.description || '').slice(0, 60)}”). Handle it from Customer 360, where the invoice can be split first` };

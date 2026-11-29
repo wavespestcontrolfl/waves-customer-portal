@@ -1608,9 +1608,8 @@ router.post('/:id/confirm-email', async (req, res) => {
 // property-role proposals (occupancy changes, a primary-residence flip with
 // visit pinning + mirror re-sync) inside one transaction and resolves the
 // card. Proposals are re-validated against CURRENT rows — anything stale is
-// skipped and reported, never guessed at. Gated with the staging side
-// (GATE_CALL_PROPERTY_ROLE); cards parked before a gate-off can still be
-// dismissed. No customer communications fire from these writes.
+// skipped and reported, never guessed at. No customer communications fire from
+// these writes.
 router.post('/:id/apply-property-roles', async (req, res) => {
   try {
     // Property writes are admin-territory (admin-customers property routes
@@ -1628,10 +1627,6 @@ router.post('/:id/apply-property-roles', async (req, res) => {
         });
         return res.json(result);
       } catch (error) { if (error.status) return res.status(error.status).json({ error: error.message }); throw error; }
-    }
-    const { gateEnvValue } = require('../config/feature-gates');
-    if (!gateEnvValue('GATE_CALL_PROPERTY_ROLE')) {
-      return res.status(403).json({ error: 'Property-role apply is gated off (GATE_CALL_PROPERTY_ROLE)' });
     }
     const { REASON_CODE, applyPropertyRoleProposals } = require('../services/property-role-proposals');
     const item = await db('triage_items').where({ id: req.params.id }).first();

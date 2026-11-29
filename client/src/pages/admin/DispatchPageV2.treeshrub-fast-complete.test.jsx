@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Tree & Shrub Fast Complete on admin Dispatch (GATE_TS_FAST_COMPLETE): an
+// Tree & Shrub Fast Complete on admin Dispatch: an
 // eligible open visit opens the one-screen sheet instead of CompletionPanel,
 // by the same rule the technician home page uses. Everything else, and the
 // sheet's own "Full form" escape, keeps the long typed form.
@@ -80,14 +80,7 @@ describe('Dispatch completion routing for Tree & Shrub', () => {
     expect(screen.queryByText(/Completion panel/)).not.toBeInTheDocument();
   });
 
-  it('keeps CompletionPanel when the flag is false', async () => {
-    mount([visit('svc-ts-off', { treeShrubFastCompleteEnabled: false })]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-ts-off' }));
-    expect(await screen.findByText('Completion panel for svc-ts-off')).toBeInTheDocument();
-    expect(screen.queryByText(/Tree and shrub sheet/)).not.toBeInTheDocument();
-  });
-
-  it('keeps CompletionPanel for a visit that is not tree & shrub even with the flag on', async () => {
+  it('keeps CompletionPanel for a visit that is not tree & shrub', async () => {
     mount([visit('svc-other', { serviceType: 'Pest Control', completionProfile: { category: 'pest_control', findingsType: null } })]);
     fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-other' }));
     expect(await screen.findByText('Completion panel for svc-other')).toBeInTheDocument();
@@ -163,7 +156,7 @@ describe('Dispatch completion routing for Tree & Shrub', () => {
 describe('shouldOpenTreeShrubFastComplete', () => {
   it('follows the shared eligibility rule', () => {
     expect(shouldOpenTreeShrubFastComplete(visit('a'))).toBe(true);
-    expect(shouldOpenTreeShrubFastComplete(visit('a', { treeShrubFastCompleteEnabled: undefined }))).toBe(false);
+    expect(shouldOpenTreeShrubFastComplete(visit('a', { completionProfile: { category: 'pest_control', findingsType: null } }))).toBe(false);
     expect(shouldOpenTreeShrubFastComplete(visit('a', { status: 'cancelled' }))).toBe(false);
   });
   it('keeps the full form for a row that carries no premise (the mobile week list)', () => {

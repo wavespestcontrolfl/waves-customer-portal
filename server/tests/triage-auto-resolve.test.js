@@ -619,14 +619,28 @@ describe('rule notes', () => {
 describe('runTriageAutoResolve — gate', () => {
   const OLD_GATE = process.env.GATE_TRIAGE_AUTO_RESOLVE;
   afterEach(() => {
+    jest.restoreAllMocks();
     if (OLD_GATE === undefined) delete process.env.GATE_TRIAGE_AUTO_RESOLVE;
     else process.env.GATE_TRIAGE_AUTO_RESOLVE = OLD_GATE;
   });
 
-  test('gated off (default) → no-op, no DB access', async () => {
+  test('master gate off (default) → sweeps callback_spam only, skipping general moot rules', async () => {
     delete process.env.GATE_TRIAGE_AUTO_RESOLVE;
+    const db = require('../models/db');
+    const cronLock = require('../utils/cron-lock');
+    jest.spyOn(cronLock, 'runExclusive').mockImplementation((_job, fn) => fn());
+    const mootItem = item({ customer_address_line1: '100 Main St', customer_zip: '34201' });
+    const chain = (rows) => {
+      const q = {};
+      for (const m of ['leftJoin', 'joinRaw', 'where', 'whereIn', 'whereRaw', 'whereNull', 'orderBy', 'forShare', 'forUpdate', 'select']) q[m] = () => q;
+      q.then = (res, rej) => Promise.resolve(rows).then(res, rej);
+      return q;
+    };
+    db.mockImplementation((table) => (String(table).startsWith('triage_items') ? chain([mootItem]) : chain([])));
+    db.raw = (sql) => sql;
+    db.transaction = async (cb) => cb(db);
     const result = await runTriageAutoResolve({ now: NOW });
-    expect(result).toEqual({ skipped: true, reason: 'gated_off' });
+    expect(result).toEqual({ skipped: false, scanned: 1, applied: 0, deferred: 0, counts: {}, callsSynced: 0 });
   });
 });
 

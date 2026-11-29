@@ -65,7 +65,7 @@ function propertyDbFixture() {
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);
   });
-  afterEach(() => { process.env.GATE_IB_PLATFORM = 'true'; delete process.env.GATE_CALL_PROPERTY_ROLE; });
+  afterEach(() => { process.env.GATE_IB_PLATFORM = 'true'; });
 
   return { api, propose, confirm, address, call, mockModel, sessionId,
     get db() { return db; }, get actor() { return actor; }, get customerA() { return customerA; },

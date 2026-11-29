@@ -18,6 +18,8 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 |---|---|---|
 | GET | `/api/admin/access-codes/visits/:visitId` | admin-access-codes |
 | POST | `/api/admin/auth/change-password` | admin-auth |
+| POST | `/api/admin/auth/logout` | admin-auth |
+| POST | `/api/admin/auth/logout-all` | admin-auth |
 | GET | `/api/admin/auth/me` | admin-auth |
 | GET | `/api/admin/auth/mfa` | admin-auth |
 | POST | `/api/admin/auth/mfa/disable` | admin-auth |
@@ -387,6 +389,10 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| POST | `/api/tech/truck-photo-check` | tech-truck-photo-check |
+| POST | `/api/tech/truck-photo-check/:checkId/disagree` | tech-truck-photo-check |
+| POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |
+| GET | `/api/tech/truck-photo-check/status` | tech-truck-photo-check |
 | GET | `/api/tech/visual-moments/clip-week` | visual-service-moments |
 | DELETE | `/api/visual-moments/:momentId` | visual-service-moments |
 | PATCH | `/api/visual-moments/:momentId` | visual-service-moments |

@@ -83,6 +83,37 @@ describe('BacklinkMonitor snapshots', () => {
     }));
   });
 
+  test('snapshot anchor percentages exclude owned spoke fleet domains', async () => {
+    const activeBacklinks = [
+      { source_domain: 'herald.example', anchor_text: 'Waves Pest Control', first_seen: '2026-06-01', domain_rating: 60, is_dofollow: true, severity: 'clean' },
+      { source_domain: 'sarasotaflpestcontrol.com', anchor_text: 'pest control sarasota', first_seen: '2026-06-02', domain_rating: 12, is_dofollow: true, severity: 'clean' },
+      { source_domain: 'sarasotaflpestcontrol.com', anchor_text: 'pest control bradenton', first_seen: '2026-06-02', domain_rating: 12, is_dofollow: true, severity: 'clean' },
+      { source_domain: 'sarasotaflpestcontrol.com', anchor_text: 'lawn care sarasota', first_seen: '2026-06-02', domain_rating: 12, is_dofollow: true, severity: 'clean' },
+    ];
+    const snapshotWrites = [];
+    db.mockImplementation((table) => {
+      if (table === 'seo_backlinks') return { where: jest.fn(async () => activeBacklinks) };
+      if (table === 'seo_backlink_events') {
+        const ev = { where: jest.fn(() => ev), count: jest.fn(() => ev), first: jest.fn(async () => ({ count: '0' })) };
+        return ev;
+      }
+      if (table === 'seo_backlink_snapshots') {
+        const b = {
+          where: jest.fn(() => b), orderBy: jest.fn(() => b), first: jest.fn(async () => null),
+          insert: jest.fn((p) => { snapshotWrites.push(p); return { onConflict: jest.fn(() => ({ merge: jest.fn(async () => {}) })) }; }),
+        };
+        return b;
+      }
+      throw new Error(`Unexpected table ${table}`);
+    });
+
+    await BacklinkMonitor.takeSnapshot();
+
+    expect(snapshotWrites).toHaveLength(1);
+    expect(snapshotWrites[0].anchor_branded_pct).toBe(100);
+    expect(snapshotWrites[0].anchor_keyword_pct).toBe(0);
+  });
+
   test('DataForSEO loss detection excludes GSC-discovered backlinks', async () => {
     // One unrelated live link so the scan is non-empty and "complete"; the
     // DataForSEO-sourced active row is absent and gets its first miss counted.

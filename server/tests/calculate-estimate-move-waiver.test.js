@@ -216,3 +216,61 @@ test('a reopened move estimate previews waived only when it is this customer\'s 
   expect(db).not.toHaveBeenCalled();
   expect((await invoke(quote({ moveEstimateId: ESTIMATE_ID }), 'technician')).status).toBe(403);
 });
+
+test('admin manual operatorSetupFeeWaiver previews solo pest and solo mosquito without the $99 fee', async () => {
+  const plainPest = await invoke(quote());
+  expect(plainPest.status).toBe(200);
+  expect(plainPest.payload.oneTime.membershipFee).toBe(99);
+
+  const waivedPest = await invoke({
+    ...quote(),
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'Price match Orkin' },
+  });
+  expect(waivedPest.status).toBe(200);
+  expect(waivedPest.payload.operatorSetupFeeWaived).toBe(true);
+  expect(waivedPest.payload.oneTime.membershipFee).toBe(0);
+  expect(waivedPest.payload.oneTime.total).toBe(plainPest.payload.oneTime.total - 99);
+  expect(waivedPest.payload.totals.year1).toBe(plainPest.payload.totals.year1 - 99);
+  expect(waivedPest.payload.totals.year2).toBe(plainPest.payload.totals.year2);
+
+  const mosquito = {
+    profile: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'Single Family' },
+    selectedServices: ['MOSQUITO'],
+    options: { address: '40 Sample Road, Venice, FL 34285', mosquitoTier: 'monthly', existingCustomerId: 'cust-1' },
+  };
+  const plainMosq = await invoke(mosquito);
+  expect(plainMosq.payload.oneTime.membershipFee).toBe(99);
+  const waivedMosq = await invoke({
+    ...mosquito,
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'Owner comp' },
+  });
+  expect(waivedMosq.status).toBe(200);
+  expect(waivedMosq.payload.operatorSetupFeeWaived).toBe(true);
+  expect(waivedMosq.payload.oneTime.membershipFee).toBe(0);
+  expect(waivedMosq.payload.totals.year1).toBe(plainMosq.payload.totals.year1 - 99);
+});
+
+test('manual operatorSetupFeeWaiver requires admin role and non-empty reason, and does not flag fee-less bundles', async () => {
+  const tech = await invoke({
+    ...quote(),
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'tech attempt' },
+  }, 'technician');
+  expect(tech.status).toBe(403);
+
+  const blankReason = await invoke({
+    ...quote(),
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: '   ' },
+  });
+  expect(blankReason.status).toBe(400);
+
+  // Bundle already has no $99 fee — preview stays fee-free without falsely flagging operatorSetupFeeWaived.
+  const bundle = await invoke({
+    profile: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'Single Family' },
+    selectedServices: ['PEST', 'LAWN'],
+    options: { address: '40 Sample Road, Venice, FL 34285', pestFreq: 4, lawnFreq: 9, existingCustomerId: 'cust-1' },
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'unused on bundle' },
+  });
+  expect(bundle.status).toBe(200);
+  expect(bundle.payload.oneTime.membershipFee).toBe(0);
+  expect(bundle.payload.operatorSetupFeeWaived).toBeUndefined();
+});

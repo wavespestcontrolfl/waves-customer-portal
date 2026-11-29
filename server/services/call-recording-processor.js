@@ -186,7 +186,7 @@ function unclearServiceAssessmentActive(enabled = isEnabled) {
 // GATE_CALL_COMMERCIAL_DICTATED_BOOKING as the canAutoRoute option: INBOUND
 // calls only (outbound speaker labels have swapped) and only with
 // GATE_CALL_AGENT_COMMIT_BOOKING on, the kill switch of the commercial
-// exception; read at call time like the GATE_CALL_PROPERTY_ROLE reads. ONE
+// exception; read at call time. ONE
 // predicate for both processor lanes AND buildFailOpenRoutingContext (the
 // offline routing audits), so they derive it one way (codex #5377 r6).
 function commercialDictatedBookingActive(call = {}, gates = {}) {
@@ -1249,19 +1249,18 @@ function isOutboundCall(call = {}) {
 // settles the parent voicemail too: its open Needs Review cards and its open
 // callback promise are nobody's work once the callee turned out to be spam
 // (2026-10-09: the 11:00 voicemail kept 3 cards and a callback task open all
-// day after the 11:38 callback was classified spam). Dark behind
-// GATE_CALLBACK_SPAM_CLOSES_PARENT. Runs AFTER the callback's fenced terminal
-// write, so only a verdict that landed closes anything; fail-soft, the
-// callback's own verdict never depends on it. The parent's processing_status
-// and lead stay as they are: this closes the asks, it does not re-grade the
-// voicemail. Nothing is sent.
+// day after the 11:38 callback was classified spam). Runs AFTER the callback's
+// fenced terminal write, so only a verdict that landed closes anything;
+// fail-soft, the callback's own verdict never depends on it. The parent's
+// processing_status and lead stay as they are: this closes the asks, it does
+// not re-grade the voicemail. Nothing is sent.
 const CALLBACK_PARENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CALLBACK_SPAM_RULE = 'callback_spam';
 // The parent's standing callback-spam verdict (closeParentOnCallbackSpam's
 // stamp; moved or cleared by reopenParentOnCallbackCorrected), read by the
 // card-filter site so a reprocess of the voicemail files no moot card.
 function callbackVerdictSpam(call) {
-  return isEnabled('callbackSpamClosesParent') && callMetadataObject(call).callback_verdict?.spam === true;
+  return callMetadataObject(call).callback_verdict?.spam === true;
 }
 function callMetadataObject(call) {
   try {
@@ -1307,10 +1306,7 @@ function isSettledParent(row) { return require('./call-commitments').isSettledPa
 // The office callback this verdict belongs to, or null: an OUTBOUND row the
 // admin "Call back" action wrote (call_log.source admin-callback +
 // metadata.relatedCallId naming the voicemail).
-// A CORRECTION reads through the gate: turning the gate off blocks new
-// settlements; it never strands cards and promises a settlement already closed.
-function callbackParentId(call, { correction = false } = {}) {
-  if (!correction && !isEnabled('callbackSpamClosesParent')) return null;
+function callbackParentId(call) {
   if (!isOutboundCall(call) || call?.source !== 'admin-callback' || !call?.id) return null;
   const parentId = callMetadataObject(call).relatedCallId;
   return parentId && CALLBACK_PARENT_UUID_RE.test(String(parentId)) ? String(parentId) : null;
@@ -1364,9 +1360,6 @@ async function lockCallbackPair(trx, call, parentId, { status, procGeneration, c
 // the same correction. Converges: a correction clears the stamp and reopens
 // or re-points the dismissal, so the row leaves both scans.
 async function reconcileCorrectedCallbackVerdicts({ limit = 50 } = {}) {
-  // The correction half runs whatever the gate says (a rollback must not
-  // strand what the feature closed); the forward halves below are gated.
-  const gateOn = isEnabled('callbackSpamClosesParent');
   // settledParentSql for a NEW settlement (strict); the terminal twins for corrections.
   const { terminalNonSpamCallbackSql, obsoleteParentSql, settledParentSql } = require('./call-commitments');
   // Terminal on anything but spam, an exhausted extraction_failed included (no
@@ -1465,8 +1458,8 @@ async function reconcileCorrectedCallbackVerdicts({ limit = 50 } = {}) {
   // The FORWARD half: a settlement whose promise refresh was lost (the cards
   // closed and the stamp written, the callback still settled spam, a callback
   // promise still open). Recent stamps only (7 days), judged again by
-  // refreshFulfillment under this gate alone, whatever the commitments gate.
-  const forward = !gateOn ? [] : await db('call_log as p').join('call_log as cb', db.raw("cb.id::text = p.metadata->'callback_verdict'->>'callback_call_log_id'"))
+  // refreshFulfillment whatever the commitments gate.
+  const forward = await db('call_log as p').join('call_log as cb', db.raw("cb.id::text = p.metadata->'callback_verdict'->>'callback_call_log_id'"))
     .whereRaw("p.metadata->'callback_verdict' IS NOT NULL")
     .whereRaw("(p.metadata->'callback_verdict'->>'at')::timestamptz > now() - interval '7 days'")
     .where({ 'cb.processing_status': 'spam' }).whereNull('cb.processing_token').modify((q) => whereNotSandboxCall(q, 'cb.source'))
@@ -1500,7 +1493,7 @@ async function reconcileCorrectedCallbackVerdicts({ limit = 50 } = {}) {
   // settle nothing (answered parent, another number, placed before the
   // voicemail ended) never occupies the batch.
   const phoneKey = (col) => `(CASE WHEN length(regexp_replace(COALESCE(${col}, ''), '\\D', '', 'g')) = 11 AND left(regexp_replace(COALESCE(${col}, ''), '\\D', '', 'g'), 1) = '1' THEN substr(regexp_replace(COALESCE(${col}, ''), '\\D', '', 'g'), 2) ELSE regexp_replace(COALESCE(${col}, ''), '\\D', '', 'g') END)`;
-  const unsettled = !gateOn ? [] : await db('call_log as cb').join('call_log as p', db.raw("p.id::text = cb.metadata->>'relatedCallId'"))
+  const unsettled = await db('call_log as cb').join('call_log as p', db.raw("p.id::text = cb.metadata->>'relatedCallId'"))
     .where({ 'cb.source': 'admin-callback', 'cb.processing_status': 'spam' }).whereNull('cb.processing_token').modify((q) => whereNotSandboxCall(q, 'cb.source'))
     .where('cb.direction', 'like', 'outbound%')
     .whereRaw("cb.metadata->>'placed_by_role' = 'admin'")
@@ -1533,7 +1526,7 @@ async function reconcileCorrectedCallbackVerdicts({ limit = 50 } = {}) {
     results.push({ callbackCallId: cb.id, ...result });
     if (result.applied) logger.info(`[call-processor] callback ${maskSid(cb.twilio_call_sid)} reconciled after a lost correction: cards=${result.cards} promises=${result.promises}`);
   }
-  return { skipped: false, gateOn, scanned: callbacks.size, applied: results.filter((r) => r.applied).length, results, refreshed, settled };
+  return { skipped: false, scanned: callbacks.size, applied: results.filter((r) => r.applied).length, results, refreshed, settled };
 }
 // The callback promise is NOT written here. It belongs to call-commitments'
 // fulfillment lifecycle: resolveCallback reads the spam callback as a
@@ -1542,7 +1535,6 @@ async function reconcileCorrectedCallbackVerdicts({ limit = 50 } = {}) {
 // fences; the commitments watchdog retires the promise's reminders. This
 // writer only asks for that refresh now instead of at the next sweep.
 async function closeParentOnCallbackSpam(call, { callSid = null, procGeneration = null } = {}) {
-  if (!isEnabled('callbackSpamClosesParent')) return { applied: false, reason: 'gated_off' };
   if (!isOutboundCall(call)) return { applied: false, reason: 'not_outbound' };
   if (call?.source !== 'admin-callback') return { applied: false, reason: 'not_admin_callback' };
   const parentId = callbackParentId(call);
@@ -1595,7 +1587,7 @@ async function closeParentOnCallbackSpam(call, { callSid = null, procGeneration 
 // them) gives back what an earlier spam verdict closed. `status` is the
 // processing_status this pass just wrote; the pair read fences on it.
 async function settleParentForCallbackVerdict(call, { callSid = null, procGeneration = null, status }) {
-  if (!callbackParentId(call, { correction: status !== 'spam' })) return { applied: false, reason: 'no_parent' };
+  if (!callbackParentId(call)) return { applied: false, reason: 'no_parent' };
   return status === 'spam'
     ? closeParentOnCallbackSpam(call, { callSid, procGeneration })
     : reopenParentOnCallbackCorrected(call, { callSid, procGeneration, status });
@@ -1642,7 +1634,7 @@ async function standingSpamCallbacks(trx, parent, exceptCallId) {
 // (reopenCallbackSpamDismissals; human verdicts stand). Nothing else about
 // the parent is touched.
 async function reopenParentOnCallbackCorrected(call, { callSid = null, procGeneration = null, status = 'processed' } = {}) {
-  const parentId = callbackParentId(call, { correction: true });
+  const parentId = callbackParentId(call);
   if (!parentId) return { applied: false, reason: 'no_parent' };
   try {
     const undone = await db.transaction(async (trx) => {
@@ -4682,7 +4674,7 @@ const {
 // Extracted VERBATIM to the shared util (pre-push P1 PR #3303 r20) — the
 // attribution retire path mirrors this exact gate on customer-less
 // phone-matched successors; never re-inline or duplicate it.
-const { hasWorkableLeadSignal } = require('../utils/workable-lead-signal');
+const { hasWorkableLeadSignal, concreteServiceText } = require('../utils/workable-lead-signal');
 // Distinct counts for a bulk run. Extracted so the rule is testable without
 // standing up the pending-query builder — the counting, not the SQL, is what
 // the admin toast reports.
@@ -5037,7 +5029,7 @@ function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, 
     .join(' ');
   return {
     name: name || null,
-    service: extracted.matched_service || extracted.requested_service || null,
+    service: concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service) || null,
     phone: vmPhone,
   };
 }
@@ -11046,7 +11038,7 @@ async function generateLeadSynopsis(transcription, facts = {}) {
       messages: [{
         role: 'user',
         content: `Role:
-You are a Sales Strategist and Customer Experience Analyst for Waves Pest Control & Lawn Care, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties). You think like a local business owner — direct, practical, no corporate fluff.
+You are a Sales Strategist and Customer Experience Analyst for Waves Pest Control, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties). You think like a local business owner — direct, practical, no corporate fluff.
 
 Analyze the following lead interaction (call transcription or SMS thread):
 ${transcription}
@@ -11177,7 +11169,7 @@ async function writeCallDisposition({ callId, disposition, reason, callSid, prio
 // disposition layer stamps the terminal enum on call_log.disposition; the
 // enrichment writer persists gate codes / pets / internal color. Order
 // matters: the classifier verdict feeds the disposition decision.
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration, spoofCallback }) {
   try {
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
@@ -11218,6 +11210,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
           appointmentPendingReview,
           customerId: customerId || null,
           isKnownCustomer: !!call.customer_id || !!customerId,
+          spoofCallback: Boolean(spoofCallback),
         },
       });
       decidedDisposition = disposition;
@@ -13610,6 +13603,14 @@ const CallRecordingProcessor = {
     if (voicemailChannel) extracted.is_voicemail = true;
     else if (holdVoicemail) extracted.is_voicemail = false; // an answered call; see voicemailChannelFor
 
+    // Spoofed-number callback voicemail (owner 2026-11-29): an unknown caller
+    // returning a spoofed call with zero prior Waves contact and no service
+    // request closes as wrong_number (no lead, quote SMS, bell, or press-1 strike).
+    const spoofCallbackVoicemail = await require('./call-hygiene-guards').applySpoofCallbackVoicemailOverride({
+      db, call, extracted, transcript: transcription, knownCaller, knownCallerLookupFailed,
+      voicemailChannel, outbound: isOutboundCall(call), maskedCallSid: maskSid(callSid),
+    });
+
     // A voicemail from a NEW prospect with a callback number and concrete
     // service intent is a workable lead, not a skip: it continues into the
     // normal pipeline and lands as a customer-less UNqualified Needs-Review
@@ -13687,7 +13688,14 @@ const CallRecordingProcessor = {
       }
       const v1Timings = v1BackupTimingsJson(stageTimings, { processingStartedAt, procGeneration });
       if (v1Timings) {
-        terminalUpdate.metadata = db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true)", [v1Timings]);
+        terminalUpdate.metadata = db.raw(
+          spoofCallbackVoicemail
+            ? "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true) || '{\"spoof_callback_voicemail\":true}'::jsonb"
+            : "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true)",
+          [v1Timings],
+        );
+      } else if (spoofCallbackVoicemail) {
+        terminalUpdate.metadata = db.raw("COALESCE(metadata, '{}'::jsonb) || '{\"spoof_callback_voicemail\":true}'::jsonb");
       }
       // Fenced like the finalization write, and BEFORE the shadow/triage
       // side effects (pre-push P1 r2): the settle above is not an
@@ -13774,8 +13782,7 @@ const CallRecordingProcessor = {
         return { success: false, skipped: true, reason: 'terminal_write_ownership_lost' };
       }
       // An office callback's verdict settles (spam) or gives back (anything
-      // else) its parent voicemail (settleParentForCallbackVerdict, dark
-      // GATE_CALLBACK_SPAM_CLOSES_PARENT).
+      // else) its parent voicemail (settleParentForCallbackVerdict).
       await settleParentForCallbackVerdict(call, { callSid, procGeneration, status: extracted.is_spam ? 'spam' : 'voicemail' });
       // A previously classified call reprocessed into spam/non-workable
       // must not leave its property_role_confirm card actionable — the
@@ -13833,7 +13840,7 @@ const CallRecordingProcessor = {
       // verdicts + terminal dispositions — it's the population the live
       // accrual exists to measure. Customer resolution hasn't run on this
       // path; enrichment keys on the webhook's pre-linked customer if any.
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, procGeneration });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
 
       // An applicant's voicemail (name + callback
       // number, no service ask) ends on this path too; the step skips spam and
@@ -14568,8 +14575,8 @@ const CallRecordingProcessor = {
             // diarization has swapped them — outbound waits until staff
             // identity on an outbound recording is established independently
             // of the labels. Also needs GATE_CALL_AGENT_COMMIT_BOOKING, the
-            // kill switch of the commercial exception. Read at call time
-            // (like the GATE_CALL_PROPERTY_ROLE reads); off = false.
+            // kill switch of the commercial exception. Read at call time;
+            // off = false.
             // Decision key: a force-reprocess whose verdict differs from a
             // REVIEWED decision row records a '+r<n>' revision row
             // (upsertRouteDecision, gate-agnostic; codex #5377 r4 P1) — no
@@ -15526,8 +15533,7 @@ const CallRecordingProcessor = {
       // The veto path ends here without the zero-triage layers: record the bad-call reason now.
       await stampInvalidReason(db, call.id, { legacy: extracted, v2Result, outOfAreaHold: v2OutOfAreaOnlyHold });
       // An office callback's verdict settles (spam) or gives back (anything
-      // else) its parent voicemail (settleParentForCallbackVerdict, dark
-      // GATE_CALLBACK_SPAM_CLOSES_PARENT).
+      // else) its parent voicemail (settleParentForCallbackVerdict).
       await settleParentForCallbackVerdict(call, { callSid, procGeneration, status: extracted.is_spam ? 'spam' : 'processed' });
       // Retire any open property_role_confirm card from a prior pass — the
       // veto blocks every canonical write, so its parked mutations are
@@ -17048,14 +17054,13 @@ const CallRecordingProcessor = {
         // Unit/line2 from the V2 service_address (legacy extraction + flatView drop it).
         const callUnit = extracted.address_line2 || v2CanonicalExtraction?.property?.service_address?.street_line_2 || null;
         // ONE canonical address authority per call (codex #3418 r11+r13):
-        // when the role lane is on and valid V2 exists, EVERY property
-        // mutation in this block draws from V2 — the persistence loops
-        // below skip their V1 writes, and the primary-completion here
-        // must not graft V1's city/ZIP either (V1 matching an existing
-        // partial primary street while V2 names another address would
-        // complete the mirror with the wrong extractor's facts).
-        const v2SoleAddressAuthority = require('../config/feature-gates').gateEnvValue('GATE_CALL_PROPERTY_ROLE')
-          && !!v2CanonicalExtraction?.property;
+        // when valid V2 exists, EVERY property mutation in this block draws
+        // from V2 — the persistence loops below skip their V1 writes, and
+        // the primary-completion here must not graft V1's city/ZIP either
+        // (V1 matching an existing partial primary street while V2 names
+        // another address would complete the mirror with the wrong
+        // extractor's facts).
+        const v2SoleAddressAuthority = !!v2CanonicalExtraction?.property;
         const v2SvcAddrForComplete = v2SoleAddressAuthority
           ? (v2CanonicalExtraction.property.service_address || null)
           : null;
@@ -17273,156 +17278,153 @@ const CallRecordingProcessor = {
           enqueueLookup(recordedExtra);
         }
 
-        // Property-role classification (gated separately): fill only-unknown
-        // occupancies from the call's explicit classification, and park a
+        // Property-role classification: fill only-unknown occupancies from
+        // the call's explicit classification, and park a
         // property_role_confirm Needs Review card for anything that CHANGES
         // existing facts (occupancy contradictions, a primary-residence
         // flip) — one office click applies it, nothing flips silently.
         // Runs AFTER the recording writes above so classified addresses can
-        // match the rows this very call created. Env read at call time so a
-        // gate flip needs no redeploy.
-        if (require('../config/feature-gates').gateEnvValue('GATE_CALL_PROPERTY_ROLE')) {
-          try {
-            const { stagePropertyRoleReview } = require('./property-role-proposals');
-            // V2 canonical extraction is the SOLE authority for the role
-            // classification when it ran (codex #3418 r1+r3): a valid-V2
-            // null means "the call didn't say", and the independently
-            // generated V1 values must not fill it in — per-field fallback
-            // let V1/V2 disagreement stage writes neither extractor fully
-            // supports. V1 supplies the roles ONLY when V2 is absent
-            // entirely; the same authority rule picks the additional-props
-            // list the staging reads (resolveCallAdditionalProperties
-            // prefers V1, so it is not used here).
-            const v2RoleProp = v2CanonicalExtraction?.property || null;
-            // Single-extractor coherence (codex #3418 r5): in V2 mode the
-            // MAIN entry's address comes from V2's own service_address, not
-            // the V1-canonical `extracted` row — pairing V1's address with
-            // V2's classification could label the property V1 named with a
-            // judgment V2 made about a different one.
-            const v2Addr = v2RoleProp?.service_address || null;
-            const roleView = v2RoleProp
-              ? {
-                address_line1: v2Addr?.street_line_1 || null,
-                address_line2: v2Addr?.street_line_2 || null,
-                city: v2Addr?.city || null,
-                // V2's own state (codex #3418 r24) — falling back to V1's
-                // would graft a disagreeing state onto the V2 premise.
-                state: v2Addr?.state || null,
-                zip: v2Addr?.postal_code || null,
-                // V2's classified type rides through as the same
-                // FAIL-CLOSED commercial veto the additional properties
-                // carry (codex #3418 r28) — a commercial/hoa main entry
-                // with a residence claim must be rejected even before the
-                // async lookup types the freshly created row.
-                property_type: v2RoleProp.property_type || null,
-                service_address_occupancy: v2RoleProp.service_address_occupancy || null,
-                service_address_is_primary_residence:
-                  typeof v2RoleProp.service_address_is_primary_residence === 'boolean'
-                    ? v2RoleProp.service_address_is_primary_residence
-                    : null,
-              }
-              : {
-                ...extracted,
-                address_line2: callUnit,
-                service_address_occupancy: extracted.service_address_occupancy || null,
-                service_address_is_primary_residence:
-                  typeof extracted.service_address_is_primary_residence === 'boolean'
-                    ? extracted.service_address_is_primary_residence
-                    : null,
-              };
-            const roleAdditionalProps = v2RoleProp
-              ? require('../utils/extraction-compat').mapAdditionalPropertiesToLegacy(v2RoleProp.additional_properties)
-              : callAdditionalProps;
-            // Persist the V2 address set BEFORE matching (codex #3418 r6):
-            // the persistence loop above records `extracted` and the
-            // V1-preferred additional list, so when V1/V2 disagree a
-            // V2-only address has no durable row and its classification
-            // would be silently dropped by the staging's no-matching-row
-            // skip. recordCallProperty dedups on the full address key, so
-            // addresses V1 also carried are no-ops; same city+ZIP
-            // completeness rule as the V1 loop. Occupancy stays
-            // 'unknown' (rental only on the entry's own explicit signal)
-            // — the role staging right below fills/parks the classified
-            // occupancy through its own fences.
-            // Claim fence BEFORE the durable inserts (codex #3418 r14):
-            // staging's own fence stops the fill/card writes, but this
-            // persistence loop precedes it — a stalled worker reclaimed by
-            // a newer pass must not attach its obsolete extraction's
-            // addresses (and paid enrichment lookups) to the customer.
-            const persistClaimLive = v2RoleProp
-              ? await db('call_log').where({ id: call.id, processing_token: procToken }).first('id')
-              : null;
-            if (v2RoleProp && !persistClaimLive) {
-              logger.warn(`[property-role] V2 persistence skipped for ${maskSid(callSid)} — processing claim lost to a newer worker`);
+        // match the rows this very call created.
+        try {
+          const { stagePropertyRoleReview } = require('./property-role-proposals');
+          // V2 canonical extraction is the SOLE authority for the role
+          // classification when it ran (codex #3418 r1+r3): a valid-V2
+          // null means "the call didn't say", and the independently
+          // generated V1 values must not fill it in — per-field fallback
+          // let V1/V2 disagreement stage writes neither extractor fully
+          // supports. V1 supplies the roles ONLY when V2 is absent
+          // entirely; the same authority rule picks the additional-props
+          // list the staging reads (resolveCallAdditionalProperties
+          // prefers V1, so it is not used here).
+          const v2RoleProp = v2CanonicalExtraction?.property || null;
+          // Single-extractor coherence (codex #3418 r5): in V2 mode the
+          // MAIN entry's address comes from V2's own service_address, not
+          // the V1-canonical `extracted` row — pairing V1's address with
+          // V2's classification could label the property V1 named with a
+          // judgment V2 made about a different one.
+          const v2Addr = v2RoleProp?.service_address || null;
+          const roleView = v2RoleProp
+            ? {
+              address_line1: v2Addr?.street_line_1 || null,
+              address_line2: v2Addr?.street_line_2 || null,
+              city: v2Addr?.city || null,
+              // V2's own state (codex #3418 r24) — falling back to V1's
+              // would graft a disagreeing state onto the V2 premise.
+              state: v2Addr?.state || null,
+              zip: v2Addr?.postal_code || null,
+              // V2's classified type rides through as the same
+              // FAIL-CLOSED commercial veto the additional properties
+              // carry (codex #3418 r28) — a commercial/hoa main entry
+              // with a residence claim must be rejected even before the
+              // async lookup types the freshly created row.
+              property_type: v2RoleProp.property_type || null,
+              service_address_occupancy: v2RoleProp.service_address_occupancy || null,
+              service_address_is_primary_residence:
+                typeof v2RoleProp.service_address_is_primary_residence === 'boolean'
+                  ? v2RoleProp.service_address_is_primary_residence
+                  : null,
             }
-            if (v2RoleProp && persistClaimLive) {
-              const v2Persist = [
-                { ...roleView, is_rental: false },
-                ...roleAdditionalProps,
-              ];
-              // City+ZIP completeness is a SECONDARY-address rule (dedup
-              // key match). The customer's FIRST service address is
-              // recorded regardless of completeness — the V1 lane's
-              // exception (codex #3418 r10) — and it belongs to the FIRST
-              // entry that actually carries a street, wherever it sits
-              // (codex #3418 r18): an additional-properties-only
-              // extraction's first extra IS the addressless customer's
-              // first address, not a secondary.
-              let firstStreetPending = true;
-              for (const entry of v2Persist) {
-                const entryCity = String(entry.city || '').trim();
-                const entryZip = String(entry.zip || '').trim();
-                if (!String(entry.address_line1 || '').trim()) continue;
-                // The disputed premise waits for the conflict card (codex r32 P1).
-                if (disputedPremise(entry)) continue;
-                const firstAddressException = isFirstAddress && firstStreetPending;
-                firstStreetPending = false;
-                if (!firstAddressException && (!entryCity || !entryZip)) continue;
-                const recordedV2 = await customerProperties.recordCallProperty({
-                  customerId,
-                  address_line1: entry.address_line1,
-                  address_line2: entry.address_line2 || null,
-                  city: entryCity || null,
-                  // V2 sole authority: NEVER V1's state (codex r24) — a null
-                  // defaults to FL inside recordCallProperty, which is the
-                  // service area, not the other extractor's guess.
-                  state: entry.state || null,
-                  zip: entryZip || null,
-                  occupancyType: entry.is_rental ? 'rental_investment' : 'unknown',
-                  source: 'call_pipeline',
-                  // Per-write claim fence (codex #3418 r16): the pre-loop
-                  // check narrows the window; this makes EACH durable
-                  // insert atomic with the live claim (FOR UPDATE on the
-                  // call_log row inside the insert's own transaction).
-                  claimFence: { callLogId: call.id, procToken },
-                });
-                if (recordedV2?.claimLost) {
-                  logger.warn(`[property-role] V2 persistence aborted mid-loop for ${maskSid(callSid)} — processing claim lost to a newer worker`);
-                  break;
-                }
-                enqueueLookup(recordedV2);
-              }
-            }
-            const staged = await stagePropertyRoleReview({
-              db,
-              customerId,
-              callLogId: call.id,
-              extracted: roleView,
-              additionalProps: roleAdditionalProps,
-              extraction: v2Result?.extraction || { meta: { call_summary: extracted.call_summary || null } },
-              buildTriageItem,
-              // Claim fence (codex #3418 r13): staging verifies this
-              // token is still the live claim inside its locked trx, so
-              // a stalled worker reclaimed by a newer pass cannot fill
-              // occupancies or replace the card with obsolete proposals.
-              procToken,
-            });
-            if (staged.fills || staged.parked) {
-              logger.info(`[property-role] ${maskSid(callSid)}: ${staged.fills} occupancy fill(s)${staged.parked ? ' + review card parked' : ''}`);
-            }
-          } catch (roleErr) {
-            logger.warn(`[property-role] staging skipped for ${maskSid(callSid)}: ${roleErr.code || roleErr.name || 'db_error'}`);
+            : {
+              ...extracted,
+              address_line2: callUnit,
+              service_address_occupancy: extracted.service_address_occupancy || null,
+              service_address_is_primary_residence:
+                typeof extracted.service_address_is_primary_residence === 'boolean'
+                  ? extracted.service_address_is_primary_residence
+                  : null,
+            };
+          const roleAdditionalProps = v2RoleProp
+            ? require('../utils/extraction-compat').mapAdditionalPropertiesToLegacy(v2RoleProp.additional_properties)
+            : callAdditionalProps;
+          // Persist the V2 address set BEFORE matching (codex #3418 r6):
+          // the persistence loop above records `extracted` and the
+          // V1-preferred additional list, so when V1/V2 disagree a
+          // V2-only address has no durable row and its classification
+          // would be silently dropped by the staging's no-matching-row
+          // skip. recordCallProperty dedups on the full address key, so
+          // addresses V1 also carried are no-ops; same city+ZIP
+          // completeness rule as the V1 loop. Occupancy stays
+          // 'unknown' (rental only on the entry's own explicit signal)
+          // — the role staging right below fills/parks the classified
+          // occupancy through its own fences.
+          // Claim fence BEFORE the durable inserts (codex #3418 r14):
+          // staging's own fence stops the fill/card writes, but this
+          // persistence loop precedes it — a stalled worker reclaimed by
+          // a newer pass must not attach its obsolete extraction's
+          // addresses (and paid enrichment lookups) to the customer.
+          const persistClaimLive = v2RoleProp
+            ? await db('call_log').where({ id: call.id, processing_token: procToken }).first('id')
+            : null;
+          if (v2RoleProp && !persistClaimLive) {
+            logger.warn(`[property-role] V2 persistence skipped for ${maskSid(callSid)} — processing claim lost to a newer worker`);
           }
+          if (v2RoleProp && persistClaimLive) {
+            const v2Persist = [
+              { ...roleView, is_rental: false },
+              ...roleAdditionalProps,
+            ];
+            // City+ZIP completeness is a SECONDARY-address rule (dedup
+            // key match). The customer's FIRST service address is
+            // recorded regardless of completeness — the V1 lane's
+            // exception (codex #3418 r10) — and it belongs to the FIRST
+            // entry that actually carries a street, wherever it sits
+            // (codex #3418 r18): an additional-properties-only
+            // extraction's first extra IS the addressless customer's
+            // first address, not a secondary.
+            let firstStreetPending = true;
+            for (const entry of v2Persist) {
+              const entryCity = String(entry.city || '').trim();
+              const entryZip = String(entry.zip || '').trim();
+              if (!String(entry.address_line1 || '').trim()) continue;
+              // The disputed premise waits for the conflict card (codex r32 P1).
+              if (disputedPremise(entry)) continue;
+              const firstAddressException = isFirstAddress && firstStreetPending;
+              firstStreetPending = false;
+              if (!firstAddressException && (!entryCity || !entryZip)) continue;
+              const recordedV2 = await customerProperties.recordCallProperty({
+                customerId,
+                address_line1: entry.address_line1,
+                address_line2: entry.address_line2 || null,
+                city: entryCity || null,
+                // V2 sole authority: NEVER V1's state (codex r24) — a null
+                // defaults to FL inside recordCallProperty, which is the
+                // service area, not the other extractor's guess.
+                state: entry.state || null,
+                zip: entryZip || null,
+                occupancyType: entry.is_rental ? 'rental_investment' : 'unknown',
+                source: 'call_pipeline',
+                // Per-write claim fence (codex #3418 r16): the pre-loop
+                // check narrows the window; this makes EACH durable
+                // insert atomic with the live claim (FOR UPDATE on the
+                // call_log row inside the insert's own transaction).
+                claimFence: { callLogId: call.id, procToken },
+              });
+              if (recordedV2?.claimLost) {
+                logger.warn(`[property-role] V2 persistence aborted mid-loop for ${maskSid(callSid)} — processing claim lost to a newer worker`);
+                break;
+              }
+              enqueueLookup(recordedV2);
+            }
+          }
+          const staged = await stagePropertyRoleReview({
+            db,
+            customerId,
+            callLogId: call.id,
+            extracted: roleView,
+            additionalProps: roleAdditionalProps,
+            extraction: v2Result?.extraction || { meta: { call_summary: extracted.call_summary || null } },
+            buildTriageItem,
+            // Claim fence (codex #3418 r13): staging verifies this
+            // token is still the live claim inside its locked trx, so
+            // a stalled worker reclaimed by a newer pass cannot fill
+            // occupancies or replace the card with obsolete proposals.
+            procToken,
+          });
+          if (staged.fills || staged.parked) {
+            logger.info(`[property-role] ${maskSid(callSid)}: ${staged.fills} occupancy fill(s)${staged.parked ? ' + review card parked' : ''}`);
+          }
+        } catch (roleErr) {
+          logger.warn(`[property-role] staging skipped for ${maskSid(callSid)}: ${roleErr.code || roleErr.name || 'db_error'}`);
         }
       } catch (e) {
         if (e.claimLost) {
@@ -17433,8 +17435,7 @@ const CallRecordingProcessor = {
           logger.warn(`[customer-properties] call-pipeline write skipped for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`);
         }
       }
-    } else if (process.env.GATE_CUSTOMER_PROPERTIES === 'true' && customerId
-      && require('../config/feature-gates').gateEnvValue('GATE_CALL_PROPERTY_ROLE')) {
+    } else if (process.env.GATE_CUSTOMER_PROPERTIES === 'true' && customerId) {
       // Reprocess produced a valid, non-terminal extraction with NO service
       // street in EITHER extractor (codex #3418 r16): the property block is
       // skipped, so staging's no-signal supersede never runs — an open
@@ -21169,8 +21170,7 @@ const CallRecordingProcessor = {
               // property the canonical persistence path rejected. A
               // V2-null main street falls back to the on-file address
               // inside the resolver, same as V1 mode.
-              const bookingV2Authority = require('../config/feature-gates').gateEnvValue('GATE_CALL_PROPERTY_ROLE')
-                && !!v2CanonicalExtraction?.property;
+              const bookingV2Authority = !!v2CanonicalExtraction?.property;
               const bookingSvcAddr = bookingV2Authority
                 ? (v2CanonicalExtraction.property.service_address || null)
                 : null;
@@ -26090,7 +26090,7 @@ const CallRecordingProcessor = {
 
       // A callback once classified spam that this pass settled on any other
       // verdict gives the parent voicemail back what the spam verdict closed
-      // (settleParentForCallbackVerdict, dark GATE_CALLBACK_SPAM_CLOSES_PARENT).
+      // (settleParentForCallbackVerdict).
       await settleParentForCallbackVerdict(call, { callSid, procGeneration, status: finalStatus });
 
       // Reschedule apply (applyCallRescheduleStep): an existing customer's

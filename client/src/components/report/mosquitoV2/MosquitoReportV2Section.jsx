@@ -21,6 +21,7 @@ import {
   MosquitoNextStep,
   MosquitoOutlook,
 } from './MosquitoReportV2';
+import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
 
 export default function MosquitoReportV2Section({ data, print = false, token = null, mode = 'live', pressureTrendSlot = null, reportSections = null, nextVisitLabel = null }) {
   if (!data) return null;
@@ -38,8 +39,13 @@ export default function MosquitoReportV2Section({ data, print = false, token = n
         pressureTrendSlot={pressureTrendSlot}
         reportSections={reportSections}
         nextVisitLabel={nextVisitLabel}
+        protectionStreak={data.protectionStreak}
+        techCareCard={data.techCareCard}
       />
       {data.primaryMove ? <MosquitoNextStep primaryMove={data.primaryMove} /> : null}
+      {data.fourteenDayTimeline?.length ? (
+        <FourteenDayTimeline stages={data.fourteenDayTimeline} print={print} />
+      ) : null}
       {data.outlook ? <MosquitoOutlook outlook={data.outlook} /> : null}
     </div>
   );

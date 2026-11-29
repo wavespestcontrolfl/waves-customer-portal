@@ -570,7 +570,6 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       });
 
       await PipelineManager.onEvent(customer.id, 'lead_created');
-      await LeadScorer.calculateScore(customer.id);
     }
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
@@ -679,6 +678,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             customerId: customer.id,
             serviceInterest: serviceInterest || null,
           });
+          await LeadScorer.calculateScore(customer.id);
         }
       } catch (attachErr) {
         logger.warn(`[lead-webhook] existing-customer prefill attach failed: ${attachErr.message}`);
@@ -1070,6 +1070,17 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         }
       } catch (askErr) {
         logger.error(`Lead clarify ask failed: ${askErr.message}`);
+      }
+    }
+
+    // Score after the draft estimate, leads row (service_interest, urgency),
+    // and customers.lead_service_interest are persisted so new web leads get
+    // their real urgency and Tech #2 pest-route priority.
+    if (customer?.id) {
+      try {
+        await LeadScorer.calculateScore(customer.id);
+      } catch (scoreErr) {
+        logger.warn(`[lead-webhook] lead score failed for ${customer.id}: ${scoreErr.message}`);
       }
     }
 

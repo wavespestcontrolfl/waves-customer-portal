@@ -158,3 +158,57 @@ describe('findPostalGeoTargets', () => {
     expect(await GoogleAds.findPostalGeoTargets(['34202'])).toBeNull();
   });
 });
+
+describe('syncCampaignZipTargets', () => {
+  beforeEach(() => {
+    mockCustomer.mutateResources = jest.fn().mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete mockCustomer.mutateResources;
+  });
+
+  test('creates new LOCATION targets before removing old criteria in one mutate call', async () => {
+    const out = await GoogleAds.syncCampaignZipTargets('9000000001', {
+      addGeoIds: ['9012002', '9012002'],
+      removeResourceNames: ['customers/1234567890/campaignCriteria/9000000001~9012777'],
+    });
+    expect(out).toEqual({ ok: true, added: 1, removed: 1 });
+    expect(mockCustomer.mutateResources).toHaveBeenCalledTimes(1);
+    expect(mockCustomer.mutateResources).toHaveBeenCalledWith([
+      {
+        entity: 'campaign_criterion',
+        operation: 'create',
+        resource: {
+          campaign: 'customers/1234567890/campaigns/9000000001',
+          negative: false,
+          location: { geo_target_constant: 'geoTargetConstants/9012002' },
+        },
+      },
+      {
+        entity: 'campaign_criterion',
+        operation: 'remove',
+        resource: 'customers/1234567890/campaignCriteria/9000000001~9012777',
+      },
+    ]);
+  });
+
+  test('no-ops immediately when both addGeoIds and removeResourceNames are empty', async () => {
+    const out = await GoogleAds.syncCampaignZipTargets('9000000001', { addGeoIds: [], removeResourceNames: [] });
+    expect(out).toEqual({ ok: true, added: 0, removed: 0 });
+    expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+  });
+
+  test('refuses invalid campaign id, geo id, or criterion resource name before mutating', async () => {
+    expect(await GoogleAds.syncCampaignZipTargets('bad-id', { addGeoIds: ['9012002'] })).toBeNull();
+    expect(await GoogleAds.syncCampaignZipTargets('9000000001', { addGeoIds: ['geoTargetConstants/1'] })).toBeNull();
+    expect(await GoogleAds.syncCampaignZipTargets('9000000001', { removeResourceNames: ['invalid-resource'] })).toBeNull();
+    expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+  });
+
+  test('returns null and logs on API error without throwing', async () => {
+    mockCustomer.mutateResources.mockRejectedValueOnce(new Error('mutate refused'));
+    const out = await GoogleAds.syncCampaignZipTargets('9000000001', { addGeoIds: ['9012002'] });
+    expect(out).toBeNull();
+    expect(logger.error).toHaveBeenCalledWith('[google-ads] syncCampaignZipTargets failed: mutate refused');
+  });
+});

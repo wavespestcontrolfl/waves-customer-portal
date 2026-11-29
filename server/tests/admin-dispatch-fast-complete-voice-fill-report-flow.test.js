@@ -14,8 +14,7 @@
  *
  *  Both also take a specialty visit whose own record the sheet reads from the
  *  note (a lane or a typed form: bed bug, cockroach, flea, mosquito, ...), with
- *  the three more ways its rows offer, and a lawn re-service (its own catalog and ways), while its own
- *  gate GATE_LAWN_RESERVICE_FAST_COMPLETE is on.
+ *  the three more ways its rows offer, and a lawn re-service (its own catalog and ways).
  *
  *  Neither audit line carries a word the tech said.
  */
@@ -114,7 +113,6 @@ const everythingLogged = () => ['info', 'warn', 'error', 'debug'].flatMap((level
 
 describe('report flow voice fill', () => {
   const savedGate = process.env.GATE_FAST_COMPLETE_VOICE_FILL;
-  const savedLawnGate = process.env.GATE_LAWN_RESERVICE_FAST_COMPLETE;
   beforeEach(() => {
     process.env.GATE_FAST_COMPLETE_VOICE_FILL = 'true';
     mockDbCurrent = dbWithOwner('tech-1');
@@ -128,7 +126,6 @@ describe('report flow voice fill', () => {
   });
   afterEach(() => {
     if (savedGate === undefined) delete process.env.GATE_FAST_COMPLETE_VOICE_FILL; else process.env.GATE_FAST_COMPLETE_VOICE_FILL = savedGate;
-    if (savedLawnGate === undefined) delete process.env.GATE_LAWN_RESERVICE_FAST_COMPLETE; else process.env.GATE_LAWN_RESERVICE_FAST_COMPLETE = savedLawnGate;
     mockDbCurrent = null;
     jest.clearAllMocks();
   });
@@ -345,7 +342,6 @@ describe('report flow voice fill', () => {
       });
     };
     beforeEach(() => {
-      process.env.GATE_LAWN_RESERVICE_FAST_COMPLETE = 'true';
       lawnVisit();
       callAnthropic.mockResolvedValue({ ok: true, json: {
         ...MODEL_ANSWER,
@@ -443,7 +439,6 @@ describe('report flow voice fill', () => {
     });
 
     test.each([
-      ['its own gate is off', () => { delete process.env.GATE_LAWN_RESERVICE_FAST_COMPLETE; }],
       ['the sheet cannot take the visit', () => buildLawnReserviceFastContext.mockResolvedValue({ ok: true, eligible: false, reason: 'visit_closed' })],
       ['it is another lawn visit', () => buildLawnReserviceFastContext.mockResolvedValue({ ok: false, reason: 'not_lawn_re_service' })],
     ])('%s: refused (409) before any model call', async (_name, arrange) => {

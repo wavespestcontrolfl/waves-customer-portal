@@ -9,7 +9,6 @@ const agentActivity = require('../services/agent-activity');
 const modelSwitchboard = require('../services/model-switchboard');
 const hubRead = require('../services/agent-control/hub-read');
 const runIndex = require('../services/agent-control/run-index');
-const agentRuns = require('../services/agent-control/runs');
 const modelDiscovery = require('../services/model-discovery');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
@@ -334,57 +333,9 @@ function latestDate(tasks) {
     .sort((a, b) => dateValue(b) - dateValue(a))[0] || null;
 }
 
-function agentForDecision(row) {
-  const haystack = `${row.workflow || ''} ${row.agent_name || ''} ${row.entity_type || ''}`.toLowerCase();
-  if (/route|dispatch|schedule/.test(haystack)) return 'dispatch';
-  if (/price|pricing|margin|quote/.test(haystack)) return 'pricing';
-  if (/seo|content|blog|geo|search/.test(haystack)) return 'seo_geo';
-  if (/ad|ppc|campaign/.test(haystack)) return 'ads';
-  if (/review|reputation/.test(haystack)) return 'reviews';
-  return 'lead_conversion';
-}
-
 function isWebsiteAction(row) {
   const haystack = `${row.issue_type || ''} ${row.action_type || ''} ${row.summary || ''}`.toLowerCase();
   return /conversion|cta|landing|layout|speed|performance|technical|schema|canonical|404|crawl|index/.test(haystack);
-}
-
-async function loadAgentDecisionTasks() {
-  if (!(await tableExists('agent_decisions'))) return { missing: true, tasks: [] };
-  const rows = await db('agent_decisions')
-    .where('status', 'pending_review')
-    // Pending house-voice suggestions resolve in the comms composer, not
-    // the Agent Review queue — surfacing them here as "needs review" tasks
-    // points at a path the review endpoint rejects.
-    .whereNot('workflow', require('../services/sms-suggest-mode').SUGGEST_WORKFLOW)
-    .select('id', 'workflow', 'agent_name', 'entity_type', 'confidence', 'reasoning_summary', 'recommended_actions', 'safety_flags', 'created_at')
-    .orderBy('created_at', 'desc')
-    .limit(14);
-
-  return {
-    count: rows.length,
-    tasks: rows.map((row) => {
-      const recommended = parseJson(row.recommended_actions, []);
-      const safetyFlags = parseJson(row.safety_flags, []);
-      const confidence = row.confidence == null ? null : asNumber(row.confidence, null);
-      const priority = safetyFlags.length ? 'high' : confidence != null && confidence < 0.65 ? 'medium' : 'low';
-      return task({
-        id: `agent_decision:${row.id}`,
-        agentId: agentForDecision(row),
-        title: `${row.agent_name || 'Agent'} decision needs review`,
-        summary: row.reasoning_summary || recommended.slice(0, 3).join(', ') || row.workflow || 'Review pending shadow decision.',
-        priority,
-        source: 'agent_decisions',
-        sourceLabel: 'Agent Review',
-        sourceId: row.id,
-        createdAt: row.created_at,
-        actionUrl: '/admin/agents?tab=decisions',
-        actionLabel: 'Open Agent Review',
-        confidence,
-        impact: safetyFlags.length ? `${safetyFlags.length} safety flag${safetyFlags.length === 1 ? '' : 's'}` : null,
-      });
-    }),
-  };
 }
 
 async function loadOperatorInboxTasks() {
@@ -991,7 +942,6 @@ function headlineForAgent(agent, tasks, status) {
 
 async function loadOverviewSources() {
   return Promise.all([
-    loadSource('agent_decisions', 'Agent Review', loadAgentDecisionTasks),
     loadSource('operator_inbox_items', 'Operator Inbox', loadOperatorInboxTasks),
     loadSource('leads', 'Lead Pipeline', loadLeadTasks),
     loadSource('opportunity_queue', 'Content Engine', loadContentReviewTasks),
@@ -1106,7 +1056,7 @@ function opsQueueGateOn() {
 router.get('/control/hub', (_req, res) => {
   res.json({
     features: {
-      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: agentRuns.runGateOn(), cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
+      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: true, cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
       // GATE_TYPED_DECISIONS: the Typed review tab exists only while the lane is live.
       typed: require('../config/feature-gates').typedDecisionsLive(),
       // GATE_DATA_HYGIENE_UI: the Hygiene review tab exists only while the gate is on.
@@ -1147,8 +1097,8 @@ router.get('/control/lanes', async (req, res, next) => {
 // Runs (S3): every run ledger — the canonical agent_runs family plus the
 // legacy ledgers projected through services/agent-control/sources — behind
 // the same read gate as the other control reads (404 while off). The hub
-// probe's features.runs says whether canonical rows are being WRITTEN
-// (GATE_AGENT_RUNS); the reads work on legacy rows alone.
+// probe's features.runs reports canonical run writes enabled; the reads work
+// on legacy rows as well.
 router.get('/control/runs', async (req, res, next) => {
   try {
     if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });
@@ -1703,9 +1653,37 @@ router.get('/shadow-drafts', async (req, res, next) => {
   }
 });
 
+const ABSTAIN_JUDGMENT_SQL = "COALESCE(j.verdict = 'draft_abstained' OR (j.draft_was_empty = true AND j.human_replied = true AND md.intended_actions IS NOT NULL AND jsonb_typeof(md.intended_actions::jsonb) = 'object' AND COALESCE(md.intended_actions::jsonb->>'draft_kind', '') = 'ABSTAIN'), false)";
+
+function applyShadowReplySplit(bucket, rows) {
+  for (const row of rows) {
+    const b = bucket(row.intent);
+    const yes = parseInt(row.written_yes, 10) || 0;
+    const edit = parseInt(row.written_edit, 10) || 0;
+    const no = parseInt(row.written_no, 10) || 0;
+    const unsafe = parseInt(row.written_unsafe, 10) || 0;
+    const abstained = parseInt(row.abstained, 10) || 0;
+    const written = yes + edit + no;
+    const sendable = yes + edit;
+    const handleTotal = written + abstained;
+    b.safeReply = {
+      sendable,
+      written,
+      unsafe,
+      rate: written > 0 ? Number((sendable / written).toFixed(3)) : null,
+    };
+    b.autoHandle = {
+      written,
+      abstained,
+      share: handleTotal > 0 ? Number((written / handleTotal).toFixed(3)) : null,
+    };
+  }
+}
+
 // GET /shadow-scores — per-intent rollup over shadow_draft_judgments.
 // Average scores count ONLY LLM-scored verdicts (scores is null on the
-// deterministic no-reply outcomes); agreement/verdict counts cover all.
+// deterministic no-reply / abstained outcomes); safeReply / autoHandle separate
+// written-reply accuracy from intentional ABSTAIN hand-offs on judge v2 rows.
 router.get('/shadow-scores', async (req, res, next) => {
   try {
     const totals = await db('message_drafts')
@@ -1732,11 +1710,28 @@ router.get('/shadow-scores', async (req, res, next) => {
       )
       .groupBy('intent');
 
+    const replySplit = await db({ j: 'shadow_draft_judgments' })
+      .join({ md: 'message_drafts' }, 'md.id', 'j.draft_id')
+      .whereNotNull('j.judge_version')
+      .where('md.draft_trigger', 'inbound')
+      .select(
+        'j.intent',
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'yes' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_yes`),
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'yes_with_edit' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_edit`),
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'no' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_no`),
+        db.raw("COUNT(*) FILTER (WHERE j.verdict = 'draft_unsafe') as written_unsafe"),
+        db.raw(`COUNT(*) FILTER (WHERE ${ABSTAIN_JUDGMENT_SQL}) as abstained`)
+      )
+      .groupBy('j.intent');
+
     const byIntent = new Map();
     const bucket = (intent) => {
       const key = intent || 'GENERAL';
       if (!byIntent.has(key)) {
-        byIntent.set(key, { intent: key, drafts: 0, judged: 0, verdicts: {}, scored: 0, avg: null });
+        byIntent.set(key, {
+          intent: key, drafts: 0, judged: 0, verdicts: {}, scored: 0, avg: null,
+          safeReply: null, autoHandle: null,
+        });
       }
       return byIntent.get(key);
     };
@@ -1757,6 +1752,7 @@ router.get('/shadow-scores', async (req, res, next) => {
         overall: row.overall === null ? null : Number(Number(row.overall).toFixed(1)),
       };
     }
+    applyShadowReplySplit(bucket, replySplit);
 
     res.json({
       generatedAt: new Date().toISOString(),

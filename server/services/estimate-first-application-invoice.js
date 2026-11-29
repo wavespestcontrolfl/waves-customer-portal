@@ -509,10 +509,14 @@ async function itemizeFirstApplicationDiscounts({ estimateId, customerId, schedu
 
 // Recognizes a negative itemized estimate-discount line emitted on a first-application
 // invoice (firstApplicationDiscountLines / labeled manual discount itemization).
-// Rejects deposit_credit lines, catalog line-item discounts (discount_id/discount_for),
-// and any positive, negative-quantity, or non-finite line so office-edited charges fail closed.
+// Rejects deposit_credit lines, first_visit_discount lines (once-per-estimate ledger
+// claims that a prepay switch does not transfer), catalog line-item discounts
+// (discount_id/discount_for), and any positive, negative-quantity, or non-finite line
+// so office-edited charges fail closed.
 function isRecognizedAcceptDiscountLine(li) {
-  if (!li || li._kind !== 'discount' || String(li.category || '') === 'deposit_credit') return false;
+  if (!li || li._kind !== 'discount') return false;
+  const cat = String(li.category || '');
+  if (cat === 'deposit_credit' || cat === 'first_visit_discount') return false;
   if (li.discount_id || li.discount_for) return false;
   const qty = li.quantity != null ? Number(li.quantity) : 1;
   if (!Number.isFinite(qty) || qty <= 0) return false;

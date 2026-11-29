@@ -940,6 +940,9 @@ async function assertUnvoidRowShape(current) {
   if (invoiceHasDepositCreditLine(current)) {
     throw new Error("Cannot unvoid — the deposit credit on this invoice was returned to the customer's deposit when it was voided; create a replacement invoice so the credit re-applies cleanly");
   }
+  if (require("./estimate-first-visit-discount").invoiceHasFirstVisitDiscountLine(current)) {
+    throw new Error("Cannot unvoid — the first-visit discount on this invoice was released when it was voided; create a replacement invoice so the discount re-applies cleanly");
+  }
   // A voided invoice still carrying the annual-coverage settlement stamp was settled as NON-CASH coverage before the void — its
   // paid/prepaid stamps and 'annual_prepay_covered' follow-up stop are retained, and the coverage reopen path ignores
   // non-'prepaid' rows. Restoring this shape would make a covered charge collectible with reminders permanently suppressed
@@ -6254,6 +6257,8 @@ async function voidLockedCancelledServiceInvoice(trx, locked, { refusedSendClean
   // billing.
   const { restoreDepositCreditForVoidedInvoice } = require("./estimate-deposits");
   await restoreDepositCreditForVoidedInvoice({ invoice: voidedInvoice, trx });
+  const { releaseFirstVisitDiscountForVoidedInvoice } = require("./estimate-first-visit-discount");
+  await releaseFirstVisitDiscountForVoidedInvoice({ invoice: voidedInvoice, trx });
   // Return any auto-applied account credit too (a partially credit-
   // covered collectible invoice for a cancelled service).
   const { restoreAccountCreditForVoidedInvoice } = require("./customer-credit");
@@ -8144,12 +8149,20 @@ const InvoiceService = {
     };
 
     let sourceEstimateId = null;
+    let firstVisitDiscountEligibleVisit = false;
     if (!skipDepositCredit && sr.scheduled_service_id) {
       try {
         const ss = await db("scheduled_services")
           .where({ id: sr.scheduled_service_id })
-          .first("source_estimate_id");
+          .first("source_estimate_id", "is_recurring", "is_callback", "recurring_parent_id");
         sourceEstimateId = ss?.source_estimate_id || null;
+        if (!sourceEstimateId && ss?.recurring_parent_id) {
+          const parentSs = await db("scheduled_services")
+            .where({ id: ss.recurring_parent_id })
+            .first("source_estimate_id");
+          sourceEstimateId = parentSs?.source_estimate_id || null;
+        }
+        firstVisitDiscountEligibleVisit = ss?.is_recurring === true && !ss?.is_callback;
       } catch (err) {
         logger.warn(
           `[invoice] source-estimate lookup failed for service ${serviceRecordId}: ${err.message}`,
@@ -8198,15 +8211,38 @@ const InvoiceService = {
               refusal.status = 409;
               throw refusal;
             }
+            const FirstVisitDiscount = require("./estimate-first-visit-discount");
+            const pendingFirstVisit = firstVisitDiscountEligibleVisit
+              ? await FirstVisitDiscount.pendingFirstVisitDiscount(sourceEstimateId, trx)
+              : null;
+            const createLineItems = Array.isArray(createParams.lineItems) ? [...createParams.lineItems] : createParams.lineItems;
+            const fvdLine = pendingFirstVisit && Array.isArray(createLineItems)
+              ? FirstVisitDiscount.firstVisitDiscountLine(
+                pendingFirstVisit,
+                FirstVisitDiscount.lineItemsNetSubtotal(createLineItems),
+                sourceEstimateId,
+              )
+              : null;
+            if (fvdLine) createLineItems.push(fvdLine);
             // Request the full unapplied balance; create() caps it against
             // its own post-discount, after-tax total (a pre-discount cap
             // here consumed ledger dollars the discounted invoice never
             // reflected) and reports the effective amount back.
             const created = await this.create({
               ...createParams,
+              ...(Array.isArray(createLineItems) ? { lineItems: createLineItems } : {}),
               database: trx,
               depositCredit: depositCredit ? { amount: depositCredit.amount, estimateId: sourceEstimateId } : null,
             });
+            if (created?.id && fvdLine) {
+              await FirstVisitDiscount.claimFirstVisitDiscount({
+                estimateId: sourceEstimateId,
+                invoiceId: created.id,
+                amount: Math.abs(fvdLine.unit_price),
+                label: fvdLine.description,
+                trx,
+              });
+            }
             await settleRetention(created, trx);
             const effective = Number(created?.applied_deposit_credit) || 0;
             if (created?.id && effective > 0) {
@@ -12197,6 +12233,8 @@ const InvoiceService = {
         });
       const { restoreDepositCreditForVoidedInvoice } = require("./estimate-deposits");
       await restoreDepositCreditForVoidedInvoice({ invoice: updated, trx });
+      const { releaseFirstVisitDiscountForVoidedInvoice } = require("./estimate-first-visit-discount");
+      await releaseFirstVisitDiscountForVoidedInvoice({ invoice: updated, trx });
       // Return any auto-applied/prepaid account credit to the customer's balance
       // so voiding a credit-covered invoice never strands the credit.
       const { restoreAccountCreditForVoidedInvoice } = require("./customer-credit");

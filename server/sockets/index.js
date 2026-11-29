@@ -83,11 +83,21 @@ function disconnectSocket(socket, reason = 'credential_revoked') {
   return true;
 }
 
-function disconnectMatchingStaffSockets(io, technicianId, reason = 'credential_revoked') {
+// `session` ({ issuedAt, expiresAt } from the departing JWT) narrows the sweep
+// to the sockets opened with that one token, so signing out on one device
+// leaves the account's other sessions live. Without it the sweep is
+// account-wide (credential revocations, logout-all).
+function sameStaffSession(socket, session) {
+  if (!session) return true;
+  if (!Number.isInteger(session.issuedAt) || !Number.isInteger(session.expiresAt)) return false;
+  return socket.staffTokenIssuedAt === session.issuedAt && socket.staffTokenExpiresAt === session.expiresAt;
+}
+
+function disconnectMatchingStaffSockets(io, technicianId, reason = 'credential_revoked', session = null) {
   if (!io || !technicianId) return 0;
   let disconnected = 0;
   for (const socket of io.sockets?.sockets?.values?.() || []) {
-    if (isStaffSocket(socket) && String(socket.userId) === String(technicianId)) {
+    if (isStaffSocket(socket) && String(socket.userId) === String(technicianId) && sameStaffSession(socket, session)) {
       if (disconnectSocket(socket, reason)) disconnected += 1;
     }
   }
@@ -96,8 +106,8 @@ function disconnectMatchingStaffSockets(io, technicianId, reason = 'credential_r
 
 // Credential mutations call this after commit for immediate local-replica
 // revocation. Periodic DB checks bound exposure on other replicas.
-function disconnectStaffSockets(technicianId, reason = 'credential_revoked') {
-  return disconnectMatchingStaffSockets(_io, technicianId, reason);
+function disconnectStaffSockets(technicianId, reason = 'credential_revoked', session = null) {
+  return disconnectMatchingStaffSockets(_io, technicianId, reason, session);
 }
 
 async function revalidateStaffSocket(socket) {

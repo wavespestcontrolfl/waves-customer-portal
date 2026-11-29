@@ -46,9 +46,8 @@ const { CTA_REQUEST_SOURCES } = require('../services/cta-service-request');
 const FIXTURES = path.join(__dirname, 'fixtures', 'portal-chat-open');
 const read = (name) => fs.readFileSync(path.join(FIXTURES, name), 'utf8');
 const OTHER_GATES = [
-  'GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_VISIT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE', 'GATE_PORTAL_CHAT_RESERVICE_LAWN',
-  'GATE_PORTAL_CHAT_EMAIL_CHANGE', 'GATE_RESERVICE_SELF_SERVE', 'GATE_RESERVICE_STREAMLINE', 'GATE_RESERVICE_PHOTOS',
-  'GATE_RESERVICE_DETAILS_REQUIRED', 'GATE_AI_CONTENT_REPORT', 'GATE_CANCEL_FLOW_V2',
+  'GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE', 'GATE_RESERVICE_SELF_SERVE', 'GATE_RESERVICE_STREAMLINE',
+  'GATE_VISIT_PREP_PHOTOS', 'GATE_AI_CONTENT_REPORT', 'GATE_CANCEL_FLOW_V2',
 ];
 const OPEN = 'GATE_PORTAL_CHAT_OPEN';
 const conversation = {
@@ -202,7 +201,7 @@ describe('gate on: the prompt and the tools', () => {
   test('the tool list adds request_quote and request_move before escalate, and escalate gains say', () => {
     const names = (flags) => portalToolsFor(flags).map((t) => t.name);
     expect(names({ open: true }).slice(-3)).toEqual(['request_quote', 'request_move', 'escalate']);
-    expect(names({})).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'escalate']);
+    expect(names({})).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'request_email_change', 'escalate']);
     const escalate = portalToolsFor({ open: true }).at(-1);
     expect(escalate.input_schema.properties.say.type).toBe('string');
     expect(escalate.input_schema.required).toEqual(['reason', 'topic']);
@@ -711,7 +710,6 @@ describe('escalate under the gate', () => {
   });
 
   test('a confirmed email change keeps its own bell and row', async () => {
-    process.env.GATE_PORTAL_CHAT_EMAIL_CHANGE = 'true';
     const result = await assistant.escalate(conversation, 'yes', 'Customer confirmed a new email address in portal chat', {
       topic: 'account_change', newEmail: 'new@example.com', open: true,
     });

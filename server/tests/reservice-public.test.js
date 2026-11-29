@@ -14,7 +14,7 @@ jest.mock('../services/logger', () => ({
 
 // Gate switchboard — reservice code lazy-requires feature-gates per call, so
 // flipping this map flips the gate per test.
-const gateState = { reserviceSelfServe: true, selfBooking: true, bookingCustomersOnly: false, reservicePestChips: false };
+const gateState = { reserviceSelfServe: true, selfBooking: true, bookingCustomersOnly: false };
 jest.mock('../config/feature-gates', () => ({
   ...jest.requireActual('../config/feature-gates'),
   isEnabled: jest.fn((name) => (name in gateState ? gateState[name] : true)),
@@ -31,11 +31,8 @@ jest.mock('../config/feature-gates', () => ({
   // canonical reader; off here — it only ever runs behind
   // bookInsertionOffersLive() anyway (also off).
   bookArrivalGraceLive: jest.fn(() => false),
-  // GATE_RESERVICE_DETAILS_REQUIRED canonical reader, driven by gateState.
-  reserviceDetailsRequiredLive: jest.fn(() => gateState.reserviceDetailsRequired === true),
-  // GATE_RESERVICE_PHOTOS canonical reader (already ANDed with
-  // GATE_VISIT_PREP_PHOTOS in the real module), driven by gateState.
-  reservicePhotosLive: jest.fn(() => gateState.reservicePhotos === true),
+  // GATE_VISIT_PREP_PHOTOS canonical reader, driven by gateState.
+  visitPrepPhotosLive: jest.fn(() => gateState.visitPrepPhotos === true),
   // GATE_RESERVICE_FOLD_LINK canonical reader, driven by gateState.
   reserviceFoldLinkLive: jest.fn(() => gateState.reserviceFoldLink === true),
 }));
@@ -128,7 +125,6 @@ afterEach(() => {
   for (const key of Object.keys(firstResults)) delete firstResults[key];
   for (const key of Object.keys(listResults)) delete listResults[key];
   gateState.reserviceSelfServe = true;
-  gateState.reservicePestChips = false;
 });
 
 describe('lane classification', () => {
@@ -241,7 +237,7 @@ describe('reservice-public token + booking window', () => {
     expect(bookingRange({ advance_days_min: 1, advance_days_max: 14 }, NOW))
       .toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-16' });
     expect(bookingRange({}, NOW))
-      .toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-16' });
+      .toEqual({ rangeFrom: '2026-07-02', rangeTo: '2026-07-16' });
   });
 
   test('AI search opts clamp BOTH ends to the booking window — no 90-day reach', () => {
@@ -425,7 +421,7 @@ test.each([[['pest'], 'pest_control'], [['lawn'], 'lawn_care'], [['pest', 'lawn'
   },
 );
 
-test('re-service availability opts every buildAvailabilityForCustomer call into the reservice rank profile (GATE_RESERVICE_RANK_AFTER_NEW)', async () => {
+test('re-service availability opts every buildAvailabilityForCustomer call into the reservice rank profile', async () => {
   // buildAvailabilityForCustomer is the ONE shared helper behind browse (GET),
   // find-slots, the commit-time single-day revalidation, and both SLOT_TAKEN
   // refreshes — passing rankProfile here covers every one of them.
@@ -567,7 +563,7 @@ describe('selected-lane availability for a customer with both plans', () => {
   });
 });
 
-describe('GATE_RESERVICE_PEST_CHIPS', () => {
+describe('reservice pest chips', () => {
   const POST_SLOT_DATE = etDateString(addETDays(new Date(), 3));
   let config;
   let build;
@@ -625,15 +621,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     }
   }
 
-  test('gate off: GET carries no pestChoices key', async () => {
-    gateState.reservicePestChips = false;
-    const res = await callHandler(getHandler(), { params: { token: 'a'.repeat(64) }, query: {} });
-    const payload = res.json.mock.calls[0][0];
-    expect(payload).not.toHaveProperty('pestChoices');
-  });
-
-  test('gate on: GET includes pestChoices for both eligible/bookable lanes', async () => {
-    gateState.reservicePestChips = true;
+  test('GET includes pestChoices for both eligible/bookable lanes', async () => {
     const res = await callHandler(getHandler(), { params: { token: 'a'.repeat(64) }, query: {} });
     const payload = res.json.mock.calls[0][0];
     expect(Object.keys(payload.pestChoices).sort()).toEqual(['lawn', 'pest']);
@@ -641,25 +629,14 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     expect(payload.pestChoices.lawn.map((c) => c.key)).toEqual(['weeds', 'lawn_insects', 'brown_patches', 'other']);
   });
 
-  test('gate on: pestChoices is limited to the customer\'s eligible lanes (pest-only coverage)', async () => {
-    gateState.reservicePestChips = true;
+  test('pestChoices is limited to the customer\'s eligible lanes (pest-only coverage)', async () => {
     listResults['scheduled_services as s'] = [{ category: 'pest_control', service_type: 'General Pest Control' }];
     const res = await callHandler(getHandler(), { params: { token: 'a'.repeat(64) }, query: {} });
     const payload = res.json.mock.calls[0][0];
     expect(Object.keys(payload.pestChoices)).toEqual(['pest']);
   });
 
-  test('gate off: POST ignores posted pests — legacy customer_notes, pests dropped from the callbackVisit', async () => {
-    gateState.reservicePestChips = false;
-    const arg = await postAndCapture({
-      date: POST_SLOT_DATE, start_time: '09:00', lane: 'pest', details: 'ants back', pests: ['ants', 'roaches'],
-    });
-    expect(arg.customer_notes).toBe('Re-service request: ants back');
-    expect(arg.callbackVisit.customerRequest).toEqual({ text: 'ants back', source: 'picker', pests: null });
-  });
-
-  test('gate on: normalizes pests for the chosen lane, drops invalid/wrong-lane keys, and formats customer_notes with details', async () => {
-    gateState.reservicePestChips = true;
+  test('normalizes pests for the chosen lane, drops invalid/wrong-lane keys, and formats customer_notes with details', async () => {
     const arg = await postAndCapture({
       date: POST_SLOT_DATE, start_time: '09:00', lane: 'pest', details: 'ants are back',
       // 'weeds' is a lawn-only key, 'made_up' is not a real key — both dropped.
@@ -667,20 +644,6 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
     expect(arg.callbackVisit.customerRequest).toEqual({ text: 'ants are back', source: 'picker', pests: ['ants', 'wasps'] });
     expect(arg.customer_notes).toBe('Re-service request (Ants, Wasps): ants are back');
-  });
-
-  test('gate on: pests present with no details uses the pests-only customer_notes form', async () => {
-    gateState.reservicePestChips = true;
-    const arg = await postAndCapture({ date: POST_SLOT_DATE, start_time: '09:00', lane: 'pest', pests: ['roaches'] });
-    expect(arg.customer_notes).toBe('Re-service request: Roaches');
-    expect(arg.callbackVisit.customerRequest).toEqual({ text: null, source: 'picker', pests: ['roaches'] });
-  });
-
-  test.each([[false], [true]])('the existing no-details, no-pests fallback is unchanged (gate %s)', async (on) => {
-    gateState.reservicePestChips = on;
-    const arg = await postAndCapture({ date: POST_SLOT_DATE, start_time: '09:00', lane: 'pest' });
-    expect(arg.customer_notes).toBe('Re-service requested via self-serve link');
-    expect(arg.callbackVisit.customerRequest).toBeUndefined();
   });
   // Owner 2026-10-05: a self-booked re-service rang nobody (the internal
   // text it sent is silenced by the bell policy). Every path that sees the
@@ -801,18 +764,10 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       expect(src).toMatch(/const reserviceOwnBell = !!callbackVisit && !callbackVisit\.alertLabel;\s*if \(!reserviceOwnBell\)/);
     });
 
-  // GATE_RESERVICE_DETAILS_REQUIRED (owner 2026-10-02: any text counts; a
-  // pest chip alone does not replace the box).
-  describe('GATE_RESERVICE_DETAILS_REQUIRED', () => {
-    afterEach(() => { delete gateState.reserviceDetailsRequired; });
-
-    test('gate off: GET carries no detailsRequired key', async () => {
-      const res = await callHandler(getHandler(), { params: { token: 'a'.repeat(64) }, query: {} });
-      expect(res.json.mock.calls[0][0]).not.toHaveProperty('detailsRequired');
-    });
-
-    test('gate on: GET carries detailsRequired', async () => {
-      gateState.reserviceDetailsRequired = true;
+  // Re-service required details (owner 2026-10-02: any text counts; a pest chip
+  // alone does not replace the box).
+  describe('reservice required details', () => {
+    test('GET carries detailsRequired', async () => {
       const res = await callHandler(getHandler(), { params: { token: 'a'.repeat(64) }, query: {} });
       expect(res.json.mock.calls[0][0].detailsRequired).toBe(true);
     });
@@ -821,9 +776,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       ['missing', {}],
       ['whitespace only', { details: '   ' }],
       ['pest chip only', { pests: ['ants'] }],
-    ])('gate on: POST with %s details is refused before any booking', async (_label, extra) => {
-      gateState.reserviceDetailsRequired = true;
-      gateState.reservicePestChips = true;
+    ])('POST with %s details is refused before any booking', async (_label, extra) => {
       const csb = jest.spyOn(require('../routes/booking')._internals, 'createSelfBooking');
       try {
         const res = await callHandler(postHandler(), {
@@ -838,8 +791,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       }
     });
 
-    test('gate on: an unknown token with a blank box is still the generic 404', async () => {
-      gateState.reserviceDetailsRequired = true;
+    test('an unknown token with a blank box is still the generic 404', async () => {
       const saved = firstResults.customers;
       firstResults.customers = null;
       try {
@@ -853,8 +805,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       }
     });
 
-    test('gate on: any text books', async () => {
-      gateState.reserviceDetailsRequired = true;
+    test('any text books', async () => {
       const arg = await postAndCapture({ date: POST_SLOT_DATE, start_time: '09:00', lane: 'pest', details: 'ants' });
       expect(arg.customer_notes).toBe('Re-service request: ants');
     });
@@ -927,10 +878,10 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       expect(spies.avail).toHaveBeenCalledWith(SVC, expect.objectContaining({ rangeFrom: POST_SLOT_DATE, rangeTo: POST_SLOT_DATE, singleMove: true }));
       expect(spies.move).toHaveBeenCalledWith(expect.objectContaining({
         target: PLAN, svc: SVC, lane: 'pest', date: POST_SLOT_DATE, slot: SLOT,
-        customerRequest: { text: 'ants', source: 'picker', pests: null, pestLabels: [] },
+        customerRequest: { text: 'ants', source: 'picker', pests: ['ants'], pestLabels: ['Ants'] },
       }));
       expect(spies.ring).toHaveBeenCalledWith(expect.objectContaining({ id: CUST_ID }), {
-        id: 'plan-1', serviceDate: POST_SLOT_DATE, windowStart: '09:00', pests: [], request: 'ants',
+        id: 'plan-1', serviceDate: POST_SLOT_DATE, windowStart: '09:00', pests: ['Ants'], request: 'ants',
       });
     });
 
@@ -978,10 +929,10 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       // The visit already moved, so its earlier date is not known on a replay.
       expect(reply.reserviceFold).toEqual({ serviceType: PLAN.service_type, fromDate: null, toDate: POST_SLOT_DATE });
       expect(hold).toHaveBeenCalledWith({
-        conn: db, target: AT_SLOT, customerRequest: { text: 'ants', source: 'picker', pests: null, pestLabels: [] }, date: POST_SLOT_DATE,
+        conn: db, target: AT_SLOT, customerRequest: { text: 'ants', source: 'picker', pests: ['ants'], pestLabels: ['Ants'] }, date: POST_SLOT_DATE,
       });
       expect(spies.ring).toHaveBeenCalledWith(expect.objectContaining({ id: CUST_ID }), {
-        id: 'plan-1', serviceDate: POST_SLOT_DATE, windowStart: '09:00', pests: [], request: 'ants',
+        id: 'plan-1', serviceDate: POST_SLOT_DATE, windowStart: '09:00', pests: ['Ants'], request: 'ants',
       });
       expect(spies.load).not.toHaveBeenCalled();
       expect(spies.move).not.toHaveBeenCalled();
@@ -989,15 +940,6 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       expect(csb).not.toHaveBeenCalled();
       hold.mockRestore();
       text.mockRestore();
-    });
-
-    test('a replay with no words still offers the bell and passes no request to the hold', async () => {
-      const hold = jest.spyOn(fold, 'holdReplay').mockResolvedValue(true);
-      spies.find.mockResolvedValue(AT_SLOT);
-      await post({ details: '', pests: [] });
-      expect(hold.mock.calls[0][0].customerRequest).toBeNull();
-      expect(spies.ring).toHaveBeenCalledTimes(1);
-      hold.mockRestore();
     });
 
     test('the visit changed since the lookup (the hold says no): one fresh lookup, then the re-service books; no replay answer, no bell', async () => {
@@ -1014,10 +956,8 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
 
     test('a refusal the route already gives (blank details, no plan) never looks anything up', async () => {
-      gateState.reserviceDetailsRequired = true;
       const blank = await post({ details: '', pests: [] });
       expect(blank.status).toHaveBeenCalledWith(400);
-      delete gateState.reserviceDetailsRequired;
       listResults['scheduled_services as s'] = [];
       const none = await post();
       expect(none.status).toHaveBeenCalledWith(409);
@@ -1036,8 +976,8 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
   });
 
-  // GATE_RESERVICE_PHOTOS (owner 2026-10-02: photos optional).
-  describe('GATE_RESERVICE_PHOTOS', () => {
+  // Optional re-service photos (owner 2026-10-02; gated by GATE_VISIT_PREP_PHOTOS).
+  describe('re-service photos (GATE_VISIT_PREP_PHOTOS)', () => {
     const VISIT_ID = '11111111-2222-4333-8444-555555555555';
     const CALLBACK_ROW = {
       id: VISIT_ID, customer_id: CUST_ID, status: 'confirmed', is_callback: true,
@@ -1046,7 +986,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     const appointmentPublic = require('../routes/appointment-public');
 
     afterEach(() => {
-      delete gateState.reservicePhotos;
+      delete gateState.visitPrepPhotos;
       delete firstResults['scheduled_services as s'];
       delete firstResults.scheduled_services;
       appointmentPublic.deriveVisitPrepEligibility.mockClear();
@@ -1077,7 +1017,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
 
     test('gate on: the commit response offers photos for the visit just booked', async () => {
-      gateState.reservicePhotos = true;
+      gateState.visitPrepPhotos = true;
       firstResults.scheduled_services = { id: VISIT_ID, reschedule_token: 'b'.repeat(64) };
       firstResults['scheduled_services as s'] = CALLBACK_ROW;
       const payload = await commit();
@@ -1087,7 +1027,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
 
     test('gate on: an ineligible visit gets no offer, and the booking still succeeds', async () => {
-      gateState.reservicePhotos = true;
+      gateState.visitPrepPhotos = true;
       firstResults.scheduled_services = { id: VISIT_ID, reschedule_token: 'b'.repeat(64) };
       firstResults['scheduled_services as s'] = CALLBACK_ROW;
       appointmentPublic.deriveVisitPrepEligibility.mockResolvedValueOnce({ eligible: false, reason: 'not_upcoming' });
@@ -1130,7 +1070,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
 
     test('upload forwards photos + note only — never a posted locationOnProperty', async () => {
-      gateState.reservicePhotos = true;
+      gateState.visitPrepPhotos = true;
       const { createVisitPrepSubmission } = require('../services/visit-prep');
       createVisitPrepSubmission.mockClear();
       const layer = reservicePublicRouter.stack.find((l) => l.route?.path === '/:token/visits/:visitId/photos');
@@ -1155,7 +1095,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
       ['a malformed visit id', { path: `/${'a'.repeat(64)}/visits/not-a-uuid/photos` }],
       ['a malformed token', { path: `/bad/visits/${VISIT_ID}/photos` }],
     ])('pre-parser guard: %s is the generic 404', (_label, opts) => {
-      gateState.reservicePhotos = opts.gate !== false;
+      gateState.visitPrepPhotos = opts.gate !== false;
       const { reservicePhotosPreParserGuard } = require('../routes/reservice-public');
       const res = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
       const next = jest.fn();
@@ -1168,7 +1108,7 @@ describe('GATE_RESERVICE_PEST_CHIPS', () => {
     });
 
     test('pre-parser guard: a valid multipart upload, and every other path, pass through', () => {
-      gateState.reservicePhotos = true;
+      gateState.visitPrepPhotos = true;
       const { reservicePhotosPreParserGuard } = require('../routes/reservice-public');
       for (const path of [`/${'a'.repeat(64)}/visits/${VISIT_ID}/photos`, `/${'a'.repeat(64)}`, `/${'a'.repeat(64)}/find-slots`]) {
         const next = jest.fn();
@@ -1385,7 +1325,7 @@ describe('staff geocode review blocks coordinate-less re-service offers', () => 
 
     const res = response();
     await commitHandler()({
-      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00' },
+      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00', details: 'ants' },
     }, res, jest.fn());
 
     expect(res.status).toHaveBeenCalledWith(409);
@@ -1416,7 +1356,7 @@ describe('staff geocode review blocks coordinate-less re-service offers', () => 
 
     const res = response();
     await commitHandler()({
-      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00' },
+      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00', details: 'ants' },
     }, res, jest.fn());
 
     expect(build).toHaveBeenCalledTimes(1);
@@ -1448,7 +1388,7 @@ describe('staff geocode review blocks coordinate-less re-service offers', () => 
 
     const res = response();
     await commitHandler()({
-      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00' },
+      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00', details: 'ants' },
     }, res, jest.fn());
 
     expect(res.status).toHaveBeenCalledWith(409);
@@ -1482,7 +1422,7 @@ describe('staff geocode review blocks coordinate-less re-service offers', () => 
 
     const res = response();
     await commitHandler()({
-      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00' },
+      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00', details: 'ants' },
     }, res, jest.fn());
 
     expect(res.status).toHaveBeenCalledWith(409);
@@ -1512,7 +1452,7 @@ describe('staff geocode review blocks coordinate-less re-service offers', () => 
 
     const res = response();
     await commitHandler()({
-      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00' },
+      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00', details: 'ants' },
     }, res, jest.fn());
 
     expect(res.status).toHaveBeenCalledWith(404);
@@ -1538,7 +1478,7 @@ describe('staff geocode review blocks coordinate-less re-service offers', () => 
 
     const res = response();
     await commitHandler()({
-      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00' },
+      params: { token }, body: { lane: 'pest', date: slotDate, start_time: '09:00', details: 'ants' },
     }, res, jest.fn());
 
     expect(res.status).toHaveBeenCalledWith(409);

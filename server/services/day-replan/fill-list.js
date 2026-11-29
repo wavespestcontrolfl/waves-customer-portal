@@ -69,6 +69,7 @@ const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy')
 const { LAWN_ROUNDS_9, roundsRowMoveIsOneOff } = require('../lawn-rounds');
 const { clampDateToSeason } = require('../recurring-appointment-seeder');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
+const { loadTechRampMap, rampFromMap, annotateRowRamps } = require('../scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
@@ -428,6 +429,7 @@ async function readDays(conn, blocks) {
   for (const day of new Set(blocks.map((b) => b.day))) {
     const rows = await dayStopsQuery(conn, { dateStr: day, excludeStatuses: QUALITY_EXCLUDED_STATUSES, select: dayStopSelect(conn) })
       .where(bookedVisitOrLiveHold);
+    await annotateRowRamps(conn, rows);
     const stops = rows.map((row) => (row.customer_id != null && row.reservation_expires_at != null ? { ...row, reservation_expires_at: null } : row));
     const scheduleBlocks = await conn('tech_schedule_blocks').where({ date: day }).whereNot('block_type', 'available')
       .select('id', 'technician_id', 'start_time', 'end_time', 'updated_at');
@@ -496,6 +498,7 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
   if (!candidates.length) return result;
   const days = await readDays(conn, blocks);
   const homes = await loadTechStartPoints(conn, [...new Set(blocks.map((b) => b.techId))]);
+  const rampMap = await loadTechRampMap(conn, [...new Set(blocks.map((b) => b.techId))]);
   const departure = await dayDepartureMinutes(conn);
   const today = etDateString(now);
   // One ask per technician-day and candidate; each of that day's blocks takes its best fit.
@@ -516,6 +519,7 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
       const { routeFits = [] } = analyzeGapCandidate(candidate, stops, {
         date: day, technicianId: techId, now, today, closed: false, home: homeFromMap(homes, techId),
         modeledDepartureMinutes: departure, targetReturnMinutes: DISPATCH_DAY_END, blocks: own,
+        rampExtraMinutes: rampFromMap(rampMap, techId),
       });
       await yieldToLoop();
       const rule = rainOf.get(candidate);

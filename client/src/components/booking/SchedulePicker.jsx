@@ -143,9 +143,8 @@ export function rankBestTimes(slots, days) {
   // panel's per-day rank): for every ordinary caller the two are always the
   // same value (both copied from the same source candidate — booking.js's
   // curateSlots never touches `rank` differently for the two output
-  // shapes), so this is a no-op there; the re-service rank profile
-  // (GATE_RESERVICE_RANK_AFTER_NEW) is the one case where they now
-  // legitimately diverge — curateReserviceStrip assigns the strip's `rank`
+  // shapes), so this is a no-op there; the re-service rank profile is the
+  // one case where they now legitimately diverge — curateReserviceStrip assigns the strip's `rank`
   // by adjusted score/nearby-desc display order on copies, while
   // days[].slots keeps each candidate's original (never-mutated) rank — and
   // the strip's own order is the one that must win (pre-push audit P1 on
@@ -159,7 +158,7 @@ export function rankBestTimes(slots, days) {
       const day = s.date ? byDate.get(s.date) : null;
       // slotId first (two technicians can share a date + start), else time.
       const panelSlot = day?.slots?.find((x) => (s.slotId ? x.slotId === s.slotId : x.start_time === s.start_time));
-      // display_tier (GATE_CUSTOMER_RAIN_RANK): the server's rain tier for
+      // display_tier: the server's rain tier for
       // this recommendation, sent only when above 0. It leads the sort, so a
       // wet hour never shows ahead of a dry one for an outdoor booking just
       // because it is nearby or has the better route rank.
@@ -181,35 +180,45 @@ export function PickerBestTimes({
   slots, days, onPick, frame,
   title = 'Our best times for you',
   intro = 'These fit our route near you best — easiest for everyone.',
+  selectedSlot = undefined,
+  formatWhen = null,
 }) {
   const picks = rankBestTimes(slots, days).slice(0, 3);
   if (!picks.length) return null;
+  const trackPressed = selectedSlot !== undefined;
   return (
     <Section frame={frame}>
       {title ? <SectionTitle>{title}</SectionTitle> : null}
       {intro ? <div className="wpk-intro">{intro}</div> : null}
       <div className="wpk-best-row">
-        {picks.map(({ s: slot, day, nearby }) => (
-          <button
-            type="button"
-            data-glass="chip"
-            key={slot.slotId || `${day.date}|${slot.start_time}`}
-            className="wpk-best-chip"
-            onClick={() => onPick(slot, day)}
-          >
-            <span>
-              <span className="wpk-best-when">{day.fullDate} {'·'} {slot.start_label}</span>
-              <span className="wpk-best-why">
-                {nearby ? "We're servicing a property close to you that day" : 'Available appointment'}
-                {/* Rain marker (GATE_BOOKING_RAIN_CHIPS): appended only ≥40% */}
-                {Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
-                  ? ` · ${Math.round(day.rainChance ?? slot.rainChance)}% rain`
-                  : ''}
+        {picks.map(({ s: slot, day, nearby }) => {
+          const stamped = { ...slot, date: day.date, fullDate: day.fullDate };
+          const picked = trackPressed && selectedSlot ? sameSlot(selectedSlot, stamped) : false;
+          const whenText = formatWhen ? formatWhen(stamped, day) : `${day.fullDate} · ${slot.start_label}`;
+          return (
+            <button
+              type="button"
+              data-glass="chip"
+              data-estimate-slot={trackPressed ? '' : undefined}
+              aria-pressed={trackPressed ? picked : undefined}
+              key={slot.slotId || `${day.date}|${slot.start_time}`}
+              className="wpk-best-chip"
+              onClick={() => onPick(slot, day)}
+            >
+              <span>
+                <span className="wpk-best-when">{whenText}</span>
+                <span className="wpk-best-why">
+                  {nearby ? "We're servicing a property close to you that day" : 'Available appointment'}
+                  {/* Rain marker: appended only ≥40% */}
+                  {Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
+                    ? ` · ${Math.round(day.rainChance ?? slot.rainChance)}% rain`
+                    : ''}
+                </span>
               </span>
-            </span>
-            <span className="wpk-best-go">Pick {'→'}</span>
-          </button>
-        ))}
+              <span className="wpk-best-go">{picked ? 'Picked' : 'Pick →'}</span>
+            </button>
+          );
+        })}
       </div>
     </Section>
   );
@@ -236,8 +245,7 @@ export function PickerDayGrid({ availability, selectedDate, onSelectDay, frame }
           const day = byDate.get(date);
           const open = !!day?.slots?.length;
           const label = day?.fullDate || pickerDayLabel(date);
-          // Rain marker (GATE_BOOKING_RAIN_CHIPS): tiny corner umbrella on
-          // ≥40% days. Field absent → nothing.
+          // Rain marker: tiny corner umbrella on ≥40% days. Field absent → nothing.
           const rainy = open && Number.isFinite(day.rainChance) && day.rainChance >= 40;
           return (
             <button

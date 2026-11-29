@@ -2,7 +2,6 @@ const { recurringDispatchDuePatch } = require('./scheduling/recurring-dispatch-d
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const crypto = require('crypto');
 const db = require('../models/db');
-const RULES = require('../config/reschedule-rules');
 const logger = require('./logger');
 const { assertAssignableTechnician, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const { techWorkDaysLive, techShiftHoursLive } = require('../config/feature-gates');
@@ -90,6 +89,8 @@ const { findConflictingVisits, acquireOccupancyLock, acquireOccupancyLocks, tech
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { resolveStopCoords } = require('./scheduling/travel-gap');
 const { arrivalWindowRoutingEnabled, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, placeMovedVisit } = require('./scheduling/arrival-route');
+const { clearLoneSourceDayRouteOrder } = require('./scheduling/lone-route-order');
+const { recordAutoRescheduleEscalation } = require('./scheduling/reschedule-escalation');
 const { guardedCoordSelects, preloadServiceLocations } = require('./scheduling/day-stops');
 const { getIo } = require('../sockets');
 const visitLiveActivity = require('./visit-live-activity');
@@ -268,12 +269,106 @@ function conflictsChanged() {
   });
 }
 
+function isSharedArrivalMoveAllowed({ initiatedBy, options, service, keptTechId, overlapAdvisory }) {
+  const { sharedArrivalWindowsLive } = require('./scheduling/shared-arrival-windows');
+  if (!sharedArrivalWindowsLive() || overlapAdvisory || !keptTechId || service?.visit_id != null) return false;
+  return isNightWriter(initiatedBy) || options?.allowSharedArrivalWindow === true;
+}
+
+function shouldRunKeptTechOverlap({ keptTechId, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed }) {
+  return Boolean(keptTechId && updates.window_start && occupancyGateEnd && !useArrivalWindows && !sharedHourAllowed);
+}
+
+function isScopedProbeInEffect({ keptTechId, updates, occupancyGateEnd, options, sharedHourAllowed }) {
+  if (!keptTechId || !updates.window_start || !occupancyGateEnd) return false;
+  return sharedHourAllowed || (options.occupancyTechBlind !== true && techScopedConfirmActive());
+}
+
+const SHARED_LATE_HOUR_START_MIN = 17 * 60;
+
+async function resolveSharedArrivalRebookerClash({
+  trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed,
+}) {
+  if (!sharedHourAllowed) return { blocked: false, cleared: false, routeOrder: null };
+  const hasClash = Array.isArray(occupancyClash) && occupancyClash.length > 0;
+  const { parseHHMM } = require('./scheduling/window-rules');
+  const endMin = parseHHMM(occupancyGateEnd);
+  const needsLateReturnCheck = !hasClash && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
+  if (!hasClash && !needsLateReturnCheck) return { blocked: false, cleared: false, routeOrder: null };
+  const {
+    isHardConflictRow, canShareHour, hasUsableCoords, loadServiceCoordsForSharedCheck,
+    verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
+  } = require('./scheduling/shared-arrival-windows');
+  if (hasClash && occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) {
+    return { blocked: false, cleared: false, routeOrder: null };
+  }
+  const coords = hasUsableCoords(service)
+    ? { lat: Number(service.lat), lng: Number(service.lng) }
+    : await loadServiceCoordsForSharedCheck(trx, serviceId);
+  const candidateStop = {
+    ...service,
+    id: serviceId,
+    technician_id: keptTechId,
+    window_start: updates.window_start,
+    window_end: occupancyGateEnd,
+    lat: coords ? coords.lat : null,
+    lng: coords ? coords.lng : null,
+    route_order: null,
+  };
+  if (!hasClash) {
+    const verdict = await verifyNonOverlappingReturnCutoff(trx, {
+      dateStr: newDateStr,
+      techId: keptTechId,
+      candidateStop,
+      serviceId,
+      excludeServiceIds,
+    });
+    return { blocked: verdict.fits !== true, cleared: false, routeOrder: null };
+  }
+  if (!coords || !canShareHour(candidateStop)) return { blocked: false, cleared: false, routeOrder: null };
+  const verdict = await verifyTechDaySharedHours(trx, {
+    dateStr: newDateStr,
+    techId: keptTechId,
+    candidateStop,
+    candidateId: serviceId,
+    replaceServiceId: serviceId,
+    excludeServiceIds,
+    enforceReturnBySix: true,
+    allowEqualHourPermutations: true,
+  });
+  return {
+    blocked: false,
+    cleared: verdict.fits === true,
+    routeOrder: verdict.fits ? verdict.order : null,
+  };
+}
+
+function shouldRejectOccupancy(occupancyClash, sharedCheck) {
+  return (occupancyClash.length > 0 && !sharedCheck.cleared) || sharedCheck.blocked === true;
+}
+
+async function persistSharedArrivalRouteOrder(trx, routeOrder) {
+  if (!Array.isArray(routeOrder) || !routeOrder.length) return;
+  for (let idx = 0; idx < routeOrder.length; idx += 1) {
+    await trx('scheduled_services')
+      .where({ id: routeOrder[idx] })
+      .whereRaw('route_order IS DISTINCT FROM ?', [idx + 1])
+      .update({ route_order: idx + 1 });
+  }
+}
+
+function seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges) {
+  return Boolean(sibDateChanges || anchorTechChanges
+    || String(updateData.window_start).slice(0, 5) !== String(sib.window_start || '').slice(0, 5));
+}
+
 async function probeMoveConflicts({
   conn, target, excludeServiceIds, options = {}, travel, arrivalExcludeServiceIds,
 }) {
   if (!target.windowStart || !target.windowEnd) return { rows: [], snapshot: [] };
   const useArrivalWindows = options.overlapAdvisory === true
     && options.adminWindowRules === true && arrivalWindowRoutingEnabled();
+  const canGraceRoute = (useArrivalWindows || options.placeInRoute === true) && target.allowArrivalGrace === true;
   const rows = await findConflictingVisits({
     db: conn,
     // Booked recruiting interviews are occupancy too (Codex #4623 r18 P1):
@@ -286,7 +381,7 @@ async function probeMoveConflicts({
     windowEnd: target.windowEnd,
     excludeServiceIds,
     excludeStatuses: [...NOT_A_ROUTE_STOP_STATUSES, 'completed'],
-    ...(travel !== undefined ? { travel } : {}),
+    ...(travel !== undefined ? { travel: { ...travel, allowArrivalGrace: canGraceRoute, serviceId: target.id } } : {}),
     // Second technician (GATE_MULTI_TECH_CONFIRM, hour or capacity mode, dark; owner
     // 2026-10-03, "Moves"): a move judges the route of the technician the row
     // is SAVED with — every caller builds `target.technicianId` from the
@@ -2524,7 +2619,9 @@ class SmartRebooker {
           }
         }
       }
-      if (keptTechId && updates.window_start && occupancyGateEnd && !useArrivalWindows) {
+      const sharedHourAllowed = isSharedArrivalMoveAllowed({ initiatedBy, options, service, keptTechId, overlapAdvisory });
+      let sharedRouteOrder = null;
+      if (shouldRunKeptTechOverlap({ keptTechId, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed })) {
         const overlap = await require('./visit-hold').excludeHeld(trx('scheduled_services')
           .where('scheduled_date', newDateStr)
           .where('technician_id', keptTechId), 'scheduled_services')
@@ -2575,6 +2672,7 @@ class SmartRebooker {
         // The shared probe owns customer travel and admin arrival/capacity,
         // keeping Preview and Apply on one policy.
         const travel = options.travelGap === true ? await resolveStopCoords(trx, serviceId) : undefined;
+        const probeExcludeIds = [...new Set([serviceId, ...(options.excludeServiceIds || [])].map(String))];
         const { rows: occupancyClash, snapshot } = await probeMoveConflicts({
           conn: trx,
           target: {
@@ -2583,16 +2681,22 @@ class SmartRebooker {
             windowStart: updates.window_start,
             windowEnd: occupancyGateEnd,
             technicianId: keptTechId,
+            allowArrivalGrace: placementWindowChanged,
             changes: updates,
           },
-          excludeServiceIds: [...new Set([serviceId, ...(options.excludeServiceIds || [])].map(String))],
+          excludeServiceIds: probeExcludeIds,
           options,
           travel,
         });
         // Present means exact; [] asserts clear under the occupancy lock.
         assertConflictSnapshot(snapshot, options);
-        if (occupancyClash.length) {
-          arrivalWarning = occupancyClash[0].warning || null;
+        const sharedCheck = await resolveSharedArrivalRebookerClash({
+          trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd,
+          excludeServiceIds: probeExcludeIds, occupancyClash, sharedHourAllowed,
+        });
+        sharedRouteOrder = sharedCheck.routeOrder;
+        if (shouldRejectOccupancy(occupancyClash, sharedCheck)) {
+          arrivalWarning = occupancyClash[0]?.warning || null;
           if (!overlapAdvisory) {
             // Same failure mode as the kept-tech check so every caller's
             // 409/SLOT_TAKEN handling works unchanged.
@@ -2722,8 +2826,7 @@ class SmartRebooker {
       // the observed technician too (the same concurrent-change 409). Gate off or
       // an unscoped probe: no extra predicate, byte for byte. A shift check
       // (shiftJudged above) judged the observed technician the same way.
-      const scopedProbeInEffect = !!(keptTechId && updates.window_start && occupancyGateEnd
-        && options.occupancyTechBlind !== true && techScopedConfirmActive());
+      const scopedProbeInEffect = isScopedProbeInEffect({ keptTechId, updates, occupancyGateEnd, options, sharedHourAllowed });
       const committedRows = await applyTrackLifecycleCas(
         trx('scheduled_services')
           .where(techChangeRequested || scopedProbeInEffect || shiftJudged
@@ -2841,6 +2944,15 @@ class SmartRebooker {
           serviceId, staffSave: overlapAdvisory,
           ...(overlapAdvisory === true ? { lateDays: true } : {}),
           ...options.placeInRouteOpts,
+        });
+      }
+      // When a shared-hour overlap was cleared, persist its certified route_order
+      // unconditionally so the committed board order matches the verified simulation.
+      await persistSharedArrivalRouteOrder(trx, sharedRouteOrder);
+      if (routeOrderInvalidated && service.technician_id) {
+        await clearLoneSourceDayRouteOrder(trx, {
+          date: originalDate,
+          technicianId: service.technician_id,
         });
       }
 
@@ -2982,12 +3094,14 @@ class SmartRebooker {
     }
 
     try {
-      const count = await db('reschedule_log').where({ scheduled_service_id: serviceId }).count('* as count').first();
-      if (parseInt(count.count) >= RULES.escalation.max_auto_reschedules_per_service) {
-        logger.warn(`[rebooker] service ${serviceId} (customer ${service.customer_id}) has been rescheduled ${count.count} times — needs manual review`);
-        await db('reschedule_log').where({ scheduled_service_id: serviceId }).orderBy('created_at', 'desc').first()
-          .then(log => log && db('reschedule_log').where({ id: log.id }).update({ escalated: true }));
-      }
+      await recordAutoRescheduleEscalation(db, {
+        serviceId,
+        customerId: service.customer_id,
+        initiatedBy,
+        originalDate,
+        newDate: newDateStr,
+        originalWindow: service.window_start ? `${service.window_start}-${service.window_end}` : null,
+      });
     } catch (escErr) {
       logger.warn(`[rebooker] escalation check failed for ${serviceId} (move already committed): ${escErr.message}`);
     }
@@ -4489,6 +4603,7 @@ class SmartRebooker {
               windowEnd: anchorOccEnd,
               technicianId: Object.prototype.hasOwnProperty.call(updateData, 'technician_id')
                 ? updateData.technician_id : sib.technician_id,
+              allowArrivalGrace: seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges),
               changes: updateData,
             },
             excludeServiceIds: probeExcludeIds,
@@ -4578,6 +4693,7 @@ class SmartRebooker {
               windowStart: updateData.window_start,
               windowEnd: occEnd,
               technicianId: sib.technician_id,
+              allowArrivalGrace: seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges),
               changes: updateData,
             },
             excludeServiceIds: probeExcludeIds,
@@ -4942,6 +5058,19 @@ class SmartRebooker {
         serviceIds: moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after))).map((r) => r.id),
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
       });
+      const vacatedDays = new Map();
+      for (const r of moveRows) {
+        if (!r.before?.technician_id) continue;
+        if (r.before.scheduled_date !== r.after?.scheduled_date || r.before.technician_id !== (r.after?.technician_id || null)) {
+          vacatedDays.set(`${r.before.scheduled_date}|${r.before.technician_id}`, {
+            date: r.before.scheduled_date,
+            technicianId: r.before.technician_id,
+          });
+        }
+      }
+      for (const vacated of vacatedDays.values()) {
+        await clearLoneSourceDayRouteOrder(trx, vacated);
+      }
 
       return touched;
     }).catch(async (err) => {
@@ -5033,14 +5162,15 @@ class SmartRebooker {
     // is still a reschedule of this visit, and the manual-review threshold
     // must not be bypassable by qualifying for the series path.
     try {
-      const count = await db('reschedule_log')
-        .where({ scheduled_service_id: serviceId })
-        .count('* as count').first();
-      if (parseInt(count.count) >= RULES.escalation.max_auto_reschedules_per_service) {
-        logger.warn(`Service ${serviceId} has been rescheduled ${count.count} times (latest as a series re-anchor) — needs manual review`);
-        await db('reschedule_log').where({ scheduled_service_id: serviceId }).orderBy('created_at', 'desc').first()
-          .then((log) => log && db('reschedule_log').where({ id: log.id }).update({ escalated: true }));
-      }
+      await recordAutoRescheduleEscalation(db, {
+        serviceId,
+        customerId: service.customer_id,
+        initiatedBy,
+        originalDate: service.scheduled_date,
+        newDate,
+        originalWindow: service.window_start ? `${service.window_start}-${service.window_end}` : null,
+        logContext: 'latest as a series re-anchor',
+      });
     } catch (err) {
       logger.warn(`[rebooker] series escalation check failed for ${serviceId}: ${err.message}`);
     }

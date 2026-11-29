@@ -57,6 +57,8 @@ const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = 
 const { fertilizerSafetyRules } = require('./lawn-fertilizer-safety');
 const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } = require('./area-addon-governed-rate');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
+const { previewText } = require('../utils/visit-notes');
+const { isConsultation } = require('./truck-kit');
 const spreaderSettings = require('./spreader-settings');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -72,14 +74,6 @@ const MAX_PARAGRAPH_WORDS = 60;
 
 function jobCardEnabled() {
   return gateEnvValue('GATE_JOB_CARD');
-}
-
-// What the customer told us about THIS visit, on the card (owner "ok go"
-// 2026-10-03): the booked reason today; texts and pre-visit photos join it.
-// Display only — never the paragraph or its grounding. Read at call time,
-// exact 'true'; off = the card's payload is unchanged.
-function customerContextEnabled() {
-  return process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT === 'true';
 }
 
 // How the booked reason was taken down. A call is an AI summary, never the
@@ -115,8 +109,11 @@ function clean(value, max = 240) {
   const text = String(value || '').replace(/\s+/g, ' ').trim();
   if (!text) return '';
   // The same redactor the customer-assistant grounding uses: a code typed
-  // into a free-text note must not ride into the paragraph.
-  return redactAccessCodes(text).slice(0, max);
+  // into a free-text note must not ride into the paragraph. Truncate at a
+  // word boundary so summaries never cut mid-word ("over the estima").
+  const redacted = redactAccessCodes(text);
+  if (redacted.length <= max) return redacted;
+  return previewText(redacted, max) || redacted.slice(0, max);
 }
 /**
  * Strip the property's KNOWN code values from every string in the
@@ -610,7 +607,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   const visitStart = svc.scheduled_date ? serviceStartInstant(etCalendarDayOf(svc.scheduled_date), svc.window_start) : null;
   // Display-only context is for the full card: the dispatch board's
   // readiness poll (every visit, every minute) never reads it.
-  const customerContext = displayContext && customerContextEnabled();
+  const customerContext = Boolean(displayContext);
   const [calls, rain7d, texts, prepPhotos] = await Promise.all([
     loadCallsSince(svc.customer_id, lastVisit?.startedAt || null, deps, visitStart),
     serviceLine === 'lawn' ? loadRain7d(dbh, svc, etCalendarDayOf(svc.scheduled_date), deps) : Promise.resolve(null),
@@ -659,7 +656,6 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
         visitNotes: clean(svc.notes, 2000) || null,
         chemicalSensitivity: propertyPrefs?.chemical_sensitivities ? (clean(propertyPrefs.chemical_sensitivity_details, 2000) || 'yes') : null,
         petsSecured: clean(propertyPrefs?.pets_secured_plan, 2000) || null,
-        // Only with the gate on, so the payload is byte-identical off.
         ...(customerContext ? { customerRequest: customerRequestNote(svc) } : {}),
       }, knownCodes),
       // Texts and photos carry dates and photo ids; only their words are
@@ -777,7 +773,11 @@ function wordCount(text) {
 // stored — scheduled_services.job_card (the old model-paragraph cache) is
 // no longer read or written.
 function paragraphForVisit(facts) {
-  return { text: buildTemplateParagraph(facts.facts, { isLawn: facts.isLawn }), source: 'template' };
+  // JobCardTab renders `notes.visitNotes` verbatim right below the paragraph, so skip
+  // repeating `note: ...` inside the paragraph when that line is present.
+  const paragraphFacts = facts.notes?.visitNotes ? { ...facts.facts, visitNotes: '' } : facts.facts;
+  const text = buildTemplateParagraph(paragraphFacts, { isLawn: facts.isLawn }).replace(/…\./g, '…');
+  return { text, source: 'template' };
 }
 
 // ── Spray check ─────────────────────────────────────────────────────────────
@@ -1184,14 +1184,56 @@ function viewerRows(rows, technicianId) {
   return rows.filter((row) => !row.technician_id || row.technician_id === technicianId);
 }
 
+const TANK_ONE_RE = /tank\s*#\s*1\b/i;
+const TANK_TWO_RE = /tank\s*#\s*2\b/i;
+const isTankOne = (name) => TANK_ONE_RE.test(String(name || ''));
+const isTankTwo = (name) => TANK_TWO_RE.test(String(name || ''));
+
+function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null) {
+  if (!serviceLine) return true;
+  if (assignedSystemId && String(row.id) === String(assignedSystemId)) return true;
+  if (serviceLine === 'lawn') return !(row.system_type === 'tank' && isTankTwo(row.name));
+  if (serviceLine === 'tree_shrub') return !(row.system_type === 'tank' && isTankOne(row.name));
+  return row.system_type !== 'tank';
+}
+
 // The Tank section's rig list — every active rig with a tank capacity on
-// file, tanks before backpacks — so a fill can be dosed for that rig's own
-// volume and carrier (110, 110 and 4 gal on the owner's fleet).
-function rigOptions(systems) {
+// file, tanks before backpacks, scoped by service line when provided so
+// pest/mosquito/specialty stops never show 110-gal truck tanks and lawn /
+// tree & shrub stay on their own calibrated tank + backpacks.
+function rigOptions(systems, { serviceLine = null, assignedSystemId = null } = {}) {
   return systems
-    .filter((row) => Number(row.tank_capacity_gal) > 0)
+    .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId))
     .sort((a, b) => (a.system_type === 'tank' ? 0 : 1) - (b.system_type === 'tank' ? 0 : 1))
     .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: Number(row.tank_capacity_gal) }));
+}
+
+function scopeCalibrationsForServiceLine(rows, serviceLine) {
+  if (!serviceLine) return rows;
+  if (serviceLine === 'lawn') {
+    return rows.filter((row) => !(row.system_type === 'tank' && isTankTwo(row.system_name)));
+  }
+  if (serviceLine === 'tree_shrub') {
+    // Tree & Shrub uses Tank #2 (4.0 gal/1,000), never Tank #1 (2.0) or a 2.0 backpack default,
+    // so an offline Tank #2 never silently doubles chemical concentration.
+    return rows.filter((row) => row.system_type === 'tank' && !isTankOne(row.system_name));
+  }
+  const nonTank = rows.filter((row) => row.system_type !== 'tank');
+  if (nonTank.length <= 1) return nonTank;
+  const carriers = new Set(nonTank.map((row) => Number(row.carrier_gal_per_1000 || 0)));
+  if (carriers.size !== 1) return nonTank;
+  return [nonTank.find((row) => row.calibration_status === 'field_verified') || nonTank[0]];
+}
+
+// Consultations, assessments, inspections, and non-chemical mechanical/trapping stops
+// with no chemical products attached never need the Tank mix helper or Spray check box.
+function isNonSprayVisit(facts, products) {
+  if (Array.isArray(products) && products.length > 0) return false;
+  if (isConsultation(facts.serviceType, facts.serviceKey)) return true;
+  if (facts.serviceCategory === 'inspection') return true;
+  if (isMistingDesignConsultation({ serviceKey: facts.serviceKey, name: facts.serviceType })) return true;
+  const rule = facts.serviceCategory ? ADDON_PROGRAMS[facts.serviceCategory] : null;
+  return Boolean(facts.serviceKey && rule?.nonChemical?.includes(facts.serviceKey));
 }
 
 // The instant a calibration must still be valid at: the later of now and
@@ -2249,7 +2291,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
   ]);
   const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
-  const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000);
+  const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
     { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, lines: lines.filter((l) => !l.source) },
     ...addons.map((addon) => ({ name: addon.name, serviceKey: addon.serviceKey, isAddon: true, procedure: addon.procedure, lines: lines.filter((l) => l.source === addon.name) })),
@@ -2299,11 +2341,15 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // mix, and so does an unknown that is only a missing forecast.
   attachFieldGuideWarnings([procedure, ...addons.map(addon => addon.procedure)], { blocks, catalog, products, sprayCheck, labelSources });
 
+  const nonSpray = isNonSprayVisit(facts, cards);
+
   return {
     enabled: true,
     serviceId: facts.serviceId,
     customerId: facts.customerId,
     serviceLine: facts.serviceLine,
+    hideTank: nonSpray,
+    hideSprayCheck: nonSpray,
     strip: { ...facts.strip, access: facts.access },
     paragraph,
     ...(awayWatch ? { awayWatch } : {}),
@@ -2312,7 +2358,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // copies are bounded.
     notes: facts.notes,
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
-    tank: { ...tank, rigs: rigOptions(systems) },
+    tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId: facts.rig.equipmentSystemId }) },
     products: cards,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
@@ -2628,13 +2674,15 @@ function planProtocolDefaultCarrier(plan) {
   return plan?.mixCalculator?.carrierGalPer1000 ?? null;
 }
 
-function procedureCalibrationTank(calibrations, rig, technicianId, fallbackCarrierGalPer1000 = null) {
+function procedureCalibrationTank(calibrations, rig, technicianId, fallbackCarrierGalPer1000 = null, serviceLine = null) {
   const matched = rigRows(calibrations, rig);
   // Unless an explicit calibrationId is pinned, only shared calibrations or the assigned
   // technician's own calibration may dose the visit — never another technician's output.
-  const scoped = rig?.calibrationId
+  const viewerScoped = rig?.calibrationId
     ? matched
     : matched.filter((row) => !row.technician_id || (technicianId && String(row.technician_id) === String(technicianId)));
+  const hasExplicitRig = Boolean(rig?.equipmentSystemId || rig?.calibrationId);
+  const scoped = hasExplicitRig ? viewerScoped : scopeCalibrationsForServiceLine(viewerScoped, serviceLine);
   return tankFromCalibrations(scoped, fallbackCarrierGalPer1000);
 }
 
@@ -2660,7 +2708,9 @@ function resolveDilutionBands(product, { ratePer1000, plannedRate, protocolLine 
 
 async function resolveMixTank(dbh, rigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback }) {
   const assigned = rigAssignment(svc);
-  if (!pickedRig) return procedureCalibrationTank(rigs, assigned, svc.technician_id || null, fallback);
+  if (!pickedRig) {
+    return procedureCalibrationTank(rigs, assigned, svc.technician_id || null, fallback, detectServiceLine(svc.service_type));
+  }
   const assignedSystem = assigned.equipmentSystemId
     || (assigned.calibrationId ? await loadCalibrationSystemId(dbh, assigned.calibrationId, rigs) : null);
   if (assigned.calibrationId && (!assignedSystem || String(equipmentSystemId) === String(assignedSystem))) {
@@ -3639,7 +3689,6 @@ async function standardOrderFor(productId, { dbh = db } = {}) {
 module.exports = {
   standardOrderFor,
   jobCardEnabled,
-  customerContextEnabled,
   buildJobCard,
   mixForProduct,
   loadJobCardFacts,

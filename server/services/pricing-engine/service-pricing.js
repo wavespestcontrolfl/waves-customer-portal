@@ -2214,18 +2214,17 @@ function calcLawnAnnualCostFloor(lawnSqFt, track, visits, property = {}, options
   return calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property, options).minimumCollectedAnnualPrice;
 }
 
-// What one lawn calculation prices from. Cost-plus mode (owner ruling
-// 2026-10-09, GATE_LAWN_COST_PLUS_LIST) is on when options.costPlusList is
-// true, or follows the live gate when the option is absent, so direct callers
-// track the same state as generateEstimate; callers that need the raw market
-// baseline (the one-time anchor) pass false. In the mode everything comes from
-// the cost basis: options.costPlusListBasis is the server-only snapshot a
-// saved estimate was priced with, and without it the live server config is
-// resolved. An unusable basis fails the calculation instead of silently
-// pricing off the market table (same posture as the Bermuda knob error);
-// persistence rethrows failClosed errors rather than CLIENT_FALLBACK.
+// What one lawn calculation prices from. Cost-plus mode (saved-quote replay
+// only; live env gate retired after owner 2026-11-06 ruled cost-plus list OFF
+// for new quotes) runs only when options.costPlusList === true; new quotes and
+// the one-time anchor always use the market table. In replay mode everything
+// comes from the cost basis: options.costPlusListBasis is the server-only
+// snapshot a saved estimate was priced with, and without it the live server
+// config is resolved. An unusable basis fails the calculation instead of
+// silently pricing off the market table (same posture as the Bermuda knob
+// error); persistence rethrows failClosed errors rather than CLIENT_FALLBACK.
 function lawnPriceBasis(options) {
-  const on = (options.costPlusList ?? require('../../config/feature-gates').gateEnvValue('GATE_LAWN_COST_PLUS_LIST')) === true;
+  const on = options.costPlusList === true;
   if (!on) return { costPlusBasis: null, costPlusKnobs: null, marketSchedule: liveLawnMarketSchedule() };
   const { basis, error } = resolveLawnCostPlusBasis(options.costPlusListBasis);
   if (error) {
@@ -6953,8 +6952,7 @@ function priceOneTimeLawn(property, options = {}) {
     // (9x, discounted) per-app here, inflating every one-time lawn quote.
     includeHiddenTiers: true,
     useLawnCostFloor: false,
-    // The anchor is the raw market rate, never the recurring cost-plus list
-    // (GATE_LAWN_COST_PLUS_LIST).
+    // The anchor is the raw market rate, never the recurring cost-plus list.
     costPlusList: false,
     // One-time derives from the raw recurring per-app market rate; the
     // recurring program minimum (a floor on sold PLANS) must not inflate it.
@@ -8257,6 +8255,213 @@ function pricePreSlabTermidor(input, volumeDiscount = 'none', extraOptions = {})
     volumeDiscount: discountInput,
     labelConfirmed: hasValue(options.labelConfirmed) ? options.labelConfirmed : !bifenthrin,
   });
+}
+
+function priceCommercialGermanRoach(property = {}, options = {}) {
+  const sqFt = Math.max(0, Math.round(Number(options.sqFt ?? property.homeSqFt ?? property.buildingSqFt) || 0));
+  const buildingMeasured = options.buildingSizeMeasured !== undefined
+    ? options.buildingSizeMeasured !== false
+    : property.buildingSizeMeasured !== false;
+  if (sqFt <= 0 || !buildingMeasured) {
+    return {
+      service: 'german_roach',
+      label: 'Commercial German Roach Cleanout — Custom Quote',
+      price: null,
+      total: null,
+      visits: 4,
+      isCommercial: true,
+      commercialPricingMode: 'manual_quote',
+      requiresMonthlyPestPlan: true,
+      quoteRequired: true,
+      requiresMeasurement: sqFt <= 0 || !buildingMeasured,
+      requiresCustomQuote: true,
+      customQuoteReason: 'Commercial German roach cleanout requires verified building square footage',
+      warnings: ['Requires verified building sq ft and an active monthly commercial pest plan.'],
+    };
+  }
+  if (sqFt > 10000) {
+    return {
+      service: 'german_roach',
+      label: 'Commercial German Roach Cleanout — Custom Quote',
+      price: null,
+      total: null,
+      visits: 4,
+      isCommercial: true,
+      commercialPricingMode: 'manual_quote',
+      requiresMonthlyPestPlan: true,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'Commercial German roach cleanout over 10,000 sq ft requires a custom quote',
+      warnings: ['Requires an active monthly commercial pest plan.'],
+    };
+  }
+  const extraSteps = sqFt > 2500 ? Math.ceil((sqFt - 2500) / 1500) : 0;
+  const price = 650 + extraSteps * 100;
+  if (!options.hasActiveCommercialPestPlan) {
+    return {
+      service: 'german_roach',
+      label: 'Commercial German Roach Cleanout — Staff Review Required',
+      price: null,
+      total: null,
+      estimatedPrice: price,
+      visits: 4,
+      sqFt,
+      isCommercial: true,
+      commercialPricingMode: 'manual_quote',
+      requiresMonthlyPestPlan: true,
+      requiresManualReview: true,
+      manualReviewReasons: ['commercial_german_roach_requires_monthly_pest_plan'],
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'commercial_german_roach_requires_monthly_pest_plan',
+      warnings: ['Requires an active or bundled monthly commercial pest plan before acceptance.'],
+    };
+  }
+  return {
+    service: 'german_roach',
+    label: 'Commercial German Roach Cleanout — 4 Visit Kitchen Program',
+    price,
+    total: price,
+    visits: 4,
+    sqFt,
+    isCommercial: true,
+    commercialPricingMode: 'auto_estimate',
+    requiresMonthlyPestPlan: true,
+    noRecurringDiscount: true,
+    setupCharge: 0,
+    quoteRequired: false,
+    warnings: ['Requires an active monthly commercial pest plan.'],
+  };
+}
+
+function priceStandaloneFireAnt(property = {}, options = {}) {
+  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { serviceKey: 'area_addon_fire_ant_yard', materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5, maxPerYear: 1 };
+  const catalogServiceKey = addonCfg.serviceKey || 'area_addon_fire_ant_yard';
+  const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
+  if (area <= 0) {
+    return {
+      service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
+      label: 'Fire Ant Yard Treatment (Annual Broadcast)',
+      areaSqFt: 0,
+      price: null,
+      quoteRequired: true,
+      requiresMeasurement: true,
+      warnings: ['Treatable yard sq ft is required for Fire Ant Yard Treatment.'],
+    };
+  }
+  if (area > 20000) {
+    return {
+      service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
+      label: 'Fire Ant Yard Treatment — Custom Quote',
+      areaSqFt: area,
+      price: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'Fire ant yard treatment over 20,000 sq ft requires a custom quote',
+      warnings: ['Properties above 20,000 sq ft require a custom quote.'],
+    };
+  }
+  const limitVerdict = areaAddOnLimitVerdict('fire_ant_yard', options.history);
+  if (limitVerdict) {
+    return {
+      service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
+      label: 'Fire Ant Yard Treatment — Staff Review Required',
+      areaSqFt: area,
+      price: null,
+      detail: limitVerdict.detail,
+      requiresManualReview: true,
+      manualReviewReasons: [limitVerdict.reason],
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: limitVerdict.reason,
+      ...(limitVerdict.nextAllowedOn ? { limit: { count: limitVerdict.count, max: limitVerdict.max, lastAppliedOn: limitVerdict.lastAppliedOn, nextAllowedOn: limitVerdict.nextAllowedOn } } : {}),
+      warnings: [limitVerdict.detail],
+    };
+  }
+  const k = area / 1000;
+  const materialCost = k * Number(addonCfg.materialPer1000 ?? 3.66);
+  const driveMin = Number(GLOBAL.DRIVE_TIME ?? 25);
+  const onSiteMinutes = Math.ceil(Number(addonCfg.setupMin ?? 6) + 15 + k * Number(addonCfg.minPer1000 ?? 2.5));
+  const laborMin = onSiteMinutes + driveMin;
+  const laborCostVal = (laborMin / 60) * GLOBAL.LABOR_RATE;
+  const rawPrice = Math.round((materialCost + laborCostVal + 12) / 0.45);
+  const price = Math.max(199, rawPrice);
+  return {
+    service: 'area_addon_fire_ant_yard',
+    addOnKey: 'fire_ant_yard',
+    catalogServiceKey,
+    label: 'Fire Ant Yard Treatment (Annual Broadcast)',
+    areaSqFt: area,
+    onSiteMinutes,
+    price,
+    detail: `~${area.toLocaleString()} sf yard | Annual TopChoice broadcast (1x/yr label max)`,
+    quoteRequired: false,
+    warnings: [],
+  };
+}
+
+function priceTickControl(property = {}, options = {}) {
+  const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
+  if (area <= 0) {
+    return {
+      service: 'tick_control',
+      catalogServiceKey: 'tick_control',
+      label: 'Tick Control Yard Treatment',
+      areaSqFt: 0,
+      visits: 1,
+      price: null,
+      quoteRequired: true,
+      requiresMeasurement: true,
+      warnings: ['Treatable yard sq ft is required for Tick Control.'],
+    };
+  }
+  if (area > 20000) {
+    return {
+      service: 'tick_control',
+      catalogServiceKey: 'tick_control',
+      label: 'Tick Control Yard Treatment — Custom Quote',
+      areaSqFt: area,
+      visits: 1,
+      price: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'Tick control over 20,000 sq ft requires a custom quote',
+      warnings: ['Properties above 20,000 sq ft require a custom quote.'],
+    };
+  }
+  const ext = priceFleaExterior(area, { source: 'MEASURED_TURF' });
+  if (!ext.priced) {
+    return {
+      service: 'tick_control',
+      catalogServiceKey: 'tick_control',
+      label: 'Tick Control Yard Treatment — Custom Quote',
+      areaSqFt: area,
+      visits: 1,
+      price: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: ext.customQuoteReason || 'Tick control area requires manual pricing',
+      warnings: ext.warnings || [],
+    };
+  }
+  const price = Math.max(175, Math.round(ext.initial));
+  return {
+    service: 'tick_control',
+    catalogServiceKey: 'tick_control',
+    label: 'Tick Control Yard Treatment (One-Time)',
+    areaSqFt: area,
+    visits: 1,
+    price,
+    detail: `~${area.toLocaleString()} sf yard | Single exterior knockdown`,
+    quoteRequired: false,
+    warnings: [],
+  };
 }
 
 function priceGermanRoach(property, options = {}) {
@@ -11385,7 +11590,8 @@ module.exports = {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor,
-  priceGermanRoach, priceGermanRoachInitial, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
+  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceStandaloneFireAnt, priceTickControl, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
   priceTopDressing, priceDethatching,
   priceAreaAddOn,
   priceAreaAddOnList,

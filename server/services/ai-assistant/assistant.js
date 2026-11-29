@@ -338,33 +338,27 @@ function portalLane(channel, { secondaryProperty = true, replay = false, thread 
     };
   }
   const gates = require('../../config/feature-gates');
-  // Three independent gates: the payment card, the past-visit facts and the
-  // re-service offer.
   const payments = gates.portalChatFactsLive();
-  const visits = gates.portalChatVisitFactsLive();
   const reservice = gates.portalChatReserviceLive();
-  // The lawn line of the re-service offer: its own gate, on top of the offer's.
-  const reserviceLawn = reservice && gates.portalChatReserviceLawnLive();
-  // The confirmed email-change hand-off: its own gate.
   // A crashed turn cannot confirm an address from a later transcript read-back.
   // Recover its original ask through the ordinary account-change handoff instead.
-  const emailChange = !replay && gates.portalChatEmailChangeLive();
+  const emailChange = !replay;
   // The opened-up chat: its own gate, on top of the self-serve switch.
   const open = gates.portalChatOpenLive();
   // The open prompt's cancel options exist only in the GATE_CANCEL_FLOW_V2 flow.
   const cancelFlow = open && cancelFlowLive();
   return {
-    prompt: portalPrompt({ payments, visits, reservice, reserviceLawn, emailChange, open, cancelFlow }),
-    tools: portalToolsFor({ payments, visits, reservice, reserviceLawn, emailChange, open }),
+    prompt: portalPrompt({ payments, reservice, emailChange, open, cancelFlow }),
+    tools: portalToolsFor({ payments, reservice, emailChange, open }),
     actions: [],
-    cards: payments || visits ? [] : null,
+    cards: [],
     portal: true,
     // Whether the payment card and re-service tools are in this lane.
     payments,
     reservice,
     emailChange,
     open,
-    context: { secondaryProperty: secondaryProperty !== false, lawn: reserviceLawn, emailChange, open },
+    context: { secondaryProperty: secondaryProperty !== false, emailChange, open },
   };
 }
 
@@ -518,9 +512,9 @@ Call open_portal_section for the matching page and say in one sentence what the 
 // The visit-facts escalation sentence, which the re-service prompt narrows.
 const VISIT_PROBLEM_ESCALATION = 'If the customer reports a problem since the visit or says something was missed, escalate.';
 
-// GATE_PORTAL_CHAT_VISIT_FACTS on top of either portal prompt: the past-visit
-// tool, and the owner-approved company facts (services/sms-company-facts.js,
-// the texting AI's own block, unedited).
+// Past-visit facts on top of either portal prompt: the past-visit tool, and the
+// owner-approved company facts (services/sms-company-facts.js, the texting AI's
+// own block, unedited).
 function withVisitFacts(prompt) {
   return prompt
     .replace('- Hand the conversation to the Waves team (escalate)', '- Look up the customer\'s recent completed visits (get_recent_visits)\n- Hand the conversation to the Waves team (escalate)')
@@ -532,37 +526,26 @@ ${renderCompanyFactsSection()}
 WHAT YOU MUST ESCALATE (use the escalate tool):`);
 }
 
-// The pest-only prompt's lawn sentence, which the lawn gate replaces.
-const RESERVICE_LAWN_ESCALATION = 'A lawn problem (weeds, brown or thin grass) is not this tool\'s: escalate it with topic pest_problem.';
-
-// GATE_PORTAL_CHAT_RESERVICE on top of any portal prompt: pests back between
-// visits go to offer_reservice, which alone decides whether a visit is free.
+// GATE_PORTAL_CHAT_RESERVICE on top of any portal prompt: pests or a lawn
+// problem back between visits go to offer_reservice, which alone decides
+// whether a visit is free (owner ruling 2026-10-03: for lawn, the model judges
+// and quotes the customer; the server verifies the quote).
 function withReservice(prompt) {
   return prompt
     // The one plan fact this lane is given: whether offer_reservice found a
     // free re-service covered.
     .replace('plan details', 'plan details (apart from what offer_reservice tells you)')
     .replace(VISIT_PROBLEM_ESCALATION, 'If the customer says something was missed at the visit, or reports damage, escalate. Pests back since the visit follow PESTS BACK BETWEEN VISITS below.')
-    .replace('- Hand the conversation to the Waves team (escalate)', '- Offer a free re-service when pests come back between visits (offer_reservice)\n- Hand the conversation to the Waves team (escalate)')
+    .replace('- Hand the conversation to the Waves team (escalate)', '- Offer a free re-service when pests or a lawn problem come back between visits (offer_reservice)\n- Hand the conversation to the Waves team (escalate)')
     .replace('WHAT YOU MUST ESCALATE (use the escalate tool):', `PESTS BACK BETWEEN VISITS:
-When the customer reports household pests back or still there between scheduled visits, call offer_reservice in that same turn, with service line pest, and follow its instruction. It reads the customer's message from that turn only. Offer a free visit ONLY when it says the plan covers one and a button is shown. If the same message is a complaint about the service or the technician, or reports damage, escalate instead. ${RESERVICE_LAWN_ESCALATION}
+When the customer reports household pests back or still there between scheduled visits, call offer_reservice in that same turn, with service line pest, and follow its instruction. It reads the customer's message from that turn only. Offer a free visit ONLY when it says the plan covers one and a button is shown. If the same message is a complaint about the service or the technician, or reports damage, escalate instead. For a lawn problem (weeds, turf insects, brown, thin or dying grass) the customer says is happening now, call offer_reservice in that same turn with service line lawn, current_problem true, and customer_quote set to their exact words about it from this message, copied word for word. A question about lawn care, a what-if, a past problem or one they say is fixed is NOT a current problem: answer it and do not call the tool with current_problem true.
 
 WHAT YOU MUST ESCALATE (use the escalate tool):`);
 }
 
-// GATE_PORTAL_CHAT_RESERVICE_LAWN on top of the re-service prompt: a lawn
-// problem happening now goes to offer_reservice too. The model judges that
-// and quotes the customer; the server verifies the quote (owner ruling
-// 2026-10-03).
-function withReserviceLawn(prompt) {
-  return prompt
-    .replace('- Offer a free re-service when pests come back between visits (offer_reservice)', '- Offer a free re-service when pests or a lawn problem come back between visits (offer_reservice)')
-    .replace(RESERVICE_LAWN_ESCALATION, `For a lawn problem (weeds, turf insects, brown, thin or dying grass) the customer says is happening now, call offer_reservice in that same turn with service line lawn, current_problem true, and customer_quote set to their exact words about it from this message, copied word for word. A question about lawn care, a what-if, a past problem or one they say is fixed is NOT a current problem: answer it and do not call the tool with current_problem true.`);
-}
-
-// GATE_PORTAL_CHAT_EMAIL_CHANGE on top of any portal prompt: an email change
-// is read back, confirmed, then sent to the team by request_email_change
-// (owner ruling 2026-10-02: staff make the change).
+// Email change on non-replay portal turns: an email change is read back,
+// confirmed, then sent to the team by request_email_change (owner ruling
+// 2026-10-02: staff make the change).
 function withEmailChange(prompt) {
   return prompt
     .replace('- Hand the conversation to the Waves team (escalate)', '- Send a confirmed email change to the Waves team (request_email_change)\n- Hand the conversation to the Waves team (escalate)')
@@ -577,13 +560,11 @@ WHAT YOU MUST ESCALATE (use the escalate tool):`);
 // model for a combination never varies between requests (it carries the
 // cache breakpoint).
 const PORTAL_PROMPTS = new Map();
-function portalPrompt({ payments, visits, reservice, reserviceLawn, emailChange, open, cancelFlow = true }) {
-  const key = `${payments ? 'payments' : 'base'}${visits ? '+visits' : ''}${reservice ? '+reservice' : ''}${reserviceLawn ? '+lawn' : ''}${emailChange ? '+email' : ''}${open ? `+open${cancelFlow ? '' : '-legacycancel'}` : ''}`;
+function portalPrompt({ payments, reservice, emailChange = true, open, cancelFlow = true }) {
+  const key = `${payments ? 'payments' : 'base'}${reservice ? '+reservice' : ''}${emailChange ? '+email' : ''}${open ? `+open${cancelFlow ? '' : '-legacycancel'}` : ''}`;
   if (!PORTAL_PROMPTS.has(key)) {
-    let prompt = payments ? PORTAL_FACTS_PROMPT : PORTAL_SYSTEM_PROMPT;
-    if (visits) prompt = withVisitFacts(prompt);
+    let prompt = withVisitFacts(payments ? PORTAL_FACTS_PROMPT : PORTAL_SYSTEM_PROMPT);
     if (reservice) prompt = withReservice(prompt);
-    if (reserviceLawn) prompt = withReserviceLawn(prompt);
     if (emailChange) prompt = withEmailChange(prompt);
     if (open) prompt = portalOpen.withOpen(prompt, { cancelFlow });
     PORTAL_PROMPTS.set(key, prompt);
@@ -1195,12 +1176,12 @@ class WavesAssistant {
   matchedEscalationTrigger(message, channel) {
     const portal = portalSelfServe(channel);
     let lower = (message || '').toLowerCase();
-    // Under the email-change lane an address the customer types is not their
-    // words: "homeowner@…" or "adam@…" must not read as asking for the owner.
+    // In portal chat an address the customer types is not their words:
+    // "homeowner@…" or "adam@…" must not read as asking for the owner.
     // Only the address itself is left out, never the words around it.
     // The opened-up chat keeps only the legal words (GATE_PORTAL_CHAT_OPEN).
     const open = portalOpenFor(channel);
-    if (portal && (open || require('../../config/feature-gates').portalChatEmailChangeLive())) lower = withoutEmails(lower);
+    if (portal) lower = withoutEmails(lower);
     let triggers = portal ? PORTAL_ESCALATION_TRIGGERS : ESCALATION_TRIGGERS;
     if (open) triggers = portalOpen.PORTAL_OPEN_TRIGGERS;
     return triggers.find(trigger => lower.includes(trigger)) || null;
@@ -1658,8 +1639,7 @@ class WavesAssistant {
   // escalate with that topic) is saved as one, whatever the message says:
   // "please change my email" is not a schedule change.
   savedReason(message, { newEmail, topic, channel } = {}) {
-    const accountChange = newEmail || (topic === 'account_change' && portalSelfServe(channel)
-      && (require('../../config/feature-gates').portalChatEmailChangeLive() || portalOpenFor(channel)));
+    const accountChange = newEmail || (topic === 'account_change' && portalSelfServe(channel));
     return accountChange ? 'account_change' : this.classifyEscalation(message);
   }
 

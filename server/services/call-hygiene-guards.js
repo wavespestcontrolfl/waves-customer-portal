@@ -9,6 +9,10 @@
 
 const logger = require('./logger');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { concreteServiceText } = require('../utils/workable-lead-signal');
+const { customerPhoneLookupKey, knownCallerPhoneExists } = require('../utils/known-caller-phone');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
 
 const COMPETITOR_ENTITY = '(?:terminix|orkin|truly\\s*nolen|massey|aptive|home\\s*team|eco\\s*shield|bulwark|previous\\s+(?:pest\\s+)?company|other\\s+(?:pest\\s+)?company|former\\s+(?:pest\\s+)?company|old\\s+(?:pest\\s+)?company)';
 const COMPETITOR_ENTITY_RE = new RegExp(`\\b${COMPETITOR_ENTITY}\\b`, 'i');
@@ -144,6 +148,174 @@ async function maybeAlertExtractionOutage({ db: conn, err, now = new Date() } = 
   }
 }
 
+// ── Spoofed-number callback voicemail detection (owner 2026-11-29) ──
+// External scammers periodically spoof Waves tracking numbers. When a victim
+// calls back and leaves a voicemail ("someone from your office called my cell
+// phone and left me a message"), V2 does not know whether Waves ever contacted
+// them. Prove zero prior Waves contact in Postgres before classifying the
+// voicemail as wrong_number so we never mint a fake lead, text a quote link,
+// or count a spoof callback against the press-1 trial stop rule.
+const SPOOF_SERVICE_CUE_RE = /\b(?:pest|bug|bugs|ant|ants|roach|roaches|cockroach|termite|termites|wdo|rodent|rat|rats|mouse|mice|mosquito|mosquitoes|wasp|wasps|bee|bees|hornet|hornets|spider|spiders|flea|fleas|tick|ticks|bed\s*bug|lawn|grass|turf|weed|weeds|tree|trees|shrub|shrubs|palm|palms|spray|treat|treatment|exterminat\w*|quote|estimate|price|pricing|inspect|inspection|appointment|schedule|reschedule|invoice|bill|billing|payment|technician|service)\b/i;
+
+const SPOOF_CALLBACK_CUE_RE = [
+  /\b(?:(?:someone|somebody)(?:\s+(?:from|at)\s+(?:your\s+)?(?:office|company|place))?|your\s+office|your\s+company|you\s+guys|y'?all|this\s+number)\s+(?:just\s+|earlier\s+|recently\s+)?called\s+(?:me|my\b)/i,
+  /\b(?:got|received|had|returning|saw|missed)\s+(?:a\s+)?(?:missed\s+call|phone\s+call|call|message|voicemail)\s+from\s+(?:this\s+number|your\s+(?:office|number|company)|you\b)/i,
+  /\b(?:called\s+my\s+(?:cell|phone|number)|called\s+me)\s+and\s+left\s+(?:me\s+)?a\s+(?:message|voicemail)\b/i,
+  /\b(?:take\s+me\s+off|remove\s+(?:me|my\s+number)\s+from)\s+(?:your|the)\s+(?:call\s+|calling\s+)?list\b/i,
+  /\b(?:stop|quit)\s+calling\s+(?:me|my\s+(?:cell|phone|number))\b/i,
+  /\bwho\s+(?:is\s+this|are\s+you)\b[\s\S]{0,80}\bcalled\s+(?:me|my\b)/i,
+];
+
+function extractCallerSpeechOnly(transcript) {
+  const raw = String(transcript || '').trim();
+  if (!raw) return '';
+  if (!/^(?:Caller|Agent):/im.test(raw)) return raw;
+  const callerLines = [];
+  let speaker = null;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const callerMatch = trimmed.match(/^Caller:\s*(.*)$/i);
+    if (callerMatch) {
+      speaker = 'caller';
+      if (callerMatch[1].trim()) callerLines.push(callerMatch[1].trim());
+      continue;
+    }
+    if (/^Agent:/i.test(trimmed)) {
+      speaker = 'agent';
+      continue;
+    }
+    if (speaker === 'caller') callerLines.push(trimmed);
+  }
+  return callerLines.join(' ').trim();
+}
+
+function looksLikeSpoofCallbackTranscript(transcript) {
+  const callerText = extractCallerSpeechOnly(transcript);
+  if (callerText.length < 12) return false;
+  if (SPOOF_SERVICE_CUE_RE.test(callerText)) return false;
+  return SPOOF_CALLBACK_CUE_RE.some((re) => re.test(callerText));
+}
+
+function collectSpoofCheckPhones({ call = null, extracted = null } = {}) {
+  const rawList = [call?.from_phone, extracted?.phone, extracted?.text_phone];
+  const seen = new Map();
+  for (const raw of rawList) {
+    if (!raw || TWILIO_NUMBERS.isInternalNumber(raw)) continue;
+    const key = customerPhoneLookupKey(raw);
+    if (key.length === 10 && !seen.has(key)) {
+      seen.set(key, String(raw).trim());
+    }
+  }
+  return Array.from(seen.entries()).map(([last10, raw]) => ({ last10, raw }));
+}
+
+async function phoneHasPriorWavesContact(conn, { raw, last10 }, beforeDate) {
+  if (await knownCallerPhoneExists(conn, raw, 3000)) return true;
+
+  const priorCall = await whereNotSandboxCall(conn('call_log'))
+    .where('created_at', '<', beforeDate)
+    .where((qb) => {
+      qb.where((out) => out
+        .where('direction', 'outbound')
+        .whereRaw("right(regexp_replace(COALESCE(to_phone, ''), '\\D', '', 'g'), 10) = ?", [last10]))
+        .orWhere((inb) => inb
+          .where('direction', 'inbound')
+          .where('answered_by', 'human')
+          .whereRaw("right(regexp_replace(COALESCE(from_phone, ''), '\\D', '', 'g'), 10) = ?", [last10]));
+    })
+    .first('id');
+  if (priorCall) return true;
+
+  const priorSms = await excludeUnresolvedSendReservations(conn('sms_log'))
+    .where('direction', 'outbound')
+    .where('created_at', '<', beforeDate)
+    .whereRaw("right(regexp_replace(COALESCE(to_phone, ''), '\\D', '', 'g'), 10) = ?", [last10])
+    .first('id');
+  if (priorSms) return true;
+
+  const priorLead = await conn('leads')
+    .whereNull('deleted_at')
+    .where('created_at', '<', beforeDate)
+    .whereRaw("right(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g'), 10) = ?", [last10])
+    .first('id');
+  return Boolean(priorLead);
+}
+
+async function hasNoPriorWavesContact(conn, phones, beforeDate) {
+  if (typeof conn !== 'function' || !Array.isArray(phones) || !phones.length) return false;
+  if (!(beforeDate instanceof Date) || Number.isNaN(beforeDate.getTime())) return false;
+  try {
+    for (const phone of phones) {
+      if (await phoneHasPriorWavesContact(conn, phone, beforeDate)) return false;
+    }
+    return true;
+  } catch (err) {
+    // Log code/name only: a Knex error echoes bound phone digits.
+    logger.warn(`[call-hygiene] spoof-callback history check failed (failing open): ${err?.code || err?.name || 'error'}`);
+    return false;
+  }
+}
+
+function hasAnyConcreteServiceSignal(extracted = null) {
+  if (!extracted || typeof extracted !== 'object') return false;
+  return Boolean(
+    concreteServiceText(extracted.matched_service)
+    || concreteServiceText(extracted.requested_service)
+    || concreteServiceText(extracted.specific_service_name)
+    || extracted.quote_requested === true,
+  );
+}
+
+function isUnknownCallerContext({ call, knownCaller, knownCallerLookupFailed }) {
+  if (knownCallerLookupFailed) return false;
+  if (call && call.customer_id) return false;
+  if (knownCaller && (knownCaller.id || knownCaller.matched || knownCaller.isExistingCustomer)) return false;
+  return true;
+}
+
+async function detectSpoofCallbackVoicemail({
+  db: conn,
+  call = null,
+  extracted = null,
+  transcript = '',
+  knownCaller = null,
+  knownCallerLookupFailed = false,
+} = {}) {
+  if (!isUnknownCallerContext({ call, knownCaller, knownCallerLookupFailed })) return false;
+  if (hasAnyConcreteServiceSignal(extracted)) return false;
+  if (!looksLikeSpoofCallbackTranscript(transcript)) return false;
+  const phones = collectSpoofCheckPhones({ call, extracted });
+  if (!phones.length) return false;
+  const beforeDate = call && call.created_at ? new Date(call.created_at) : null;
+  return hasNoPriorWavesContact(conn, phones, beforeDate);
+}
+
+async function applySpoofCallbackVoicemailOverride({
+  db: conn,
+  call = null,
+  extracted = null,
+  transcript = '',
+  knownCaller = null,
+  knownCallerLookupFailed = false,
+  voicemailChannel = false,
+  outbound = false,
+  maskedCallSid = '',
+} = {}) {
+  if (!voicemailChannel || outbound || !extracted || extracted.is_spam) return false;
+  const matched = await detectSpoofCallbackVoicemail({
+    db: conn, call, extracted, transcript, knownCaller, knownCallerLookupFailed,
+  });
+  if (!matched) return false;
+  extracted.is_spam = true;
+  extracted.is_lead = false;
+  extracted.call_type = 'wrong_number';
+  extracted.requested_service = null;
+  extracted.matched_service = null;
+  logger.info(`[call-proc] Classified ${maskedCallSid} as spoof-callback voicemail (zero prior Waves contact)`);
+  return true;
+}
+
 module.exports = {
   isCompetitorOrNonWavesComplaint,
   isActiveKnownCustomerCall,
@@ -151,4 +323,10 @@ module.exports = {
   classifyExtractionError,
   buildSanitizedExtractionErrorPayload,
   maybeAlertExtractionOutage,
+  extractCallerSpeechOnly,
+  looksLikeSpoofCallbackTranscript,
+  collectSpoofCheckPhones,
+  hasNoPriorWavesContact,
+  detectSpoofCallbackVoicemail,
+  applySpoofCallbackVoicemailOverride,
 };

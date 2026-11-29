@@ -466,6 +466,13 @@ describe('cron-lock runExclusive', () => {
     await Promise.all(herd);
     await expect(fromTick).resolves.toBe('billed');
     await expect(fromUnrecorded).resolves.toBe('caught-up');
+
+    // Default timezone is enforced at the scheduled-cron boundary and non-ET zones throw.
+    scheduledCron.schedule('0 9 * * *', tickBody);
+    expect(nodeCron.schedule.mock.calls.at(-1)[2]).toEqual({ recoverMissedExecutions: true, timezone: 'America/New_York' });
+    scheduledCron.schedule('0 9 * * *', tickBody, { timezone: undefined });
+    expect(nodeCron.schedule.mock.calls.at(-1)[2]).toEqual({ recoverMissedExecutions: true, timezone: 'America/New_York' });
+    expect(() => scheduledCron.schedule('0 9 * * *', tickBody, { timezone: 'UTC' })).toThrow(/America\/New_York/);
   });
 
   test('a lease won AFTER the tick deadline does not run — recorded as a failed run', async () => {

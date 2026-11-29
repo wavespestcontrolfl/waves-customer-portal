@@ -35,7 +35,7 @@ const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { guardedCoordSelects } = require('./scheduling/day-stops');
 const {
-  violatesTravelGap, travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes,
+  violatesTravelGap, travelGapEnabled, travelBufferMinutes, customerFacingBufferMinutes, travelGapArrivalGraceMinutes,
 } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedServiceMinutes, stopExpectedMinutesSync, expectedMinutesForServices } = require('./scheduling/expected-service-minutes');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
@@ -551,7 +551,7 @@ function formatServiceProfileLabel(services) {
 // An area add-on row's profile fields: its engine on-site minutes and its price
 // (only the positive ones). Any other service has none.
 function areaAddOnProfileFields(service, item, amount) {
-  if (service !== AREA_ADDON_ENGINE_KEY) return {};
+  if (service !== AREA_ADDON_ENGINE_KEY && service !== 'area_addon_fire_ant_yard') return {};
   const minutes = Math.ceil(Number(item.onSiteMinutes));
   const area = Number(item.areaSqFt);
   const tier = Number(item.tierSqFt);
@@ -857,7 +857,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // change. The result is not capped at MAX_ESTIMATE_SLOT_DURATION_MINUTES: a floor
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
-const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'rodent_dead_animal_removal']);
+const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
 function oneTimeVisitDurationMinutes(base, services, serviceMode) {
   if (serviceMode !== 'one_time') return base;
   const addOns = services.filter((row) => ON_SITE_MINUTE_ENGINE_KEYS.has(row.engineKey));
@@ -1646,7 +1646,7 @@ function routeFirstOrder(sorted) {
   return [soonest, ...routeFit, ...rest];
 }
 
-// `rainTierOf` (GATE_CUSTOMER_RAIN_RANK, scheduling/customer-rain-rank.js):
+// `rainTierOf` (scheduling/customer-rain-rank.js):
 // a stable reorder by rain fit of everything BEHIND the lead cards. The
 // soonest opening stays the first card, and a scarce first day's pinned
 // cards stay pinned (the "N openings today" badge counts them), so every
@@ -1941,6 +1941,11 @@ async function filterCollidingSlots(slots, {
           : candidateWindow,
       },
       dayRows,
+      {
+        arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
+        technicianId: s.techId || null,
+        requireAssignedTech: true,
+      },
     );
   });
 }
@@ -2097,11 +2102,11 @@ function filterPastSlotsForToday(slots, { now = new Date(), minimumLeadMinutes =
   });
 }
 
-// Chance-of-rain decoration (GATE_BOOKING_RAIN_CHIPS): office-point NWS daily
+// Chance-of-rain decoration: office-point NWS daily
 // outlook — rain is a DAILY value, so every slot on the same date shares it.
 // Stamped onto the customer-facing slots BEFORE signing/caching so the field
 // survives the 5-min wrapper cache. Fail-open: a null outlook (deadline,
-// outage, gate off) stamps nothing and the payload keeps today's exact shape.
+// outage) stamps nothing and the payload keeps today's exact shape.
 const RAIN_OFFICE_POINT = { lat: 27.4217, lng: -82.4065 };
 
 function stampSlotRainChances(slots, outlook) {
@@ -2439,10 +2444,13 @@ function cachePolicyDimensions(makeRoomOffer) {
     mode,
     featureGates.multiTechConfirmLive?.() ? 'multi_tech:on' : 'multi_tech:off',
     isEnabled('geoSlotRanking') ? 'geo_rank:on' : 'geo_rank:off',
-    featureGates.gateEnvValue?.('GATE_CUSTOMER_RAIN_RANK') ? 'rain_rank:on' : 'rain_rank:off',
     featureGates.visitHoldLive?.() ? 'visit_hold:on' : 'visit_hold:off',
   ];
   if (capacityEnabled()) dims.push(`grace:${selfServeArrivalGraceMinutes()}`);
+  else {
+    const gapGrace = travelGapArrivalGraceMinutes();
+    if (gapGrace > 0) dims.push(`gap_grace:${gapGrace}`);
+  }
   if (makeRoomOffer) {
     dims.push(
       featureGates.makeRoomEmptyHourLive?.() ? 'mr_empty:on' : 'mr_empty:off',
@@ -2601,39 +2609,16 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     const cachedLists = [cached.result.primary, cached.result.expander, cached.result.calendarSlots].map((list) => list || []);
     const [primary, expander, calendarSlots] = cachedLists.map((list) => filterPastSlotsForToday(list, { minimumLeadMinutes: opts.minimumLeadMinutes }));
     if (primary.length === cachedLists[0].length && expander.length === cachedLists[1].length && calendarSlots.length === cachedLists[2].length) {
-      // Gate-off must win over a cache entry written while the rain-chip
-      // gate was on: the gate resolves at process start and this cache is
-      // in-memory, so today the two can't actually disagree — but if the
-      // gates ever become dynamic, a kill-switch flip must not keep
-      // serving rainChance for up to 5 minutes of TTL (Codex 2026-07-20).
-      // The key deliberately excludes gate state; strip on read instead.
-      if (!isEnabled('bookingRainChips')
-        && [...primary, ...expander, ...calendarSlots].some((s) => s.rainChance != null)) {
-        const strip = (slots) => slots.map((s) => {
-          const copy = { ...s };
-          delete copy.rainChance;
-          return copy;
-        });
-        return {
-          ...cached.result,
-          primary: strip(primary),
-          expander: strip(expander),
-          calendarSlots: strip(calendarSlots),
-          metadata: { ...cached.result.metadata, cacheHit: true },
-        };
-      }
       return { ...cached.result, metadata: { ...cached.result.metadata, cacheHit: true } };
     }
     wrapperCache.delete(cacheKey);
   }
 
-  // Rain chips (GATE_BOOKING_RAIN_CHIPS): kick off ONE bounded office-point
-  // outlook now so it overlaps the slot computation below. Bounded + cached +
-  // fail-open inside the service; the extra .catch is belt-and-braces — this
-  // decoration must never break or delay a slot payload.
-  const rainOutlookPromise = isEnabled('bookingRainChips')
-    ? getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng).catch(() => null)
-    : null;
+  // Rain chips: kick off ONE bounded office-point outlook now so it overlaps
+  // the slot computation below. Bounded + cached + fail-open inside the
+  // service; the extra .catch is belt-and-braces — this decoration must never
+  // break or delay a slot payload.
+  const rainOutlookPromise = getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng).catch(() => null);
 
   // A caller-supplied explicit window (specific date or AI-parsed range)
   // overrides the rolling windowDays lookahead.
@@ -2935,8 +2920,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   if (lineRanking) countedBookable = collapseStarts(countedBookable);
   // Route-first ordering only on the coords path — the no-coords fallback
   // above has no detour data, so its ordering is unchanged either way.
-  // Rain fit (GATE_CUSTOMER_RAIN_RANK, dark): null — today's order — with
-  // the gate off, no slot inside the next 3 dates, or any failure.
+  // Rain fit: null — today's order — when no slot sits inside the next 3
+  // dates or on any failure.
   const rainTierOf = await slotRainTierOf(funneledBookable, {
     profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db,
   });

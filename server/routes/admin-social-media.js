@@ -6,6 +6,8 @@ const SocialMediaService = require('../services/social-media');
 const { SOCIAL_FLAGS, RSS_FEED_URL, isPausedByAdmin, normalizeUrl, platformEntryOutcome } = require('../services/social-media');
 const linkedin = require('../services/linkedin');
 const SocialContentStudio = require('../services/social-content-studio');
+const youtubeApi = require('../services/youtube-api');
+const { isYouTubeAutoPostLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -501,6 +503,116 @@ router.delete('/alerts', async (req, res, next) => {
       .del();
     res.json({ dismissed: true });
   } catch (err) { next(err); }
+});
+
+function clampInt(raw, { min, max, fallback }) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const parsed = Math.trunc(Number(raw));
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(Math.max(parsed, min), max);
+}
+
+const YOUTUBE_PASSTHROUGH_STATUSES = new Set([400, 403, 404, 409, 502]);
+
+// GET /youtube/overview — OAuth/gate status, eligible field clips, and optional channel stats
+router.get('/youtube/overview', async (req, res) => {
+  const limit = clampInt(req.query.limit, { min: 1, max: 50, fallback: 20 });
+  const days = clampInt(req.query.days, { min: 1, max: 90, fallback: 28 });
+
+  const configured = youtubeApi.isYouTubeConfigured();
+  const uploadGateLive = isYouTubeAutoPostLive();
+
+  let eligibleClips = [];
+  try {
+    eligibleClips = await youtubeApi.listEligibleFieldClips({ limit });
+  } catch (err) {
+    logger.warn(`[social-youtube] eligible clips query failed: ${youtubeApi.redactSecrets(err?.message || String(err))}`);
+    eligibleClips = [];
+  }
+
+  let stats = null;
+  let statsError = null;
+  if (configured) {
+    try {
+      stats = await youtubeApi.fetchYouTubeChannelStats({ days });
+    } catch (err) {
+      const safeErr = youtubeApi.redactSecrets(err?.message || 'Failed to load YouTube channel stats');
+      logger.warn(`[social-youtube] channel stats fetch failed: ${safeErr}`);
+      statsError = safeErr;
+    }
+  }
+
+  return res.json({
+    configured,
+    uploadGateLive,
+    stats,
+    statsError,
+    eligibleClips,
+  });
+});
+
+// POST /youtube/upload/:momentId — upload an approved field clip when GATE_YOUTUBE_AUTO_POST is live
+router.post('/youtube/upload/:momentId', async (req, res) => {
+  if (!isYouTubeAutoPostLive()) {
+    return res.status(200).json({ uploaded: false, skipped: 'gate_off' });
+  }
+
+  const momentId = String(req.params.momentId || '').trim();
+  if (!momentId) {
+    return res.status(400).json({ error: 'momentId is required', code: 'MOMENT_ID_REQUIRED' });
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { title, description, tags, privacyStatus } = body;
+
+  const complianceFields = [
+    ...(typeof title === 'string' && title.trim() ? [{ field: 'title', text: title }] : []),
+    ...(typeof description === 'string' && description.trim() ? [{ field: 'description', text: description }] : []),
+    ...(Array.isArray(tags)
+      ? tags.filter((t) => typeof t === 'string' && t.trim()).map((t) => ({ field: 'tags', text: t }))
+      : []),
+  ];
+  const complianceViolations = [];
+  for (const { field, text } of complianceFields) {
+    const check = SocialMediaService.validateContent(text, 'youtube');
+    if (check && !check.valid) {
+      for (const issue of check.issues || []) {
+        complianceViolations.push(`${field}: ${issue}`);
+      }
+    }
+  }
+  if (complianceViolations.length > 0) {
+    return res.status(400).json({
+      error: youtubeApi.redactSecrets(`YouTube metadata failed compliance check: ${complianceViolations.join('; ')}`),
+      code: 'METADATA_COMPLIANCE_REJECTED',
+      issues: complianceViolations,
+    });
+  }
+
+  try {
+    const result = await youtubeApi.uploadShortClip({
+      momentId,
+      title,
+      description,
+      tags,
+      privacyStatus,
+    });
+    return res.json(result);
+  } catch (err) {
+    const safeError = youtubeApi.redactSecrets(err?.message || 'YouTube upload failed');
+    let statusCode = 500;
+    if (YOUTUBE_PASSTHROUGH_STATUSES.has(err?.statusCode)) {
+      statusCode = err.statusCode;
+    } else if (err?.code && String(err.code).startsWith('METADATA_')) {
+      statusCode = 400;
+    } else if (err?.authRejected || Number(err?.statusCode) >= 500) {
+      statusCode = 502;
+    }
+    return res.status(statusCode).json({
+      error: safeError,
+      ...(err?.code ? { code: err.code } : {}),
+    });
+  }
 });
 
 module.exports = router;
