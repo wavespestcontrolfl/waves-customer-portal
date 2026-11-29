@@ -4,7 +4,7 @@ import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
   D, MONO, DAYS, TYPE_COLORS,
   adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
-  effectivePayRate, resolveLaborRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
+  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
 } from "./staffShared";
 
 // =============================================================================
@@ -75,14 +75,13 @@ export function DashboardTab({ showToast }) {
     0,
   );
   const todayJobs = todaySummaries.reduce((s, d) => s + (d.job_count || 0), 0);
-  // Labor cost is per-tech: regular hours at pay_rate, overtime hours at 1.5x,
-  // plus active-shift elapsed hours (falling back to the configured default
-  // labor rate only when pay_rate is unset, preserving an explicit $0 rate).
-  const fallbackLaborRate = resolveLaborRate(data.defaultLaborRate);
+  // Labor cost is per-tech: regular hours at pay_rate (or server-supplied
+  // technician wage fallback when pay_rate is unset, never loaded company
+  // overhead), overtime hours at 1.5x, plus active-shift elapsed hours.
   const todayLaborCost =
     todaySummaries.reduce((s, d) => {
       const tech = allTechs.find((t) => t.id === d.technician_id);
-      const rate = effectivePayRate(tech, fallbackLaborRate);
+      const rate = effectivePayRate(tech);
       const paidMin = paidMinutesOf(d);
       const otMin = Math.min(paidMin, Math.max(0, parseFloat(d.overtime_minutes || 0)));
       const regMin = Math.max(0, paidMin - otMin);
@@ -90,7 +89,7 @@ export function DashboardTab({ showToast }) {
     }, 0) +
     activeShifts.reduce((s, sh) => {
       const tech = allTechs.find((t) => t.id === sh.technician_id);
-      return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech, fallbackLaborRate);
+      return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech);
     }, 0);
   const todayUtil = todayShiftMin > 0 ? (todayJobMin / todayShiftMin) * 100 : 0;
 

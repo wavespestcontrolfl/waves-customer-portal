@@ -86,7 +86,7 @@ const MARGIN_PCT_LIMIT = 999.99;
 // measured time. A measured result over staleSpanMinutes is a stale span and books the visit's
 // scheduled estimate instead.
 const JOB_COST_STANDARD = Object.freeze({
-  rules: Object.freeze([
+  specialtyRules: Object.freeze([
     Object.freeze({ pattern: /mosquito.*misting.*refill|misting.*refill/i, minutes: 20 }),
     Object.freeze({ pattern: /mosquito.*misting.*(?:plan|service|maint)/i, minutes: 25 }),
     Object.freeze({ pattern: /mosquito/i, minutes: 30 }),
@@ -103,10 +103,13 @@ const JOB_COST_STANDARD = Object.freeze({
     Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: 45 }),
     Object.freeze({ pattern: /dead\s*(?:animal|rodent|wildlife)/i, minutes: 45 }),
     Object.freeze({ pattern: /waves\s*assessment/i, minutes: 30 }),
+  ]),
+  rules: Object.freeze([
     Object.freeze({ pattern: /lawn care/i, minutes: 20 }),
     Object.freeze({ pattern: /pest control/i, minutes: 25 }),
   ]),
   excluded: /bed ?bug|\bexclusion\b|\binstall(?:ation)?\b|trench|bora[- ]?care|pre[- ]?slab/i,
+  coreExcluded: /cockroach|roach|rodent|termite|mosquito|bed ?bug|flea|wasp|bee|wildlife|exclusion|inspection/i,
   staleSpanMinutes: 480,
   defaultDriveMinutes: 20,
 });
@@ -195,7 +198,7 @@ async function getFinancials(db, onDate) {
     const rowRate = Number(row?.loaded_labor_rate);
     const laborRate = Number.isFinite(rowRate) && rowRate > 0
       ? rowRate
-      : await resolveConfiguredLaborRate(db, { onDate: dateStr });
+      : await resolveConfiguredLaborRate(db, { onDate: dateStr, allowOldestFallback: Boolean(dateStr) });
     return {
       laborRate,
       driveCostPerStop: row?.drive_cost_per_stop != null
@@ -203,7 +206,7 @@ async function getFinancials(db, onDate) {
         : DEFAULT_DRIVE_COST_PER_STOP,
     };
   } catch {
-    const laborRate = await resolveConfiguredLaborRate(db, { onDate });
+    const laborRate = await resolveConfiguredLaborRate(db, { onDate, allowOldestFallback: Boolean(onDate) });
     return { laborRate: laborRate || DEFAULT_LABOR_RATE, driveCostPerStop: DEFAULT_DRIVE_COST_PER_STOP };
   }
 }
@@ -224,7 +227,9 @@ function techCostRatesOn() {
 function standardLaborMinutesFor(serviceType) {
   const name = String(serviceType || '');
   if (JOB_COST_STANDARD.excluded.test(name)) return null;
-  if (/\binspection\b/i.test(name) && !/\bwdo\b|wood[- ]destroying/i.test(name)) return null;
+  const specialty = JOB_COST_STANDARD.specialtyRules.find((r) => r.pattern.test(name));
+  if (specialty) return specialty.minutes;
+  if (JOB_COST_STANDARD.coreExcluded.test(name)) return null;
   const rule = JOB_COST_STANDARD.rules.find((r) => r.pattern.test(name));
   return rule ? rule.minutes : null;
 }

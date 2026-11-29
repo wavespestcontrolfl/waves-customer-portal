@@ -50,7 +50,7 @@ function parseJsonValue(raw) {
   return null;
 }
 
-async function readCompanyFinancialsLaborRate(db, onDate) {
+async function readCompanyFinancialsLaborRate(db, onDate, { allowOldestFallback = false } = {}) {
   if (!db) return null;
   try {
     const dateStr = toDateString(onDate) || etDateString(new Date());
@@ -63,7 +63,7 @@ async function readCompanyFinancialsLaborRate(db, onDate) {
       .where('effective_date', '<=', dateStr)
       .orderBy(order('desc'))
       .first();
-    if (!row) {
+    if (!row && allowOldestFallback) {
       row = await db('company_financials')
         .orderBy(order('asc'))
         .first();
@@ -96,15 +96,26 @@ function readSyncedPricingLaborRate() {
   }
 }
 
+function techCostRatesGateOn() {
+  try {
+    const gates = require('../config/feature-gates');
+    return typeof gates.techCostRatesLive === 'function' && gates.techCostRatesLive() === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Pure hourly wage fallback for a technician whose technicians.pay_rate is unset.
- * Reads technician_cost_cards.hourly_wage (W-2 wage only, never employer overhead
- * from company_financials.loaded_labor_rate) in effect on onDate, else fallback.
+ * Honors GATE_TECH_COST_RATES: when on, selects the latest effective cost card
+ * across all kinds on onDate and uses hourly_wage only when that effective card
+ * is W-2 (never employer overhead from company_financials.loaded_labor_rate).
  */
 async function resolveTechnicianWageFallback(db, technicianId, {
   onDate = null,
   fallback = DEFAULT_LABOR_RATE,
 } = {}) {
+  if (!techCostRatesGateOn()) return fallback;
   const conn = db || (() => {
     try { return require('../models/db'); } catch { return null; }
   })();
@@ -112,15 +123,16 @@ async function resolveTechnicianWageFallback(db, technicianId, {
   try {
     const dateStr = toDateString(onDate) || etDateString(new Date());
     const card = await conn('technician_cost_cards')
-      .where({ technician_id: technicianId, kind: 'w2' })
+      .where({ technician_id: technicianId })
       .where('effective_date', '<=', dateStr)
       .orderBy([
         { column: 'effective_date', order: 'desc' },
         { column: 'created_at', order: 'desc', nulls: 'last' },
         { column: 'id', order: 'desc' },
       ])
-      .first('hourly_wage');
-    return positiveRate(card?.hourly_wage) ?? fallback;
+      .first('kind', 'hourly_wage');
+    if (card?.kind !== 'w2') return fallback;
+    return positiveRate(card.hourly_wage) ?? fallback;
   } catch {
     return fallback;
   }
@@ -132,12 +144,14 @@ async function resolveTechnicianWageFallback(db, technicianId, {
  * @param {object|null} db - Knex handle (optional; uses app db singleton if omitted)
  * @param {object} [opts]
  * @param {string|Date|null} [opts.onDate] - Effective date for company_financials lookup (defaults to today ET)
+ * @param {boolean} [opts.allowOldestFallback=false] - Allow falling back to the oldest row for historical lookups
  * @param {boolean} [opts.preferPricingConfig=false] - Check pricing_config global_labor_rate before company_financials
  * @param {number} [opts.fallback=DEFAULT_LABOR_RATE] - Fallback when no configured rate exists
  * @returns {Promise<number>}
  */
 async function resolveConfiguredLaborRate(db, {
   onDate = null,
+  allowOldestFallback = false,
   preferPricingConfig = false,
   fallback = DEFAULT_LABOR_RATE,
 } = {}) {
@@ -148,10 +162,10 @@ async function resolveConfiguredLaborRate(db, {
   if (preferPricingConfig) {
     const fromConfig = await readPricingConfigLaborRate(conn);
     if (fromConfig != null) return fromConfig;
-    const fromFinancials = await readCompanyFinancialsLaborRate(conn, onDate);
+    const fromFinancials = await readCompanyFinancialsLaborRate(conn, onDate, { allowOldestFallback });
     if (fromFinancials != null) return fromFinancials;
   } else {
-    const fromFinancials = await readCompanyFinancialsLaborRate(conn, onDate);
+    const fromFinancials = await readCompanyFinancialsLaborRate(conn, onDate, { allowOldestFallback });
     if (fromFinancials != null) return fromFinancials;
     const fromConfig = await readPricingConfigLaborRate(conn);
     if (fromConfig != null) return fromConfig;

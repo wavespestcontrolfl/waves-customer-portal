@@ -72,7 +72,13 @@ describe('dynamic configured labor rate resolution', () => {
 
     expect(await resolveConfiguredLaborRate(db)).toBe(42.25);
     expect(await resolveConfiguredLaborRate(db, { onDate: '2026-06-15' })).toBe(36.5);
-    expect(await resolveConfiguredLaborRate(db, { onDate: '2025-12-01' })).toBe(36.5);
+    expect(await resolveConfiguredLaborRate(db, { onDate: '2025-12-01', allowOldestFallback: true })).toBe(36.5);
+    // Current lookup with only a future company_financials row falls through to pricing_config.
+    const futureOnlyDb = fakeDb({
+      financials: [{ id: 1, effective_date: '2099-01-01', loaded_labor_rate: 75 }],
+      pricingConfig: [{ config_key: 'global_labor_rate', data: JSON.stringify({ value: 41 }) }],
+    });
+    expect(await resolveConfiguredLaborRate(futureOnlyDb)).toBe(41);
   });
 
   test('prefers pricing_config global_labor_rate when preferPricingConfig is true', async () => {
@@ -139,15 +145,29 @@ describe('dynamic configured labor rate resolution', () => {
     expect(toDateString('2026-11-28')).toBe('2026-11-28');
   });
 
-  test('resolveTechnicianWageFallback reads W-2 cost card wage only and ignores employer overhead', async () => {
+  test('resolveTechnicianWageFallback honors GATE_TECH_COST_RATES and picks latest card across kinds', async () => {
+    const oldGate = process.env.GATE_TECH_COST_RATES;
     const db = fakeDb({
       financials: [{ id: 1, effective_date: '2026-01-01', loaded_labor_rate: 52 }],
       techCards: [
         { id: 1, technician_id: 'tech-1', kind: 'w2', effective_date: '2026-01-01', hourly_wage: 28.5 },
+        { id: 2, technician_id: 'tech-2', kind: 'w2', effective_date: '2026-01-01', hourly_wage: 26 },
+        { id: 3, technician_id: 'tech-2', kind: 'imputed', effective_date: '2026-06-01', hourly_wage: null, imputed_hourly_rate: 45 },
       ],
     });
-    expect(await resolveTechnicianWageFallback(db, 'tech-1', { onDate: '2026-11-28' })).toBe(28.5);
-    expect(await resolveTechnicianWageFallback(db, 'tech-missing', { onDate: '2026-11-28' })).toBe(DEFAULT_LABOR_RATE);
+    try {
+      delete process.env.GATE_TECH_COST_RATES;
+      expect(await resolveTechnicianWageFallback(db, 'tech-1', { onDate: '2026-11-28' })).toBe(DEFAULT_LABOR_RATE);
+
+      process.env.GATE_TECH_COST_RATES = 'true';
+      expect(await resolveTechnicianWageFallback(db, 'tech-1', { onDate: '2026-11-28' })).toBe(28.5);
+      // Newer imputed card supersedes older W-2 card -> falls back instead of reviving obsolete W-2 wage.
+      expect(await resolveTechnicianWageFallback(db, 'tech-2', { onDate: '2026-11-28' })).toBe(DEFAULT_LABOR_RATE);
+      expect(await resolveTechnicianWageFallback(db, 'tech-missing', { onDate: '2026-11-28' })).toBe(DEFAULT_LABOR_RATE);
+    } finally {
+      if (oldGate === undefined) delete process.env.GATE_TECH_COST_RATES;
+      else process.env.GATE_TECH_COST_RATES = oldGate;
+    }
   });
 
   test('agent-estimate-context suggestedPrompt formats configured labor rates cleanly', () => {

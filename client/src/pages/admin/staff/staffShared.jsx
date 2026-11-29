@@ -132,10 +132,15 @@ export const resolveLaborRate = (configuredRate, fallback = DEFAULT_LABOR_RATE) 
   const n = Number(configuredRate);
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
-export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) =>
-  tech && tech.pay_rate != null && tech.pay_rate !== "" && Number.isFinite(Number(tech.pay_rate))
-    ? Number(tech.pay_rate)
-    : resolveLaborRate(fallbackRate);
+export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) => {
+  if (tech && tech.pay_rate != null && tech.pay_rate !== "" && Number.isFinite(Number(tech.pay_rate))) {
+    return Number(tech.pay_rate);
+  }
+  if (tech && tech.fallback_pay_rate != null && tech.fallback_pay_rate !== "" && Number.isFinite(Number(tech.fallback_pay_rate))) {
+    return Number(tech.fallback_pay_rate);
+  }
+  return resolveLaborRate(fallbackRate);
+};
 export const ymdOnly = (v) => (v == null ? "" : String(v).slice(0, 10));
 
 export const STATUS_COLORS = {

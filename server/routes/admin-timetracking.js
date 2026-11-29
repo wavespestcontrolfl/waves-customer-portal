@@ -394,6 +394,13 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
 
     const isAdminRequest = isAdminCaller(req);
     const defaultLaborRate = isAdminRequest ? await resolveConfiguredLaborRate(db) : undefined;
+    const dashboardTechs = isAdminRequest
+      ? await Promise.all(allTechs.map(async (tech) => {
+        const hasPayRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
+        if (hasPayRate) return tech;
+        return { ...tech, fallback_pay_rate: await resolveTechnicianWageFallback(db, tech.id, { onDate: today }) };
+      }))
+      : allTechs;
     res.json({
       // codex round-1 P2: the projected summaries drop job_count/
       // total_job_minutes/revenue_generated/utilization_pct entirely for a
@@ -407,7 +414,7 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
       activeShifts: isAdminRequest ? liveStatus : liveStatus.map(techSafeActiveShift),
       todaySummaries: isAdminRequest ? todaySummaries : todaySummaries.map(techSafeDailySummary),
       weekDailies: isAdminRequest ? weekDailies : weekDailies.map(techSafeDailySummary),
-      allTechs,
+      allTechs: dashboardTechs,
       today,
       weekStart: weekStartStr,
     });
@@ -2142,11 +2149,34 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
     // components so the response is internally self-consistent — the
     // earnings modal renders reg + ot + gross side by side, and admins
     // double-checking payroll should never see line items that don't
-    // sum to the displayed gross. computeDailySummary leaves zero rows
-    // in place after voids, so daysWorked filters on actual worked
-    // time too.
-    const regularPay = Number(((regMin / 60) * rate).toFixed(2));
-    const overtimePay = Number(((otMin / 60) * rate * 1.5).toFixed(2));
+    // sum to the displayed gross. When pay_rate is unset, resolve the
+    // effective W-2 card wage per work_date so a mid-week raise never
+    // applies retroactively to earlier days. computeDailySummary leaves
+    // zero rows in place after voids, so daysWorked filters on actual
+    // worked time too.
+    let regularPayRaw = 0;
+    let overtimePayRaw = 0;
+    if (hasConfiguredRate) {
+      regularPayRaw = (regMin / 60) * rate;
+      overtimePayRaw = (otMin / 60) * rate * 1.5;
+    } else {
+      const rateByDate = new Map();
+      for (const r of rows) {
+        const dayKey = String(r.work_date || to);
+        if (!rateByDate.has(dayKey)) {
+          rateByDate.set(dayKey, await resolveTechnicianWageFallback(db, tech.id, { onDate: r.work_date || to }));
+        }
+        const dayRate = rateByDate.get(dayKey);
+        const shift = parseFloat(r.total_shift_minutes || 0);
+        const unpaid = Math.min(shift, parseFloat(r.unpaid_meal_minutes || 0));
+        const dayOt = parseFloat(r.overtime_minutes || 0);
+        const dayReg = Math.max(0, shift - unpaid - dayOt);
+        regularPayRaw += (dayReg / 60) * dayRate;
+        overtimePayRaw += (dayOt / 60) * dayRate * 1.5;
+      }
+    }
+    const regularPay = Number(regularPayRaw.toFixed(2));
+    const overtimePay = Number(overtimePayRaw.toFixed(2));
     const grossPay = Number((regularPay + overtimePay).toFixed(2));
     const daysWorked = rows.filter(r =>
       parseFloat(r.total_shift_minutes || 0) > 0 || (r.job_count || 0) > 0
