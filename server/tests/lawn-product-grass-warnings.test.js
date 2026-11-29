@@ -88,8 +88,8 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(clean.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Monument 75WG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Tribute Total WDG')[0]).toMatch(/St\. Augustine/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/Floratam or Bitterblue.*50–85°F.*<40°F.*10 days/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue.*50–85°F.*<40°F.*10 days/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/Floratam, Bitterblue, or other improved St\. Augustine varieties.*50–85°F.*<40°F.*10 days/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam, Bitterblue, or other improved St\. Augustine varieties.*50–85°F.*<40°F.*10 days/i);
     expect(matchMessages(clean.rules, 'SpeedZone Broadleaf')).toEqual([]);
     expect(matchMessages(clean.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/ProVista/i);
 
@@ -223,6 +223,39 @@ describe('grassBriefWarnings & DB loaders', () => {
     }, multiPropDb);
     expect(secondaryCtx.grassLabel).toBe('Unknown');
     expect(matchMessages(secondaryCtx.rules, 'Headway Fungicide')[0]).toMatch(/Check grass first/i);
+
+    const secondaryBahiaDb = fakeKnex({
+      customer_properties: [
+        { id: 'prop-primary', is_primary: true, lawn_type: 'St. Augustine' },
+        { id: 'prop-second', is_primary: false, lawn_type: 'Bahia' },
+      ],
+      customer_turf_profiles: [{ id: 'tp-home', grass_type: 'st_augustine', other_grasses: ['carpetgrass'] }],
+    });
+    // Override first() on customer_properties to return the targeted secondary property row
+    const secondaryTargetedDb = jest.fn((table) => {
+      if (table === 'customer_properties') {
+        const rows = [
+          { id: 'prop-primary', is_primary: true, lawn_type: 'St. Augustine' },
+          { id: 'prop-second', is_primary: false, lawn_type: 'Bahia' },
+        ];
+        return {
+          where: (cond) => ({
+            select: async () => rows,
+            first: async () => rows.find((r) => r.id === cond?.id) || null,
+          }),
+        };
+      }
+      return secondaryBahiaDb(table);
+    });
+    const secondaryBahiaCtx = await buildGrassProductWarningContext({
+      id: 'v-second-bahia',
+      customer_id: 'c1',
+      property_id: 'prop-second',
+    }, secondaryTargetedDb);
+    expect(secondaryBahiaCtx.grassType).toBe('bahia');
+    expect(secondaryBahiaCtx.otherGrasses).toEqual([]);
+    expect(matchMessages(secondaryBahiaCtx.rules, 'Celsius WG')[0]).toMatch(/NOT labeled for Bahiagrass/i);
+    expect(matchMessages(secondaryBahiaCtx.rules, 'Celsius WG')[0]).not.toMatch(/carpetgrass/i);
 
     const conflictingLegacyDb = fakeKnex({
       customer_properties: [],

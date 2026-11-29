@@ -76,14 +76,14 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     restrictOn: Object.freeze(['carpetgrass']),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
     restrictedMessage: 'SpeedZone Southern / EW: NOT labeled for carpetgrass (severe turf injury). Do not spray on carpetgrass patches.',
-    cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
+    cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam, Bitterblue, or other improved St. Augustine varieties — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
     cautionByGrass: Object.freeze({
-      st_augustine: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
+      st_augustine: 'SpeedZone Southern / EW: NOT on Floratam, Bitterblue, or other improved St. Augustine varieties — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
       bermuda: 'SpeedZone Southern / EW: apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
       zoysia: 'SpeedZone Southern / EW: verify cultivar, apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
       bahia: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     }),
-    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam or Bitterblue St. Augustine or carpetgrass, requires 50–85°F only, no <40°F within 10 days, and no green-up/fall transition sprays.',
+    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam, Bitterblue, or other improved St. Augustine varieties or carpetgrass, requires 50–85°F only, no <40°F within 10 days, and no green-up/fall transition sprays.',
   }),
   Object.freeze({
     key: 'recognition',
@@ -230,7 +230,7 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
     heading: 'St. Augustine on file',
     lines: Object.freeze([
       'Do not spray Drive XLR8, Monument, Tribute Total, or Segment II on St. Augustine.',
-      'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine; 50–85°F only (none if <40°F within 10 days), never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
+      'SpeedZone Southern / EW: NOT on Floratam, Bitterblue, or other improved St. Augustine varieties; 50–85°F only (none if <40°F within 10 days), never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
     ]),
   }),
   unknown: Object.freeze({
@@ -400,12 +400,19 @@ function buildResolvedProfile(profile, legacyText) {
   };
 }
 
+async function loadSecondaryPropertyGrass(verifiedPropertyId, knex) {
+  if (!verifiedPropertyId || typeof knex !== 'function') return { grassType: null, otherGrasses: [] };
+  const row = await knex('customer_properties').where({ id: verifiedPropertyId }).first('lawn_type');
+  return row?.lawn_type ? buildResolvedProfile(null, row.lawn_type) : { grassType: null, otherGrasses: [] };
+}
+
 async function loadVisitGrassProfile(svc, knex) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
     const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
-    if (!matched || !(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId))) {
-      return { grassType: null, otherGrasses: [] };
+    if (!matched) return { grassType: null, otherGrasses: [] };
+    if (!(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId))) {
+      return await loadSecondaryPropertyGrass(verifiedPropertyId, knex);
     }
     const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id, { strict: true });
     const profile = normalizeProfileObject(found);
