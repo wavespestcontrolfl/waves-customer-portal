@@ -18999,7 +18999,7 @@ export default function PortalPage() {
   const [activeTab, setActiveTab] = useState(
     tabBlocked(initialTab) ? homeTab : initialTab,
   );
-  // Tab view beacon (server-gated by GATE_PORTAL_ACTIVITY; a dark gate stops it).
+  // Tab view beacon.
   usePortalActivity(customerSaved ? null : activeTab, sessionKey);
   // Re-probe the Messages count when the customer changes tab (and for the first probe).
   // The open Waves Chat sheet reports the count itself, as the Messages page does.
