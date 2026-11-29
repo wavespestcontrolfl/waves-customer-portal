@@ -42,7 +42,8 @@ const RODENT_BRACKET_DEFAULTS = JSON.parse(JSON.stringify({
 // Dead Rodent Removal & Odor Treatment: the pristine prices and minutes, so a deleted or
 // malformed pricing_config row restores them on the next sync instead of pinning an old edit.
 const DEAD_ANIMAL_REMOVAL_DEFAULTS = JSON.parse(JSON.stringify(constants.RODENT.deadAnimalRemoval));
-const DEFAULT_BORACARE_CONSTANTS = Object.freeze({ ...constants.SPECIALTY.boraCare });
+const DEFAULT_BORACARE_ATTIC_V2 = Object.freeze({ ...constants.SPECIALTY.boraCare.atticV2 });
+const DEFAULT_BORACARE_CONSTANTS = Object.freeze({ ...constants.SPECIALTY.boraCare, atticV2: DEFAULT_BORACARE_ATTIC_V2 });
 const r = (val) => Math.round(val * constants.PROCESSING_ADJUSTMENT);
 const money = (val) => Math.round(Number(val) * constants.PROCESSING_ADJUSTMENT * 100) / 100;
 
@@ -2357,6 +2358,7 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
     // Reset Bora-Care constants from immutable defaults on every sync so removing
     // a DB override restores identical behavior across all workers.
     Object.assign(constants.SPECIALTY.boraCare, DEFAULT_BORACARE_CONSTANTS);
+    constants.SPECIALTY.boraCare.atticV2 = { ...DEFAULT_BORACARE_ATTIC_V2 };
     if (config.onetime_boracare) {
       const bc = config.onetime_boracare;
       const setPositive = (key, raw, max = Infinity) => {
@@ -2371,6 +2373,31 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       setPositive('marginDivisor', firstDefinedKey(bc, ['marginDivisor', 'margin_divisor']), 1);
       setNumber(constants.SPECIALTY.boraCare, 'minJobPrice', firstDefinedKey(bc, ['min_job_price', 'minJobPrice']), Number);
       setPositive('surfaceLaborSqFtPerHour', firstDefinedKey(bc, ['surface_labor_sqft_per_hr', 'surfaceLaborSqFtPerHour']));
+      const v2 = constants.SPECIALTY.boraCare.atticV2;
+      const v2Src = (bc.attic_v2 && typeof bc.attic_v2 === 'object' ? bc.attic_v2 : null)
+        || (bc.atticV2 && typeof bc.atticV2 === 'object' ? bc.atticV2 : null)
+        || bc;
+      const setV2Pos = (key, aliases) => {
+        const raw = firstDefinedKey(v2Src, aliases) ?? firstDefinedKey(bc, aliases);
+        const n = Number(raw);
+        if (raw != null && raw !== '' && Number.isFinite(n) && n > 0) v2[key] = n;
+      };
+      const setV2NonNeg = (key, aliases) => {
+        const raw = firstDefinedKey(v2Src, aliases) ?? firstDefinedKey(bc, aliases);
+        const n = Number(raw);
+        if (raw != null && raw !== '' && Number.isFinite(n) && n >= 0) v2[key] = n;
+      };
+      setV2Pos('finishedSqFtPerGal', ['finished_sqft_per_gal', 'finishedSqFtPerGal']);
+      setV2Pos('woodMultiplierStandard', ['wood_multiplier_standard', 'woodMultiplierStandard']);
+      setV2Pos('woodMultiplierTall', ['wood_multiplier_tall', 'woodMultiplierTall']);
+      setV2Pos('solutionPartsCurative', ['solution_parts_curative', 'solutionPartsCurative']);
+      setV2Pos('solutionPartsPreventative', ['solution_parts_preventative', 'solutionPartsPreventative']);
+      setV2Pos('difficultyLaborMultiplier', ['difficulty_labor_multiplier', 'difficultyLaborMultiplier']);
+      setV2Pos('tankSizeGal', ['tank_size_gal', 'tankSizeGal']);
+      setV2NonNeg('baseTankCount', ['base_tank_count', 'baseTankCount']);
+      setV2NonNeg('refillHrsPerTank', ['refill_hrs_per_tank', 'refillHrsPerTank']);
+      setV2Pos('maxLaborHrsStandard', ['max_labor_hrs_standard', 'maxLaborHrsStandard']);
+      setV2Pos('maxLaborHrsMultiDay', ['max_labor_hrs_multiday', 'maxLaborHrsMultiDay']);
     }
     // Pre-slab step/link kill switches mutate in place across syncs, so EVERY
     // sync restores the in-code defaults before the row (if any) is applied —

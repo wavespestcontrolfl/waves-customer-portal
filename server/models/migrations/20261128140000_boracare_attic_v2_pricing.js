@@ -1,0 +1,75 @@
+/**
+ * Seed Bora-Care attic v2 pricing levers into `pricing_config.onetime_boracare`.
+ *
+ * Owner decision 2026-11-28 ("yes"): Bora-Care attic v2 adds Curative (1:1) vs
+ * Preventative (5:1) pricing, attic peak height (<=6 ft 3.5x vs >6 ft 4.5x wood
+ * surface), attic difficulty (+40% labor), and FlowZone tank-refill labor behind
+ * dark GATE_BORACARE_ATTIC_V2. Seeding the keys into `onetime_boracare` lets
+ * admins tune any V2 factor in Pricing Logic without a deploy while preserving
+ * existing admin-set values and keeping saved quotes on their stamped knobs.
+ */
+const CONFIG_KEY = 'onetime_boracare';
+const MIGRATION_TAG = 'migration:20261128140000';
+const V2_DEFAULTS = Object.freeze({
+  finished_sqft_per_gal: 400,
+  wood_multiplier_standard: 3.5,
+  wood_multiplier_tall: 4.5,
+  solution_parts_curative: 2,
+  solution_parts_preventative: 6,
+  difficulty_labor_multiplier: 1.4,
+  tank_size_gal: 4,
+  base_tank_count: 3,
+  refill_hrs_per_tank: 0.25,
+  max_labor_hrs_standard: 8,
+  max_labor_hrs_multiday: 12,
+});
+const UP_REASON = 'Seed Bora-Care attic v2 pricing factors (owner 2026-11-28, gated behind GATE_BORACARE_ATTIC_V2)';
+const DOWN_REASON = 'Revert Bora-Care attic v2 pricing factors';
+
+async function loadRow(knex) {
+  if (!(await knex.schema.hasTable('pricing_config'))) return null;
+  const row = await knex('pricing_config').where({ config_key: CONFIG_KEY }).first();
+  if (!row) return null;
+  const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+  if (!data || typeof data !== 'object') return null;
+  return { row, data };
+}
+
+async function save(knex, oldData, newData, reason) {
+  await knex('pricing_config')
+    .where({ config_key: CONFIG_KEY })
+    .update({ data: JSON.stringify(newData), updated_at: knex.fn.now() });
+  if (await knex.schema.hasTable('pricing_config_audit')) {
+    await knex('pricing_config_audit').insert({
+      config_key: CONFIG_KEY,
+      old_value: JSON.stringify(oldData),
+      new_value: JSON.stringify(newData),
+      changed_by: MIGRATION_TAG,
+      reason,
+    });
+  }
+}
+
+exports.up = async function (knex) {
+  const loaded = await loadRow(knex);
+  if (!loaded) return;
+  const { data } = loaded;
+  const keys = Object.keys(V2_DEFAULTS);
+  if (keys.every((k) => data[k] !== undefined)) return;
+  const newData = { ...data };
+  for (const k of keys) {
+    if (newData[k] === undefined) newData[k] = V2_DEFAULTS[k];
+  }
+  await save(knex, data, newData, UP_REASON);
+};
+
+exports.down = async function (knex) {
+  const loaded = await loadRow(knex);
+  if (!loaded) return;
+  const { data } = loaded;
+  const keys = Object.keys(V2_DEFAULTS);
+  if (keys.every((k) => data[k] === undefined)) return;
+  const newData = { ...data };
+  for (const k of keys) delete newData[k];
+  await save(knex, data, newData, DOWN_REASON);
+};

@@ -4859,7 +4859,7 @@ export default function EstimateToolViewV2({
         boracareSqft: boracareSqftRaw,
         boracareSurfaceLinearFt,
         boracareSurfaceHeightFt,
-        ...(boraCareAtticV2Available || (form.boracareTreatmentType && form.boracareTreatmentType !== "curative") || (form.boracareAtticHeight && form.boracareAtticHeight !== "standard") || (form.boracareAtticDifficulty && form.boracareAtticDifficulty !== "standard") ? {
+        ...(boraCareAtticV2Available ? {
           boracareTreatmentType: form.boracareTreatmentType || "curative",
           boracareAtticHeight: form.boracareAtticHeight || "standard",
           boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
@@ -8047,7 +8047,7 @@ export default function EstimateToolViewV2({
                   )}
                   {form.svcBoracare && (
                     <>
-                      {(boraCareAtticV2Available || (form.boracareTreatmentType && form.boracareTreatmentType !== "curative") || (form.boracareAtticHeight && form.boracareAtticHeight !== "standard") || (form.boracareAtticDifficulty && form.boracareAtticDifficulty !== "standard")) && (
+                      {boraCareAtticV2Available && (
                         <>
                           <Field label="Treatment Type" id="estimate-boracareTreatmentType" className="mb-4">
                             <SelectV2

@@ -226,4 +226,48 @@ describe('Bora-Care attic v2 (GATE_BORACARE_ATTIC_V2)', () => {
     applyUnchangedRevisionPricingKnobs(changedInput, storedData, { pricing_authority: 'SERVER' });
     expect(changedInput.boraCarePricingKnobs).toBeUndefined();
   });
+
+  test('counts tank refills from unrounded finished gallons (4,801 wood sq ft = 12.0025 gal -> 4 tanks)', () => {
+    // 1,371.714... attic sq ft * 3.5 = 4,801 wood sq ft -> 12.0025 finished gal (rounds to 12.00 for display)
+    const exact12 = priceBoraCare(1371.4285714, { atticV2: true, treatmentType: 'curative', atticHeight: 'standard' });
+    const over12 = priceBoraCare(1371.72, { atticV2: true, treatmentType: 'curative', atticHeight: 'standard' });
+    expect(over12.finishedGallons).toBe(12);
+    expect(over12.laborHrs).toBeGreaterThan(exact12.laborHrs);
+    expect(over12.price).toBeGreaterThan(exact12.price);
+  });
+
+  test('db-bridge syncs Bora-Care attic v2 overrides from onetime_boracare and resets when removed', async () => {
+    const { syncConstantsFromDB } = require('../services/pricing-engine/db-bridge');
+    const constants = require('../services/pricing-engine/constants');
+    const makeDb = (rows) => {
+      const fn = (table) => {
+        if (table === 'pricing_config') return { select: () => Promise.resolve(rows) };
+        return { select: () => Promise.resolve([]) };
+      };
+      fn.schema = { hasTable: async (t) => t === 'pricing_config' };
+      return fn;
+    };
+
+    try {
+      await syncConstantsFromDB(makeDb([
+        {
+          config_key: 'onetime_boracare',
+          data: {
+            gal_cost: 91.98,
+            wood_multiplier_tall: 5.0,
+            difficulty_labor_multiplier: 1.5,
+          },
+        },
+      ]));
+      expect(constants.SPECIALTY.boraCare.atticV2.woodMultiplierTall).toBe(5.0);
+      expect(constants.SPECIALTY.boraCare.atticV2.difficultyLaborMultiplier).toBe(1.5);
+
+      // Removing the overrides from onetime_boracare restores immutable defaults
+      await syncConstantsFromDB(makeDb([{ config_key: 'onetime_boracare', data: { gal_cost: 91.98 } }]));
+      expect(constants.SPECIALTY.boraCare.atticV2.woodMultiplierTall).toBe(4.5);
+      expect(constants.SPECIALTY.boraCare.atticV2.difficultyLaborMultiplier).toBe(1.4);
+    } finally {
+      await syncConstantsFromDB(makeDb([{ config_key: 'onetime_boracare', data: { gal_cost: 91.98 } }]));
+    }
+  });
 });

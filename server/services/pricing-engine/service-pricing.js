@@ -7785,10 +7785,12 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
     : 1;
   const atticWoodSqFt = atticSqFt > 0 ? atticSqFt * woodMultiplier : 0;
   const surfaceWoodSqFt = surfaceSqFt > 0 ? surfaceSqFt : 0;
-  const woodSurfaceSqFt = Math.round(atticWoodSqFt + surfaceWoodSqFt);
-  const finishedGallons = Math.round((woodSurfaceSqFt / basis.finishedSqFtPerGal) * 100) / 100;
+  const rawWoodSurfaceSqFt = atticWoodSqFt + surfaceWoodSqFt;
+  const woodSurfaceSqFt = Math.round(rawWoodSurfaceSqFt);
+  const rawFinishedGallons = rawWoodSurfaceSqFt / basis.finishedSqFtPerGal;
+  const finishedGallons = Math.round(rawFinishedGallons * 100) / 100;
   const gallonsFloor = surfaceOnly ? 1 : 3;
-  const gallons = Math.max(gallonsFloor, Math.ceil((woodSurfaceSqFt / basis.finishedSqFtPerGal) / solutionParts));
+  const gallons = Math.max(gallonsFloor, Math.ceil(rawFinishedGallons / solutionParts));
   const isMultiDay = totalSqFt > 4500;
   let laborHrs;
   if (surfaceOnly) {
@@ -7797,7 +7799,7 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
     const baseAtticHrs = isMultiDay
       ? Math.max(6, 1.5 + totalSqFt / 800)
       : Math.max(2, 1.5 + totalSqFt / 1000);
-    const extraTankRefills = Math.max(0, Math.ceil(finishedGallons / basis.tankSizeGal) - basis.baseTankCount);
+    const extraTankRefills = Math.max(0, Math.ceil(rawFinishedGallons / basis.tankSizeGal) - basis.baseTankCount);
     const refillHrs = extraTankRefills * basis.refillHrsPerTank;
     const cap = isMultiDay ? basis.maxLaborHrsMultiDay : basis.maxLaborHrsStandard;
     laborHrs = Math.min(cap, (baseAtticHrs + refillHrs) * difficultyMultiplier);
