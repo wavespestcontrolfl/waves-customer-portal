@@ -105,6 +105,13 @@ describe('tech-scorecard-v2-calc', () => {
       expect(alreadyLow.safetyCapped).toBe(false);
     });
 
+    test('rejects non-boolean safetyCapTriggered values like "false"', () => {
+      expect(() => monthlyWeightedScore(allHundred, MONTHLY_DEFAULT_WEIGHTS, { safetyCapTriggered: 'false' }))
+        .toThrow(TechScorecardV2Error);
+      expect(() => monthlyWeightedScore(allHundred, MONTHLY_DEFAULT_WEIGHTS, { safetyCapTriggered: 1 }))
+        .toThrow(TechScorecardV2Error);
+    });
+
     test('rejects unknown keys, weights not summing to 100, or >2 decimals', () => {
       expect(() => monthlyWeightedScore({ ...allHundred, ownerRating: 100 })).toThrow(TechScorecardV2Error);
       expect(() => monthlyWeightedScore(allHundred, { ...MONTHLY_DEFAULT_WEIGHTS, callbacks: 30 })).toThrow(TechScorecardV2Error);
@@ -154,6 +161,9 @@ describe('tech-scorecard-v2-calc', () => {
       expect(productUseScoreV2({ actualQty: 72.5, expectedQty: 100 })).toBe(50);
       expect(productUseScoreV2({ actualQty: 140, expectedQty: 100 })).toBe(0);
       expect(productUseScoreV2({ actualQty: 60, expectedQty: 100 })).toBe(0);
+      // Equal underuse and overuse around 160 (both deviate by 44.01 -> exact 49.975 -> 49.98 half-up)
+      expect(productUseScoreV2({ actualQty: 115.99, expectedQty: 160 })).toBe(49.98);
+      expect(productUseScoreV2({ actualQty: 204.01, expectedQty: 160 })).toBe(49.98);
     });
   });
 

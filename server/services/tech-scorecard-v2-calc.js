@@ -106,6 +106,30 @@ function divideRoundHalfUp(num, den) {
   return (num * 2n + den) / (den * 2n);
 }
 
+/**
+ * Parse a non-negative finite JS number into an exact BigInt rational { num, den }
+ * from its decimal string representation (including scientific notation).
+ */
+function toExactRational(value) {
+  const str = String(value).toLowerCase();
+  const [mantissa, expStr] = str.split('e');
+  const exp = expStr ? Number(expStr) : 0;
+  const dotIdx = mantissa.indexOf('.');
+  const fracLen = dotIdx === -1 ? 0 : mantissa.length - dotIdx - 1;
+  const digits = BigInt(dotIdx === -1 ? mantissa : mantissa.replace('.', ''));
+  const netExp = exp - fracLen;
+  if (netExp >= 0) {
+    return { num: digits * (10n ** BigInt(netExp)), den: 1n };
+  }
+  return { num: digits, den: 10n ** BigInt(-netExp) };
+}
+
+function absDiffRational(a, b) {
+  const lhs = a.num * b.den;
+  const rhs = b.num * a.den;
+  return { num: lhs >= rhs ? lhs - rhs : rhs - lhs, den: a.den * b.den };
+}
+
 function pad2(n) {
   return String(n).padStart(2, '0');
 }
@@ -218,7 +242,10 @@ function monthlyWeightedScore(parts, weights = MONTHLY_DEFAULT_WEIGHTS, opts = {
   const extraParts = Object.keys(parts).filter((k) => !MONTHLY_PART_KEYS.includes(k));
   if (extraParts.length) fail('INVALID_PARTS', `parts has unknown keys: ${extraParts.join(', ')}`);
   const cutLines = validateMonthlyCutLines(opts.cutLines || MONTHLY_DEFAULT_CUT_LINES);
-  const safetyCapTriggered = Boolean(opts.safetyCapTriggered);
+  if (opts.safetyCapTriggered !== undefined && typeof opts.safetyCapTriggered !== 'boolean') {
+    fail('INVALID_OPTIONS', 'opts.safetyCapTriggered must be a boolean');
+  }
+  const safetyCapTriggered = opts.safetyCapTriggered === true;
   const w = validateMonthlyWeights(weights);
 
   let activeWeightSum = 0n;
@@ -315,12 +342,22 @@ function productUseScoreV2(opts) {
   if (!(zeroBandPct > fullBandPct)) fail('INVALID_BAND', 'zeroBandPct must be greater than fullBandPct');
   if (expectedQty === 0) return null;
 
-  const deviationPct = (Math.abs(actualQty - expectedQty) / expectedQty) * 100;
-  if (deviationPct <= fullBandPct) return 100;
-  if (deviationPct >= zeroBandPct) return 0;
+  // Exact rational deviationPct = |actual - expected| * 100 / expected
+  const actualR = toExactRational(actualQty);
+  const expectedR = toExactRational(expectedQty);
+  const diffR = absDiffRational(actualR, expectedR);
+  const devNum = diffR.num * expectedR.den * 100n;
+  const devDen = diffR.den * expectedR.num;
 
-  const raw = ((zeroBandPct - deviationPct) / (zeroBandPct - fullBandPct)) * 100;
-  return Math.round(raw * 100) / 100;
+  const fullR = toExactRational(fullBandPct);
+  const zeroR = toExactRational(zeroBandPct);
+  if (devNum * fullR.den <= fullR.num * devDen) return 100;
+  if (devNum * zeroR.den >= zeroR.num * devDen) return 0;
+
+  // scoreHundredths = 10000 * (zero - dev) / (zero - full), rounded half-up once
+  const numer = 10000n * (zeroR.num * devDen - devNum * zeroR.den) * fullR.den;
+  const denom = (zeroR.num * fullR.den - fullR.num * zeroR.den) * devDen;
+  return Number(divideRoundHalfUp(numer, denom)) / 100;
 }
 
 /** Reviews part (v2, 10 pts): 4+ Google reviews -> 100; 2 or 3 -> 50; 0 or 1 -> 0. */
