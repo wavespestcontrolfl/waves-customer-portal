@@ -225,4 +225,20 @@ describe('mintStageLinks — legs the estimate cannot receive are never minted',
     expect(smsUrl).toBe('https://short.test/sms');
     expect(emailUrl).toBe('https://portal.wavespestcontrol.com/estimate/tok-xyz');
   });
+
+  test('not-ready query attaches to canonical full URL BEFORE shortening (emailOnly skips SMS shortener)', async () => {
+    const { smsUrl, emailUrl } = await _private.mintStageLinks(
+      unviewedEstimate(),
+      'estimate_engage_viewed_gone_quiet_72h_not_ready',
+      { query: 'action=not-ready', emailOnly: true },
+    );
+
+    expect(shortenOrPassthrough).toHaveBeenCalledTimes(1);
+    expect(shortenOrPassthrough).toHaveBeenCalledWith(
+      'https://portal.wavespestcontrol.com/estimate/tok-xyz?action=not-ready',
+      expect.objectContaining({ channel: 'email', purpose: 'estimate_engage_viewed_gone_quiet_72h_not_ready' }),
+    );
+    expect(emailUrl).toBe('https://short.test/email');
+    expect(smsUrl).toBe('https://portal.wavespestcontrol.com/estimate/tok-xyz?action=not-ready');
+  });
 });

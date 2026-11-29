@@ -43,7 +43,20 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY . .
+
+# Copy only runtime-floor inputs and workspace manifests first so Docker caches
+# npm ci across source-only commits.
+COPY .nvmrc package.json package-lock.json ./
+COPY scripts/dev/runtime.js ./scripts/dev/runtime.js
+COPY client/package.json ./client/package.json
+COPY server/package.json ./server/package.json
+COPY video/package.json ./video/package.json
+COPY packages/affiliate-registry/package.json ./packages/affiliate-registry/package.json
+COPY packages/blog-schema/package.json ./packages/blog-schema/package.json
+COPY packages/invoice-property-groups/package.json ./packages/invoice-property-groups/package.json
+COPY packages/irrigation-runtime/package.json ./packages/irrigation-runtime/package.json
+COPY packages/lawn-cost-floor/package.json ./packages/lawn-cost-floor/package.json
+COPY packages/report-redaction/package.json ./packages/report-redaction/package.json
 
 # Node floor: node:24-bookworm is a moving tag, so a stale cached base image
 # could hold a Node 24 release older than 24.22.1. scripts/dev/runtime.js holds
@@ -53,6 +66,8 @@ RUN node -e "console.log('node', require('./scripts/dev/runtime').checkRuntime('
 # Railway names a cache mount by its service: s/<seo-pipeline-worker service id>-.
 RUN --mount=type=cache,id=s/5cc1acab-c32a-4a33-9ed5-b53d0ce0c15a-/root/.npm,target=/root/.npm \
     npm ci --include=dev --no-audit --no-fund
+
+COPY . .
 
 RUN ffmpeg -hide_banner -version > /dev/null
 
