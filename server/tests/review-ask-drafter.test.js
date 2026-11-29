@@ -19,9 +19,9 @@ const db = require('../models/db');
 const Drafter = require('../services/review-ask-drafter');
 
 const CUSTOMER = { id: 'cust-1', first_name: 'Aaron', last_name: 'Boss' };
-// One-segment budget (owner spec 2026-08-06): pre-render ≤145 chars, and the
-// rendered preview (43-char link) must fit a single GSM segment.
-const CLEAN_BODY = 'Hi Aaron, Adam here - centipedes backing off? Quick Google review: {review_url}';
+// One-segment budget (owner spec 2026-08-06) + SMS brand ruling (2026-09-28 / 11-04):
+// pre-render ≤145 chars, rendered preview fits a single GSM segment, "Waves" only, no owner name.
+const CLEAN_BODY = "Hi Aaron, it's Waves - centipedes backing off? Quick Google review: {review_url}";
 
 function mockDb(smsRows = []) {
   db.mockImplementation(() => ({
@@ -377,5 +377,106 @@ describe('till/til variants reject (codex #3235 r18)', () => {
     expect(Drafter.verifyEmailIntro('Hi Aaron, avoid the lawn till tomorrow. Reply anytime.', { firstName: 'Aaron' })).toBe('banned_phrase');
     expect(Drafter.verifyEmailIntro('Hi Aaron, wait til tomorrow. Reply anytime.', { firstName: 'Aaron' })).toBe('banned_phrase');
     expect(Drafter.verifyDraftBody('Hi Aaron, wait until tomorrow: {review_url}', { firstName: 'Aaron' })).toBe('banned_phrase');
+  });
+});
+
+describe('active owner rulings enforced in prompts and deterministic verifiers', () => {
+  const verifySms = (body, opts = {}) => Drafter.verifyDraftBody(body, { firstName: 'Aaron', ...opts });
+  const verifyEmail = (body, opts = {}) => Drafter.verifyEmailIntro(body, { firstName: 'Aaron', ...opts });
+
+  test('ruling 1 (Oct 5): rejects "You texted that..." and interaction readbacks in SMS and email verifiers', () => {
+    for (const bad of [
+      'Hi Aaron, you texted that ants were by the door. Google review: {review_url}',
+      'Hi Aaron, you emailed us about the lanai. Quick Google review: {review_url}',
+      'Hi Aaron, you e-mailed about spiders. Quick Google review: {review_url}',
+      'Hi Aaron, you called about ants in the kitchen. Google review: {review_url}',
+      'Hi Aaron, you called in about wasps. Quick Google review: {review_url}',
+      'Hi Aaron, you messaged us about roaches. Quick Google review: {review_url}',
+      'Hi Aaron, you wrote that the gate was open. Google review: {review_url}',
+      'Hi Aaron, you mentioned that ants were back. Google review: {review_url}',
+      'Hi Aaron, you said that roaches were in the pantry. Google review: {review_url}',
+      'Hi Aaron, you said you saw ants by the patio. Google review: {review_url}',
+      "Hi Aaron, you'd texted about the back door. Google review: {review_url}",
+      'Hi Aaron, you told us that spiders were back. Google review: {review_url}',
+      'Hi Aaron, you were home and we spoke during the visit. Google review: {review_url}',
+      "Hi Aaron, you weren't home today. Quick Google review: {review_url}",
+      'Hi Aaron, per your text about ants: quick Google review: {review_url}',
+      'Hi Aaron, our records show ants by the door. Google review: {review_url}',
+    ]) {
+      expect(verifySms(bad)).toBe('record_readback');
+    }
+
+    expect(verifyEmail('Hi Aaron, you texted that ants were by the back door. A Google review would mean a lot.')).toBe('record_readback');
+    expect(verifyEmail('Hi Aaron, you were home and we spoke during the visit. A Google review would mean a lot.')).toBe('record_readback');
+
+    // Legitimate natural check-ins and thank-yous do not false-positive.
+    expect(verifySms("Hi Aaron, it's Waves - good talking with you! Quick Google review: {review_url}")).toBeNull();
+    expect(verifySms("Hi Aaron, it's Waves - sorry we missed you! Quick Google review: {review_url}")).toBeNull();
+    expect(verifySms('Hi Aaron, centipedes backing off at the entry? Quick Google review: {review_url}')).toBeNull();
+    expect(verifyEmail('Hi Aaron, thanks for your call earlier about the entryway. A Google review would mean a lot.')).toBeNull();
+  });
+
+  test('ruling 2 (Nov 4): customer SMS says "Waves" only; emails allow "Waves Pest Control" but ban wrong names', () => {
+    for (const bad of [
+      "Hi Aaron, it's Waves Pest Control - ants gone? Google review: {review_url}",
+      'Hi Aaron, thanks from waves pest control! Quick Google review: {review_url}',
+      'Hi Aaron, Waves Pest Control & Lawn Care here. Google review: {review_url}',
+      'Hi Aaron, thanks from Waves Lawn & Pest! Quick Google review: {review_url}',
+      'Hi Aaron, Waves Lawn and Pest - quick Google review: {review_url}',
+      'Hi Aaron, thanks from Waves Pest & Lawn! Quick Google review: {review_url}',
+    ]) {
+      expect(verifySms(bad)).toBe('sms_brand_name');
+    }
+
+    expect(verifySms("Hi Aaron, it's Waves - centipedes backing off? Quick Google review: {review_url}")).toBeNull();
+    expect(verifySms('Hi Aaron, thanks from Waves! Quick Google review: {review_url}')).toBeNull();
+
+    // Emails may use "Waves Pest Control", never wrong legacy names.
+    expect(verifyEmail('Hi Aaron, thanks for having Waves Pest Control out. A Google review would mean a lot.')).toBeNull();
+    expect(verifyEmail('Hi Aaron, thanks from Waves Pest Control & Lawn Care. A Google review would mean a lot.')).toBe('wrong_brand_name');
+    expect(verifyEmail('Hi Aaron, thanks from Waves Lawn & Pest. A Google review would mean a lot.')).toBe('wrong_brand_name');
+  });
+
+  test('ruling 3 (Sep 26/28): rejects owner name "Adam", person senders, and SMS sign-offs while allowing customers named Adam', () => {
+    expect(verifySms('Hi Aaron, Adam here - centipedes backing off? Quick Google review: {review_url}')).toBe('owner_name');
+    expect(verifySms("Hi Aaron, it's Adam from Waves - ants gone? Google review: {review_url}")).toBe('owner_name');
+    expect(verifySms('Hi Aaron, ants backing off? Quick Google review: {review_url} - Adam')).toBe('owner_name');
+    // Even if techName is Adam or Matt, company-voice SMS stays "Waves" only.
+    expect(verifySms('Hi Aaron, Adam here - ants gone? Quick Google review: {review_url}', { techName: 'Adam' })).toBe('owner_name');
+    expect(verifySms('Hi Aaron, Adam here - ants gone? Quick Google review: {review_url}', { techName: 'Matt' })).toBe('owner_name');
+    expect(verifySms('Hi Aaron, Matt here - ants gone? Quick Google review: {review_url}', { techName: 'Matt' })).toBe('person_sender');
+    expect(verifySms("Hi Aaron, it's matt from waves. Quick Google review: {review_url}", { techName: 'Matt' })).toBe('person_sender');
+    expect(verifySms('Hi Aaron, ants gone? Quick Google review: {review_url} - Matt')).toBe('sms_signature');
+    expect(verifySms('Hi Aaron, ants gone? Quick Google review: {review_url} - Matt, Waves')).toBe('sms_signature');
+    expect(verifySms('Hi Aaron, ants gone? Quick Google review: {review_url} - Waves')).toBe('sms_signature');
+    expect(verifySms('Hi Aaron, ants gone? Quick Google review: {review_url}\nThanks,\nMatt')).toBe('sms_signature');
+
+    // A customer whose own first name is Adam can still be greeted once, but never signed/introduced as Adam.
+    expect(verifySms("Hi Adam, it's Waves - centipedes backing off? Quick Google review: {review_url}", { firstName: 'Adam' })).toBeNull();
+    expect(verifySms("Hi Adam-Lee, it's Waves - ants gone? Quick Google review: {review_url}", { firstName: 'Adam-Lee' })).toBeNull();
+    expect(verifySms('Hi Adam, Adam here - ants gone? Quick Google review: {review_url}', { firstName: 'Adam' })).toBe('owner_name');
+    expect(verifySms('Hi Adam, ants gone? Quick Google review: {review_url} - Adam', { firstName: 'Adam' })).toBe('owner_name');
+
+    // Email intro also rejects owner name unless greeting a customer named Adam.
+    expect(verifyEmail("Hi Aaron, Adam here from Waves. A Google review would mean a lot.")).toBe('owner_name');
+    expect(verifyEmail('Hi Adam, thanks for having us out. A Google review would mean a lot.', { firstName: 'Adam' })).toBeNull();
+  });
+
+  test('draftAskBody & draftEmailIntro prompts drop owner-name bias and state all 3 rulings; draftAskBody rejects Adam on Tech #2 visits', async () => {
+    const { buildSystemPrompt, buildEmailIntroSystemPrompt } = Drafter.__private;
+    const smsPrompt = buildSystemPrompt('followup');
+    expect(smsPrompt).not.toMatch(/Adam,\s*the owner|usually also the technician/i);
+    expect(smsPrompt).toContain('"Waves" ONLY');
+    expect(smsPrompt).toContain('Waves Pest Control');
+    expect(smsPrompt).toContain('You texted that');
+    expect(smsPrompt).toContain('You were home');
+
+    const emailPrompt = buildEmailIntroSystemPrompt('followup');
+    expect(emailPrompt).not.toMatch(/Adam,\s*the owner|usually also the technician/i);
+    expect(emailPrompt).toContain('You texted that');
+
+    // Tech #2 visit: if the model hallucinates "Adam here", draftAskBody falls back to null.
+    mockDispatch.mockResolvedValueOnce({ ok: true, text: 'Hi Aaron, Adam here - ants gone? Quick Google review: {review_url}' });
+    expect(await Drafter.draftAskBody({ customer: CUSTOMER, recipientFirstName: 'Aaron', techName: 'Matt Jones', sequenceStep: 1 })).toBeNull();
   });
 });

@@ -1187,7 +1187,19 @@ async function completeProjectBackedService({
     }
   }
 
+  await maybeNotifyPositiveWdo(result, knex);
+
   return result;
+}
+
+async function maybeNotifyPositiveWdo(result, knex) {
+  if (result?.project?.project_type !== 'wdo_inspection') return;
+  try {
+    const { notifyPositiveWdoFindingIfNeeded } = require('./wdo-positive-finding-alert');
+    await notifyPositiveWdoFindingIfNeeded({ project: result.project, knex });
+  } catch (err) {
+    logger.warn(`[project-completion] positive WDO alert check failed for ${result.project.id}: ${err.message}`);
+  }
 }
 
 async function buildProjectCloseoutPreview(projectId, knex = db) {

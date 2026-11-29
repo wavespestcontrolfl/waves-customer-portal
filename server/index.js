@@ -138,7 +138,6 @@ const twilioWebhookRoutes = require('./routes/twilio-webhook');
 const reportsPublicRoutes = require('./routes/reports-public');
 const adminInventoryRoutes = require('./routes/admin-inventory');
 const adminPriceMatchRoutes = require('./routes/admin-price-match');
-const adminComplianceRoutes = require('./routes/admin-compliance');
 const adminWorkflowRoutes = require('./routes/admin-workflows');
 const adminAdsRoutes = require('./routes/admin-ads');
 const adminSeoRoutes = require('./routes/admin-seo-v2');
@@ -611,6 +610,9 @@ app.use('/api/public/reservice', require('./routes/reservice-public').reserviceP
 app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
 app.use('/api/public/estimates', require('./middleware/no-store').noStore);
 app.use('/api/visit-summary', require('./middleware/no-store').noStore);
+// Google Cloud Pub/Sub push webhook: stamp privacy headers before the global
+// /api limiter (429) and body parser (400/413) per docs/public-route-contracts.md.
+app.use('/api/webhooks/google-pubsub', require('./middleware/no-store').noStore);
 // Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
 // SetupIntent client secret, a terminal bearer token, a customer name or the
 // saved card's details. Privacy headers land BEFORE the mint's dark-gate 404,
@@ -1095,12 +1097,17 @@ app.use('/api/leads', leadIntakeLimiter, require('./routes/lead-webhook'));
 // Bilingual AI voice agent posts captured leads here (fail-closed shared-secret
 // auth inside the route). JSON body — mounted after express.json above.
 app.use('/api/webhooks/voice-agent', require('./routes/webhooks-voice-agent'));
+// Google Cloud Pub/Sub push webhook for Gmail & GBP instant alerts (fail-closed
+// token/OIDC auth inside the route, gated by GATE_GOOGLE_PUBSUB_ALERTS).
+app.use('/api/webhooks/google-pubsub', require('./routes/webhooks-google-pubsub'));
+app.use('/api/webhooks/google-pubsub', (err, req, res, next) => (
+  require('./routes/webhooks-google-pubsub').pubsubJsonErrorHandler(err, req, res, next)
+));
 app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);
 app.use('/api/admin/price-match', adminPriceMatchRoutes);
 app.use('/api/admin/price-change', require('./routes/admin-price-change'));
-app.use('/api/admin/compliance', adminComplianceRoutes);
 app.use('/api/admin/workflows', adminWorkflowRoutes);
 app.use('/api/admin/ads', adminAdsRoutes);
 app.use('/api/admin/seo/actions', require('./routes/admin-seo-actions'));
@@ -1256,6 +1263,7 @@ app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
+app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));
 app.use('/api/notification-prefs', require('./routes/notification-prefs'));
 app.use('/api/bouncie', require('./routes/bouncie-webhook'));
@@ -1267,6 +1275,7 @@ app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
+app.use('/api/tech/sos', require('./routes/tech-sos'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
 app.use('/api/admin', require('./routes/admin-billing-health'));
@@ -1767,8 +1776,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // WDO report attention sweep — exception-based bell for reports stalled
     // BEFORE send (inspection never closed out, signed-but-unsent drafts,
     // holds failing release). Quiet when clean; cross-replica
-    // serialized inside the sweep itself. Every 6h with an early first run
-    // so a fresh deploy surfaces existing stalls the same morning.
+    // serialized inside the sweep itself. Runs hourly so the 6-hour
+    // signed-unsent handoff threshold surfaces promptly (not up to 12 hours
+    // later), with an early first run so a fresh deploy surfaces stalls.
     {
       const runWdoAttentionSweep = async () => {
         try {
@@ -1779,7 +1789,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         }
       };
       scheduledCron.scheduleTimeout(runWdoAttentionSweep, 2 * 60 * 1000).unref();
-      scheduledCron.scheduleInterval(runWdoAttentionSweep, 6 * 60 * 60 * 1000).unref();
+      scheduledCron.scheduleInterval(runWdoAttentionSweep, 60 * 60 * 1000).unref();
     }
 
     // WDO report hold release sweep — sends a held report once its invoice is paid or covered by

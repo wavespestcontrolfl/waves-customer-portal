@@ -42,12 +42,28 @@
 // engine (@waves/lawn-cost-floor) so the previewed price and the server-
 // authoritative billed price cannot drift.
 import {
+  LAWN_V13_WHOLE_LAWN_PER_1K_YR,
+  LAWN_V13_SPOT_RESERVE_PER_1K_VISIT,
+  LAWN_V13_ANNUAL_PER_1K_YR,
   lawnMaterialBudget,
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   computeLawnCostFloor,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
+
+// Current catalog/wholesale bottle & lawn V13 cost basis (2026-11-28 audit) for
+// margin reporting parity. Customer-facing quote list prices keep their frozen
+// pricing-basis constants (Taurus SC $95.00, Bora-Care $91.98, Foam $39.08) so
+// cheaper vendor swaps stay with Waves and quote list prices do not drift.
+export const CATALOG_BOTTLE_COST_BASIS = Object.freeze({
+  taurusSc78oz: 86.63,
+  boraCareGal: 88.75,
+  termidorFoamCan: 37.37,
+  lawnV13WholeLawnPer1kYr: LAWN_V13_WHOLE_LAWN_PER_1K_YR,
+  lawnV13SpotReservePer1kVisit: LAWN_V13_SPOT_RESERVE_PER_1K_VISIT,
+  lawnV13AnnualPer1kYr: LAWN_V13_ANNUAL_PER_1K_YR,
+});
 
 /* ── helpers ────────────────────────────────────────────────── */
 

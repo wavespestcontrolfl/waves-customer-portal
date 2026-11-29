@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const ComplianceService = require('../services/compliance');
+const LimitChecker = require('../services/application-limits');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,6 +85,30 @@ router.get('/product-limits', async (req, res, next) => {
     if (!customer_id) return res.status(400).json({ error: 'customer_id required' });
     const result = await ComplianceService.getProductLimits(customer_id);
     res.json(result);
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/compliance-v2/check-limits — check proposed products
+router.post('/check-limits', async (req, res, next) => {
+  try {
+    const { customerId, products, propertyId = null } = req.body;
+    if (!customerId || !products?.length) return res.status(400).json({ error: 'customerId and products required' });
+    // A named property must be a UUID and one of THIS customer's properties: a yearly count is that
+    // lawn's, and another customer's property would read as its own history.
+    if (propertyId != null) {
+      if (typeof propertyId !== 'string' || !UUID_RE.test(propertyId) || !UUID_RE.test(String(customerId))) return res.status(400).json({ error: 'propertyId must be a UUID', code: 'invalid_property_id' });
+      const owned = await db('customer_properties').where({ id: propertyId, customer_id: customerId }).first('id');
+      if (!owned) return res.status(404).json({ error: 'That property does not belong to this customer', code: 'property_not_found' });
+    }
+
+    const results = [];
+    for (const p of products) {
+      const check = await LimitChecker.checkLimits(customerId, p.productId, new Date(), undefined, { propertyId: propertyId || null, proposal: true });
+      results.push({ productId: p.productId, productName: p.name, ...check });
+    }
+
+    const anyBlocked = results.some(r => !r.allowed);
+    res.json({ allowed: !anyBlocked, results });
   } catch (err) { next(err); }
 });
 

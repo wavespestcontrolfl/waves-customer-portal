@@ -1324,6 +1324,20 @@ describe('a text-only bar send (round 13)', () => {
     expect(invoices.state()).toMatchObject({ status: 'sent', send_claim_token: null });
   });
 
+  test('an email-only automated send pins expectedRecipientEmail and verifyOwner even without emailDigest', async () => {
+    const verifyOwner = jest.fn(async () => null);
+    const result = await InvoiceService.sendViaSMSAndEmail('inv-1', {
+      channels: ['email'], refusalOnly: true, adoptsQueuedInvoiceSend: false,
+      expectedRecipients: { email: 'pinned@example.com' },
+      expectedVersion: { verifyOwner },
+    });
+    expect(result).toMatchObject({ ok: true, email: { ok: true } });
+    expect(sendInvoiceEmail).toHaveBeenCalledWith('inv-1', expect.objectContaining({
+      expectedRecipientEmail: 'pinned@example.com', verifyOwner,
+    }));
+    expect(sendInvoiceEmail.mock.calls.at(-1)[1]).not.toHaveProperty('expectedEmailDigest');
+  });
+
   test('an email the provider may have taken keeps the claim for review: never handed back, never retried', async () => {
     sendInvoiceEmail.mockResolvedValueOnce({ ok: false, error: 'socket hang up', deliveryOutcome: 'uncertain' });
     const result = await InvoiceService.sendViaSMSAndEmail('inv-1', {

@@ -117,7 +117,7 @@ Return ONLY valid JSON, no markdown.`;
     }
   }
 
-  // Fallback — Claude (FLAGSHIP).
+  // Fallback — Claude (MODELS.FAST).
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return null;
   try {

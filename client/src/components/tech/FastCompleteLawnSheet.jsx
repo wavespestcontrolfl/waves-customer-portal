@@ -132,6 +132,7 @@ import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import { KnownTroubleAreas, PlaceAddButtons, PlaceControl } from './LawnSpotPlace';
 import { HeldLines, SodBanner } from './LawnSodParts';
 import { newSodOf, sodAddLook, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../../lib/lawn-sod-sheet';
+import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import SpotTargetControl from './LawnSpotTarget';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { knownPlacesOfType, troubleAreasOf, troubleTypeOfRow, withClearedTakeAll, withPlace } from '../../lib/lawn-trouble-places';
@@ -242,7 +243,7 @@ const RETRYABLE_REASONS = new Set(['profile_unavailable']);
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', handoff: false, visit: null, raw: null,
   visitType: null, turfHeightCapture: false, planned: [], addOns: [], addOnsMonth: null, plannedUnavailable: null, assessment: null, methods: [],
-  findingsType: null, stockAdvisory: undefined, wrapUp: false, carpetgrassCelsiusWarning: '', spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
+  findingsType: null, stockAdvisory: undefined, wrapUp: false, carpetgrassCelsiusWarning: '', grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
 };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -257,6 +258,7 @@ const plannedItemsOf = (data) => (Array.isArray(data?.plannedProducts?.items) ? 
 const addOnsOf = (data) => (Array.isArray(data?.plannedProducts?.addOns) ? data.plannedProducts.addOns.filter((item) => item?.productId) : []);
 // GATE_ESTIMATE_LAWN_LIMITS: the line a Celsius WG row shows when carpetgrass is on the turf profile, or ''.
 const carpetgrassWarningOf = (data) => (typeof data?.carpetgrassCelsiusWarning === 'string' ? data.carpetgrassCelsiusWarning : '');
+const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
 // The server's weed-spot decision (GATE_LAWN_SPOT_RULES), or null: an older or dark server sends none.
 const weedMixOf = (data) => {
   const mix = data?.spotRules === true ? data?.plannedProducts?.weedMix : null;
@@ -346,6 +348,7 @@ const optionalContextFields = (data) => ({
   wrapUp: data?.wrapUp === true,
   // GATE_ESTIMATE_LAWN_LIMITS: carpetgrass is on the turf profile; a Celsius WG row shows this line. An older server sends none.
   carpetgrassCelsiusWarning: carpetgrassWarningOf(data),
+  grassProductWarnings: grassProductWarningsOf(data),
   // Spot-area rules: only while the server says so, so an older server renders as before.
   spotRules: data?.spotRules === true,
   weedMix: weedMixOf(data),
@@ -2245,6 +2248,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
               row.sodSwap?.reason,
               sodRowNote(newSod, row.productId),
               /\bcelsius\b/i.test(String(row.name || '')) ? ctx.carpetgrassCelsiusWarning : '',
+              ...grassWarningsForProduct(ctx.grassProductWarnings, row.name, { skipCarpetgrass: Boolean(ctx.carpetgrassCelsiusWarning) }),
               // A row on a place takes that place's verdict (a limit there is on the footer, limitWarningsOf); the guide's
               // lawn-wide words follow one place and are only for a row with no place yet.
               row.placeRule && row.place ? '' : limitRowNote(gov, row.productId),
