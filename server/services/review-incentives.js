@@ -429,12 +429,14 @@ function accumulatePaidCatchup(cappedPayouts, stepAmountCents, paidLineAmountByP
   return { grossCatchupOwed, netCatchupCents, catchupByPayoutId, underpaidPayoutIds };
 }
 
-function buildEffectiveAmounts(cappedPayouts, stepReached, stepAmountCents) {
+function buildEffectiveAmounts(cappedPayouts, stepReached, stepAmountCents, paidCatchupByPayoutId) {
   const effectiveAmountByPayoutId = new Map();
   for (const payout of cappedPayouts) {
     if (payout.status !== 'earned') continue;
     const base = Number(payout.amount_cents);
-    effectiveAmountByPayoutId.set(payout.id, stepReached ? Math.max(base, stepAmountCents) : base);
+    const gross = stepReached ? Math.max(base, stepAmountCents) : base;
+    const priorCatchup = Math.max(0, Number(lookupPaidLineAmount(paidCatchupByPayoutId, payout.id)) || 0);
+    effectiveAmountByPayoutId.set(payout.id, Math.max(0, gross - priorCatchup));
   }
   return effectiveAmountByPayoutId;
 }
@@ -468,7 +470,7 @@ function computeMonthlyReviewStepPlan({
   const cappedPayouts = cap ? eligible.slice(0, cap) : eligible;
   const overCapIds = new Set((cap ? eligible.slice(cap) : []).map((p) => p.id));
   const stepReached = Boolean(step.stepThresholdCount && step.stepAmountCents && cappedPayouts.length >= step.stepThresholdCount);
-  const effectiveAmountByPayoutId = buildEffectiveAmounts(cappedPayouts, stepReached, step.stepAmountCents);
+  const effectiveAmountByPayoutId = buildEffectiveAmounts(cappedPayouts, stepReached, step.stepAmountCents, paidCatchupByPayoutId);
   const {
     grossCatchupOwed,
     netCatchupCents,

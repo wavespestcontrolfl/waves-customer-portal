@@ -214,5 +214,23 @@ describe('review-bonus-step (PR 7: $20 step at 8+/mo + 15/mo cap)', () => {
       expect(plan.stepReached).toBe(false);
       expect(plan.effectiveAmountByPayoutId.get(active7[0].id)).toBe(1500);
     });
+
+    test('reopened earned payout subtracts surviving finalized catch-up credit (never overpays after cross-year void)', () => {
+      const reopened = makePayout(1, { status: 'earned', amountCents: 1500, day: 2 });
+      const rest7 = Array.from({ length: 7 }, (_, i) => makePayout(i + 2, { status: 'paid', amountCents: 1500, day: i + 3 }));
+      const paidCatchupByPayoutId = new Map([
+        [reopened.id, 500],
+        ...rest7.map((p) => [p.id, 500]),
+      ]);
+      const plan = computeMonthlyReviewStepPlan({
+        policy,
+        payouts: [reopened, ...rest7],
+        paidCatchupByPayoutId,
+      });
+      expect(plan.stepReached).toBe(true);
+      // $20 target minus $5 surviving catch-up = $15 owed on the reopened base payout
+      expect(plan.effectiveAmountByPayoutId.get(reopened.id)).toBe(1500);
+      expect(plan.netCatchupCents).toBe(0);
+    });
   });
 });
