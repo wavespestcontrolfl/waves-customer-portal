@@ -331,11 +331,10 @@ export default function PaymentPreferenceButtons({
   // can differ in either direction. The exact charge is quoted at the
   // confirm step (prepayChargeQuote / the minted invoice).
   const annualAmount = firstPositiveNumber(selectedFrequency?.annual);
-  const prepayExtraRows = (Array.isArray(extraInvoiceRows) ? extraInvoiceRows : [])
-    .filter((row) => Number(row?.amount) > 0);
-  const prepayBaseForDiscount = Math.round(
-    ((annualAmount || 0) + prepayExtraRows.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100) / 100, 0)) * 100,
-  ) / 100;
+  const prepayExtraTotal = (Array.isArray(extraInvoiceRows) ? extraInvoiceRows : [])
+    .filter((row) => Number(row?.amount) > 0)
+    .reduce((sum, row) => sum + Math.round(Number(row.amount) * 100) / 100, 0);
+  const prepayBaseForDiscount = Math.round(((annualAmount || 0) + prepayExtraTotal) * 100) / 100;
   const appliedPrepayFirstVisitDiscount = activeFirstVisitDiscount && prepayBaseForDiscount > 0
     ? Math.round(Math.min(activeFirstVisitDiscount.amount, prepayBaseForDiscount) * 100) / 100
     : 0;
@@ -345,7 +344,8 @@ export default function PaymentPreferenceButtons({
     // adds it to the annual prepay invoice as its own collectible line
     // (codex #3591 r80 P2), so the preview must show it too or the
     // customer approves a prepay $99 under the minted invoice.
-    ...prepayExtraRows
+    ...(Array.isArray(extraInvoiceRows) ? extraInvoiceRows : [])
+      .filter((row) => Number(row?.amount) > 0)
       .map((row) => ({ label: row.label || 'Setup', amountText: fmtMoney(Math.round(Number(row.amount) * 100) / 100) })),
     { label: '12-month plan', amountText: fmtMoney(annualAmount) },
     ...(appliedPrepayFirstVisitDiscount > 0
@@ -540,7 +540,7 @@ export default function PaymentPreferenceButtons({
                 </div>
               ) : null}
               {appliedFirstVisitDiscount > 0 ? (
-                <div style={{ fontSize: 13, color: '#15803D', lineHeight: 1.45, marginTop: 8 }}>
+                <div style={{ fontSize: 14, color: '#15803D', lineHeight: 1.45, marginTop: 8 }}>
                   Applies to your first bill only; ongoing visits are at the regular rate.
                 </div>
               ) : null}
@@ -573,7 +573,7 @@ export default function PaymentPreferenceButtons({
                   </div>
                 ))}
                 {appliedPrepayFirstVisitDiscount > 0 ? (
-                  <div style={{ fontSize: 13, color: '#15803D', lineHeight: 1.45, marginTop: 8 }}>
+                  <div style={{ fontSize: 14, color: '#15803D', lineHeight: 1.45, marginTop: 8 }}>
                     Applies to Year 1 only; renewal is at the regular rate.
                   </div>
                 ) : null}

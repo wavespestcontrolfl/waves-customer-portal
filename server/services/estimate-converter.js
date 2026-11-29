@@ -8676,41 +8676,43 @@ const EstimateConverter = {
                 invoiceTrx,
                 { estimateData },
               );
-            const prepayLineItems = [{
-              description: prepayManualLabel
-                ? `${prepayLineDescription} — ${prepayManualLabel} applied`
-                : prepayLineDescription,
-              quantity: 1,
-              unit_price: annualAmount,
-              // Durable identity of the coverage line: the readers that slice this invoice across the covered visits
-              // (seededVisitPriceForTerm) take the per-visit basis from it, never from description text.
-              kind: ANNUAL_PREPAY_COVERAGE_LINE_KIND,
-            },
-            ...(prepayRodentSetupAmount > 0 ? [{
-              description: 'Bait Station Setup — one-time setup fee',
-              quantity: 1,
-              unit_price: prepayRodentSetupAmount,
-            }] : []),
-            ...(annualPlanSetupFeeAmount > 0 ? [{
-              description: annualPlanSetupDescription,
-              quantity: 1,
-              unit_price: annualPlanSetupFeeAmount,
-            }] : []),
-            ...mistingInstallInvoiceLines(mistingInstall)];
+            const prepayDraft = {
+              lineItems: [{
+                description: prepayManualLabel
+                  ? `${prepayLineDescription} — ${prepayManualLabel} applied`
+                  : prepayLineDescription,
+                quantity: 1,
+                unit_price: annualAmount,
+                // Durable identity of the coverage line: the readers that slice this invoice across the covered visits
+                // (seededVisitPriceForTerm) take the per-visit basis from it, never from description text.
+                kind: ANNUAL_PREPAY_COVERAGE_LINE_KIND,
+              },
+              ...(prepayRodentSetupAmount > 0 ? [{
+                description: 'Bait Station Setup — one-time setup fee',
+                quantity: 1,
+                unit_price: prepayRodentSetupAmount,
+              }] : []),
+              ...(annualPlanSetupFeeAmount > 0 ? [{
+                description: annualPlanSetupDescription,
+                quantity: 1,
+                unit_price: annualPlanSetupFeeAmount,
+              }] : []),
+              ...mistingInstallInvoiceLines(mistingInstall)],
+            };
             const prepayFvdLine = pendingPrepayFvd
               ? FirstVisitDiscount.firstVisitDiscountLine(
                 pendingPrepayFvd,
-                FirstVisitDiscount.lineItemsNetSubtotal(prepayLineItems),
+                FirstVisitDiscount.lineItemsNetSubtotal(prepayDraft.lineItems),
                 estimateId,
               )
               : null;
-            if (prepayFvdLine) prepayLineItems.push(prepayFvdLine);
+            if (prepayFvdLine) prepayDraft.lineItems.push(prepayFvdLine);
             const created = await InvoiceService.create({
               database: invoiceTrx,
               customerId,
               title: `${prepayPlanPrefix} — Annual Prepay (12 months)`,
               serviceTypeLabel: 'Annual prepay',
-              lineItems: prepayLineItems,
+              lineItems: prepayDraft.lineItems,
               notes: prepayNotes,
               dueDate: etDateString(),
               ...(prepayTaxRate !== undefined ? { taxRate: prepayTaxRate } : {}),
