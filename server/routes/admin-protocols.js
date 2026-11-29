@@ -1008,7 +1008,7 @@ async function takesLawnApplications(req, serviceType) {
 // GET /api/admin/protocols/match — best service template plus full program fallback.
 router.get('/match', async (req, res, next) => {
   try {
-    const protocols = require('../config/protocols.json');
+    const protocols = { ...require('../config/protocols.json'), lawn: lawnProtocols() };
     const serviceType = req.query.serviceType || req.query.service_type || '';
     // Month-keyed programs (tree & shrub) pick the appointment month's visit.
     // Passed raw, not through monthAbbr: an unusable month must keep the rule
@@ -1530,7 +1530,7 @@ router.get('/lawn/window', async (req, res, next) => {
 // derived from the protocol program + matched product catalog rows.
 router.get('/completion-actions', async (req, res, next) => {
   try {
-    const protocols = require('../config/protocols.json');
+    const protocols = { ...require('../config/protocols.json'), lawn: lawnProtocols() };
     const visitOnce = bermudaRemoval.once(() => loadVisitForPlan(db, req.query.scheduledServiceId, (q) => technicianCurrentVisitFilter(req, q)));
     const serviceType = req.query.serviceType || req.query.service_type || '';
     const products = await getProtocolProducts();

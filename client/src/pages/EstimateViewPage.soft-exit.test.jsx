@@ -331,4 +331,50 @@ describe('estimate page: the "Not ready yet?" link', () => {
     await screen.findByText('Questions about this estimate? Ask Waves');
     expect(screen.queryByText(LINK)).toBeNull();
   }, 20000);
+
+  describe('?action=not-ready deep link (Decision 3)', () => {
+    afterEach(() => {
+      window.history.replaceState({}, '', '/estimate/not-ready-token');
+    });
+
+    it('auto-opens the "Not ready yet?" sheet once, strips action from the URL, makes zero mutation calls, and does not reopen after close', async () => {
+      window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready&utm_source=email');
+      const { pageFetch } = await renderPage(payload({ softExit: true, softExitChange: true }));
+
+      await waitFor(() => expect(sheetTitle()).toBe('Not ready yet?'));
+      // URL scrubbed cleanly while preserving unrelated query params.
+      expect(window.location.search).toBe('?utm_source=email');
+      // Zero state mutations on GET/load (safe against email link scanners).
+      const mutations = pageFetch.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET');
+      expect(mutations).toEqual([]);
+
+      // Closing the sheet must NOT trigger a re-open.
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+      // Even if ?action=not-ready were somehow still present, the ref guard prevents re-opening.
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }, 20000);
+
+    it('stays closed when softExit is false/absent', async () => {
+      window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
+      await renderPage(payload());
+      await screen.findByText('Questions about this estimate? Ask Waves');
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }, 20000);
+
+    it('stays closed on readOnlyPreview (verified staff preview)', async () => {
+      window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
+      await renderPage(payload({ softExit: true, verifiedStaffPreview: true }));
+      await screen.findByText('Questions about this estimate? Ask Waves');
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }, 20000);
+
+    it('stays closed on regulated certificate surfaces', async () => {
+      window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
+      const base = payload({ softExit: true });
+      base.estimate.regulatedCertificateSurface = true;
+      await renderPage(base);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }, 20000);
+  });
 });

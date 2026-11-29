@@ -311,13 +311,17 @@ describe("OwedTabV2", () => {
       { id: "k2", kind: "other", party: "waves", status: "fulfilled", customer_id: "cust-2", customer_first_name: "Test", customer_last_name: "Other",
         description: "Confirm the gate code", updated_at: "2026-09-04T16:00:00.456Z",
         fulfillment: { kind: "ai_check", strength: "association", closed_agent: "ai-check", witness: "customer", record_type: "sms_log", matched_at: "2026-09-03T14:00:00Z" } },
+      { id: "k3", kind: "other", party: "waves", status: "fulfilled", customer_id: "cust-3", customer_first_name: "Test", customer_last_name: "Third",
+        description: "Send the updated invoice", updated_at: "2026-09-04T17:00:00.456Z",
+        fulfillment: { kind: "ai_check", strength: "association", closed_agent: "ai-check", record_type: "invoice", matched_at: "2026-09-03T15:00:00Z" } },
     ];
     render(<OwedTabV2 />);
     await screen.findByText("Closed automatically (last 7 days)");
     expect(screen.getByText(/Kept \(AI check\): visit booked or moved Sep 3, 8:45 AM/)).toBeInTheDocument();
     expect(screen.getByText(/Kept \(AI check\): customer confirmed by text Sep 3, 10:00 AM/)).toBeInTheDocument();
+    expect(screen.getByText(/Kept \(AI check\): invoice sent Sep 3, 11:00 AM/)).toBeInTheDocument();
     expect(screen.queryByText(/Judged kept from/)).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Reopen" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Reopen" })).toHaveLength(3);
   });
 
   it("describes a promise the nightly age-out dismissed as expired, never as kept, with its Reopen", async () => {

@@ -173,6 +173,15 @@ describe('the bar send (expectedEmailDigest)', () => {
     mockDb(invoice());
     EmailTemplates.sendTemplate.mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { providerHandoffStarted: true, status: 400 }));
     await expect(sendInvoiceEmail('inv-1', barOptions())).resolves.toMatchObject({ ok: false, deliveryOutcome: 'not_sent' });
+
+    // Automated email-only callers carrying verifyOwner (without a bar emailDigest)
+    // preserve the same uncertain deliveryOutcome after provider handoff.
+    mockDb(invoice());
+    EmailTemplates.sendTemplate.mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { providerHandoffStarted: true }));
+    await expect(sendInvoiceEmail('inv-1', {
+      expectedRecipientEmail: 'customer@example.com',
+      verifyOwner: async () => null,
+    })).resolves.toMatchObject({ ok: false, deliveryOutcome: 'uncertain' });
   });
 
   test('the address is read again at the handoff under the customer-comms lock: changed while preparing, or a busy lock, sends nothing', async () => {

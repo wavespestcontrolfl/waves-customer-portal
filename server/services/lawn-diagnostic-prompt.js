@@ -501,7 +501,7 @@ async function runDiagnosis(context = {}) {
       model: MODELS.VISION,
       ...anthropicEffortConfig(MODELS.VISION),
       max_tokens: anthropicMaxTokens(MODELS.VISION, 1600),
-      system: DIAGNOSIS_SYSTEM_PROMPT,
+      system: [{ type: 'text', text: DIAGNOSIS_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       messages: [{
         role: 'user',
         content: [
@@ -730,7 +730,7 @@ async function runChallenge(perception = {}, context = {}) {
       model: LAWN_CHALLENGE_MODEL,
       ...anthropicEffortConfig(LAWN_CHALLENGE_MODEL),
       max_tokens: anthropicMaxTokens(LAWN_CHALLENGE_MODEL, 1800),
-      system: CHALLENGE_SYSTEM_PROMPT,
+      system: [{ type: 'text', text: CHALLENGE_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       messages: [{
         role: 'user',
         content: `Photo observations + context (JSON):\n${payload}\n\nChallenge each implied cause, then return the findings JSON now.`,
@@ -806,7 +806,7 @@ async function runNarrative(contract = {}, context = {}) {
       model: MODELS.FLAGSHIP,
       ...anthropicEffortConfig(MODELS.FLAGSHIP),
       max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 600),
-      system: NARRATIVE_SYSTEM_PROMPT,
+      system: [{ type: 'text', text: NARRATIVE_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       messages: [{
         role: 'user',
         content: `Reconciled diagnostic contract (JSON):\n${buildNarrativeContext(contract)}\n\nWrite the customer_summary now.`,

@@ -6,7 +6,7 @@ The SEO Grade shows **N/A** when the `gsc_*` and `gbp_performance_daily` tables 
 
 | Variable | Value | Notes |
 |---|---|---|
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Full JSON of service account key | Paste the entire JSON blob (single line or multi-line, both work). Used by `server/services/seo/search-console.js:66`. |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Full JSON of service account key | Paste the entire JSON blob (single line or multi-line, both work). Used by `server/services/seo/search-console-v2.js`. |
 | `GSC_SITE_URL` | `https://www.wavespestcontrol.com/` **or** `sc-domain:wavespestcontrol.com` | Must match a property the service account can access. Domain properties use the `sc-domain:` prefix. URL-prefix properties must include the exact protocol, host, and trailing slash shown in GSC. |
 | `GA4_PROPERTY_ID` | `487785917` | Used by `server/services/analytics/google-analytics.js`. This is the numeric GA4 property ID, not the `G-...` measurement ID or the Google Analytics account ID. |
 
