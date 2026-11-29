@@ -6550,6 +6550,14 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
   return { waveguard: false, isRodent, label: null };
 }
 
+function emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients) {
+  if (!emailOnly) return {};
+  const guards = {};
+  if (expectedRecipients?.email !== undefined) guards.expectedRecipientEmail = expectedRecipients.email;
+  if (expectedVersion?.verifyOwner) guards.verifyOwner = expectedVersion.verifyOwner;
+  return guards;
+}
+
 const InvoiceService = {
   async buildLineItemsForScheduledService(scheduledServiceId, options = {}) {
     return buildScheduledServiceInvoiceLines(scheduledServiceId, options);
@@ -9621,13 +9629,14 @@ const InvoiceService = {
           recipientOverride: emailRecipientOverride,
           ...(emailCc ? { cc: emailCc } : {}),
           // The bar's email card: the address, the rendered email and the template it showed, and its live owner check at
-          // the provider handoff (each refuses before anything is sent).
+          // the provider handoff (each refuses before anything is sent). Automated email-only senders without an emailDigest
+          // still forward their pinned recipient and live verifyOwner boundary guard via emailOnlyExtraGuards.
           ...(emailOnly && expectedVersion?.emailDigest ? {
             expectedRecipientEmail: expectedRecipients?.email,
             expectedEmailDigest: expectedVersion.emailDigest,
             expectedContentHash: expectedVersion.emailContentHash,
             verifyOwner: expectedVersion.verifyOwner,
-          } : {}),
+          } : emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients)),
           payUrlParams,
           claimToken: claim.invoice.send_claim_token,
           holdExempt,
