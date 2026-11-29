@@ -416,7 +416,7 @@ async function loadNoteVisits(rows, data, conn) {
 async function loadQuoteHandoffs(rows, data, conn) {
   for (const row of rows) {
     const meta = parseMeta(row.metadata);
-    const customerId = isAddServiceChat(meta) || isBundleRequestBell(meta)
+    const customerId = isAddServiceChat(meta) || isBundleRequestBell(meta) || isWdoPositiveFindingBell(meta)
       ? uuidOrNull(meta.customerId) : uuidOrNull(repeatFormCustomerId(meta));
     const bellAt = bellEventAt(row);
     if (!customerId || !bellAt) continue;
@@ -503,6 +503,11 @@ function estimatePricesRequest(estimate, serviceKey) {
 async function quoteAnswered(conn, { meta, customerId, bellAt }) {
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const handedOff = () => whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId);
+  if (isWdoPositiveFindingBell(meta)) {
+    const { isTermiteTreatmentEstimate } = require('./wdo-positive-finding-alert');
+    const estimates = await handedOff().select('estimates.id', 'estimates.estimate_data', 'estimates.title', 'estimates.service_type');
+    return estimates.some(isTermiteTreatmentEstimate);
+  }
   if (!isBundleRequestBell(meta)) return Boolean(await handedOff().first('estimates.id'));
   const request = await conn('service_requests').where({ id: meta.requestId, customer_id: customerId })
     .first('requested_service', conn.raw("pricing_revision->'mintedEstimate'->>'id' as minted_estimate_id"));
@@ -936,6 +941,18 @@ function isBundleRequestBell(meta) {
 function addServiceQuoted(s) {
   return (isAddServiceChat(s.meta) || isBundleRequestBell(s.meta)) && s.quoteHandedOff ? 'Estimate was sent' : null;
 }
+// Positive-WDO termite treatment follow-up bell (wdo-positive-finding-alert.js):
+// settled once a termite treatment estimate (not a WDO-only quote) is handed off
+// to that customer after the bell.
+const WDO_POSITIVE_FINDING_PREFIX = 'wdo-positive-finding:';
+function isWdoPositiveFindingBell(meta) {
+  return String(meta.dedupeKey || '').startsWith(WDO_POSITIVE_FINDING_PREFIX)
+    && meta.doneWhen === 'termite_estimate_sent'
+    && !!uuidOrNull(meta.customerId);
+}
+function wdoPositiveFindingQuoted(s) {
+  return isWdoPositiveFindingBell(s.meta) && s.quoteHandedOff ? 'Termite estimate was sent' : null;
+}
 // A portal request bell (POST /api/requests: category `service`, `doneWhen: 'request_answered'`, its request
 // and customer ids). A cancellation bell has another promise (`cancellation_reviewed`) and never matches.
 function isPortalRequestBell(meta) {
@@ -1256,6 +1273,11 @@ const CLASSES = [
     key: 'portal_add_service_request', categories: ['estimate'], triggerKey: BUNDLE_QUOTE_TRIGGER, match: isBundleRequestBell,
     rule: addServiceQuoted,
     onRetired: (bell) => resolveRequestOf(bell, 'Estimate sent'),
+  },
+  { // wdo-positive-finding-alert.js — one bell per closed WDO with visible WDO evidence and no recent termite quote.
+    // Dedupes permanently on its project key, so retirement is final once a termite estimate is handed off.
+    key: 'wdo_positive_finding', categories: ['estimate'], prefix: WDO_POSITIVE_FINDING_PREFIX, doneWhen: 'termite_estimate_sent',
+    match: isWdoPositiveFindingBell, rule: wdoPositiveFindingQuoted, rearm: false,
   },
   { // portal-unfinished-bookings.js — a customer opened the card step of an estimate our office sent and left.
     // Closed by a person's contact with that customer after the drop-off (an estimate with no customer on file by the

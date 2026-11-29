@@ -73,13 +73,15 @@ describe('itemIds / summarize', () => {
 });
 
 describe('findAttentionItems — reports marked sent another way', () => {
-  test('the signed-unsent query excludes a report marked sent outside the portal', async () => {
+  test('the signed-unsent query excludes a report marked sent outside the portal and uses a 6-hour grace window', async () => {
     const projects = chain({ select: jest.fn().mockResolvedValue([]) });
     db.mockImplementation((table) => (table === 'projects' ? projects : chain()));
     await _private.findAttentionItems(new Date('2026-11-02T12:00:00Z'));
     expect(projects.whereNull).toHaveBeenCalledWith('sent_at');
     expect(projects.whereNull).toHaveBeenCalledWith('sent_outside_portal_at');
     expect(projects.whereNotNull).toHaveBeenCalledWith('wdo_signature');
+    const cutoffCall = projects.whereRaw.mock.calls.find(([sql]) => String(sql).includes("wdo_signature->>'signed_at'"));
+    expect(cutoffCall[1]).toEqual([new Date('2026-11-02T06:00:00.000Z')]);
   });
 });
 

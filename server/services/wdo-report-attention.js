@@ -32,7 +32,7 @@ const NotificationService = require('./notification-service');
 const episodes = require('./admin-alert-episodes');
 const { etDateString } = require('../utils/datetime-et');
 
-const SIGNED_UNSENT_HOURS = 48;
+const SIGNED_UNSENT_HOURS = 6;
 const STUCK_APPT_HOURS = 24;
 const HOLD_ATTENTION_ATTEMPTS = 5;
 const { STALE_SEND_PARK_ERROR } = require('./invoice-helpers');
@@ -49,7 +49,8 @@ async function findAttentionItems(now = new Date()) {
   // A database migrated before the hold columns existed keeps both older checks: no hold exclusion, no hold bucket.
   const holdColumns = await db.schema.hasColumn('projects', 'report_hold_status');
   // Signed but never sent: the licensee did their part and the filing is
-  // sitting in drafts. 48h grace covers the normal same-week office send.
+  // sitting in drafts. 6h grace catches waiting reports the same day (key once
+  // Tech #2 handles WDO inspections without billing access).
   // Aged from the signature's own signed_at — updated_at moves on every
   // unrelated edit or staleness bookkeeping write, which would restart the
   // clock and postpone the alert indefinitely. Legacy signatures without a
