@@ -34,8 +34,8 @@ const SAMPLE_RESULT = {
     notes: ['Callback with live activity: rotate active ingredient class.'],
     safetyRules: ['Keep bait away from repellent sprays.'],
     approvedProducts: [
-      { name: 'Atticus Antapex WSG', rate: '10 g/gal', where: 'Inside: cracks and crevices' },
-      { name: 'Taurus SC', rate: '0.4 fl oz/gal', where: 'Outside: foundation band' },
+      { name: 'Atticus Antapex WSG', rate: '10 g/gal', where: 'Inside: cracks and crevices', limit: 'Not for Pharaoh ants' },
+      { name: 'Taurus SC', rate: '0.4 fl oz/gal', where: 'Outside: foundation band', limit: 'Max 4 exterior apps/year' },
     ],
   },
   fieldGuidance: ['Apply non-repellent interior crack & crevice', 'Place gel bait away from repellent'],
@@ -112,6 +112,8 @@ describe('TechSnapId', () => {
     expect(screen.getByText(/Needs Adam's look/i)).toBeInTheDocument();
     expect(screen.getByText(/Waves Approved Protocol: Pest Control Protocol/i)).toBeInTheDocument();
     expect(screen.getByText('Atticus Antapex WSG')).toBeInTheDocument();
+    expect(screen.getByText(/Restriction: Not for Pharaoh ants/i)).toBeInTheDocument();
+    expect(screen.getByText(/Restriction: Max 4 exterior apps\/year/i)).toBeInTheDocument();
     expect(screen.getByText(/Keep bait away from repellent sprays/i)).toBeInTheDocument();
     expect(screen.getByText(/Check physical product label before mixing/i)).toBeInTheDocument();
     expect(screen.getByText('EPA Reg. No. 91234-401')).toBeInTheDocument();
@@ -147,5 +149,36 @@ describe('TechSnapId', () => {
     fireEvent.change(fileInput, { target: { files: [new File(['img'], 'bug.jpg', { type: 'image/jpeg' })] } });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Hourly Snap-to-ID limit reached');
+  });
+
+  it('ignores a late analyze response after the panel is closed mid-request', async () => {
+    let resolveAnalyze;
+    const techFetch = vi.fn((path) => {
+      if (path === '/tech/snap-id') return Promise.resolve({ enabled: true, modes: MODES });
+      return new Promise((resolve) => {
+        resolveAnalyze = resolve;
+      });
+    });
+
+    render(<TechSnapId techFetch={techFetch} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Identify/i }));
+
+    const fileInput = screen.getByLabelText('Choose photo to identify');
+    fireEvent.change(fileInput, { target: { files: [new File(['img'], 'bug.jpg', { type: 'image/jpeg' })] } });
+
+    await waitFor(() => expect(techFetch).toHaveBeenCalledWith('/tech/snap-id/analyze', expect.any(Object)));
+
+    // Close panel while request is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Close photo identifier' }));
+    expect(screen.getByRole('button', { name: /Identify/i })).toBeInTheDocument();
+
+    // Resolve stale request after close; reopening must show a fresh picker, not the stale result.
+    resolveAnalyze({ ok: true, result: SAMPLE_RESULT });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    fireEvent.click(screen.getByRole('button', { name: /Identify/i }));
+    expect(screen.getByRole('button', { name: /Take or Choose Photo/i })).toBeInTheDocument();
+    expect(screen.queryByText('Ghost Ants')).not.toBeInTheDocument();
   });
 });

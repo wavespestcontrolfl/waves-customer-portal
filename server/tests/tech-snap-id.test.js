@@ -350,6 +350,8 @@ describe('tech-snap-id — analyzeSnapId service', () => {
     expect(payload.timeoutMs).toBe(25000);
     expect(payload.images).toEqual([{ data: JPEG_B64, mimeType: 'image/jpeg' }]);
     expect(typeof opts.validate).toBe('function');
+    expect(opts.reserveFallbackBudget).toBe(true);
+    expect(opts.hardDeadline).toBe(true);
     expect(opts.validate({ json: null })).toBe('missing_json');
     expect(opts.validate({ json: { name: '' } })).toBe('missing_name');
     expect(opts.validate({ json: { name: 'Ghost Ants' } })).toBeNull();

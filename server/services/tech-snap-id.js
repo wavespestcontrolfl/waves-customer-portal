@@ -460,7 +460,7 @@ async function analyzeSnapId({ image, mode: rawMode = 'auto', note: rawNote = ''
       timeoutMs: 25000,
       laneId: 'tech_snap_id',
     },
-    { validate: validateModelPayload },
+    { validate: validateModelPayload, reserveFallbackBudget: true, hardDeadline: true },
   );
 
   if (!dispatched || !dispatched.ok || !dispatched.json) {

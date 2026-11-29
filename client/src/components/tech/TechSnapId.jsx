@@ -126,10 +126,15 @@ function ProtocolCard({ protocol }) {
         <div style={{ marginTop: 6 }}>
           <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, marginBottom: 4 }}>Approved products</div>
           {products.map((prod, idx) => (
-            <div key={idx} style={{ fontSize: 14, lineHeight: 1.5, color: D.text, marginBottom: 3 }}>
+            <div key={idx} style={{ fontSize: 14, lineHeight: 1.5, color: D.text, marginBottom: 4 }}>
               <span style={{ fontWeight: 500 }}>{prod.name}</span>
               {prod.rate ? <span> — {prod.rate}</span> : null}
               {prod.where ? <span style={{ color: D.muted }}> ({prod.where})</span> : null}
+              {prod.limit ? (
+                <div style={{ fontSize: 14, color: D.amber, paddingLeft: 10 }}>
+                  Restriction: {prod.limit}
+                </div>
+              ) : null}
             </div>
           ))}
         </div>
@@ -277,6 +282,7 @@ export default function TechSnapId({ techFetch }) {
 
   const fileInputRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -293,6 +299,7 @@ export default function TechSnapId({ techFetch }) {
       });
     return () => {
       alive = false;
+      requestSeqRef.current += 1;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, [techFetch]);
@@ -309,6 +316,8 @@ export default function TechSnapId({ techFetch }) {
   };
 
   const handleClose = () => {
+    requestSeqRef.current += 1;
+    setBusy(false);
     clearResultState();
     setNote('');
     setOpen(false);
@@ -331,10 +340,13 @@ export default function TechSnapId({ techFetch }) {
     event.target.value = '';
     if (!file || busy) return;
 
+    const seq = requestSeqRef.current + 1;
+    requestSeqRef.current = seq;
     clearResultState();
     setBusy(true);
     try {
       const part = await fileToImagePart(file);
+      if (requestSeqRef.current !== seq) return;
       setPreviewUrl(part.previewUrl);
       const data = await techFetch('/tech/snap-id/analyze', {
         method: 'POST',
@@ -344,11 +356,15 @@ export default function TechSnapId({ techFetch }) {
           image: { data: part.data, mediaType: part.mediaType },
         }),
       });
+      if (requestSeqRef.current !== seq) return;
       setResult(data.result || null);
     } catch (err) {
+      if (requestSeqRef.current !== seq) return;
       setError(err?.message || 'Could not analyze that photo. Try again.');
     } finally {
-      setBusy(false);
+      if (requestSeqRef.current === seq) {
+        setBusy(false);
+      }
     }
   };
 
