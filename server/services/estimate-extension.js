@@ -372,6 +372,17 @@ function clearPricingCachesForIds(ids) {
   for (const id of ids) clearEstimatePricingCache(id);
 }
 
+function lockedAnchorColumns(refuseStaffLoss, refusePriceIncrease) {
+  const cols = ['estimate_data', 'disposition', 'disposition_source'];
+  if (refuseStaffLoss || refusePriceIncrease) {
+    cols.push(
+      'decline_reason', 'competitor_name', 'competitor_price',
+      'onetime_total', 'monthly_total', 'annual_total',
+    );
+  }
+  return cols;
+}
+
 async function extendEstimate({
   estimate,
   days,
@@ -515,10 +526,7 @@ async function extendEstimate({
       // Judge the locked row before the write so refusal keeps its public
       // FIXED_BID_VALIDITY / generic-404 classification.
       anchor = await trx('estimates').where({ id: estimate.id }).whereNull('estimate_group_id')
-        .forUpdate().first(
-          'estimate_data', 'disposition', 'disposition_source', 'decline_reason',
-          'competitor_name', 'competitor_price', 'onetime_total', 'monthly_total', 'annual_total',
-        );
+        .forUpdate().first(...lockedAnchorColumns(refuseStaffLoss, refusePriceIncrease));
     }
     if (!anchor) {
       const err = new Error('Estimate changed groups while extending — retry.');
