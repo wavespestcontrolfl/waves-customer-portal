@@ -177,4 +177,49 @@ describe('discount catalog classification', () => {
     expect(result.warnings).toContain('service_specific_discount_not_manual_recurring');
     expect(result.estimatorServiceCreditEligible).toBe(type === 'free_service');
   });
+
+  test('rows with show_in_estimates = false are hidden from estimator manual and service-credit pickers', () => {
+    const prepayHidden = classifyDiscountCatalogEntry(row({
+      discount_key: 'prepayment',
+      name: 'Prepayment Discount',
+      requires_prepayment: true,
+      show_in_estimates: false,
+    }));
+    expect(prepayHidden.showInEstimates).toBe(false);
+    expect(prepayHidden.estimatorManualEligible).toBe(false);
+
+    const referralHidden = classifyDiscountCatalogEntry(row({
+      discount_key: 'referral',
+      name: 'Referral Credit',
+      discount_type: 'fixed_amount',
+      amount: 25,
+      show_in_estimates: false,
+    }));
+    expect(referralHidden.showInEstimates).toBe(false);
+    expect(referralHidden.estimatorManualEligible).toBe(false);
+
+    const creditHidden = classifyDiscountCatalogEntry(row({
+      discount_key: 'free_termite_inspection',
+      name: 'Free Termite Inspection',
+      discount_type: 'free_service',
+      amount: 0,
+      service_key_filter: 'termite_inspection',
+      show_in_estimates: false,
+    }));
+    expect(creditHidden.showInEstimates).toBe(false);
+    expect(creditHidden.estimatorServiceCreditEligible).toBe(false);
+  });
+
+  test('Neighbor / Same-Street Discount classifies as an active manual estimator preset', () => {
+    const neighbor = classifyDiscountCatalogEntry(row({
+      discount_key: 'neighbor_same_street',
+      name: 'Neighbor / Same-Street Discount',
+      discount_type: 'percentage',
+      amount: 5,
+      show_in_estimates: true,
+    }));
+    expect(neighbor.catalogCategory).toBe('manual_recurring_estimate_discount');
+    expect(neighbor.estimatorManualEligible).toBe(true);
+    expect(neighbor.showInEstimates).toBe(true);
+  });
 });

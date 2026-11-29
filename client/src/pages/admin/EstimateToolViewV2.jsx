@@ -1764,6 +1764,83 @@ function RoachOverrideAppliedNote({ estimate, variant }) {
   );
 }
 
+// Admin manual $99 WaveGuard setup-fee waiver helpers (owner 2026-11-29).
+// The $99 fee applies only to a solo recurring Pest or solo recurring Mosquito
+// residential quote for a non-member (bundles, active members, moves, and
+// commercial quotes never carry it).
+export function isWaveGuardSetupFeeCandidate(
+  form = {},
+  { existingCustomerMatch = null, moveMode = false, editMoveEstimate = null } = {},
+) {
+  if (moveMode || editMoveEstimate) return false;
+  if (isCommercialEstimateInput(form)) return false;
+  if (form.isRecurringCustomer === "YES" || existingCustomerMatch?.hasActivePlan) return false;
+  const hasFeeService = Boolean(form.svcPest) !== Boolean(form.svcMosquito);
+  if (!hasFeeService) return false;
+  const hasOtherQualifying = Boolean(
+    form.svcLawn || form.svcTs || form.svcTermiteBait || form.svcRodentBait,
+  );
+  return !hasOtherQualifying;
+}
+
+function isAdminOperatorSession() {
+  try {
+    const raw = localStorage.getItem("waves_admin_user");
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.role === "string" && parsed.role.trim()) {
+      return parsed.role.trim().toLowerCase() === "admin";
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function resolveManualSetupFeeWaiver(form, ctx, isAdmin) {
+  if (!isAdmin || form.waiveWaveGuardSetupFee !== true) return { active: false, reason: "" };
+  if (!isWaveGuardSetupFeeCandidate(form, ctx)) return { active: false, reason: "" };
+  return { active: true, reason: String(form.waiveWaveGuardSetupFeeReason || "").trim() };
+}
+
+function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, onReasonChange }) {
+  return (
+    <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-3 space-y-2" data-testid="waveguard-setup-waiver-control">
+      <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
+        <Checkbox
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onToggle(e.target.checked)}
+          className="shrink-0"
+        />
+        <span>
+          <span className="font-medium">Waive $99 WaveGuard setup fee</span>
+          <span className="block text-14 text-ink-secondary">
+            Admin only — removes the $99 setup fee from this estimate and the first invoice.
+          </span>
+        </span>
+      </label>
+      {checked && !applicable && (
+        <div className="text-14 text-ink-secondary pl-6">
+          The $99 WaveGuard setup fee does not apply to this service mix — no waiver is sent.
+        </div>
+      )}
+      {checked && applicable && (
+        <div className="pl-6">
+          <Field label="Internal reason for setup fee waiver" id="estimate-waiveSetupFeeReason" className="mb-0">
+            <Input
+              id="estimate-waiveSetupFeeReason"
+              value={reason}
+              onChange={(e) => onReasonChange(e.target.value)}
+              placeholder="Required (e.g. Price match, Owner comp)"
+            />
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
@@ -1976,6 +2053,8 @@ export default function EstimateToolViewV2({
     manualDiscountValue: "",
     manualDiscountLabel: "",
     manualDiscountInternalReason: "",
+    waiveWaveGuardSetupFee: false,
+    waiveWaveGuardSetupFeeReason: "",
     serviceSpecificDiscountKeys: [],
     grassType: "st_augustine",
     mosquitoProgram: "monthly12",
@@ -2446,6 +2525,7 @@ export default function EstimateToolViewV2({
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const openSend = useEstimateSend();
+  const isAdminOperator = isAdminOperatorSession();
   const token = localStorage.getItem("waves_admin_token");
   const authHeaders = {
     "Content-Type": "application/json",
@@ -2490,6 +2570,9 @@ export default function EstimateToolViewV2({
           // The saved form snapshot, else the add-on list the stored request carried.
           areaAddOns: savedAreaAddOns(d),
           areaAddOnVisit: savedAreaAddOnVisit(d),
+          // Authoritative admin manual setup-fee waiver (distinct from move & returning waivers).
+          waiveWaveGuardSetupFee: d.operatorSetupFeeWaiver?.waived === true,
+          waiveWaveGuardSetupFeeReason: d.operatorSetupFeeWaiver?.internalReason || "",
         };
   }
 
@@ -2708,7 +2791,12 @@ export default function EstimateToolViewV2({
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
         setEstimate(d.result && !stale
-          ? { ...d.result, engineRequest: d.engineRequest, ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
+          ? {
+            ...d.result,
+            engineRequest: d.engineRequest,
+            ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}),
+            ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
+          }
           : null);
         setSavedId(stale ? null : d.id);
         setReopenNotice(notice);
@@ -5139,10 +5227,22 @@ export default function EstimateToolViewV2({
       const lead = !editMode?.id && form.leadId
         ? { leadId: form.leadId, customerPhone: form.customerPhone || "", customerEmail: form.customerEmail || "" }
         : undefined;
+      const setupFeeWaiver = resolveManualSetupFeeWaiver(
+        form,
+        { existingCustomerMatch, moveMode, editMoveEstimate },
+        isAdminOperator,
+      );
+      if (setupFeeWaiver.active && !setupFeeWaiver.reason) {
+        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        return null;
+      }
+      const operatorSetupFeeWaiver = setupFeeWaiver.active
+        ? { waiveSetupFee: true, internalReason: setupFeeWaiver.reason }
+        : undefined;
       const r = await fetch("/api/admin/estimator/calculate-estimate", {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ profile, selectedServices, options, lead }),
+        body: JSON.stringify({ profile, selectedServices, options, lead, ...(operatorSetupFeeWaiver ? { operatorSetupFeeWaiver } : {}) }),
       });
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
@@ -5311,6 +5411,24 @@ export default function EstimateToolViewV2({
         manualDiscount: E.manualDiscount || E.totals?.manualDiscount || null,
         serviceSpecificDiscounts: E.serviceSpecificDiscounts || E.totals?.serviceSpecificDiscounts || [],
       };
+      const saveSetupFeeWaiver = resolveManualSetupFeeWaiver(
+        savingInputs,
+        { existingCustomerMatch, moveMode, editMoveEstimate },
+        isAdminOperator,
+      );
+      if (saveSetupFeeWaiver.active && !saveSetupFeeWaiver.reason) {
+        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        return null;
+      }
+      const estimateDataPayload = {
+        inputs: savingInputs,
+        result: E,
+        summary: estimateSummary,
+        engineRequest: E.engineRequest || null,
+        ...(saveSetupFeeWaiver.active
+          ? { operatorPriceAdjustment: { waiveSetupFee: true, internalReason: saveSetupFeeWaiver.reason } }
+          : {}),
+      };
       const isEditRevision = !!editMode?.id;
       if (!isEditRevision && !draftIdRef.current) draftIdRef.current = crypto.randomUUID();
       const payload = {
@@ -5322,7 +5440,7 @@ export default function EstimateToolViewV2({
         customerEmail: form.customerEmail || "",
         leadId: isEditRevision ? null : form.leadId || null,
         customerId: form.customerId || existingCustomerMatch?.id || null,
-        estimateData: { inputs: savingInputs, result: E, summary: estimateSummary, engineRequest: E.engineRequest || null },
+        estimateData: estimateDataPayload,
         monthlyTotal,
         annualTotal: monthlyTotal * 12,
         onetimeTotal,
@@ -5599,6 +5717,8 @@ export default function EstimateToolViewV2({
       manualDiscountValue: "",
       manualDiscountLabel: "",
       manualDiscountInternalReason: "",
+      waiveWaveGuardSetupFee: false,
+      waiveWaveGuardSetupFeeReason: "",
       serviceSpecificDiscountKeys: [],
       _termiteFootprintAuto: false,
       _footprintUnknownLookup: false,
@@ -5962,6 +6082,11 @@ export default function EstimateToolViewV2({
             {formatCalendarDate(E.returningSetupFeeWaiver.lastCompletedVisitDate) && (
               <> Last plan visit {formatCalendarDate(E.returningSetupFeeWaiver.lastCompletedVisitDate)}, {E.returningSetupFeeWaiver.gapDays} days ago. The fee comes back after {E.returningSetupFeeWaiver.windowDays} days.</>
             )}
+          </div>
+        )}
+        {E?.operatorSetupFeeWaived && !editMoveEstimate && !moveMode && (
+          <div className="mb-4 border-hairline border-zinc-900 rounded-xs bg-zinc-50 px-4 py-3 text-14 text-zinc-700" data-testid="operator-setup-fee-waived-banner">
+            Manual waiver: the $99 WaveGuard setup fee is waived on this estimate.
           </div>
         )}
         {editMode && (
@@ -8907,6 +9032,21 @@ export default function EstimateToolViewV2({
                 }}
               />
             )}
+            {isAdminOperator
+              && !moveMode
+              && !editMoveEstimate
+              && (isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate }) || form.waiveWaveGuardSetupFee) && (
+                <WaveGuardSetupWaiverControl
+                  checked={!!form.waiveWaveGuardSetupFee}
+                  reason={form.waiveWaveGuardSetupFeeReason || ""}
+                  applicable={isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate })}
+                  onToggle={(checked) => {
+                    set("waiveWaveGuardSetupFee", checked);
+                    if (!checked) set("waiveWaveGuardSetupFeeReason", "");
+                  }}
+                  onReasonChange={(val) => set("waiveWaveGuardSetupFeeReason", val)}
+                />
+              )}
             {/* Manual / Custom Discount */}
             <div>
               {" "}

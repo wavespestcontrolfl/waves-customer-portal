@@ -513,14 +513,14 @@
     },
     {
       "endpoint": "/admin/discounts",
-      "reviewed": "Handler + attachDiscountCatalogClassification (discount-catalog-classifier.js): discounts table select (includes promo_code values, the owner own marketing codes), in-memory classification; read end to end. Re-read 2026-11-04 (technician visibility A7): a non-admin caller now gets the rows without times_applied, total_discount_given and every promo_code field (stripDiscountOwnerFields, after classification); an admin read, which the bar makes, is unchanged.",
+      "reviewed": "Handler + attachDiscountCatalogClassification (discount-catalog-classifier.js): discounts table select (includes promo_code values, the owner own marketing codes), in-memory classification; read end to end. Re-read 2026-11-04 (technician visibility A7): a non-admin caller now gets the rows without times_applied, total_discount_given and every promo_code field (stripDiscountOwnerFields, after classification); an admin read, which the bar makes, is unchanged. Re-read 2026-11-29 (show_in_estimates filter): classifier now reads boolean show_in_estimates / showInEstimates and emits boolean showInEstimates; zero new free-text, credential, or write behavior.",
       "scope": "broad",
       "freeText": {
         "description": "content"
       },
       "signals": [],
       "unresolved": [],
-      "hash": "f94d8cd481430c1af2d1bbdb5509ff2b"
+      "hash": "fe6b037efe9e1cb2c7358e5a18564c9b"
     },
     {
       "endpoint": "/admin/discounts/stacking",

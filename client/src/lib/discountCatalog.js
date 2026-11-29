@@ -1,4 +1,7 @@
 export function isEstimatorManualDiscount(row = {}) {
+  if (row.show_in_estimates === false || row.showInEstimates === false || row.estimatorManualEligible === false) {
+    return false;
+  }
   return row.estimatorManualEligible === true ||
     row.catalogCategory === 'manual_recurring_estimate_discount' ||
     row.catalogCategory === 'custom_template';
@@ -9,6 +12,9 @@ export function isCustomDiscountTemplate(row = {}) {
 }
 
 export function isServiceSpecificCredit(row = {}) {
+  if (row.show_in_estimates === false || row.showInEstimates === false || row.estimatorServiceCreditEligible === false) {
+    return false;
+  }
   const type = String(row.discount_type || row.discountType || '').toLowerCase();
   return row.estimatorServiceCreditEligible === true ||
     (row.catalogCategory === 'service_specific_credit' && type === 'free_service');
