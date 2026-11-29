@@ -34,6 +34,7 @@
  * is customer-visible via the public estimate endpoint).
  */
 
+const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 
@@ -65,6 +66,10 @@ function norm(value) {
   return String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+function notesDigest(notes) {
+  return crypto.createHash('sha256').update(norm(notes)).digest('hex').slice(0, 16);
+}
+
 function baselineFieldsFrom(row) {
   return {
     address: row.address || null,
@@ -77,6 +82,7 @@ function baselineFieldsFrom(row) {
     waveguard_tier: row.waveguard_tier || null,
     service_interest: row.service_interest || null,
     category: row.category || null,
+    notes_digest: notesDigest(row.notes),
   };
 }
 
@@ -182,14 +188,40 @@ function builderSetupFee(data) {
   return Number.isFinite(fee) && fee > 0 ? money(fee) : 0;
 }
 
+function baselineEngineSetupFee(data) {
+  if (!data || typeof data !== 'object' || data.setupFeeQuote?.waived === true) return 0;
+  const items = data.engineResult?.lineItems;
+  if (!Array.isArray(items) || !items.length) return 0;
+  const recurring = items.filter((item) => item && item.type !== 'one_time' && item.recurring !== false);
+  if (recurring.length !== 1) return 0;
+  const fee = parseFloat(recurring[0]?.initialFee);
+  return Number.isFinite(fee) && fee > 0 ? money(fee) : 0;
+}
+
 // True when the ONLY total that moved is onetime_total increasing by the exact
-// builder setup fee that the engine draft stored separately.
-function isSetupFeeOnlyTotalChange(totals, sentSetupFee) {
+// setup fee that the engine baseline already owed (stored separately on engine drafts).
+function isSetupFeeOnlyTotalChange(totals, sentSetupFee, baselineData) {
   if (!totals || !sentSetupFee) return false;
   const keys = Object.keys(totals);
   if (keys.length !== 1 || keys[0] !== 'onetime_total') return false;
+  const expected = money(sentSetupFee);
+  if (baselineEngineSetupFee(baselineData) !== expected) return false;
   const { from, to } = totals.onetime_total;
-  return money(to - from) === money(sentSetupFee);
+  return money(to - from) === expected;
+}
+
+function hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange) {
+  return Boolean(
+    hasSubstantiveTotalsChange
+    || summary.addressChanged
+    || summary.contactChanged
+    || summary.tierChanged
+    || summary.serviceInterestChanged
+    || summary.categoryChanged
+    || summary.notesChanged
+    || summary.servicesAdded
+    || summary.servicesRemoved,
+  );
 }
 
 /**
@@ -246,19 +278,18 @@ function computeEditSummary({ baseline, sentRow }) {
     summary.serviceInterestChanged = true;
   }
 
-  const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee);
+  const notesComparable = typeof fields.notes_digest === 'string' && fields.notes_digest.length > 0;
+  if (notesComparable && fields.notes_digest !== notesDigest(sentRow.notes)) {
+    summary.notesChanged = true;
+  }
+
+  const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee, baselineData);
   if (setupFeeOnlyChange) summary.setupFeeOnlyChange = true;
   const hasSubstantiveTotalsChange = Boolean(summary.totalsChanged) && !setupFeeOnlyChange;
 
   summary.sentUnedited = summary.servicesComparable !== false
-    && !hasSubstantiveTotalsChange
-    && !summary.addressChanged
-    && !summary.contactChanged
-    && !summary.tierChanged
-    && !summary.serviceInterestChanged
-    && !summary.categoryChanged
-    && !summary.servicesAdded
-    && !summary.servicesRemoved;
+    && notesComparable
+    && !hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange);
   return summary;
 }
 

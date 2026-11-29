@@ -129,6 +129,17 @@ describe('actualDurationMinutes', () => {
     )).toBeNull();
     // Legitimate long visit at the 12-hour boundary is kept.
     expect(actualDurationMinutes({ actual_duration_minutes: 720 }, {})).toBe(720);
+    // Grouped closeout from a stale 16-hour timer split into two 8-hour shares
+    // must be rejected even when mirrored in actual_duration_minutes.
+    expect(actualDurationMinutes(
+      { actual_duration_minutes: 480 },
+      { structured_notes: { visitDurationAllocation: { version: 1, allocatedMinutes: 480, visitTotalMinutes: 960 } } },
+    )).toBeNull();
+    // A later manual correction replacing that mirrored share still wins.
+    expect(actualDurationMinutes(
+      { actual_duration_minutes: 45 },
+      { structured_notes: { visitDurationAllocation: { version: 1, allocatedMinutes: 480, visitTotalMinutes: 960 } } },
+    )).toBe(45);
   });
 
   it('backfilled records (structured_notes.backfill) skip the span fallbacks — the noon-of-service-day completed_at must not fabricate a duration (PR #2897 fix round 9)', () => {
@@ -536,8 +547,8 @@ describe('varianceSummary', () => {
     }]);
     expect(selectArgs).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        __raw: expect.stringContaining('FILTER (WHERE duration_delta_pct <= ?)'),
-        __bindings: [300],
+        __raw: expect.stringContaining("(actual->>'durationMinutes')::numeric <= ?"),
+        __bindings: [720],
       }),
     ]));
   });

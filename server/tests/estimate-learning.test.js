@@ -114,6 +114,7 @@ function baselineRow(overrides = {}) {
       waveguard_tier: 'Bronze',
       service_interest: 'Pest + Lawn',
       category: 'RESIDENTIAL',
+      notes_digest: 'e3b0c44298fc1c14',
     },
     ...overrides,
   };
@@ -294,10 +295,39 @@ describe('computeEditSummary', () => {
     expect(summary.serviceInterestChanged).toBe(true);
   });
 
-  test('totals are compared as stored; a builder setup-fee-only shift does not mark the draft edited', () => {
-    const builderData = (oneTime) => ({ engineRequest: { selectedServices: ['PEST', 'LAWN'] }, result: { oneTime } });
-    const summary = computeEditSummary({
+  test('customer-visible note edits and legacy baselines without notes_digest stay marked edited', () => {
+    const editedNotes = computeEditSummary({
       baseline: baselineRow(),
+      sentRow: sentRow({ notes: 'Gate code 1234 — call before arrival' }),
+    });
+    expect(editedNotes.notesChanged).toBe(true);
+    expect(editedNotes.sentUnedited).toBe(false);
+    // Raw note text must never leak into edit_summary.
+    expect(JSON.stringify(editedNotes)).not.toContain('Gate code');
+
+    const legacyFields = { ...baselineRow().baseline_fields };
+    delete legacyFields.notes_digest;
+    const legacy = computeEditSummary({
+      baseline: baselineRow({ baseline_fields: legacyFields }),
+      sentRow: sentRow(),
+    });
+    expect(legacy.notesChanged).toBeUndefined();
+    expect(legacy.sentUnedited).toBe(false);
+  });
+
+  test('totals are compared as stored; a builder setup-fee-only shift is unedited only when baseline owed that exact fee', () => {
+    const builderData = (oneTime, selectedServices = ['PEST']) => ({
+      engineRequest: { selectedServices },
+      result: { oneTime },
+    });
+    const pestBaselineWithFee = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    const summary = computeEditSummary({
+      baseline: pestBaselineWithFee,
       sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
     });
     // Raw stored delta and fee are kept for auditability, while sentUnedited stays true.
@@ -305,15 +335,36 @@ describe('computeEditSummary', () => {
     expect(summary.sentSetupFee).toBe(99);
     expect(summary.setupFeeOnlyChange).toBe(true);
     expect(summary.sentUnedited).toBe(true);
+    // Removing a fee waiver on the baseline is a real price edit, not a storage shift.
+    const waivedBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        setupFeeQuote: { waived: true },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    const unwaived = computeEditSummary({
+      baseline: waivedBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    });
+    expect(unwaived.setupFeeOnlyChange).toBeUndefined();
+    expect(unwaived.sentUnedited).toBe(false);
+    // Without baseline fee evidence, the increase stays a real edit.
+    const noBaselineFee = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }, ['PEST', 'LAWN']) }),
+    });
+    expect(noBaselineFee.setupFeeOnlyChange).toBeUndefined();
+    expect(noBaselineFee.sentUnedited).toBe(false);
     // An extra one-time change beyond the setup fee still marks the draft edited.
     const plusExtra = computeEditSummary({
-      baseline: baselineRow(),
+      baseline: pestBaselineWithFee,
       sentRow: sentRow({ onetime_total: '150.00', estimate_data: builderData({ membershipFee: 99, total: 150 }) }),
     });
     expect(plusExtra.setupFeeOnlyChange).toBeUndefined();
     expect(plusExtra.sentUnedited).toBe(false);
     // An engine-shaped sent row carries no builder fee, so a $99 one-time jump is a real edit.
-    const engineShape = computeEditSummary({ baseline: baselineRow(), sentRow: sentRow({ onetime_total: '99.00' }) });
+    const engineShape = computeEditSummary({ baseline: pestBaselineWithFee, sentRow: sentRow({ onetime_total: '99.00' }) });
     expect(engineShape.totalsChanged.onetime_total).toEqual({ from: 0, to: 99 });
     expect(engineShape.sentSetupFee).toBeUndefined();
     expect(engineShape.sentUnedited).toBe(false);

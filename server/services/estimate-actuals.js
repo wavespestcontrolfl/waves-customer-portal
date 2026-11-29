@@ -29,9 +29,6 @@ const MAX_BATCH = 500;
 // clock-out, not real time on site; excluding it prevents multi-day timers
 // from blowing up duration variance averages.
 const MAX_PLAUSIBLE_DURATION_MINUTES = 12 * 60;
-// Read-time ceiling for varianceSummary so historical multi-day clock-out rows
-// already written to estimate_actuals do not poison averages or draft warnings.
-const MAX_VARIANCE_DURATION_DELTA_PCT = 300;
 
 function isReconcileDisabled() {
   const flag = process.env.ESTIMATE_ACTUALS_DISABLED;
@@ -288,38 +285,54 @@ function isBackfilledRecord(serviceRecord) {
 // those at read time would book a fabricated duration into the estimate
 // accuracy ledger. The persisted actual_duration_minutes IS trusted (the
 // backfill policy writes it only from the operator's typed duration).
-function actualDurationMinutes(scheduledService, serviceRecord) {
-  const tracked = positiveNumber(scheduledService?.actual_duration_minutes);
-  if (tracked) {
-    return tracked <= MAX_PLAUSIBLE_DURATION_MINUTES ? Math.round(tracked) : null;
+function validGroupedAllocationMinutes(allocation) {
+  if (allocation?.version !== 1
+    || !Object.prototype.hasOwnProperty.call(allocation, 'allocatedMinutes')) {
+    return { present: false, minutes: null };
   }
-  // Grouped closeout freezes each service's share of the one measured visit
-  // duration in durable record metadata. Zero is an observed integer share,
-  // while null means the visit had no trustworthy server-side start. In both
-  // cases the marker blocks fallback to the shared lifecycle span, which
-  // would report the whole stop once for every service. A later admin
-  // correction updates actual_duration_minutes above and keeps precedence.
-  const notes = parseJsonbValue(serviceRecord?.structured_notes);
-  const allocation = notes?.visitDurationAllocation;
-  if (allocation?.version === 1
-    && Object.prototype.hasOwnProperty.call(allocation, 'allocatedMinutes')) {
-    return Number.isInteger(allocation.allocatedMinutes)
-      && allocation.allocatedMinutes >= 0
-      && allocation.allocatedMinutes <= MAX_PLAUSIBLE_DURATION_MINUTES
-      ? allocation.allocatedMinutes : null;
-  }
-  if (isBackfilledRecord(serviceRecord)) return null;
+  const total = positiveNumber(allocation.visitTotalMinutes);
+  const totalValid = total === null || total <= MAX_PLAUSIBLE_DURATION_MINUTES;
+  const allocated = allocation.allocatedMinutes;
+  const ok = totalValid
+    && Number.isInteger(allocated)
+    && allocated >= 0
+    && allocated <= MAX_PLAUSIBLE_DURATION_MINUTES;
+  return { present: true, minutes: ok ? allocated : null };
+}
 
-  const spans = [
-    [scheduledService?.arrived_at, scheduledService?.completed_at],
-    [serviceRecord?.started_at, serviceRecord?.ended_at],
-  ];
+function firstPlausibleSpanMinutes(spans) {
   for (const [start, end] of spans) {
     if (!start || !end) continue;
     const minutes = (new Date(end).getTime() - new Date(start).getTime()) / 60000;
-    if (Number.isFinite(minutes) && minutes > 0 && minutes <= MAX_PLAUSIBLE_DURATION_MINUTES) return Math.round(minutes);
+    if (Number.isFinite(minutes) && minutes > 0 && minutes <= MAX_PLAUSIBLE_DURATION_MINUTES) {
+      return Math.round(minutes);
+    }
   }
   return null;
+}
+
+function actualDurationMinutes(scheduledService, serviceRecord) {
+  const notes = parseJsonbValue(serviceRecord?.structured_notes);
+  const allocation = notes?.visitDurationAllocation;
+  const grouped = validGroupedAllocationMinutes(allocation);
+  const tracked = positiveNumber(scheduledService?.actual_duration_minutes);
+  if (tracked) {
+    // Grouped closeout mirrors the allocated share into actual_duration_minutes;
+    // if the underlying visit total exceeded the 12-hour cap, reject that mirrored
+    // share while still trusting a later manual correction with a different value.
+    const matchesStaleAllocation = grouped.present
+      && grouped.minutes === null
+      && Math.round(tracked) === allocation?.allocatedMinutes;
+    if (matchesStaleAllocation || tracked > MAX_PLAUSIBLE_DURATION_MINUTES) return null;
+    return Math.round(tracked);
+  }
+  if (grouped.present) return grouped.minutes;
+  if (isBackfilledRecord(serviceRecord)) return null;
+
+  return firstPlausibleSpanMinutes([
+    [scheduledService?.arrived_at, scheduledService?.completed_at],
+    [serviceRecord?.started_at, serviceRecord?.ended_at],
+  ]);
 }
 
 function buildActualsRow({ serviceRecord, scheduledService, estimate, completion, productCount }) {
@@ -459,12 +472,13 @@ async function runEstimateActualsReconcile(options = {}) {
 // line over a window — sample size, average and spread of each delta. The
 // bias READ is intentionally compute-on-read; the ledger is the artifact.
 async function varianceSummary({ days = 90 } = {}) {
+  const plausibleDurationFilter = "duration_delta_pct IS NOT NULL AND (actual->>'durationMinutes') ~ '^[0-9]+(\\.[0-9]+)?$' AND (actual->>'durationMinutes')::numeric <= ?";
   const rows = await db('estimate_actuals')
     .where('service_date', '>=', db.raw(`(now() at time zone 'America/New_York')::date - ?::int`, [days]))
     .select(
       'service_line',
-      db.raw('AVG(duration_delta_pct) FILTER (WHERE duration_delta_pct <= ?) AS avg_duration_delta_pct', [MAX_VARIANCE_DURATION_DELTA_PCT]),
-      db.raw('COUNT(duration_delta_pct) FILTER (WHERE duration_delta_pct <= ?) AS duration_samples', [MAX_VARIANCE_DURATION_DELTA_PCT]),
+      db.raw(`AVG(duration_delta_pct) FILTER (WHERE ${plausibleDurationFilter}) AS avg_duration_delta_pct`, [MAX_PLAUSIBLE_DURATION_MINUTES]),
+      db.raw(`COUNT(duration_delta_pct) FILTER (WHERE ${plausibleDurationFilter}) AS duration_samples`, [MAX_PLAUSIBLE_DURATION_MINUTES]),
     )
     .count({ services: '*' })
     .avg({ avg_turf_delta_pct: 'turf_delta_pct' })
