@@ -7334,11 +7334,16 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
         zip: r.service_address_zip || r.customer_zip || null,
       },
     }));
-    const [departureMin, startPoints, dayBlocks] = await Promise.all([
+    const { loadTechRampMinutes } = require('../services/scheduling/tech-ramp');
+    const [departureMin, startPoints, dayBlocks, rampExtraMinutes] = await Promise.all([
       dayDepartureMinutes(db).catch(() => 8 * 60),
       loadTechStartPoints(db, [techId]).catch(() => new Map()),
       arrivalRoute.loadDayScheduleBlocks(db, dateStr).catch(() => []),
+      loadTechRampMinutes(db, techId).catch(() => 0),
     ]);
+    if (rampExtraMinutes > 0) {
+      for (const svc of services) svc.ramp_extra_minutes = rampExtraMinutes;
+    }
     attachPlannedBlocks(services, {
       departureMin,
       home: homeFromMap(startPoints, techId),

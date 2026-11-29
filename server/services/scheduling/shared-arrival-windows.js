@@ -475,7 +475,8 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
     ],
   }).whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())');
 
-  const [techHomes, departureMin, blockRows, techRow, resolvedShift] = await Promise.all([
+  const { loadTechRampMinutes } = require('./tech-ramp');
+  const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await Promise.all([
     loadTechStartPoints(conn, [techId]).catch(() => new Map()),
     dayDepartureMinutes(conn).catch(() => 8 * 60),
     conn('tech_schedule_blocks')
@@ -486,18 +487,30 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
       .catch(() => []),
     conn('technicians').where({ id: techId }).first('role').catch(() => null),
     loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null),
+    loadTechRampMinutes(conn, techId).catch(() => 0),
   ]);
   const blockedIntervals = (blockRows || [])
     .map((b) => ({ startMin: parseHHMM(b.start_time), endMin: parseHHMM(b.end_time) }))
     .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
+  const annotatedStops = (stops || []).map((s) => (
+    rampExtraMinutes > 0 && s && s.ramp_extra_minutes == null
+      ? { ...s, ramp_extra_minutes: rampExtraMinutes }
+      : s
+  ));
   return {
-    stops: stops || [],
+    stops: annotatedStops,
     origin: homeFromMap(techHomes, techId),
     departureMin,
     blockedIntervals,
     role: techRow?.role || null,
     shift: resolvedShift,
+    rampExtraMinutes,
   };
+}
+
+function attachRampIfMissing(stop, rampExtraMinutes) {
+  if (!stop || !rampExtraMinutes || stop.ramp_extra_minutes != null) return stop;
+  return { ...stop, ramp_extra_minutes: rampExtraMinutes };
 }
 
 /**
@@ -526,7 +539,7 @@ async function verifyTechDaySharedHours(conn, {
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (replaceServiceId != null) excluded.add(String(replaceServiceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    if (candidateStop) combined.push(candidateStop);
+    if (candidateStop) combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
     const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
     return routeFitsSharedHour({
       stops: combined,
@@ -589,7 +602,7 @@ async function verifyNonOverlappingReturnCutoff(conn, {
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (serviceId != null) excluded.add(String(serviceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    combined.push(candidateStop);
+    combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
     return routeFitsSharedHour({
       stops: combined,
       origin: day.origin,

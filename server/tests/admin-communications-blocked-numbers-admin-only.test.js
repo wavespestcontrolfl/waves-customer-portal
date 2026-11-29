@@ -29,6 +29,11 @@ jest.mock('../services/sms-media', () => ({
   signMediaForClient: jest.fn(async (media) => media),
 }));
 jest.mock('../services/twilio-failure-alerts', () => ({ alertTwilioFailure: jest.fn(() => Promise.resolve()) }));
+jest.mock('../services/technician-visit-scope', () => ({
+  isTechnicianRequest: (req) => req.techRole === 'technician',
+  technicianServicesCustomer: jest.fn(async () => true),
+  technicianCustomerIdsSubquery: jest.fn(() => 'SCOPED_CUSTOMERS_SUBQUERY'),
+}));
 jest.mock('../services/conversations', () => ({ recordTouchpoint: jest.fn(() => Promise.resolve()) }));
 
 const express = require('express');
@@ -52,8 +57,6 @@ function call(base, role, method, path, body) {
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 }
-
-const BLOCKED = [{ number: '+19415550100', blocked_at: '2026-10-01T00:00:00Z' }];
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -89,29 +92,59 @@ describe('block and unblock are admin-only', () => {
   });
 });
 
-describe('reading the block list stays staff-wide', () => {
-  test.each(['tech', 'admin'])('%s reads the list', async (role) => {
+describe('reading the block list scopes technicians to own-route customers (owner 2026-11-29)', () => {
+  const ROW = { id: 'b1', number: '+19415550100', block_type: 'spam', reason: 'Typed by an admin', auto_blocked: false, blocked_at: '2026-10-01T00:00:00Z' };
+
+  function makeScopedBuilder(rows) {
+    const subCalls = [];
+    const subBuilder = {
+      select: jest.fn(() => subBuilder),
+      from: jest.fn((t) => { subCalls.push(t); return subBuilder; }),
+      whereIn: jest.fn(() => subBuilder),
+      whereRaw: jest.fn(() => subBuilder),
+    };
+    const scopeCtx = {
+      whereExists: jest.fn((fn) => { fn.call(subBuilder); return scopeCtx; }),
+      orWhereExists: jest.fn((fn) => { fn.call(subBuilder); return scopeCtx; }),
+    };
+    const builder = {
+      whereRaw: jest.fn(() => builder),
+      where: jest.fn((fn) => { if (typeof fn === 'function') fn.call(scopeCtx); return builder; }),
+      orderBy: jest.fn(async () => rows),
+      _subCalls: subCalls,
+    };
+    return builder;
+  }
+
+  test('a technician query is scoped to own-route customers/conversations and strips reason', async () => {
+    const techBuilder = makeScopedBuilder([ROW]);
     db.mockImplementation((table) => {
-      if (table === 'blocked_numbers') return { orderBy: jest.fn(async () => BLOCKED) };
+      if (table === 'blocked_numbers') return techBuilder;
       throw new Error(`unexpected table ${table}`);
     });
     await withServer(async (base) => {
-      const res = await call(base, role, 'GET', '/blocked-numbers');
+      const res = await call(base, 'tech', 'GET', '/blocked-numbers');
       expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.numbers).toEqual([{ number: '+19415550100', blockType: 'spam', autoBlocked: false, blockedAt: ROW.blocked_at }]);
+      expect(techBuilder.whereRaw).toHaveBeenCalled();
+      expect(techBuilder.where).toHaveBeenCalledTimes(1);
+      expect(techBuilder._subCalls).toEqual(['customers', 'conversations']);
     });
   });
-});
 
-describe('the block list read shows a technician that a number is blocked, not why (B15)', () => {
-  const ROW = { id: 'b1', number: '+19415550100', block_type: 'spam', reason: 'Typed by an admin', auto_blocked: false, blocked_at: '2026-10-01T00:00:00Z' };
-
-  test('a technician gets the number, type and time without the reason; an admin keeps the reason', async () => {
-    db.mockImplementation(() => ({ orderBy: jest.fn(async () => [ROW]) }));
+  test('an admin reads the full unscoped block list including reason', async () => {
+    const adminBuilder = makeScopedBuilder([ROW]);
+    db.mockImplementation((table) => {
+      if (table === 'blocked_numbers') return adminBuilder;
+      throw new Error(`unexpected table ${table}`);
+    });
     await withServer(async (base) => {
-      const tech = (await (await call(base, 'tech', 'GET', '/blocked-numbers')).json()).numbers[0];
-      expect(tech).toEqual({ number: '+19415550100', blockType: 'spam', autoBlocked: false, blockedAt: ROW.blocked_at });
-      const admin = (await (await call(base, 'admin', 'GET', '/blocked-numbers')).json()).numbers[0];
-      expect(admin.reason).toBe('Typed by an admin');
+      const res = await call(base, 'admin', 'GET', '/blocked-numbers');
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.numbers[0].reason).toBe('Typed by an admin');
+      expect(adminBuilder.where).not.toHaveBeenCalled();
     });
   });
 });

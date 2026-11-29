@@ -1,0 +1,136 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const mockUpdates = [];
+const mockUpdateFilters = [];
+
+function mockAlertDb() {
+  const fn = jest.fn((table) => {
+    const filters = [];
+    const q = {
+      _table: table,
+      where(cond, val) {
+        if (typeof cond === 'object') filters.push(cond);
+        else filters.push({ [cond]: val });
+        return q;
+      },
+      whereIn() { return q; },
+      first() { return Promise.resolve(null); },
+      update(patch) {
+        mockUpdateFilters.push({ table, filters });
+        mockUpdates.push(patch);
+        // Report 1 row auto-resolved when a 'new' rule alert recovers.
+        return Promise.resolve(1);
+      },
+    };
+    return q;
+  });
+  fn.transaction = jest.fn(async (cb) => cb(fn));
+  return fn;
+}
+
+jest.mock('../models/db', () => mockAlertDb());
+
+const { generateAlerts } = require('../services/health-alerts');
+
+beforeEach(() => {
+  mockUpdates.length = 0;
+  mockUpdateFilters.length = 0;
+});
+
+describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', () => {
+  test('only resolves status=new rows when known metrics establish recovery and preserves acknowledged alerts', async () => {
+    const healthyScore = {
+      overall: 92,
+      grade: 'A',
+      payment: 100,
+      engagement: 85,
+      satisfaction: 95,
+      scoreChange30d: 4,
+      churnRisk: 'low',
+      churnProbability: 5,
+      churnSignals: [],
+      signalsVerified: true,
+      serviceDetails: { daysSinceLastService: 14, verified: true },
+      paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
+      engagementDetails: { daysSinceLastContact: 3, verified: true },
+      satisfactionDetails: { complaintCount: 0, verified: true },
+      loyaltyDetails: { tenureMonths: 18, verified: true },
+      growthDetails: { verified: true },
+    };
+
+    const created = await generateAlerts('cust-healthy', healthyScore);
+    expect(created).toEqual([]);
+    expect(mockUpdateFilters).toHaveLength(7);
+    for (const entry of mockUpdateFilters) {
+      expect(entry.table).toBe('customer_health_alerts');
+      expect(entry.filters).toContainEqual({
+        customer_id: 'cust-healthy',
+        alert_type: expect.any(String),
+        status: 'new',
+      });
+    }
+    for (const patch of mockUpdates) {
+      expect(patch).toMatchObject({
+        status: 'resolved',
+        resolution_notes: 'Auto-resolved on health score recovery.',
+      });
+      expect(patch.resolved_at).toBeInstanceOf(Date);
+    }
+  });
+
+  test('does NOT resolve critical_risk when customer_signals failed (signalsVerified=false) even if churnRisk fell back to low', async () => {
+    const signalFailureScore = {
+      overall: 85,
+      payment: 90,
+      engagement: 80,
+      satisfaction: 85,
+      scoreChange30d: 0,
+      churnRisk: 'low',
+      churnSignals: [],
+      signalsVerified: false,
+      serviceDetails: { daysSinceLastService: 14, verified: true },
+      paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
+      engagementDetails: { daysSinceLastContact: 3, verified: true },
+      satisfactionDetails: { complaintCount: 0, verified: true },
+      loyaltyDetails: { tenureMonths: 18, verified: true },
+      growthDetails: { verified: true },
+    };
+
+    await generateAlerts('cust-signal-err', signalFailureScore);
+    const signalResolved = mockUpdateFilters.map((f) => f.filters[0].alert_type);
+    expect(signalResolved).not.toContain('critical_risk');
+    expect(signalResolved).not.toContain('new_customer_risk');
+
+    mockUpdateFilters.length = 0;
+    await generateAlerts('cust-svc-err', {
+      ...signalFailureScore,
+      signalsVerified: true,
+      serviceDetails: { daysSinceLastService: null, verified: false },
+    });
+    const svcResolved = mockUpdateFilters.map((f) => f.filters[0].alert_type);
+    expect(svcResolved).not.toContain('critical_risk');
+    expect(svcResolved).not.toContain('new_customer_risk');
+  });
+
+  test('does NOT resolve alerts on numeric default fallbacks when queries fail or return unverified defaults', async () => {
+    const degradedScore = {
+      overall: 60,
+      payment: 60,
+      engagement: 50,
+      satisfaction: 50,
+      scoreChange30d: null,
+      churnRisk: null,
+      churnSignals: [],
+      serviceDetails: { daysSinceLastService: null },
+      paymentDetails: { source: 'none', failedCount: 0, verified: false },
+      engagementDetails: { daysSinceLastContact: null },
+      satisfactionDetails: { complaintCount: 0, verified: false },
+      loyaltyDetails: { tenureMonths: 0, verified: false },
+    };
+
+    await generateAlerts('cust-errored', degradedScore);
+    expect(mockUpdateFilters).toEqual([]);
+  });
+});

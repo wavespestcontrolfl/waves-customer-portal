@@ -63,8 +63,9 @@ const { etDateString, etParts, addETDays, parseETDateTime } = require('../../uti
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
+const { annotateRowRamps, normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('../scheduling/departure-time');
-const { workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
+const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
@@ -163,9 +164,10 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
     ],
   });
   // A make-room write checks its destination against every visit staff have booked.
-  return makeRoomWriteProof
+  const rows = await (makeRoomWriteProof
     ? query.where(bookedVisitOrLiveHold)
-    : query.whereRaw(_internals.LIVE_HOLD_SQL);
+    : query.whereRaw(_internals.LIVE_HOLD_SQL));
+  return annotateRowRamps(conn, rows);
 }
 
 /** Ids whose 24-hour reminder is recorded as sent. Throws when the read fails (the caller skips the day). */
@@ -308,7 +310,7 @@ function versionHash(rows) {
   const parts = rows.map((r) => [
     String(r.id), iso(r.scheduled_date), r.window_start == null ? null : String(r.window_start), r.window_end == null ? null : String(r.window_end),
     r.technician_id == null ? null : String(r.technician_id), r.status, r.customer_confirmed === true, r.auto_dispatch_locked === true,
-    r.auto_dispatch_excluded === true, iso(r.reservation_expires_at), iso(r.updated_at),
+    r.auto_dispatch_excluded === true, iso(r.reservation_expires_at), iso(r.updated_at), normalizeRampMinutes(r.ramp_extra_minutes),
   ]).sort((a, b) => a[0].localeCompare(b[0]));
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
@@ -533,13 +535,13 @@ function mergeGroupPrefs(group) {
  * One planner stop for a group of entries: a lone row, or a co-visit group (same customer, property and window)
  * merged into ONE stop charged the co-visit helpers' on-site minutes, so the search can never separate it.
  */
-function plannerStop(group) {
+function plannerStop(group, { omitRamp = false } = {}) {
   const lead = group[0].row;
   const start = hhmmToMin(lead.window_start);
   // A booked end is the window; with none, the visit holds its estimated duration (as rowHours and the app's occupancy do), else 60.
   const widthOf = (r) => Math.max(0, (r.window_end ? hhmmToMin(r.window_end) : start + (Number(r.estimated_duration_minutes) || 60)) - start);
   const slotWidthMin = Math.max(...group.map((e) => widthOf(e.row)));
-  const workMin = group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : workDuration(lead);
+  const workMin = group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : (omitRamp ? baseWorkDuration(lead) : workDuration(lead));
   const { pref, conflict } = mergeGroupPrefs(group);
   return {
     id: lead.id,
@@ -561,6 +563,17 @@ function plannerStop(group) {
     movable: !conflict && group.every((e) => !e.why),
     pref,
   };
+}
+
+/** Charge a single Month-1 ramp buffer across all members of a multi-member visit_id group. */
+function buildPlannerStops(groups) {
+  const seenVisits = new Set();
+  return groups.map((group) => {
+    const vid = group.length === 1 && group[0].row.visit_id != null ? String(group[0].row.visit_id) : null;
+    const omitRamp = vid != null && seenVisits.has(vid);
+    if (vid != null) seenVisits.add(vid);
+    return plannerStop(group, { omitRamp });
+  });
 }
 
 /** Every stop that keeps its hour and why; a fixed stop that already overlapped a block as booked carries a note. */
@@ -700,7 +713,7 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   syncCoVisitReasons(groups);
   const leaderOf = new Map(rowGroups.flatMap((g) => g.map((r) => [String(r.id), g[0].id])));
   const { staleReasons, baselines } = baselinesFor(rows);
-  const stops = groups.map(plannerStop);
+  const stops = buildPlannerStops(groups);
   const result = planDay({
     stops,
     origin,
@@ -1235,7 +1248,7 @@ function applyDeps() {
   };
 }
 
-module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
+module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
   limitToldShift, toldStartsOnDate, toldFactsOf, TOLD_SHIFT_MIN,
   // The booking-time make-room check (scheduling/booking-make-room.js) reads a day, a preference and a leg the same way.
   loadDayStops, loadPref, legMin,

@@ -47,6 +47,7 @@ const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
 const { routeCost, routeOrderCovers, adjacentRouteStopIds, clusterShare } = require('./route-model');
 const { techStartPointsLive, techStartPoint, START_COLUMNS } = require('../scheduling/tech-start-point');
+const { loadTechRampMap, rampFromMap } = require('../scheduling/tech-ramp');
 const { ROAD_LEGS, roadLegsOf } = require('./road-check');
 const { occupiedRows, windowsOverlap } = require('../scheduling/occupancy');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
@@ -564,13 +565,31 @@ function homeFor(ctx, technicianId) {
   return techStartPointsLive() ? scoredStartPoint(ctx, technicianId) : HQ;
 }
 
+async function loadRampMinutes(ctx, technicianIds) {
+  if (!ctx || !(ctx.rampMinutes instanceof Map) || ctx.rampMinutes.allLoaded) return;
+  const cache = ctx.rampMinutes;
+  const missing = [...new Set((technicianIds || []).filter(Boolean).map(String))].filter((id) => !cache.has(id));
+  if (!missing.length) return;
+  const loaded = await loadTechRampMap(ctx.db, missing);
+  for (const id of missing) cache.set(id, rampFromMap(loaded, id));
+}
+
+function rampFor(ctx, technicianId) {
+  return (technicianId && ctx.rampMinutes && ctx.rampMinutes.get(String(technicianId))) || 0;
+}
+
+function withRamp(stop, rampExtraMinutes) {
+  if (!rampExtraMinutes || stop.ramp_extra_minutes != null) return stop;
+  return { ...stop, ramp_extra_minutes: rampExtraMinutes };
+}
+
 function sharedSlotFits(placement, overlaps, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return false;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
   if (!cand?.technician_id || !geo || service?.visit_id != null) return false;
   if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return false;
   const w = placement.windows[0];
-  const candidateStop = {
+  const candidateStop = withRamp({
     ...service,
     lat: geo.lat,
     lng: geo.lng,
@@ -578,9 +597,11 @@ function sharedSlotFits(placement, overlaps, sharedCtx) {
     window_start: w.start,
     window_end: w.end,
     route_order: null,
-  };
+  }, rampExtraMinutes);
   if (!canShareHour(candidateStop)) return false;
-  const techStops = (dayStopList || []).filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id));
+  const techStops = (dayStopList || [])
+    .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
+    .map((s) => withRamp(s, rampExtraMinutes));
   const policy = packingPolicyForTech({ role, shift });
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
@@ -599,7 +620,7 @@ function placementEndMin(placement) {
 
 function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive()) return true;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
   const policy = packingPolicyForTech({ role, shift });
   if (policy.returnByMin == null) return true;
   const endMin = placementEndMin(placement);
@@ -607,7 +628,7 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (endMin <= cutoffGateStart) return true;
   if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
   const w = placement.windows[0];
-  const candidateStop = {
+  const candidateStop = withRamp({
     ...service,
     lat: geo.lat,
     lng: geo.lng,
@@ -615,8 +636,10 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
     window_start: w.start,
     window_end: w.end,
     route_order: null,
-  };
-  const techStops = (dayStopList || []).filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id));
+  }, rampExtraMinutes);
+  const techStops = (dayStopList || [])
+    .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
+    .map((s) => withRamp(s, rampExtraMinutes));
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
     origin: home,
@@ -712,7 +735,7 @@ function hasAdjacentSameTechCoVisit(service, techId, stops, visit, cost) {
   return prevIds.some(matchesPartner) || nextIds.some(matchesPartner);
 }
 
-function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ) {
+function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = serviceToRouteStop(
@@ -724,7 +747,7 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     Boolean(certifiedOrder),
     certifiedOrder,
   );
-  const cost = routeCost(stops, visitStop, home);
+  const cost = routeCost(stops, visitStop, home, { rampExtraMinutes });
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
     && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
@@ -787,6 +810,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     loadSharedTechContext(ctx.db, techIds, ctx),
   ]);
   await loadStartPoints(ctx, techIds);
+  await loadRampMinutes(ctx, techIds);
   const stopsByTechDay = new Map();
   const kept = [];
   for (const cand of candidates) {
@@ -801,6 +825,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
         departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
         role: sharedTech.roles.get(String(cand.technician_id)) ?? null,
         shift: sharedTech.shiftOf(cand.technician_id, cand.date),
+        rampExtraMinutes: rampFor(ctx, cand.technician_id),
       }
       : null;
     if (slotTaken(placement, occupiedByDate.get(cand.date) || [], sharedCtx)) {
@@ -815,7 +840,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, cand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id)));
+    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id), rampFor(ctx, cand.technician_id)));
   }
   return kept;
 }
@@ -1047,12 +1072,13 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
   const dayTechs = await currentDayTechs(service, ctx, dateStr, category);
   const days = await Promise.all(dayTechs.map((technicianId) => loadDayStops(ctx.db, { technicianId, dateStr, excludeIds })));
   await loadStartPoints(ctx, dayTechs);
+  await loadRampMinutes(ctx, dayTechs);
   const startMin = hhmmToMin(service.window_start) ?? DAY_OPEN;
   return leastDrive(dayTechs.map((dayTech, i) => {
     const stops = days[i];
     // The unit as it stands: every member at its stored window and route_order
     // (route-model's groupUnit sequences it, as a candidate's is).
-    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech)) : null;
+    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech), { rampExtraMinutes: rampFor(ctx, dayTech) }) : null;
     return {
       ...(cost ? { detour_minutes: cost.detourMinutes, total_drive_minutes: cost.driveWithMinutes, route_minutes: cost.routeTimeWithMinutes } : {}),
       stops_that_day: stops.length + 1,
