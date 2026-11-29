@@ -47,6 +47,7 @@ const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
 const { routeCost, routeOrderCovers, adjacentRouteStopIds, clusterShare } = require('./route-model');
 const { techStartPointsLive, techStartPoint, START_COLUMNS } = require('../scheduling/tech-start-point');
+const { loadTechRampMap, rampFromMap } = require('../scheduling/tech-ramp');
 const { ROAD_LEGS, roadLegsOf } = require('./road-check');
 const { occupiedRows, windowsOverlap } = require('../scheduling/occupancy');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
@@ -539,6 +540,19 @@ function homeFor(ctx, technicianId) {
   return techStartPointsLive() ? scoredStartPoint(ctx, technicianId) : HQ;
 }
 
+async function loadRampMinutes(ctx, technicianIds) {
+  if (!ctx || !(ctx.rampMinutes instanceof Map) || ctx.rampMinutes.allLoaded) return;
+  const cache = ctx.rampMinutes;
+  const missing = [...new Set((technicianIds || []).filter(Boolean).map(String))].filter((id) => !cache.has(id));
+  if (!missing.length) return;
+  const loaded = await loadTechRampMap(ctx.db, missing);
+  for (const id of missing) cache.set(id, rampFromMap(loaded, id));
+}
+
+function rampFor(ctx, technicianId) {
+  return (technicianId && ctx.rampMinutes && ctx.rampMinutes.get(String(technicianId))) || 0;
+}
+
 function slotTaken(placement, occupied) {
   if (!placement) return true;
   return placement.windows.some((w) => {
@@ -618,7 +632,7 @@ function hasAdjacentSameTechCoVisit(service, techId, stops, visit, cost) {
   return prevIds.some(matchesPartner) || nextIds.some(matchesPartner);
 }
 
-function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ) {
+function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = serviceToRouteStop(
@@ -630,7 +644,7 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     Boolean(certifiedOrder),
     certifiedOrder,
   );
-  const cost = routeCost(stops, visitStop, home);
+  const cost = routeCost(stops, visitStop, home, { rampExtraMinutes });
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
     && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
@@ -666,6 +680,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     loadDayStopRows(ctx.db, { technicianIds: candidates.map((c) => c.technician_id), dates, excludeIds }),
   ]);
   await loadStartPoints(ctx, candidates.map((c) => c.technician_id));
+  await loadRampMinutes(ctx, candidates.map((c) => c.technician_id));
   const stopsByTechDay = new Map();
   const kept = [];
   for (const cand of candidates) {
@@ -685,7 +700,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, cand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id)));
+    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id), rampFor(ctx, cand.technician_id)));
   }
   return kept;
 }
@@ -917,12 +932,13 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
   const dayTechs = await currentDayTechs(service, ctx, dateStr, category);
   const days = await Promise.all(dayTechs.map((technicianId) => loadDayStops(ctx.db, { technicianId, dateStr, excludeIds })));
   await loadStartPoints(ctx, dayTechs);
+  await loadRampMinutes(ctx, dayTechs);
   const startMin = hhmmToMin(service.window_start) ?? DAY_OPEN;
   return leastDrive(dayTechs.map((dayTech, i) => {
     const stops = days[i];
     // The unit as it stands: every member at its stored window and route_order
     // (route-model's groupUnit sequences it, as a candidate's is).
-    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech)) : null;
+    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech), { rampExtraMinutes: rampFor(ctx, dayTech) }) : null;
     return {
       ...(cost ? { detour_minutes: cost.detourMinutes, total_drive_minutes: cost.driveWithMinutes, route_minutes: cost.routeTimeWithMinutes } : {}),
       stops_that_day: stops.length + 1,
