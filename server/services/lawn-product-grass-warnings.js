@@ -13,9 +13,9 @@
  */
 
 const logger = require('./logger');
-const { grassTypeLabel, recordedGrassNamesBahia } = require('./lawn-grass-context');
+const { grassTypeLabel, normalizeGrassType, recordedGrassNamesBahia } = require('./lawn-grass-context');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
-const { loadLawnLimitFlags } = require('./estimate-lawn-limits');
+const { normalizeOtherGrasses, profileAppliesToProperty } = require('./estimate-lawn-limits');
 
 const KNOWN_GRASS_TYPES = new Set(['st_augustine', 'bermuda', 'zoysia', 'bahia']);
 
@@ -62,11 +62,12 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     key: 'atrazine',
     shortName: 'Atrazine',
     pattern: '\\batrazine\\b',
-    restrictOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
+    restrictOn: Object.freeze(['bermuda', 'zoysia', 'bahia', 'carpetgrass']),
+    alsoRestrictPatches: Object.freeze(['bermudagrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Atrazine (Waves policy — St. Augustine only): do NOT use on Bermuda, Zoysia, or Bahiagrass.',
+    restrictedMessage: 'Atrazine (Waves policy — St. Augustine only): do NOT use on Bermuda, Zoysia, Bahiagrass, or carpetgrass.',
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first (Waves policy): Atrazine is for St. Augustine only — do NOT use on Bermuda, Zoysia, or Bahiagrass.',
+    unknownGrassMessage: 'Check grass first (Waves policy): Atrazine is for St. Augustine only — do NOT use on Bermuda, Zoysia, Bahiagrass, or carpetgrass.',
   }),
   Object.freeze({
     key: 'speedzone_southern',
@@ -88,16 +89,20 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     key: 'recognition',
     shortName: 'Recognition',
     pattern: '\\brecognition\\b',
-    restrictOn: Object.freeze(['bahia']),
+    restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia']),
     restrictedMessage: 'Recognition (Waves policy): do not use on Bahiagrass (not in Waves Bahia program).',
+    restrictedByGrass: Object.freeze({
+      bahia: 'Recognition (Waves policy): do not use on Bahiagrass (not in Waves Bahia program).',
+      carpetgrass: 'Recognition: NOT labeled for carpetgrass. Do not spray on carpetgrass patches.',
+    }),
     cautionByGrass: Object.freeze({
       st_augustine: 'Recognition: do NOT use on ProVista, Captiva, or Seville St. Augustine cultivars; pair with Fusilade II only for eligible bermuda-suppression accounts.',
       bermuda: 'Recognition: safe alone per label, EXCEPT do NOT tank-mix with Fusilade II on Bermudagrass (the tank mix suppresses/kills Bermuda).',
       zoysia: 'Recognition: follow Syngenta 2(ee) rules when tank-mixing with Fusilade II on Zoysiagrass (keep 2(ee) on hand).',
     }),
     cautionMessage: 'Recognition: check turf cultivar and never tank-mix with Fusilade II on Bermudagrass.',
-    unknownGrassMessage: 'Check grass first: do NOT tank-mix Recognition with Fusilade II on Bermudagrass (tank mix kills Bermuda) or use on ProVista, Captiva, Seville, or Bahia.',
+    unknownGrassMessage: 'Check grass first: do NOT tank-mix Recognition with Fusilade II on Bermudagrass (tank mix kills Bermuda) or use on ProVista, Captiva, Seville, Bahia, or carpetgrass.',
   }),
   Object.freeze({
     key: 'fusilade_ii',
@@ -241,6 +246,9 @@ function extraMixedGrassLines(otherGrasses = []) {
     const names = restrictedProductsForPatch('bahia').join(', ');
     lines.push(`Bahiagrass patches also noted: keep ${names} off Bahia.`);
   }
+  if (list.includes('bermudagrass')) {
+    lines.push('Bermudagrass patches also noted: keep Atrazine off Bermudagrass patches (Waves policy).');
+  }
   return lines;
 }
 
@@ -290,6 +298,11 @@ function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {})
   for (const patch of patchGrassesOf(known, otherGrasses)) {
     const patchMsg = messageForGrass(rule, patch);
     if (patchMsg && !messages.includes(patchMsg)) messages.push(patchMsg);
+  }
+  const extraPatchList = Array.isArray(otherGrasses) ? otherGrasses : [];
+  if (rule.alsoRestrictPatches?.some((name) => extraPatchList.includes(name) && known !== 'bermuda')) {
+    const extraMsg = rule.restrictedMessage;
+    if (extraMsg && !messages.includes(extraMsg)) messages.push(extraMsg);
   }
   return messages.length
     ? { key: rule.key, pattern: rule.pattern, message: messages.join(' '), severity: 'warning' }
@@ -345,35 +358,29 @@ async function resolveVerifiedProfilePropertyId(svc, knex) {
   return { matched, verifiedPropertyId: matched ? verifiedPropertyId : null };
 }
 
-async function mergeConflictingBahiaSignal(customerId, verifiedPropertyId, grassType, otherGrasses, knex) {
-  if (grassType === 'bahia' || otherGrasses.includes('bahiagrass') || typeof knex !== 'function') {
-    return { grassType, otherGrasses };
-  }
-  const scope = await require('./lawn-bermuda-removal').profilePropertyScope(knex, customerId, verifiedPropertyId || null, false);
-  const applies = scope.ok === true || (scope.count === 0 && !verifiedPropertyId);
-  if (!applies) return { grassType, otherGrasses };
-  const found = await require('./customer-pricing-ai').loadTurfProfile(knex, customerId);
-  const profile = found && !Array.isArray(found) && typeof found === 'object' ? found : null;
-  const legacy = profile?.grass_type || profile?.track_key
-    ? null
-    : (await knex('customers').where({ id: customerId }).first('lawn_type').catch(() => null))?.lawn_type;
-  if (!recordedGrassNamesBahia(profile, legacy)) {
-    return { grassType, otherGrasses };
-  }
-  return {
-    grassType: grassType || 'bahia',
-    otherGrasses: grassType ? [...otherGrasses, 'bahiagrass'] : otherGrasses,
-  };
-}
-
 async function loadVisitGrassProfile(svc, knex) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
     const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
-    if (!matched) return { grassType: null, otherGrasses: [] };
-    const flags = await loadLawnLimitFlags(svc.customer_id, verifiedPropertyId, knex);
-    const otherGrasses = Array.isArray(flags?.otherGrasses) ? flags.otherGrasses : [];
-    return await mergeConflictingBahiaSignal(svc.customer_id, verifiedPropertyId, flags?.grassKey || null, otherGrasses, knex);
+    if (!matched || !(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId))) {
+      return { grassType: null, otherGrasses: [] };
+    }
+    const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id);
+    const profile = found && !Array.isArray(found) && typeof found === 'object' ? found : null;
+    const otherGrasses = normalizeOtherGrasses(profile?.other_grasses);
+    const profileGrass = normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key);
+    const legacyText = profileGrass || typeof knex !== 'function'
+      ? null
+      : (await knex('customers').where({ id: svc.customer_id }).first('lawn_type').catch(() => null))?.lawn_type;
+    const grassKey = profileGrass || normalizeGrassType(legacyText) || null;
+    const hasBahiaSignal = recordedGrassNamesBahia(profile, profile?.grass_type || profile?.track_key ? null : legacyText);
+    if (hasBahiaSignal && grassKey !== 'bahia') {
+      return {
+        grassType: grassKey || 'bahia',
+        otherGrasses: grassKey && !otherGrasses.includes('bahiagrass') ? [...otherGrasses, 'bahiagrass'] : otherGrasses,
+      };
+    }
+    return { grassType: grassKey, otherGrasses };
   } catch (err) {
     logger.warn?.(`[lawn-product-grass-warnings] profile load skipped for visit ${svc?.id}: ${err.message}`);
     return { grassType: null, otherGrasses: [] };
