@@ -1061,7 +1061,8 @@ async function confirmStatementPaymentUnderLock(stripe, statementId, piId, isPay
 }
 
 async function maybeSupersedeFailedCardAttemptsAfterPaid({ invoiceId, customerId, paymentId }) {
-  if (!paymentId || !require('../config/feature-gates').failedCardSmartRetryLive()) return;
+  const gatesMod = require('../config/feature-gates');
+  if (!paymentId || typeof gatesMod.failedCardSmartRetryLive !== 'function' || !gatesMod.failedCardSmartRetryLive()) return;
   try {
     await require('./invoice-card-smart-retry').supersedePaidInvoiceFailedCardAttempts({
       database: db,
