@@ -25894,7 +25894,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
         programMinMonthly: rowBreachAuthorized ? 0 : programMinMonthly,
         netMinPerVisit: lawnNetMinimumUnlessBreached(rowBreachAuthorized, netMinPerVisit),
       });
-      const netMinimumStamp = lawnNetMinimumTierStamp(netMinimumApplied, row, netMinPerVisit);
+      const netMinimumStamp = lawnNetMinimumTierStamp(netMinimumApplied, row, lawnNetMinimumUnlessBreached(rowBreachAuthorized, netMinPerVisit));
       // The engine itself may have already lifted the tier to the program
       // minimum before it was stored (pricingSource PROGRAM_MINIMUM) — that
       // tier is floor-pinned even when the clamp above didn't move a number.

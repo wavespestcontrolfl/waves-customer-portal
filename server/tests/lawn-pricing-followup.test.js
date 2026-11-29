@@ -1661,4 +1661,19 @@ describe('a discount blocked on the selected cadence still prices alternates (ow
       for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
     }
   });
+
+  test('an operator-authorized below-minimum cadence drops the minimum marker; alternates keep it', () => {
+    const breached = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      manualDiscount: { type: 'FIXED', value: 50, floorBreachAcknowledged: true },
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    }));
+    const stored = { engineResult: breached, result: mapV1ToLegacyShape(breached) };
+    for (const ladder of [lawnFrequenciesFromEngineResult(breached, { ...inputs, engineResult: breached }), lawnFrequenciesFromResultStats(stored)]) {
+      const authorized = ladder.find((e) => e.key === 'enhanced');
+      expect(authorized.perTreatment).toBeLessThan(55);
+      expect(authorized.minimumAfterDiscountApplied).toBeUndefined();
+      expect(ladder.some((e) => e.key !== 'enhanced' && e.minimumAfterDiscountApplied === true)).toBe(true);
+    }
+  });
 });
