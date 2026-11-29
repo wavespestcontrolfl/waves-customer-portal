@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import useSpeechDictation from "./useSpeechDictation";
-import { forgetServerDictation } from "./serverDictation";
+import { CLIP_UPLOAD_TIMEOUT_MS, forgetServerDictation, RESEND_QUESTION, UNSENT_MESSAGE } from "./serverDictation";
 
 // GATE_SERVER_DICTATION: every mic records a clip and the server transcribes it.
 
@@ -535,5 +535,91 @@ describe("useSpeechDictation with server dictation off", () => {
     await act(async () => { await Promise.resolve(); });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.current.mode).toBe("upload");
+  });
+
+  it("aborts a hung clip upload on timeout, maps it to unsentError, and prompts resend when resendWanted holds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const confirmMock = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmMock);
+    let postCount = 0;
+    const postSignals = [];
+    const fetchMock = vi.fn((url, opts) => {
+      const path = String(url).split("?")[0];
+      if (path.endsWith("/tech/dictation/availability")) return Promise.resolve(yes({ available: true }));
+      if (path.endsWith("/tech/dictation") && opts?.method === "POST") {
+        postCount += 1;
+        postSignals.push(opts.signal);
+        if (postCount === 1) {
+          return new Promise((_resolve, reject) => {
+            opts.signal.addEventListener("abort", () => {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          });
+        }
+        return Promise.resolve(yes({ text: "Recovered after timeout." }));
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onTranscript = vi.fn();
+    const { result } = renderHook(() => useSpeechDictation(onTranscript, { resendWanted: () => true }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current.mode).toBe("upload");
+
+    await act(async () => { result.current.toggle(); await Promise.resolve(); });
+    expect(result.current.listening).toBe(true);
+    await act(async () => { result.current.toggle(); await Promise.resolve(); });
+    expect(postCount).toBe(1);
+    expect(postSignals[0].aborted).toBe(false);
+
+    // Advance past CLIP_UPLOAD_TIMEOUT_MS -> fetch aborts, maps to unsentError, prompts confirm, resends.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CLIP_UPLOAD_TIMEOUT_MS + 10);
+    });
+    expect(postSignals[0].aborted).toBe(true);
+    expect(confirmMock).toHaveBeenCalledWith(RESEND_QUESTION);
+    expect(postCount).toBe(2);
+    expect(onTranscript).toHaveBeenCalledWith("Recovered after timeout.");
+    expect(alert).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("aborts an in-flight clip upload when the hook unmounts without alerting", async () => {
+    let uploadSignal = null;
+    const fetchMock = vi.fn((url, opts) => {
+      const path = String(url).split("?")[0];
+      if (path.endsWith("/tech/dictation/availability")) return Promise.resolve(yes({ available: true }));
+      if (path.endsWith("/tech/dictation") && opts?.method === "POST") {
+        uploadSignal = opts.signal;
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onTranscript = vi.fn();
+    const { result, unmount } = renderHook(() => useSpeechDictation(onTranscript));
+    await waitFor(() => expect(result.current.mode).toBe("upload"));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.listening).toBe(true));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(uploadSignal).not.toBeNull());
+    expect(uploadSignal.aborted).toBe(false);
+
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(uploadSignal.aborted).toBe(true);
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    expect(UNSENT_MESSAGE).toBeTruthy();
   });
 });
