@@ -239,7 +239,24 @@ describe("FocusedBoxMic", () => {
     // Option+Shift+D toggles recording on; Escape cancels without uploading.
     await act(async () => { fireEvent.keyDown(document, { altKey: true, shiftKey: true, code: "KeyD", key: "Î" }); });
     expect(await screen.findByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
-    await act(async () => { fireEvent.keyDown(document, { key: "Escape" }); });
+    await act(async () => { fireEvent.keyDown(window, { key: "Escape" }); });
+    expect(clipRequests).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+  });
+
+  it("Escape cancels an active recording inside a real Dialog without closing the dialog", async () => {
+    stubServer({ available: true, everyBox: true });
+    const onClose = vi.fn();
+    await mount(
+      <Dialog open onClose={onClose} title="Edit note">
+        <textarea aria-label="notes" defaultValue="Draft" />
+      </Dialog>,
+    );
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    expect(await screen.findByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
+    await act(async () => { fireEvent.keyDown(screen.getByLabelText("notes"), { key: "Escape" }); });
+    expect(onClose).not.toHaveBeenCalled();
     expect(clipRequests).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
   });

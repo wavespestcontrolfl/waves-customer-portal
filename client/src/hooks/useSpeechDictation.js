@@ -730,5 +730,5 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     }
   }, [clearLive, dropRecorder]);
 
-  return { listening, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
+  return { listening, recording: Boolean(activeStream && listening), supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds };
 }

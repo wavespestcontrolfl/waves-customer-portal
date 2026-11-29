@@ -160,6 +160,21 @@ function legacyMicStyle({ size, listening, palette }) {
   };
 }
 
+function useEscapeAbandon(active, abandon) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      abandon();
+    };
+    // Window capture beats document capture (useModalFocus), so Escape cancels recording instead of closing a dialog.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [active, abandon]);
+}
+
 export default function DictationButton({
   onAppend,
   palette,
@@ -175,49 +190,25 @@ export default function DictationButton({
 }) {
   const migrated = presentation === "admin";
   const Control = migrated ? Button : "button";
-  const { listening, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
+  const { listening, recording, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
 
-  // A recorded clip has no transcript until it is stopped and transcribed;
-  // a save in that window would go out without it. The window opens at the
-  // tap: while the phone is still asking for the mic, a save would miss the
-  // clip and anything opened over the sheet would sit on a live recording.
-  // (Live speech recognition stops itself when another button is pressed,
-  // so it never holds a save.)
   const pending = mode === "upload" && (starting || listening || uploading);
-  // Unmounting abandons a clip still in flight (the hook stops the recorder
-  // and drops a late transcript), so nothing is pending once the mic is gone.
   useEffect(() => {
     onPendingChange?.(pending);
     return () => onPendingChange?.(false);
   }, [pending, onPendingChange]);
-  // The same window, for any Send / Ask button on the page (dictationPending.js).
   const pendingId = useId();
   useEffect(() => {
     setDictationPending(pendingId, pending);
     return () => setDictationPending(pendingId, false);
   }, [pending, pendingId]);
 
-  // A consumer disables the mic while it is busy (e.g. an AI rewrite of the
-  // same field). Dictation keeps listening through pauses, and a disabled
-  // button can't be tapped to stop it, so disabling it ends the session and
-  // drops a result still in flight.
   useEffect(() => {
     if (disabled && listening) cancel();
   }, [disabled, listening, cancel]);
 
-  // Escape cancels an active server-mode recording without uploading, matching the Cancel pill hint.
-  const canEscapeCancel = listening && mode === "upload" && typeof abandon === "function";
-  useEffect(() => {
-    if (!canEscapeCancel) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      abandon();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [canEscapeCancel, abandon]);
+  const canCancelRecording = Boolean(recording && typeof abandon === "function");
+  useEscapeAbandon(canCancelRecording, abandon);
 
   if (!supported) return null;
 
@@ -253,7 +244,7 @@ export default function DictationButton({
         <line x1="12" y1="19" x2="12" y2="22" />
       </svg>
     </Control>
-    {listening && mode === "upload" && typeof abandon === "function" ? (
+    {canCancelRecording ? (
       <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
     ) : null}
     {liveText ? <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} /> : null}

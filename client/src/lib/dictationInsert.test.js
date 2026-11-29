@@ -31,19 +31,23 @@ describe("isEligibleBox", () => {
     expect(isEligibleBox(box(html))).toBe(false);
   });
 
-  it("accepts single-line text and search inputs, rejects sensitive/typed inputs and null", () => {
+  it("accepts single-line plain text inputs, rejects search/sensitive/typed/numeric-inputMode inputs and null", () => {
     document.body.innerHTML = `
       <input type="text" id="t" />
-      <input type="search" id="s" />
       <input id="plain" />
+      <input type="search" id="s" />
+      <input type="text" inputmode="numeric" id="numMode" />
+      <input type="text" inputmode="decimal" id="decMode" />
       <input type="password" id="p" />
       <input type="email" id="e" />
       <input type="number" id="n" />
       <input type="date" id="d" />
     `;
     expect(isEligibleBox(document.getElementById("t"))).toBe(true);
-    expect(isEligibleBox(document.getElementById("s"))).toBe(true);
     expect(isEligibleBox(document.getElementById("plain"))).toBe(true);
+    expect(isEligibleBox(document.getElementById("s"))).toBe(false);
+    expect(isEligibleBox(document.getElementById("numMode"))).toBe(false);
+    expect(isEligibleBox(document.getElementById("decMode"))).toBe(false);
     expect(isEligibleBox(document.getElementById("p"))).toBe(false);
     expect(isEligibleBox(document.getElementById("e"))).toBe(false);
     expect(isEligibleBox(document.getElementById("n"))).toBe(false);

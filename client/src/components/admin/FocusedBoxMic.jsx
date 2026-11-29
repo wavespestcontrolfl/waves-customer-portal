@@ -86,7 +86,10 @@ function placeFor(el) {
     const size = 28;
     const top = rect.top + (rect.height - size) / 2;
     if (top < 0 || top + size > viewBottom || rect.right < 0 || rect.left > window.innerWidth) return null;
-    return { top, left: rect.right - size - 6, size, room: rect.width - size - 22 };
+    // Place beside the input when viewport space allows so the mic never covers typed text or the caret.
+    const outsideLeft = rect.right + 6;
+    const left = outsideLeft + size <= window.innerWidth - 4 ? outsideLeft : rect.right - size - 6;
+    return { top, left, size, room: rect.width };
   }
   const size = rect.height >= 96 ? 40 : 32;
   const bottom = Math.min(rect.bottom, viewBottom);
@@ -262,8 +265,9 @@ function useDictationShortcuts({ canStart, canStop, onTap, onCancel }) {
         onTap();
       }
     };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    // Window capture runs before document capture (useModalFocus), so Escape cancels recording instead of closing the dialog.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [canStart, canStop, onTap, onCancel]);
 }
 
@@ -365,6 +369,16 @@ function pickMicHost(anchor, busy, fallback) {
   return busy ? fallback : null;
 }
 
+function useAbandonOnGone(recording, uploading, abandon, setNotice) {
+  const phaseRef = useRef({});
+  phaseRef.current = { recording, uploading };
+  return useCallback(() => {
+    if (!phaseRef.current.recording || phaseRef.current.uploading) return;
+    abandon();
+    setNotice(NOTICES.gone);
+  }, [abandon, setNotice]);
+}
+
 function FocusedBoxMicInner() {
   const pageData = useIntelligenceBarPageData();
   // appointment_id is a scheduled_services id (Dispatch publishes the open visit's row id).
@@ -386,8 +400,9 @@ function FocusedBoxMicInner() {
     if (!result.ok) setNotice(NOTICES[result.reason]);
   }, []);
   const resendWanted = useCallback(() => canAcceptDictatedText(sessionRef.current?.el, sessionRef.current?.selection), []);
-  const { listening, starting, uploading, toggle, abandon, mode, supported, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onTranscript, { dictationContext, resendWanted });
-  const busy = mode === "upload" && (starting || listening || uploading);
+  const { listening, recording, starting, uploading, toggle, abandon, mode, supported, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onTranscript, { dictationContext, resendWanted });
+  const uploadMode = supported && mode === "upload";
+  const busy = uploadMode && (starting || listening || uploading);
 
   // Send / Ask buttons wait for words still in flight (dictationPending.js).
   const pendingId = useId();
@@ -415,13 +430,7 @@ function FocusedBoxMicInner() {
 
   // The box left the page. Still recording: abandon the clip (nothing is sent or transcribed) and say so.
   // Already transcribing: the upload finishes and insertDictatedText drops the words with the same notice.
-  const phaseRef = useRef({});
-  phaseRef.current = { recording: starting || listening, uploading };
-  const onGone = useCallback(() => {
-    if (!phaseRef.current.recording || phaseRef.current.uploading) return;
-    abandon();
-    setNotice(NOTICES.gone);
-  }, [abandon]);
+  const onGone = useAbandonOnGone(starting || listening, uploading, abandon, setNotice);
 
   const target = busy ? pinned : focused;
   const place = useBoxPlace(target, busy ? onGone : undefined);
@@ -440,15 +449,14 @@ function FocusedBoxMicInner() {
     toggle();
   }, [focused, toggle]);
 
-  const uploadMode = supported && mode === "upload";
   useDictationShortcuts({
     canStart: Boolean(uploadMode && !busy && focused && place),
-    canStop: Boolean(uploadMode && listening),
+    canStop: Boolean(uploadMode && recording),
     onTap,
     onCancel: abandon,
   });
 
-  if (!supported || mode !== "upload") return <Notice message={notice} host={host} />;
+  if (!uploadMode) return <Notice message={notice} host={host} />;
   return (
     <>
       {show && micHost ? (
@@ -456,7 +464,7 @@ function FocusedBoxMicInner() {
           micRef={micRef}
           host={micHost}
           place={place}
-          listening={listening}
+          listening={recording}
           uploading={uploading}
           liveText={liveText}
           audioLevel={audioLevel}
