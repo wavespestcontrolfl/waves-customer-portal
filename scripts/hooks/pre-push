@@ -25,9 +25,13 @@
 #                                         (LLM audit only — the migration
 #                                         guard's baseline is always origin/main)
 #   CODEX_REVIEW_TIMEOUT=300           — per-ref codex budget in seconds (default 180)
-#   CODEX_REVIEW_EFFORT=high           — codex reasoning effort for the audit
-#                                         (default medium; never inherits
+#   CODEX_REVIEW_EFFORT=medium         — codex reasoning effort for the audit
+#                                         (default low; never inherits
 #                                         ~/.codex/config.toml's effort)
+#   CODEX_REVIEW_CACHE=off             — disable the clean-diff cache (or set a
+#                                         directory path; default: the clone's
+#                                         common git dir; pushes to main always
+#                                         bypass the cache)
 #   CODEX_REVIEW_MAX_DIFF_BYTES=0      — disable the diff-size cap (default 500000)
 #   CODEX_REVIEW_BLOCK_ROUNDS=3        — P0s block only the first N audited
 #                                         pushes of a branch (0 = every push)
@@ -518,11 +522,76 @@ fi
 SCHEMA=".github/codex-review-schema.json"
 AGENTS_MD="AGENTS.md"
 CODEX_TIMEOUT="${CODEX_REVIEW_TIMEOUT:-180}"
-# Pinned, not inherited: the audit budget above was sized for medium effort.
-# A personal ~/.codex/config.toml at `max` (set 2026-09-24 for interactive
-# use) made nearly every audit time out and fall back to Claude — 2 of 33
-# pushes on 2026-09-25 got a Codex verdict, against 54 of 62 the day before.
-CODEX_EFFORT="${CODEX_REVIEW_EFFORT:-medium}"
+# Pinned, not inherited: low keeps local round-0 fast and avoids exhausting
+# the weekly Codex Pro quota across many parallel worktrees (owner 2026-11-29).
+# GitHub @codex review remains the full merge gate; raise with
+# CODEX_REVIEW_EFFORT=medium or high when needed.
+CODEX_EFFORT="${CODEX_REVIEW_EFFORT:-low}"
+CLEAN_CACHE_KEEP=2
+
+clean_cache_dir() {
+  local dir="${CODEX_REVIEW_CACHE:-}"
+  [ "$dir" = "off" ] && return 1
+  if [ -z "$dir" ] || [ "$dir" = "on" ]; then
+    dir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 1
+    dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  fi
+  [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  printf '%s' "$dir"
+}
+
+ref_targets_main() {
+  local target_sha="$1" j
+  for j in "${!GUARD_SHAS[@]}"; do
+    if [ "${GUARD_SHAS[$j]}" = "$target_sha" ]; then
+      case "${GUARD_REMOTE_REFS[$j]:-}" in
+        main|refs/heads/main) return 0 ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+clean_cache_key() {
+  local diff_hash tree_hash agents_hash schema_hash
+  case "$CODEX_EFFORT" in
+    ""|*[![:alnum:]._-]*) return 1 ;;
+  esac
+  diff_hash="$(printf '%s' "$DIFF" | git hash-object --stdin 2>/dev/null)" || return 1
+  tree_hash="$(git rev-parse "${AUDIT_SHA}^{tree}" 2>/dev/null)" || return 1
+  agents_hash="$(git hash-object "$AGENTS_MD" 2>/dev/null)" || return 1
+  schema_hash="$(git hash-object "$SCHEMA" 2>/dev/null)" || return 1
+  [ -n "$diff_hash" ] && [ -n "$tree_hash" ] && [ -n "$agents_hash" ] && [ -n "$schema_hash" ] || return 1
+  printf '%s:%s:%s:%s:%s' "$diff_hash" "$tree_hash" "$agents_hash" "$schema_hash" "$CODEX_EFFORT"
+}
+
+clean_cache_has() {
+  local key="$1" dir f
+  dir="$(clean_cache_dir)" || return 1
+  for f in "$dir"/codex-review-clean-cache-[0-9][0-9][0-9][0-9]-[0-9][0-9].txt; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    grep -Fxq -- "$key" "$f" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+clean_cache_record() {
+  local key="$1" dir now file
+  dir="$(clean_cache_dir)" || return 0
+  now="$(date -u +%Y-%m)"
+  file="$dir/codex-review-clean-cache-${now}.txt"
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    [ -f "$file" ] && [ ! -L "$file" ] || return 0
+  fi
+  { printf '%s\n' "$key" >> "$file"; } 2>/dev/null || return 0
+  # Month names sort by date, so the first matches are the oldest files.
+  set -- "$dir"/codex-review-clean-cache-[0-9][0-9][0-9][0-9]-[0-9][0-9].txt
+  while [ "$#" -gt "$CLEAN_CACHE_KEEP" ]; do
+    [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" 2>/dev/null || true
+    shift
+  done
+  return 0
+}
 MAX_DIFF_BYTES="${CODEX_REVIEW_MAX_DIFF_BYTES:-500000}"
 # 300s was not enough once the AGENTS.md rubric joined the prompt: a real
 # push of this branch timed out and went UN-AUDITED, which is the failure
@@ -1428,6 +1497,22 @@ for i in "${!REF_SHAS[@]}"; do
     continue
   fi
 
+  CACHE_KEY=""
+  if [ "$DIFF_RC" -eq 0 ] && ! ref_targets_main "$AUDIT_SHA"; then
+    CACHE_KEY="$(clean_cache_key || true)"
+  fi
+  if [ -n "$CACHE_KEY" ] && clean_cache_has "$CACHE_KEY"; then
+    AUDITOR="cache"
+    case " $AUDITORS_USED " in
+      *" $AUDITOR "*) ;;
+      *) AUDITORS_USED="$AUDITORS_USED $AUDITOR" ;;
+    esac
+    AUDITED=$((AUDITED + 1))
+    round_log_mark "$i" audited "" 0 0 "cache"
+    echo "[codex-review] $AUDIT_LABEL ($SHORT_SHA): clean (cached for this exact diff) — skipping duplicate audit." >&2
+    continue
+  fi
+
   OUT_FILE="$TMPDIR_RUN/findings-$i.json"
   PROMPT_FILE="$TMPDIR_RUN/prompt-$i.txt"
 
@@ -1617,6 +1702,9 @@ for i in "${!REF_SHAS[@]}"; do
   ROUND_LOG_NOTE=""
   [ "$DIFF_RC" -eq 0 ] || ROUND_LOG_NOTE=partial_diff
   round_log_mark "$i" audited "$ROUND_LOG_NOTE" "$P0_COUNT" "$P1_COUNT" "$AUDITOR"
+  if [ -n "$CACHE_KEY" ] && [ "$AUDITOR" = "codex" ] && [ "$DIFF_RC" -eq 0 ] && [ "$P0_COUNT" -eq 0 ] && [ "$P1_COUNT" -eq 0 ]; then
+    clean_cache_record "$CACHE_KEY"
+  fi
 
   echo "" >&2
   echo "──────── Review · $AUDIT_LABEL ($SHORT_SHA) · auditor: $AUDITOR ────" >&2
@@ -1685,7 +1773,7 @@ prior_audited_rounds() {
   fi
   for f in "$dir"/codex-review-rounds-*.jsonl; do
     [ -f "$f" ] || continue
-    c="$(jq -r --arg r "$ref" 'select(.outcome == "audited" and any((.refs // [.ref])[]; . == $r)) | 1' "$f" 2>/dev/null | wc -l | tr -d ' ')"
+    c="$(jq -r --arg r "$ref" 'select(.outcome == "audited" and (.auditor // "") != "cache" and any((.refs // [.ref])[]; . == $r)) | 1' "$f" 2>/dev/null | wc -l | tr -d ' ')"
     n=$((n + ${c:-0}))
   done
   echo "$n"

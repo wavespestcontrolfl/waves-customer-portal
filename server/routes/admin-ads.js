@@ -1632,6 +1632,37 @@ router.put('/targets', requireAdmin, async (req, res, next) => {
 });
 
 // =========================================================================
+// CONVERSION ADJUSTMENTS (GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS)
+// =========================================================================
+
+// GET /api/admin/ads/conversion-adjustments/preview
+router.get('/conversion-adjustments/preview', async (req, res, next) => {
+  try {
+    const rawLimit = req.query.limit != null ? parseInt(req.query.limit, 10) : undefined;
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
+    const { previewConversionAdjustments } = require('../services/ads/conversion-adjustments-sync');
+    res.json(await previewConversionAdjustments({ limit }));
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/ads/conversion-adjustments/run
+router.post('/conversion-adjustments/run', requireAdmin, async (req, res, next) => {
+  try {
+    const { isLive } = require('../services/ads/google-conversion-adjustments');
+    const { runDailyConversionAdjustmentsSync } = require('../services/ads/conversion-adjustments-sync');
+    const body = req.body || {};
+    const dryRun = body.dryRun !== undefined
+      ? (typeof body.dryRun === 'string'
+        ? body.dryRun.toLowerCase() !== 'false' && body.dryRun !== '0'
+        : Boolean(body.dryRun))
+      : !isLive();
+    const rawLimit = body.limit != null ? parseInt(body.limit, 10) : undefined;
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
+    res.json(await runDailyConversionAdjustmentsSync({ dryRun, limit }));
+  } catch (err) { next(err); }
+});
+
+// =========================================================================
 // HELPERS
 // =========================================================================
 

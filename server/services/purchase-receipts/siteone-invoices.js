@@ -117,12 +117,14 @@ async function invoiceExtraction(emailId, conn) {
 }
 
 /**
- * @returns {Promise<null | {pending: true} | {number, problem, lines}>}
+ * @returns {Promise<null | {pending: true} | {number, problem, lines, purchaseOrder?, branchName?, branchNumber?}>}
  *   null: the email names no invoice number (nothing to key it by).
  *   pending: not read into lines yet, still inside the grace window.
  *   problem: null (use the lines), 'unreadable' (never read, or read with
  *   no usable lines or a quantity that isn't a number), or the failed check.
  *   purchaseOrder: the PO printed on the invoice, or null.
+ *   branchName: the SiteOne branch/store name printed on the invoice, or null.
+ *   branchNumber: the SiteOne branch/store number printed on the invoice, or null.
  *   lines: [{ title, quantity, lineNo, uom }] — lineNo is the invoice line's
  *   own position, so both copies of an invoice key the same line the same
  *   way; uom is the line's unit of measure, upper-cased, or null.
@@ -143,23 +145,35 @@ async function readSiteOneInvoice(email, now = Date.now(), conn = db) {
   const lines = items.map((line, index) => ({
     title: String(line.description || ''), quantity: Number(line.quantity), lineNo: index + 1, uom: lineUom(line),
   }));
-  return { number, problem, lines, purchaseOrder: extractedPurchaseOrder(extracted) };
+  return {
+    number,
+    problem,
+    lines,
+    purchaseOrder: extractedPurchaseOrder(extracted),
+    branchName: extractedBranchName(extracted),
+    branchNumber: extractedBranchNumber(extracted),
+  };
 }
 
-// The PO of a queued SiteOne line (one handed to the inventory agent that posts later through
-// logQueuedLine), or null. The stored extraction can be replaced after the line was queued, so the
-// PO counts only when that invoice still verifies, carries the line's own invoice number, and shows
-// the same line (position, title and quantity) the line was queued from.
-async function queuedLinePurchaseOrder(line, conn = db) {
+// Attribution metadata (PO + branch) of a queued SiteOne line (one handed to the inventory agent
+// that posts later through logQueuedLine). The stored extraction can be replaced after the line was
+// queued, so these fields count only when that invoice still verifies, carries the line's own
+// invoice number, and shows the same line (position, title and quantity) the line was queued from.
+async function queuedLineAttribution(line, conn = db) {
+  const empty = { purchaseOrder: null, branchName: null, branchNumber: null };
   const email = line && line.email_id ? await conn('emails').where({ id: line.email_id }).first() : null;
   const invoice = email ? await readSiteOneInvoice(email, Date.now(), conn) : null;
-  if (!invoice || invoice.pending || invoice.problem || invoice.number !== line.order_number) return null;
+  if (!invoice || invoice.pending || invoice.problem || invoice.number !== line.order_number) return empty;
   const same = invoice.lines.find((l) => l.lineNo === Number(line.line_no));
-  if (!same || same.title !== String(line.raw_title || '') || same.quantity !== Number(line.quantity)) return null;
+  if (!same || same.title !== String(line.raw_title || '') || same.quantity !== Number(line.quantity)) return empty;
   // The same unit-of-measure rule the sweep holds a line by (a case, or no unit, is unverified).
   // Required lazily: sweep.js requires this module.
-  if (require('./sweep').siteOneHold(invoice.problem, same.quantity, same.uom, same.title) !== undefined) return null;
-  return invoice.purchaseOrder;
+  if (require('./sweep').siteOneHold(invoice.problem, same.quantity, same.uom, same.title) !== undefined) return empty;
+  return {
+    purchaseOrder: invoice.purchaseOrder || null,
+    branchName: invoice.branchName || null,
+    branchNumber: invoice.branchNumber || null,
+  };
 }
 
 // The PO printed on the invoice (the extraction's optional purchase_order), or
@@ -167,6 +181,23 @@ async function queuedLinePurchaseOrder(line, conn = db) {
 function extractedPurchaseOrder(extracted) {
   const po = typeof extracted.purchase_order === 'string' ? extracted.purchase_order.trim() : '';
   return po || null;
+}
+
+const BRANCH_NAME_MAX = 120;
+const BRANCH_NUMBER_MAX = 32;
+const BRANCH_PLACEHOLDER_RE = /^(unknown|n\/?a|null|none|string)$/i;
+
+function extractedBranchName(extracted) {
+  const name = typeof extracted?.branch_name === 'string' ? extracted.branch_name.trim() : '';
+  return name && name.length <= BRANCH_NAME_MAX && !BRANCH_PLACEHOLDER_RE.test(name) ? name : null;
+}
+
+function extractedBranchNumber(extracted) {
+  const raw = extracted?.branch_number;
+  const num = typeof raw === 'string'
+    ? raw.trim()
+    : (typeof raw === 'number' && Number.isFinite(raw) ? String(raw).trim() : '');
+  return num && num.length <= BRANCH_NUMBER_MAX && !BRANCH_PLACEHOLDER_RE.test(num) ? num : null;
 }
 
 
@@ -178,5 +209,5 @@ function lineUom(line) {
 
 module.exports = {
   VENDOR, isSiteOneInvoiceEmail, findSiteOneInvoiceEmails, copyReceivedBefore, readSiteOneInvoice, verificationProblem, emailInvoiceNumber,
-  queuedLinePurchaseOrder,
+  queuedLineAttribution,
 };

@@ -370,6 +370,51 @@ const s3 = new S3Client({
     : undefined,
 });
 
+const MAX_EN_ROUTE_PHONE_ACCURACY_M = 1000;
+
+function finiteCoord(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parsePhoneCoords(raw) {
+  const lat = finiteCoord(raw.lat);
+  const lng = finiteCoord(raw.lng);
+  const inRange = lat != null && lng != null && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+  return inRange && !(lat === 0 && lng === 0) ? { lat, lng } : null;
+}
+
+function parsePhoneAccuracy(value) {
+  if (value === undefined || value === null || value === '') return { ok: true, accuracyMeters: null };
+  const accuracyMeters = finiteCoord(value);
+  const ok = accuracyMeters != null && accuracyMeters >= 0 && accuracyMeters <= MAX_EN_ROUTE_PHONE_ACCURACY_M;
+  return { ok, accuracyMeters: ok ? accuracyMeters : null };
+}
+
+// Parse optional phone GPS sent by the technician's own device on /en-route
+// as a read-only ETA fallback when Bouncie truck GPS is stale/offline.
+// Accepts either the request body ({ phoneLocation }) or a raw phoneLocation
+// object. Malformed or coarse values are silently ignored so the tap never fails.
+function parseEnRoutePhoneLocation(input) {
+  const raw = input && typeof input === 'object' && !Array.isArray(input) && 'phoneLocation' in input
+    ? input.phoneLocation
+    : input;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const coords = parsePhoneCoords(raw);
+  if (!coords) return null;
+  const { ok, accuracyMeters } = parsePhoneAccuracy(raw.accuracyMeters);
+  if (!ok) return null;
+  const capturedAt = typeof raw.capturedAt === 'string' && raw.capturedAt.trim()
+    ? raw.capturedAt.trim()
+    : null;
+  return {
+    ...coords,
+    ...(accuracyMeters != null ? { accuracyMeters } : {}),
+    ...(capturedAt ? { capturedAt } : {}),
+  };
+}
+
 // POST /api/tech/services/:id/en-route
 router.post('/:id/en-route', async (req, res, next) => {
   try {
@@ -484,6 +529,7 @@ router.post('/:id/en-route', async (req, res, next) => {
     const result = await trackTransitions.markEnRoute(svc.id, {
       actorType: 'tech',
       actorId: req.technicianId,
+      fallbackPosition: parseEnRoutePhoneLocation(req.body),
       // Stale-heal delegation: this route skipped its own status flip, so
       // the healed re-entry syncs the operational side (confirmed →
       // en_route, with history) itself.
@@ -2059,4 +2105,4 @@ router.post('/:id/dictation', async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports.__private = { autoConfirmOutboundReviewBooking, respondToTransitionConflict, guardAdvance };
+module.exports.__private = { autoConfirmOutboundReviewBooking, respondToTransitionConflict, guardAdvance, parseEnRoutePhoneLocation };

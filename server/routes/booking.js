@@ -37,6 +37,7 @@ const { leadBookingZone } = require('../services/slot-zone');
 const { violatesTravelGap, travelGapEnabled, customerFacingBufferMinutes, requiredGapMinutes, effectiveEndMinutes } = require('../services/scheduling/travel-gap');
 const { expectedMinutesForServices } = require('../services/scheduling/expected-service-minutes');
 const { loadPackingAnchors } = require('../services/scheduling/packing-geometry');
+const { capExpectedMinutesWithRamp } = require('../services/scheduling/tech-ramp');
 
 // Series-creator owner-move guard (Codex #4716 r3 P1): shared by every
 // post-commit recurring-series creator in this file (the quarterly pest
@@ -2220,12 +2221,13 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       // bookGapAdmits instead — the SAME rule createSelfBooking's commit
       // probe applies (bookClashesWaivable) — which waives ONLY the buffer
       // against the previous assigned committed stop, within grace.
+      const mirrorExpectedMinutes = capExpectedMinutesWithRamp(candidateExpectedMinutes, slot.ramp_extra_minutes, duration);
       const candidateEntity = {
-        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       };
       if (dayOccupied && travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied })) return;
       idleMinutes = idleMinutesAgainst(dayOccupied, startMin, endMin, {
-        lat, lng, durationMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        lat, lng, durationMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       });
     }
     const startTime = fmt(startMin);
@@ -2912,6 +2914,19 @@ const ADDRESS_UNVERIFIED_REFUSAL = () => ({
   code: 'ADDRESS_UNVERIFIED',
   error: 'County records could not confirm this house number. Our office will verify the address with you before scheduling.',
 });
+
+// Every self-booked visit anchors to the customer's saved property when it has
+// exactly one active property (never guessed on multi-property accounts, and
+// never overriding a stamp that already carries a property or its own street).
+// Without this the visit lands with a blank property_id and stays invisible to
+// property-keyed routing/hygiene until a human links it.
+async function selfBookingPropertyId(trx, { customerId, sourceEstimateId, stamp }) {
+  if (!(await trx.schema.hasColumn('scheduled_services', 'property_id'))) return null;
+  const target = { customer_id: customerId, source_estimate_id: sourceEstimateId || null, ...(stamp || {}) };
+  const cols = { property_id: true, source_estimate_id: true, service_address_line1: true };
+  await require('../services/customer-properties').anchorSoleProperty(target, cols, trx);
+  return target.property_id || null;
+}
 
 async function createSelfBooking(payload = {}) {
     const {
@@ -4869,6 +4884,9 @@ async function createSelfBooking(payload = {}) {
         err.code = 'SLOT_TAKEN';
         throw err;
       }
+      const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
+        customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
+      });
       const [scheduledRow] = await trx('scheduled_services').insert({
         // A geocoded fallback has no customer pin to inherit. Persist the
         // exact checked pair and its address on THIS visit, not the profile.
@@ -4878,6 +4896,7 @@ async function createSelfBooking(payload = {}) {
           ? { source_estimate_generation: sourceEstimateGeneration }
           : {}),
         customer_id: custId,
+        ...(selfBookingPropertyAnchor ? { property_id: selfBookingPropertyAnchor } : {}),
         technician_id: technician_id || null,
         scheduled_date: slotDateStr,
         window_start: slot_start,

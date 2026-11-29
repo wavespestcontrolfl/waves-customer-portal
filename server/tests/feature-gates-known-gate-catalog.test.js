@@ -9,7 +9,7 @@ describe('knownGateCatalog', () => {
   const catalog = knownGateCatalog();
 
   test('lists the gates the file documents and registers', () => {
-    for (const name of ['GATE_STAMPED_ZERO_FREE', 'GATE_TWILIO_SMS', 'GATE_PORTAL_ACTIVITY', 'GATE_PHOTO_ID_V2']) {
+    for (const name of ['GATE_STAMPED_ZERO_FREE', 'GATE_TWILIO_SMS', 'GATE_LAWN_FAST_COMPLETE', 'GATE_PHOTO_ID_V2']) {
       expect(catalog.has(name)).toBe(true);
     }
   });
@@ -45,7 +45,7 @@ describe('knownGateCatalog', () => {
   });
 
   test('plain on/off gates are classified boolean; a gate only named in a comment is unverified', () => {
-    for (const name of ['GATE_STAMPED_ZERO_FREE', 'GATE_TWILIO_SMS', 'GATE_PORTAL_ACTIVITY']) {
+    for (const name of ['GATE_STAMPED_ZERO_FREE', 'GATE_TWILIO_SMS', 'GATE_LAWN_FAST_COMPLETE']) {
       expect(catalog.get(name).kind).toBe('boolean');
     }
     const unverified = [...catalog.values()].filter((e) => e.kind === 'unverified');

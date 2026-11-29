@@ -23,6 +23,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     cleanup();
     global.fetch = originalFetch;
     vi.restoreAllMocks();
+    window.history.pushState({}, "", "/");
   });
 
   it("renders dark-gate notice cleanly when GATE_ACCOUNTING_GL is off", async () => {
@@ -266,5 +267,43 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect(screen.getByText(/Capital One Operating Checking/)).toBeTruthy();
     expect(screen.getByText(/Security Deposit \(Warehouse\)/)).toBeTruthy();
     expect(screen.getByText(/Total Other Assets/)).toBeTruthy();
+  });
+
+  it("opens the month-aware Monthly Close Packet view directly from query parameters", async () => {
+    window.history.pushState({}, "", "/admin/accounting?tab=reports&report=monthly-packet&month=2026-11");
+    global.fetch = vi.fn((url) => {
+      const u = String(url);
+      if (u.endsWith("/admin/accounting/status")) return jsonResponse({ enabled: true });
+      if (u.endsWith("/admin/accounting/overview")) {
+        return jsonResponse({
+          trial_balance_ok: true,
+          balance_sheet_ok: true,
+          cash_total_cents: 100000,
+          accounts_receivable_cents: 0,
+          sales_tax_payable_cents: 42000,
+          unearned_revenue_cents: 0,
+          ytd: { net_income_cents: 250000 },
+        });
+      }
+      if (u.endsWith("/admin/accounting/reports/monthly-packet?month=2026-11")) {
+        return jsonResponse({
+          month: "2026-11",
+          from: "2026-11-01",
+          to: "2026-11-30",
+          pnlAccrual: { totals: { net_income_cents: 250000 } },
+          pnlCash: { totals: { net_income_cents: 210000 } },
+          salesTax: { ending_payable_cents: -500 },
+          stripeClearing: { code: "1050", balanceCents: 0, cleared: true },
+          unreviewedBankCount: 0,
+          exceptions: ["Florida sales tax payable shows a negative ending balance"],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    render(<AccountingPage />);
+    expect(await screen.findByText(/Monthly Close Packet — 2026-11/)).toBeTruthy();
+    expect(screen.getByText(/Florida sales tax payable shows a negative ending balance/)).toBeTruthy();
+    expect(screen.getByText(/FL DR-15 Ending Sales Tax Payable/)).toBeTruthy();
   });
 });

@@ -144,6 +144,24 @@ async function samePlaceIdsAt(db, place, rows) {
   return idsAtPlace(own, ids, new Map(places.map((p) => [String(p.id), p])));
 }
 
+async function filterSharedArrivalConflicts(db, service, conflictRows, dateStr) {
+  if (!conflictRows.length) return [];
+  const { sharedArrivalWindowsLive, isHardConflictRow, verifyTechDaySharedHours } = require('../scheduling/shared-arrival-windows');
+  if (!sharedArrivalWindowsLive() || !service.technician_id || service.visit_id != null) {
+    return conflictRows.map((r) => String(r.id));
+  }
+  const hard = conflictRows.filter((r) => isHardConflictRow(r, service.technician_id));
+  if (hard.length === conflictRows.length) return conflictRows.map((r) => String(r.id));
+  const verdict = await verifyTechDaySharedHours(db, {
+    dateStr,
+    techId: service.technician_id,
+    enforceReturnBySix: false,
+    allowEqualHourPermutations: false,
+  });
+  if (verdict.fits) return hard.map((r) => String(r.id));
+  return conflictRows.map((r) => String(r.id));
+}
+
 async function overlappingStopIds(service, ctx, excludeIds, dateStr) {
   // Required lazily, like candidate-slots.js (the writer modules load on use).
   const { probeMoveConflicts, occupancyProbeEnd } = require('../rebooker');
@@ -175,7 +193,8 @@ async function overlappingStopIds(service, ctx, excludeIds, dateStr) {
   const unitEnd = Math.max(end, ...own.map((r) => r.endMin));
   const overlapping = others.filter((r) => windowsOverlap(unitStart, unitEnd, r.startMin, r.endMin));
   const samePlace = await samePlaceIds(ctx.db, service, overlapping);
-  return overlapping.map((r) => String(r.id)).filter((id) => !samePlace.has(id));
+  const conflictRows = overlapping.filter((r) => !samePlace.has(String(r.id)));
+  return filterSharedArrivalConflicts(ctx.db, service, conflictRows, dateStr);
 }
 
 // The visit's date is a blocked weekday of its customer's mowing rule and its

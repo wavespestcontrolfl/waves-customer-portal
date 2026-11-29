@@ -3202,7 +3202,7 @@ function predictWinnerBackfills(winner, loser, { derivedStripeCustomerId = null 
     // undefined priors are skipped.
     winnerPriorValues.termite_stations_rented = false;
   }
-  // Portal activity stamp (GATE_PORTAL_ACTIVITY): the loser's customer_page_views
+  // Portal activity stamp: the loser's customer_page_views
   // rows repoint to the winner, so the winner's customers.last_seen_at must
   // absorb a newer (or only) loser value — GREATEST(winner, loser). It is not a
   // BACKFILL_FIELDS candidate: a non-empty older winner value would never be

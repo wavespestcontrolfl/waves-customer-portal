@@ -865,4 +865,17 @@ describe('preferred-time submit vs the recovery send (intent row lock)', () => {
     expect(svc.indexOf('retireOpenBookingIntents(trx,')).toBeLessThan(svc.indexOf("trx('leads').insert"));
     expect(svc).not.toMatch(/await retireOpenBookingIntents\(db,/);
   });
+
+  test('bookingUrlFor appends ?slot=YYYY-MM-DD|HH:MM for valid future slot and skips stale/invalid slots', async () => {
+    const fixedNow = new Date('2026-06-10T15:00:00Z');
+    const url = await _internals.bookingUrlFor(intent({ slot_date: '2026-06-12', slot_start: '10:00:00' }), fixedNow);
+    expect(url).toContain('service=pest_control');
+    expect(url).toContain('slot=2026-06-12%7C10%3A00');
+
+    const stale = await _internals.bookingUrlFor(intent({ slot_date: '2026-06-08', slot_start: '10:00' }), fixedNow);
+    expect(stale).not.toContain('slot=');
+
+    const invalid = await _internals.bookingUrlFor(intent({ slot_date: 'bad', slot_start: '99:99' }), fixedNow);
+    expect(invalid).not.toContain('slot=');
+  });
 });

@@ -48,6 +48,8 @@ export default function CockroachReportV2Section({
         reportNextVisitLabel={reportNextVisitLabel}
         activityTrend={activityTrend}
         program={data.program}
+        mode={mode}
+        techCareCard={data.techCareCard}
       />
       <CockroachWhereFound
         locations={data.locations}
