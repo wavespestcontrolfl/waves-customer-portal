@@ -315,6 +315,13 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   // while an older parent load still cannot overwrite newer checklist extras.
   const bidLoadSeqRef = useRef(0);
   const reloadSeqRef = useRef(0);
+  const readinessSeqRef = useRef(0);
+
+  const applyReadiness = useCallback((nextReadiness, seq) => {
+    if (seq < readinessSeqRef.current) return;
+    readinessSeqRef.current = seq;
+    setState((s) => ({ ...s, readiness: nextReadiness || null }));
+  }, []);
 
   // keepDrafts: the reload after a 409 or lost reply refreshes the bid as the server has it, refreshes untouched
   // fields so a retry cannot revert another operator's change, and preserves only fields the operator edited.
@@ -326,13 +333,15 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
       const data = await api(`/${bidId}`);
       if (bidSeq !== bidLoadSeqRef.current) return "";
       const nextExtras = buildLoadedExtras(data, extrasSeq);
+      const readinessFresh = extrasSeq >= readinessSeqRef.current;
+      if (readinessFresh) readinessSeqRef.current = extrasSeq;
       setState((s) => ({
         loading: false,
         error: "",
         bid: data.bid,
         emails: data.emails,
         extras: extrasSeq === reloadSeqRef.current ? nextExtras : (s.extras || nextExtras),
-        readiness: data.readiness || null,
+        readiness: readinessFresh ? (data.readiness || null) : s.readiness,
       }));
       let dueConflictNote = "";
       if (preserveDueOnConflict && dueEditedAtNow.current) {
@@ -390,9 +399,16 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     const payload = !("expected_updated_at" in body) && state.bid?.updated_at
       ? { ...body, expected_updated_at: state.bid.updated_at }
       : body;
+    const saveSeq = ++reloadSeqRef.current;
     try {
       const data = await api(`/${bidId}`, { method: "PATCH", body: payload });
-      setState((s) => ({ ...s, bid: data.bid }));
+      const applyPatchReadiness = data.readiness !== undefined && saveSeq >= readinessSeqRef.current;
+      if (applyPatchReadiness) readinessSeqRef.current = saveSeq;
+      setState((s) => ({
+        ...s,
+        bid: data.bid,
+        readiness: applyPatchReadiness ? (data.readiness || null) : s.readiness,
+      }));
       // Only a date save resets the date field: a decision saved first keeps a date the operator typed but has
       // not saved yet.
       // After a date save, or when the operator has not touched the date field, the field shows the saved date.
@@ -503,7 +519,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         <BidReadinessCard readiness={readiness} />
 
         {extras && (
-          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
+          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
         )}
 
         {showEmailHeading(bid, emails) && <h3 className={`mb-1 text-ui-body font-medium text-zinc-900${extras ? " mt-4" : ""}`}>Emails on this bid</h3>}

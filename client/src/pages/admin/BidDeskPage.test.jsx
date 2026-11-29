@@ -654,3 +654,31 @@ it("renders packet readiness and linked proposal margin from the bid detail resp
   expect(screen.getByText(/1 of 4 required papers ready \(25%\)/)).toBeInTheDocument();
   expect(screen.getByText("27.5% gross margin (thin)")).toBeInTheDocument();
 });
+
+it("updates packet readiness after a bid save returns refreshed readiness", async () => {
+  const initialReadiness = {
+    status: "action_needed",
+    kit_coverage: { ready: 4, total: 4, percent: 100, unavailable: false, items: [] },
+    pricing: { linked: false },
+    blockers: [],
+    warnings: [{ code: "due_date_unconfirmed", message: "Confirm the bid due date so 14/7/2-day reminders and expiry checks lock in." }],
+    per_bid_actions: [],
+  };
+  const updatedReadiness = {
+    status: "ready",
+    kit_coverage: { ready: 4, total: 4, percent: 100, unavailable: false, items: [] },
+    pricing: { linked: false },
+    blockers: [],
+    warnings: [],
+    per_bid_actions: [],
+  };
+  route({
+    "GET /admin/bid-desk/": () => reply({ bids: LIST }),
+    "GET /admin/bid-desk/b1": () => reply({ bid: bid(), emails: [], readiness: initialReadiness }),
+    "PATCH /admin/bid-desk/b1": () => reply({ ok: true, bid: bid({ due_confirmed: true }), readiness: updatedReadiness }),
+  });
+  renderPage("/?bid=b1");
+  expect(await screen.findByText("Action needed")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm date as read" }));
+  expect(await screen.findByText("Ready to submit")).toBeInTheDocument();
+});
