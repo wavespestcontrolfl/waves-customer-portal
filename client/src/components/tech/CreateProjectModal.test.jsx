@@ -756,6 +756,111 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(screen.getByRole('button', { name: 'Save for later' })).toBeTruthy();
   });
 
+  it('places Invoice now, report after payment before Send invoice & report when no saved card exists, and names billing copy + SMS in confirm', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (String(url).includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com', billing_copy: 'ap@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: ['agent@example.com'] },
+          });
+        }
+        return jsonResponse({ sent: true, report_held: true, channels: { email: { ok: true } }, invoice: { id: 'inv-1' } });
+      }
+      return baseFetch(url, opts);
+    }));
+    await saveIntoSignStep({ onCreated: vi.fn(), onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    const holdBtn = await screen.findByRole('button', { name: 'Invoice now, report after payment' });
+    const sendBtn = screen.getByRole('button', { name: 'Send invoice & report' });
+    expect(holdBtn.compareDocumentPosition(sendBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(holdBtn);
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    const prompt = confirm.mock.calls[0][0];
+    expect(prompt).toMatch(/one email .* and one text/i);
+    expect(prompt).toContain('Billing copy (same email): ap@example.com');
+    expect(prompt).toContain('After payment the report goes to: buyer@example.com, agent@example.com');
+  });
+
+  it('shows why hold is unavailable when the server returns report_payment_hold_unavailable_reason', async () => {
+    detailPayload.report_payment_hold_available = false;
+    detailPayload.report_payment_hold_unavailable_reason = 'Billed to a third-party payer — report cannot be held.';
+    await saveIntoSignStep({ onCreated: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    expect(await screen.findByText('Billed to a third-party payer — report cannot be held.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
+  });
+
+  it('checks server truth on a mid-send network drop and stops retries if the hold landed', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    let sendAttempted = false;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: [] },
+          });
+        }
+        sendAttempted = true;
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      if (sendAttempted && u.endsWith('/admin/projects/p-1')) {
+        return jsonResponse({ project: { id: 'p-1', report_hold_status: 'held', sent_at: null } });
+      }
+      return baseFetch(url, opts);
+    }));
+    const onCreated = vi.fn();
+    await saveIntoSignStep({ onCreated, onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    expect(await screen.findByText(/Connection dropped while sending\. Open the report on the Reports page to verify status before retrying\. Tap Save for later\./i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send invoice & report' })).toBeNull();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('keeps send buttons retryable after a network drop when the server confirms neither hold nor send landed', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    let sendAttempted = false;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: [] },
+          });
+        }
+        sendAttempted = true;
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      if (sendAttempted && u.endsWith('/admin/projects/p-1')) {
+        return jsonResponse({ project: { id: 'p-1', report_hold_status: null, sent_at: null } });
+      }
+      return baseFetch(url, opts);
+    }));
+    await saveIntoSignStep({ onCreated: vi.fn(), onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    expect(await screen.findByText(/Failed to fetch/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Invoice now, report after payment' })).toBeTruthy();
+  });
+
   it('accepts immediate report delivery when account credit fully covers the invoice', async () => {
     const baseFetch = fetch;
     vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {

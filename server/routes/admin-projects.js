@@ -1828,11 +1828,8 @@ router.get('/:id', async (req, res, next) => {
         customer_name: `${project.first_name || ''} ${project.last_name || ''}`.trim(),
         report_url: project.report_token ? await projectReportPathForProject(db, project, project) : null,
         ...(await heldInvoiceStatusKeys(project)),
-        // Drives the "Invoice now, report after payment" choice in the drawer. The report_hold_* columns ride on ...project.
-        ...(wdoReportHoldLive() ? {
-          report_payment_hold_available: project.project_type === 'wdo_inspection'
-            && !reportLinkShared(project),
-        } : {}),
+        // Drives the "Invoice now, report after payment" choice in the drawer and sign step.
+        ...(await resolveWdoHoldAvailability(project)),
       },
       prepGuide,
       upcomingAppointment: upcomingAppointment ? {
@@ -4239,6 +4236,83 @@ async function heldInvoiceStatusKeys(project) {
   return { report_hold_invoice_status: row?.status || null };
 }
 
+const HOLD_MISSING_EMAIL_REASONS = new Set(['missing_email', 'no_email', 'recipient_refused', 'email_disabled', 'suppressed']);
+
+function holdInvoiceUnavailableReason(inv) {
+  if (!inv) return null;
+  if (inv.payer_statement_id) return 'Billed on a monthly payer statement — report cannot be held.';
+  if (inv.payer_id || inv.payer_snapshot) return 'Billed to a third-party payer — report cannot be held.';
+  if (PROJECT_INVOICE_NON_SENDABLE_STATUSES.includes(inv.status)) return '';
+  if (!(Number(inv.total) > 0)) return 'There is nothing to pay on this invoice — use Send report.';
+  return null;
+}
+
+async function holdBillingUnavailableReason(project) {
+  if (project.customer_id && project.report_hold_status !== 'held') {
+    const hasCredit = await require('../services/project-report-hold')
+      .customerHasCredit(project.customer_id)
+      .catch(() => false);
+    if (hasCredit) return 'Customer has account credit — use Send report + invoice.';
+  }
+  const inv = project.invoice_id
+    ? await db('invoices')
+      .where({ id: project.invoice_id })
+      .first('id', 'status', 'total', 'payer_id', 'payer_snapshot', 'payer_statement_id')
+      .catch(() => null)
+    : null;
+  const invReason = holdInvoiceUnavailableReason(inv);
+  if (invReason !== null) return invReason;
+  if (!inv && project.customer_id) {
+    const resolvedPayer = await require('../services/payer')
+      .resolveForInvoice({
+        customerId: project.customer_id,
+        scheduledServiceId: project.scheduled_service_id || null,
+      })
+      .catch(() => null);
+    if (resolvedPayer?.payerId) return 'Billed to a third-party payer — report cannot be held.';
+  }
+  if (project.customer_id) {
+    const recipient = await heldInvoiceEmailRecipient(
+      { id: project.customer_id },
+      inv || { id: null, customer_id: project.customer_id },
+    ).catch(() => null);
+    if (recipient?.refusal && HOLD_MISSING_EMAIL_REASONS.has(recipient.refusal.reason)) {
+      return 'No billing email on file — add one to hold the report until paid.';
+    }
+  }
+  return null;
+}
+
+// Pre-check hold availability for GET /admin/projects/:id so both the Reports
+// drawer and WDO sign screen hide the hold button with a clear reason upfront
+// instead of failing after the operator taps it.
+async function resolveWdoHoldAvailability(project) {
+  if (!wdoReportHoldLive()) return {};
+  if (project.project_type !== 'wdo_inspection' || reportLinkShared(project)) {
+    return { report_payment_hold_available: false };
+  }
+  if (project.report_hold_status === 'releasing') {
+    return {
+      report_payment_hold_available: false,
+      report_payment_hold_unavailable_reason: 'The paid report is being sent right now.',
+    };
+  }
+  const findings = typeof project.findings === 'string'
+    ? (() => { try { return JSON.parse(project.findings) || {}; } catch { return {}; } })()
+    : (project.findings || {});
+  if (wdoFeeIsExplicitZero(findings.inspection_fee)) {
+    return { report_payment_hold_available: false };
+  }
+  const reason = await holdBillingUnavailableReason(project);
+  if (reason !== null) {
+    return {
+      report_payment_hold_available: false,
+      ...(reason ? { report_payment_hold_unavailable_reason: reason } : {}),
+    };
+  }
+  return { report_payment_hold_available: true, report_payment_hold_unavailable_reason: null };
+}
+
 // The /send dry run says so when sending releases a held report.
 function heldSendDryRunKeys(project) {
   return isReportHeld(project) ? { releases_payment_hold: true } : {};
@@ -4262,9 +4336,10 @@ function heldReleaseFieldsInSql(source) {
 }
 
 // The text sent with the invoice of a held report. The WDO report is an email
-// PDF, so the text always says "emailed".
+// PDF, so the text always says "emailed". Plain ASCII keeps GSM-7 encoding
+// inside 2 SMS segments (<=306 chars).
 function heldReportInvoiceSms({ firstName, typeLabel, invoice, payUrl }) {
-  return `Hi ${firstName}, your Waves ${typeLabel} is complete. Invoice ${invoice.invoice_number} — pay online: ${payUrl}\n\nYour report is emailed automatically as soon as it's paid.`;
+  return `Hi ${firstName}, your Waves ${typeLabel} is complete. Invoice ${invoice.invoice_number} - pay online: ${payUrl}\n\nYour report is emailed automatically as soon as it's paid. Card unlocks it in minutes; bank transfer takes 3-5 business days.`;
 }
 
 // The release's steps up to the provider calls, each of which can stop it: the invoice (settled, or any for a staff
@@ -7286,6 +7361,8 @@ router._private = {
   alreadyBilledProjectError,
   wdoAddendumPhotoCaption,
   wdoFeeIsExplicitZero,
+  resolveWdoHoldAvailability,
+  heldReportInvoiceSms,
 };
 
 module.exports = router;

@@ -180,4 +180,91 @@ describe("WDO report hold on the project page", () => {
     await screen.findByRole("button", { name: "Send report + invoice" });
     expect(screen.queryByText(/Report held until the invoice is paid/)).not.toBeInTheDocument();
   });
+
+  it("auto-closes the project and open linked visit after a clean held send", async () => {
+    let closedCalled = 0;
+    let projectStatus = "draft";
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/projects/project-1") {
+        return response({
+          project: { ...baseProject, status: projectStatus, report_payment_hold_available: true },
+          photos: [],
+          closeoutPreview: {
+            canClose: true,
+            billing: { required: false },
+            followup: { required: false },
+            serviceCompletion: { willCompleteService: true },
+          },
+        });
+      }
+      if (path.endsWith("/activity")) return response({ activity: [] });
+      if (path.endsWith("/send-with-invoice")) {
+        const body = JSON.parse(opts.body);
+        return body.dry_run
+          ? response({ dry_run: true, invoice: { id: "inv-1", invoice_number: "WPC-1", total: 175, created: false, billing_fingerprint: "fp-1" }, email_routing: { recipient: "synthetic@example.invalid" }, report_hold_release: { recipient: "synthetic@example.invalid", copies: [] } })
+          : response({ sent: true, report_held: true, invoice: { invoice_number: "WPC-1" }, channels: { email: { ok: true } } });
+      }
+      if (path === "/admin/projects/project-1/close" && opts.method === "POST") {
+        closedCalled += 1;
+        projectStatus = "closed";
+        return response({ project: { ...baseProject, status: "closed", report_hold_status: "held" }, serviceCompleted: true });
+      }
+      throw new Error("Unexpected synthetic project request: " + path);
+    }));
+    render(
+      <MemoryRouter>
+        <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Invoice now, report after payment" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Invoice WPC-1 sent and service closed\. The report is held/)).toBeInTheDocument();
+    expect(closedCalled).toBe(1);
+  });
+
+  it("shows a retry message if auto-close fails after a clean held send, and never auto-closes on uncertain email", async () => {
+    let closeCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/projects/project-1") {
+        return response({
+          project: { ...baseProject, report_payment_hold_available: true },
+          photos: [],
+          closeoutPreview: { canClose: true, billing: { required: false }, followup: { required: false }, serviceCompletion: { willCompleteService: true } },
+        });
+      }
+      if (path.endsWith("/activity")) return response({ activity: [] });
+      if (path.endsWith("/send-with-invoice")) {
+        const body = JSON.parse(opts.body);
+        return body.dry_run
+          ? response({ dry_run: true, invoice: { id: "inv-1", invoice_number: "WPC-1", total: 175, created: false, billing_fingerprint: "fp-1" }, email_routing: { recipient: "synthetic@example.invalid" }, report_hold_release: { recipient: "synthetic@example.invalid", copies: [] } })
+          : response({ sent: true, report_held: true, invoice: { invoice_number: "WPC-1" }, channels: { email: { ok: true } } });
+      }
+      if (path === "/admin/projects/project-1/close") {
+        closeCalls += 1;
+        return response({ error: "Close failed" }, 500);
+      }
+      throw new Error("Unexpected synthetic project request: " + path);
+    }));
+    render(
+      <MemoryRouter>
+        <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Invoice now, report after payment" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/report is held, but the service could not be closed\. Tap Close project to retry/)).toBeInTheDocument();
+    expect(closeCalls).toBe(1);
+  });
+
+  it("displays the hold unavailable reason when the server reports report_payment_hold_available is false", async () => {
+    stubProject({
+      ...baseProject,
+      report_payment_hold_available: false,
+      report_payment_hold_unavailable_reason: "Customer has account credit — use Send report + invoice.",
+    });
+    expect(await screen.findByText("Customer has account credit — use Send report + invoice.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invoice now, report after payment" })).not.toBeInTheDocument();
+  });
 });

@@ -273,7 +273,7 @@ export function wdoFeeSeedFromVisit(service) {
 // fetchSendWithInvoicePreview + holdBody): a brand-new WDO has no invoice row yet, so its draft is
 // prepared first (no hold armed, nothing sent) and the preview is read again; the send names the
 // invoice the tech confirmed. Returns the response, or null when the tech cancels the confirm.
-async function deliverHeldInvoice(call) {
+async function deliverHeldInvoice(call, onConfirmAccepted) {
   const fallback = 'Could not prepare the WDO report invoice';
   const dryRun = { dry_run: true, hold_report_until_paid: true };
   let preview = await call(dryRun, fallback);
@@ -285,6 +285,7 @@ async function deliverHeldInvoice(call) {
     preview = await call(dryRun, fallback);
   }
   if (!confirm(heldSendConfirmText(preview))) return null;
+  onConfirmAccepted?.();
   const fingerprint = preview?.invoice?.billing_fingerprint;
   const sent = await call({
     ...(preview?.invoice?.id ? { invoice_id: preview.invoice.id } : {}),
@@ -300,10 +301,29 @@ function heldSendConfirmText(preview) {
   const release = preview?.report_hold_release || {};
   const reportTo = [release.recipient, ...(release.copies || [])].filter(Boolean).join(', ');
   return `Send the ${amount} invoice now, hold the WDO report until it is paid, and finish this service?\n\n`
-    + 'The customer gets the invoice and pay link now. The report is emailed by itself once the invoice is paid. '
+    + 'The customer gets one email (invoice PDF + pay link) and one text (pay link). '
+    + 'The report is emailed by itself once the invoice is paid. '
     + 'A bank payment takes a few days to clear, and the report waits until it does.'
     + (preview?.email_routing?.recipient ? `\n\nInvoice email to: ${preview.email_routing.recipient}` : '')
+    + (preview?.email_routing?.billing_copy ? `\nBilling copy (same email): ${preview.email_routing.billing_copy}` : '')
     + `\nAfter payment the report goes to: ${reportTo || 'no one yet (no email on file)'}`;
+}
+
+// Re-check server truth when the real held-send POST fails (e.g. phone signal
+// drop mid-request). Returns 'unsent' only when the server explicitly confirms
+// neither a hold nor a send landed; 'sent' or 'unknown' stops retries safely.
+async function checkHeldStatusAfterDrop(projectId) {
+  try {
+    const res = await adminFetch(`/admin/projects/${projectId}`);
+    if (!res.ok) return 'unknown';
+    const data = await res.json().catch(() => null);
+    const p = data?.project;
+    if (!p) return 'unknown';
+    if (['held', 'releasing'].includes(p.report_hold_status) || p.sent_at) return 'sent';
+    return 'unsent';
+  } catch {
+    return 'unknown';
+  }
 }
 
 // Why a held send must stop before closeout, or null. An unknown email outcome parks a first invoice
@@ -330,7 +350,7 @@ function heldInvoiceOffered(signStep) {
     && !signStep.cardCompletion?.blocked;
 }
 
-function HeldInvoiceButton({ signStep, busy, sending, onClick, palette, fontWeight }) {
+function HeldInvoiceButton({ signStep, busy, sending, primary = false, onClick, palette, fontWeight }) {
   if (!heldInvoiceOffered(signStep)) return null;
   return (
     <button
@@ -345,15 +365,31 @@ function HeldInvoiceButton({ signStep, busy, sending, onClick, palette, fontWeig
         borderRadius: 10,
         fontSize: 14,
         fontWeight,
-        background: 'transparent',
-        color: palette.text,
-        border: `1px solid ${palette.border}`,
+        background: primary ? palette.accent : 'transparent',
+        color: primary ? palette.accentText : palette.text,
+        border: primary ? 'none' : `1px solid ${palette.border}`,
         cursor: busy ? 'default' : 'pointer',
         opacity: busy ? 0.6 : 1,
       }}
     >
       {busy && sending ? 'Sending invoice…' : 'Invoice now, report after payment'}
     </button>
+  );
+}
+
+function HeldUnavailableNote({ signStep, palette }) {
+  const reason = signStep.projectDetail?.report_payment_hold_unavailable_reason;
+  if (!reason
+    || signStep.projectDetail?.report_payment_hold_available !== false
+    || signStep.signature?.signed !== true
+    || signStep.invoiceDelivery
+    || signStep.heldSendStopped) {
+    return null;
+  }
+  return (
+    <div style={{ fontSize: 12, color: palette.muted, lineHeight: 1.4, textAlign: 'center' }}>
+      {reason}
+    </div>
   );
 }
 
@@ -1810,14 +1846,20 @@ export default function CreateProjectModal({
     setCompletionAction('hold');
     setError(null);
     let sent = null;
+    let sendAttempted = false;
     try {
       const call = async (body, fallback) => readProjectAction(
         await adminFetch(`/admin/projects/${signStep.project.id}/send-with-invoice`, { method: 'POST', body }),
         fallback,
       );
-      sent = await deliverHeldInvoice(call);
+      sent = await deliverHeldInvoice(call, () => { sendAttempted = true; });
     } catch (e) {
-      setError(e.message || 'Could not send the WDO invoice');
+      if (sendAttempted && (await checkHeldStatusAfterDrop(signStep.project.id)) !== 'unsent') {
+        setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
+        setError('Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.');
+      } else {
+        setError(e.message || 'Could not send the WDO invoice');
+      }
     } finally {
       setCompletionBusy(false);
       setCompletionAction(null);
@@ -2283,6 +2325,17 @@ export default function CreateProjectModal({
                         : `Charge ${savedCardLabel} & finish service`}
               </button>
             )}
+            {allowInvoiceCompletion && !reportOnlyCompletion && !savedCard && (
+              <HeldInvoiceButton
+                signStep={signStep}
+                busy={signBusy || completionBusy}
+                sending={completionAction === 'hold'}
+                primary
+                onClick={sendHeldInvoiceAndFinish}
+                palette={P}
+                fontWeight={wStrong}
+              />
+            )}
             {allowInvoiceCompletion
               && !reportOnlyCompletion
               && !signStep.cardCompletion?.charged
@@ -2300,9 +2353,9 @@ export default function CreateProjectModal({
                   borderRadius: 10,
                   fontSize: 14,
                   fontWeight: wStrong,
-                  background: savedCard && !signStep.invoiceDelivery ? 'transparent' : P.accent,
-                  color: savedCard && !signStep.invoiceDelivery ? P.text : P.accentText,
-                  border: savedCard && !signStep.invoiceDelivery ? `1px solid ${P.border}` : 'none',
+                  background: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? 'transparent' : P.accent,
+                  color: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? P.text : P.accentText,
+                  border: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? `1px solid ${P.border}` : 'none',
                   cursor: signBusy || completionBusy ? 'default' : 'pointer',
                   opacity: signBusy || completionBusy ? 0.6 : 1,
                 }}
@@ -2314,7 +2367,7 @@ export default function CreateProjectModal({
                     : `Send invoice & ${signStep.requiresSignature === false ? 'certificate' : 'report'}`}
               </button>
             )}
-            {allowInvoiceCompletion && !reportOnlyCompletion && (
+            {allowInvoiceCompletion && !reportOnlyCompletion && savedCard && (
               <HeldInvoiceButton
                 signStep={signStep}
                 busy={signBusy || completionBusy}
@@ -2323,6 +2376,9 @@ export default function CreateProjectModal({
                 palette={P}
                 fontWeight={wStrong}
               />
+            )}
+            {allowInvoiceCompletion && !reportOnlyCompletion && (
+              <HeldUnavailableNote signStep={signStep} palette={P} />
             )}
             <button
               type="button"
