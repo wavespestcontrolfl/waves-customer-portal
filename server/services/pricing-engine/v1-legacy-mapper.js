@@ -1906,17 +1906,24 @@ function areaAddOnsGatedStaffMessage(action) {
 // bermudagrass-suppression add-on first, then an area add-on. { code, message } or null; `action`
 // completes "...before <action>." ("sending", "accepting", "booking from it").
 const NEW_SERVICES_V1_KEYS = new Set(['area_addon_fire_ant_yard', 'tick_control']);
+function parseEstimateJson(raw) {
+  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
+  try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : null; } catch { return null; }
+}
 function estimateNewServicesV1Gated(estimateDataRaw, options) {
   if (require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true) return false;
-  const auth = require('../estimate-result-container').storedEstimateContainer(estimateDataRaw, options) || {};
-  const data = typeof estimateDataRaw === 'string' ? null : (estimateDataRaw || {});
-  const proposal = data.proposal?.enabled ? data.proposal : null;
+  const data = parseEstimateJson(estimateDataRaw);
+  if (!data) return false;
+  const container = require('../estimate-result-container');
+  const proposal = container.proposalIsAuthoritative(data) ? data.proposal : null;
   const buildingLines = (proposal?.buildings || []).flatMap((b) => b?.lineItems || []);
-  const rows = [
-    auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems,
-    auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems,
-    proposal?.lineItems, buildingLines, proposal?.correctiveWork,
-  ].filter(Array.isArray).flat();
+  const proposalRows = proposal
+    ? [proposal.lineItems, buildingLines, proposal.programs, proposal.correctiveWork].filter(Array.isArray).flat()
+    : [];
+  const auth = proposalRows.length > 0 ? null : (container.storedEstimateContainer(data, options) || {});
+  const rows = proposalRows.length > 0
+    ? proposalRows
+    : [auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems, auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems].filter(Array.isArray).flat();
   return rows.some((r) => r && (NEW_SERVICES_V1_KEYS.has(r.service) || NEW_SERVICES_V1_KEYS.has(r.catalogServiceKey)));
 }
 
