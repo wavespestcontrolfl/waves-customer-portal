@@ -65,8 +65,12 @@ export default function TechIntelligenceBar() {
   const fileInputRef = useRef(null);
   const attachmentConversionRef = useRef(0);
   const attachmentsLoadingRef = useRef(false);
+  const submittingRef = useRef(false);
+  const epochRef = useRef(0);
   const inputRef = useRef(null);
   const followUpRef = useRef(null);
+
+  useEffect(() => () => { epochRef.current += 1; }, []);
 
   const techName = getAdminDisplayName('Tech');
 
@@ -118,10 +122,13 @@ export default function TechIntelligenceBar() {
   }, []);
 
   const submit = useCallback(async (text) => {
-    const q = (text || prompt).trim();
-    if (!q || loading || attachmentsLoadingRef.current) return;
+    const q = (text ?? prompt).trim();
+    if (!q || loading || submittingRef.current || attachmentsLoadingRef.current) return;
+    submittingRef.current = true;
+    const epoch = ++epochRef.current;
     setLoading(true); setExpanded(true); setResponse(null);
 
+    let answered = false;
     try {
       const data = await techFetch('/admin/intelligence-bar/query', {
         method: 'POST',
@@ -134,12 +141,23 @@ export default function TechIntelligenceBar() {
             : {}),
         }),
       });
+      answered = true;
+      if (epoch !== epochRef.current) return;
       setResponse(data.response);
       setConversationHistory(data.conversationHistory || []);
     } catch (err) {
+      if (epoch !== epochRef.current) return;
       setResponse(`Error: ${err.message}`);
+    } finally {
+      if (epoch === epochRef.current) {
+        submittingRef.current = false;
+        setLoading(false);
+        if (answered) {
+          setPrompt('');
+          resetAttachments();
+        }
+      }
     }
-    setLoading(false); setPrompt(''); resetAttachments();
   }, [prompt, loading, conversationHistory, techName, attachments, resetAttachments]);
 
   const handleKeyDown = (e) => {
@@ -154,7 +172,17 @@ export default function TechIntelligenceBar() {
     // behavior inserts a newline.
   };
 
-  const clear = () => { setConversationHistory([]); setResponse(null); setExpanded(false); resetAttachments(); };
+  const clear = () => {
+    epochRef.current += 1;
+    submittingRef.current = false;
+    setLoading(false);
+    setConversationHistory([]);
+    setResponse(null);
+    setExpanded(false);
+    resetAttachments();
+  };
+
+  const followUpDisabled = !prompt.trim() || attachmentsLoading;
 
   return (
     <div style={{
@@ -209,7 +237,7 @@ export default function TechIntelligenceBar() {
             border: 'none', fontSize: 14, fontWeight: 500, cursor: 'pointer',
           }}>Go</button>
         ) : null}
-        {response && (
+        {(response || loading) && (
           <button onClick={clear} style={{
             padding: '6px 8px', background: 'transparent', border: `1px solid ${D.border}`,
             borderRadius: 4, color: D.muted, fontSize: 14, fontWeight: 500, cursor: 'pointer',
@@ -265,7 +293,7 @@ export default function TechIntelligenceBar() {
       {/* Response */}
       {response && !loading && (
         <div style={{ padding: '0 12px 12px', maxHeight: 350, overflowY: 'auto' }} aria-live="polite">
-          <div role={typeof response === 'string' && response.startsWith('Error:') ? 'alert' : undefined} style={{ fontSize: 14, lineHeight: 1.6, color: D.text, fontFamily: "'Roboto', system-ui, sans-serif" }}>
+          <div role={String(response).startsWith('Error:') ? 'alert' : undefined} style={{ fontSize: 14, lineHeight: 1.6, color: D.text, fontFamily: "'Roboto', system-ui, sans-serif" }}>
             {renderMarkdown(response)}
           </div>
           {/* Follow-up */}
@@ -277,9 +305,9 @@ export default function TechIntelligenceBar() {
               placeholder="Follow up..."
               enterKeyHint="send"
               style={{ flex: 1, padding: '7px 10px', background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4, color: D.text, fontSize: 14, fontFamily: "'Roboto', system-ui, sans-serif", outline: 'none', boxSizing: 'border-box', resize: 'none' }} />
-            <button onClick={() => submit()} disabled={!prompt.trim() || attachmentsLoading} style={{
+            <button onClick={() => submit()} disabled={followUpDisabled} style={{
               padding: '7px 12px', background: D.teal, color: D.white, border: 'none', borderRadius: 4, fontSize: 14, fontWeight: 500,
-              cursor: prompt.trim() && !attachmentsLoading ? 'pointer' : 'not-allowed', opacity: prompt.trim() && !attachmentsLoading ? 1 : 0.4,
+              cursor: followUpDisabled ? 'not-allowed' : 'pointer', opacity: followUpDisabled ? 0.4 : 1,
             }}>Go</button>
           </div>
         </div>
