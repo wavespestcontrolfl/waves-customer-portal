@@ -865,6 +865,7 @@ function graceTargetSpec(travel, candidate, candidateWindowMinutes) {
       service_type: travel?.serviceType || null,
       estimated_duration_minutes: candidateWindowMinutes,
       is_callback: Boolean(travel?.isCallback),
+      ...(travel?.prospectiveService || {}),
     },
   };
 }
@@ -915,14 +916,19 @@ async function resolveTravelConflicts({
   db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate, stops,
 }) {
   const strictConflicts = travelGapConflicts(candidate, stops, { arrivalGraceMinutes: 0 });
-  if (!strictConflicts.length || travel?.allowArrivalGrace !== true) return strictConflicts;
+  const techId = technicianId ?? travel?.technicianId ?? null;
+  if (!strictConflicts.length || travel?.allowArrivalGrace !== true || !techId) return strictConflicts;
   const grace = travelGapArrivalGraceMinutes();
   if (!(grace > 0)) return strictConflicts;
-  if (travelGapConflicts(candidate, stops, { arrivalGraceMinutes: grace }).length > 0) {
+  if (travelGapConflicts(candidate, stops, {
+    arrivalGraceMinutes: grace,
+    technicianId: techId,
+    requireAssignedTech: true,
+  }).length > 0) {
     return strictConflicts;
   }
   const routeOk = await routeAllowsGracedCandidate({
-    db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId, excludeIds, travel, candidate,
+    db, date, windowStart, windowEnd, candidateWindowMinutes, technicianId: techId, excludeIds, travel, candidate,
   });
   return routeOk ? [] : strictConflicts;
 }

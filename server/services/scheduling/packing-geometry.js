@@ -130,7 +130,7 @@ function packedBounds({
       expectedMinutes: prev.expectedEndMin - prev.rawStartMin,
     };
     const prevBuffer = Math.max(0, buffer - paddingMinutesOf(prevEntity));
-    const prevGrace = prev.hold ? 0 : grace;
+    const prevGrace = prev.strict || prev.hold ? 0 : grace;
     earliestStart = Math.max(effectiveEndMinutes(prevEntity) + driveIn + prevBuffer - prevGrace, prev.rawEndMin);
   }
 
@@ -138,7 +138,7 @@ function packedBounds({
   if (next) {
     const candidateEntity = { startMin: 0, endMin: durationMinutes, expectedMinutes: ownExpected };
     const nextBuffer = Math.max(0, buffer - paddingMinutesOf(candidateEntity));
-    const nextGrace = next.hold ? 0 : grace;
+    const nextGrace = next.strict || next.hold ? 0 : grace;
     const latestEnd = next.rawStartMin + nextGrace - driveOut - nextBuffer;
     latestStart = Math.min(latestEnd - ownExpected, next.rawStartMin - durationMinutes);
   }

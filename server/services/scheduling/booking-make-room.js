@@ -421,7 +421,10 @@ function screenShift(candidate, rows, { env, request }) {
     windowMinutes: durationMin,
     expectedMinutes: Number.isFinite(expected) ? Math.min(expected, durationMin) : durationMin,
   };
-  const [first] = env.travelGapConflicts(entity, stops);
+  const [first] = env.travelGapConflicts(entity, stops, {
+    technicianId: candidate.techId || null,
+    requireAssignedTech: true,
+  });
   if (!first) return null;
   if (first.reason === 'overlap') return 'overlap';
   return first.stop.endMin <= entity.startMin ? 'gap_before' : 'gap_after';
@@ -731,8 +734,9 @@ function defaultDeps({ writeProof = false } = {}) {
     },
     // The sooner pass's travel-gap screen (the page's own rule and entities).
     travelGapEnabled: require('./travel-gap').travelGapEnabled,
-    travelGapConflicts: (candidate, stops) => require('./travel-gap').travelGapConflicts(candidate, stops, {
+    travelGapConflicts: (candidate, stops, opts = {}) => require('./travel-gap').travelGapConflicts(candidate, stops, {
       arrivalGraceMinutes: require('./travel-gap').travelGapArrivalGraceMinutes(),
+      ...(opts || {}),
     }),
     stopExpectedMinutesSync: require('./expected-service-minutes').stopExpectedMinutesSync,
     ensureCatalogLoaded: require('./expected-service-minutes').ensureCatalogLoaded,

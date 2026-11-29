@@ -1770,7 +1770,11 @@ function bookSlotGrace(graceBuild, slot) {
 // the unchanged strict violatesTravelGap.
 function travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied }) {
   if (!graceBuild || !(slotGrace > 0)) {
-    return violatesTravelGap(candidateEntity, dayOccupied, { arrivalGraceMinutes: travelGapArrivalGraceMinutes() });
+    return violatesTravelGap(candidateEntity, dayOccupied, {
+      arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
+      technicianId: slot?.technician?.id || null,
+      requireAssignedTech: true,
+    });
   }
   return !bookGapAdmits(candidateEntity, dayOccupied, {
     technicianId: slot.technician.id, grace: slotGrace, arrivalDelayMinutes: slot.arrival_delay_minutes,

@@ -1941,7 +1941,11 @@ async function filterCollidingSlots(slots, {
           : candidateWindow,
       },
       dayRows,
-      { arrivalGraceMinutes: travelGapArrivalGraceMinutes() },
+      {
+        arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
+        technicianId: s.techId || null,
+        requireAssignedTech: true,
+      },
     );
   });
 }

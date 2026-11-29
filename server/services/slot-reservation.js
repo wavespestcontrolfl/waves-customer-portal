@@ -1158,6 +1158,32 @@ function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
   return seasonalSelection;
 }
 
+function reserveProspectiveService(serviceProfile, fallbackType = null) {
+  const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  if (!services.length) {
+    const label = serviceProfile?.serviceLabel || fallbackType || null;
+    return label ? { service_type: label } : {};
+  }
+  const label = services.map((s) => s.label || s.service).filter(Boolean).join(' ')
+    || serviceProfile?.serviceLabel
+    || fallbackType
+    || null;
+  return {
+    ...(label ? { service_type: label } : {}),
+    ...(services.length > 1 ? { combined_services: true } : {}),
+  };
+}
+
+function reserveTravelContext({ holdPin, techId, expectedMinutes, serviceProfile, fallbackType = null }) {
+  return {
+    ...(holdPin || { lat: null, lng: null }),
+    technicianId: techId,
+    allowArrivalGrace: true,
+    prospectiveService: reserveProspectiveService(serviceProfile, fallbackType),
+    expectedMinutes,
+  };
+}
+
 async function reserveSlot({
   estimateId,
   slotId,
@@ -1747,14 +1773,14 @@ async function reserveSlot({
           // a same-slot reselect under another single-service mode still
           // matches sameSlotHold, and the commit check below reads the
           // reselected profile — the stale row's stamp is only the fallback.
-          travel: {
-            ...(holdPin || { lat: null, lng: null }),
-            technicianId: techId,
-            allowArrivalGrace: true,
-            serviceType: sameSlotHold?.service_type || null,
+          travel: reserveTravelContext({
+            holdPin,
+            techId,
+            serviceProfile,
+            fallbackType: sameSlotHold.service_type,
             expectedMinutes: candidateExpectedMinutes
               ?? await candidateExpectedMinutesFromRow(trx, sameSlotHold, effectiveDurationMinutes),
-          },
+          }),
         });
         // Mode on: this hold's hour may have become another customer's make-room destination while it lapsed.
         const refreshDestinationHit = await destinationHitUnderGate(trx, makeRoom, slotId, { date, techId, windowStart, windowEnd, excludeId: sameSlotHold.id });
@@ -1932,9 +1958,15 @@ async function reserveSlot({
         ...(makeRoom ? { excludeServiceIds: makeRoom.moveIds } : {}),
         // Travel gap (GATE_SLOT_TRAVEL_GAP): the hold's own pin, resolved
         // above; null → buffer-only, never a skipped check. Same
-        // expected-minutes credit find-time/filterCollidingSlots resolved
-        // when this window was offered (owner ruling 2026-09-23).
-        travel: { ...(holdPin || { lat: null, lng: null }), technicianId: techId, allowArrivalGrace: true, expectedMinutes: candidateExpectedMinutes },
+        // expected-minutes credit and prospective service identity
+        // find-time/filterCollidingSlots/routeCheckedPool used when offered.
+        travel: reserveTravelContext({
+          holdPin,
+          techId,
+          serviceProfile,
+          fallbackType: serviceType,
+          expectedMinutes: candidateExpectedMinutes,
+        }),
       });
       if (committedClash.length) {
         const err = new Error('slot no longer available');

@@ -86,6 +86,11 @@ function travelGapEnabled() {
 function travelGapArrivalGraceMinutes() {
   if (!travelGapEnabled() || capacityEnabled()) return 0;
   if (!bookArrivalGraceLive?.() || customerRouteCheckMode?.() !== 'on') return 0;
+  try {
+    if (!require('./arrival-route').arrivalWindowRoutingEnabled()) return 0;
+  } catch {
+    return 0;
+  }
   const raw = process.env.SELF_SERVE_ARRIVAL_GRACE_MINUTES;
   if (raw == null || String(raw).trim() === '') return 0;
   const configured = Number(raw);
@@ -166,6 +171,15 @@ function effectiveEndMinutes(entity) {
   return entity.startMin + expected;
 }
 
+function stopAllowsGrace(stop, opts) {
+  if (!stop || isHoldStop(stop)) return false;
+  if (opts?.requireAssignedTech !== true && opts?.technicianId == null) return true;
+  const stopTech = stop.technicianId ?? stop.technician_id ?? stop.row?.technician_id ?? null;
+  if (stopTech == null) return false;
+  if (opts?.technicianId != null && String(stopTech) !== String(opts.technicianId)) return false;
+  return true;
+}
+
 /**
  * candidate / stop: { startMin, endMin, lat?, lng?, windowMinutes?,
  * expectedMinutes? } (minutes from midnight). Returns null when the pair is
@@ -188,13 +202,13 @@ function travelGapViolation(candidate, stop, opts = {}) {
   }
   // No overlap: measure from the EARLIER side's effective (expected-minutes)
   // end to the LATER side's real start — its window_start is a promise to
-  // whoever holds it and is never adjusted beyond any non-hold arrival grace.
+  // whoever holds it and is never adjusted beyond any same-tech non-hold arrival grace.
   const candidateEarly = candidate.endMin <= stop.startMin;
   const early = candidateEarly ? candidate : stop;
   const late = candidateEarly ? stop : candidate;
   const gapMin = late.startMin - effectiveEndMinutes(early);
   const rawGrace = Number(opts?.arrivalGraceMinutes);
-  const grace = !isHoldStop(stop) && !isHoldStop(candidate) && Number.isFinite(rawGrace) && rawGrace > 0
+  const grace = !isHoldStop(candidate) && stopAllowsGrace(stop, opts) && Number.isFinite(rawGrace) && rawGrace > 0
     ? Math.min(rawGrace, MAX_ARRIVAL_GRACE_MINUTES)
     : 0;
   return gapMin + grace < requiredMin ? { gapMin, requiredMin } : null;

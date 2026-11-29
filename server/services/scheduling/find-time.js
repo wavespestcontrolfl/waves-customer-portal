@@ -1053,6 +1053,7 @@ function buildDayStops(services, {
       const rowRamp = s.technician_id === tech.id ? techRamp : 0;
       return {
         id: s.id,
+        technician_id: s.technician_id ?? null,
         lat: s.svc_lat || s.cust_lat,
         lng: s.svc_lng || s.cust_lng,
         startMin,
@@ -1088,6 +1089,7 @@ function toPackingBoundAnchor(stop) {
     rawEndMin: stop.endMin,
     expectedEndMin: stop.startMin + expected,
     ...(stop.hold ? { hold: true } : {}),
+    ...(stop.hold || stop.technician_id == null ? { strict: true } : {}),
   };
 }
 

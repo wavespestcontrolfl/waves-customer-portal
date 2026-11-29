@@ -79,6 +79,10 @@ describe('travelGapArrivalGraceMinutes gate and clamp rules', () => {
     process.env.GATE_SLOT_TRAVEL_GAP = 'false';
     expect(travelGapArrivalGraceMinutes()).toBe(0);
 
+    setPlanGraceEnv('120');
+    process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'false';
+    expect(travelGapArrivalGraceMinutes()).toBe(0);
+
     setPlanGraceEnv('0');
     expect(travelGapArrivalGraceMinutes()).toBe(0);
   });
@@ -266,5 +270,62 @@ describe('findAvailableSlots + findConflictingVisits commit safety under plan-mo
       travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45, allowArrivalGrace: true },
     });
     expect(lateConflicts.map((c) => c.id)).toEqual(['stop-b']);
+  });
+
+  test('unassigned stops NEVER receive travel-gap grace in offer packing or commit verification', async () => {
+    const withUnassignedStopB = [
+      ROWS[0],
+      { ...ROWS[1], id: 'stop-unassigned', technician_id: null },
+    ];
+    setupMockDb(withUnassignedStopB);
+
+    expect(travelGapViolation(
+      { startMin: 10 * 60, endMin: 11 * 60, windowMinutes: 60, expectedMinutes: 45, lat: 27.5800, lng: -82.4500 },
+      { startMin: 11 * 60, endMin: 12 * 60, windowMinutes: 60, expectedMinutes: 30, lat: 27.5420, lng: -82.4000, technician_id: null },
+      { arrivalGraceMinutes: 120, technicianId: 'tech-1', requireAssignedTech: true },
+    )).not.toBeNull();
+
+    const offered = await findAvailableSlots({
+      lat: 27.5800, lng: -82.4500, durationMinutes: 60,
+      dateFrom: DATE, dateTo: DATE, includeWeekends: true, includeBlackoutDates: true,
+      bufferMinutes: 15, packEnds: true, expectedMinutes: 45,
+      dayStartHour: 8, dayEndHour: 18,
+    });
+    expect(offered.slots.some((s) => s.start_time === '10:00')).toBe(false);
+
+    const loadSpy = jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({ stub: true });
+    jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({ feasible: true });
+
+    const conflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: { lat: 27.5800, lng: -82.4500, expectedMinutes: 45, allowArrivalGrace: true },
+    });
+    expect(conflicts.map((c) => c.id)).toEqual(['stop-unassigned']);
+    expect(loadSpy).not.toHaveBeenCalled();
+  });
+
+  test('threads prospectiveService (service_type + combined_services) into route grace verification', async () => {
+    setupMockDb(ROWS);
+    const loadSpy = jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockResolvedValue({ stub: true });
+    jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockReturnValue({ feasible: true });
+
+    const conflicts = await findConflictingVisits({
+      db, date: DATE, windowStart: '10:00', windowEnd: '11:00', technicianId: 'tech-1',
+      travel: {
+        lat: 27.5800,
+        lng: -82.4500,
+        expectedMinutes: 45,
+        allowArrivalGrace: true,
+        prospectiveService: { service_type: 'Pest Control (Quarterly) Lawn Care', combined_services: true },
+      },
+    });
+    expect(conflicts).toEqual([]);
+    expect(loadSpy).toHaveBeenCalledWith(expect.objectContaining({
+      technicianId: 'tech-1',
+      prospective: expect.objectContaining({
+        service_type: 'Pest Control (Quarterly) Lawn Care',
+        combined_services: true,
+      }),
+    }));
   });
 });
