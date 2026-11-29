@@ -4168,6 +4168,16 @@ function annotateLegacyTermiteBaitRow(row, legacyTermiteBait) {
   return { ...row, legacyTermiteBaitPercentDiscount: true };
 }
 
+function copyAnnotatedRecurringServices(list, legacyTermiteBait) {
+  return Array.isArray(list) ? list.map((svc) => annotateLegacyTermiteBaitRow(svc, legacyTermiteBait)) : [];
+}
+
+function legacyTermiteBaitStampProp(row) {
+  return typeof row?.legacyTermiteBaitPercentDiscount === 'boolean'
+    ? { legacyTermiteBaitPercentDiscount: row.legacyTermiteBaitPercentDiscount }
+    : {};
+}
+
 function withLegacyTermiteBaitFlag(services, estData) {
   if (!Array.isArray(services) || !services.length) return services;
   if (savedLegacyTermiteBaitPercentDiscountSignal(estData).legacyTermiteBaitPercentDiscount !== true) return services;
@@ -4594,9 +4604,7 @@ function recurringServicesWithSupplements(estResult = {}, estData = null) {
   const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(estData || estResult).legacyTermiteBaitPercentDiscount === true;
   const recurring = estResult.recurring || {};
   const resultStats = estResult.results || {};
-  const services = Array.isArray(recurring.services)
-    ? recurring.services.map((svc) => annotateLegacyTermiteBaitRow(svc, legacyTermiteBait))
-    : [];
+  const services = copyAnnotatedRecurringServices(recurring.services, legacyTermiteBait);
   const indexByKey = new Map();
   services.forEach((svc, index) => {
     const key = recurringServiceKey(svc);
@@ -4694,9 +4702,7 @@ function recurringServicesWithSupplements(estResult = {}, estData = null) {
         discountable: key === 'lawn_care' ? true : (isMistingLine ? false : (lineItem.discountable ?? lineItem.discount?.discountable)),
         discountEligible: key === 'lawn_care' ? true : (isMistingLine ? false : lineItem.discountEligible),
         excludeFromPctDiscount: lineItem.excludeFromPctDiscount,
-        ...(typeof lineItem.legacyTermiteBaitPercentDiscount === 'boolean'
-          ? { legacyTermiteBaitPercentDiscount: lineItem.legacyTermiteBaitPercentDiscount }
-          : {}),
+        ...legacyTermiteBaitStampProp(lineItem),
         // Billing-unit marker (2026-08-29): new rodent bait lines bill per
         // application; legacy lines never carry it and stay monthly-billed.
         ...(item.perApplicationBilled === true ? { perApplicationBilled: true } : {}),

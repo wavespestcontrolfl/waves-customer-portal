@@ -2265,6 +2265,7 @@ const {
   stampFrozenCapsOnly,
   termiteBaitPctExcludedOnStoredRow,
   stampTermiteBaitPctExclusion,
+  copyTermiteBaitPctExclusion,
   hasPricingRegimeMarker,
   clearPricingRegimeMarker,
   frozenCapsFromRow,
@@ -22076,7 +22077,7 @@ async function reconcileRecurringSeriesVisitCount(trx, {
     // comment for why this lets a LATER extension of this same row tell a
     // null primary apart from a legacy/unstructured one.
     if (discountStackingLive()) stampPricingRegimeMarker(data, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
-    if (termiteBaitPctExcludedOnStoredRow(extensionPriceParent)) stampTermiteBaitPctExclusion(data, cols, true);
+    copyTermiteBaitPctExclusion(data, extensionPriceParent, cols);
     if (occupancyGuard) {
       await guardRecurrenceDestination(trx, {
         lockedDates: occupancyGuard.lockedDates,
@@ -22525,7 +22526,7 @@ async function extendSeriesOnceLocked(conn, parent, parentId, cols, svcLike, opt
       // Pricing-regime provenance — see restackStoredVisitFinancials's
       // own comment.
       if (discountStackingLive()) stampPricingRegimeMarker(nextData, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
-      if (termiteBaitPctExcludedOnStoredRow(extensionPriceParent)) stampTermiteBaitPctExclusion(nextData, cols, true);
+      copyTermiteBaitPctExclusion(nextData, extensionPriceParent, cols);
       // Extension rows keep invoice-on-complete stamping — sibling-
       // resolved so the freshest office billing intent wins (see
       // resolveSeriesCreateInvoiceOnComplete). Without it a
@@ -30849,7 +30850,7 @@ async function runRecurringAlertAction(conn, { idParam, action, count, adminUser
         // Pricing-regime provenance — see restackStoredVisitFinancials's
         // own comment.
         if (discountStackingLive()) stampPricingRegimeMarker(data, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
-    if (termiteBaitPctExcludedOnStoredRow(extensionPriceParent)) stampTermiteBaitPctExclusion(data, cols, true);
+    copyTermiteBaitPctExclusion(data, extensionPriceParent, cols);
         if (cols.appointment_type) data.appointment_type = classifyAppointmentTag(childIdentity.service_type);
         if (cols.create_invoice_on_complete && seriesCioc !== undefined) data.create_invoice_on_complete = seriesCioc;
         if (cols.skip_weekends) data.skip_weekends = skipParentStamp;
@@ -30948,7 +30949,7 @@ async function runRecurringAlertAction(conn, { idParam, action, count, adminUser
         // Pricing-regime provenance — see restackStoredVisitFinancials's
         // own comment.
         if (discountStackingLive()) stampPricingRegimeMarker(data, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
-    if (termiteBaitPctExcludedOnStoredRow(extensionPriceParent)) stampTermiteBaitPctExclusion(data, cols, true);
+    copyTermiteBaitPctExclusion(data, extensionPriceParent, cols);
         if (cols.appointment_type) data.appointment_type = classifyAppointmentTag(childIdentity.service_type);
         if (cols.create_invoice_on_complete && seriesCioc !== undefined) data.create_invoice_on_complete = seriesCioc;
         if (cols.skip_weekends) data.skip_weekends = skipParentStamp;
@@ -31607,6 +31608,7 @@ router._test = {
   stampFrozenCapsOnly,
   termiteBaitPctExcludedOnStoredRow,
   stampTermiteBaitPctExclusion,
+  copyTermiteBaitPctExclusion,
   hasPricingRegimeMarker,
   clearPricingRegimeMarker,
   frozenCapsFromRow,

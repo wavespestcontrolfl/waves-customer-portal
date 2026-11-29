@@ -201,6 +201,10 @@ function stampTermiteBaitPctExclusion(target, cols, excluded = true) {
   target[PRICING_REGIME_COLUMN] = Object.keys(rest).length ? rest : null;
 }
 
+function copyTermiteBaitPctExclusion(target, source, cols) {
+  if (termiteBaitPctExcludedOnStoredRow(source)) stampTermiteBaitPctExclusion(target, cols, true);
+}
+
 function stampPricingRegimeMarker(target, cols, caps = null) {
   if (!target || !cols?.[PRICING_REGIME_COLUMN]) return;
   const existing = parsePricingProvenanceValue(target[PRICING_REGIME_COLUMN]);
@@ -447,6 +451,7 @@ module.exports = {
   stampFrozenCapsOnly,
   termiteBaitPctExcludedOnStoredRow,
   stampTermiteBaitPctExclusion,
+  copyTermiteBaitPctExclusion,
   hasPricingRegimeMarker,
   clearPricingRegimeMarker,
   frozenCapsFromRow,

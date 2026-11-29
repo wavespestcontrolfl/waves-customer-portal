@@ -2412,6 +2412,14 @@ function guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData
   }
 }
 
+function isTermiteBaitSaveRow(row) {
+  if (!isPlainRecord(row)) return false;
+  const key = String(row.service || row.key || '').trim().toLowerCase();
+  if (key === 'termite_bait') return true;
+  const name = String(row.name || row.label || row.displayName || '').trim().toLowerCase();
+  return name.includes('termite') && name.includes('bait');
+}
+
 function termiteBaitRowsInEstimateSave(estimateData) {
   if (!isPlainRecord(estimateData)) return [];
   const containers = [estimateData.result, estimateData.engineResult, estimateData].filter(isPlainRecord);
@@ -2419,14 +2427,18 @@ function termiteBaitRowsInEstimateSave(estimateData) {
   for (const c of containers) {
     for (const list of [c.lineItems, c.recurring?.services]) {
       for (const row of Array.isArray(list) ? list : []) {
-        if (!isPlainRecord(row)) continue;
-        const key = String(row.service || row.key || '').trim().toLowerCase();
-        const name = String(row.name || row.label || row.displayName || '').trim().toLowerCase();
-        if (key === 'termite_bait' || (name.includes('termite') && name.includes('bait'))) out.push(row);
+        if (isTermiteBaitSaveRow(row)) out.push(row);
       }
     }
   }
   return out;
+}
+
+function discountableRecurringRowAnnual(svc) {
+  if (!isPlainRecord(svc) || isTermiteBaitSaveRow(svc)) return 0;
+  if (svc.discountable === false || svc.waveGuardDiscountEligible === false || svc.excludeFromPctDiscount === true) return 0;
+  const annual = Number(svc.annual ?? svc.ann ?? (Number(svc.mo ?? svc.monthly) * 12));
+  return Number.isFinite(annual) && annual > 0 ? annual : 0;
 }
 
 function recurringContainerDiscountsTermiteBait(container) {
@@ -2434,21 +2446,9 @@ function recurringContainerDiscountsTermiteBait(container) {
   const pct = Number(rec?.discount);
   const savings = Number(rec?.savings);
   if (!(pct > 0) || !(savings > 0) || !Array.isArray(rec?.services)) return false;
-  let hasBait = false;
-  let otherEligibleAnnual = 0;
-  for (const svc of rec.services) {
-    if (!isPlainRecord(svc)) continue;
-    const key = String(svc.service || svc.key || '').trim().toLowerCase();
-    const name = String(svc.name || svc.label || svc.displayName || '').trim().toLowerCase();
-    const isBait = key === 'termite_bait' || (name.includes('termite') && name.includes('bait'));
-    if (isBait) { hasBait = true; continue; }
-    if (svc.discountable === false || svc.waveGuardDiscountEligible === false || svc.excludeFromPctDiscount === true) continue;
-    const annual = Number(svc.annual ?? svc.ann ?? (Number(svc.mo ?? svc.monthly) * 12));
-    if (Number.isFinite(annual) && annual > 0) otherEligibleAnnual += annual;
-  }
-  if (!hasBait) return false;
-  const maxOtherSavings = otherEligibleAnnual * (pct / 100);
-  return savings - maxOtherSavings > 0.05;
+  if (!rec.services.some(isTermiteBaitSaveRow)) return false;
+  const otherEligibleAnnual = rec.services.reduce((sum, svc) => sum + discountableRecurringRowAnnual(svc), 0);
+  return savings - (otherEligibleAnnual * (pct / 100)) > 0.05;
 }
 
 function saveClaimsRetiredTermiteBaitPctDiscount(estimateData) {
