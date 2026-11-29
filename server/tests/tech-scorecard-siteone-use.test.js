@@ -211,6 +211,18 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
+                service_type: 'Mosquito Treatment - IGR',
+                product_id: 'prod-igr',
+                product_name: 'Tekko Pro',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '3.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '1',
+                usage_unit: 'fl_oz',
+                usage_per_1000sf: '0.2', // 0.2 * 10 = 2 fl_oz on 10,000 sq ft lot
+                notes: null,
+              },
+              {
                 service_type: 'Flea & Tick Treatment',
                 product_id: 'prod-antapex',
                 product_name: 'Antapex WSG',
@@ -253,6 +265,7 @@ describe('tech-scorecard-siteone-use', () => {
             rows: [
               { product_id: 'prod-1', unit: 'gal', bought_qty: '7.28', buy_count: 2 },
               { product_id: 'prod-2', unit: 'fl_oz', bought_qty: '5', buy_count: 1 },
+              { product_id: 'prod-igr', unit: 'fl_oz', bought_qty: '2', buy_count: 1 },
               { product_id: 'prod-antapex', unit: 'g', bought_qty: '10', buy_count: 1 },
               { product_id: 'prod-trelona', unit: 'each', bought_qty: '16', buy_count: 1 },
             ],
@@ -266,6 +279,8 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
       expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
+      // Composite mosquito program includes both barrier and IGR components
+      expect(res.products.find((p) => p.productId === 'prod-igr').expectedQty).toBe(2);
       // Only initial flea visit counts once-per-package Antapex (10 g, not 20 g)
       expect(res.products.find((p) => p.productId === 'prod-antapex').expectedQty).toBe(10);
       // Station item-count unit converts cleanly to catalog 'each'

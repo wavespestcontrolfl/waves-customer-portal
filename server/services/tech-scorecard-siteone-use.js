@@ -323,16 +323,40 @@ function areaForVisit(visit, serviceKey) {
   return Number(visit.home_sqft || 0);
 }
 
+const COMPOSITE_SERVICE_KEYS = new Set(['mosquito', 'one_time_mosquito']);
+
+function resolveCompositeMappings(labels, usageByLabel) {
+  const combined = [];
+  const seen = new Set();
+  for (const label of labels) {
+    const rows = usageByLabel.get(String(label).toLowerCase()) || [];
+    for (const row of rows) {
+      const pid = String(row.product_id);
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      combined.push(row);
+    }
+  }
+  return combined;
+}
+
 /**
  * Resolve a non-lawn (pest/structural/mosquito/tree-shrub) visit's catalog service name / key
  * to its service_product_usage rows:
- * 1) exact lowercase match, 2) trailing " Service" stripped, 3) SERVICE_MAP[key].serviceTypes.
+ * 1) composite mosquito programs combine all component labels (barrier + IGR),
+ * 2) exact lowercase match, 3) trailing " Service" stripped, 4) SERVICE_MAP[key].serviceTypes.
  * Lawn visits are excluded here because W-2 techs are pest-only under the service-line split
  * and lawn dosing depends on waveguard-plan-engine.js (nutrient targets, shade gates, blackouts).
  */
 function resolveUsageRowsForVisit(visit, usageByLabel) {
   const serviceKey = resolveServiceKey(visit);
   if (isLawnServiceKey(serviceKey)) return [];
+
+  const mapEntry = serviceKey ? SERVICE_MAP[serviceKey] : null;
+  if (mapEntry && COMPOSITE_SERVICE_KEYS.has(serviceKey)) {
+    const composite = resolveCompositeMappings(mapEntry.serviceTypes, usageByLabel);
+    if (composite.length) return composite;
+  }
 
   const rawName = String(visit.service_type || '').trim();
   const exact = usageByLabel.get(rawName.toLowerCase());
@@ -344,7 +368,6 @@ function resolveUsageRowsForVisit(visit, usageByLabel) {
     if (strippedMatch) return strippedMatch;
   }
 
-  const mapEntry = serviceKey ? SERVICE_MAP[serviceKey] : null;
   if (!mapEntry) return [];
   for (const label of mapEntry.serviceTypes) {
     const found = usageByLabel.get(String(label).toLowerCase());
