@@ -19,6 +19,7 @@
 // don't get the 429 grace path. Migrate as touched.
 
 import { countRequestWait } from '../lib/portalVersion';
+import { handleAdminUnauthorized } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const MAX_RETRIES = 1;
@@ -67,6 +68,7 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
   let attempt = 0;
    
   while (true) {
+    const sentToken = localStorage.getItem('waves_admin_token') || '';
     const r = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers: {
@@ -78,7 +80,7 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     });
 
     if (r.status === 401) {
-      if (redirectOn401) window.location.href = adminLoginUrl(window.location);
+      if (redirectOn401) handleAdminUnauthorized(sentToken);
       const err = new Error('Session expired');
       err.status = 401;
       err.code = 'UNAUTHENTICATED';

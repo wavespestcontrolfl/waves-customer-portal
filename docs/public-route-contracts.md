@@ -8032,7 +8032,15 @@ signInRequired }` with no session. The native WavesPay app (`ios/WavesPay`,
 older WavesPay build cannot sign an enrolled account in. A session that signed
 in with a recovery code carries `mfaRecoveryUntil` (30 minutes out; a password
 change keeps it, never extends it) and until then may replace the
-authenticator without a second code. The `/mfa*` self-service
+authenticator without a second code. A Google-only account (no password) proves
+it is the owner of a session by a fresh Google sign-in instead: the public
+`/google/finish` answer, and `POST /login/mfa` when its challenge began with Google,
+carry `googleAuthAt` (the sign-in time, in seconds) in the access token, and for ten minutes after it that account may set up,
+replace or turn off two-step verification without a password; with a stale or absent
+claim the server asks for the password or a fresh Google sign-in, and a password
+account never uses it. An ordinary `POST /logout` disconnects only the live sockets opened with
+the departing token, while `/logout-all` and credential changes still disconnect
+every socket for the account. The `/mfa*` self-service
 routes require the staff bearer, are fenced on the session's credential
 version, and 404 while the gate is off. OAuth callbacks validate a one-time `state` nonce, never bearer (see
 the AGENTS.md admin OAuth rule).

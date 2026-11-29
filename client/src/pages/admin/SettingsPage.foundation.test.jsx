@@ -816,4 +816,105 @@ describe("Feature gates flip switch", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
+
+  it("requires explicit blackout override checkbox + reason when an ET blackout window is active", async () => {
+    fetch.mockImplementation(async (url, options = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path === "/admin/settings/gates") return response({ gates, flipAvailable: true });
+      if (path === "/admin/settings/gates/GATE_SYNTH_FLIP/preview") return response({
+        gate: "GATE_SYNTH_FLIP", description: "Synthetic gate.", currentValue: "unset", newValue: "true",
+        redeployNotice: "The portal restarts briefly.", customerFacing: false, prerequisites: [], requireTypedName: false,
+        pendingActionId: "pa-blk",
+        blackoutWindow: { active: true, key: "night_dispatch", label: "3:50–4:20 AM ET daily" },
+      });
+      if (path === "/admin/settings/gates/GATE_SYNTH_FLIP/commit") {
+        return response({ success: true, gate: "GATE_SYNTH_FLIP", value: "true", redeployNotice: "Restarting." });
+      }
+      return response(fixtureFor(url, options));
+    });
+    mount("gates");
+    fireEvent.click(await screen.findByRole("switch", { name: "Turn on GATE_SYNTH_FLIP" }));
+    expect(await screen.findByText(/Production restart blackout window active \(3:50–4:20 AM ET daily\)/)).toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Turn on" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Override blackout window/ }));
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Override reason/), { target: { value: "Emergency rollback" } });
+    expect(confirm).not.toBeDisabled();
+    fireEvent.click(confirm);
+    expect(await screen.findByText(/GATE_SYNTH_FLIP is now true/)).toBeInTheDocument();
+    const commit = fetch.mock.calls.find(([url]) => String(url).endsWith("/GATE_SYNTH_FLIP/commit"));
+    expect(JSON.parse(commit[1].body)).toEqual({
+      pendingActionId: "pa-blk",
+      confirmName: "",
+      overrideBlackout: true,
+      overrideReason: "Emergency rollback",
+    });
+  });
+});
+
+describe("Settings hardening (Track 3)", () => {
+  it("displays current main office phone (941) 297-5749 and hides Change password for Google-only hires", async () => {
+    const adminFixture = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => (
+      String(url).replace(/^\/api/, "") === "/admin/auth/me"
+        ? response({
+          id: "g-hire", name: "Google Hire", email: "hire@example.invalid", role: "technician",
+          hasPassword: false, googleOnly: true, twoStep: { enabled: false },
+        })
+        : adminFixture(url, options)
+    ));
+    mount("general");
+    expect(await screen.findByText("(941) 297-5749")).toBeInTheDocument();
+    expect(screen.queryByText("(941) 318-7612")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Change password/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Two-step sign-in: Off/ })).toBeInTheDocument();
+  });
+
+  it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      mount("operating-costs");
+      fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
+      confirmSpy.mockReturnValue(true);
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      expect(await screen.findByText("Company info")).toBeInTheDocument();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("shows GBP OAuth error banner and strips OAuth query params via history.replaceState", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    window.history.pushState({}, "", "/admin/settings?tab=integrations&gbpOAuth=error&linkedinOAuth=success");
+    try {
+      mount("integrations");
+      expect(await screen.findByText(/Google Business Profile connection didn't complete/)).toBeInTheDocument();
+      expect(screen.getByText(/LinkedIn connected\./)).toBeInTheDocument();
+      expect(replaceSpy).toHaveBeenCalled();
+      expect(window.location.search).toBe("?tab=integrations");
+    } finally {
+      replaceSpy.mockRestore();
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("clears token and redirects to /admin/login preserving ?next= on 401", async () => {
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => "expired-token", removeItem, length: 0, key: () => null });
+    const prevHref = window.location.href;
+    const loc = { pathname: "/admin/settings", search: "?tab=gates", hash: "", href: prevHref };
+    vi.stubGlobal("location", loc);
+    fetch.mockImplementation(async (url, options = {}) => (
+      String(url).replace(/^\/api/, "") === "/admin/auth/me"
+        ? response({ error: "Expired" }, 401)
+        : response(fixtureFor(url, options))
+    ));
+    mount("gates");
+    await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
+    expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings?tab=gates")}`);
+  });
 });

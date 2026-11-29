@@ -30,8 +30,10 @@ const db = require('../models/db');
 const staffMfa = require('../services/staff-mfa');
 const { adminAuthenticate, verifyStaffBearer } = require('../middleware/admin-auth');
 const {
-  changePassword, login, loginMfa, mfaConfirm, mfaDisable, mfaRegenerateRecoveryCodes, mfaSetup, resetPassword,
+  changePassword, login, loginMfa, logout, logoutAll, mfaConfirm, mfaDisable, mfaRegenerateRecoveryCodes, mfaSetup, resetPassword,
 } = require('../routes/admin-auth')._handlers;
+const adminAuthRouter = require('../routes/admin-auth');
+const meHandler = adminAuthRouter.stack.find((l) => l.route?.path === '/me').route.stack.at(-1).handle;
 const { loginMfaPreParserGuard } = require('../middleware/staff-mfa-guard');
 
 const SECRET = 'test-secret';
@@ -76,6 +78,7 @@ function response() {
     statusCode: 200,
     body: null,
     cookie: jest.fn(),
+    clearCookie: jest.fn(),
     set: jest.fn(),
     status(code) { this.statusCode = code; return this; },
     json(body) { this.body = body; return this; },
@@ -467,7 +470,7 @@ describe('adminAuthenticate and verifyStaffBearer', () => {
     const blocked = await run(authed(bare, {}, '/kb'));
     expect(blocked.res.statusCode).toBe(403);
     expect(blocked.res.body.code).toBe('MFA_ENROLLMENT_REQUIRED');
-    for (const path of ['/auth/me', '/auth/mfa', '/auth/mfa/totp/setup', '/auth/mfa/totp/confirm']) {
+    for (const path of ['/auth/me', '/auth/mfa', '/auth/mfa/totp/setup', '/auth/mfa/totp/confirm', '/auth/logout', '/auth/logout-all']) {
       const { next } = await run(authed(bare, {}, path));
       expect(next).toHaveBeenCalled();
     }
@@ -475,13 +478,103 @@ describe('adminAuthenticate and verifyStaffBearer', () => {
     expect(disable.res.statusCode).toBe(403);
   });
 
-  test('enforce plus a forced password change: the change runs first, then enrollment', async () => {
+  test('enforce plus a forced password change: the change runs first, then enrollment (logout always allowed)', async () => {
     process.env.GATE_ADMIN_MFA = 'true';
     process.env.GATE_ADMIN_MFA_ENFORCE = 'true';
     const rotating = staffRow({ must_change_password: true });
     expect((await run(authed(rotating, {}, '/auth/change-password'))).next).toHaveBeenCalled();
+    expect((await run(authed(rotating, {}, '/auth/logout'))).next).toHaveBeenCalled();
+    expect((await run(authed(rotating, {}, '/auth/logout-all'))).next).toHaveBeenCalled();
     const setup = await run(authed(rotating, {}, '/auth/mfa/totp/setup'));
     expect(setup.res.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+  });
+});
+
+describe('staff /logout, /logout-all, and Google-only MFA', () => {
+  test('POST /logout clears HttpOnly waves_staff_device cookie with matching options and disconnects sockets', async () => {
+    const res = await invoke(logout, { technician: staffRow(), technicianId: 'tech-1', staffToken: { iat: 100, exp: 200 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(res.clearCookie).toHaveBeenCalledWith('waves_staff_device', expect.objectContaining({
+      httpOnly: true,
+      sameSite: 'strict',
+      path: '/api/admin/auth/google',
+    }));
+    expect(res.clearCookie).toHaveBeenCalledWith('waves_admin', expect.objectContaining({
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+    }));
+    expect(require('../sockets').disconnectStaffSockets).toHaveBeenCalledWith('tech-1', 'staff_logout', { issuedAt: 100000, expiresAt: 200000 });
+  });
+
+  test('POST /logout-all increments auth_token_version, deactivates push subscriptions, clears cookies, and disconnects sockets', async () => {
+    const row = staffRow({ auth_token_version: 3 });
+    const updateQb = builder({ returning: [{ ...row, auth_token_version: 4 }] });
+    db.transaction = jest.fn(async (fn) => {
+      const trx = jest.fn(() => updateQb);
+      trx.raw = jest.fn(async () => undefined);
+      trx.fn = { now: () => 'now()' };
+      return fn(trx);
+    });
+    const res = await invoke(logoutAll, {
+      technician: row,
+      technicianId: 'tech-1',
+      staffToken: { type: 'access', tokenVersion: 3 },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(updateQb.update).toHaveBeenCalledWith(expect.objectContaining({ auth_token_version: 4 }));
+    expect(require('../services/push-notifications').deactivateStaffUser).toHaveBeenCalledWith('tech-1', expect.any(Function));
+    expect(res.clearCookie).toHaveBeenCalledWith('waves_staff_device', expect.objectContaining({ path: '/api/admin/auth/google' }));
+    expect(require('../sockets').disconnectStaffSockets).toHaveBeenCalledWith('tech-1', 'logout_all');
+  });
+
+  test('GET /me exposes hasPassword and googleOnly without altering POST /login response shape', async () => {
+    const googleHire = staffRow({ password_hash: null, google_only_login_at: new Date('2026-11-01T12:00:00Z') });
+    const res = await invoke(meHandler, { technician: googleHire, staffToken: { googleAuthAt: Math.floor(Date.now() / 1000) } });
+    expect(res.body.hasPassword).toBe(false);
+    expect(res.body.googleOnly).toBe(true);
+
+    const passwordUser = staffRow({ password_hash: '$2a$12$hash', google_only_login_at: null });
+    const res2 = await invoke(meHandler, { technician: passwordUser, staffToken: {} });
+    expect(res2.body.hasPassword).toBe(true);
+    expect(res2.body.googleOnly).toBe(false);
+  });
+
+  test('Google-only hire enrolls and disables MFA with a fresh Google sign-in claim; stale or missing claim gets 403 GOOGLE_REAUTH_REQUIRED', async () => {
+    process.env.GATE_ADMIN_MFA = 'true';
+    const googleHire = staffRow({ password_hash: null, google_only_login_at: new Date('2026-11-01T12:00:00Z'), role: 'technician' });
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // Missing googleAuthAt → 403 GOOGLE_REAUTH_REQUIRED
+    let res = await invoke(mfaSetup, { technician: googleHire, staffToken: {}, body: {} });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('GOOGLE_REAUTH_REQUIRED');
+    expect(staffMfa.startSetup).not.toHaveBeenCalled();
+
+    // Stale googleAuthAt (15 minutes ago) → 403 GOOGLE_REAUTH_REQUIRED
+    res = await invoke(mfaSetup, { technician: googleHire, staffToken: { googleAuthAt: nowSec - 900 }, body: {} });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('GOOGLE_REAUTH_REQUIRED');
+
+    // Fresh googleAuthAt (60 seconds ago) → succeeds without currentPassword
+    staffMfa.startSetup.mockResolvedValueOnce({ ok: true, method: null, secret: 'G-SECRET', otpauthUrl: 'otpauth://totp/g' });
+    res = await invoke(mfaSetup, { technician: googleHire, staffToken: { googleAuthAt: nowSec - 60 }, body: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ secret: 'G-SECRET', otpauthUrl: 'otpauth://totp/g', expiresInMinutes: 15 });
+
+    // Disable with fresh googleAuthAt + TOTP code succeeds without currentPassword
+    const enrolledGoogle = { ...googleHire, mfa_enabled_at: new Date() };
+    staffMfa.disable.mockResolvedValueOnce({ ok: true, technician: { ...googleHire, auth_token_version: 4 } });
+    res = await invoke(mfaDisable, {
+      technician: enrolledGoogle,
+      staffToken: { mfa: true, googleAuthAt: nowSec - 60 },
+      body: { code: '123456' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(jwt.verify(res.body.token, SECRET).googleAuthAt).toBe(nowSec - 60);
   });
 });
 

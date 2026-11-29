@@ -111,7 +111,7 @@ function staffUser(tech) {
 // after a Google sign-in from a device that passed the code before
 // (GATE_ADMIN_MFA); the claim is omitted otherwise, so gate-off tokens are
 // unchanged.
-function mintStaffTokens(tech, { mfa = false, mfaRecoveryUntil = null } = {}) {
+function mintStaffTokens(tech, { mfa = false, mfaRecoveryUntil = null, googleAuthAt = null } = {}) {
   const tokenVersion = staffTokenVersion(tech);
   return {
     token: jwt.sign({
@@ -124,6 +124,9 @@ function mintStaffTokens(tech, { mfa = false, mfaRecoveryUntil = null } = {}) {
       // Epoch seconds until which this recovery-code session may replace a
       // lost authenticator without a second code (staff-mfa.js).
       ...(mfa && Number.isFinite(mfaRecoveryUntil) ? { mfaRecoveryUntil } : {}),
+      // Epoch seconds when Google OAuth verified this session (used by
+      // Google-only staff hires who have no password to manage two-step MFA).
+      ...(Number.isFinite(googleAuthAt) ? { googleAuthAt } : {}),
     }, config.jwt.secret, { expiresIn: '30d' }),
     refreshToken: jwt.sign({
       technicianId: tech.id,
@@ -153,6 +156,15 @@ async function rejectInvalidCredentials(res, startedAt) {
 // previewing estimates). 2-year expiry; refreshed on every /login + /me
 // hit so an active admin's marker keeps rolling forward.
 const ADMIN_MARKER_MAX_AGE_MS = 2 * 365 * 24 * 60 * 60 * 1000; // 2y
+function adminMarkerCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+  };
+}
+
 function setAdminMarkerCookie(res, technicianId) {
   const token = jwt.sign(
     { kind: 'admin_marker', sub: technicianId },
@@ -160,12 +172,15 @@ function setAdminMarkerCookie(res, technicianId) {
     { expiresIn: '730d' },
   );
   res.cookie('waves_admin', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    ...adminMarkerCookieOptions(),
     maxAge: ADMIN_MARKER_MAX_AGE_MS,
-    path: '/',
   });
+}
+
+function clearAdminMarkerCookie(res) {
+  if (typeof res.clearCookie === 'function') {
+    res.clearCookie('waves_admin', adminMarkerCookieOptions());
+  }
 }
 
 // Remembered device for Sign in with Google (owner 2026-11-02, option A): a
@@ -178,6 +193,15 @@ function setAdminMarkerCookie(res, technicianId) {
 const DEVICE_COOKIE = 'waves_staff_device';
 const DEVICE_TRUST_TYPE = 'staff_device_trust';
 const DEVICE_TRUST_DAYS = 90;
+
+function deviceCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/api/admin/auth/google',
+  };
+}
 
 function deviceTrustClaims(tech) {
   return {
@@ -194,12 +218,15 @@ function rememberDevice(res, tech) {
     { expiresIn: `${DEVICE_TRUST_DAYS}d` },
   );
   res.cookie(DEVICE_COOKIE, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    ...deviceCookieOptions(),
     maxAge: DEVICE_TRUST_DAYS * 24 * 60 * 60 * 1000,
-    path: '/api/admin/auth/google',
   });
+}
+
+function clearDeviceCookie(res) {
+  if (typeof res.clearCookie === 'function') {
+    res.clearCookie(DEVICE_COOKIE, deviceCookieOptions());
+  }
 }
 
 function deviceRemembered(req, tech) {
@@ -276,6 +303,7 @@ async function login(req, res, next) {
 // here, or Google through /google/finish).
 async function respondWithStaffSession(req, res, tech, { viaGoogle = false } = {}) {
   const enrolled = adminMfaLive() && staffMfa.mfaEnabled(tech);
+  const googleAuthAt = viaGoogle ? Math.floor(Date.now() / 1000) : null;
   // A Google sign-in from a remembered device counts as the code and its
   // session carries the two-step mark (owner 2026-11-02, option A).
   const rememberedGoogle = viaGoogle && enrolled && deviceRemembered(req, tech);
@@ -292,11 +320,12 @@ async function respondWithStaffSession(req, res, tech, { viaGoogle = false } = {
         technicianId: tech.id,
         type: MFA_CHALLENGE_TYPE,
         tokenVersion: staffTokenVersion(tech),
+        ...(googleAuthAt ? { googleAuthAt } : {}),
       }, config.jwt.secret, { expiresIn: MFA_CHALLENGE_TTL }),
     });
   }
 
-  const { token, refreshToken } = mintStaffTokens(tech, { mfa: rememberedGoogle });
+  const { token, refreshToken } = mintStaffTokens(tech, { mfa: rememberedGoogle, googleAuthAt });
 
   await db('technicians').where({ id: tech.id }).update({ last_login_at: db.fn.now() });
   setAdminMarkerCookie(res, tech.id);
@@ -440,6 +469,7 @@ async function loginMfa(req, res, next) {
     const { token, refreshToken } = mintStaffTokens(tech, {
       mfa: true,
       mfaRecoveryUntil: result.method === 'recovery' ? staffMfa.recoveryReplaceDeadline() : null,
+      googleAuthAt: Number.isFinite(claims.googleAuthAt) ? claims.googleAuthAt : null,
     });
     // Best-effort: the code (possibly the last recovery code) is already
     // spent, so a failed timestamp write must not withhold the session.
@@ -468,6 +498,29 @@ async function currentPasswordMatches(tech, currentPassword) {
   return bcrypt.compare(currentPassword, tech.password_hash);
 }
 
+// Re-auth gate for self-service two-step setup / turn-off: password accounts
+// must confirm their current password; Google-only hires (no password by owner
+// ruling) must hold a fresh Google Sign-In proof from the last 10 minutes.
+async function authorizeMfaChange(req, res) {
+  const tech = req.technician;
+  if (staffMfa.isGoogleOnlyStaff(tech)) {
+    if (!staffMfa.hasRecentGoogleAuth(req.staffToken)) {
+      res.status(403).json({
+        error: 'Confirm with Google sign-in to manage two-step sign-in. Sign in with Google again and retry within 10 minutes.',
+        code: 'GOOGLE_REAUTH_REQUIRED',
+      });
+      return false;
+    }
+    return true;
+  }
+  const { currentPassword } = req.body || {};
+  if (!(await currentPasswordMatches(tech, currentPassword))) {
+    res.status(400).json({ error: 'Current password is incorrect' });
+    return false;
+  }
+  return true;
+}
+
 async function mfaStatus(req, res, next) {
   try {
     return res.json(await staffMfa.status(req.technician, req.staffToken));
@@ -475,16 +528,15 @@ async function mfaStatus(req, res, next) {
 }
 
 // Starts (or, with the current code, replaces) an authenticator. Always asks
-// for the account password, so a borrowed session alone cannot bind an
-// authenticator to the account. A session that just signed in with a
-// recovery code (the lost-phone path) may replace it without another code.
+// for fresh account proof (current password, or a recent Google sign-in for
+// Google-only hires), so a borrowed session alone cannot bind an authenticator
+// to the account. A session that just signed in with a recovery code (the
+// lost-phone path) may replace it without another code.
 async function mfaSetup(req, res, next) {
   try {
     const tech = req.technician;
-    const { currentPassword, code } = req.body || {};
-    if (!(await currentPasswordMatches(tech, currentPassword))) {
-      return res.status(400).json({ error: 'Current password is incorrect' });
-    }
+    const { code } = req.body || {};
+    if (!(await authorizeMfaChange(req, res))) return undefined;
     const needsCode = staffMfa.mfaEnabled(tech) && !staffMfa.recoverySessionCanReplace(req.staffToken);
     if (needsCode && (typeof code !== 'string' || !code.trim() || code.length > 64)) {
       return res.status(400).json({ error: 'Enter a code from your current authenticator app to replace it.' });
@@ -498,7 +550,11 @@ async function mfaSetup(req, res, next) {
     // expired or cancelled setup can be retried with the password alone.
     const recoverySession = started.method === 'recovery'
       ? {
-        ...mintStaffTokens(tech, { mfa: true, mfaRecoveryUntil: staffMfa.recoveryReplaceDeadline() }),
+        ...mintStaffTokens(tech, {
+          mfa: true,
+          mfaRecoveryUntil: staffMfa.recoveryReplaceDeadline(),
+          googleAuthAt: staffMfa.hasRecentGoogleAuth(req.staffToken) ? req.staffToken.googleAuthAt : null,
+        }),
         replaceWithoutCode: true,
       }
       : {};
@@ -537,7 +593,10 @@ async function mfaConfirm(req, res, next) {
     // signed out; this session passed the new factor and continues on a
     // fresh two-step token minted from the row the fence wrote.
     disconnectRevokedStaffSessions(tech.id, 'mfa_enrolled');
-    const { token, refreshToken } = mintStaffTokens(tech, { mfa: true });
+    const { token, refreshToken } = mintStaffTokens(tech, {
+      mfa: true,
+      ...(Number.isInteger(req.staffToken?.googleAuthAt) ? { googleAuthAt: req.staffToken.googleAuthAt } : {}),
+    });
     setAdminMarkerCookie(res, tech.id);
     return res.json({ token, refreshToken, user: staffUser(tech), recoveryCodes: result.recoveryCodes });
   } catch (err) { return next(err); }
@@ -561,14 +620,12 @@ async function mfaRegenerateRecoveryCodes(req, res, next) {
 async function mfaDisable(req, res, next) {
   try {
     const tech = req.technician;
-    const { currentPassword, code } = req.body || {};
+    const { code } = req.body || {};
     if (!staffMfa.mfaEnabled(tech)) return res.status(409).json({ error: 'Two-step sign-in is not set up.' });
     if (staffMfa.enrollmentRequired({ ...tech, mfa_enabled_at: null })) {
       return res.status(409).json({ error: 'Two-step sign-in is required for admin accounts. Replace your authenticator instead of turning it off.', code: 'MFA_REQUIRED_FOR_ROLE' });
     }
-    if (!(await currentPasswordMatches(tech, currentPassword))) {
-      return res.status(400).json({ error: 'Current password is incorrect' });
-    }
+    if (!(await authorizeMfaChange(req, res))) return undefined;
     if (typeof code !== 'string' || !code.trim() || code.length > 64) {
       return res.status(400).json({ error: 'Enter the code from your authenticator app.' });
     }
@@ -577,7 +634,9 @@ async function mfaDisable(req, res, next) {
     if (!disabled.ok) return mfaFailureResponse(res, disabled, 400);
     // Every earlier session and device is signed out; this one continues.
     disconnectRevokedStaffSessions(tech.id, 'mfa_disabled');
-    const { token, refreshToken } = mintStaffTokens(disabled.technician);
+    const { token, refreshToken } = mintStaffTokens(disabled.technician, {
+      ...(Number.isInteger(req.staffToken?.googleAuthAt) ? { googleAuthAt: req.staffToken.googleAuthAt } : {}),
+    });
     setAdminMarkerCookie(res, tech.id);
     return res.json({ ok: true, token, refreshToken, user: staffUser(disabled.technician) });
   } catch (err) { return next(err); }
@@ -601,12 +660,13 @@ function canonicalStaffEmailQuery(connection, email) {
     .whereRaw('LOWER(BTRIM(email)) = ?', [email]);
 }
 
-function disconnectRevokedStaffSessions(technicianId, reason) {
+function disconnectRevokedStaffSessions(technicianId, reason, session = null) {
   try {
     // Lazy require avoids coupling route module initialization to Socket.io's
     // server bootstrap. The helper is a no-op before sockets attach.
     const { disconnectStaffSockets } = require('../sockets');
-    disconnectStaffSockets(technicianId, reason);
+    if (session) disconnectStaffSockets(technicianId, reason, session);
+    else disconnectStaffSockets(technicianId, reason);
   } catch (error) {
     logger.error(`[staff-auth] Live-session disconnect failed for technician id=${technicianId} (${error.message})`);
   }
@@ -933,6 +993,48 @@ async function register(req, res, next) {
   }
 }
 
+async function logout(req, res) {
+  clearDeviceCookie(res);
+  clearAdminMarkerCookie(res);
+  // Ordinary sign-out ends only this device's live channel; the account's other
+  // sessions stay valid, so their sockets stay up (logout-all sweeps them all).
+  const token = req.staffToken || {};
+  disconnectRevokedStaffSessions(req.technicianId || req.technician?.id, 'staff_logout', {
+    issuedAt: Number.isInteger(token.iat) ? token.iat * 1000 : null,
+    expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
+  });
+  return res.json({ ok: true });
+}
+
+async function logoutAll(req, res, next) {
+  try {
+    const tech = req.technician;
+    const currentVersion = staffTokenVersion(tech);
+    const updated = await db.transaction(async (trx) => {
+      await trx.raw('LOCK TABLE technicians IN ROW EXCLUSIVE MODE');
+      const [row] = await trx('technicians')
+        .where({ id: tech.id, auth_token_version: currentVersion })
+        .update({
+          auth_token_version: currentVersion + 1,
+          updated_at: trx.fn.now(),
+        })
+        .returning(['id', 'auth_token_version']);
+      if (row) await PushService.deactivateStaffUser(row.id, trx);
+      return row || null;
+    });
+    clearDeviceCookie(res);
+    clearAdminMarkerCookie(res);
+    if (!updated) {
+      return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
+    }
+    disconnectRevokedStaffSessions(updated.id, 'logout_all');
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
+}
+
+router.post('/logout', noStore, adminAuthenticate, logout);
+router.post('/logout-all', noStore, adminAuthenticate, logoutAll);
+
 router.post('/register', adminAuthenticate, requireAdmin, register);
 
 router.get('/me', adminAuthenticate, (req, res) => {
@@ -941,7 +1043,11 @@ router.get('/me', adminAuthenticate, (req, res) => {
   // who were logged in before the cookie was introduced and rolls the
   // 2-year expiry forward on every active session.
   setAdminMarkerCookie(res, t.id);
-  res.json(staffUser(t));
+  res.json({
+    ...staffUser(t),
+    hasPassword: Boolean(t.password_hash),
+    googleOnly: staffMfa.isGoogleOnlyStaff(t),
+  });
 });
 
 module.exports = router;
@@ -955,6 +1061,8 @@ module.exports._handlers = {
   lockStaffAccountMutations,
   login,
   loginMfa,
+  logout,
+  logoutAll,
   mfaConfirm,
   mfaDisable,
   mfaRegenerateRecoveryCodes,
@@ -962,4 +1070,4 @@ module.exports._handlers = {
   register,
   resetPassword,
 };
-module.exports._deviceTrust = { DEVICE_COOKIE, rememberDevice };
+module.exports._deviceTrust = { DEVICE_COOKIE, clearDeviceCookie, deviceCookieOptions, rememberDevice };
