@@ -1305,6 +1305,8 @@ class RelayConversation {
     // card's onConflict is per call_log_id) and would land on the dispatch
     // calendar invisible to the office confirm queue.
     this._bookingRequested = false;
+    this._bookingUnverifiedRequester = false;
+    this._turnCapEnded = false;
     // Built ONCE per session (see the prompt-caching note in _runLoop): the
     // cached prefix is a byte match, so these must not change mid-call.
     this._systemBlocks = null;
@@ -2407,6 +2409,7 @@ class RelayConversation {
     // the loop to consult CLOCK DATA), so it must be true at 2 AM too.
     this.say(this._copy('turnCap'));
     this._ending = true;
+    this._turnCapEnded = true;
     try {
       if (this._endSession) this._endSession({ reason: 'turn_cap', captured: this.leadCaptured });
     } catch (e) {
@@ -2846,7 +2849,10 @@ class RelayConversation {
         }
       },
       bookingRequested: () => this._bookingRequested,
-      markBookingRequested: () => { this._bookingRequested = true; },
+      markBookingRequested: (_id, opts) => {
+        this._bookingRequested = true;
+        if (opts && opts.thirdParty) this._bookingUnverifiedRequester = true;
+      },
       leadId: () => this._leadId,
       noteLeadId: (id) => { if (id) this._leadId = id; },
       // `leadCaptured` does two jobs: it suppresses the hangup capture floor
@@ -4449,41 +4455,11 @@ class RelayConversation {
    * Called strictly from end() after a production ai_handled reconcile. Never throws.
    */
   async _maybeSendPostCallWrapup(dbConn, priorCallerTurns, detachedWrites, fenceOwner) {
-    const callerCtx = this._callerContext || null;
-    const customerId = (callerCtx && callerCtx.customer && callerCtx.customer.id) || null;
-    const isSecondaryContact = Boolean(
-      (customerId && callerCtx.tier !== 'full')
-      || (this._contactFollowUp && Object.keys(this._contactFollowUp).length > 0),
-    );
-    const contactRestricted = this._contactRestricted === true
-      || Boolean(this._contactFollowUp && this._contactFollowUp.restricted === true);
-    const estimatePromise = this._promises.get('send_estimate');
-    await require('./relay-post-call-sms').stageOrDispatchPostCallWrapup({
+    await require('./relay-post-call-sms').stageOrDispatchSessionWrapup(this, {
       db: dbConn,
-      callSid: this.callSid,
-      from: this.from,
-      to: this.to,
-      sandbox: this.sandbox === true,
-      practiceLine: this._practiceLine === true,
-      callerVerified: this._callerVerified === true,
-      accountLookupCompleted: this._contextLookupDone === true,
-      predecessorsComplete: !this._resumedHint || Boolean(this._resume && this._resume.predecessorsComplete),
-      sessionGeneration: (this._resume && this._resume.reconnectMs) || 0,
-      sessionKey: this.sessionKey || null,
-      customerId,
-      isSecondaryContact,
-      contactRestricted,
-      callerTurnCount: this._userTurns.length + priorCallerTurns.length,
-      callerTurns: [...priorCallerTurns, ...this._userTurns],
-      callSummary: this._modelSummary || null,
-      bookingRequested: this._bookingRequested === true,
-      reserviceFiled: this._reserviceFiled === true,
-      estimateQueued: Boolean(estimatePromise && estimatePromise.verdict === true),
-      transferRequested: this._transferRequested === true,
-      pendingWrites: this._inFlightWrites.size > 0 || detachedWrites.length > 0 || Boolean(this._captureFloorWrite),
-      leadCaptured: this.leadCaptured === true && this._floorNoLead !== true && this._noLeadCreated !== true,
-      leadId: this._leadId || null,
-      fence: fenceOwner,
+      priorCallerTurns,
+      detachedWrites,
+      fenceOwner,
     });
   }
 

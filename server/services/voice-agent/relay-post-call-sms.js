@@ -10,16 +10,16 @@
  * or newly captured lead), sends ONE deterministic Waves wrap-up SMS so the caller
  * immediately has a live two-way text thread for photos or follow-up details.
  *
- * Two-event generation-bound completion barrier (handles both event orders safely):
- *   - `stageOrDispatchPostCallWrapup` runs at the end of `RelayConversation.end()`
- *     once the call reconciles to `ai_handled`, validating all session & contact
- *     safeguards and staging `metadata.post_call_sms_wrapup_ready` with `generation`.
- *   - `confirmRelayCompleteForWrapup` runs in `/relay-complete` ONLY when the
- *     Twilio callback confirms `!failed && handoff.reason !== 'transfer' && !sandbox`,
- *     stamping `metadata.relay_complete_confirmed_at` with `{ at, generation }`.
- *   - Both invoke `tryDispatchConfirmedWrapup`, which atomically claims
- *     `metadata.post_call_sms_wrapup_claimed_at` ONLY when BOTH markers exist for
- *     the SAME generation on an `ai_handled`, non-sandbox, non-transferred row.
+ * Security & consent invariants:
+ *   - Both SMS endpoints (`to` recipient and `fromNumber` sender) are derived
+ *     strictly from the Twilio-signed `call_log.from_phone` and `call_log.to_phone`
+ *     columns (validated as NANP +1XXXXXXXXXX), NEVER from WebSocket setup frames.
+ *   - Two-event generation-bound completion barrier (`stageOrDispatchPostCallWrapup`
+ *     in `RelayConversation.end()` + `confirmRelayCompleteForWrapup` in
+ *     `/relay-complete`), both bound to `COALESCE((metadata->>'relay_reconnect_ms')::bigint, 0)`.
+ *   - Contact restrictions, alternate callback numbers, prior-call vetoes, and
+ *     cached line types are checked before staging AND rechecked at dispatch time
+ *     right before provider handoff.
  *
  * Never throws and never logs raw error messages that may carry bound phone numbers.
  */
@@ -48,28 +48,42 @@ const VERBAL_OPT_OUT_OR_NON_SMS_RE = new RegExp(
   'i',
 );
 
+const SPANISH_COMPLAINT_SOURCE = 'queja|cancelar(?:\\s+mi\\s+(?:plan|servicio))?|da[nñ](?:o|ó|aron)|enojad[oa]|molest[oa]|frustrad[oa]';
+const BILLING_TIEBREAK_LABELS = new Set(['a refund/credit demand', 'a dispute over what happened or over billing']);
+let cachedComplaintHoldRe = null;
+
+function complaintHoldRe() {
+  if (cachedComplaintHoldRe) return cachedComplaintHoldRe;
+  const { PEST_COMPLAINT_TIEBREAK } = require('../sms-shadow-drafter');
+  const sharedSources = (Array.isArray(PEST_COMPLAINT_TIEBREAK) ? PEST_COMPLAINT_TIEBREAK : [])
+    .filter((entry) => entry && entry.source && !BILLING_TIEBREAK_LABELS.has(entry.label))
+    .map((entry) => entry.source);
+  cachedComplaintHoldRe = new RegExp(`\\b(?:${[...sharedSources, SPANISH_COMPLAINT_SOURCE].join('|')})\\b`, 'i');
+  return cachedComplaintHoldRe;
+}
+
 // Mirror the 4 SMS hold-switch categories from sms-shadow-drafter.js.
 // While a category's own gate is off, matching caller speech or call summary holds the wrap-up SMS.
 const WRAPUP_HOLD_CATEGORIES = Object.freeze([
   {
     gate: 'GATE_SMS_AGENT_LEGAL',
     code: 'legal',
-    re: /\b(?:lawyer|attorney|sue|suing|lawsuit|legal action|small claims|court|bbb|better business bureau|fdacs complaint|state complaint|report you to|abogado|demanda|demandar)\b/i,
+    match: (text) => /\b(?:lawyer|attorney|sue|suing|lawsuit|legal action|small claims|court|bbb|better business bureau|fdacs complaint|state complaint|report you to|abogado|demanda|demandar)\b/i.test(text),
   },
   {
     gate: 'GATE_SMS_AGENT_BILLING_DISPUTES',
     code: 'billing_dispute',
-    re: /\b(?:dispute|overcharg\w*|double[\s-]?charg\w*|double[\s-]?bill\w*|charg(?:ed|ing)\s+(?:me\s+)?twice|bill(?:ed|ing)\s+(?:me\s+)?twice|wrong\s+(?:amount|charge|price|bill)|incorrect\s+(?:charge|bill|invoice)|unauthorized charge|chargeback|billing error|fraudulent charge|refund|cobraron\s+doble|reembolso)\b/i,
+    match: (text) => /\b(?:dispute|overcharg\w*|double[\s-]?charg\w*|double[\s-]?bill\w*|charg(?:ed|ing)\s+(?:me\s+)?twice|bill(?:ed|ing)\s+(?:me\s+)?twice|wrong\s+(?:amount|charge|price|bill)|incorrect\s+(?:charge|bill|invoice)|unauthorized charge|chargeback|billing error|fraudulent charge|refund|cobraron\s+doble|reembolso)\b/i.test(text),
   },
   {
     gate: 'GATE_SMS_AGENT_CHEMICAL_MEDICAL',
     code: 'chemical_medical',
-    re: /\b(?:allergic reaction|chemical burn|poison(?:ed|ing)?|hospital|emergency room|er visit|doctor|vet(?:erinarian)?\s*visit|sick from|inhaled|swallowed|ingested|exposed\s+to|exposure\s+to|rash from|toxic\w*|nausea|vomiting|dizzy|trouble breathing|(?:ate|eaten|licked|touched|breathed|got into)\s+(?:the\s+|some\s+)?(?:bait|spray|pesticide|chemical|granules|treatment|poison|product|rodenticide)|(?:comi[oó]|trag[oó]|lami[oó]|toc[oó]|inhal[oó]|expuest[oa])\s+(?:el\s+|la\s+|al\s+|a\s+la\s+|los\s+)?(?:cebo|veneno|pesticida|qu[ií]mic\w*|spray|producto|tratamiento)|intoxic\w*|veterinario|reacci[oó]n\s+al[eé]rgica)\b/i,
+    match: (text) => /\b(?:allergic reaction|chemical burn|poison(?:ed|ing)?|hospital|emergency room|er visit|doctor|vet(?:erinarian)?\s*visit|sick from|inhaled|swallowed|ingested|exposed\s+to|exposure\s+to|rash from|toxic\w*|nausea|vomiting|dizzy|trouble breathing|(?:ate|eaten|licked|touched|breathed|got into)\s+(?:the\s+|some\s+)?(?:bait|spray|pesticide|chemical|granules|treatment|poison|product|rodenticide)|(?:comi[oó]|trag[oó]|lami[oó]|toc[oó]|inhal[oó]|expuest[oa])\s+(?:el\s+|la\s+|al\s+|a\s+la\s+|los\s+)?(?:cebo|veneno|pesticida|qu[ií]mic\w*|spray|producto|tratamiento)|intoxic\w*|veterinario|reacci[oó]n\s+al[eé]rgica)\b/i.test(text),
   },
   {
     gate: 'GATE_SMS_AGENT_COMPLAINTS',
     code: 'complaint',
-    re: /\b(?:angry|furious|upset|mad\s+about|unacceptable|terrible\s+service|worst\s+service|dissatisfied|unhappy\s+with|damage(?:d)?\b|broke\s+(?:my|our)|ruined\s+(?:my|our)|complaint|cancel\s+(?:my|our)\s+(?:plan|service)|cancel\s+service|queja|cancelar\s+mi\s+(?:plan|servicio)|da[nñ](?:o|ó|aron))\b/i,
+    match: (text) => complaintHoldRe().test(text),
   },
 ]);
 
@@ -138,10 +152,10 @@ function postCallWrapupEligible(facts = {}) {
   if (facts.transferRequested === true || facts.callerVerified !== true) return false;
   if (facts.accountLookupCompleted !== true || facts.predecessorsComplete === false) return false;
   if (facts.isSecondaryContact === true || facts.contactRestricted === true) return false;
+  if (facts.bookingUnverifiedRequester === true || facts.turnCapEnded === true) return false;
   if (facts.pendingWrites === true) return false;
   if (!(Number(facts.callerTurnCount) >= 1)) return false;
-  if (!resolveWrapupOutcome(facts)) return false;
-  return Boolean(normalizeNorthAmericanPhone(facts.from));
+  return Boolean(resolveWrapupOutcome(facts));
 }
 
 function extractTurnText(turn) {
@@ -165,7 +179,7 @@ function detectBlockedWrapupTopic(facts = {}) {
   if (!combined) return null;
   if (VERBAL_OPT_OUT_OR_NON_SMS_RE.test(combined)) return 'verbal_opt_out';
   for (const cat of WRAPUP_HOLD_CATEGORIES) {
-    if (!isHoldGateOpen(cat.gate) && cat.re.test(combined)) return `held_${cat.code}`;
+    if (!isHoldGateOpen(cat.gate) && cat.match(combined)) return `held_${cat.code}`;
   }
   return null;
 }
@@ -191,7 +205,7 @@ function hasRestrictionInExtractedData(raw) {
 
 function hasAlternateCallbackPhone(row, callerPhone) {
   if (!row) return false;
-  const callerE164 = toE164(callerPhone || '');
+  const callerE164 = normalizeNorthAmericanPhone(callerPhone);
   const leadPhone = toE164(row.phone || '');
   if (leadPhone && callerE164 && leadPhone !== callerE164) return true;
   const raw = row.extracted_data;
@@ -268,6 +282,22 @@ async function dbSkipReason(db, phone, facts) {
   return null;
 }
 
+/**
+ * Derive both SMS endpoints strictly from the Twilio-signed call_log row,
+ * never from the WebSocket setup frame. Returns null if the call row is
+ * absent/sandbox or the caller number is not a valid NANP (+1XXXXXXXXXX) phone.
+ */
+async function loadSignedCallEndpoints(db, callSid) {
+  let q = db('call_log').where('twilio_call_sid', callSid);
+  q = whereNotSandboxCall(q);
+  const row = await q.first('id', 'from_phone', 'to_phone');
+  if (!row) return null;
+  const phone = normalizeNorthAmericanPhone(row.from_phone);
+  if (!phone) return null;
+  const to = normalizeNorthAmericanPhone(row.to_phone);
+  return { phone, to };
+}
+
 async function stageWrapupReady(db, { callSid, fence, readyPayload }) {
   let q = db('call_log').where('twilio_call_sid', callSid);
   q = whereNotSandboxCall(q);
@@ -297,7 +327,7 @@ async function claimConfirmedWrapupSms(db, callSid) {
   const rows = await q.update({
     metadata: db.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CLAIM_STAMP_KEY}', ?::text)`, [new Date().toISOString()]),
     updated_at: new Date(),
-  }, ['id', 'metadata']);
+  }, ['id', 'from_phone', 'to_phone', 'metadata']);
   const claimed = Array.isArray(rows) ? rows[0] : null;
   return claimed || null;
 }
@@ -315,14 +345,13 @@ async function stampWrapupOutcome(db, callSid, status) {
   }
 }
 
-async function dispatchWrapupSms(claim, ready, callSid) {
+async function dispatchWrapupSms(claim, ready, callSid, { phone, fromNumber }) {
   const body = buildWrapupBody(ready.outcome);
   if (!body) return { sent: false, blockedCode: 'COMMS_LINT_FAILED' };
   const { sendCustomerMessage } = require('../messaging/send-customer-message');
-  const fromNumber = toE164(ready.to || '') || undefined;
   const isKnownCustomer = Boolean(ready.customerId);
   return sendCustomerMessage({
-    to: ready.phone,
+    to: phone,
     body,
     channel: 'sms',
     audience: isKnownCustomer ? 'customer' : 'lead',
@@ -349,11 +378,24 @@ async function tryDispatchConfirmedWrapup(db, callSid) {
   if (!claim) return { sent: false, reason: 'waiting_or_claimed' };
   const meta = typeof claim.metadata === 'string' ? JSON.parse(claim.metadata) : (claim.metadata || {});
   const ready = meta && meta[READY_KEY];
-  if (!ready || !ready.phone || !ready.outcome) {
+  const phone = normalizeNorthAmericanPhone(claim.from_phone);
+  const fromNumber = normalizeNorthAmericanPhone(claim.to_phone);
+  if (!ready || !ready.outcome || !phone) {
     await stampWrapupOutcome(db, callSid, 'invalid_payload');
     return { sent: false, reason: 'invalid_payload' };
   }
-  const result = await dispatchWrapupSms(claim, ready, callSid);
+  // Recheck all contact restrictions right before provider handoff in case
+  // staff updated lead preferences or recorded a veto between stage and callback.
+  const dispatchSkip = await dbSkipReason(db, phone, {
+    callSid,
+    customerId: ready.customerId || null,
+    leadId: ready.leadId || null,
+  });
+  if (dispatchSkip) {
+    await stampWrapupOutcome(db, callSid, `skipped:${dispatchSkip}`);
+    return { sent: false, reason: `skipped:${dispatchSkip}` };
+  }
+  const result = await dispatchWrapupSms(claim, ready, callSid, { phone, fromNumber });
   const sent = Boolean(result && result.sent === true);
   const status = sent ? 'sent' : `blocked:${(result && (result.blockedCode || result.code)) || 'unknown'}`;
   await stampWrapupOutcome(db, callSid, status);
@@ -363,9 +405,9 @@ async function tryDispatchConfirmedWrapup(db, callSid) {
 
 /**
  * Called at the end of RelayConversation.end() after a production ai_handled reconcile.
- * Validates all session & contact safeguards, stages ready metadata bound to the
- * current relay generation, and dispatches if /relay-complete already confirmed it.
- * Never throws.
+ * Validates all session & contact safeguards, binds endpoints strictly from the signed
+ * call_log row, stages ready metadata bound to the current relay generation, and
+ * dispatches if /relay-complete already confirmed it. Never throws.
  */
 async function stageOrDispatchPostCallWrapup(facts = {}) {
   try {
@@ -379,14 +421,12 @@ async function stageOrDispatchPostCallWrapup(facts = {}) {
     if (!buildWrapupBody(outcome)) return { sent: false, reason: 'comms_lint_failed' };
 
     const db = facts.db || require('../../models/db');
-    const phone = normalizeNorthAmericanPhone(facts.from);
-    if (!phone) return { sent: false, reason: 'ineligible' };
-    const skip = await dbSkipReason(db, phone, facts);
+    const endpoints = await loadSignedCallEndpoints(db, facts.callSid);
+    if (!endpoints) return { sent: false, reason: 'ineligible' };
+    const skip = await dbSkipReason(db, endpoints.phone, facts);
     if (skip) return { sent: false, reason: skip };
 
     const readyPayload = {
-      phone,
-      to: toE164(facts.to || '') || null,
       outcome,
       customerId: facts.customerId || null,
       leadId: facts.leadId || null,
@@ -400,6 +440,64 @@ async function stageOrDispatchPostCallWrapup(facts = {}) {
     logger.warn(`[voice-relay] post-call wrap-up SMS failed callSid=${maskSid(facts.callSid)} code=${errTag(err)}`);
     return { sent: false, reason: 'error' };
   }
+}
+
+function sessionContactFlags(session, customerId) {
+  const callerCtx = session._callerContext || null;
+  const followUp = session._contactFollowUp || null;
+  const hasFollowUp = Boolean(followUp && Object.keys(followUp).length > 0);
+  const isSecondaryContact = Boolean((customerId && callerCtx && callerCtx.tier !== 'full') || hasFollowUp);
+  const contactRestricted = session._contactRestricted === true || Boolean(followUp && followUp.restricted === true);
+  return { isSecondaryContact, contactRestricted };
+}
+
+function sessionOutcomeFlags(session, detachedWrites) {
+  const estimatePromise = session._promises ? session._promises.get('send_estimate') : null;
+  const pendingWrites = (session._inFlightWrites ? session._inFlightWrites.size > 0 : false)
+    || (Array.isArray(detachedWrites) && detachedWrites.length > 0)
+    || Boolean(session._captureFloorWrite);
+  return {
+    bookingRequested: session._bookingRequested === true,
+    bookingUnverifiedRequester: session._bookingUnverifiedRequester === true,
+    reserviceFiled: session._reserviceFiled === true,
+    estimateQueued: Boolean(estimatePromise && estimatePromise.verdict === true),
+    leadCaptured: session.leadCaptured === true && session._floorNoLead !== true && session._noLeadCreated !== true,
+    pendingWrites,
+  };
+}
+
+function extractSessionWrapupFacts(session, { db, priorCallerTurns = [], detachedWrites = [], fenceOwner } = {}) {
+  const customerId = session._callerContext?.customer?.id || null;
+  const { isSecondaryContact, contactRestricted } = sessionContactFlags(session, customerId);
+  const outcomes = sessionOutcomeFlags(session, detachedWrites);
+  const userTurns = Array.isArray(session._userTurns) ? session._userTurns : [];
+  return {
+    db,
+    callSid: session.callSid,
+    sandbox: session.sandbox === true,
+    practiceLine: session._practiceLine === true,
+    callerVerified: session._callerVerified === true,
+    accountLookupCompleted: session._contextLookupDone === true,
+    predecessorsComplete: !session._resumedHint || Boolean(session._resume?.predecessorsComplete),
+    sessionGeneration: session._resume?.reconnectMs || 0,
+    sessionKey: session.sessionKey || null,
+    customerId,
+    isSecondaryContact,
+    contactRestricted,
+    turnCapEnded: session._turnCapEnded === true,
+    callerTurnCount: userTurns.length + priorCallerTurns.length,
+    callerTurns: [...priorCallerTurns, ...userTurns],
+    callSummary: session._modelSummary || null,
+    transferRequested: session._transferRequested === true,
+    leadId: session._leadId || null,
+    fence: fenceOwner,
+    ...outcomes,
+  };
+}
+
+async function stageOrDispatchSessionWrapup(session, opts = {}) {
+  if (!isGateOn()) return { sent: false, reason: 'gate_off' };
+  return stageOrDispatchPostCallWrapup(extractSessionWrapupFacts(session, opts));
 }
 
 /**
@@ -431,6 +529,8 @@ async function confirmRelayCompleteForWrapup(db, { callSid, sandbox = false, gen
 
 module.exports = {
   stageOrDispatchPostCallWrapup,
+  stageOrDispatchSessionWrapup,
+  extractSessionWrapupFacts,
   confirmRelayCompleteForWrapup,
   tryDispatchConfirmedWrapup,
   postCallWrapupEligible,

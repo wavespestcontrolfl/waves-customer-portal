@@ -46,22 +46,27 @@ function makeStatefulDb({
   customerPhoneMatch = null,
   customerPhoneError = null,
   callOutcome = 'ai_handled',
+  fromPhone = FROM,
+  toPhone = TO,
   initialMeta = {},
 } = {}) {
   const row = {
     id: 'cl-1',
     twilio_call_sid: CALL_SID,
     call_outcome: callOutcome,
+    from_phone: fromPhone,
+    to_phone: toPhone,
     metadata: { ...initialMeta },
   };
   const updates = [];
+  const state = { leadById, leadByCallSid };
 
   const makeLeadsChain = () => {
     const conds = {};
     const chain = {
       where: jest.fn((arg) => { Object.assign(conds, arg || {}); return chain; }),
       whereNull: jest.fn(() => chain),
-      first: jest.fn(async () => (conds.id ? leadById : leadByCallSid)),
+      first: jest.fn(async () => (conds.id ? state.leadById : state.leadByCallSid)),
     };
     return chain;
   };
@@ -91,6 +96,11 @@ function makeStatefulDb({
       whereRaw: jest.fn((sql) => { rawClauses.push(String(sql)); return chain; }),
       whereNull: jest.fn(() => chain),
       orWhereRaw: jest.fn(() => chain),
+      first: jest.fn(async () => ({
+        id: row.id,
+        from_phone: row.from_phone,
+        to_phone: row.to_phone,
+      })),
       update: jest.fn(async (payload, returning) => {
         updates.push({ payload, returning, rawClauses: [...rawClauses] });
         if (requireAiHandled && row.call_outcome !== 'ai_handled') return returning ? [] : 0;
@@ -124,7 +134,12 @@ function makeStatefulDb({
         if (rawSql.includes(postCallSms.CONFIRMED_KEY)) row.metadata[postCallSms.CONFIRMED_KEY] = JSON.parse(binding);
         if (rawSql.includes(postCallSms.CLAIM_STAMP_KEY)) row.metadata[postCallSms.CLAIM_STAMP_KEY] = binding;
         if (rawSql.includes(postCallSms.OUTCOME_KEY)) row.metadata.post_call_sms_wrapup_outcome = binding;
-        return returning ? [{ id: row.id, metadata: { ...row.metadata } }] : 1;
+        return returning ? [{
+          id: row.id,
+          from_phone: row.from_phone,
+          to_phone: row.to_phone,
+          metadata: { ...row.metadata },
+        }] : 1;
       }),
     };
     return chain;
@@ -137,6 +152,7 @@ function makeStatefulDb({
   });
   db.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
   db._row = row;
+  db._state = state;
   db._updates = updates;
   return db;
 }
@@ -243,18 +259,47 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     ['incomplete predecessor segments on resumed call', { predecessorsComplete: false }],
     ['secondary contact', { isSecondaryContact: true }],
     ['contact restriction latched', { contactRestricted: true }],
+    ['unverified third-party booking requester', { bookingUnverifiedRequester: true }],
+    ['turn-cap forced close', { turnCapEnded: true }],
     ['pending writes', { pendingWrites: true }],
     ['zero caller turns (dropped)', { callerTurnCount: 0 }],
     ['no completed outcome', { bookingRequested: false, reserviceFiled: false, estimateQueued: false, leadCaptured: false, leadId: null }],
     ['floor-no-lead without booking/reservice/estimate', { bookingRequested: false, reserviceFiled: false, estimateQueued: false, leadCaptured: true, leadId: null }],
-    ['unusable phone', { from: 'anonymous' }],
-    ['international 10-digit number (+65 Singapore)', { from: '+6512345678' }],
   ])('skips %s with zero DB reads and zero sends', async (_label, over) => {
     const facts = baseFacts(over);
     const res = await postCallSms.stageOrDispatchPostCallWrapup(facts);
     expect(res).toEqual({ sent: false, reason: 'ineligible' });
     expect(facts.db).not.toHaveBeenCalled();
     expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['unusable stored from_phone', 'anonymous'],
+    ['international 10-digit stored from_phone (+65 Singapore)', '+6512345678'],
+  ])('rejects %s from signed call_log.from_phone even if WebSocket frame carries a US number', async (_label, storedFrom) => {
+    const db = makeStatefulDb({ fromPhone: storedFrom, initialMeta: { [postCallSms.CONFIRMED_KEY]: CONFIRMED_GEN0 } });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db, from: FROM, to: TO }));
+    expect(res).toEqual({ sent: false, reason: 'ineligible' });
+    expect(db._updates).toHaveLength(0);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('binds SMS recipient and sender strictly to signed call_log.from_phone and to_phone (ignores WebSocket frame numbers)', async () => {
+    const db = makeStatefulDb({
+      fromPhone: FROM,
+      toPhone: TO,
+      initialMeta: { [postCallSms.CONFIRMED_KEY]: CONFIRMED_GEN0 },
+    });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({
+      db,
+      from: '+19415559999', // tampered WS frame number — must be ignored
+      to: '+19415558888', // tampered WS dialed number — must be ignored
+    }));
+    expect(res.sent).toBe(true);
+    expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      to: FROM,
+      metadata: expect.objectContaining({ fromNumber: TO }),
+    }));
   });
 
   test('honors English + curly-apostrophe + Spanish verbal opt-outs AND prior-leg object turns { text }', async () => {
@@ -287,6 +332,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'Mi perro comió el cebo en el patio.'],
     ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', 'This is unacceptable, your tech damaged my gate and I want to cancel my plan.'],
     ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', "I'm angry about the damage to our fence."],
+    ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', "I'm frustrated and want to cancel."],
   ])('respects SMS hold switch %s (%s): blocks while OFF, allows when ON', async (code, gate, phrase) => {
     const factsOff = baseFacts({ callerTurns: [phrase], callSummary: null });
     const resOff = await postCallSms.stageOrDispatchPostCallWrapup(factsOff);
@@ -356,7 +402,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     const facts = baseFacts();
     const res = await postCallSms.stageOrDispatchPostCallWrapup(facts);
     expect(res).toEqual({ sent: false, reason: 'non_sms_line' });
-    expect(facts.db).not.toHaveBeenCalled();
+    expect(facts.db._updates).toHaveLength(0);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
@@ -446,6 +492,26 @@ describe('Generation-bound two-event terminal completion barrier', () => {
     const retryRes = await postCallSms.confirmRelayCompleteForWrapup(db, { callSid: CALL_SID, sandbox: false, generation: 0 });
     expect(retryRes).toEqual({ sent: false, reason: 'waiting_or_claimed' });
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('rechecks contact restrictions at delayed /relay-complete dispatch and skips if staff switched lead to email-only', async () => {
+    const db = makeStatefulDb({ leadById: { phone: FROM, extracted_data: {} } });
+
+    const stageRes = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({
+      db,
+      leadId: 'lead-delayed-1',
+      sessionGeneration: 0,
+    }));
+    expect(stageRes).toEqual({ sent: false, reason: 'waiting_or_claimed' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+
+    // Staff updates lead to email-only BEFORE /relay-complete arrives
+    db._state.leadById = { phone: FROM, extracted_data: { preferred_contact_method: 'email' } };
+
+    const confirmRes = await postCallSms.confirmRelayCompleteForWrapup(db, { callSid: CALL_SID, sandbox: false, generation: 0 });
+    expect(confirmRes).toEqual({ sent: false, reason: 'skipped:persisted_contact_restriction' });
+    expect(db._row.metadata.post_call_sms_wrapup_outcome).toBe('skipped:persisted_contact_restriction');
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('Order B: /relay-complete confirms first (waits) -> end() stages same generation -> dispatches ONCE', async () => {
