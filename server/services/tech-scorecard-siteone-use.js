@@ -164,6 +164,15 @@ function convertCompatibleQuantity(amount, fromUnit, toUnit) {
   return countUnitsCompatible(countNoun(baseFrom), countNoun(baseTo)) ? n : null;
 }
 
+function convertSignedQuantity(amount, fromUnit, toUnit) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return null;
+  if (n === 0) return convertCompatibleQuantity(1, fromUnit, toUnit) != null ? 0 : null;
+  const converted = convertCompatibleQuantity(Math.abs(n), fromUnit, toUnit);
+  if (converted == null) return null;
+  return n < 0 ? -converted : converted;
+}
+
 function unitCostInCanonicalUnit(row) {
   const cost = Number(row.costPerUnit);
   if (!Number.isFinite(cost) || cost <= 0) return null;
@@ -476,20 +485,70 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
          OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
   )).rows;
 
-  // 3. SiteOne restock movements attributed to this technician in the same ET window
+  // 3. SiteOne restock movements + incoming garage transfers - outgoing garage transfers
+  // attributed to this technician in the same ET window (respecting undo exclusion)
   const buyRows = (await conn.raw(
     `SELECT m.product_id,
             m.unit,
-            SUM(ABS(m.quantity))::numeric AS bought_qty,
-            COUNT(*)::int AS buy_count
+            SUM(
+              (CASE
+                WHEN (
+                  m.movement_type = 'restock'
+                  AND m.technician_id = ?
+                  AND (m.metadata->>'source' = 'siteone_invoice' OR prl.vendor = 'siteone')
+                ) OR (
+                  m.movement_type = 'tech_transfer'
+                  AND m.metadata->>'source' = 'garage_transfer'
+                  AND m.technician_id = ?
+                )
+                  THEN ABS(m.quantity)
+                ELSE 0
+              END)
+              -
+              (CASE
+                WHEN m.movement_type = 'tech_transfer'
+                     AND m.metadata->>'source' = 'garage_transfer'
+                     AND LOWER(COALESCE(m.metadata->>'fromTechnicianId', '')) = ?
+                  THEN ABS(m.quantity)
+                ELSE 0
+              END)
+            )::numeric AS bought_qty,
+            SUM(
+              CASE
+                WHEN (
+                  m.movement_type = 'restock'
+                  AND m.technician_id = ?
+                  AND (m.metadata->>'source' = 'siteone_invoice' OR prl.vendor = 'siteone')
+                ) OR (
+                  m.movement_type = 'tech_transfer'
+                  AND m.metadata->>'source' = 'garage_transfer'
+                  AND m.technician_id = ?
+                  AND LOWER(COALESCE(m.metadata->>'fromTechnicianId', '')) <> ?
+                )
+                  THEN 1
+                ELSE 0
+              END
+            )::int AS buy_count
        FROM product_inventory_movements m
        LEFT JOIN purchase_receipt_lines prl ON prl.movement_id = m.id
-      WHERE m.technician_id = ?
-        AND m.movement_type = 'restock'
-        AND m.product_id IS NOT NULL
+      WHERE m.product_id IS NOT NULL
         AND (
-          m.metadata->>'source' = 'siteone_invoice'
-          OR prl.vendor = 'siteone'
+          (
+            m.technician_id = ?
+            AND m.movement_type = 'restock'
+            AND (
+              m.metadata->>'source' = 'siteone_invoice'
+              OR prl.vendor = 'siteone'
+            )
+          )
+          OR (
+            m.movement_type = 'tech_transfer'
+            AND m.metadata->>'source' = 'garage_transfer'
+            AND (
+              m.technician_id = ?
+              OR LOWER(COALESCE(m.metadata->>'fromTechnicianId', '')) = ?
+            )
+          )
         )
         AND NOT EXISTS (
           SELECT 1
@@ -500,7 +559,12 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
         AND (m.created_at AT TIME ZONE 'America/New_York')::date >= ?::date
         AND (m.created_at AT TIME ZONE 'America/New_York')::date <= ?::date
       GROUP BY m.product_id, m.unit`,
-    [technicianId, from, to],
+    [
+      technicianId, technicianId, technicianId,
+      technicianId, technicianId, technicianId,
+      technicianId, technicianId, technicianId,
+      from, to,
+    ],
   )).rows;
 
   const usageByLabel = indexUsageRows(usageRows);
@@ -525,10 +589,16 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
     const pid = String(row.product_id);
     const entry = byProduct.get(pid);
     if (!entry) continue;
-    const converted = convertCompatibleQuantity(Number(row.bought_qty), row.unit, entry.unit);
+    const converted = convertSignedQuantity(Number(row.bought_qty), row.unit, entry.unit);
     if (converted == null) continue;
     entry.actualQty += converted;
-    entry.buyCount += Number(row.buy_count);
+    entry.buyCount += Number(row.buy_count) || 0;
+  }
+  for (const entry of byProduct.values()) {
+    if (entry.actualQty <= 0) {
+      entry.actualQty = 0;
+      entry.buyCount = 0;
+    }
   }
 
   return {
