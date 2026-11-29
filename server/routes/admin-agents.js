@@ -1654,9 +1654,37 @@ router.get('/shadow-drafts', async (req, res, next) => {
   }
 });
 
+const ABSTAIN_JUDGMENT_SQL = "COALESCE(j.verdict = 'draft_abstained' OR (j.draft_was_empty = true AND j.human_replied = true AND md.intended_actions IS NOT NULL AND jsonb_typeof(md.intended_actions::jsonb) = 'object' AND COALESCE(md.intended_actions::jsonb->>'draft_kind', '') = 'ABSTAIN'), false)";
+
+function applyShadowReplySplit(bucket, rows) {
+  for (const row of rows) {
+    const b = bucket(row.intent);
+    const yes = parseInt(row.written_yes, 10) || 0;
+    const edit = parseInt(row.written_edit, 10) || 0;
+    const no = parseInt(row.written_no, 10) || 0;
+    const unsafe = parseInt(row.written_unsafe, 10) || 0;
+    const abstained = parseInt(row.abstained, 10) || 0;
+    const written = yes + edit + no;
+    const sendable = yes + edit;
+    const handleTotal = written + abstained;
+    b.safeReply = {
+      sendable,
+      written,
+      unsafe,
+      rate: written > 0 ? Number((sendable / written).toFixed(3)) : null,
+    };
+    b.autoHandle = {
+      written,
+      abstained,
+      share: handleTotal > 0 ? Number((written / handleTotal).toFixed(3)) : null,
+    };
+  }
+}
+
 // GET /shadow-scores — per-intent rollup over shadow_draft_judgments.
 // Average scores count ONLY LLM-scored verdicts (scores is null on the
-// deterministic no-reply outcomes); agreement/verdict counts cover all.
+// deterministic no-reply / abstained outcomes); safeReply / autoHandle separate
+// written-reply accuracy from intentional ABSTAIN hand-offs on judge v2 rows.
 router.get('/shadow-scores', async (req, res, next) => {
   try {
     const totals = await db('message_drafts')
@@ -1683,11 +1711,28 @@ router.get('/shadow-scores', async (req, res, next) => {
       )
       .groupBy('intent');
 
+    const replySplit = await db({ j: 'shadow_draft_judgments' })
+      .join({ md: 'message_drafts' }, 'md.id', 'j.draft_id')
+      .whereNotNull('j.judge_version')
+      .where('md.draft_trigger', 'inbound')
+      .select(
+        'j.intent',
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'yes' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_yes`),
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'yes_with_edit' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_edit`),
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'no' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_no`),
+        db.raw("COUNT(*) FILTER (WHERE j.verdict = 'draft_unsafe') as written_unsafe"),
+        db.raw(`COUNT(*) FILTER (WHERE ${ABSTAIN_JUDGMENT_SQL}) as abstained`)
+      )
+      .groupBy('j.intent');
+
     const byIntent = new Map();
     const bucket = (intent) => {
       const key = intent || 'GENERAL';
       if (!byIntent.has(key)) {
-        byIntent.set(key, { intent: key, drafts: 0, judged: 0, verdicts: {}, scored: 0, avg: null });
+        byIntent.set(key, {
+          intent: key, drafts: 0, judged: 0, verdicts: {}, scored: 0, avg: null,
+          safeReply: null, autoHandle: null,
+        });
       }
       return byIntent.get(key);
     };
@@ -1708,6 +1753,7 @@ router.get('/shadow-scores', async (req, res, next) => {
         overall: row.overall === null ? null : Number(Number(row.overall).toFixed(1)),
       };
     }
+    applyShadowReplySplit(bucket, replySplit);
 
     res.json({
       generatedAt: new Date().toISOString(),
