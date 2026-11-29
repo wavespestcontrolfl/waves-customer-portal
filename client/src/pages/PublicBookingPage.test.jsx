@@ -628,4 +628,21 @@ describe('PublicBookingPage ?service= names', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue →' }));
     expect(await screen.findByText(/Thursday, July 30 · 9:00 AM – 11:00 AM/)).toBeInTheDocument();
   });
+
+  it('restores a beyond-window ?slot= date by fetching date_from/date_to before falling back', async () => {
+    const farDay = futureDay(40);
+    const fetchMock = stubFetch({
+      config: { enabled: true, multi_service: false },
+      browseDay: { date: farDay, fullDate: 'Saturday, September 5', nearby: false, slots: [{ start_time: '13:00', start_label: '1:00 PM' }] },
+    });
+    renderAt(`/book?slot=${encodeURIComponent(`${farDay}|13:00`)}`);
+    await fillAddress();
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const chosen = await screen.findByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ });
+    expect(chosen).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /Continue/ })).toBeEnabled();
+    expect(screen.queryByText(/Your earlier time just filled/i)).not.toBeInTheDocument();
+    const calls = availabilityCalls(fetchMock).map(([url]) => new URL(String(url), 'https://portal.test'));
+    expect(calls.some((u) => u.searchParams.get('date_from') === farDay && u.searchParams.get('date_to') === farDay)).toBe(true);
+  });
 });

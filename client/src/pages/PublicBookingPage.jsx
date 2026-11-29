@@ -141,6 +141,36 @@ function captureBookingAttribution() {
   } catch { return null; }
 }
 
+const normalizeSlotHHMM = (t) => String(t || '').trim().slice(0, 5);
+
+function pickSlotFromDay(days, wantDate, wantTime) {
+  const day = (days || []).find((d) => d.date === wantDate);
+  const slots = day?.slots || [];
+  if (!day || !slots.length) return null;
+  const target = normalizeSlotHHMM(wantTime);
+  const exact = slots.find((s) => normalizeSlotHHMM(s.start_time) === target);
+  if (exact) return { day, slot: exact, exact: true };
+  const later = slots.find((s) => normalizeSlotHHMM(s.start_time) >= target) || slots[0];
+  return { day, slot: later, exact: false };
+}
+
+function buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate }) {
+  const params = new URLSearchParams({
+    ...bookingOfferAddress(address),
+    service_type: service.id,
+    duration_minutes: String(service.duration),
+    expand: 'open',
+    date_from: wantDate,
+    date_to: wantDate,
+  });
+  if (estimateIdParam) params.set('estimate_id', estimateIdParam);
+  if (coords?.lat && coords?.lng) {
+    params.set('lat', String(coords.lat));
+    params.set('lng', String(coords.lng));
+  }
+  return params;
+}
+
 export default function PublicBookingPage() {
   // Glass like every other customer surface (owner 2026-09-03 — supersedes
   // the 2026-07-21 marketing-chrome exception; the page is no longer
@@ -572,36 +602,71 @@ export default function PublicBookingPage() {
   }, [step, loadAvailability]);
 
   // Restore ?slot=YYYY-MM-DD|HH:MM from abandoned-booking recovery links once
-  // availability loads; if that hour filled, move to the next open slot at or after it.
+  // availability loads; if the recovered date is outside the default window,
+  // check that date directly before falling back to an earlier-window slot.
   useEffect(() => {
     if (appliedSlotParamRef.current || !availability.length) return;
-    appliedSlotParamRef.current = true;
     const raw = searchParams.get('slot');
-    if (!raw) return;
-    const [wantDate, wantTime] = raw.split('|');
-    if (!wantDate || !wantTime) return;
-    const normalizeHHMM = (t) => String(t || '').trim().slice(0, 5);
-    const day = availability.find((d) => d.date === wantDate);
-    const exact = day?.slots?.find((s) => normalizeHHMM(s.start_time) === normalizeHHMM(wantTime));
-    if (exact) {
+    const [wantDate, wantTime] = String(raw || '').split('|');
+    if (!wantDate || !wantTime) { appliedSlotParamRef.current = true; return; }
+
+    const applyPick = (day, slot, notice = '') => {
+      appliedSlotParamRef.current = true;
       setSelectedDate(day.date);
-      setSelectedSlot({ ...exact, date: day.date, fullDate: day.fullDate });
-      setSlotMovedNotice('');
+      setSelectedSlot({ ...slot, date: day.date, fullDate: day.fullDate });
+      setSlotMovedNotice(notice);
+    };
+    const fallbackInWindow = () => {
+      const openings = availability.flatMap((d) => (d.slots || []).map((sl) => ({ day: d, slot: sl })));
+      const target = normalizeSlotHHMM(wantTime);
+      const later = openings.find(({ day: d, slot: sl }) => (
+        d.date > wantDate || (d.date === wantDate && normalizeSlotHHMM(sl.start_time) >= target)
+      ));
+      const pick = later || openings[0];
+      if (!pick) { appliedSlotParamRef.current = true; return; }
+      applyPick(
+        pick.day,
+        pick.slot,
+        later ? 'Your earlier time just filled, so we picked the next open slot.' : 'Your earlier time just filled, so we picked the earliest open slot.',
+      );
+    };
+
+    const inWindow = availability.find((d) => d.date === wantDate);
+    if (inWindow) {
+      const match = pickSlotFromDay([inWindow], wantDate, wantTime);
+      if (match?.exact) applyPick(match.day, match.slot, '');
+      else fallbackInWindow();
       return;
     }
-    const openings = availability.flatMap((d) => (d.slots || []).map((sl) => ({ day: d, slot: sl })));
-    const later = openings.find(({ day: d, slot: sl }) => (
-      d.date > wantDate || (d.date === wantDate && normalizeHHMM(sl.start_time) >= normalizeHHMM(wantTime))
-    ));
-    const pick = later || openings[0];
-    if (pick) {
-      setSelectedDate(pick.day.date);
-      setSelectedSlot({ ...pick.slot, date: pick.day.date, fullDate: pick.day.fullDate });
-      setSlotMovedNotice(later
-        ? 'Your earlier time just filled, so we picked the next open slot.'
-        : 'Your earlier time just filled, so we picked the earliest open slot.');
+
+    if (!service?.id || !address?.line1) {
+      fallbackInWindow();
+      return;
     }
-  }, [availability, searchParams]);
+
+    let cancelled = false;
+    const seq = addressLookupSeqRef.current;
+    (async () => {
+      try {
+        const params = buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate });
+        const res = await fetchBookingOffer(`${API_BASE}/booking/availability?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || seq !== addressLookupSeqRef.current) return;
+        if (res.ok) {
+          if (data.capture_token) captureTokenRef.current = data.capture_token;
+          const match = pickSlotFromDay(data.days, wantDate, wantTime);
+          if (match) {
+            setPickedDate(wantDate);
+            setBrowseDays(data.days || [match.day]);
+            applyPick(match.day, match.slot, match.exact ? '' : 'Your earlier time just filled, so we picked the next open slot.');
+            return;
+          }
+        }
+      } catch { /* fall back to default window below */ }
+      if (!cancelled && seq === addressLookupSeqRef.current) fallbackInWindow();
+    })();
+    return () => { cancelled = true; };
+  }, [availability, searchParams, service, address, coords, estimateIdParam, fetchBookingOffer]);
 
   // Detect existing customer by phone on step 3
   const checkExistingCustomer = useCallback(async (phone) => {

@@ -19,7 +19,7 @@ function estimatePriceDollars(row) {
 }
 
 function servicePriceDollars(row) {
-  const n = Number(row?.price);
+  const n = Number(row?.estimated_price || 0) || Number(row?.primary_line_price || 0);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
 }
 
@@ -31,7 +31,9 @@ function buildDraftText(item, block) {
     return `${hi}this is Waves. We have an opening near you on ${day} around ${time} if you want to move your ${item.label || 'visit'} up. Want that spot?`;
   }
   if (item.kind === 'lead') {
-    return `${hi}this is Waves. We have an opening near you on ${day} around ${time} for your free Waves Assessment. Want us to hold that hour?`;
+    const isAssessment = /assessment/i.test(String(item.label || '')) || !item.label;
+    const offer = isAssessment ? 'free Waves Assessment' : item.label;
+    return `${hi}this is Waves. We have an opening near you on ${day} around ${time} for your ${offer}. Want us to hold that hour?`;
   }
   return `${hi}this is Waves. We have an opening near you on ${day} around ${time} to start your ${item.label || 'service'}. Want that spot?`;
 }
@@ -58,7 +60,7 @@ async function loadCandidateContext(conn, items) {
       ? conn('scheduled_services as ss')
         .leftJoin('customers as c', 'c.id', 'ss.customer_id')
         .whereIn('ss.id', visitIds)
-        .select('ss.id', 'ss.customer_id', 'ss.price', 'c.phone as cust_phone', 'c.city as cust_city')
+        .select('ss.id', 'ss.customer_id', 'ss.estimated_price', 'ss.primary_line_price', 'c.phone as cust_phone', 'c.city as cust_city')
       : [],
   ]);
 
@@ -114,20 +116,23 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
   const allItems = rawByBlock.flat();
   const ctxMap = allItems.length ? await loadCandidateContext(conn, allItems) : { estimate: new Map(), lead: new Map(), visit: new Map() };
 
-  const blocks = listed.map((block, i) => ({
-    day: block.day,
-    dayLabel: dayLabel(block.day),
-    techId: block.techId,
-    techName: block.techName || 'Technician',
-    startMin: block.start,
-    startLabel: clock(block.start),
-    endMin: block.end,
-    endLabel: clock(block.end),
-    openMin: block.min,
-    openSpan: span(block.min),
-    source: block.source || null,
-    candidates: (rawByBlock[i] || []).map((item) => formatItem(item, block, ctxMap)),
-  }));
+  const blocks = listed.map((block, i) => {
+    const endMin = block.end != null ? block.end : Number(block.start) + Number(block.min);
+    return {
+      day: block.day,
+      dayLabel: dayLabel(block.day),
+      techId: block.techId,
+      techName: block.tech || block.techName || 'Technician',
+      startMin: block.start,
+      startLabel: clock(block.start),
+      endMin,
+      endLabel: clock(endMin),
+      openMin: block.min,
+      openSpan: span(block.min),
+      source: block.source || null,
+      candidates: (rawByBlock[i] || []).map((item) => formatItem(item, block, ctxMap)),
+    };
+  });
 
   return {
     generatedAt: now.toISOString(),

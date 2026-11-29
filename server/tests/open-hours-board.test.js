@@ -32,24 +32,30 @@ describe('open-hours-board', () => {
   test('enriches matched estimates, leads, and movable visits with customer contact, price, and Waves-only draftText', async () => {
     buildOpenBlocksSnapshot.mockResolvedValue({
       fresh: [{ run_id: 'r1' }],
-      sum: { totalMin: 180, slots: 2, blocks: [{ day: '2026-11-30', techId: 't1', techName: 'Adam', start: 600, end: 780, min: 180, source: 'plan' }] },
-      listed: [{ day: '2026-11-30', techId: 't1', techName: 'Adam', start: 600, end: 780, min: 180, source: 'plan' }],
+      sum: { totalMin: 180, slots: 2, blocks: [{ day: '2026-11-30', tech: 'Adam', techId: 't1', start: 600, min: 180, source: 'plan' }] },
+      listed: [{ day: '2026-11-30', tech: 'Adam', techId: 't1', start: 600, min: 180, source: 'plan' }],
       fill: {
         checked: 2,
         fitted: 1,
-        leads: { checked: 1, fitted: 1 },
+        leads: { checked: 2, fitted: 2 },
         visits: { checked: 1, fitted: 1, remindersOff: 0, sharedDay: 0 },
         rain: { checked: true, leftOut: 0 },
         byBlock: [[
           { kind: 'estimate', id: 'est-1', name: 'Sam Taylor', label: 'Quarterly Pest', length: 60, onSiteMin: 25, addedDriveMin: 4, windowStart: '10:00', startMin: 600, endMin: 660 },
           { kind: 'visit', id: 'vis-1', name: 'Pat Lee', label: 'Bi-Monthly Pest', length: 60, onSiteMin: 25, addedDriveMin: 6, windowStart: '11:00', startMin: 660, endMin: 720, from: { day: '2026-12-03', start: 780 } },
+          { kind: 'lead', id: 'lead-1', name: 'Riley Cole', label: 'WDO Inspection Service', length: 60, onSiteMin: 45, addedDriveMin: 5, windowStart: '12:00', startMin: 720, endMin: 780 },
+          { kind: 'lead', id: 'lead-2', name: 'Morgan Ray', label: 'Waves Assessment', length: 60, onSiteMin: 30, addedDriveMin: 5, windowStart: '12:00', startMin: 720, endMin: 780 },
         ]],
       },
     });
 
     const conn = mockConn({
       estimates: [{ id: 'est-1', customer_id: 'cust-1', token: 'tok1', monthly_total: 40, onetime_total: 99, cust_phone: '+19415550100', cust_city: 'Bradenton' }],
-      visits: [{ id: 'vis-1', customer_id: 'cust-2', price: 115, cust_phone: '+19415550200', cust_city: 'Sarasota' }],
+      visits: [{ id: 'vis-1', customer_id: 'cust-2', estimated_price: 115, cust_phone: '+19415550200', cust_city: 'Sarasota' }],
+      leads: [
+        { id: 'lead-1', customer_id: 'cust-3', cust_phone: '+19415550300', cust_city: 'Venice' },
+        { id: 'lead-2', customer_id: 'cust-4', cust_phone: '+19415550400', cust_city: 'Nokomis' },
+      ],
     });
 
     const board = await getOpenHoursBoard({ conn, now: new Date('2026-11-29T12:00:00Z') });
@@ -57,9 +63,10 @@ describe('open-hours-board', () => {
     expect(board.totalOpenHours).toBe(3);
     expect(board.slots).toBe(2);
     expect(board.blocks).toHaveLength(1);
-    expect(board.blocks[0].candidates).toHaveLength(2);
+    expect(board.blocks[0]).toMatchObject({ techName: 'Adam', startLabel: '10:00 AM', endMin: 780, endLabel: '1:00 PM' });
+    expect(board.blocks[0].candidates).toHaveLength(4);
 
-    const [est, visit] = board.blocks[0].candidates;
+    const [est, visit, wdoLead, assessLead] = board.blocks[0].candidates;
     expect(est.customerId).toBe('cust-1');
     expect(est.priceDollars).toBe(139);
     expect(est.draftText).toContain('Waves');
@@ -69,6 +76,10 @@ describe('open-hours-board', () => {
     expect(visit.priceDollars).toBe(115);
     expect(visit.from.day).toBe('2026-12-03');
     expect(visit.draftText).toContain('move your Bi-Monthly Pest up');
+
+    expect(wdoLead.draftText).toContain('WDO Inspection Service');
+    expect(wdoLead.draftText).not.toContain('free Waves Assessment');
+    expect(assessLead.draftText).toContain('free Waves Assessment');
   });
 
   test('returns empty candidates safely when no fill matches or blocks exist', async () => {
