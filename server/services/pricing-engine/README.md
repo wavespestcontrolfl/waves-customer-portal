@@ -520,7 +520,8 @@ Qualifies off count of **qualifying recurring services** bundled together:
 `termite_bait`, `rodent_bait`
 **Non-qualifier (still priced but doesn't count):** `palm_injection`
 
-**Excluded from % discount (flat credits instead):**
+**Excluded from % discount (flat credits instead where noted):**
+- `termite_bait` — owner ruling 2026-11-28 (new quotes only): still counts toward the WaveGuard tier (`qualifyingServices`), but receives 0% tier/bundle percentage discount itself (saved quotes replay frozen via `legacyTermiteBaitPercentDiscount`)
 - `palm_injection` — $10/palm/year credit (Gold+ only), applied after billable annual pricing and capped at net $0
 - `bed_bug`, `bed_bug_chemical`, `bed_bug_heat` — excluded from all blanket recurring-customer bed bug discounts; no flat credit
 - `bora_care`, `pre_slab_termiticide`, `pre_slab_termidor` — fully excluded, no discount

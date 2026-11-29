@@ -198,6 +198,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/projects/:id` | admin-projects |
 | PUT | `/api/admin/projects/:id` | admin-projects |
 | GET | `/api/admin/projects/:id/activity` | admin-projects |
+| GET | `/api/admin/projects/:id/fdacs-pdf` | admin-projects |
 | POST | `/api/admin/projects/:id/followup` | admin-projects |
 | POST | `/api/admin/projects/:id/photos` | admin-projects |
 | DELETE | `/api/admin/projects/:id/photos/:photoId` | admin-projects |
@@ -328,6 +329,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
 | GET | `/api/tech/payroll/checks` | tech-payroll |
 | GET | `/api/tech/payroll/checks/:id/stub` | tech-payroll |
+| POST | `/api/tech/pest-id` | tech-pest-id |
 | GET | `/api/tech/rewards-scoreboard` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/availability` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/year-statement` | tech-rewards-scoreboard |

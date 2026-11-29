@@ -18,6 +18,37 @@ jest.setTimeout(60000);
 
 const normalize = endpoint => `/${rules.splitPath(endpoint).map(seg => (rules.isParam(seg) ? ':param' : seg)).join('/')}`;
 
+// Shared across read-only catalog tests (before fixture resetCaches() runs) so
+// routeTable() and the unmodified baseline buildCatalog() do not re-walk every
+// Express router AST 16+ times in one file.
+let defaultCatalogCache = null;
+let sharedRoutesCache = null;
+let staleFirstCatalogCache = null;
+const getDefaultCatalog = () => (defaultCatalogCache || (defaultCatalogCache = buildCatalog()));
+const getSharedRoutes = () => (sharedRoutesCache || (sharedRoutesCache = routeTable()));
+const getStaleFirstCatalog = () => {
+  if (!staleFirstCatalogCache) {
+    const full = loadReviewed();
+    const victim = committed.entries[0].endpoint;
+    const key = `GET ${normalize(victim)}`;
+    const staleRows = new Map(full.reviewed).set(key, { ...full.reviewed.get(key), hash: '0'.repeat(32) });
+    staleFirstCatalogCache = {
+      victim,
+      staleRows,
+      staleReviewed: { exclude: full.exclude, reviewed: staleRows },
+      result: buildCatalog({ reviewed: { exclude: full.exclude, reviewed: staleRows }, routes: getSharedRoutes() }),
+    };
+  }
+  return staleFirstCatalogCache;
+};
+const censusForEndpoint = (endpoint) => {
+  const wanted = normalize(endpoint);
+  return {
+    ...census,
+    actions: census.actions.filter(a => a.operation.endpoint && normalize(a.operation.endpoint) === wanted),
+  };
+};
+
 // The failure other lanes see when their change edits code a reviewed read
 // depends on: in plain words, with the endpoints and the one command.
 function catalogDriftMessage(excluded) {
@@ -32,16 +63,12 @@ function catalogDriftMessage(excluded) {
 }
 
 test('regenerating the catalog gives the committed file byte for byte', () => {
-  const { output, excluded } = buildCatalog();
+  const { output, excluded } = getDefaultCatalog();
   if (serialize(output) !== fs.readFileSync(OUT_FILE, 'utf8')) throw new Error(catalogDriftMessage(excluded));
 });
 
 test('the drift message names the stale endpoints, the reason and the one command', () => {
-  const full = loadReviewed();
-  const victim = committed.entries[0].endpoint;
-  const key = `GET ${normalize(victim)}`;
-  const stale = new Map(full.reviewed).set(key, { ...full.reviewed.get(key), hash: '0'.repeat(32) });
-  const { output, excluded } = buildCatalog({ reviewed: { exclude: full.exclude, reviewed: stale } });
+  const { victim, result: { output, excluded } } = getStaleFirstCatalog();
   expect(serialize(output)).not.toBe(fs.readFileSync(OUT_FILE, 'utf8'));
   const message = catalogDriftMessage(excluded);
   expect(message).toBe(`A reviewed Intelligence Bar read went stale because its code changed: ${victim} (the handler chain changed). `
@@ -191,7 +218,11 @@ describe('the scope of a reviewed row', () => {
     const full = loadReviewed();
     const key = 'GET /admin/schedule/next-visit';
     const wrong = new Map(full.reviewed).set(key, { ...full.reviewed.get(key), scope: 'broad', scopeParam: undefined });
-    expect(() => buildCatalog({ reviewed: { exclude: full.exclude, reviewed: wrong } })).toThrow(/reads a customer id from the query string/);
+    expect(() => buildCatalog({
+      census: censusForEndpoint('/admin/schedule/next-visit'),
+      reviewed: { exclude: full.exclude, reviewed: wrong },
+      routes: getSharedRoutes(),
+    })).toThrow(/reads a customer id from the query string/);
   });
   test('a query list is a list of distinct key names, and a scope id read from the query must be in it', () => {
     const plain = extra => ({ ...row(extra), endpoint: '/admin/payers', scope: 'broad' });
@@ -209,9 +240,18 @@ describe('the scope of a reviewed row', () => {
     const key = `GET ${normalize(victim.endpoint)}`;
     const row = full.reviewed.get(key);
     const bad = new Map(full.reviewed).set(key, { ...row, query: [...(row.query || []), 'zzunseenkey'] });
-    expect(() => buildCatalog({ reviewed: { exclude: full.exclude, reviewed: bad } })).toThrow(/query key\(s\) zzunseenkey not read by the handler chain/);
+    const victimCensus = censusForEndpoint(victim.endpoint);
+    expect(() => buildCatalog({
+      census: victimCensus,
+      reviewed: { exclude: full.exclude, reviewed: bad },
+      routes: getSharedRoutes(),
+    })).toThrow(/query key\(s\) zzunseenkey not read by the handler chain/);
     const ok = new Map(full.reviewed).set(key, { ...row });
-    expect(buildCatalog({ reviewed: { exclude: full.exclude, reviewed: ok } }).output.entries.find(entry => entry.endpoint === victim.endpoint).query).toEqual(victim.query);
+    expect(buildCatalog({
+      census: victimCensus,
+      reviewed: { exclude: full.exclude, reviewed: ok },
+      routes: getSharedRoutes(),
+    }).output.entries.find(entry => entry.endpoint === victim.endpoint).query).toEqual(victim.query);
   });
   test('a row with no query list forwards no query at all', () => {
     const rows = new Map(JSON.parse(fs.readFileSync(REVIEWED_FILE, 'utf8')).reviewed.map(row => [row.endpoint, row]));
@@ -221,7 +261,11 @@ describe('the scope of a reviewed row', () => {
     const full = loadReviewed();
     const key = 'GET /admin/customers/:param/credits';
     const renamed = new Map(full.reviewed).set(key, { ...full.reviewed.get(key), endpoint: '/admin/customers/:customerId/credits', scopeParam: 'customerId' });
-    expect(() => buildCatalog({ reviewed: { exclude: full.exclude, reviewed: renamed } })).toThrow(/must use the catalog pattern/);
+    expect(() => buildCatalog({
+      census: censusForEndpoint('/admin/customers/:param/credits'),
+      reviewed: { exclude: full.exclude, reviewed: renamed },
+      routes: getSharedRoutes(),
+    })).toThrow(/must use the catalog pattern/);
   });
 });
 
@@ -240,7 +284,7 @@ function catalogAccounting(entries, rows, excluded) {
 
 test('the committed catalog is a subset of the reviewed rows, and every other row is reported by the generator with a reason', () => {
   const rows = JSON.parse(fs.readFileSync(REVIEWED_FILE, 'utf8')).reviewed;
-  const { excluded } = buildCatalog();
+  const { excluded } = getDefaultCatalog();
   expect(catalogAccounting(committed.entries, rows, excluded)).toEqual({ notReviewed: [], missingWithoutReason: [] });
 });
 
@@ -249,14 +293,9 @@ test('the committed catalog is a subset of the reviewed rows, and every other ro
 // `npm run ib:read-catalog` and committing makes every check pass again with
 // that endpoint out of the read list.
 test('after a followed function changes, regenerating makes the suite green with the endpoint absent', () => {
-  const full = loadReviewed();
-  const victim = committed.entries[0].endpoint;
-  const key = `GET ${normalize(victim)}`;
-  const staleRows = new Map(full.reviewed).set(key, { ...full.reviewed.get(key), hash: '0'.repeat(32) });
-  const staleReviewed = { exclude: full.exclude, reviewed: staleRows };
+  const { victim, staleRows, staleReviewed, result: first } = getStaleFirstCatalog();
 
   // 1. The lane's PR leaves the committed file as it was: the byte test fails, in plain words.
-  const first = buildCatalog({ reviewed: staleReviewed });
   expect(serialize(first.output)).not.toBe(fs.readFileSync(OUT_FILE, 'utf8'));
   expect(catalogDriftMessage(first.excluded)).toContain(`${victim} (the handler chain changed)`);
 
@@ -266,7 +305,7 @@ test('after a followed function changes, regenerating makes the suite green with
   expect(regenerated.entries).toHaveLength(committed.entries.length - 1);
 
   // 3. With that file committed: the byte test passes (regeneration is stable) ...
-  const again = buildCatalog({ reviewed: staleReviewed });
+  const again = buildCatalog({ reviewed: staleReviewed, routes: getSharedRoutes() });
   expect(serialize(again.output)).toBe(serialize(regenerated));
   // ... the accounting passes (the absent row is reported with its reason) ...
   const rows = [...staleRows.values()];
@@ -284,11 +323,10 @@ test('an endpoint with a clean scan and no reviewed row is not in the catalog; w
   expect(row).toBeDefined();
   const without = new Map(full.reviewed);
   without.delete(`GET ${key}`);
-  const bare = buildCatalog({ reviewed: { exclude: full.exclude, reviewed: without } }).output;
+  const bare = buildCatalog({ reviewed: { exclude: full.exclude, reviewed: without }, routes: getSharedRoutes() }).output;
   expect(bare.entries.map(entry => entry.endpoint)).not.toContain(some);
   expect(bare.entries).toHaveLength(committed.entries.length - 1);
-  const stale = new Map(full.reviewed).set(`GET ${key}`, { ...row, hash: '0'.repeat(32) });
-  const afterEdit = buildCatalog({ reviewed: { exclude: full.exclude, reviewed: stale } }).output;
+  const afterEdit = getStaleFirstCatalog().result.output;
   expect(afterEdit.entries.map(entry => entry.endpoint)).not.toContain(some);
 });
 
@@ -299,7 +337,7 @@ test('a reviewed row whose unresolved list or signals no longer match drops the 
   const row = full.reviewed.get(key);
   for (const change of [{ unresolved: ['x.js#other'] }, { signals: ['effect_call:run'] }]) {
     const reviewed = new Map(full.reviewed).set(key, { ...row, ...change });
-    const out = buildCatalog({ reviewed: { exclude: full.exclude, reviewed } }).output;
+    const out = buildCatalog({ reviewed: { exclude: full.exclude, reviewed }, routes: getSharedRoutes() }).output;
     expect(out.entries.map(entry => entry.endpoint)).not.toContain(some);
   }
 });
@@ -311,22 +349,23 @@ test('the committed file holds nothing that changes with unrelated routes: no co
 });
 
 test('the counts are printed by the generator, not committed', () => {
-  const { counts, output } = buildCatalog();
+  const { counts, output } = getDefaultCatalog();
   expect(counts).toMatchObject({ in_catalog: output.entries.length });
   expect(counts.census_get_endpoints).toBeGreaterThanOrEqual(counts.in_catalog + counts.excluded_by_rule);
   expect(Object.keys(output)).toEqual(['version', 'source', 'entries', 'blockedRoutes']);
 });
 
 test('an unrelated GET route that no reviewed row covers leaves the generated file byte-identical', () => {
-  const base = serialize(buildCatalog().output);
-  const real = routeTable();
+  const baseCatalog = getDefaultCatalog();
+  const base = serialize(baseCatalog.output);
+  const real = getSharedRoutes();
   // A copy of a real, unreviewed route under a new path, and a census action that calls it.
   const donor = real.table.find(entry => /^\/admin\/[a-z-]+\/[a-z-]+$/.test(entry.full) && !committed.entries.some(item => item.endpoint === entry.full));
   const clone = { ...donor, full: '/admin/zz-unrelated-fixture/list' };
   const action = JSON.parse(JSON.stringify(census.actions.find(a => a.operation.method === 'GET' && a.operation.resolution === 'literal_or_template')));
   action.operation.endpoint = '/admin/zz-unrelated-fixture/list';
   const withExtra = buildCatalog({ census: { ...census, actions: [...census.actions, action] }, routes: { table: [...real.table, clone], opaqueMounts: real.opaqueMounts } });
-  expect(withExtra.counts.census_get_endpoints).toBe(buildCatalog().counts.census_get_endpoints + 1);
+  expect(withExtra.counts.census_get_endpoints).toBe(baseCatalog.counts.census_get_endpoints + 1);
   expect(serialize(withExtra.output)).toBe(base);
   // Also a census action for a route the backend does not have, and an unrelated route removed from the table.
   const ghost = JSON.parse(JSON.stringify(action));

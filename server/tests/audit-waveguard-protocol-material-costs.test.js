@@ -26,7 +26,7 @@ test('catalog quantity cost scales to 4500 sqft and annualizes the sold count, n
   expect(nine.flaggedCalendarSlots).toBe(12);
   // Scheduled $60/10K * .45 + reserve $4/4.5K = $31 per application.
   expect(nine.reconstructedStaticAnnualAllowance).toBe(279);
-  expect(nine.budgetMinusStaticAllowance).toBe(-97);
+  expect(nine.budgetMinusStaticAllowance).toBe(LAWN_MATERIAL_BUDGETS.st_augustine[9] - 279);
   expect(nine.catalogCalculationComplete).toBe(true);
   expect(result.supplierCostsVerified).toBe(false);
   expect(result.operatingLayerVerified).toBe(false);

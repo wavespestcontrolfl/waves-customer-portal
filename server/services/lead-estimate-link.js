@@ -354,6 +354,9 @@ const CONTACT_EVIDENCE_TYPES = new Set([
   'staff_text',
   'staff_email',
   'visit_booked',
+  // Owner 2026-11-28 ("ok go", Wave 1A): verified residential email inquiry
+  // first-touch auto-reply sent via Gmail behind GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY.
+  'lead_email_auto_reply',
 ]);
 
 function isContactEvidenceType(value) {

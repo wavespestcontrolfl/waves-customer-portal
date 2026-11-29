@@ -1192,3 +1192,106 @@ describe('numbers and exact quotes (#5893 follow-up; owner 2026-10-05: fix it in
     expect(timingUnsupported('You mentioned ants by the door this morning.', ['ants by the door'], twice, today)).toBe(true);
   });
 });
+
+describe('active owner rulings enforced in tech-voice prompts and deterministic verifier', () => {
+  const corpus = 'Moisture under the kitchen sink. I need to go to work. Will Adam be coming? Alex said hi. Sunday visit.';
+  const WORK = [{ text: 'had to get to work', source_quote: 'I need to go to work' }];
+  const verify = (body, ctxOver = {}) => Drafter.verifyTechVoiceDraft(
+    { body, details: WORK },
+    { channel: 'sms', firstName: 'Marta', techName: 'Matt Jones', termite: false, corpus, ownWords: corpus, ...ctxOver },
+  );
+
+  test('ruling 1 (Oct 5): rejects "You texted that..." and interaction readbacks, allows natural tech voice', () => {
+    for (const bad of [
+      "It's Matt, you texted that you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you emailed us that you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you e-mailed about getting to work. I know you had to get to work. Google review: {review_url}",
+      "It's Matt, you called about getting to work. I know you had to get to work. Google review: {review_url}",
+      "It's Matt, you messaged that you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you wrote that you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you mentioned that you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you said that you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you said you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt, you were home and we spoke during the visit. I know you had to get to work. Google review: {review_url}",
+      "It's Matt, you weren't home today. I know you had to get to work. Google review: {review_url}",
+      "It's Matt, I had full access to the property and know you had to get to work. Google review: {review_url}",
+      "It's Matt, in your text about work, I know you had to get to work. Google review: {review_url}",
+    ]) {
+      expect(verify(bad)).toBe('record_readback');
+    }
+
+    // Natural tech phrasing passes.
+    expect(verify("It's Matt, good talking with you today. I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
+    expect(verify("It's Matt, sorry I missed you today. I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
+  });
+
+  test('ruling 2 (Nov 4): rejects full/wrong company names in SMS while allowing "from Waves" and email full name', () => {
+    for (const bad of [
+      "It's Matt from Waves Pest Control, I know you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt from waves pest control, I know you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt from Waves Pest Control & Lawn Care, I know you had to get to work. Google review: {review_url}",
+      "It's Matt from Waves Lawn & Pest, I know you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt from Waves Pest and Lawn, I know you had to get to work. A Google review would really help: {review_url}",
+    ]) {
+      expect(verify(bad)).toBe('sms_brand_name');
+    }
+
+    expect(verify("It's Matt from Waves, I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
+    // Email channel allows "Waves Pest Control" but still rejects wrong company names.
+    expect(verify("It's Matt from Waves Pest Control. I know you had to get to work. A Google review would help us a lot.", { channel: 'email' })).toBeNull();
+    expect(verify("It's Matt from Waves Lawn & Pest. I know you had to get to work. A Google review would help us a lot.", { channel: 'email' })).toBe('wrong_brand_name');
+    expect(verify("It's Matt from Waves Pest Control & Lawn Care. I know you had to get to work. A Google review would help us a lot.", { channel: 'email' })).toBe('wrong_brand_name');
+  });
+
+  test('ruling 3 (Tech #2 attribution + no owner name / sign-offs): rejects "Adam" when Tech #2 or no tech did the visit, even if Adam appears in history', () => {
+    // Tech #2 (Matt Jones) did the visit: Matt's own intro passes, Adam is rejected even though "Will Adam be coming?" is in ownWords.
+    expect(verify("It's Matt, I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
+    expect(verify("It's Adam, I know you had to get to work. A Google review would really help: {review_url}")).toBe('owner_name');
+    expect(verify("It's Matt. I know you had to get to work, and Adam noted the sink. Google review: {review_url}")).toBe('owner_name');
+    // Another name from customer history ("Alex") cannot impersonate the tech either.
+    expect(verify("It's Alex, I know you had to get to work. A Google review would really help: {review_url}")).toBe('not_tech_voice');
+
+    // No technician on visit: Adam and Matt self-intros are rejected; nameless first-person passes.
+    expect(verify("It's Adam, I know you had to get to work. A Google review would really help: {review_url}", { techName: null })).toBe('owner_name');
+    expect(verify("It's Matt, I know you had to get to work. A Google review would really help: {review_url}", { techName: null })).toBe('not_tech_voice');
+    expect(verify('I know you had to get to work. A Google review would really help: {review_url}', { techName: null })).toBeNull();
+
+    // Customer named Adam with Tech #2 (Matt): greeting Adam once passes, introducing as Adam rejects.
+    expect(verify("Hi Adam, it's Matt. I know you had to get to work. A Google review would really help: {review_url}", { firstName: 'Adam', techName: 'Matt Jones' })).toBeNull();
+    expect(verify("Hi Adam, it's Adam. I know you had to get to work. A Google review would really help: {review_url}", { firstName: 'Adam', techName: 'Matt Jones' })).toBe('owner_name');
+
+    // Assigned tech Adam Benetti may still introduce himself as Adam on his own visits.
+    expect(verify("It's Adam, I know you had to get to work. A Google review would really help: {review_url}", { techName: 'Adam Benetti' })).toBeNull();
+
+    // Trailing SMS signatures are rejected.
+    expect(verify('I know you had to get to work. A Google review would really help: {review_url} - Matt')).toBe('sms_signature');
+    expect(verify('I know you had to get to work. A Google review would really help: {review_url}\n- Waves')).toBe('sms_signature');
+  });
+
+  test('buildTechVoiceSystemPrompt states all 3 rulings and redrafts with actionable hints when violated', async () => {
+    const { buildTechVoiceSystemPrompt, redraftNote } = Drafter.__private;
+    const smsSystem = buildTechVoiceSystemPrompt('followup', 4);
+    expect(smsSystem).toContain('"Waves" ONLY');
+    expect(smsSystem).toContain('Waves Pest Control');
+    expect(smsSystem).toContain('You texted that');
+    expect(smsSystem).toContain('You were home and we spoke during the visit');
+    expect(smsSystem).toContain('never write "Adam" unless the data lists Adam as the technician');
+    expect(redraftNote('record_readback')).toContain('You texted that');
+    expect(redraftNote('sms_brand_name')).toContain('"Waves" only');
+    expect(redraftNote('owner_name')).toContain('not the assigned technician');
+
+    // End-to-end Tech #2 redraft: attempt 1 says "It's Adam" and "You texted that", attempt 2 passes as Matt.
+    const bad = {
+      body: "It's Adam, you texted that you had to get to work. A Google review would really help: {review_url}",
+      details: WORK,
+    };
+    const fixed = {
+      body: "It's Matt, thanks for waiting on me this morning when you had to get to work. I flagged moisture under the kitchen sink for your property group. A Google review would really help: {review_url}",
+      details: GOOD.details,
+    };
+    mockDispatch.mockResolvedValueOnce(reply(bad)).mockResolvedValueOnce(reply(fixed));
+    const out = await Drafter.draftTechVoice({ ...INPUT, techName: 'Matt Jones' });
+    expect(out).toBe(fixed.body);
+    expect(mockDispatch.mock.calls[1][1].system).toContain('REJECTED (record readback:');
+  });
+});

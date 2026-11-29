@@ -121,7 +121,7 @@ function walksMatch(previous, current) {
 }
 
 // The record an AI-check close rests on, by the ledger's record type.
-const AI_CHECK_RECORD = { sms_log: "staff text", call_log: "staff call", email: "staff email", email_message: "email sent", estimate: "estimate sent", scheduled_service: "visit booked or moved" };
+const AI_CHECK_RECORD = { sms_log: "staff text", call_log: "staff call", email: "staff email", email_message: "email sent", estimate: "estimate sent", scheduled_service: "visit booked or moved", invoice: "invoice sent" };
 
 // The stored proof of an automatic close, in one phrase.
 export function proofLabel(row) {

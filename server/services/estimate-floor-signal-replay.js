@@ -451,6 +451,32 @@ function savedLegacyLawnOneLaneSignal(rawEstData) {
   return { legacyLawnOneLane: flag };
 }
 
+// Termite bait excluded from WaveGuard % discounts (new quotes only, owner 2026-11-28): termite_bait still counts toward
+// the WaveGuard tier, but receives 0% tier/bundle discount on fresh quotes. Its own stamp, read by the same reader:
+// true = priced before the rule (receives WaveGuard tier %), false = priced under it (0% on termite_bait). An estimate
+// with priced lines and no stamp predates the rule; one with no priced lines pins nothing. An estimate that kept only its
+// inputs but asks for termite bait was saved before the rule too, on a first send, a resend and every replay.
+function storedRequestsTermiteBait(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => ['TERMITE_BAIT', 'TERMITE'].includes(String(key || '').toUpperCase()))) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcTermiteBait === true
+      || (carrier.services && typeof carrier.services === 'object'
+        && !!(carrier.services.termite || carrier.services.termiteBait || carrier.services.termite_bait))));
+}
+
+function savedLegacyTermiteBaitPercentDiscountSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { flag } = readRuleStamp(estData, 'legacyTermiteBaitPercentDiscount');
+  if (flag === undefined && storedRequestsTermiteBait(estData)) return { legacyTermiteBaitPercentDiscount: true };
+  return { legacyTermiteBaitPercentDiscount: flag };
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -563,6 +589,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyWholeHomeSizing', (data) => savedLegacyWholeHomeSizingSignal(data).legacyWholeHomeSizing],
   ['legacyLawnOneLane', (data) => savedLegacyLawnOneLaneSignal(data).legacyLawnOneLane],
   ['legacySpecialty1126', (data) => savedLegacySpecialty1126Signal(data).legacySpecialty1126],
+  ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -646,6 +673,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacyWholeHomeSizingSignal(estData));
   Object.assign(signals, savedLegacyLawnOneLaneSignal(estData));
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
+  Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -663,7 +691,17 @@ function savedFloorReplaySignals(estData) {
   return signals;
 }
 
+function pickBooleanRuleStamps(source, keys) {
+  const out = {};
+  if (!source || typeof source !== 'object') return out;
+  for (const key of keys) {
+    if (typeof source[key] === 'boolean') out[key] = source[key];
+  }
+  return out;
+}
+
 module.exports = {
+  pickBooleanRuleStamps,
   rawEngineInputs,
   estimateLawnFloorArmed,
   savedLawnCostPlusSignal,
@@ -678,6 +716,7 @@ module.exports = {
   savedLegacyWholeHomeSizingSignal,
   savedLegacyLawnOneLaneSignal,
   savedLegacySpecialty1126Signal,
+  savedLegacyTermiteBaitPercentDiscountSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,

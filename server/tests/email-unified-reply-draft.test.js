@@ -36,6 +36,7 @@ jest.mock('../models/db', () => {
   const fn = jest.fn((table) => {
     const qb = {
       where: () => qb,
+      whereIn: () => qb,
       whereNull: () => qb,
       whereNotExists: () => qb,
       whereRaw: () => qb,
@@ -72,6 +73,7 @@ const EMAIL = {
   body_text: 'Hi, is my visit still on for Friday and did my payment go through? Raw quoted gate code 4821.',
   message_id: '<inbound-u1@customer.example>',
   received_at: '2026-11-05T15:00:00Z',
+  reply_to_invalid: false,
   authentication_results: 'mx.google.com; dkim=pass header.d=customer.example',
   label_ids: JSON.stringify(['INBOX']),
 };
