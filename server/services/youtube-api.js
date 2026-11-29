@@ -1,6 +1,8 @@
 /**
  * YouTube Data API v3 Auto-Posting + YouTube Analytics Stats service.
  *
+ * - Service-layer building block (no scheduler or route calls uploadShortClip
+ *   yet; follow-up PR wires the posting workflow).
  * - Uploads technician-approved field video clips (`visual_service_moments`
  *   with `media_type = 'video'` and `youtube_ok_at IS NOT NULL`) as YouTube
  *   Shorts via Data API v3 resumable upload.
@@ -16,6 +18,7 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { isYouTubeAutoPostLive } = require('../config/feature-gates');
+const { etDateString } = require('../utils/datetime-et');
 
 const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const YOUTUBE_UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status';
@@ -38,7 +41,8 @@ const PHONE_RE = /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/
 const BANNED_BRAND_RE = /\bwaves\s+(?:pest\s+control\s*(?:&|and)\s*lawn(?:\s+care)?|lawn\s*(?:&|and)\s*pest(?:\s+control)?|pest\s*(?:&|and)\s*lawn(?:\s+care)?)\b/i;
 
 // Safe non-PII columns from visual_service_moments (excludes customer_id,
-// property_id, gps_latitude, gps_longitude, note, captions, and metadata).
+// property_id, gps_latitude, gps_longitude, note, captions, metadata, and
+// storage keys that embed original upload filenames).
 const SAFE_CLIP_COLUMNS = [
   'id',
   'job_id',
@@ -49,8 +53,6 @@ const SAFE_CLIP_COLUMNS = [
   'service_type',
   'location_area',
   'media_type',
-  'media_storage_key',
-  'thumbnail_storage_key',
   'media_duration_seconds',
   'upload_status',
   'processing_status',
@@ -59,9 +61,11 @@ const SAFE_CLIP_COLUMNS = [
 ];
 
 let tokenCache = { key: null, accessToken: null, expiresAt: 0 };
+const inFlightMoments = new Set();
 
 function clearTokenCache() {
   tokenCache = { key: null, accessToken: null, expiresAt: 0 };
+  inFlightMoments.clear();
 }
 
 function getOAuthConfig(env = process.env) {
@@ -99,9 +103,9 @@ function redactSecrets(input, { env = process.env, extraSecrets = [] } = {}) {
   return text;
 }
 
-function createValidationError(message, code) {
+function createValidationError(message, code, statusCode = 400) {
   const err = new Error(message);
-  err.statusCode = 400;
+  err.statusCode = statusCode;
   err.code = code;
   return err;
 }
@@ -209,8 +213,7 @@ function validateClipMetadata({
 }
 
 function tokenCacheKey(clientId, refreshToken) {
-  const hash = crypto.createHash('sha256').update(`${clientId}:${refreshToken}`).digest('hex').slice(0, 16);
-  return hash;
+  return crypto.createHash('sha256').update(`${clientId}:${refreshToken}`).digest('hex').slice(0, 16);
 }
 
 async function getAccessToken({ env = process.env, fetchFn = globalThis.fetch } = {}) {
@@ -263,6 +266,47 @@ function toVideoBuffer(videoBuffer) {
   return null;
 }
 
+async function verifyApprovedClip(momentId, knex) {
+  if (momentId == null || String(momentId).trim() === '') {
+    throw createValidationError(
+      'momentId is required to verify technician youtube_ok_at approval before upload',
+      'CLIP_NOT_APPROVED',
+      403
+    );
+  }
+
+  const row = await knex('visual_service_moments')
+    .where({ id: momentId, media_type: 'video' })
+    .whereNull('deleted_at')
+    .whereNotNull('youtube_ok_at')
+    .first('id', 'media_storage_key', 'youtube_ok_at', 'metadata');
+
+  if (!row) {
+    throw createValidationError(
+      'Clip is not eligible for YouTube upload (missing youtube_ok_at, deleted, or not a video)',
+      'CLIP_NOT_APPROVED',
+      403
+    );
+  }
+  return row;
+}
+
+async function persistUploadedVideoId(momentId, row, videoId, knex) {
+  try {
+    const nextMeta = {
+      ...(row?.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+      youtube_video_id: videoId,
+      youtube_uploaded_at: new Date().toISOString(),
+    };
+    const query = knex('visual_service_moments').where({ id: momentId });
+    if (typeof query.update === 'function') {
+      await query.update({ metadata: nextMeta });
+    }
+  } catch (err) {
+    logger.warn(`[youtube-api] failed to persist youtube_video_id for moment ${momentId}: ${err.message}`);
+  }
+}
+
 async function initiateResumableUpload({ accessToken, metadata, byteLength, mimeType, fetchFn, env }) {
   const res = await fetchFn(YOUTUBE_UPLOAD_URL, {
     method: 'POST',
@@ -313,12 +357,59 @@ async function uploadVideoBytes({ uploadUrl, accessToken, buffer, mimeType, fetc
   return body.id;
 }
 
+async function resolveClipBuffer({ loadClipBuffer, row, videoBuffer }) {
+  const raw = typeof loadClipBuffer === 'function'
+    ? await loadClipBuffer(row.media_storage_key, row)
+    : videoBuffer;
+  const resolved = toVideoBuffer(raw);
+  if (!resolved || resolved.length === 0) {
+    throw createValidationError('videoBuffer must be a non-empty Buffer or Uint8Array', 'VIDEO_BUFFER_REQUIRED');
+  }
+  return resolved;
+}
+
+async function executeResumableUpload({ metadata, buffer, mimeType, env, fetchFn }) {
+  let accessToken = '';
+  try {
+    accessToken = await getAccessToken({ env, fetchFn });
+    const uploadUrl = await initiateResumableUpload({
+      accessToken,
+      metadata,
+      byteLength: buffer.length,
+      mimeType,
+      fetchFn,
+      env,
+    });
+    return await uploadVideoBytes({
+      uploadUrl,
+      accessToken,
+      buffer,
+      mimeType,
+      fetchFn,
+      env,
+    });
+  } catch (err) {
+    const safeMsg = redactSecrets(err.message || String(err), { env, extraSecrets: [accessToken] });
+    logger.warn(`[youtube-api] uploadShortClip failed: ${safeMsg}`);
+    const safeErr = new Error(safeMsg);
+    safeErr.statusCode = err.statusCode;
+    safeErr.code = err.code;
+    throw safeErr;
+  }
+}
+
 /**
- * Upload a field Short clip via YouTube Data API v3 resumable upload.
- * When GATE_YOUTUBE_AUTO_POST is off (default) or credentials are missing,
- * returns a clean dry-run result with zero network calls.
+ * Upload a technician-approved field Short clip via YouTube Data API v3
+ * resumable upload.
+ *
+ * - When GATE_YOUTUBE_AUTO_POST is off (default) or credentials are missing,
+ *   returns a clean dry-run result with zero network or DB calls.
+ * - When live, rechecks `visual_service_moments` (`media_type = 'video'`,
+ *   `deleted_at IS NULL`, `youtube_ok_at IS NOT NULL`) for `momentId` and
+ *   guards against duplicate or concurrent uploads.
  */
 async function uploadShortClip({
+  momentId,
   title,
   description = '',
   tags = [],
@@ -326,6 +417,8 @@ async function uploadShortClip({
   mimeType = 'video/mp4',
   privacyStatus = 'unlisted',
   madeForKids = false,
+  knex = db,
+  loadClipBuffer = null,
   env = process.env,
   fetchFn = globalThis.fetch,
 } = {}) {
@@ -346,49 +439,49 @@ async function uploadShortClip({
     return { uploaded: false, skipped: 'unconfigured', metadata };
   }
 
-  const buffer = toVideoBuffer(videoBuffer);
-  if (!buffer || buffer.length === 0) {
-    throw createValidationError('videoBuffer must be a non-empty Buffer or Uint8Array', 'VIDEO_BUFFER_REQUIRED');
+  const momentKey = momentId == null ? '' : String(momentId).trim();
+  if (momentKey && inFlightMoments.has(momentKey)) {
+    throw createValidationError(`Upload already in progress for moment ${momentKey}`, 'UPLOAD_IN_PROGRESS', 409);
   }
 
-  let accessToken = '';
-  try {
-    accessToken = await getAccessToken({ env, fetchFn });
-    const uploadUrl = await initiateResumableUpload({
-      accessToken,
+  const row = await verifyApprovedClip(momentId, knex);
+  const existingVideoId = row?.metadata?.youtube_video_id;
+  if (existingVideoId) {
+    return {
+      uploaded: false,
+      skipped: 'already_uploaded',
+      videoId: existingVideoId,
+      url: `https://www.youtube.com/watch?v=${existingVideoId}`,
       metadata,
-      byteLength: buffer.length,
-      mimeType: cleanMimeType,
-      fetchFn,
-      env,
-    });
-    const videoId = await uploadVideoBytes({
-      uploadUrl,
-      accessToken,
+    };
+  }
+
+  const buffer = await resolveClipBuffer({ loadClipBuffer, row, videoBuffer });
+
+  inFlightMoments.add(momentKey);
+  try {
+    const videoId = await executeResumableUpload({
+      metadata,
       buffer,
       mimeType: cleanMimeType,
-      fetchFn,
       env,
+      fetchFn,
     });
+    await persistUploadedVideoId(momentId, row, videoId, knex);
     return {
       uploaded: true,
       videoId,
       url: `https://www.youtube.com/watch?v=${videoId}`,
       metadata,
     };
-  } catch (err) {
-    const safeMsg = redactSecrets(err.message || String(err), { env, extraSecrets: [accessToken] });
-    logger.warn(`[youtube-api] uploadShortClip failed: ${safeMsg}`);
-    const safeErr = new Error(safeMsg);
-    safeErr.statusCode = err.statusCode;
-    safeErr.code = err.code;
-    throw safeErr;
+  } finally {
+    inFlightMoments.delete(momentKey);
   }
 }
 
 /**
  * List technician-approved field video clips eligible for YouTube review/posting.
- * Returns only non-PII clip descriptors.
+ * Returns only non-PII clip descriptors (no storage keys or original filenames).
  */
 async function listEligibleFieldClips({ limit = 20, knex = db } = {}) {
   const safeLimit = Math.min(Math.max(Math.trunc(Number(limit) || 20), 1), 100);
@@ -410,8 +503,6 @@ async function listEligibleFieldClips({ limit = 20, knex = db } = {}) {
     serviceType: row.service_type || null,
     locationArea: row.location_area || null,
     mediaType: row.media_type,
-    mediaStorageKey: row.media_storage_key || null,
-    thumbnailStorageKey: row.thumbnail_storage_key || null,
     mediaDurationSeconds: row.media_duration_seconds == null ? null : Number(row.media_duration_seconds),
     uploadStatus: row.upload_status || null,
     processingStatus: row.processing_status || 'none',
@@ -420,8 +511,9 @@ async function listEligibleFieldClips({ limit = 20, knex = db } = {}) {
   }));
 }
 
-function formatUtcDate(date) {
-  return date.toISOString().slice(0, 10);
+function shiftCalendarDate(yyyyMmDd, deltaDays) {
+  const [y, m, d] = yyyyMmDd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
 }
 
 function parseAnalyticsReport(payload = {}) {
@@ -483,7 +575,9 @@ async function fetchJsonWithAuth(url, accessToken, fetchFn) {
 }
 
 async function fetchRecentVideoStats({ accessToken, videoIds, maxVideos, fetchFn }) {
-  let ids = Array.isArray(videoIds) ? videoIds.filter(Boolean) : null;
+  let ids = Array.isArray(videoIds)
+    ? [...new Set(videoIds.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, maxVideos)
+    : null;
 
   if (!ids) {
     const searchUrl = new URL(`${YOUTUBE_DATA_BASE}/search`);
@@ -500,7 +594,7 @@ async function fetchRecentVideoStats({ accessToken, videoIds, maxVideos, fetchFn
     if (!searchRes.ok) {
       return { authRejected: false, videos: [] };
     }
-    ids = (searchRes.body.items || []).map((item) => item?.id?.videoId).filter(Boolean);
+    ids = [...new Set((searchRes.body.items || []).map((item) => item?.id?.videoId).filter(Boolean))].slice(0, maxVideos);
   }
 
   if (!ids.length) return { authRejected: false, videos: [] };
@@ -559,10 +653,8 @@ async function fetchYouTubeChannelStats({
     return { configured: false, days: safeDays, totals: null, videos: [] };
   }
 
-  const endDateObj = new Date(now.getTime());
-  const startDateObj = new Date(now.getTime() - (safeDays - 1) * 24 * 60 * 60 * 1000);
-  const startDate = formatUtcDate(startDateObj);
-  const endDate = formatUtcDate(endDateObj);
+  const endDate = etDateString(now);
+  const startDate = shiftCalendarDate(endDate, -(safeDays - 1));
 
   const analyticsUrl = new URL(YOUTUBE_ANALYTICS_URL);
   analyticsUrl.searchParams.set('ids', 'channel==MINE');

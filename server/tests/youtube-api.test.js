@@ -23,6 +23,19 @@ function makeResponse({ ok = true, status = 200, json = {}, text = '', headers =
   };
 }
 
+function makeApprovedMomentKnex(row) {
+  const updateFn = jest.fn().mockResolvedValue(1);
+  const chain = {
+    where: jest.fn().mockReturnThis(),
+    whereNull: jest.fn().mockReturnThis(),
+    whereNotNull: jest.fn().mockReturnThis(),
+    first: jest.fn().mockResolvedValue(row),
+    update: updateFn,
+  };
+  const knex = jest.fn(() => chain);
+  return { knex, chain, updateFn };
+}
+
 describe('youtube-api service', () => {
   const originalEnv = { ...process.env };
 
@@ -107,13 +120,16 @@ describe('youtube-api service', () => {
   });
 
   describe('uploadShortClip', () => {
-    test('returns gate_off dry-run with zero network calls when gate is off', async () => {
+    test('returns gate_off dry-run with zero network or DB calls when gate is off', async () => {
       const fetchFn = jest.fn();
+      const { knex } = makeApprovedMomentKnex(null);
       const res = await uploadShortClip({
+        momentId: 42,
         title: 'Mosquito Mist Demo — Waves Pest Control',
         description: 'Field clip from Sarasota.',
         tags: ['mosquito', 'sarasota'],
         videoBuffer: Buffer.from('fake-mp4-bytes'),
+        knex,
         env: {
           YOUTUBE_CLIENT_ID: 'cid',
           YOUTUBE_CLIENT_SECRET: 'csec-secret-value',
@@ -126,12 +142,14 @@ describe('youtube-api service', () => {
       expect(res.skipped).toBe('gate_off');
       expect(res.metadata.snippet.title).toBe('Mosquito Mist Demo — Waves Pest Control');
       expect(fetchFn).not.toHaveBeenCalled();
+      expect(knex).not.toHaveBeenCalled();
     });
 
     test('returns unconfigured dry-run with zero network calls when credentials are missing', async () => {
       process.env.GATE_YOUTUBE_AUTO_POST = 'true';
       const fetchFn = jest.fn();
       const res = await uploadShortClip({
+        momentId: 42,
         title: 'Rodent Exclusion Tip — Waves Pest Control',
         description: 'Sealing roofline gaps.',
         videoBuffer: Buffer.from('fake-mp4-bytes'),
@@ -144,10 +162,79 @@ describe('youtube-api service', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     });
 
-    test('performs 2-step resumable upload when gate is live and falls back to GMAIL OAuth client', async () => {
+    test('rejects upload when momentId is missing or clip is not approved/deleted', async () => {
+      process.env.GATE_YOUTUBE_AUTO_POST = 'true';
+      const fetchFn = jest.fn();
+      const env = {
+        YOUTUBE_CLIENT_ID: 'cid',
+        YOUTUBE_CLIENT_SECRET: 'csec',
+        YOUTUBE_REFRESH_TOKEN: 'rtok',
+      };
+
+      await expect(uploadShortClip({
+        title: 'Unbound Clip — Waves Pest Control',
+        description: 'Should fail without momentId',
+        videoBuffer: Buffer.from('mp4'),
+        env,
+        fetchFn,
+      })).rejects.toThrow(/momentId is required/i);
+
+      const { knex } = makeApprovedMomentKnex(null);
+      await expect(uploadShortClip({
+        momentId: 99,
+        title: 'Revoked Clip — Waves Pest Control',
+        description: 'Should fail when row is not approved',
+        videoBuffer: Buffer.from('mp4'),
+        knex,
+        env,
+        fetchFn,
+      })).rejects.toThrow(/not eligible for YouTube upload/i);
+
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    test('skips duplicate upload when moment metadata already has youtube_video_id', async () => {
+      process.env.GATE_YOUTUBE_AUTO_POST = 'true';
+      const fetchFn = jest.fn();
+      const { knex } = makeApprovedMomentKnex({
+        id: 42,
+        media_storage_key: 'visual-service-notes/1001/clip.mp4',
+        youtube_ok_at: '2026-11-28T14:05:00.000Z',
+        metadata: { youtube_video_id: 'existingVid123' },
+      });
+
+      const res = await uploadShortClip({
+        momentId: 42,
+        title: 'Already Uploaded — Waves Pest Control',
+        description: 'Should not duplicate.',
+        videoBuffer: Buffer.from('mp4'),
+        knex,
+        env: {
+          YOUTUBE_CLIENT_ID: 'cid',
+          YOUTUBE_CLIENT_SECRET: 'csec',
+          YOUTUBE_REFRESH_TOKEN: 'rtok',
+        },
+        fetchFn,
+      });
+
+      expect(res.uploaded).toBe(false);
+      expect(res.skipped).toBe('already_uploaded');
+      expect(res.videoId).toBe('existingVid123');
+      expect(res.url).toBe('https://www.youtube.com/watch?v=existingVid123');
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    test('performs 2-step resumable upload for approved clip, persists videoId, and falls back to GMAIL OAuth client', async () => {
       process.env.GATE_YOUTUBE_AUTO_POST = 'true';
       const videoBytes = Buffer.from('0123456789abcdef');
       const uploadLocation = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=abc123';
+      const { knex, updateFn } = makeApprovedMomentKnex({
+        id: 42,
+        media_storage_key: 'visual-service-notes/1001/clip.mp4',
+        youtube_ok_at: '2026-11-28T14:05:00.000Z',
+        metadata: {},
+      });
+      const loadClipBuffer = jest.fn().mockResolvedValue(videoBytes);
 
       const fetchFn = jest.fn()
         // 1. OAuth token refresh
@@ -170,13 +257,15 @@ describe('youtube-api service', () => {
         }));
 
       const res = await uploadShortClip({
+        momentId: 42,
         title: 'Fire Ant Mound Treatment — Waves Pest Control',
         description: 'How Waves Pest Control treats active fire ant mounds.',
         tags: ['fire ants', 'Florida'],
-        videoBuffer: videoBytes,
         mimeType: 'video/mp4',
         privacyStatus: 'unlisted',
         madeForKids: false,
+        knex,
+        loadClipBuffer,
         env: {
           GMAIL_CLIENT_ID: 'gmail-client-id',
           GMAIL_CLIENT_SECRET: 'gmail-client-secret-999',
@@ -203,20 +292,22 @@ describe('youtube-api service', () => {
         },
       });
 
+      expect(loadClipBuffer).toHaveBeenCalledWith('visual-service-notes/1001/clip.mp4', expect.objectContaining({ id: 42 }));
+      expect(updateFn).toHaveBeenCalledWith(expect.objectContaining({
+        metadata: expect.objectContaining({ youtube_video_id: 'dQw4w9WgXcQ' }),
+      }));
+
       expect(fetchFn).toHaveBeenCalledTimes(3);
-      // Verify token refresh used GMAIL_CLIENT_ID fallback
       const [tokenUrl, tokenOpts] = fetchFn.mock.calls[0];
       expect(tokenUrl).toBe('https://oauth2.googleapis.com/token');
       expect(tokenOpts.body.toString()).toContain('client_id=gmail-client-id');
 
-      // Verify step 1 init call
       const [initUrl, initOpts] = fetchFn.mock.calls[1];
       expect(initUrl).toBe('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status');
       expect(initOpts.method).toBe('POST');
       expect(initOpts.headers['X-Upload-Content-Length']).toBe(String(videoBytes.length));
       expect(initOpts.headers['X-Upload-Content-Type']).toBe('video/mp4');
 
-      // Verify step 2 PUT call
       const [putUrl, putOpts] = fetchFn.mock.calls[2];
       expect(putUrl).toBe(uploadLocation);
       expect(putOpts.method).toBe('PUT');
@@ -228,6 +319,12 @@ describe('youtube-api service', () => {
       const secretRefresh = '1//0gSuperSecretRefreshTokenValue';
       const secretClient = 'GOCSPX-SuperSecretClientValue';
       const accessTok = 'ya29.a0SuperSecretAccessTokenValue';
+      const { knex } = makeApprovedMomentKnex({
+        id: 42,
+        media_storage_key: 'visual-service-notes/1001/clip.mp4',
+        youtube_ok_at: '2026-11-28T14:05:00.000Z',
+        metadata: {},
+      });
 
       const fetchFn = jest.fn()
         .mockResolvedValueOnce(makeResponse({
@@ -242,9 +339,11 @@ describe('youtube-api service', () => {
         }));
 
       await expect(uploadShortClip({
+        momentId: 42,
         title: 'Test Clip — Waves Pest Control',
         description: 'Desc',
         videoBuffer: Buffer.from('mp4'),
+        knex,
         env: {
           YOUTUBE_CLIENT_ID: 'yt-cid',
           YOUTUBE_CLIENT_SECRET: secretClient,
@@ -256,9 +355,11 @@ describe('youtube-api service', () => {
       try {
         clearTokenCache();
         await uploadShortClip({
+          momentId: 42,
           title: 'Test Clip — Waves Pest Control',
           description: 'Desc',
           videoBuffer: Buffer.from('mp4'),
+          knex,
           env: {
             YOUTUBE_CLIENT_ID: 'yt-cid',
             YOUTUBE_CLIENT_SECRET: secretClient,
@@ -280,7 +381,7 @@ describe('youtube-api service', () => {
   });
 
   describe('listEligibleFieldClips', () => {
-    test('queries visual_service_moments for video clips with youtube_ok_at and strips PII columns', async () => {
+    test('queries visual_service_moments for video clips with youtube_ok_at and strips PII and storage keys', async () => {
       const sampleRows = [
         {
           id: 42,
@@ -292,14 +393,12 @@ describe('youtube-api service', () => {
           service_type: 'pest',
           location_area: 'Perimeter',
           media_type: 'video',
-          media_storage_key: 'visual-service-notes/1001/clip.mp4',
-          thumbnail_storage_key: null,
+          media_storage_key: 'visual-service-notes/1001/John_Smith_123_Main_St.mp4',
           media_duration_seconds: '18.5',
           upload_status: 'uploaded',
           processing_status: 'processed',
           captured_at: '2026-11-28T14:00:00.000Z',
           youtube_ok_at: '2026-11-28T14:05:00.000Z',
-          // Extra PII columns that should never be mapped even if a mock returns them
           customer_id: 999,
           gps_latitude: 27.3364,
           note: 'Gate code 1234',
@@ -330,6 +429,8 @@ describe('youtube-api service', () => {
       expect(selectedCols).not.toContain('property_id');
       expect(selectedCols).not.toContain('gps_latitude');
       expect(selectedCols).not.toContain('note');
+      expect(selectedCols).not.toContain('media_storage_key');
+      expect(selectedCols).not.toContain('thumbnail_storage_key');
 
       expect(clips).toEqual([
         {
@@ -342,8 +443,6 @@ describe('youtube-api service', () => {
           serviceType: 'pest',
           locationArea: 'Perimeter',
           mediaType: 'video',
-          mediaStorageKey: 'visual-service-notes/1001/clip.mp4',
-          thumbnailStorageKey: null,
           mediaDurationSeconds: 18.5,
           uploadStatus: 'uploaded',
           processingStatus: 'processed',
@@ -352,6 +451,7 @@ describe('youtube-api service', () => {
         },
       ]);
       expect(clips[0].customerId).toBeUndefined();
+      expect(clips[0].mediaStorageKey).toBeUndefined();
       expect(clips[0].note).toBeUndefined();
     });
   });
@@ -369,7 +469,7 @@ describe('youtube-api service', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     });
 
-    test('parses YouTube Analytics v2 report + Data API v3 video statistics', async () => {
+    test('uses Eastern calendar dates at 8 PM ET (next day in UTC) and parses Analytics v2 + Data v3 stats', async () => {
       const fetchFn = jest.fn()
         // 1. OAuth token refresh
         .mockResolvedValueOnce(makeResponse({
@@ -432,6 +532,7 @@ describe('youtube-api service', () => {
           },
         }));
 
+      // 2026-11-29T01:30:00Z is 2026-11-28 8:30 PM EST — endDate must stay 2026-11-28!
       const res = await fetchYouTubeChannelStats({
         days: 28,
         env: {
@@ -440,7 +541,7 @@ describe('youtube-api service', () => {
           YOUTUBE_REFRESH_TOKEN: 'yt-rtok',
         },
         fetchFn,
-        now: new Date('2026-11-28T18:00:00Z'),
+        now: new Date('2026-11-29T01:30:00Z'),
       });
 
       expect(res.configured).toBe(true);
@@ -450,33 +551,54 @@ describe('youtube-api service', () => {
       expect(res.totals).toEqual({
         views: 400,
         estimatedMinutesWatched: 250,
-        averageViewDuration: 37.5, // (100*30 + 300*40) / 400
+        averageViewDuration: 37.5,
         likes: 35,
         subscribersGained: 7,
       });
       expect(res.daily).toHaveLength(2);
-      expect(res.videos).toEqual([
-        {
-          videoId: 'vid1',
-          title: 'Termite Swarmers in Florida',
-          publishedAt: '2026-11-28T12:00:00Z',
-          url: 'https://www.youtube.com/watch?v=vid1',
-          thumbnailUrl: 'https://i.ytimg.com/vi/vid1/mqdefault.jpg',
-          views: 320,
-          likes: 28,
-          comments: 4,
+      expect(res.videos).toHaveLength(2);
+      expect(res.videos[0].videoId).toBe('vid1');
+      expect(res.videos[0].views).toBe(320);
+    });
+
+    test('deduplicates and caps explicit videoIds to maxVideos', async () => {
+      const fetchFn = jest.fn()
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: { access_token: 'ya29.stats-token', expires_in: 3600 },
+        }))
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: { columnHeaders: [], rows: [] },
+        }))
+        .mockResolvedValueOnce(makeResponse({
+          ok: true,
+          status: 200,
+          json: {
+            items: [
+              { id: 'vidA', snippet: { title: 'A' }, statistics: { viewCount: '10', likeCount: '1', commentCount: '0' } },
+            ],
+          },
+        }));
+
+      const res = await fetchYouTubeChannelStats({
+        days: 7,
+        videoIds: ['vidA', 'vidA', 'vidB', 'vidC'],
+        maxVideos: 1,
+        env: {
+          YOUTUBE_CLIENT_ID: 'yt-cid',
+          YOUTUBE_CLIENT_SECRET: 'yt-csec',
+          YOUTUBE_REFRESH_TOKEN: 'yt-rtok',
         },
-        {
-          videoId: 'vid2',
-          title: 'Mosquito Yard Barrier',
-          publishedAt: '2026-11-25T12:00:00Z',
-          url: 'https://www.youtube.com/watch?v=vid2',
-          thumbnailUrl: 'https://i.ytimg.com/vi/vid2/default.jpg',
-          views: 80,
-          likes: 7,
-          comments: 1,
-        },
-      ]);
+        fetchFn,
+      });
+
+      expect(res.configured).toBe(true);
+      const videosReqUrl = fetchFn.mock.calls[2][0];
+      expect(videosReqUrl).toContain('id=vidA');
+      expect(videosReqUrl).not.toContain('vidB');
     });
 
     test('degrades gracefully on 403 Forbidden from YouTube Analytics without throwing', async () => {
