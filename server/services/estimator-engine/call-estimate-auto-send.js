@@ -16,18 +16,21 @@
  *   - estimatorEngine.lane === 'green', zero laneReasons, no fallback home/lot
  *     measurements, autoSendShadow.verdict === 'would_send' with zero hold
  *     reasons/fixes, no authored proposal, no termite/WDO or commercial scope.
- *   - Grounded open `waves:send_estimate` row in `call_commitments` whose
- *     promised channel allows email (`null`, `'unknown'`, `'email'`) and whose
- *     earliest floor time (`due_type === 'floor'`) has elapsed.
- *   - Current call ownership and recipient identity verified inside the claim
- *     transaction (using `staleCallLinkageReason`, live `call_log.customer_id`
- *     + customer email, or caller lead/phone when no customer is linked),
- *     alongside serialized competing-quote recheck scoped to this call/lead or
- *     matching service/address work.
- *   - 4-hour staff edit/stop grace window on BOTH created_at and updated_at,
- *     pinned with exact Postgres `updated_at::text` CAS.
+ *   - Grounded open `waves:send_estimate` row in `call_commitments` with non-empty
+ *     transcript evidence, no human_state override, email-compatible promised
+ *     channel (`null`, `'unknown'`, `'email'`), and elapsed floor time.
+ *   - Positive current recipient email binding verified inside the claim
+ *     transaction (`staleCallLinkageReason`, live `call_log.customer_id` with
+ *     matching non-empty customer email, or live linked lead with matching
+ *     non-empty lead email + caller phone check), alongside competing sent AND
+ *     in-progress (`sending`/`scheduled`) estimate checks.
+ *   - Minimum 4-hour (240 min) staff edit/stop grace window (clamped >= 240)
+ *     on BOTH created_at and updated_at, pinned with exact Postgres
+ *     `updated_at::text` CAS.
+ *   - Cursor-paginated scan so deferred promises never starve ready quotes.
  *   - Stale-claim recovery updates ONLY `{automation,autoSend}` via atomic
- *     `updateAutoSendMetadata` (never overwriting newer `estimate_data`).
+ *     `updateAutoSendMetadata` and blocks uncertain stale sends for human
+ *     verification (never auto-resending after an uncertain SMTP/provider crash).
  */
 
 const db = require('../../models/db');
@@ -35,14 +38,14 @@ const logger = require('../logger');
 const {
   parseCreatedAfter,
   isStaleAutoSendClaim,
-  staleAutoSendRecoveryDecision,
   updateAutoSendMetadata,
   AUTO_SEND_BLOCK_STILL_NOT_SERVER_SQL,
 } = require('../lead-estimate-auto-send');
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 
-const DEFAULT_DELAY_MINUTES = 240; // 4-hour staff edit/stop window
+const DEFAULT_DELAY_MINUTES = 240; // minimum 4-hour staff edit/stop window
 const DEFAULT_LIMIT = 10;
+const PAGE_SIZE_FLOOR = 30;
 const DEFAULT_STALE_CLAIM_MINUTES = 30;
 const DEFAULT_SEND_METHOD = 'email'; // $0 email-only in Wave 1B
 
@@ -74,6 +77,19 @@ function parseJsonObject(value) {
   return typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
+function parseJsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function parsePositiveInt(value, fallback) {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -95,7 +111,12 @@ function normAddress(addr) {
 function callEstimateAutoSendConfigFromEnv(env = process.env) {
   return {
     ...parseCreatedAfter(env.CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER),
-    delayMinutes: parsePositiveInt(env.CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, DEFAULT_DELAY_MINUTES),
+    // Clamp at >= 240 min (4 hours): env config may lengthen the staff review
+    // window, never shorten it below the AGENTS.md 4-hour floor.
+    delayMinutes: Math.max(
+      parsePositiveInt(env.CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, DEFAULT_DELAY_MINUTES),
+      DEFAULT_DELAY_MINUTES,
+    ),
     limit: parsePositiveInt(env.CALL_ESTIMATE_AUTO_SEND_LIMIT, DEFAULT_LIMIT),
     staleClaimMinutes: parsePositiveInt(env.CALL_ESTIMATE_AUTO_SEND_STALE_CLAIM_MINUTES, DEFAULT_STALE_CLAIM_MINUTES),
     sendMethod: DEFAULT_SEND_METHOD,
@@ -207,8 +228,8 @@ function checkTimingAndContact(estimate, config, now) {
   const updatedAt = estimate.updated_at || estimate.updatedAt;
   const updatedTime = updatedAt ? new Date(updatedAt).getTime() : NaN;
   const lastTouchedMs = Number.isFinite(updatedTime) ? Math.max(createdTime, updatedTime) : createdTime;
-  const delayMs = Number(config.delayMinutes || DEFAULT_DELAY_MINUTES) * 60 * 1000;
-  if (now.getTime() - lastTouchedMs < delayMs) return 'delay_not_elapsed';
+  const effectiveDelay = Math.max(Number(config.delayMinutes || DEFAULT_DELAY_MINUTES), DEFAULT_DELAY_MINUTES);
+  if (now.getTime() - lastTouchedMs < effectiveDelay * 60 * 1000) return 'delay_not_elapsed';
   return null;
 }
 
@@ -241,15 +262,22 @@ function callExtractionBlocksSend(callRow) {
   return null;
 }
 
-// Requires a grounded open waves:send_estimate row written by call-commitments.js
-// (never accepts an ungrounded V2 boolean fallback). Enforces promised channel
-// and earliest floor time (due_type === 'floor' with future due_at).
+function commitmentHasGroundedEvidence(row) {
+  if (row.human_state != null) return false;
+  const evidence = parseJsonArray(row.evidence);
+  return evidence.some((item) => item && typeof item.quote === 'string' && item.quote.trim().length > 0);
+}
+
+// Requires a grounded open waves:send_estimate row with non-empty transcript
+// evidence and no human_state override. Enforces promised channel and floor time.
 function evaluateCallQuotePromise(commitmentRows, now = new Date()) {
   const rows = Array.isArray(commitmentRows) ? commitmentRows : [];
   if (!rows.length) return { ok: false, reason: 'no_grounded_quote_promise' };
   const openRows = rows.filter((r) => r.status === 'open');
   if (!openRows.length) return { ok: false, reason: 'quote_promise_already_closed' };
-  const channelAllowed = openRows.filter((r) => EMAIL_ALLOWED_CHANNELS.has(String(r.channel || '').toLowerCase().trim()));
+  const grounded = openRows.filter(commitmentHasGroundedEvidence);
+  if (!grounded.length) return { ok: false, reason: 'quote_promise_missing_grounded_evidence' };
+  const channelAllowed = grounded.filter((r) => EMAIL_ALLOWED_CHANNELS.has(String(r.channel || '').toLowerCase().trim()));
   if (!channelAllowed.length) return { ok: false, reason: 'promised_channel_not_email' };
   const ready = channelAllowed.find((r) => {
     if (String(r.due_type || '').toLowerCase() !== 'floor' || !r.due_at) return true;
@@ -259,33 +287,29 @@ function evaluateCallQuotePromise(commitmentRows, now = new Date()) {
   return ready ? { ok: true, commitment: ready } : { ok: false, reason: 'promised_earliest_time_not_reached' };
 }
 
-async function verifyCallOwnerAndRecipient(trx, estimate, callRow, data) {
-  const linkageReason = await staleCallLinkageReason(trx, data, { estimateStatus: estimate.status });
-  if (linkageReason) {
-    return {
-      ok: false,
-      reason: linkageReason === 'reprocess_in_flight' ? 'call_linkage_in_flight' : 'stale_call_linkage',
-    };
+async function verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail) {
+  if (String(estimate.customer_id || '') !== String(callRow.customer_id)) {
+    return { ok: false, reason: 'call_owner_customer_mismatch' };
   }
-  const estEmail = normEmail(estimate.customer_email || estimate.customerEmail);
-  if (callRow.customer_id) {
-    if (String(estimate.customer_id || '') !== String(callRow.customer_id)) {
-      return { ok: false, reason: 'call_owner_customer_mismatch' };
-    }
-    const cust = await trx('customers').where({ id: callRow.customer_id }).whereNull('deleted_at').first('id', 'email');
-    if (!cust) return { ok: false, reason: 'call_owner_customer_missing' };
-    if (cust.email && normEmail(cust.email) !== estEmail) {
-      return { ok: false, reason: 'call_owner_email_mismatch' };
-    }
-    return { ok: true };
+  const cust = await trx('customers').where({ id: callRow.customer_id }).whereNull('deleted_at').first('id', 'email');
+  if (!cust) return { ok: false, reason: 'call_owner_customer_missing' };
+  // Positive recipient match required: a cleared/missing customer email holds the draft.
+  if (!normEmail(cust.email) || normEmail(cust.email) !== estEmail) {
+    return { ok: false, reason: 'call_owner_email_mismatch' };
   }
+  return { ok: true };
+}
+
+async function verifyUnlinkedLeadOwner(trx, estimate, callRow, data, estEmail) {
   if (estimate.customer_id) return { ok: false, reason: 'call_unlinked_from_customer' };
   const md = parseJsonObject(callRow.metadata);
   const leadId = md.lead_id || data.lead_id || null;
-  if (leadId) {
-    const lead = await trx('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'email', 'phone');
-    if (!lead) return { ok: false, reason: 'call_owner_lead_missing' };
-    if (lead.email && normEmail(lead.email) !== estEmail) return { ok: false, reason: 'call_owner_email_mismatch' };
+  if (!leadId) return { ok: false, reason: 'call_owner_identity_unverified' };
+  const lead = await trx('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'email', 'phone');
+  if (!lead) return { ok: false, reason: 'call_owner_lead_missing' };
+  // Positive recipient match required on the current live lead.
+  if (!normEmail(lead.email) || normEmail(lead.email) !== estEmail) {
+    return { ok: false, reason: 'call_owner_email_mismatch' };
   }
   const outbound = String(callRow.direction || '').toLowerCase() === 'outbound';
   const callPhone = last10(outbound ? (callRow.to_phone || callRow.from_phone) : (callRow.from_phone || callRow.to_phone));
@@ -294,6 +318,19 @@ async function verifyCallOwnerAndRecipient(trx, estimate, callRow, data) {
     return { ok: false, reason: 'call_owner_phone_mismatch' };
   }
   return { ok: true };
+}
+
+async function verifyCallOwnerAndRecipient(trx, estimate, callRow, data) {
+  const linkageReason = await staleCallLinkageReason(trx, data, { estimateStatus: estimate.status });
+  if (linkageReason) {
+    const inFlight = linkageReason === 'call_reprocessing_before_delivery' || linkageReason === 'reprocess_in_flight';
+    return { ok: false, reason: inFlight ? 'call_linkage_in_flight' : 'stale_call_linkage' };
+  }
+  const estEmail = normEmail(estimate.customer_email || estimate.customerEmail);
+  if (!estEmail) return { ok: false, reason: 'missing_delivery_contact' };
+  return callRow.customer_id
+    ? verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail)
+    : verifyUnlinkedLeadOwner(trx, estimate, callRow, data, estEmail);
 }
 
 function sentEstimateMatchesPromisedScope(sentRow, targetEstimate, targetData, callLogId) {
@@ -328,22 +365,27 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
 
   const commitmentRows = await trx('call_commitments')
     .where({ call_log_id: callLogId, party: 'waves', kind: 'send_estimate' })
-    .select('id', 'status', 'channel', 'due_type', 'due_at');
+    .select('id', 'status', 'channel', 'due_type', 'due_at', 'human_state', 'evidence');
   const promiseCheck = evaluateCallQuotePromise(commitmentRows, now);
   if (!promiseCheck.ok) return promiseCheck;
 
+  // Check BOTH already-sent estimates AND in-progress/scheduled competing sends
+  // so a concurrent staff send on another draft cannot race with this cron.
   const callStart = new Date(callRow.created_at || 0);
-  const laterSent = await trx('estimates')
+  const competingRows = await trx('estimates')
     .whereNot({ id: estimate.id })
-    .whereNotNull('sent_at')
-    .where('sent_at', '>', callStart)
+    .whereNull('archived_at')
+    .where((qb) => {
+      qb.where((sent) => sent.whereNotNull('sent_at').where('sent_at', '>', callStart))
+        .orWhere((inFlight) => inFlight.whereIn('status', ['sending', 'scheduled']).where('updated_at', '>', callStart));
+    })
     .where((qb) => {
       qb.whereRaw("estimate_data #>> '{estimatorEngine,callLogId}' = ?", [String(callLogId)]);
       if (data.lead_id) qb.orWhereRaw("estimate_data ->> 'lead_id' = ?", [String(data.lead_id)]);
       if (callRow.customer_id) qb.orWhere('customer_id', callRow.customer_id);
     })
     .select('id', 'address', 'estimate_data');
-  if ((laterSent || []).some((row) => sentEstimateMatchesPromisedScope(row, estimate, data, callLogId))) {
+  if ((competingRows || []).some((row) => sentEstimateMatchesPromisedScope(row, estimate, data, callLogId))) {
     return { ok: false, reason: 'competing_estimate_already_sent' };
   }
   return { ok: true, callRow };
@@ -353,12 +395,14 @@ async function candidateCallEstimateAutoSends({
   database = db,
   now = new Date(),
   delayMinutes = DEFAULT_DELAY_MINUTES,
-  limit = DEFAULT_LIMIT,
+  limit = PAGE_SIZE_FLOOR,
   createdAfter = null,
+  after = null,
 } = {}) {
   if (!(createdAfter instanceof Date) || !Number.isFinite(createdAfter.getTime())) return [];
-  const graceCutoff = new Date(now.getTime() - delayMinutes * 60 * 1000);
-  return database('estimates')
+  const effectiveDelay = Math.max(Number(delayMinutes || DEFAULT_DELAY_MINUTES), DEFAULT_DELAY_MINUTES);
+  const graceCutoff = new Date(now.getTime() - effectiveDelay * 60 * 1000);
+  let query = database('estimates')
     .where({ source: 'estimator_engine', status: 'draft' })
     .whereNull('estimate_group_id')
     .where('created_at', '<=', graceCutoff)
@@ -382,8 +426,16 @@ async function candidateCallEstimateAutoSends({
         AND estimate_data->'automation'->'autoSend'->>'blockedAt' IS NULL
         AND estimate_data->'automation'->'autoSend'->>'blocked_at' IS NULL
       )
-    )`)
+    )`);
+  if (after && after.createdAt && after.id != null) {
+    query = query.where((qb) => {
+      qb.where('created_at', '>', after.createdAt)
+        .orWhere((tie) => tie.where('created_at', '=', after.createdAt).where('id', '>', after.id));
+    });
+  }
+  return query
     .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
     .limit(limit)
     .select(database.raw('*, updated_at::text AS updated_at_exact'));
 }
@@ -413,13 +465,17 @@ async function recoverStaleCallEstimateAutoSendClaims({
     const summary = estimateShadowSummary(estimate.estimate_data || estimate.estimateData);
     const claimedAt = summary.autoSend.claimedAt || summary.autoSend.claimed_at;
     if (!isStaleAutoSendClaim(summary.autoSend, now, staleClaimMinutes)) continue;
-    const recovery = staleAutoSendRecoveryDecision(summary.autoSend, estimate, now);
-    // Atomic server-side jsonb_set patch ONLY on {automation,autoSend} so
-    // concurrent handoff/invalidation markers on estimate_data are NEVER erased.
+    // Delivery outcome is uncertain after a mid-send crash (SMTP fallback has
+    // no provider-side idempotency deduplication): block automatic retry and
+    // return to draft for office verification via atomic jsonb_set patch.
     const updated = await updateAutoSendMetadata(
       database,
       estimate,
-      recovery.patch,
+      {
+        blockedAt: now.toISOString(),
+        blockedReason: 'stale_sending_claim_uncertain_delivery',
+        staleClaimRecoveredAt: now.toISOString(),
+      },
       'draft',
       { send_method: null },
       (q) => q
@@ -432,10 +488,7 @@ async function recoverStaleCallEstimateAutoSendClaims({
         .whereRaw("estimate_data->'automation'->'autoSend'->>'blockedAt' IS NULL")
         .whereRaw("estimate_data->'automation'->'autoSend'->>'blocked_at' IS NULL"),
     );
-    if (updated) {
-      if (recovery.includedSms) result.blocked += 1;
-      else result.recovered += 1;
-    }
+    if (updated) result.blocked += 1;
   }
   return result;
 }
@@ -550,6 +603,32 @@ async function blockIneligibleCallEstimate(database, estimate, reason, now) {
   });
 }
 
+async function processSingleCallEstimate({ database, estimate, config, now, sendEstimateNow, results }) {
+  const elig = callEstimateAutoSendEligibility(estimate, { ...config, now });
+  if (!elig.eligible) {
+    if (DEFER_SKIP_REASONS.has(elig.reason)) { results.skipped += 1; return; }
+    const blocked = await blockIneligibleCallEstimate(database, estimate, elig.reason, now);
+    results[blocked ? 'blocked' : 'skipped'] += 1;
+    return;
+  }
+  const claim = await verifyAndClaimCallEstimate(database, estimate, { now });
+  if (claim.blockReason) {
+    if (DEFER_SKIP_REASONS.has(claim.blockReason)) { results.skipped += 1; return; }
+    const blocked = await blockIneligibleCallEstimate(database, estimate, claim.blockReason, now);
+    results[blocked ? 'blocked' : 'skipped'] += 1;
+    return;
+  }
+  if (!claim.claimed) { results.skipped += 1; return; }
+  const outcome = await deliverClaimedCallEstimate({
+    database,
+    claimed: claim.claimed,
+    claimedAtIso: claim.claimedAtIso,
+    now,
+    sendEstimateNow,
+  });
+  results[outcome] += 1;
+}
+
 async function processCallEstimateAutoSendBatch({
   database = db,
   now = new Date(),
@@ -560,13 +639,9 @@ async function processCallEstimateAutoSendBatch({
     database, now, staleClaimMinutes: config.staleClaimMinutes, limit: config.limit,
   });
   const hasCutoff = config.createdAfter instanceof Date && Number.isFinite(config.createdAfter.getTime());
-  const candidates = await candidateCallEstimateAutoSends({
-    database, now, delayMinutes: config.delayMinutes, limit: config.limit,
-    createdAfter: hasCutoff ? config.createdAfter : null,
-  });
   const results = {
     cutoffProblem: hasCutoff ? null : (config.createdAfterProblem || 'unset'),
-    scanned: candidates.length,
+    scanned: 0,
     sent: 0,
     blocked: 0,
     failed: 0,
@@ -574,31 +649,25 @@ async function processCallEstimateAutoSendBatch({
     recovered: staleClaims.recovered,
     staleBlocked: staleClaims.blocked,
   };
+  if (!hasCutoff) return results;
 
-  for (const estimate of candidates) {
-    const elig = callEstimateAutoSendEligibility(estimate, { ...config, now });
-    if (!elig.eligible) {
-      if (DEFER_SKIP_REASONS.has(elig.reason)) { results.skipped += 1; continue; }
-      const blocked = await blockIneligibleCallEstimate(database, estimate, elig.reason, now);
-      results[blocked ? 'blocked' : 'skipped'] += 1;
-      continue;
-    }
-    const claim = await verifyAndClaimCallEstimate(database, estimate, { now });
-    if (claim.blockReason) {
-      if (DEFER_SKIP_REASONS.has(claim.blockReason)) { results.skipped += 1; continue; }
-      const blocked = await blockIneligibleCallEstimate(database, estimate, claim.blockReason, now);
-      results[blocked ? 'blocked' : 'skipped'] += 1;
-      continue;
-    }
-    if (!claim.claimed) { results.skipped += 1; continue; }
-    const outcome = await deliverClaimedCallEstimate({
-      database,
-      claimed: claim.claimed,
-      claimedAtIso: claim.claimedAtIso,
-      now,
-      sendEstimateNow,
+  const maxSendCount = Math.max(1, Number(config.limit || DEFAULT_LIMIT));
+  const pageSize = Math.max(maxSendCount * 3, PAGE_SIZE_FLOOR);
+  let cursor = null;
+
+  while (results.sent < maxSendCount) {
+    const page = await candidateCallEstimateAutoSends({
+      database, now, delayMinutes: config.delayMinutes, limit: pageSize,
+      createdAfter: config.createdAfter, after: cursor,
     });
-    results[outcome] += 1;
+    if (!page.length) break;
+    for (const estimate of page) {
+      if (results.sent >= maxSendCount) break;
+      results.scanned += 1;
+      cursor = { createdAt: estimate.created_at, id: estimate.id };
+      await processSingleCallEstimate({ database, estimate, config, now, sendEstimateNow, results });
+    }
+    if (page.length < pageSize) break;
   }
   return results;
 }

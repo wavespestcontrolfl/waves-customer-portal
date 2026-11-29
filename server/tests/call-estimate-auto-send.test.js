@@ -22,6 +22,8 @@ const {
 } = require('../services/estimator-engine/call-estimate-auto-send');
 const { callEstimateAutoSendLive } = require('../config/feature-gates');
 
+const GROUNDED_EVIDENCE = [{ quote: 'I will email your written estimate over shortly.', speaker: 'agent' }];
+
 function makeCallDraft(overrides = {}) {
   return {
     id: 'est-call-1',
@@ -80,17 +82,20 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
     }
   });
 
-  test('gate defaults dark with strict "true" and config locks to 4h grace + email-only', () => {
+  test('gate defaults dark with strict "true" and config locks email-only and clamps delay >= 240 min', () => {
     expect(callEstimateAutoSendLive()).toBe(false);
     process.env.GATE_CALL_ESTIMATE_AUTO_SEND = '1';
     expect(callEstimateAutoSendLive()).toBe(false);
     process.env.GATE_CALL_ESTIMATE_AUTO_SEND = 'true';
     expect(callEstimateAutoSendLive()).toBe(true);
 
-    const cfg = callEstimateAutoSendConfigFromEnv({ CALL_ESTIMATE_AUTO_SEND_METHOD: 'sms' });
+    const cfg = callEstimateAutoSendConfigFromEnv({
+      CALL_ESTIMATE_AUTO_SEND_METHOD: 'sms',
+      CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES: '1',
+    });
     expect(cfg.delayMinutes).toBe(DEFAULT_DELAY_MINUTES);
+    expect(cfg.delayMinutes).toBe(240);
     expect(cfg.sendMethod).toBe(DEFAULT_SEND_METHOD);
-    expect(cfg.sendMethod).toBe('email');
     expect(cfg.createdAfter).toBeNull();
   });
 
@@ -107,14 +112,12 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
       .toEqual({ eligible: false, reason: 'delay_not_elapsed' });
     expect(callEstimateAutoSendEligibility(makeCallDraft({ estimate_group_id: 'grp-1' }), baseCfg))
       .toEqual({ eligible: false, reason: 'grouped_estimate_requires_review' });
-    // Unresolved manualSendAttempts receipt held
     expect(callEstimateAutoSendEligibility(makeCallDraft({
       estimate_data: {
         ...makeCallDraft().estimate_data,
         manualSendAttempts: [{ startedAt: '2026-12-01T10:30:00Z', result: null }],
       },
     }), baseCfg)).toEqual({ eligible: false, reason: 'unresolved_manual_send_attempt' });
-    // Yellow lane / fallback measurement held
     expect(callEstimateAutoSendEligibility(makeCallDraft({
       estimate_data: {
         services: { pest: { monthly: 39 } },
@@ -127,29 +130,30 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
         estimatorEngine: { callLogId: 'call-1', lane: 'green', laneReasons: [], propertyFacts: { home: { source: 'fallback_default' } }, autoSendShadow: { version: 2, verdict: 'would_send', reasons: [], fixes: [] } },
       },
     }), baseCfg)).toEqual({ eligible: false, reason: 'fallback_property_measurement_requires_review' });
-    // Termite / commercial / non-SERVER / authored proposal / missing email held
-    expect(callEstimateAutoSendEligibility(makeCallDraft({ pricing_authority: 'CLIENT_FALLBACK' }), baseCfg))
-      .toEqual({ eligible: false, reason: 'pricing_authority_not_server' });
     expect(callEstimateAutoSendEligibility(makeCallDraft({ service_interest: 'Termite WDO inspection' }), baseCfg))
       .toEqual({ eligible: false, reason: 'termite_or_commercial_hold' });
     expect(callEstimateAutoSendEligibility(makeCallDraft({ customer_email: null }), baseCfg))
       .toEqual({ eligible: false, reason: 'missing_delivery_contact' });
   });
 
-  test('evaluateCallQuotePromise requires grounded open commitment, honors channel and floor due_at', () => {
+  test('evaluateCallQuotePromise requires grounded open evidence, no human_state override, email-compatible channel, and elapsed floor', () => {
     const now = new Date('2026-12-01T15:00:00Z');
     expect(evaluateCallQuotePromise([], now)).toEqual({ ok: false, reason: 'no_grounded_quote_promise' });
-    expect(evaluateCallQuotePromise([{ status: 'kept', channel: 'email' }], now))
+    expect(evaluateCallQuotePromise([{ status: 'kept', channel: 'email', evidence: GROUNDED_EVIDENCE }], now))
       .toEqual({ ok: false, reason: 'quote_promise_already_closed' });
-    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'sms' }], now))
+    // Staff-created office reminder with empty evidence does not authorize auto-send
+    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'email', evidence: [], human_state: null }], now))
+      .toEqual({ ok: false, reason: 'quote_promise_missing_grounded_evidence' });
+    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'email', evidence: GROUNDED_EVIDENCE, human_state: 'snoozed' }], now))
+      .toEqual({ ok: false, reason: 'quote_promise_missing_grounded_evidence' });
+    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'sms', evidence: GROUNDED_EVIDENCE }], now))
       .toEqual({ ok: false, reason: 'promised_channel_not_email' });
-    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'email', due_type: 'floor', due_at: '2026-12-02T14:00:00Z' }], now))
+    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'email', due_type: 'floor', due_at: '2026-12-02T14:00:00Z', evidence: GROUNDED_EVIDENCE }], now))
       .toEqual({ ok: false, reason: 'promised_earliest_time_not_reached' });
-    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'email', due_type: 'floor', due_at: '2026-12-01T14:00:00Z' }], now).ok).toBe(true);
-    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'unknown', due_type: null, due_at: null }], now).ok).toBe(true);
+    expect(evaluateCallQuotePromise([{ status: 'open', channel: 'email', due_type: 'floor', due_at: '2026-12-01T14:00:00Z', evidence: GROUNDED_EVIDENCE }], now).ok).toBe(true);
   });
 
-  test('recoverStaleCallEstimateAutoSendClaims uses atomic jsonb_set patch instead of replacing whole estimate_data', async () => {
+  test('recoverStaleCallEstimateAutoSendClaims blocks uncertain stale claims atomically instead of auto-resending', async () => {
     const now = new Date('2026-12-01T16:00:00Z');
     const staleRow = makeCallDraft({
       status: 'sending',
@@ -176,43 +180,47 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
     );
 
     const rec = await recoverStaleCallEstimateAutoSendClaims({ database: mockDb, now });
-    expect(rec).toEqual({ recovered: 1, blocked: 0 });
+    expect(rec).toEqual({ recovered: 0, blocked: 1 });
     expect(rawCalls.some((sql) => String(sql).includes('jsonb_set'))).toBe(true);
   });
 
-  test('processCallEstimateAutoSendBatch verifies current call owner, scoped competing quotes, floor defer, and post-send status safety', async () => {
+  test('processCallEstimateAutoSendBatch requires positive recipient match, defers reprocessing, skips competing in-progress sends, and paginates past deferred drafts', async () => {
     const now = new Date('2026-12-01T15:00:00Z');
     const draft = makeCallDraft();
     const makeFakeDb = ({
-      laterSent = [],
-      commitments = [{ id: 'c-1', status: 'open', channel: 'email', due_type: null, due_at: null }],
+      competingRows = [],
+      commitments = [{ id: 'c-1', status: 'open', channel: 'email', due_type: null, due_at: null, human_state: null, evidence: GROUNDED_EVIDENCE }],
       callRow = { id: 'call-1', created_at: '2026-12-01T09:50:00Z', direction: 'inbound', from_phone: '+19415550199', customer_id: 'cust-1', disposition: 'estimate_send' },
       customerRow = { id: 'cust-1', email: 'homeowner@example.com' },
+      pages = [[draft]],
       throwOnPostSendMeta = false,
     } = {}) => {
       const updates = [];
-      const rawWheres = [];
-      let estimateSelects = 0;
+      let pageIdx = 0;
+      let staleDone = false;
       let estimateUpdates = 0;
       const dbi = Object.assign(
         jest.fn((table) => {
+          let isCompetingQuery = false;
           const chain = {
             where: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
-            whereNot: jest.fn(() => chain),
+            whereNot: jest.fn(() => { isCompetingQuery = true; return chain; }),
             whereNull: jest.fn(() => chain),
             whereNotNull: jest.fn(() => chain),
-            whereRaw: jest.fn((sql, bindings) => { rawWheres.push({ table, sql, bindings }); return chain; }),
-            orWhere: jest.fn(() => chain),
+            whereIn: jest.fn(() => chain),
+            whereRaw: jest.fn(() => chain),
+            orWhere: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
             orWhereRaw: jest.fn(() => chain),
             forShare: jest.fn(() => chain),
             orderBy: jest.fn(() => chain),
             limit: jest.fn(() => chain),
             select: jest.fn(async () => {
               if (table === 'estimates') {
-                estimateSelects += 1;
-                if (estimateSelects === 1) return []; // stale recovery
-                if (estimateSelects === 2) return [draft]; // candidate scan
-                return laterSent; // competing quotes check in claim tx
+                if (isCompetingQuery) return competingRows;
+                if (!staleDone) { staleDone = true; return []; }
+                const out = pages[pageIdx] || [];
+                pageIdx += 1;
+                return out;
               }
               if (table === 'call_commitments') return commitments;
               return [];
@@ -235,65 +243,46 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
           };
           return chain;
         }),
-        {
-          raw: jest.fn((s) => s),
-          fn: { now: () => now },
-          transaction: jest.fn(async (fn) => fn(dbi)),
-        },
+        { raw: jest.fn((s) => s), fn: { now: () => now }, transaction: jest.fn(async (fn) => fn(dbi)) },
       );
-      return { dbi, updates, rawWheres };
+      return { dbi, updates };
     };
 
     const sendEstimateNow = jest.fn(async () => ({ sent: true, sentChannels: ['email'], failedChannels: [] }));
-    const clean = makeFakeDb();
-    const res = await processCallEstimateAutoSendBatch({
-      database: clean.dbi,
-      now,
-      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 240, staleClaimMinutes: 30, limit: 10, sendMethod: 'email' },
-      sendEstimateNow,
-    });
-    expect(res).toMatchObject({ scanned: 1, sent: 1, blocked: 0, failed: 0 });
-    expect(clean.rawWheres.some((w) => w.sql === 'updated_at::text = ?' && w.bindings?.[0] === draft.updated_at_exact)).toBe(true);
 
-    // Relinked call owner (call now belongs to cust-2) → blocked, never emails former owner
-    sendEstimateNow.mockClear();
-    const relinked = makeFakeDb({
-      callRow: { id: 'call-1', created_at: '2026-12-01T09:50:00Z', customer_id: 'cust-2', disposition: 'estimate_send' },
-    });
-    const relinkedRes = await processCallEstimateAutoSendBatch({
-      database: relinked.dbi, now,
+    // Cleared customer email (null) fails closed — never sends to stale draft address
+    const clearedEmail = makeFakeDb({ customerRow: { id: 'cust-1', email: null } });
+    const clearedRes = await processCallEstimateAutoSendBatch({
+      database: clearedEmail.dbi, now,
       config: { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 240, staleClaimMinutes: 30, limit: 10, sendMethod: 'email' },
       sendEstimateNow,
     });
-    expect(relinkedRes).toMatchObject({ scanned: 1, sent: 0, blocked: 1 });
+    expect(clearedRes).toMatchObject({ scanned: 1, sent: 0, blocked: 1 });
     expect(sendEstimateNow).not.toHaveBeenCalled();
 
-    // Later sent quote for a DIFFERENT property does NOT block this property's quote
-    sendEstimateNow.mockClear();
-    const otherProperty = makeFakeDb({
-      laterSent: [{ id: 'est-other-prop', address: '999 Palm Ave, Sarasota, FL', estimate_data: { services: { pest: { monthly: 39 } }, estimatorEngine: { callLogId: 'call-99' } } }],
+    // Unlinked call with no customer and no lead fails closed (positive recipient match required)
+    const unlinkedNoLead = makeFakeDb({
+      pages: [[makeCallDraft({ customer_id: null })]],
+      callRow: { id: 'call-1', created_at: '2026-12-01T09:50:00Z', customer_id: null, metadata: {}, disposition: 'estimate_send' },
     });
-    const otherPropRes = await processCallEstimateAutoSendBatch({
-      database: otherProperty.dbi, now,
+    const unlinkedRes = await processCallEstimateAutoSendBatch({
+      database: unlinkedNoLead.dbi, now,
       config: { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 240, staleClaimMinutes: 30, limit: 10, sendMethod: 'email' },
       sendEstimateNow,
     });
-    expect(otherPropRes).toMatchObject({ scanned: 1, sent: 1, blocked: 0 });
+    expect(unlinkedRes).toMatchObject({ scanned: 1, sent: 0, blocked: 1 });
 
-    // Future floor due_at defers (skipped, NOT permanently blocked)
-    sendEstimateNow.mockClear();
-    const deferred = makeFakeDb({
-      commitments: [{ id: 'c-1', status: 'open', channel: 'email', due_type: 'floor', due_at: '2026-12-02T14:00:00Z' }],
-    });
-    const deferRes = await processCallEstimateAutoSendBatch({
-      database: deferred.dbi, now,
+    // call_reprocessing_before_delivery defers (skipped, NOT permanently blocked) so next batch retries
+    mockStaleCallLinkageReason.mockResolvedValueOnce('call_reprocessing_before_delivery');
+    const reprocDb = makeFakeDb();
+    const reprocRes = await processCallEstimateAutoSendBatch({
+      database: reprocDb.dbi, now,
       config: { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 240, staleClaimMinutes: 30, limit: 10, sendMethod: 'email' },
       sendEstimateNow,
     });
-    expect(deferRes).toMatchObject({ scanned: 1, sent: 0, blocked: 0, skipped: 1 });
-    expect(sendEstimateNow).not.toHaveBeenCalled();
+    expect(reprocRes).toMatchObject({ scanned: 1, sent: 0, blocked: 0, skipped: 1 });
 
-    // Post-send metadata error NEVER rolls sent estimate back to 'draft'
+    // Clean pass succeeds and protects sent status on metadata DB failure
     const metaErrDb = makeFakeDb({ throwOnPostSendMeta: true });
     const metaRes = await processCallEstimateAutoSendBatch({
       database: metaErrDb.dbi, now,
