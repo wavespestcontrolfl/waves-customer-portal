@@ -527,6 +527,23 @@ describe('InvoiceService.unvoidInvoice', () => {
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
+  test('refuses when the void released a first-visit discount — prevents double-applying the discount after unvoid', async () => {
+    db
+      .mockReturnValueOnce(
+        chain({
+          first: voidInvoice({
+            line_items: JSON.stringify([
+              { description: 'Service', quantity: 1, unit_price: 135, amount: 135 },
+              { _kind: 'discount', description: '$50 off first visit', quantity: 1, unit_price: -50, amount: -50, category: 'first_visit_discount', estimate_id: 'est-1' },
+            ]),
+          }),
+        }),
+      )
+      .mockReturnValueOnce(noRow());
+    await expect(InvoiceService.unvoidInvoice('inv-1')).rejects.toThrow(/Cannot unvoid — the first-visit discount/);
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
   test('refuses when a payment landed on the voided row (late webhook) — restoring beside collected money double-collects', async () => {
     db
       .mockReturnValueOnce(chain({ first: voidInvoice() }))

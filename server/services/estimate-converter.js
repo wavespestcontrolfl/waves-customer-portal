@@ -8640,6 +8640,8 @@ const EstimateConverter = {
               : 0;
           const annualPlanSetupDescription = frozenAnnualPlanFinancials?.annualPlanSetup?.description
             || annualPlanSetupRow?.name || 'Station Setup';
+          let appliedPrepayFvd = 0;
+          let appliedPrepayFvdTaxDelta = 0;
           {
           const inv = await database.transaction(async (invoiceTrx) => {
             await acquireConverterInvoiceDepositLocks(invoiceTrx, {
@@ -8717,10 +8719,15 @@ const EstimateConverter = {
                 : {}),
             });
             if (created?.id && prepayFvdLine) {
+              appliedPrepayFvd = Math.abs(prepayFvdLine.unit_price);
+              const undiscountedSub = Number(created.subtotal || 0);
+              const appliedTaxRate = Number(created.tax_rate || 0);
+              const undiscountedTax = appliedTaxRate > 0 ? Math.round(undiscountedSub * appliedTaxRate * 100) / 100 : 0;
+              appliedPrepayFvdTaxDelta = Math.max(0, Math.round((undiscountedTax - Number(created.tax_amount || 0)) * 100) / 100);
               await FirstVisitDiscount.claimFirstVisitDiscount({
                 estimateId,
                 invoiceId: created.id,
-                amount: Math.abs(prepayFvdLine.unit_price),
+                amount: appliedPrepayFvd,
                 label: prepayFvdLine.description,
                 trx: invoiceTrx,
               });
@@ -8962,8 +8969,13 @@ const EstimateConverter = {
               // at its own full effective tax rate (mutually exclusive with
               // prepayRodentSetupAmount by construction — a termite annual
               // estimate is never also a rodent bait estimate).
+              // Keep the term's renewal/coverage basis (prepay_amount) at the
+              // regular undiscounted annual fee — a first-visit-only discount
+              // lowers ONLY the Year-1 invoice total (draftInvoiceAmount) and
+              // must never reduce Year-2 termite renewals (termite-annual-
+              // renewal-charge.js reads parent.prepay_amount) or visit slicing.
               prepayAmount: draftInvoiceAmount != null
-                ? Math.max(0, Math.round((draftInvoiceAmount + appliedPrepayDepositCredit
+                ? Math.max(0, Math.round((draftInvoiceAmount + appliedPrepayDepositCredit + appliedPrepayFvd + appliedPrepayFvdTaxDelta
                   - (prepayRodentSetupAmount + annualPlanSetupFeeAmount + (mistingInstall ? mistingInstall.amount : 0))
                     * (1 + (hasCommercialRecurring ? (Number(prepayCommercialBaseRate) || 0) : 0))) * 100) / 100)
                 : draftInvoiceAmount,

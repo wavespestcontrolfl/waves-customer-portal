@@ -940,6 +940,9 @@ async function assertUnvoidRowShape(current) {
   if (invoiceHasDepositCreditLine(current)) {
     throw new Error("Cannot unvoid — the deposit credit on this invoice was returned to the customer's deposit when it was voided; create a replacement invoice so the credit re-applies cleanly");
   }
+  if (require("./estimate-first-visit-discount").invoiceHasFirstVisitDiscountLine(current)) {
+    throw new Error("Cannot unvoid — the first-visit discount on this invoice was released when it was voided; create a replacement invoice so the discount re-applies cleanly");
+  }
   // A voided invoice still carrying the annual-coverage settlement stamp was settled as NON-CASH coverage before the void — its
   // paid/prepaid stamps and 'annual_prepay_covered' follow-up stop are retained, and the coverage reopen path ignores
   // non-'prepaid' rows. Restoring this shape would make a covered charge collectible with reminders permanently suppressed

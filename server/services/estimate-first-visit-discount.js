@@ -255,14 +255,17 @@ async function claimFirstVisitDiscount({ estimateId, invoiceId, amount, label, t
   return true;
 }
 
+function invoiceHasFirstVisitDiscountLine(invoice) {
+  const lines = parseJsonArray(invoice?.line_items);
+  return lines.some((li) => li && String(li.category || '') === FIRST_VISIT_DISCOUNT_CATEGORY);
+}
+
 // Restores an unclaimed state when an UNPAID invoice carrying the first-visit
 // discount is voided. Fast-paths with zero DB queries when the invoice carries
 // no first_visit_discount line item.
 async function releaseFirstVisitDiscountForVoidedInvoice({ invoice, trx }) {
   if (!invoice?.id || !trx || invoice.paid_at) return false;
-  const lines = parseJsonArray(invoice.line_items);
-  const hasLine = lines.some((li) => li && String(li.category || '') === FIRST_VISIT_DISCOUNT_CATEGORY);
-  if (!hasLine) return false;
+  if (!invoiceHasFirstVisitDiscountLine(invoice)) return false;
   const deleted = await trx('estimate_first_visit_discount_claims')
     .where({ invoice_id: invoice.id })
     .del();
@@ -279,6 +282,7 @@ module.exports = {
   sanitizeClientFirstVisitDiscount,
   lineItemsNetSubtotal,
   firstVisitDiscountLine,
+  invoiceHasFirstVisitDiscountLine,
   pendingFirstVisitDiscount,
   claimFirstVisitDiscount,
   releaseFirstVisitDiscountForVoidedInvoice,
