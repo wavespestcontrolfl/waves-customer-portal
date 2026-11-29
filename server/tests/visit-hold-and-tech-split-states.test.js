@@ -28,6 +28,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const visitHold = require('../services/visit-hold');
 const serviceCategory = require('../services/auto-dispatch/service-category');
 const lineTech = require('../services/scheduling/line-technician');
+const territory = require('../services/territory');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DOC_REL = 'docs/visit-hold-and-tech-split-states.md';
@@ -67,6 +68,32 @@ function stripComments(source) {
     .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
 }
 
+function collectHoldPatchIdentifiers(code) {
+  const vars = new Set();
+  const addMatch = (rx) => {
+    for (const m of code.matchAll(rx)) {
+      if (m[1]) vars.add(m[1]);
+    }
+  };
+  // const patch = { ... held_at: ... } or patch = { ... hold_released_at: ... }
+  addMatch(/\b(?:const|let|var)?\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*\{[^;{}]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/gm);
+  // patch.held_at = ... or patch['held_at'] = ...
+  addMatch(/\b([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\.(?:held_at|hold_released_at)|\[\s*['"`](?:held_at|hold_released_at)['"`]\s*\])\s*=/g);
+  // Object.assign(patch, { ... held_at: ... })
+  addMatch(/\bObject\.assign\s*\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*,[^)]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/gm);
+  return vars;
+}
+
+function hasPatchVarUpdate(code) {
+  const vars = collectHoldPatchIdentifiers(code);
+  for (const name of vars) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\.(?:update|insert)\\s*\\(\\s*${escaped}\\b`).test(code)) return true;
+    if (new RegExp(`\\.(?:update|insert)\\s*\\(\\s*\\{[^}]*\\.\\.\\.${escaped}\\b`, 's').test(code)) return true;
+  }
+  return false;
+}
+
 // Detect mutations to scheduled_services.held_at or hold_released_at while
 // allowing pure read predicates (`.where({ held_at: null })`, `WHERE ss.held_at = $1`).
 function hasScheduledServiceHoldWrite(source) {
@@ -76,6 +103,7 @@ function hasScheduledServiceHoldWrite(source) {
   if (/\.(?:update|insert)\s*\(\s*\{[^}]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*:/s.test(code)) return true;
   if (/\bSET\b[^;]*(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*=/i.test(code)) return true;
   if (/(?:^|[^a-zA-Z0-9_])hold_released_at\s*:/m.test(code)) return true;
+  if (hasPatchVarUpdate(code)) return true;
   return false;
 }
 
@@ -86,14 +114,53 @@ function extractBacktickKeysFromLine(doc, prefix) {
   return [...afterColon.matchAll(/`([a-z0-9_]+)`/g)].map((m) => m[1]).sort();
 }
 
+function parseBaseServiceLineTable(doc) {
+  const lines = doc.split('\n');
+  const start = lines.findIndex((l) => l.trim().startsWith('### Base Service Lines'));
+  if (start === -1) return { rows: [], catalogMap: {} };
+  const rows = [];
+  const catalogMap = {};
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line.startsWith('### ')) break;
+    if (!line.startsWith('| `')) continue;
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    const lineMatch = cells[0] && cells[0].match(/^`([a-z0-9_]+)`$/);
+    if (!lineMatch) continue;
+    const lineKey = lineMatch[1];
+    rows.push(lineKey);
+    const catalogCell = cells[3] || '';
+    for (const m of catalogCell.matchAll(/`([a-z0-9_]+)`/g)) {
+      catalogMap[m[1]] = lineKey;
+    }
+  }
+  return { rows, catalogMap };
+}
+
+function extractSectionBackticks(doc, headingPrefix) {
+  const lines = doc.split('\n');
+  const start = lines.findIndex((l) => l.trim().startsWith(headingPrefix));
+  if (start === -1) return [];
+  const body = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (lines[i].trim().startsWith('### ')) break;
+    body.push(lines[i]);
+  }
+  return [...body.join('\n').matchAll(/`([a-z0-9_]+)`/g)].map((m) => m[1]);
+}
+
 describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
   test('hold-write detector distinguishes legitimate readers from unauthorized writers', () => {
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ held_at: null }).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').andWhere({ id, held_at: null });")).toBe(false);
+    expect(hasScheduledServiceHoldWrite("const filter = { held_at: null }; db('scheduled_services').where(filter).select('id');")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db.raw('SELECT id FROM scheduled_services ss WHERE ss.held_at = $1', [t]);")).toBe(false);
     expect(hasScheduledServiceHoldWrite("const p = visitHoldLive() ? { held_at: null } : {};")).toBe(false);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update('held_at', now);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update({ held_at: now });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const patch = { held_at: now }; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const patch = { status: 'pending' }; patch.held_at = now; db('scheduled_services').where({ id }).update(patch);")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("const extra = { held_at: null }; db('scheduled_services').where({ id }).update({ ...extra, updated_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db.raw('UPDATE scheduled_services SET held_at = now() WHERE id = $1', [id]);")).toBe(true);
     expect(hasScheduledServiceHoldWrite("return { held_at: null, hold_released_at: now };")).toBe(true);
   });
@@ -132,7 +199,7 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     expect(doc).toContain(`\`${visitHold.HELD_SIBLING_STATUS}\``);
   });
 
-  test('Tech #2 capability categories, catalog line map, rodent key split, and sources stay pinned to doc', () => {
+  test('Tech #2 capability categories, catalog line map, rodent key split, territory lines, and sources stay pinned to doc', () => {
     const doc = readDoc();
     expect(serviceCategory.CAPABILITY_CATEGORIES).toEqual([
       'general', 'mosquito', 'lawn', 'rodent', 'exclusion', 'termite',
@@ -146,6 +213,18 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
       termite: 'termite',
       wdo: 'termite',
     });
+
+    const { rows: docTableLines, catalogMap: docCatalogMap } = parseBaseServiceLineTable(doc);
+    expect([...docTableLines].sort()).toEqual([...serviceCategory.CAPABILITY_CATEGORIES].sort());
+    expect(docCatalogMap).toEqual(serviceCategory.CATALOG_CATEGORY_LINES);
+
+    const territoryLine = doc.split('\n').find((l) => l.includes('`TERRITORY_LINES`'));
+    expect(territoryLine).toBeTruthy();
+    const afterTerritory = territoryLine.slice(territoryLine.indexOf('`TERRITORY_LINES`') + '`TERRITORY_LINES`'.length);
+    const territoryParen = afterTerritory.match(/\(([^)]+)\)/);
+    expect(territoryParen).toBeTruthy();
+    const docTerritoryLines = [...territoryParen[1].matchAll(/`([a-z0-9_]+)`/g)].map((m) => m[1]);
+    expect(docTerritoryLines).toEqual(territory.TERRITORY_LINES);
 
     const docAdamExclusionKeys = extractBacktickKeysFromLine(doc, '- **Adam (`exclusion`):**');
     const docTech2RodentKeys = extractBacktickKeysFromLine(doc, '- **Tech #2 (`rodent`):**');
@@ -164,14 +243,7 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
       [...codeExclusionKeys, ...codeRodentKeys].sort(),
     );
 
-    for (const cat of serviceCategory.CAPABILITY_CATEGORIES) {
-      expect(doc).toContain(`\`${cat}\``);
-    }
-    for (const catalogCat of Object.keys(serviceCategory.CATALOG_CATEGORY_LINES)) {
-      expect(doc).toContain(`\`${catalogCat}\``);
-    }
-    for (const source of lineTech.SOURCES) {
-      expect(doc).toContain(`\`${source}\``);
-    }
+    const docSources = extractSectionBackticks(doc, '### Shadow & Live Booking Sources');
+    expect([...docSources].sort()).toEqual([...lineTech.SOURCES].sort());
   });
 });

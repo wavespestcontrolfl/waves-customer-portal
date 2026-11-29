@@ -57,21 +57,23 @@ Only three production files under `server/` may write `held_at` or
 
 ---
 
-## Part 2 — Tech #2 Service-Line Split
+## Part 2 — Tech #2 Service-Line Split (Base Service-Line Map)
 
-Work splits by **service line** across every served ZIP (never by ZIP cluster).
+The table below is the **base service-line map** across served ZIPs.
 Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
+
+**Territory override (`GATE_TERRITORY_ROUTING`):** When `GATE_TERRITORY_ROUTING` is on, a visit's ZIP has an assigned territory technician, and the line has a cover technician, `line-technician.js` overrides the home tech to the ZIP's territory technician for `TERRITORY_LINES` (`general`, `mosquito`, `rodent`, `termite`), with the line's own home (else gap) tech covering gaps. `lawn` and `exclusion` always keep the base service-line map; when the gate is off, the ZIP is unmapped, or no cover exists, the base service-line map applies unchanged.
 
 ```mermaid
 flowchart LR
-    Job["New Visit or Assessment"] --> Check{"Service Line"}
-    Check -->|"general, mosquito, rodent (trap/bait), termite / WDO"| Tech2["Tech #2 (Home) · Adam covers gaps"]
+    Job["New Visit or Assessment"] --> Check{"Base Service Line"}
+    Check -->|"general, mosquito, rodent (trap/bait), termite / WDO"| Tech2["Tech #2 (Home) · Adam covers gaps (or ZIP tech if GATE_TERRITORY_ROUTING on with cover)"]
     Check -->|"Waves Assessment (pest/mosquito/termite only, incl. pest + mosquito)"| Tech2
     Check -->|"lawn (lawn, T&S, palm) or exclusion (seal, inspect, 1st rodent, sanitation)"| Adam["Adam Only (Home)"]
     Check -->|"Waves Assessment (any owner family present, or blank/unrecognized interest)"| Adam
 ```
 
-### Service Lines (`CAPABILITY_CATEGORIES`)
+### Base Service Lines (`CAPABILITY_CATEGORIES`)
 
 | Line | Home Tech | Default Window | Catalog Categories (`CATALOG_CATEGORY_LINES`) |
 |---|---|---|---|
