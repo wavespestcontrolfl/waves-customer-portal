@@ -350,7 +350,7 @@ describe('route-fill live push guards and flows', () => {
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 
-  test('budgetManager.setMode error is caught cleanly without throwing from recordRun and propagates into problems', async () => {
+  test('when geo sync succeeds and budgetManager.setMode throws, daily lock IS stamped so a same-day retry never rewrites geo targets', async () => {
     mockBudgetManager.setMode.mockRejectedValue(new Error('Google Ads refused the budget update'));
     const { conn, store } = fakeConn();
     const out = await routeFill.recordRun({ now: NOW, conn });
@@ -363,8 +363,38 @@ describe('route-fill live push guards and flows', () => {
     expect(out.problems).toEqual([
       'Waves Fill - Pest (route): live push failed (Google Ads refused the budget update)',
     ]);
-    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+    // Geo mutation already landed on Google, so the ET daily lock must be stamped immediately.
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('live push error'));
+
+    // A second run on the same ET day must be blocked by daily_limit_reached and NEVER re-run geo sync.
+    jest.clearAllMocks();
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(true);
+    mockFeatureGates.isEnabled.mockImplementation((key) => key === 'adsBudgetLivePush');
+    mockLoadInput.mockResolvedValue({ the: 'input' });
+    mockBuild.mockReturnValue(record({ tick: '2026-11-23T14' }));
+    mockGoogle.findPostalGeoTargets.mockResolvedValue({ 34202: '9012001', 34211: '9012002' });
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012777)]));
+
+    const retry = await routeFill.recordRun({ now: LATER_SAME_DAY, conn });
+    expect(retry.campaigns[0].push_skipped).toBe('daily_limit_reached');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
+  test('when no geo mutation ran and budgetManager.setMode throws, daily lock is NOT stamped', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012002)]));
+    mockBudgetManager.setMode.mockRejectedValue(new Error('Google Ads refused the budget update'));
+    const { conn, store } = fakeConn();
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(out.campaigns[0].push).toEqual({
+      attempted: true,
+      ok: false,
+      error: 'Google Ads refused the budget update',
+    });
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
   });
 
   test('active owner budget hold skips both geo sync and budget mutation (push_skipped: budget_hold)', async () => {

@@ -283,6 +283,7 @@ async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, con
     if (skipped) return { attempted: false, skipped };
 
     let geoResult = { added: 0, removed: 0 };
+    let dailyLockStamped = false;
     if (decision.budget_mode === 'base' && (diff.add.length > 0 || diff.remove.length > 0)) {
       const synced = await getGoogleAds().syncCampaignZipTargets(campaign.platform_campaign_id, {
         addGeoIds: diff.add,
@@ -293,6 +294,11 @@ async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, con
         return { attempted: true, ok: false, step: 'geo_targets', error: 'Google Ads location update failed' };
       }
       geoResult = { added: synced.added, removed: synced.removed };
+      // Stamp the ET daily lock immediately after Google accepts a live geo mutation so a
+      // subsequent budget push failure can never authorize a second targeting rewrite today.
+      lastPushDates[campaign.id] = todayEt;
+      await saveLastPushDates(conn, lastPushDates, now);
+      dailyLockStamped = true;
     }
 
     const budgetResult = await pushCampaignBudget(campaign, decision, budgetPlan);
@@ -301,8 +307,10 @@ async function pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, con
       return { attempted: true, ok: false, step: 'budget', geo: geoResult, error: budgetResult.error };
     }
 
-    lastPushDates[campaign.id] = todayEt;
-    await saveLastPushDates(conn, lastPushDates, now);
+    if (!dailyLockStamped) {
+      lastPushDates[campaign.id] = todayEt;
+      await saveLastPushDates(conn, lastPushDates, now);
+    }
     logger.info(`[ads-route-fill] ${campaign.campaign_name}: live push ok (geo +${geoResult.added} -${geoResult.removed}, `
       + `budget ${budgetResult.changed ? `${budgetResult.mode} $${budgetResult.amount}` : 'unchanged'})`);
     return {
