@@ -3,17 +3,19 @@
 /**
  * Post-call wrap-up SMS (GATE_VOICE_POST_CALL_SMS_WRAPUP — dark by default).
  * Proves:
- *  - Gate OFF -> zero DB reads, zero sends
- *  - Every ineligible session (sandbox, practiceLine, unverified, transferred,
- *    secondary contact, silent, pending writes, contactRestricted, no outcome)
- *    returns immediately with zero DB reads and zero sends
+ *  - Gate OFF -> zero DB reads, zero sends (both stage and /relay-complete confirm)
+ *  - Ineligible sessions (sandbox, practiceLine, unverified, incomplete account lookup,
+ *    transferred, secondary contact, silent, pending writes, contactRestricted, no outcome)
+ *    return immediately with zero DB writes and zero sends
  *  - All 4 completed outcomes render deterministic GSM-7 <=1-segment Waves copy
  *    ("Waves" only, no owner name, passes lintComms)
- *  - Verbal opt-out, persisted lead DNC/email-only, and all 4 SMS hold switches
- *    block the wrap-up SMS cleanly
- *  - Cached landline / fixedVoip skips with zero paid Lookup and zero sends
- *  - Atomic DB claim returning 0 rows prevents duplicate / superseded sends
- *  - Canonical sendCustomerMessage runs with customerInitiated:true and stamps outcome
+ *  - English + Spanish verbal opt-outs, prior-leg { text } objects, reused-lead DNC/email-only,
+ *    and all 4 SMS hold switches (including pet/person exposure "my dog ate the bait") block cleanly
+ *  - Secondary-contact phone lookup fails closed when customerId is null
+ *  - Cached landline / fixedVoip skips AND canonical checkLineType honors skipPaidLineTypeLookup:true
+ *    so cache misses never fire a paid Twilio Lookup even with GATE_PROACTIVE_LINETYPE_LOOKUP=true
+ *  - Two-event completion barrier works in BOTH orders (end() then /relay-complete, AND
+ *    /relay-complete then end()), sends at most once, and NEVER sends on failed/reconnect/voicemail
  */
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -35,40 +37,107 @@ const CALL_SID = 'CA-wrapup-1';
 const FROM = '+19415550142';
 const TO = '+19412691697';
 
-function makeDb({ leadRow = null, claimRows = [{ id: 'cl-1' }] } = {}) {
-  const leadChain = {
-    where: jest.fn(() => leadChain),
-    whereNull: jest.fn(() => leadChain),
-    first: jest.fn(async () => leadRow),
+/**
+ * Stateful in-memory DB double that simulates the call_log row's metadata
+ * transitions across stageOrDispatchPostCallWrapup + confirmRelayCompleteForWrapup
+ * so both event orders and duplicate/race claims are tested faithfully.
+ */
+function makeStatefulDb({
+  leadById = null,
+  leadByCallSid = null,
+  secondaryContactMatch = null,
+  callOutcome = 'ai_handled',
+  initialMeta = {},
+} = {}) {
+  const row = {
+    id: 'cl-1',
+    twilio_call_sid: CALL_SID,
+    call_outcome: callOutcome,
+    metadata: { ...initialMeta },
   };
-  const callLogUpdates = [];
-  const callLogChain = {
-    where: jest.fn(() => callLogChain),
-    whereRaw: jest.fn(() => callLogChain),
-    whereNull: jest.fn(() => callLogChain),
-    orWhereRaw: jest.fn(() => callLogChain),
-    update: jest.fn(async (payload, returning) => {
-      callLogUpdates.push({ payload, returning });
-      return returning ? claimRows : 1;
-    }),
+  const updates = [];
+
+  const makeLeadsChain = () => {
+    const conds = {};
+    const chain = {
+      where: jest.fn((arg) => { Object.assign(conds, arg || {}); return chain; }),
+      whereNull: jest.fn(() => chain),
+      first: jest.fn(async () => (conds.id ? leadById : leadByCallSid)),
+    };
+    return chain;
   };
-  const db = jest.fn((table) => (table === 'leads' ? leadChain : callLogChain));
+
+  const makeCustomersChain = () => {
+    const chain = {
+      whereNull: jest.fn(() => chain),
+      where: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
+      whereRaw: jest.fn(() => chain),
+      orWhereRaw: jest.fn(() => chain),
+      first: jest.fn(async () => secondaryContactMatch),
+    };
+    return chain;
+  };
+
+  const makeCallLogChain = () => {
+    const rawClauses = [];
+    let requireAiHandled = false;
+    const chain = {
+      where: jest.fn((col, val) => {
+        if (col === 'call_outcome' && val === 'ai_handled') requireAiHandled = true;
+        return chain;
+      }),
+      whereRaw: jest.fn((sql) => { rawClauses.push(String(sql)); return chain; }),
+      whereNull: jest.fn(() => chain),
+      orWhereRaw: jest.fn(() => chain),
+      update: jest.fn(async (payload, returning) => {
+        updates.push({ payload, returning, rawClauses: [...rawClauses] });
+        if (requireAiHandled && row.call_outcome !== 'ai_handled') return returning ? [] : 0;
+        const sqlText = rawClauses.join(' ; ');
+        if (sqlText.includes(`${postCallSms.CLAIM_STAMP_KEY}' IS NULL`) && row.metadata[postCallSms.CLAIM_STAMP_KEY]) {
+          return returning ? [] : 0;
+        }
+        if (sqlText.includes(`${postCallSms.CONFIRMED_KEY}' IS NOT NULL`) && !row.metadata[postCallSms.CONFIRMED_KEY]) {
+          return returning ? [] : 0;
+        }
+        if (sqlText.includes(`${postCallSms.READY_KEY}' IS NOT NULL`) && !row.metadata[postCallSms.READY_KEY]) {
+          return returning ? [] : 0;
+        }
+        if (sqlText.includes("relay_transfer_ring_at' IS NULL") && row.metadata.relay_transfer_ring_at) {
+          return returning ? [] : 0;
+        }
+        const rawSql = String(payload?.metadata?.__raw || '');
+        const binding = payload?.metadata?.bindings?.[0];
+        if (rawSql.includes(postCallSms.READY_KEY)) row.metadata[postCallSms.READY_KEY] = JSON.parse(binding);
+        if (rawSql.includes(postCallSms.CONFIRMED_KEY)) row.metadata[postCallSms.CONFIRMED_KEY] = binding;
+        if (rawSql.includes(postCallSms.CLAIM_STAMP_KEY)) row.metadata[postCallSms.CLAIM_STAMP_KEY] = binding;
+        if (rawSql.includes(postCallSms.OUTCOME_KEY)) row.metadata.post_call_sms_wrapup_outcome = binding;
+        return returning ? [{ id: row.id, metadata: { ...row.metadata } }] : 1;
+      }),
+    };
+    return chain;
+  };
+
+  const db = jest.fn((table) => {
+    if (table === 'leads') return makeLeadsChain();
+    if (table === 'customers') return makeCustomersChain();
+    return makeCallLogChain();
+  });
   db.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
-  db._leadChain = leadChain;
-  db._callLogChain = callLogChain;
-  db._callLogUpdates = callLogUpdates;
+  db._row = row;
+  db._updates = updates;
   return db;
 }
 
 function baseFacts(over = {}) {
   return {
-    db: makeDb(),
+    db: makeStatefulDb(),
     callSid: CALL_SID,
     from: FROM,
     to: TO,
     sandbox: false,
     practiceLine: false,
     callerVerified: true,
+    accountLookupCompleted: true,
     customerId: null,
     isSecondaryContact: false,
     contactRestricted: false,
@@ -94,6 +163,7 @@ const ENV_KEYS = [
   'GATE_SMS_AGENT_BILLING_DISPUTES',
   'GATE_SMS_AGENT_CHEMICAL_MEDICAL',
   'GATE_SMS_AGENT_COMPLAINTS',
+  'GATE_PROACTIVE_LINETYPE_LOOKUP',
 ];
 
 beforeEach(() => {
@@ -115,12 +185,13 @@ afterEach(() => {
 
 describe('GATE_VOICE_POST_CALL_SMS_WRAPUP gate boundary', () => {
   test.each([undefined, '', 'false', '1', 'TRUE', 'yes'])(
-    'gate value %p fails closed with zero DB reads and zero sends',
+    'gate value %p fails closed with zero DB reads and zero sends on both stage and confirm',
     async (val) => {
       if (val !== undefined) process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP = val;
       const facts = baseFacts();
-      const res = await postCallSms.sendPostCallWrapupSms(facts);
-      expect(res).toEqual({ sent: false, reason: 'gate_off' });
+      expect(await postCallSms.stageOrDispatchPostCallWrapup(facts)).toEqual({ sent: false, reason: 'gate_off' });
+      expect(await postCallSms.confirmRelayCompleteForWrapup(facts.db, { callSid: CALL_SID, sandbox: false }))
+        .toEqual({ sent: false, reason: 'gate_off_or_skipped' });
       expect(facts.db).not.toHaveBeenCalled();
       expect(readCachedLineType).not.toHaveBeenCalled();
       expect(sendCustomerMessage).not.toHaveBeenCalled();
@@ -143,7 +214,7 @@ describe('Deterministic Waves wrap-up copy', () => {
   });
 });
 
-describe('Eligibility and safety guards (gate ON)', () => {
+describe('Eligibility, bilingual opt-outs, exposure holds, and contact safeguards (gate ON)', () => {
   beforeEach(() => { process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP = 'true'; });
 
   test.each([
@@ -151,6 +222,7 @@ describe('Eligibility and safety guards (gate ON)', () => {
     ['practice line', { practiceLine: true }],
     ['transferred call', { transferRequested: true }],
     ['unverified caller', { callerVerified: false }],
+    ['incomplete account lookup', { accountLookupCompleted: false }],
     ['secondary contact', { isSecondaryContact: true }],
     ['contact restriction latched', { contactRestricted: true }],
     ['pending writes', { pendingWrites: true }],
@@ -160,16 +232,25 @@ describe('Eligibility and safety guards (gate ON)', () => {
     ['unusable phone', { from: 'anonymous' }],
   ])('skips %s with zero DB reads and zero sends', async (_label, over) => {
     const facts = baseFacts(over);
-    const res = await postCallSms.sendPostCallWrapupSms(facts);
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(facts);
     expect(res).toEqual({ sent: false, reason: 'ineligible' });
     expect(facts.db).not.toHaveBeenCalled();
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test('verbal do-not-text or email-only caller speech skips with zero sends', async () => {
-    for (const line of ['Please do not text me, call only.', 'I prefer email only please.', 'Stop texting this number.']) {
-      const facts = baseFacts({ callerTurns: [line] });
-      const res = await postCallSms.sendPostCallWrapupSms(facts);
+  test('honors English + Spanish verbal opt-outs AND prior-leg object turns { text }', async () => {
+    const cases = [
+      ['Opt me out of texts please.'],
+      ['I no longer want texts from anyone.'],
+      ['Please do not text me, call only.'],
+      ['No me envíen mensajes de texto, solo llamada.'],
+      ['No quiero mensajes, solo correo por favor.'],
+      // Earlier relay leg object shape from priorCallerTurns
+      [{ text: 'Please stop texting me after this call.', at: '2026-11-28T14:00:00Z' }, 'Okay thanks.'],
+    ];
+    for (const turns of cases) {
+      const facts = baseFacts({ callerTurns: turns });
+      const res = await postCallSms.stageOrDispatchPostCallWrapup(facts);
       expect(res).toEqual({ sent: false, reason: 'verbal_opt_out' });
       expect(facts.db).not.toHaveBeenCalled();
       expect(sendCustomerMessage).not.toHaveBeenCalled();
@@ -179,68 +260,115 @@ describe('Eligibility and safety guards (gate ON)', () => {
   test.each([
     ['legal', 'GATE_SMS_AGENT_LEGAL', 'I am going to talk to my lawyer and sue if this is not fixed.'],
     ['billing_dispute', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'You overcharged me and I want a chargeback on my card.'],
-    ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'My dog got sick from the spray and went to the vet visit.'],
+    ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'My dog ate the bait after the tech left!'],
     ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', 'This is unacceptable, your tech damaged my gate and I want to cancel my plan.'],
   ])('respects SMS hold switch %s (%s): blocks while OFF, allows when ON', async (code, gate, phrase) => {
     const factsOff = baseFacts({ callerTurns: [phrase] });
-    const resOff = await postCallSms.sendPostCallWrapupSms(factsOff);
+    const resOff = await postCallSms.stageOrDispatchPostCallWrapup(factsOff);
     expect(resOff).toEqual({ sent: false, reason: `held_${code}` });
     expect(factsOff.db).not.toHaveBeenCalled();
     expect(sendCustomerMessage).not.toHaveBeenCalled();
 
     process.env[gate] = 'true';
-    const factsOn = baseFacts({ callerTurns: [phrase] });
-    const resOn = await postCallSms.sendPostCallWrapupSms(factsOn);
+    const db = makeStatefulDb({ initialMeta: { [postCallSms.CONFIRMED_KEY]: '2026-11-28T20:00:00Z' } });
+    const resOn = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db, callerTurns: [phrase] }));
     expect(resOn.sent).toBe(true);
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks when phone matches a customer secondary contact slot in DB (customerId null)', async () => {
+    const db = makeStatefulDb({ secondaryContactMatch: { id: 'c-primary' } });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db, customerId: null }));
+    expect(res).toEqual({ sent: false, reason: 'secondary_contact' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('reads contact restriction from reused lead by leadId even when lead.twilio_call_sid belongs to an older call', async () => {
+    const dbReused = makeStatefulDb({
+      leadById: { extracted_data: JSON.stringify({ preferred_contact_method: 'email' }) },
+      leadByCallSid: null,
+    });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db: dbReused, leadId: 'lead-reused-99' }));
+    expect(res).toEqual({ sent: false, reason: 'persisted_contact_restriction' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test.each(['landline', 'fixedVoip'])('skips cached %s with zero DB claim and zero sends', async (lineType) => {
     readCachedLineType.mockResolvedValueOnce({ state: 'hit', lineType });
     const facts = baseFacts();
-    const res = await postCallSms.sendPostCallWrapupSms(facts);
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(facts);
     expect(res).toEqual({ sent: false, reason: 'non_sms_line' });
     expect(facts.db).not.toHaveBeenCalled();
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test('persisted lead do_not_contact_request or email-only preference skips before claiming', async () => {
-    const dbDnc = makeDb({ leadRow: { extracted_data: JSON.stringify({ do_not_contact_request: true }) } });
-    const res1 = await postCallSms.sendPostCallWrapupSms(baseFacts({ db: dbDnc }));
-    expect(res1).toEqual({ sent: false, reason: 'persisted_contact_restriction' });
-    expect(dbDnc._callLogChain.update).not.toHaveBeenCalled();
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  test('real checkLineType validator honors skipPaidLineTypeLookup:true (zero Twilio Lookup on cache miss, still blocks cached landline)', async () => {
+    const twilioMock = jest.fn(() => { throw new Error('PAID TWILIO LOOKUP MUST NOT RUN'); });
+    let realCheckLineType;
+    let mockLineDb;
+    jest.isolateModules(() => {
+      let cachedRow = null;
+      mockLineDb = jest.fn(() => ({
+        where: () => ({ first: async () => cachedRow }),
+      }));
+      mockLineDb.setCached = (row) => { cachedRow = row; };
+      jest.doMock('../models/db', () => mockLineDb);
+      jest.doMock('../config/feature-gates', () => ({
+        ...jest.requireActual('../config/feature-gates'),
+        isEnabled: () => true,
+      }));
+      jest.doMock('twilio', () => twilioMock);
+      jest.dontMock('../services/messaging/validators/line-type');
+      realCheckLineType = require('../services/messaging/validators/line-type').checkLineType;
+    });
 
-    const dbEmail = makeDb({ leadRow: { extracted_data: { preferred_contact_method: 'email' } } });
-    const res2 = await postCallSms.sendPostCallWrapupSms(baseFacts({ db: dbEmail }));
-    expect(res2).toEqual({ sent: false, reason: 'persisted_contact_restriction' });
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
-  });
+    // Cache miss with skipPaidLineTypeLookup:true -> allows without calling paid Twilio Lookup
+    mockLineDb.setCached(null);
+    const missRes = await realCheckLineType({
+      to: FROM,
+      channel: 'sms',
+      audience: 'lead',
+      skipPaidLineTypeLookup: true,
+    });
+    expect(missRes).toEqual({ ok: true });
+    expect(twilioMock).not.toHaveBeenCalled();
 
-  test('atomic claim returning 0 rows (duplicate/superseded/non-ai_handled) sends nothing', async () => {
-    const db = makeDb({ claimRows: [] });
-    const res = await postCallSms.sendPostCallWrapupSms(baseFacts({ db }));
-    expect(res).toEqual({ sent: false, reason: 'not_claimed' });
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    // Cached landline with skipPaidLineTypeLookup:true -> STILL blocks
+    mockLineDb.setCached({ line_type: 'landline' });
+    const hitRes = await realCheckLineType({
+      to: FROM,
+      channel: 'sms',
+      audience: 'lead',
+      skipPaidLineTypeLookup: true,
+    });
+    expect(hitRes.ok).toBe(false);
+    expect(hitRes.code).toBe('NON_MOBILE_SMS_RECIPIENT');
+    expect(twilioMock).not.toHaveBeenCalled();
   });
 });
 
-describe('Canonical post-call SMS send (gate ON)', () => {
+describe('Two-event terminal completion barrier (both orders + failed-call suppression)', () => {
   beforeEach(() => { process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP = 'true'; });
 
-  test('sends through sendCustomerMessage with customerInitiated:true, missed_call_followup, and stamps outcome', async () => {
-    const db = makeDb();
+  test('Order A: end() stages first (waits without sending) -> /relay-complete confirms -> sends ONCE with skipPaidLineTypeLookup:true', async () => {
+    const db = makeStatefulDb();
     const fence = jest.fn((q) => q);
-    const res = await postCallSms.sendPostCallWrapupSms(baseFacts({
+
+    // 1. end() runs first — stages payload, does NOT send yet (socket could still reconnect/voicemail)
+    const stageRes = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({
       db,
       fence,
       customerId: 'cust-42',
       bookingRequested: false,
       reserviceFiled: true,
     }));
+    expect(stageRes).toEqual({ sent: false, reason: 'waiting_or_claimed' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
 
-    expect(res).toEqual({ sent: true, reason: 'sent', outcome: 'reservice_filed' });
-    expect(fence).toHaveBeenCalledTimes(1);
+    // 2. /relay-complete arrives with !failed && !transfer -> confirms and dispatches
+    const confirmRes = await postCallSms.confirmRelayCompleteForWrapup(db, { callSid: CALL_SID, sandbox: false });
+    expect(confirmRes).toEqual({ sent: true, reason: 'sent', outcome: 'reservice_filed' });
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
       to: FROM,
       body: postCallSms.WRAPUP_TEMPLATES.reservice_filed,
@@ -248,6 +376,7 @@ describe('Canonical post-call SMS send (gate ON)', () => {
       audience: 'customer',
       purpose: 'missed_call_followup',
       customerInitiated: true,
+      skipPaidLineTypeLookup: true,
       customerId: 'cust-42',
       identityTrustLevel: 'phone_matches_customer',
       entryPoint: postCallSms.ENTRY_POINT,
@@ -258,25 +387,54 @@ describe('Canonical post-call SMS send (gate ON)', () => {
         fromNumber: TO,
       }),
     }));
-    // First update = claim stamp, second update = outcome stamp
-    expect(db._callLogUpdates).toHaveLength(2);
+
+    // 3. Duplicate /relay-complete retry sends nothing (claim already consumed)
+    const retryRes = await postCallSms.confirmRelayCompleteForWrapup(db, { callSid: CALL_SID, sandbox: false });
+    expect(retryRes).toEqual({ sent: false, reason: 'waiting_or_claimed' });
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('Order B: /relay-complete confirms first (waits) -> end() stages -> dispatches immediately ONCE', async () => {
+    const db = makeStatefulDb();
+
+    // 1. /relay-complete confirms first — nothing staged yet
+    const confirmRes = await postCallSms.confirmRelayCompleteForWrapup(db, { callSid: CALL_SID, sandbox: false });
+    expect(confirmRes).toEqual({ sent: false, reason: 'waiting_or_claimed' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+
+    // 2. end() finishes and stages — sees confirmation marker and sends immediately
+    const stageRes = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({
+      db,
+      bookingRequested: false,
+      estimateQueued: true,
+    }));
+    expect(stageRes).toEqual({ sent: true, reason: 'sent', outcome: 'estimate_queued' });
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('socket timeout / disconnect without /relay-complete confirmation NEVER sends a wrap-up SMS', async () => {
+    const db = makeStatefulDb();
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db }));
+    expect(res).toEqual({ sent: false, reason: 'waiting_or_claimed' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('records blocked status from sendCustomerMessage (e.g. STOP suppression) without throwing', async () => {
     sendCustomerMessage.mockResolvedValueOnce({ sent: false, blockedCode: 'SUPPRESSED_OPT_OUT' });
-    const db = makeDb();
-    const res = await postCallSms.sendPostCallWrapupSms(baseFacts({
+    const db = makeStatefulDb({ initialMeta: { [postCallSms.CONFIRMED_KEY]: '2026-11-28T20:00:00Z' } });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({
       db,
       bookingRequested: false,
       estimateQueued: true,
     }));
     expect(res).toEqual({ sent: false, reason: 'blocked:SUPPRESSED_OPT_OUT', outcome: 'estimate_queued' });
-    expect(db._callLogUpdates).toHaveLength(2);
+    expect(db._row.metadata.post_call_sms_wrapup_outcome).toBe('blocked:SUPPRESSED_OPT_OUT');
   });
 
   test('never throws if sendCustomerMessage rejects', async () => {
     sendCustomerMessage.mockRejectedValueOnce(new Error('twilio timeout'));
-    const res = await postCallSms.sendPostCallWrapupSms(baseFacts());
+    const db = makeStatefulDb({ initialMeta: { [postCallSms.CONFIRMED_KEY]: '2026-11-28T20:00:00Z' } });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db }));
     expect(res).toEqual({ sent: false, reason: 'error' });
   });
 });

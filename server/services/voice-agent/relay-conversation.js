@@ -1333,6 +1333,7 @@ class RelayConversation {
     this._ownerAlerted = false;
     this._reserviceFiled = false;
     this._contactRestricted = false;
+    this._contextLookupDone = false;
     // Office hours for the CLOCK block: read ONCE per session (booking_config,
     // the same source the availability tools quote from), then re-rendered on
     // every turn so the time stays live without a per-turn DB read.
@@ -1369,6 +1370,7 @@ class RelayConversation {
         // history tools asserted "no matching account". Guarded so a late
         // result never clobbers a context already published.
         onLateContext: (ctx) => {
+          this._contextLookupDone = true;
           if (!this._callerContext) {
             this._callerContext = ctx;
             // The system prompt may already be FROZEN (prompt-cache prefix
@@ -1381,7 +1383,10 @@ class RelayConversation {
           }
         },
       })
-        .then((ctx) => { this._callerContext = this._callerContext || ctx; })
+        .then((ctx) => {
+          this._contextLookupDone = true;
+          this._callerContext = this._callerContext || ctx;
+        })
         .catch(() => {});
       // Spanish session + CONFIDENT resolution ⇒ remember the preference on
       // the customer. DETACHED from _contextReady (codex #3561 P1): the first
@@ -4453,7 +4458,7 @@ class RelayConversation {
     const contactRestricted = this._contactRestricted === true
       || Boolean(this._contactFollowUp && this._contactFollowUp.restricted === true);
     const estimatePromise = this._promises.get('send_estimate');
-    await require('./relay-post-call-sms').sendPostCallWrapupSms({
+    await require('./relay-post-call-sms').stageOrDispatchPostCallWrapup({
       db: dbConn,
       callSid: this.callSid,
       from: this.from,
@@ -4461,6 +4466,7 @@ class RelayConversation {
       sandbox: this.sandbox === true,
       practiceLine: this._practiceLine === true,
       callerVerified: this._callerVerified === true,
+      accountLookupCompleted: this._contextLookupDone === true,
       customerId,
       isSecondaryContact,
       contactRestricted,

@@ -2082,6 +2082,7 @@ router.post('/relay-complete', async (req, res) => {
   const handoff = parseHandoffData(body.HandoffData);
   if (!failed) {
     if (handoff.reason === 'transfer') await appendRelayTransfer(req, twiml, callSid, handoff);
+    else await require('../services/voice-agent/relay-post-call-sms').confirmRelayCompleteForWrapup(db, { callSid, sandbox });
     return res.type('text/xml').send(twiml.toString());
   }
 

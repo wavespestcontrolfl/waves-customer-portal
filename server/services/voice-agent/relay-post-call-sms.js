@@ -4,30 +4,26 @@
  * Post-call instant SMS wrap-up for verified production AI voice calls
  * (GATE_VOICE_POST_CALL_SMS_WRAPUP, ships DARK by default).
  *
- * When a production AI voice call closes cleanly (`ai_handled`) with a real
- * completed outcome (booking request, re-service request, queued estimate, or
- * newly captured lead), sends ONE deterministic Waves wrap-up SMS so the caller
- * immediately has a live two-way text thread for photos or follow-up details.
+ * When a production AI voice call closes cleanly (`ai_handled` AND confirmed
+ * non-failed, non-transfer `/relay-complete`) with a real completed outcome
+ * (booking request, re-service request, queued estimate, or newly captured lead),
+ * sends ONE deterministic Waves wrap-up SMS so the caller immediately has a live
+ * two-way text thread for photos or follow-up details.
  *
- * Safety & cost boundaries (all fail closed):
- *   1. Gate off (`voicePostCallSmsWrapupLive() !== true`) -> zero DB reads, zero sends.
- *   2. Never runs on sandbox, practice line, transferred, unverified, secondary-contact,
- *      pending-write, silent (0 caller turns), contact-restricted, or no-outcome calls.
- *   3. Honors all 4 SMS hold-switch categories (legal, billing disputes, chemical/medical,
- *      complaints) plus verbal opt-out / non-SMS preference phrases in caller speech or
- *      persisted lead extraction.
- *   4. Uses deterministic Waves house-voice copy ("Waves" only, no owner name, GSM-7,
- *      <= 1 segment, zero emojis, zero invented dates/prices/links), verified via
- *      `lintComms()` BEFORE claiming or sending.
- *   5. Skips known landlines / fixed-VoIP via the free local `phone_line_types` cache
- *      (`readCachedLineType`) with ZERO extra paid Twilio Lookup calls.
- *   6. Claims atomically on `call_log.metadata->>'post_call_sms_wrapup_claimed_at'`
- *      fenced by `call_outcome = 'ai_handled'`, `whereNotSandboxCall`, no transfer ring,
- *      and the session-owner CAS fence (`fence`).
- *   7. Dispatches strictly through canonical `sendCustomerMessage` (`purpose: 'missed_call_followup'`,
- *      `customerInitiated: true` so immediate post-call replies are not deferred by quiet hours).
+ * Two-event completion barrier (handles both event orders safely):
+ *   - `stageOrDispatchPostCallWrapup` runs at the end of `RelayConversation.end()`
+ *     once the call reconciles to `ai_handled`, validating all session & contact
+ *     safeguards and staging `metadata.post_call_sms_wrapup_ready`.
+ *   - `confirmRelayCompleteForWrapup` runs in `/relay-complete` ONLY when the
+ *     Twilio callback confirms `!failed && handoff.reason !== 'transfer' && !sandbox`,
+ *     stamping `metadata.relay_complete_confirmed_at`.
+ *   - Both invoke `tryDispatchConfirmedWrapup`, which atomically claims
+ *     `metadata.post_call_sms_wrapup_claimed_at` ONLY when BOTH markers are present
+ *     on an `ai_handled`, non-sandbox, non-transferred row. A mid-call socket drop
+ *     that reconnects or routes to voicemail never stamps `relay_complete_confirmed_at`
+ *     and never sends a wrap-up SMS.
  *
- * Never throws: the call close that invokes this is already durable.
+ * Never throws: the call close and webhook that invoke this are already durable.
  */
 
 const logger = require('../logger');
@@ -37,12 +33,23 @@ const { whereNotSandboxCall } = require('./relay-protocol');
 const { lintComms } = require('../comms-lint');
 const { readCachedLineType, NON_SMS_LINE_TYPES } = require('../messaging/validators/line-type');
 
+const READY_KEY = 'post_call_sms_wrapup_ready';
+const CONFIRMED_KEY = 'relay_complete_confirmed_at';
 const CLAIM_STAMP_KEY = 'post_call_sms_wrapup_claimed_at';
 const OUTCOME_KEY = 'post_call_sms_wrapup_outcome';
 const ENTRY_POINT = 'voice_relay_post_call_wrapup';
 
-// Conservative verbal opt-out / non-SMS preference screen over caller words & summary.
-const VERBAL_OPT_OUT_OR_NON_SMS_RE = /\b(?:stop texting|don'?t text|do not text|no texts?|never text|don'?t contact|do not contact|take me off|remove me from|opt[\s-]?out|unsubscribe|prefer(?:s|red)? email|email only|call only|only email|only call)\b/i;
+// Conservative bilingual (English + Spanish) verbal opt-out / non-SMS preference screen.
+const VERBAL_OPT_OUT_OR_NON_SMS_RE = new RegExp(
+  [
+    '\\b(?:stop|quit|quit\\s+sending|don\'?t|do\\s+not|never|no\\s+longer\\s+want|do\\s+not\\s+want|don\'?t\\s+want)\\s+(?:sending\\s+)?(?:me\\s+)?(?:any\\s+)?(?:text(?:s|ing|\\s+messages?)?|sms|messages?)\\b',
+    '\\b(?:opt(?:\\s+me)?\\s+out|unsubscribe|no\\s+texts?|no\\s+sms|no\\s+text\\s+messages?|don\'?t\\s+contact|do\\s+not\\s+contact|take\\s+me\\s+off|remove\\s+me\\s+from)\\b',
+    '\\b(?:prefer(?:s|red)?\\s+email|email\\s+only|call\\s+only|only\\s+email|only\\s+call|just\\s+call\\s+me|just\\s+email\\s+me)\\b',
+    // Spanish opt-outs / non-SMS preferences for bilingual voice relay
+    '\\b(?:no\\s+me\\s+env[ií]en?\\s+(?:m[aá]s\\s+)?(?:mensajes?|textos?)|no\\s+quiero\\s+(?:m[aá]s\\s+)?(?:mensajes?|textos?)|dejar\\s+de\\s+enviar\\s+(?:mensajes?|textos?)|detener\\s+(?:los\\s+)?(?:mensajes?|textos?)|no\\s+contactar|no\\s+me\\s+contacten?|solo\\s+correo|s[oó]lo\\s+correo|solo\\s+llamada|s[oó]lo\\s+llamada|darme\\s+de\\s+baja)\\b',
+  ].join('|'),
+  'i',
+);
 
 // Mirror the 4 SMS hold-switch categories from sms-shadow-drafter.js.
 // While a category's own gate is off, matching caller speech or call summary holds the wrap-up SMS.
@@ -60,7 +67,7 @@ const WRAPUP_HOLD_CATEGORIES = Object.freeze([
   {
     gate: 'GATE_SMS_AGENT_CHEMICAL_MEDICAL',
     code: 'chemical_medical',
-    re: /\b(?:allergic reaction|chemical burn|poison(?:ed|ing)?|hospital|emergency room|er visit|doctor|vet visit|sick from|inhaled|swallowed|rash from|toxic\w*)\b/i,
+    re: /\b(?:allergic reaction|chemical burn|poison(?:ed|ing)?|hospital|emergency room|er visit|doctor|vet(?:erinarian)?\s*visit|sick from|inhaled|swallowed|ingested|rash from|toxic\w*|nausea|vomiting|dizzy|trouble breathing|(?:ate|eaten|licked|touched|breathed|got into)\s+(?:the\s+|some\s+)?(?:bait|spray|pesticide|chemical|granules|treatment|poison|product|rodenticide))\b/i,
   },
   {
     gate: 'GATE_SMS_AGENT_COMPLAINTS',
@@ -110,6 +117,7 @@ function resolveWrapupOutcome(facts = {}) {
 function postCallWrapupEligible(facts = {}) {
   if (!facts.callSid || facts.sandbox === true || facts.practiceLine === true) return false;
   if (facts.transferRequested === true || facts.callerVerified !== true) return false;
+  if (facts.accountLookupCompleted !== true) return false;
   if (facts.isSecondaryContact === true || facts.contactRestricted === true) return false;
   if (facts.pendingWrites === true) return false;
   if (!(Number(facts.callerTurnCount) >= 1)) return false;
@@ -118,11 +126,18 @@ function postCallWrapupEligible(facts = {}) {
   return isLikelyE164(phone);
 }
 
+function extractTurnText(turn) {
+  if (typeof turn === 'string') return turn.trim();
+  if (turn && typeof turn === 'object' && typeof turn.text === 'string') return turn.text.trim();
+  return '';
+}
+
 function detectBlockedWrapupTopic(facts = {}) {
   const parts = [];
   if (Array.isArray(facts.callerTurns)) {
     for (const turn of facts.callerTurns) {
-      if (typeof turn === 'string' && turn.trim()) parts.push(turn.trim());
+      const text = extractTurnText(turn);
+      if (text) parts.push(text);
     }
   }
   if (typeof facts.callSummary === 'string' && facts.callSummary.trim()) {
@@ -145,22 +160,25 @@ function buildWrapupBody(outcome) {
   return body;
 }
 
-async function hasPersistedContactRestriction(db, callSid) {
+function hasRestrictionInExtractedData(raw) {
+  if (!raw) return false;
+  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!data || typeof data !== 'object') return false;
+  if (data.do_not_contact_request === true) return true;
+  const pref = String(data.preferred_contact_method || '').trim().toLowerCase();
+  if (pref === 'email' || pref === 'phone') return true;
+  return Boolean(data.contact_preference && VERBAL_OPT_OUT_OR_NON_SMS_RE.test(String(data.contact_preference)));
+}
+
+async function hasPersistedContactRestriction(db, { callSid, leadId }) {
   try {
-    const row = await db('leads')
-      .where({ twilio_call_sid: callSid })
-      .whereNull('deleted_at')
-      .first('extracted_data');
-    if (!row || !row.extracted_data) return false;
-    const data = typeof row.extracted_data === 'string'
-      ? JSON.parse(row.extracted_data)
-      : row.extracted_data;
-    if (!data || typeof data !== 'object') return false;
-    if (data.do_not_contact_request === true) return true;
-    const pref = String(data.preferred_contact_method || '').trim().toLowerCase();
-    if (pref === 'email' || pref === 'phone') return true;
-    if (data.contact_preference && VERBAL_OPT_OUT_OR_NON_SMS_RE.test(String(data.contact_preference))) return true;
-    return false;
+    // Query by the captured leadId when available (lead capture can reuse an
+    // existing lead by phone whose twilio_call_sid belongs to an earlier call),
+    // and fall back to twilio_call_sid when leadId is absent.
+    const row = leadId
+      ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('extracted_data')
+      : await db('leads').where({ twilio_call_sid: callSid }).whereNull('deleted_at').first('extracted_data');
+    return hasRestrictionInExtractedData(row && row.extracted_data);
   } catch (err) {
     logger.warn(`[voice-relay] post-call SMS lead restriction check failed callSid=${maskSid(callSid)}: ${err.message}`);
     // Fail closed if the persisted contact-restriction check errors.
@@ -168,7 +186,26 @@ async function hasPersistedContactRestriction(db, callSid) {
   }
 }
 
-async function claimWrapupSms(db, { callSid, fence }) {
+async function isSecondaryContactPhone(db, phone, customerId) {
+  if (customerId) return false; // already matched as verified full-tier account holder
+  const digits = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (digits.length !== 10) return true;
+  try {
+    const match = await db('customers')
+      .whereNull('deleted_at')
+      .where((qb) => qb
+        .whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(service_contact_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+        .orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(service_contact2_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+        .orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(service_contact3_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits]))
+      .first('id');
+    return Boolean(match);
+  } catch (err) {
+    logger.warn(`[voice-relay] post-call SMS secondary-contact check failed: ${err.message}`);
+    return true; // fail closed
+  }
+}
+
+async function stageWrapupReady(db, { callSid, fence, readyPayload }) {
   let q = db('call_log').where('twilio_call_sid', callSid);
   q = whereNotSandboxCall(q);
   q = q.where('call_outcome', 'ai_handled')
@@ -176,9 +213,24 @@ async function claimWrapupSms(db, { callSid, fence }) {
     .whereRaw("metadata->'relay_transfer_ring_at' IS NULL");
   if (typeof fence === 'function') q = fence(q) || q;
   const rows = await q.update({
-    metadata: db.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CLAIM_STAMP_KEY}', ?::text)`, [new Date().toISOString()]),
+    metadata: db.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${READY_KEY}', ?::jsonb)`, [JSON.stringify(readyPayload)]),
     updated_at: new Date(),
   }, ['id']);
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+async function claimConfirmedWrapupSms(db, callSid) {
+  let q = db('call_log').where('twilio_call_sid', callSid);
+  q = whereNotSandboxCall(q);
+  q = q.where('call_outcome', 'ai_handled')
+    .whereRaw(`metadata->>'${CLAIM_STAMP_KEY}' IS NULL`)
+    .whereRaw(`metadata->>'${CONFIRMED_KEY}' IS NOT NULL`)
+    .whereRaw(`metadata->'${READY_KEY}' IS NOT NULL`)
+    .whereRaw("metadata->'relay_transfer_ring_at' IS NULL");
+  const rows = await q.update({
+    metadata: db.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CLAIM_STAMP_KEY}', ?::text)`, [new Date().toISOString()]),
+    updated_at: new Date(),
+  }, ['id', 'metadata']);
   const claimed = Array.isArray(rows) ? rows[0] : null;
   return claimed || null;
 }
@@ -196,37 +248,58 @@ async function stampWrapupOutcome(db, callSid, status) {
   }
 }
 
-async function dispatchWrapupSms(phone, body, outcome, claim, facts) {
+async function dispatchWrapupSms(claim, ready, callSid) {
+  const body = buildWrapupBody(ready.outcome);
+  if (!body) return { sent: false, blockedCode: 'COMMS_LINT_FAILED' };
   const { sendCustomerMessage } = require('../messaging/send-customer-message');
-  const fromNumber = toE164(facts.to || '') || undefined;
-  const isKnownCustomer = Boolean(facts.customerId);
+  const fromNumber = toE164(ready.to || '') || undefined;
+  const isKnownCustomer = Boolean(ready.customerId);
   return sendCustomerMessage({
-    to: phone,
+    to: ready.phone,
     body,
     channel: 'sms',
     audience: isKnownCustomer ? 'customer' : 'lead',
     purpose: 'missed_call_followup',
     customerInitiated: true,
-    customerId: facts.customerId || undefined,
-    leadId: facts.leadId || undefined,
+    skipPaidLineTypeLookup: true,
+    customerId: ready.customerId || undefined,
+    leadId: ready.leadId || undefined,
     identityTrustLevel: isKnownCustomer ? 'phone_matches_customer' : 'phone_provided_unverified',
     consentBasis: { status: 'transactional_allowed', source: ENTRY_POINT },
     entryPoint: ENTRY_POINT,
     metadata: {
       original_message_type: 'voice_post_call_wrapup',
-      call_sid: facts.callSid,
+      call_sid: callSid,
       call_log_id: claim.id,
-      outcome,
+      outcome: ready.outcome,
       ...(fromNumber ? { fromNumber } : {}),
     },
   });
 }
 
+async function tryDispatchConfirmedWrapup(db, callSid) {
+  const claim = await claimConfirmedWrapupSms(db, callSid);
+  if (!claim) return { sent: false, reason: 'waiting_or_claimed' };
+  const meta = typeof claim.metadata === 'string' ? JSON.parse(claim.metadata) : (claim.metadata || {});
+  const ready = meta && meta[READY_KEY];
+  if (!ready || !ready.phone || !ready.outcome) {
+    await stampWrapupOutcome(db, callSid, 'invalid_payload');
+    return { sent: false, reason: 'invalid_payload' };
+  }
+  const result = await dispatchWrapupSms(claim, ready, callSid);
+  const sent = Boolean(result && result.sent === true);
+  const status = sent ? 'sent' : `blocked:${(result && (result.blockedCode || result.code)) || 'unknown'}`;
+  await stampWrapupOutcome(db, callSid, status);
+  logger.info(`[voice-relay] post-call wrap-up SMS callSid=${maskSid(callSid)} outcome=${ready.outcome} status=${status}`);
+  return { sent, reason: status, outcome: ready.outcome };
+}
+
 /**
- * Best-effort post-call SMS wrap-up. Never throws.
- * @returns {Promise<{ sent: boolean, reason: string, outcome?: string }>}
+ * Called at the end of RelayConversation.end() after a production ai_handled reconcile.
+ * Validates all session & contact safeguards, stages ready metadata, and dispatches
+ * immediately if /relay-complete has already confirmed terminal completion. Never throws.
  */
-async function sendPostCallWrapupSms(facts = {}) {
+async function stageOrDispatchPostCallWrapup(facts = {}) {
   try {
     if (!isGateOn()) return { sent: false, reason: 'gate_off' };
     if (!postCallWrapupEligible(facts)) return { sent: false, reason: 'ineligible' };
@@ -235,8 +308,7 @@ async function sendPostCallWrapupSms(facts = {}) {
     if (blockedTopic) return { sent: false, reason: blockedTopic };
 
     const outcome = resolveWrapupOutcome(facts);
-    const body = buildWrapupBody(outcome);
-    if (!body) return { sent: false, reason: 'comms_lint_failed' };
+    if (!buildWrapupBody(outcome)) return { sent: false, reason: 'comms_lint_failed' };
 
     const phone = toE164(facts.from || '');
     const cachedLine = await readCachedLineType(phone);
@@ -245,33 +317,63 @@ async function sendPostCallWrapupSms(facts = {}) {
     }
 
     const db = facts.db || require('../../models/db');
-    if (await hasPersistedContactRestriction(db, facts.callSid)) {
+    if (await isSecondaryContactPhone(db, phone, facts.customerId || null)) {
+      return { sent: false, reason: 'secondary_contact' };
+    }
+    if (await hasPersistedContactRestriction(db, { callSid: facts.callSid, leadId: facts.leadId || null })) {
       return { sent: false, reason: 'persisted_contact_restriction' };
     }
 
-    const claim = await claimWrapupSms(db, { callSid: facts.callSid, fence: facts.fence });
-    if (!claim) return { sent: false, reason: 'not_claimed' };
-
-    const result = await dispatchWrapupSms(phone, body, outcome, claim, facts);
-    const sent = Boolean(result && result.sent === true);
-    const status = sent ? 'sent' : `blocked:${(result && (result.blockedCode || result.code)) || 'unknown'}`;
-    await stampWrapupOutcome(db, facts.callSid, status);
-    logger.info(`[voice-relay] post-call wrap-up SMS callSid=${maskSid(facts.callSid)} outcome=${outcome} status=${status}`);
-    return { sent, reason: status, outcome };
+    const readyPayload = {
+      phone,
+      to: toE164(facts.to || '') || null,
+      outcome,
+      customerId: facts.customerId || null,
+      leadId: facts.leadId || null,
+    };
+    const staged = await stageWrapupReady(db, { callSid: facts.callSid, fence: facts.fence, readyPayload });
+    if (!staged) return { sent: false, reason: 'not_staged' };
+    return await tryDispatchConfirmedWrapup(db, facts.callSid);
   } catch (err) {
     logger.warn(`[voice-relay] post-call wrap-up SMS failed callSid=${maskSid(facts.callSid)}: ${err.message}`);
     return { sent: false, reason: 'error' };
   }
 }
 
+/**
+ * Called from /relay-complete ONLY on a non-failed, non-transfer, non-sandbox
+ * Twilio completion callback. Stamps terminal confirmation and dispatches if
+ * end() has already staged the wrap-up payload. Never throws.
+ */
+async function confirmRelayCompleteForWrapup(db, { callSid, sandbox = false } = {}) {
+  try {
+    if (!isGateOn() || !callSid || sandbox === true) return { sent: false, reason: 'gate_off_or_skipped' };
+    const conn = db || require('../../models/db');
+    let q = conn('call_log').where('twilio_call_sid', callSid);
+    q = whereNotSandboxCall(q);
+    await q.whereRaw("metadata->'relay_transfer_ring_at' IS NULL").update({
+      metadata: conn.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CONFIRMED_KEY}', ?::text)`, [new Date().toISOString()]),
+      updated_at: new Date(),
+    });
+    return await tryDispatchConfirmedWrapup(conn, callSid);
+  } catch (err) {
+    logger.warn(`[voice-relay] post-call wrap-up confirm failed callSid=${maskSid(callSid)}: ${err.message}`);
+    return { sent: false, reason: 'error' };
+  }
+}
+
 module.exports = {
-  sendPostCallWrapupSms,
+  stageOrDispatchPostCallWrapup,
+  confirmRelayCompleteForWrapup,
+  tryDispatchConfirmedWrapup,
   postCallWrapupEligible,
   resolveWrapupOutcome,
   detectBlockedWrapupTopic,
   buildWrapupBody,
-  claimWrapupSms,
   WRAPUP_TEMPLATES,
+  READY_KEY,
+  CONFIRMED_KEY,
   CLAIM_STAMP_KEY,
+  OUTCOME_KEY,
   ENTRY_POINT,
 };
