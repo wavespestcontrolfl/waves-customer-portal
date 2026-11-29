@@ -137,7 +137,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
       expect(matchMessages(ctx.rules, 'Atrazine 4L')[0]).toMatch(/Check grass first/i);
       expect(matchMessages(ctx.rules, 'Drive XLR8')[0]).toMatch(/Check grass first/i);
       expect(matchMessages(ctx.rules, 'Recognition')[0]).toMatch(/Fusilade II on Bermudagrass/i);
-      expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue/i);
+      expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam, Bitterblue, or other improved St\. Augustine varieties/i);
       expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
       expect(matchMessages(ctx.rules, 'Headway G')[0]).toMatch(/Headway G \(granular\) on Bermudagrass.*3 lb/i);
       expect(matchMessages(ctx.rules, 'Dismiss 64 oz')[0]).toMatch(/85°F/i);
@@ -235,13 +235,13 @@ describe('grassBriefWarnings & DB loaders', () => {
     const secondaryTargetedDb = jest.fn((table) => {
       if (table === 'customer_properties') {
         const rows = [
-          { id: 'prop-primary', is_primary: true, lawn_type: 'St. Augustine' },
-          { id: 'prop-second', is_primary: false, lawn_type: 'Bahia' },
+          { id: 'prop-primary', customer_id: 'c1', is_primary: true, lawn_type: 'St. Augustine', address_line1: '100 Main St', city: 'Sarasota', zip: '34231' },
+          { id: 'prop-second', customer_id: 'c1', is_primary: false, lawn_type: 'Bahia', address_line1: '999 Oak Ave', city: 'Sarasota', zip: '34231' },
         ];
         return {
           where: (cond) => ({
-            select: async () => rows,
-            first: async () => rows.find((r) => r.id === cond?.id) || null,
+            select: async () => rows.filter((r) => !cond?.customer_id || r.customer_id === cond.customer_id),
+            first: async () => rows.find((r) => (!cond?.id || r.id === cond.id) && (!cond?.customer_id || r.customer_id === cond.customer_id)) || null,
           }),
         };
       }
@@ -256,6 +256,31 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(secondaryBahiaCtx.otherGrasses).toEqual([]);
     expect(matchMessages(secondaryBahiaCtx.rules, 'Celsius WG')[0]).toMatch(/NOT labeled for Bahiagrass/i);
     expect(matchMessages(secondaryBahiaCtx.rules, 'Celsius WG')[0]).not.toMatch(/carpetgrass/i);
+
+    const stampedSecondaryCtx = await buildGrassProductWarningContext({
+      id: 'v-stamped-second',
+      customer_id: 'c1',
+      service_address_line1: '999 Oak Ave',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34231',
+    }, secondaryTargetedDb);
+    expect(stampedSecondaryCtx.grassType).toBe('bahia');
+
+    const foreignPropCtx = await buildGrassProductWarningContext({
+      id: 'v-foreign-prop',
+      customer_id: 'c2',
+      property_id: 'prop-second',
+    }, secondaryTargetedDb);
+    expect(foreignPropCtx.grassLabel).toBe('Unknown');
+
+    const mixedLegacyZoysiaDb = fakeKnex({
+      customer_properties: [],
+      customer_turf_profiles: null,
+      customers: { lawn_type: 'St. Augustine and Zoysia' },
+    });
+    const zoysiaLegacyCtx = await buildGrassProductWarningContext({ id: 'v-legacy-zoysia', customer_id: 'c1' }, mixedLegacyZoysiaDb);
+    expect(zoysiaLegacyCtx.otherGrasses).toContain('zoysiagrass');
+    expect(matchMessages(zoysiaLegacyCtx.rules, 'Atrazine 4L')[0]).toMatch(/Waves policy.*Zoysia/i);
 
     const conflictingLegacyDb = fakeKnex({
       customer_properties: [],

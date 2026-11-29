@@ -261,6 +261,10 @@ function extraMixedGrassLines(otherGrasses = []) {
   if (list.includes('bermudagrass')) {
     lines.push('Bermudagrass patches also noted: keep Atrazine off Bermudagrass patches (Waves policy); Headway max on Bermuda patches is 3 fl oz (liquid) or 3 lb (Headway G) per 1,000 sq ft every 30 days.');
   }
+  if (list.includes('zoysiagrass')) {
+    const names = restrictedProductsForPatch('zoysia').join(', ');
+    lines.push(`Zoysiagrass patches also noted: keep ${names} off Zoysiagrass patches; check Zoysia cautions for Dismiss and Fusilade II.`);
+  }
   return lines;
 }
 
@@ -294,6 +298,7 @@ function patchGrassesOf(known, otherGrasses) {
   const patches = [];
   if (list.includes('carpetgrass')) patches.push('carpetgrass');
   if (list.includes('bahiagrass') && known !== 'bahia') patches.push('bahia');
+  if (list.includes('zoysiagrass') && known !== 'zoysia') patches.push('zoysia');
   return patches;
 }
 
@@ -328,20 +333,30 @@ function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
   };
 }
 
-async function loadProfileTarget(svc, knex) {
+async function resolveProfileMatch(svc, scopeKey, knex) {
+  const linkage = require('./estimate-property-linkage');
+  const { sameResolvedProperty } = require('./service-report/visit-property-scope');
+  const keyMatches = (row) => {
+    const k = row ? linkage.normalizedStampedStreet(row.address_line1, row.address_line2, row.city, row.zip) : null;
+    return Boolean(k && !linkage.scopeKeyLacksLocality(k) && sameResolvedProperty(scopeKey, k));
+  };
   if (svc.property_id) {
-    const prop = await knex('customer_properties').where({ id: svc.property_id }).first('id', 'address_line1', 'address_line2', 'city', 'zip');
-    return { ref: prop || null, verifiedPropertyId: svc.property_id };
+    const prop = await knex('customer_properties')
+      .where({ id: svc.property_id, customer_id: svc.customer_id })
+      .first('id', 'address_line1', 'address_line2', 'city', 'zip');
+    return { matched: keyMatches(prop), verifiedPropertyId: keyMatches(prop) ? svc.property_id : null };
   }
   const props = await knex('customer_properties')
     .where({ customer_id: svc.customer_id, active: true })
     .select('id', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip');
   if (Array.isArray(props) && props.length > 0) {
-    const target = props.length === 1 ? props[0] : props.find((row) => row.is_primary === true);
-    return target ? { ref: target, verifiedPropertyId: target.id || null } : { ref: null, verifiedPropertyId: null };
+    const hits = props.filter(keyMatches);
+    return hits.length === 1
+      ? { matched: true, verifiedPropertyId: hits[0].id || null }
+      : { matched: false, verifiedPropertyId: null };
   }
   const customer = await knex('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
-  return { ref: customer || null, verifiedPropertyId: null };
+  return { matched: keyMatches(customer), verifiedPropertyId: null };
 }
 
 async function resolveVerifiedProfilePropertyId(svc, knex) {
@@ -349,17 +364,13 @@ async function resolveVerifiedProfilePropertyId(svc, knex) {
     return { matched: true, verifiedPropertyId: svc?.property_id || null };
   }
   if (typeof knex !== 'function') return { matched: false, verifiedPropertyId: null };
-  const linkage = require('./estimate-property-linkage');
-  const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
+  const { resolveVisitPropertyScope } = require('./service-report/visit-property-scope');
   let failed = false;
   const scope = await resolveVisitPropertyScope(svc, knex, { onLookupFailure: () => { failed = true; } });
   if (failed) return { matched: false, verifiedPropertyId: null };
   if (!scope?.hasEvidence) return { matched: true, verifiedPropertyId: svc?.property_id || null };
   if (!scope.key) return { matched: false, verifiedPropertyId: null };
-  const { ref, verifiedPropertyId } = await loadProfileTarget(svc, knex);
-  const refKey = ref ? linkage.normalizedStampedStreet(ref.address_line1, ref.address_line2, ref.city, ref.zip) : null;
-  const matched = Boolean(refKey && !linkage.scopeKeyLacksLocality(refKey) && sameResolvedProperty(scope.key, refKey));
-  return { matched, verifiedPropertyId: matched ? verifiedPropertyId : null };
+  return resolveProfileMatch(svc, scope.key, knex);
 }
 
 function normalizeProfileObject(found) {
@@ -371,6 +382,7 @@ function extraLegacyPatchGrasses(legacyText, grassKey) {
   if (!text) return [];
   const extras = [];
   if (grassKey !== 'bermuda' && /\b(bermuda(?:\s*grass)?|celebration|tifway|tifgrand|latitude\s*36)\b/i.test(text)) extras.push('bermudagrass');
+  if (grassKey !== 'zoysia' && /\b(zoysia(?:\s*grass)?|empire|zeon|geo|jamur|palisades)\b/i.test(text)) extras.push('zoysiagrass');
   if (/carpet\s*grass/i.test(text)) extras.push('carpetgrass');
   if (grassKey !== 'bahia' && /\b(bahia(?:\s*grass)?|argentine|pensacola)\b/i.test(text)) extras.push('bahiagrass');
   return extras;
@@ -400,9 +412,9 @@ function buildResolvedProfile(profile, legacyText) {
   };
 }
 
-async function loadSecondaryPropertyGrass(verifiedPropertyId, knex) {
-  if (!verifiedPropertyId || typeof knex !== 'function') return { grassType: null, otherGrasses: [] };
-  const row = await knex('customer_properties').where({ id: verifiedPropertyId }).first('lawn_type');
+async function loadSecondaryPropertyGrass(customerId, verifiedPropertyId, knex) {
+  if (!customerId || !verifiedPropertyId || typeof knex !== 'function') return { grassType: null, otherGrasses: [] };
+  const row = await knex('customer_properties').where({ id: verifiedPropertyId, customer_id: customerId }).first('lawn_type');
   return row?.lawn_type ? buildResolvedProfile(null, row.lawn_type) : { grassType: null, otherGrasses: [] };
 }
 
@@ -412,7 +424,7 @@ async function loadVisitGrassProfile(svc, knex) {
     const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
     if (!matched) return { grassType: null, otherGrasses: [] };
     if (!(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId))) {
-      return await loadSecondaryPropertyGrass(verifiedPropertyId, knex);
+      return await loadSecondaryPropertyGrass(svc.customer_id, verifiedPropertyId, knex);
     }
     const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id, { strict: true });
     const profile = normalizeProfileObject(found);
