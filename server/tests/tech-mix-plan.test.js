@@ -57,27 +57,33 @@ describe('PR 1: protocols.json specialty gaps', () => {
     expect(v4.mixRates[0].limit).toContain('77°F');
   });
 
-  test('termite has safety_rules (FDACS-13692) and 110-gal rig reference on visit 3 mixRates', () => {
+  test('termite has pre-work FDACS-13692 safety_rules and consistent 110-gal 0.8 fl oz/gal rate on visit 3 mixRates', () => {
     expect(Array.isArray(protocols.termite.safety_rules)).toBe(true);
     expect(protocols.termite.safety_rules.length).toBeGreaterThanOrEqual(4);
-    expect(protocols.termite.safety_rules.join(' ')).toContain('FDACS-13692');
+    expect(protocols.termite.safety_rules[0]).toContain('FDACS-13692');
+    expect(protocols.termite.safety_rules[0]).toContain('before work begins');
     const v3 = protocols.termite.visits.find((v) => v.visit === 3);
     expect(v3.mixRates).toHaveLength(2);
     for (const row of v3.mixRates) {
       expect(row.sprayVolume).toContain('100 gal tank: 78 fl oz (label table)');
-      expect(row.sprayVolume).toContain('110 gal rig: 85.8 fl oz');
+      expect(row.sprayVolume).toContain('110 gal rig at 0.8 fl oz/gal: 88 fl oz');
     }
   });
 });
 
 describe('tech-mix-plan pure calculators', () => {
-  test('active rigs list only real chemical sprayers (never 65-gal fresh-water tank or retired Pro-Trade)', () => {
+  test('active rigs list only real chemical sprayers and mixing order puts solubles before oils', () => {
     const names = mixPlan.ACTIVE_CHEMICAL_RIGS.map((r) => r.name.toLowerCase()).join(' ');
     expect(names).toContain('110-gal');
     expect(names).toContain('flowzone');
     expect(names).toContain('b&g');
     expect(names).not.toContain('65-gal');
     expect(names).not.toContain('pro-trade');
+
+    const solIdx = mixPlan.WALES_MIX_STEPS.findIndex((s) => s.code === 'S');
+    const oilIdx = mixPlan.WALES_MIX_STEPS.findIndex((s) => s.code === 'E');
+    expect(solIdx).toBeLessThan(oilIdx);
+    expect(mixPlan.TREE_SHRUB_MIXING_ORDER.length).toBeGreaterThan(0);
   });
 
   test('calculatePartialTopOff doses only fresh water added and warns on 110-gal <10 gal floor', () => {
@@ -90,22 +96,24 @@ describe('tech-mix-plan pure calculators', () => {
       tankCapacityGal: 110,
     });
     expect(res.waterToAddGal).toBe(50);
+    expect(res.deficitGal).toBe(50);
     expect(res.productToAdd).toBe(37.5);
     expect(res.oldMixHotter).toBe(false);
     expect(res.warnings.some((w) => w.includes('10-gal'))).toBe(true);
   });
 
-  test('calculatePartialTopOff refuses adding product when existing mix is hotter than target', () => {
+  test('calculatePartialTopOff adds 0 product when 40 gal at 1.5x already holds full 60-gal target dose', () => {
     const res = mixPlan.calculatePartialTopOff({
       currentGal: 40,
       targetGal: 60,
       ratePer1000: 1.0,
       carrierGalPer1000: 2.0,
-      oldConcentrationFactor: 2.0,
+      oldConcentrationFactor: 1.5,
     });
-    expect(res.oldMixHotter).toBe(true);
+    expect(res.deficitGal).toBe(0);
     expect(res.productToAdd).toBe(0);
-    expect(res.warnings.some((w) => w.includes('hotter'))).toBe(true);
+    expect(res.oldMixHotter).toBe(true);
+    expect(res.warnings.some((w) => w.includes('0 product'))).toBe(true);
   });
 
   test('calculateLawnSpreader computes whole 50-lb bags and returns LESCO #12 tested for 10-0-22', () => {
@@ -120,10 +128,14 @@ describe('tech-mix-plan pure calculators', () => {
     expect(res.spreader.basis).toBe('tested');
   });
 
-  test('calculatePalmCanopy uses width^2 / 105 lb of 8-0-12', () => {
-    const res = mixPlan.calculatePalmCanopy({ canopyWidthFt: 15 });
-    expect(res.amountLb).toBe(2.14);
-    expect(res.product).toContain('8-0-12');
+  test('calculatePalmCanopy rounds down to one decimal and supports summer 0-0-16', () => {
+    const c12 = mixPlan.calculatePalmCanopy({ canopyWidthFt: 12 });
+    expect(c12.amountLb).toBe(1.3);
+    expect(c12.product).toBeNull();
+
+    const summer = mixPlan.calculatePalmCanopy({ canopyWidthFt: 15, season: 'summer' });
+    expect(summer.amountLb).toBe(2.1);
+    expect(summer.product).toContain('0-0-16');
   });
 
   test('calculateBedGranular computes 13-0-13, 8-0-12 cap, and Snapshot 2.5 TG range', () => {
@@ -134,10 +146,21 @@ describe('tech-mix-plan pure calculators', () => {
     expect(snap.amountLbMax).toBe(9.2);
   });
 
-  test('calculateSoilDrench computes Merit 2F DBH band and Sequestar bed rate', () => {
+  test('calculateSoilDrench enforces Merit 2F 0.1-0.2 cap and Zylam height-only rule', () => {
     const merit = mixPlan.calculateSoilDrench({ productKey: 'merit_2f', treeDbhIn: 10 });
     expect(merit.amount).toBe(1);
-    expect(merit.amountMax).toBe(4);
+    expect(merit.amountMax).toBe(2);
+
+    const meritBig = mixPlan.calculateSoilDrench({ productKey: 'merit_2f', treeDbhIn: 16 });
+    expect(meritBig.warnings[0]).toContain('15 in DBH');
+
+    const zylamDbh = mixPlan.calculateSoilDrench({ productKey: 'zylam', treeDbhIn: 8 });
+    expect(zylamDbh.error).toContain('never by trunk diameter');
+
+    const zylamHeight = mixPlan.calculateSoilDrench({ productKey: 'zylam', shrubHeightFt: 5 });
+    expect(zylamHeight.amount).toBe(0.9);
+    expect(zylamHeight.amountMax).toBe(2);
+
     const seq = mixPlan.calculateSoilDrench({ productKey: 'sequestar', bedSqft: 250 });
     expect(seq.amount).toBe(5);
   });
@@ -148,7 +171,7 @@ describe('/api/tech/mix-plan routes', () => {
     jest.clearAllMocks();
   });
 
-  test('GET /api/tech/mix-plan aggregates route stops and runs warning-only mix safety when productIds passed', async () => {
+  test('GET /api/tech/mix-plan uses customer_turf_profiles.lawn_sqft, flags unmeasured lawns, and separates Tank #2', async () => {
     const chain = {
       leftJoin: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -157,8 +180,9 @@ describe('/api/tech/mix-plan routes', () => {
       whereRaw: jest.fn().mockReturnThis(),
       orderByRaw: jest.fn().mockReturnThis(),
       select: jest.fn().mockResolvedValue([
-        { id: 'v1', service_type: 'Every-6-Weeks Lawn Care', status: 'scheduled', lawn_sqft: 8000, city: 'North Port' },
-        { id: 'v2', service_type: 'Quarterly Pest', status: 'scheduled', lawn_sqft: 0, city: 'Venice' },
+        { id: 'v1', service_type: 'Every-6-Weeks Lawn Care', status: 'scheduled', turf_lawn_sqft: 8000, city: 'North Port' },
+        { id: 'v2', service_type: 'Every-6-Weeks Lawn Care', status: 'scheduled', turf_lawn_sqft: null, city: 'Venice' },
+        { id: 'v3', service_type: 'Quarterly Pest', status: 'scheduled', turf_lawn_sqft: null, city: 'Venice' },
       ]),
     };
     db.mockReturnValue(chain);
@@ -166,16 +190,21 @@ describe('/api/tech/mix-plan routes', () => {
 
     const res = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=2026-11-28&productIds=p1,p2');
     expect(res.status).toBe(200);
-    expect(res.body.stopCount).toBe(2);
+    expect(res.body.stopCount).toBe(3);
     expect(res.body.totalLawnSqft).toBe(8000);
+    expect(res.body.missingLawnSqftStops).toBe(1);
     expect(res.body.estimatedRigLoads.tank_110_1.gallons).toBe(16);
-    expect(res.body.routeWarnings[0]).toContain('North Port');
+    expect(res.body.estimatedRigLoads.tank_110_2.gallons).toBeNull();
+    expect(res.body.routeWarnings.some((w) => w.includes('North Port'))).toBe(true);
+    expect(res.body.routeWarnings.some((w) => w.includes('no recorded turf sq ft'))).toBe(true);
     expect(res.body.mixSafety.overall).toBe('caution');
   });
 
-  test('GET /api/tech/mix-plan rejects invalid date format', async () => {
-    const res = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=not-a-date');
-    expect(res.status).toBe(400);
+  test('GET /api/tech/mix-plan rejects impossible calendar dates like 2026-02-30', async () => {
+    const res1 = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=not-a-date');
+    expect(res1.status).toBe(400);
+    const res2 = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan?date=2026-02-30');
+    expect(res2.status).toBe(400);
   });
 
   test('GET /api/tech/mix-plan/sds-index returns active chemicals and 65-gal eye flush emergency contacts', async () => {
@@ -196,12 +225,12 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.emergency.eyeFlushSource).toContain('65-gal');
   });
 
-  test('POST /api/tech/mix-plan/calculate validates kind and returns calculator result', async () => {
+  test('POST /api/tech/mix-plan/calculate validates kind and returns rounded-down palm canopy dose', async () => {
     const bad = await reqJson(buildApp(), 'POST', '/api/tech/mix-plan/calculate', { kind: 'nope' });
     expect(bad.status).toBe(400);
 
     const ok = await reqJson(buildApp(), 'POST', '/api/tech/mix-plan/calculate', { kind: 'palm_canopy', canopyWidthFt: 12 });
     expect(ok.status).toBe(200);
-    expect(ok.body.result.amountLb).toBe(1.37);
+    expect(ok.body.result.amountLb).toBe(1.3);
   });
 });

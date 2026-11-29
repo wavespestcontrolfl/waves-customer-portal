@@ -3,7 +3,7 @@
  * calculators, and offline-cacheable SDS directory.
  *
  * Owner decisions (2026-11-28):
- * - Active chemical rigs: two 110-gal tanks (Tank #1 at 2.0 gal/1k, Tank #2 at 4.0 gal/1k),
+ * - Active chemical rigs: two 110-gal tanks (Tank #1 at 2.0 gal/1k lawn, Tank #2 at 4.0 gal/1k T&S),
  *   4-gal FlowZone backpack, and 1-gal B&G sprayer.
  * - 65-gal tank is fresh water only (eye-flush / rinse, NEVER chemical mix).
  * - Pro-Trade 2-gal handheld sprayer is retired.
@@ -14,6 +14,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { liveStops } = require('./visit-tech-relay');
 const { spreaderSetting } = require('./spreader-settings');
 const mixRules = require('./product-mix-rules');
+const protocols = require('../config/protocols.json');
 
 const DAY_PLAN_ORDER = "COALESCE(scheduled_services.route_order, 999), COALESCE(scheduled_services.window_start, '23:59'), scheduled_services.created_at, scheduled_services.id";
 
@@ -29,10 +30,14 @@ const WALES_MIX_STEPS = Object.freeze([
   { step: 2, code: 'W', label: 'Water conditioner / defoamer first (if labeled).' },
   { step: 3, code: 'A', label: 'Agitation-first dry powders & granules (WG/WDG/WP/DF) — dissolve fully.' },
   { step: 4, code: 'L', label: 'Liquid flowables (SC / F).' },
-  { step: 5, code: 'E', label: 'Emulsifiable concentrates & oils (EC/EW/Oils — after SC/solubles on Tree & Shrub).' },
-  { step: 6, code: 'S', label: 'Solutions (SL) and soluble fertilizers.' },
+  { step: 5, code: 'S', label: 'Solutions (SL) and soluble fertilizers / micros.' },
+  { step: 6, code: 'E', label: 'Emulsifiable concentrates & spray oils (EC/EW/Oils — after SC and solubles).' },
   { step: 7, code: 'ADJ', label: 'Surfactants / wetting agents last (drop wetting agents at >= 90°F on Celsius/Certainty).' },
 ]);
+
+const TREE_SHRUB_MIXING_ORDER = Object.freeze(
+  Array.isArray(protocols.tree_shrub?.mixing_order) ? protocols.tree_shrub.mixing_order : []
+);
 
 const LEFTOVER_RINSATE_RULES = Object.freeze([
   'Spray remaining compatible mix on labeled border or target areas first.',
@@ -55,15 +60,38 @@ const BED_GRANULAR_PRODUCTS = Object.freeze({
 });
 
 const SOIL_DRENCH_PRODUCTS = Object.freeze({
-  merit_2f: { name: 'Merit 2F (Imidacloprid)', basis: 'dbh_or_shrub_height', treeOzPerDbhInMin: 0.1, treeOzPerDbhInMax: 0.4, shrubOzPerFtMin: 0.1, shrubOzPerFtMax: 0.2, unit: 'fl oz', note: 'Label drench band: 0.1–0.4 fl oz per inch DBH (trees) or 0.1–0.2 fl oz per ft of shrub height.' },
-  zylam: { name: 'Zylam Liquid (Dinotefuran)', basis: 'dbh_or_shrub_height', treeOzPerDbhInMin: 0.1, treeOzPerDbhInMax: 0.4, shrubOzPerFtMin: 0.1, shrubOzPerFtMax: 0.2, unit: 'fl oz', note: 'Check Zylam label for pest-specific DBH / shrub height soil drench rate.' },
-  sequestar: { name: 'Brandt Sequestar 6% Fe EDDHA', basis: 'bed_sqft_or_dbh', ozPer100SqftMax: 2.0, ozPerDbhIn: 2.0, unit: 'oz', note: 'Up to 2 oz per 100 sq ft of bed area, or 2 oz per inch of trunk diameter.' },
+  merit_2f: {
+    name: 'Merit 2F (Imidacloprid)',
+    basis: 'dbh_or_shrub_height',
+    ozPerUnitMin: 0.1,
+    ozPerUnitMax: 0.2,
+    unit: 'fl oz',
+    note: '0.1–0.2 fl oz per inch DBH (trees) or per ft of shrub height. Armored scales & listed borers: 0.2 fl oz/in or ft. Trees >=15 in DBH have separate borer directions.',
+  },
+  zylam: {
+    name: 'Zylam Liquid (Dinotefuran)',
+    basis: 'shrub_sago_height_only',
+    shrubOzPerFtMin: 0.18,
+    shrubOzPerFtMax: 0.4,
+    unit: 'fl oz',
+    note: 'Single shrubs and sagos ONLY (never hedges). Dose strictly by plant height (0.18–0.4 fl oz/ft; sago from soil to frond tip) — never by trunk diameter.',
+  },
+  sequestar: {
+    name: 'Brandt Sequestar 6% Fe EDDHA',
+    basis: 'bed_sqft_or_dbh',
+    ozPer100SqftMax: 2.0,
+    ozPerDbhIn: 2.0,
+    unit: 'oz',
+    note: 'Small shrubs: 2 oz each. Large shrubs/trees: up to 2 oz per inch DBH. Beds: up to 2 oz per 100 sq ft.',
+  },
 });
 
 const round = (n, decimals = 2) => {
   const factor = 10 ** decimals;
   return Math.round(Number(n) * factor) / factor;
 };
+
+const floorTenth = (n) => Math.floor(Number(n) * 10 + 1e-9) / 10;
 
 function positiveNum(value) {
   const n = Number(value);
@@ -99,9 +127,8 @@ function parseTopOffInputs({
 
 /**
  * Partial-tank top-off calculator.
- * Doses ONLY the fresh water added (targetGal - currentGal) so techs never double-dose.
- * Warns if existing mix is hotter than target (oldConcentrationFactor * currentGal > targetGal)
- * or if remaining volume is below the 10-gal floor on a 110-gal rig.
+ * Accounts for existing concentration: deficitGal = max(0, targetGal - oldConcentrationFactor * currentGal).
+ * Never adds product if existing tank already holds the full target dose or more.
  */
 function calculatePartialTopOff(params = {}) {
   const parsed = parseTopOffInputs(params);
@@ -110,11 +137,15 @@ function calculatePartialTopOff(params = {}) {
   const { cur, tgt, rate, carrier, cap, effectiveOldFactor } = parsed;
   const rateUnit = params.rateUnit || 'fl oz';
   const waterToAddGal = round(tgt - cur, 2);
+  const effectiveExistingGal = effectiveOldFactor * cur;
+  const deficitGal = Math.max(0, tgt - effectiveExistingGal);
   const warnings = [];
-  const oldMixHotter = effectiveOldFactor * cur > tgt + 1e-6;
+  const oldMixHotter = effectiveExistingGal >= tgt - 1e-6;
 
-  if (oldMixHotter) {
+  if (effectiveExistingGal > tgt + 1e-6) {
     warnings.push('Existing mix is hotter than target concentration. Add clean water only or spray out remaining mix first.');
+  } else if (oldMixHotter && cur > 0) {
+    warnings.push('Existing tank already holds the full target product dose. Add clean water only (0 product).');
   }
   if (cap >= 100 && cur > 0 && cur < 10) {
     warnings.push('Tank is below the 10-gal agitation floor on a 110-gal rig — spray out remaining mix on labeled border areas before mixing a fresh batch.');
@@ -124,7 +155,8 @@ function calculatePartialTopOff(params = {}) {
     currentGal: cur,
     targetGal: tgt,
     waterToAddGal,
-    productToAdd: oldMixHotter ? 0 : round((rate / carrier) * waterToAddGal, 2),
+    deficitGal: round(deficitGal, 2),
+    productToAdd: round((rate / carrier) * deficitGal, 2),
     rateUnit,
     coverageSqft: Math.round((tgt / carrier) * 1000),
     oldMixHotter,
@@ -158,17 +190,23 @@ function calculateLawnSpreader({ totalSqft = 0, productName = 'LESCO 10-0-22', r
 }
 
 /**
- * Tree & Shrub Palm Canopy calculator: width * width / 105 lb of 8-0-12.
+ * Tree & Shrub Palm Canopy calculator: width * width / 105 lb, rounded DOWN to one decimal
+ * (matches Waves palm canopy chart: 6=0.3, 8=0.6, 10=0.9, 12=1.3, 14=1.8, 16=2.4, 18=3.0, 20=3.8).
+ * Uses scheduled product (LESCO 0-0-16 #510513 for summer/blackout, LESCO 8-0-12 #511542 otherwise).
  */
-function calculatePalmCanopy({ canopyWidthFt = 0 } = {}) {
+function calculatePalmCanopy({ canopyWidthFt = 0, season = null, product = null } = {}) {
   const w = positiveNum(canopyWidthFt);
   if (!w) return { error: 'Enter palm canopy width in feet.' };
-  const amountLb = round((w * w) / 105, 2);
+  const amountLb = floorTenth((w * w) / 105);
+  const isSummer = String(season || '').toLowerCase() === 'summer';
+  const selectedProduct = product
+    || (isSummer ? 'LESCO 0-0-16 #510513 (Summer / Blackout)' : null);
   return {
-    product: 'LESCO 8-0-12 Palm & Ornamental',
+    product: selectedProduct,
     canopyWidthFt: w,
     amountLb,
-    formula: 'canopy width × canopy width ÷ 105',
+    formula: 'canopy width × canopy width ÷ 105 (rounded down to 0.1 lb)',
+    note: 'Use LESCO 8-0-12 #511542 in non-blackout windows or LESCO 0-0-16 #510513 for summer / blackout feeding. Never pile at trunk; keep 10 ft from water.',
   };
 }
 
@@ -189,28 +227,55 @@ function calculateBedGranular({ bedSqft = 0, productKey = '13-0-13' } = {}) {
   return { productKey, product: spec.name, bedSqft: Math.round(sqft), amountLb, amountLbMax, unit: spec.unit, note: spec.note };
 }
 
+function calculateMeritDrench(spec, treeDbhIn, shrubHeightFt) {
+  const dbh = positiveNum(treeDbhIn) || 0;
+  const height = positiveNum(shrubHeightFt) || 0;
+  if (!dbh && !height) return { error: 'Enter tree trunk diameter (DBH in) or shrub height (ft).' };
+  const units = dbh || height;
+  const warnings = dbh >= 15 ? ['Trees >=15 in DBH have separate borer directions on the Merit 2F label.'] : [];
+  return {
+    productKey: 'merit_2f',
+    product: spec.name,
+    amount: round(units * spec.ozPerUnitMin, 2),
+    amountMax: round(units * spec.ozPerUnitMax, 2),
+    unit: spec.unit,
+    warnings,
+    note: spec.note,
+  };
+}
+
+function calculateZylamDrench(spec, treeDbhIn, shrubHeightFt) {
+  const dbh = positiveNum(treeDbhIn) || 0;
+  const height = positiveNum(shrubHeightFt) || 0;
+  if (dbh > 0) {
+    return { error: 'Zylam soil drench is for single shrubs and sagos dosed by height (0.18–0.4 fl oz/ft) — never by trunk diameter (3–5x overdose).' };
+  }
+  if (!height) return { error: 'Enter shrub or sago height in feet (soil to frond tip for sagos). Single plants only — never hedges.' };
+  return {
+    productKey: 'zylam',
+    product: spec.name,
+    amount: round(height * spec.shrubOzPerFtMin, 2),
+    amountMax: round(height * spec.shrubOzPerFtMax, 2),
+    unit: spec.unit,
+    warnings: ['Single shrubs and sagos only (never hedges). Mix in at least 1 qt water per ft of height on moist soil.'],
+    note: spec.note,
+  };
+}
+
 /**
  * Tree & Shrub Soil Drench calculator: Merit 2F, Zylam, Sequestar.
  */
 function calculateSoilDrench({ productKey = 'merit_2f', treeDbhIn = 0, shrubHeightFt = 0, bedSqft = 0 } = {}) {
   const spec = SOIL_DRENCH_PRODUCTS[productKey];
   if (!spec) return { error: 'Pick Merit 2F, Zylam, or Sequestar.' };
-
-  if (productKey === 'sequestar') {
-    const dbh = positiveNum(treeDbhIn) || 0;
-    const sqft = positiveNum(bedSqft) || 0;
-    if (!dbh && !sqft) return { error: 'Enter trunk diameter (in) or bed sq ft for Sequestar.' };
-    const amount = dbh ? round(dbh * spec.ozPerDbhIn, 2) : round((sqft / 100) * spec.ozPer100SqftMax, 2);
-    return { productKey, product: spec.name, amount, amountMax: amount, unit: spec.unit, note: spec.note };
-  }
+  if (productKey === 'merit_2f') return calculateMeritDrench(spec, treeDbhIn, shrubHeightFt);
+  if (productKey === 'zylam') return calculateZylamDrench(spec, treeDbhIn, shrubHeightFt);
 
   const dbh = positiveNum(treeDbhIn) || 0;
-  const height = positiveNum(shrubHeightFt) || 0;
-  if (!dbh && !height) return { error: 'Enter tree trunk diameter (DBH in) or shrub height (ft).' };
-
-  const minAmt = dbh ? round(dbh * spec.treeOzPerDbhInMin, 2) : round(height * spec.shrubOzPerFtMin, 2);
-  const maxAmt = dbh ? round(dbh * spec.treeOzPerDbhInMax, 2) : round(height * spec.shrubOzPerFtMax, 2);
-  return { productKey, product: spec.name, amount: minAmt, amountMax: maxAmt, unit: spec.unit, note: spec.note };
+  const sqft = positiveNum(bedSqft) || 0;
+  if (!dbh && !sqft) return { error: 'Enter trunk diameter (in) or bed sq ft for Sequestar.' };
+  const amount = dbh ? round(dbh * spec.ozPerDbhIn, 2) : round((sqft / 100) * spec.ozPer100SqftMax, 2);
+  return { productKey, product: spec.name, amount, amountMax: amount, unit: spec.unit, warnings: [], note: spec.note };
 }
 
 function classifyStopKind(serviceType) {
@@ -225,18 +290,61 @@ function classifyStopKind(serviceType) {
 function parseDateParam(rawDate) {
   if (!rawDate) return etDateString(new Date());
   const text = String(rawDate).trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return text;
+}
+
+function summarizeStops(stops) {
+  const counts = { lawn: 0, tree_shrub: 0, pest: 0, mosquito: 0, termite: 0 };
+  let totalLawnSqft = 0;
+  let missingLawnSqftStops = 0;
+  let northPortStops = 0;
+
+  for (const stop of stops) {
+    const kind = classifyStopKind(stop.service_type);
+    counts[kind] += 1;
+    if (kind === 'lawn') {
+      const sqft = Number(stop.turf_lawn_sqft || 0);
+      if (sqft > 0) totalLawnSqft += sqft;
+      else missingLawnSqftStops += 1;
+    }
+    if (/north\s*port/i.test(String(stop.city || ''))) northPortStops += 1;
+  }
+  return { counts, totalLawnSqft, missingLawnSqftStops, northPortStops };
+}
+
+function buildRouteWarnings({ counts, missingLawnSqftStops, northPortStops }) {
+  const warnings = [];
+  if (northPortStops > 0 && counts.lawn > 0) {
+    warnings.push(`${northPortStops} North Port stop(s) on today's route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.`);
+  }
+  if (missingLawnSqftStops > 0) {
+    warnings.push(`${missingLawnSqftStops} lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.`);
+  }
+  if (counts.tree_shrub > 0) {
+    warnings.push(`${counts.tree_shrub} Tree & Shrub stop(s) scheduled — size Tank #2 from each property's bed/canopy notes and T&S job card.`);
+  }
+  return warnings;
 }
 
 /**
  * Stateless morning route mix summary for a technician's own stops on `date`.
- * Reads today's live stops, sums turf/pest workload across Waves' active chemical rigs,
+ * Reads today's live stops and active customer_turf_profiles.lawn_sqft,
+ * sizes Tank #1 strictly from measured lawn stops, keeps Tank #2 separate for T&S stops,
  * and checks mix safety for any requested productIds (warning-only).
  */
 async function buildRouteMixPlan(conn, { technicianId, date = null, productIds = [] } = {}) {
   const targetDate = parseDateParam(date);
   if (!targetDate) {
-    const err = new Error('date must be YYYY-MM-DD');
+    const err = new Error('date must be a valid calendar date (YYYY-MM-DD)');
     err.statusCode = 400;
     throw err;
   }
@@ -245,6 +353,10 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
   if (technicianId) {
     const query = conn('scheduled_services')
       .leftJoin('customers', 'customers.id', 'scheduled_services.customer_id')
+      .leftJoin('customer_turf_profiles as ctp', function activeTurfJoin() {
+        this.on('ctp.customer_id', '=', 'scheduled_services.customer_id')
+          .andOnVal('ctp.active', '=', true);
+      })
       .where('scheduled_services.technician_id', technicianId)
       .where('scheduled_services.scheduled_date', targetDate)
       .whereNotNull('scheduled_services.customer_id');
@@ -256,30 +368,16 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
         'scheduled_services.service_type',
         'scheduled_services.status',
         'scheduled_services.window_start',
-        'customers.lawn_sqft',
-        'customers.lot_sqft',
+        'ctp.lawn_sqft as turf_lawn_sqft',
         'customers.city'
       );
     stops = Array.isArray(rows) ? rows : [];
   }
 
-  const counts = { lawn: 0, tree_shrub: 0, pest: 0, mosquito: 0, termite: 0 };
-  let totalLawnSqft = 0;
-  let northPortStops = 0;
-
-  for (const stop of stops) {
-    const kind = classifyStopKind(stop.service_type);
-    counts[kind] += 1;
-    if (kind === 'lawn') {
-      totalLawnSqft += Number(stop.lawn_sqft || stop.lot_sqft || 0);
-    }
-    if (/north\s*port/i.test(String(stop.city || ''))) northPortStops += 1;
-  }
-
-  const tank1Gal = round((totalLawnSqft / 1000) * 2.0, 1);
-  const tank2Gal = round((totalLawnSqft / 1000) * 4.0, 1);
-  const pestFlowZoneGal = round(counts.pest * 1.5, 1);
-  const pestBgGal = round(counts.pest * 0.25, 2);
+  const summary = summarizeStops(stops);
+  const tank1Gal = round((summary.totalLawnSqft / 1000) * 2.0, 1);
+  const pestFlowZoneGal = round(summary.counts.pest * 1.5, 1);
+  const pestBgGal = round(summary.counts.pest * 0.25, 2);
 
   let mixSafety = null;
   const cleanIds = [...new Set((productIds || []).map((v) => String(v || '').trim()).filter(Boolean))];
@@ -287,26 +385,23 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
     mixSafety = await mixRules.checkMix(cleanIds);
   }
 
-  const routeWarnings = [];
-  if (northPortStops > 0 && counts.lawn > 0) {
-    routeWarnings.push(`${northPortStops} North Port stop(s) on today's route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.`);
-  }
-
   return {
     date: targetDate,
     stopCount: stops.length,
-    counts,
-    totalLawnSqft: Math.round(totalLawnSqft),
+    counts: summary.counts,
+    totalLawnSqft: Math.round(summary.totalLawnSqft),
+    missingLawnSqftStops: summary.missingLawnSqftStops,
     estimatedRigLoads: {
       tank_110_1: { gallons: tank1Gal, fullTanks: round(tank1Gal / 110, 2), carrierGalPer1000: 2.0 },
-      tank_110_2: { gallons: tank2Gal, fullTanks: round(tank2Gal / 110, 2), carrierGalPer1000: 4.0 },
+      tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: summary.counts.tree_shrub },
       flowzone_4_gal: { gallons: pestFlowZoneGal, fills: Math.ceil(pestFlowZoneGal / 4) || 0 },
       bg_1_gal: { gallons: pestBgGal, fills: Math.ceil(pestBgGal / 1) || 0 },
     },
     activeRigs: ACTIVE_CHEMICAL_RIGS,
     walesOrder: WALES_MIX_STEPS,
+    treeShrubMixingOrder: TREE_SHRUB_MIXING_ORDER,
     rinsateRules: LEFTOVER_RINSATE_RULES,
-    routeWarnings,
+    routeWarnings: buildRouteWarnings(summary),
     mixSafety,
     calculators: {
       bedGranularProducts: BED_GRANULAR_PRODUCTS,
@@ -348,6 +443,7 @@ async function buildSdsIndex(conn) {
 module.exports = {
   ACTIVE_CHEMICAL_RIGS,
   WALES_MIX_STEPS,
+  TREE_SHRUB_MIXING_ORDER,
   LEFTOVER_RINSATE_RULES,
   EMERGENCY_CONTACTS,
   BED_GRANULAR_PRODUCTS,

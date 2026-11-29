@@ -3815,7 +3815,7 @@
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity."
     ],
     "safety_rules": [
-      "Post and file Florida termite treatment notice (FDACS-13692) and required customer disclosures before leaving the site.",
+      "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
       "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Termidor/Taurus trenching).",
       "Maintain label setbacks from wells, cisterns, French drains, ponds, and storm drains; never apply to saturated or frozen soil.",
       "Wear chemical-resistant gloves, protective eyewear, long sleeves, and long pants; keep people and pets out of the work zone until dry.",
@@ -3878,7 +3878,7 @@
               "bg_1_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 85.8 fl oz",
+            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal",
             "epa": "7969-210"
           },
@@ -3893,7 +3893,7 @@
               "bg_1_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 85.8 fl oz",
+            "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal",
             "epa": "53883-279"
           }
