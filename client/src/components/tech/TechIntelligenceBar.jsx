@@ -384,7 +384,7 @@ export default function TechIntelligenceBar() {
         loading={loading}
         attachmentsLoading={attachmentsLoading}
         dictationPending={dictationPending}
-        hasResponse={Boolean(response)}
+        hasResponse={Boolean(response) || loading}
         fileInputRef={fileInputRef}
         onFilesChange={addAttachments}
         onDictate={appendDictated}
