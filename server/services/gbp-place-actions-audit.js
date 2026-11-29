@@ -8,15 +8,20 @@
  * manually.
  */
 const { WAVES_LOCATIONS, findGbpLocationByUtmContent } = require('../config/locations');
+const featureGates = require('../config/feature-gates');
 const defaultGbpService = require('./google-business');
 const logger = require('./logger');
 
 const PLACE_ACTIONS_API_BASE = 'https://mybusinessplaceactions.googleapis.com/v1';
 const BOOK_ONLINE_BASE_URL = 'https://www.wavespestcontrol.com/book/';
-const ALLOWED_BOOKING_HOSTS = new Set([
+const PUBLIC_BOOKING_HOSTS = new Set([
   'www.wavespestcontrol.com',
   'wavespestcontrol.com',
-  'portal.wavespestcontrol.com',
+]);
+const PORTAL_BOOKING_HOST = 'portal.wavespestcontrol.com';
+const ALLOWED_BOOKING_HOSTS = new Set([
+  ...PUBLIC_BOOKING_HOSTS,
+  PORTAL_BOOKING_HOST,
 ]);
 const BOOK_ONLINE_UTM = Object.freeze({
   source: 'gbp',
@@ -127,12 +132,21 @@ async function listPlaceActionLinks(loc, {
       links.push(...data.placeActionLinks);
     }
     const nextToken = data?.nextPageToken || null;
-    if (!nextToken || seenTokens.has(nextToken)) break;
+    if (!nextToken) return links;
+    if (seenTokens.has(nextToken)) {
+      throw Object.assign(
+        new Error('GBP listPlaceActionLinks pagination failed: repeated nextPageToken'),
+        { code: 'incomplete_pagination' },
+      );
+    }
     seenTokens.add(nextToken);
     pageToken = nextToken;
   }
 
-  return links;
+  throw Object.assign(
+    new Error(`GBP listPlaceActionLinks pagination exceeded ${MAX_PAGES} pages`),
+    { code: 'incomplete_pagination' },
+  );
 }
 
 function isBookingPath(pathname) {
@@ -166,7 +180,12 @@ function checkUtmParams(searchParams, loc) {
   return { issues, utm: { source: source || null, medium: medium || null, campaign: campaign || null, content: content || null } };
 }
 
-function inspectBookOnlineUri(uri, loc) {
+function isBookingCustomersOnlyActive(override) {
+  if (typeof override === 'boolean') return override;
+  return Boolean(featureGates.bookingCustomersOnly);
+}
+
+function inspectBookOnlineUri(uri, loc, { bookingCustomersOnly } = {}) {
   if (!uri || typeof uri !== 'string') {
     return { ok: false, issues: ['missing_uri'], parsed: null };
   }
@@ -180,7 +199,11 @@ function inspectBookOnlineUri(uri, loc) {
   const issues = [];
   if (parsedUrl.protocol !== 'https:') issues.push('non_https_protocol');
   const host = parsedUrl.hostname.toLowerCase();
-  if (!ALLOWED_BOOKING_HOSTS.has(host)) issues.push('unexpected_host');
+  if (!ALLOWED_BOOKING_HOSTS.has(host)) {
+    issues.push('unexpected_host');
+  } else if (host === PORTAL_BOOKING_HOST && isBookingCustomersOnlyActive(bookingCustomersOnly)) {
+    issues.push('portal_host_customers_only');
+  }
   if (!isBookingPath(parsedUrl.pathname)) issues.push('unexpected_path');
 
   const utmCheck = checkUtmParams(parsedUrl.searchParams, loc);
@@ -193,8 +216,8 @@ function inspectBookOnlineUri(uri, loc) {
   };
 }
 
-function summarizeAppointmentLink(link, loc) {
-  const evaluation = inspectBookOnlineUri(link?.uri, loc);
+function summarizeAppointmentLink(link, loc, opts) {
+  const evaluation = inspectBookOnlineUri(link?.uri, loc, opts);
   return {
     name: link?.name || null,
     uri: link?.uri || null,
@@ -208,11 +231,11 @@ function summarizeAppointmentLink(link, loc) {
   };
 }
 
-function classifyAppointmentLinks(links, loc) {
+function classifyAppointmentLinks(links, loc, opts = {}) {
   const expectedUrl = buildExpectedBookOnlineUrl(loc);
   const appointmentLinks = (Array.isArray(links) ? links : [])
     .filter((link) => String(link?.placeActionType || '').toUpperCase() === 'APPOINTMENT')
-    .map((link) => summarizeAppointmentLink(link, loc));
+    .map((link) => summarizeAppointmentLink(link, loc, opts));
 
   if (appointmentLinks.length === 0) {
     return {
@@ -224,8 +247,10 @@ function classifyAppointmentLinks(links, loc) {
     };
   }
 
-  const merchantLinks = appointmentLinks.filter((l) => String(l.providerType || '').toUpperCase() === 'MERCHANT');
-  const candidates = merchantLinks.length > 0 ? merchantLinks : appointmentLinks;
+  const primaryLinks = appointmentLinks.filter(
+    (l) => String(l.providerType || '').toUpperCase() === 'MERCHANT' || l.isPreferred,
+  );
+  const candidates = primaryLinks.length > 0 ? primaryLinks : appointmentLinks;
   const matchedLink = candidates.find((l) => l.ok) || null;
   const allCandidatesOk = candidates.every((l) => l.ok);
 
@@ -257,6 +282,9 @@ function classifyFetchError(err) {
   if (err?.code === 'missing_google_location_id') {
     return { status: 'error', errorCode: 'missing_google_location_id', httpStatus: null, error: msg };
   }
+  if (err?.code === 'incomplete_pagination') {
+    return { status: 'error', errorCode: 'incomplete_pagination', httpStatus: null, error: msg };
+  }
   if (/no gbp credentials/i.test(msg)) {
     return { status: 'unconfigured', errorCode: 'unconfigured', httpStatus: null, error: msg };
   }
@@ -281,7 +309,7 @@ async function auditLocationBookOnlineLinks(loc, opts = {}) {
 
   try {
     const links = await listPlaceActionLinks(loc, opts);
-    const classified = classifyAppointmentLinks(links, loc);
+    const classified = classifyAppointmentLinks(links, loc, opts);
     return {
       ...base,
       ...classified,
@@ -312,13 +340,19 @@ async function auditAllBookOnlineLinks({
   gbpService = defaultGbpService,
   fetchImpl = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  bookingCustomersOnly,
 } = {}) {
   const targetLocations = locationId
     ? WAVES_LOCATIONS.filter((loc) => loc.id === locationId)
     : WAVES_LOCATIONS;
 
   const locations = await Promise.all(
-    targetLocations.map((loc) => auditLocationBookOnlineLinks(loc, { gbpService, fetchImpl, timeoutMs })),
+    targetLocations.map((loc) => auditLocationBookOnlineLinks(loc, {
+      gbpService,
+      fetchImpl,
+      timeoutMs,
+      bookingCustomersOnly,
+    })),
   );
 
   const summary = {

@@ -16,6 +16,7 @@ const {
   PLACE_ACTIONS_API_BASE,
   buildExpectedBookOnlineUrl,
   inspectBookOnlineUri,
+  classifyAppointmentLinks,
   listPlaceActionLinks,
   auditLocationBookOnlineLinks,
   auditAllBookOnlineLinks,
@@ -67,9 +68,18 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     const portalOk = inspectBookOnlineUri(
       'https://portal.wavespestcontrol.com/book?utm_source=gbp&utm_medium=organic&utm_campaign=book_online&utm_content=sarasota',
       sarasota,
+      { bookingCustomersOnly: false },
     );
     expect(portalOk.ok).toBe(true);
     expect(portalOk.issues).toEqual([]);
+
+    const portalCustomersOnly = inspectBookOnlineUri(
+      'https://portal.wavespestcontrol.com/book?utm_source=gbp&utm_medium=organic&utm_campaign=book_online&utm_content=sarasota',
+      sarasota,
+      { bookingCustomersOnly: true },
+    );
+    expect(portalCustomersOnly.ok).toBe(false);
+    expect(portalCustomersOnly.issues).toContain('portal_host_customers_only');
 
     const wrongLocation = inspectBookOnlineUri(
       'https://www.wavespestcontrol.com/book/?utm_source=gbp&utm_medium=organic&utm_campaign=book-online&utm_content=venice-profile',
@@ -191,7 +201,7 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     }
   });
 
-  test('paginates through nextPageToken and stops on repeated tokens', async () => {
+  test('paginates through nextPageToken and reports incomplete pagination as an audit error', async () => {
     const loc = WAVES_LOCATIONS[0];
     const fakeGbp = { _getHeaders: jest.fn(async () => ({ Authorization: 'Bearer tok' })) };
     const fakeFetch = jest.fn()
@@ -206,7 +216,6 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
           placeActionType: 'APPOINTMENT',
           uri: buildExpectedBookOnlineUrl(loc),
         }],
-        nextPageToken: 'page-2', // repeated token must break instead of looping forever
       }));
 
     const links = await listPlaceActionLinks(loc, { gbpService: fakeGbp, fetchImpl: fakeFetch });
@@ -215,6 +224,38 @@ describe('GBP Place Actions "Book Online" Read-Only Audit', () => {
     expect(fakeFetch.mock.calls[0][1].method).toBe('GET');
     expect(fakeFetch.mock.calls[1][0]).toContain('pageToken=page-2');
     expect(fakeFetch.mock.calls[1][1].method).toBe('GET');
+
+    // Repeated nextPageToken must return an incomplete_pagination error, not partial ok/missing
+    const loopingFetch = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ placeActionLinks: [], nextPageToken: 'stuck-token' }))
+      .mockResolvedValueOnce(jsonResponse({ placeActionLinks: [], nextPageToken: 'stuck-token' }));
+    const incomplete = await auditLocationBookOnlineLinks(loc, { gbpService: fakeGbp, fetchImpl: loopingFetch });
+    expect(incomplete.status).toBe('error');
+    expect(incomplete.errorCode).toBe('incomplete_pagination');
+    expect(incomplete.expectedUrl).toBe(buildExpectedBookOnlineUrl(loc));
+  });
+
+  test('flags drift when a preferred third-party appointment link is broken despite a valid merchant link', () => {
+    const loc = WAVES_LOCATIONS[0];
+    const result = classifyAppointmentLinks([
+      {
+        name: 'link-merchant',
+        providerType: 'MERCHANT',
+        placeActionType: 'APPOINTMENT',
+        isPreferred: false,
+        uri: buildExpectedBookOnlineUrl(loc),
+      },
+      {
+        name: 'link-aggregator',
+        providerType: 'AGGREGATOR',
+        placeActionType: 'APPOINTMENT',
+        isPreferred: true,
+        uri: 'https://thirdparty.example.com/book',
+      },
+    ], loc);
+
+    expect(result.status).toBe('drift');
+    expect(result.issues).toContain('unexpected_host');
   });
 
   test('gracefully handles 403 PERMISSION_DENIED and 404 NOT_FOUND without crashing', async () => {
