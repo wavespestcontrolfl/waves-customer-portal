@@ -29,6 +29,9 @@ function clearAdsEnv() {
   delete process.env.GOOGLE_ADS_CLIENT_SECRET;
   delete process.env.GOOGLE_ADS_REFRESH_TOKEN;
   delete process.env.GOOGLE_ADS_CUSTOMER_ID;
+  delete process.env.GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID;
+  delete process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID;
+  delete process.env.GOOGLE_ADS_DATA_MANAGER_LOGIN_CUSTOMER_ID;
   delete process.env.GOOGLE_ADS_DM_COMPLETED_JOB_CONVERSION_ACTION_ID;
   delete process.env.GOOGLE_ADS_DATA_MANAGER_COMPLETED_JOB_CONVERSION_ACTION_ID;
   delete process.env.GOOGLE_ADS_CONVERSION_ACTION_ID;
@@ -115,7 +118,7 @@ describe('google-conversion-adjustments', () => {
     expect(mockGetCustomer).not.toHaveBeenCalled();
   });
 
-  test('uploads RETRACTION when gate is ON (cancelled/refunded job)', async () => {
+  test('uploads RETRACTION when gate is ON and prefers order_id alone (never sends both identifiers)', async () => {
     setConfiguredEnv();
     process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
 
@@ -145,57 +148,105 @@ describe('google-conversion-adjustments', () => {
           adjustment_type: 'RETRACTION',
           adjustment_date_time: '2026-11-28 18:00:00+00:00',
           order_id: 'waves_completed_job:sr-303',
-          gclid_date_time_pair: {
-            gclid: 'Cj0KCQiA-test-gclid',
-            conversion_date_time: '2026-11-20 14:00:00+00:00',
-          },
         },
       ],
     });
     expect(out.uploaded).toBe(true);
-    expect(out.dryRun).toBe(false);
+    expect(out.validated).toBe(false);
+    expect(out.appliedCount).toBe(1);
+    expect(out.failedCount).toBe(0);
     expect(out.partialFailureError).toBeNull();
-    expect(out.results).toHaveLength(1);
   });
 
-  test('uploads RESTATEMENT when gate is ON (one-time job upgraded to recurring WaveGuard LTV)', async () => {
+  test('falls back to gclid_date_time_pair when orderId is omitted', async () => {
     setConfiguredEnv();
     process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
 
     const uploadMock = jest.fn().mockResolvedValue({
-      results: [{ order_id: 'waves_completed_job:sr-404', adjustment_type: 'RESTATEMENT' }],
-      partial_failure_error: { code: 3, message: 'One row warning' },
+      results: [{ gclid_date_time_pair: { gclid: 'Cj0KCQiA-test-gclid' }, adjustment_type: 'RETRACTION' }],
+      partial_failure_error: null,
     });
     mockGetCustomer.mockReturnValue({
       conversionAdjustmentUploads: { uploadConversionAdjustments: uploadMock },
     });
 
-    const out = await adjustments.restateConversion({
-      orderId: 'waves_completed_job:sr-404',
-      adjustedValue: 1188,
-      adjustmentDateTime: '2026-11-28T19:15:00Z',
-      validateOnly: true,
+    const out = await adjustments.retractConversion({
+      gclid: 'Cj0KCQiA-test-gclid',
+      conversionDateTime: '2026-11-20T14:00:00-05:00',
+      adjustmentDateTime: '2026-11-28T18:00:00Z',
     });
 
     expect(uploadMock).toHaveBeenCalledWith({
       customer_id: '1234567890',
       partial_failure: true,
-      validate_only: true,
+      validate_only: false,
       conversion_adjustments: [
         {
           conversion_action: 'customers/1234567890/conversionActions/987654321',
-          adjustment_type: 'RESTATEMENT',
-          adjustment_date_time: '2026-11-28 19:15:00+00:00',
-          order_id: 'waves_completed_job:sr-404',
-          restatement_value: {
-            adjusted_value: 1188,
-            currency_code: 'USD',
+          adjustment_type: 'RETRACTION',
+          adjustment_date_time: '2026-11-28 18:00:00+00:00',
+          gclid_date_time_pair: {
+            gclid: 'Cj0KCQiA-test-gclid',
+            conversion_date_time: '2026-11-20 19:00:00+00:00',
           },
         },
       ],
     });
     expect(out.uploaded).toBe(true);
-    expect(out.partialFailureError).toEqual({ code: 3, message: 'One row warning' });
+    expect(out.appliedCount).toBe(1);
+  });
+
+  test('reports validateOnly separately from applied uploads and derives failedCount when rows fail', async () => {
+    setConfiguredEnv();
+    process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
+
+    const uploadMock = jest.fn()
+      .mockResolvedValueOnce({ results: [], partial_failure_error: null })
+      .mockResolvedValueOnce({
+        results: [{}],
+        partial_failure_error: { code: 3, message: 'CONVERSION_NOT_FOUND' },
+      });
+    mockGetCustomer.mockReturnValue({
+      conversionAdjustmentUploads: { uploadConversionAdjustments: uploadMock },
+    });
+
+    const validatedOut = await adjustments.restateConversion({
+      orderId: 'waves_completed_job:sr-404',
+      adjustedValue: 1188,
+      adjustmentDateTime: '2026-11-28T19:15:00Z',
+      validateOnly: true,
+    });
+    expect(validatedOut.uploaded).toBe(false);
+    expect(validatedOut.validated).toBe(true);
+    expect(validatedOut.appliedCount).toBe(0);
+    expect(validatedOut.failedCount).toBe(0);
+
+    const allFailedOut = await adjustments.restateConversion({
+      orderId: 'waves_completed_job:sr-405',
+      adjustedValue: 1188,
+      adjustmentDateTime: '2026-11-28T19:15:00Z',
+    });
+    expect(allFailedOut.uploaded).toBe(false);
+    expect(allFailedOut.validated).toBe(false);
+    expect(allFailedOut.appliedCount).toBe(0);
+    expect(allFailedOut.failedCount).toBe(1);
+    expect(allFailedOut.partialFailureError).toEqual({ code: 3, message: 'CONVERSION_NOT_FOUND' });
+  });
+
+  test('prefers GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID to match data-manager.js destination account', async () => {
+    setConfiguredEnv();
+    process.env.GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID = '555-666-7777';
+
+    const out = await adjustments.retractConversion({
+      orderId: 'waves_completed_job:sr-dm-1',
+      adjustmentDateTime: '2026-11-28T19:15:00Z',
+    });
+
+    expect(out.dryRun).toBe(true);
+    expect(out.payload.customer_id).toBe('5556667777');
+    expect(out.payload.conversion_adjustments[0].conversion_action).toBe(
+      'customers/5556667777/conversionActions/987654321',
+    );
   });
 
   test('returns not_configured when gate is ON but credentials are missing', async () => {
@@ -229,6 +280,10 @@ describe('google-conversion-adjustments', () => {
     await expect(adjustments.retractConversion({
       orderId: 'x',
       adjustmentDateTime: 'not-a-date',
+    })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adjustments.retractConversion({
+      orderId: 'x',
+      adjustmentDateTime: '2026-11-28T15:30:00',
     })).rejects.toMatchObject({ statusCode: 400 });
   });
 

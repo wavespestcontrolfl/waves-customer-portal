@@ -18,7 +18,7 @@
 
 const logger = require('../logger');
 const featureGates = require('../../config/feature-gates');
-const { isConfigured, errorText } = require('./google-ads-config');
+const { hasCredentials, errorText } = require('./google-ads-config');
 
 const ADJUSTMENT_TYPES = Object.freeze({
   RETRACTION: 'RETRACTION',
@@ -28,6 +28,13 @@ const ADJUSTMENT_TYPES = Object.freeze({
 const DEFAULT_CURRENCY = 'USD';
 const MAX_ADJUSTMENTS_PER_REQUEST = 2000;
 const GOOGLE_ADS_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/;
+const EXPLICIT_OFFSET_ISO_RE = /(Z|[+-]\d{2}:\d{2})$/i;
+
+function isConfigured() {
+  return hasCredentials() && Boolean(
+    cleanNumericId(process.env.GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID || process.env.GOOGLE_ADS_CUSTOMER_ID)
+  );
+}
 
 function validationError(message) {
   const err = new Error(message);
@@ -58,9 +65,17 @@ function extractCustomerIdFromAction(conversionAction) {
 function resolveCustomerId(explicitCustomerId, fallbackAction = null, injectedCustomer = null) {
   return cleanNumericId(
     explicitCustomerId
+      || process.env.GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID
       || process.env.GOOGLE_ADS_CUSTOMER_ID
       || extractCustomerIdFromAction(fallbackAction)
       || injectedCustomer?.credentials?.customer_id
+  );
+}
+
+function resolveLoginCustomerId() {
+  return cleanNumericId(
+    process.env.GOOGLE_ADS_DATA_MANAGER_LOGIN_CUSTOMER_ID
+      || process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID
   );
 }
 
@@ -89,12 +104,19 @@ function pad2(n) {
 }
 
 /**
- * Format a Date or ISO timestamp into Google Ads' required format:
+ * Format a Date or offset-bearing ISO timestamp into Google Ads' required format:
  * "yyyy-mm-dd hh:mm:ss+|-hh:mm".
+ *
+ * Offset-free strings (e.g. "2026-11-28T15:30:00") are rejected so Eastern-time
+ * strings are never silently parsed as UTC on Railway.
  */
 function formatGoogleAdsDateTime(value) {
-  if (typeof value === 'string' && GOOGLE_ADS_DATETIME_RE.test(value.trim())) {
-    return value.trim();
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (GOOGLE_ADS_DATETIME_RE.test(trimmed)) return trimmed;
+    if (!EXPLICIT_OFFSET_ISO_RE.test(trimmed)) {
+      throw validationError(`Timestamp "${value}" must include an explicit timezone offset (e.g. Z or -05:00)`);
+    }
   }
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -108,22 +130,24 @@ function formatGoogleAdsDateTime(value) {
 
 function buildIdentifierFields(input) {
   const orderId = input?.orderId != null ? String(input.orderId).trim() : '';
+  if (orderId) {
+    // Google Ads rejects a ConversionAdjustment carrying BOTH order_id and
+    // gclid_date_time_pair. Prefer order_id (matches data-manager transactionId).
+    return { order_id: orderId };
+  }
+
   const gclid = input?.gclid != null ? String(input.gclid).trim() : '';
   const conversionDateTime = input?.conversionDateTime;
-
-  if (!orderId && !(gclid && conversionDateTime)) {
-    throw validationError('Each conversion adjustment requires orderId or both gclid and conversionDateTime');
-  }
-
-  const fields = {};
-  if (orderId) fields.order_id = orderId;
   if (gclid && conversionDateTime) {
-    fields.gclid_date_time_pair = {
-      gclid,
-      conversion_date_time: formatGoogleAdsDateTime(conversionDateTime),
+    return {
+      gclid_date_time_pair: {
+        gclid,
+        conversion_date_time: formatGoogleAdsDateTime(conversionDateTime),
+      },
     };
   }
-  return fields;
+
+  throw validationError('Each conversion adjustment requires orderId or both gclid and conversionDateTime');
 }
 
 function buildRestatementValue(adjustmentType, input) {
@@ -175,10 +199,43 @@ function buildConversionAdjustment(input, { customerId } = {}) {
   return adjustment;
 }
 
-function getCustomerHandle(injectedCustomer) {
+function getCustomerHandle(injectedCustomer, targetCustomerId) {
   if (injectedCustomer) return injectedCustomer;
-  const googleAds = require('./google-ads');
-  return googleAds.getCustomer();
+  const defaultCid = cleanNumericId(process.env.GOOGLE_ADS_CUSTOMER_ID);
+  const dmLoginId = cleanNumericId(process.env.GOOGLE_ADS_DATA_MANAGER_LOGIN_CUSTOMER_ID);
+  const defaultLoginId = cleanNumericId(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID);
+
+  // Reuse google-ads.js singleton when targeting the same account + login ID;
+  // otherwise build a dedicated Customer handle targeting the Data Manager account.
+  if (targetCustomerId === defaultCid && (!dmLoginId || dmLoginId === defaultLoginId)) {
+    const googleAds = require('./google-ads');
+    return googleAds.getCustomer();
+  }
+  if (!hasCredentials() || !targetCustomerId) return null;
+  const { GoogleAdsApi } = require('google-ads-api');
+  const client = new GoogleAdsApi({
+    client_id: process.env.GOOGLE_ADS_CLIENT_ID,
+    client_secret: process.env.GOOGLE_ADS_CLIENT_SECRET,
+    developer_token: process.env.GOOGLE_ADS_DEVELOPER_TOKEN,
+  });
+  const opts = {
+    customer_id: targetCustomerId,
+    refresh_token: process.env.GOOGLE_ADS_REFRESH_TOKEN,
+  };
+  const loginCustomerId = resolveLoginCustomerId();
+  if (loginCustomerId) opts.login_customer_id = loginCustomerId;
+  return client.Customer(opts);
+}
+
+function isAppliedResultRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  return Boolean(
+    row.conversion_action
+      || row.order_id
+      || row.gclid_date_time_pair
+      || row.adjustment_date_time
+      || row.adjustment_type
+  );
 }
 
 function validateAdjustmentBatch(adjustments) {
@@ -204,30 +261,44 @@ function buildUploadRequestPayload(adjustments, options) {
 function notConfiguredResult(requestPayload) {
   return {
     uploaded: false,
+    validated: false,
     dryRun: false,
     reason: 'not_configured',
     gateLive: true,
     configured: false,
     count: requestPayload.conversion_adjustments.length,
+    appliedCount: 0,
+    failedCount: 0,
     payload: requestPayload,
   };
 }
 
 async function sendAdjustmentRequest(customer, requestPayload) {
   try {
-    logger.info(`[google-conversion-adjustments] Uploading ${requestPayload.conversion_adjustments.length} conversion adjustment(s) (validateOnly=${requestPayload.validate_only})`);
+    const total = requestPayload.conversion_adjustments.length;
+    logger.info(`[google-conversion-adjustments] Uploading ${total} conversion adjustment(s) (validateOnly=${requestPayload.validate_only})`);
     const response = await customer.conversionAdjustmentUploads.uploadConversionAdjustments(requestPayload);
     const partialFailureError = response?.partial_failure_error || response?.partialFailureError || null;
     if (partialFailureError) {
       logger.warn(`[google-conversion-adjustments] Partial failure reported: ${partialFailureError.message || JSON.stringify(partialFailureError)}`);
     }
+    const results = Array.isArray(response?.results) ? response.results : [];
+    const validated = Boolean(requestPayload.validate_only);
+    const appliedCount = validated ? 0 : results.filter(isAppliedResultRow).length;
+    const failedCount = validated
+      ? (partialFailureError ? total : 0)
+      : Math.max(total - appliedCount, 0);
+
     return {
-      uploaded: true,
+      uploaded: !validated && appliedCount > 0,
+      validated,
       dryRun: false,
       gateLive: true,
       configured: true,
-      count: requestPayload.conversion_adjustments.length,
-      results: response?.results || [],
+      count: total,
+      appliedCount,
+      failedCount,
+      results,
       partialFailureError,
       payload: requestPayload,
     };
@@ -259,11 +330,14 @@ async function uploadConversionAdjustments(adjustments, options = {}) {
     logger.info(`[google-conversion-adjustments] Dry-run (${reason}): prepared ${requestPayload.conversion_adjustments.length} adjustment(s)`);
     return {
       uploaded: false,
+      validated: false,
       dryRun: true,
       reason,
       gateLive,
       configured,
       count: requestPayload.conversion_adjustments.length,
+      appliedCount: 0,
+      failedCount: 0,
       payload: requestPayload,
     };
   }
@@ -273,7 +347,7 @@ async function uploadConversionAdjustments(adjustments, options = {}) {
     return notConfiguredResult(requestPayload);
   }
 
-  const customer = getCustomerHandle(options.customer);
+  const customer = getCustomerHandle(options.customer, requestPayload.customer_id);
   if (!customer) return notConfiguredResult(requestPayload);
   return sendAdjustmentRequest(customer, requestPayload);
 }

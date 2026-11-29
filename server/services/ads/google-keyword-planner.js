@@ -150,21 +150,24 @@ function normalizeMonth(raw) {
   return text || null;
 }
 
+function optionalCount(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 function normalizeMonthlySearchVolumes(volumes) {
   if (!Array.isArray(volumes)) return [];
   return volumes.map((entry) => ({
     year: entry?.year != null ? Number(entry.year) : null,
     month: normalizeMonth(entry?.month),
-    monthlySearches: Number(entry?.monthly_searches ?? entry?.monthlySearches ?? 0),
+    monthlySearches: optionalCount(entry?.monthly_searches ?? entry?.monthlySearches),
   }));
 }
 
 function normalizeKeywordIdea(row) {
   const metrics = row?.keyword_idea_metrics || row?.keywordIdeaMetrics || {};
-  const avgRaw = metrics.avg_monthly_searches ?? metrics.avgMonthlySearches;
-  const avgMonthlySearches = avgRaw != null && avgRaw !== '' && Number.isFinite(Number(avgRaw))
-    ? Number(avgRaw)
-    : 0;
+  const avgMonthlySearches = optionalCount(metrics.avg_monthly_searches ?? metrics.avgMonthlySearches);
   return {
     keyword: String(row?.text || ''),
     avgMonthlySearches,
@@ -229,15 +232,36 @@ function emptyPlannerResult(geoTargetConstants, language) {
   };
 }
 
-function parseGenerateResponse(response) {
+function parseGenerateResponse(response, pageSize) {
   if (Array.isArray(response)) {
-    const ideas = response.map(normalizeKeywordIdea);
-    return { ideas, nextPageToken: null, totalSize: ideas.length };
+    const sliced = response.slice(0, pageSize).map(normalizeKeywordIdea);
+    return { ideas: sliced, nextPageToken: null, totalSize: response.length };
   }
-  const ideas = (response?.results || []).map(normalizeKeywordIdea);
+  const rawResults = response?.results || [];
+  const ideas = rawResults.slice(0, pageSize).map(normalizeKeywordIdea);
   const nextPageToken = response?.next_page_token || response?.nextPageToken || null;
   const totalSize = response?.total_size != null ? Number(response.total_size) : ideas.length;
   return { ideas, nextPageToken, totalSize };
+}
+
+async function fetchKeywordIdeasPage(customer, request) {
+  // google-ads-api's customer.keywordPlanIdeas.generateKeywordIdeas() calls GAPIC
+  // without autoPaginate:false, which drains every page and drops next_page_token.
+  // Calling the underlying GAPIC service with autoPaginate:false preserves a
+  // single page, its continuation token, and total_size.
+  if (typeof customer.loadService === 'function') {
+    const service = customer.loadService('KeywordPlanIdeaServiceClient');
+    const [values, nextPageRequest, rawResponse] = await service.generateKeywordIdeas(request, {
+      autoPaginate: false,
+      otherArgs: { headers: customer.callHeaders || {} },
+    });
+    return {
+      results: Array.isArray(values) ? values : (rawResponse?.results || []),
+      next_page_token: nextPageRequest?.page_token || rawResponse?.next_page_token || null,
+      total_size: rawResponse?.total_size,
+    };
+  }
+  return customer.keywordPlanIdeas.generateKeywordIdeas(request);
 }
 
 function resolvePlannerCustomer(injectedCustomer) {
@@ -278,8 +302,8 @@ async function generateKeywordIdeas(options = {}) {
 
   try {
     logger.info(`[google-keyword-planner] Generating keyword ideas (seeds=${cleanedKeywords.length}, hasUrl=${Boolean(cleanedUrl)}, geos=${geoTargetConstants.length})`);
-    const response = await customer.keywordPlanIdeas.generateKeywordIdeas(request);
-    const parsed = parseGenerateResponse(response);
+    const response = await fetchKeywordIdeasPage(customer, request);
+    const parsed = parseGenerateResponse(response, request.page_size);
     return {
       configured: true,
       ...parsed,

@@ -76,12 +76,23 @@ describe('google-keyword-planner', () => {
             competition: 'MEDIUM',
             low_top_of_page_bid_micros: null,
             high_top_of_page_bid_micros: 12345678,
+            monthly_search_volumes: [
+              { year: 2026, month: 2, monthly_searches: 0 },
+              { year: 2026, month: 3, monthly_searches: null },
+            ],
+          },
+        },
+        {
+          text: 'rare local pest query',
+          keyword_idea_metrics: {
+            avg_monthly_searches: null,
+            competition: 'LOW',
             monthly_search_volumes: [],
           },
         },
       ],
       next_page_token: 'next-tok-1',
-      total_size: 2,
+      total_size: 3,
     });
     mockGetCustomer.mockReturnValue({
       keywordPlanIdeas: { generateKeywordIdeas: generateKeywordIdeasMock },
@@ -108,7 +119,7 @@ describe('google-keyword-planner', () => {
     expect(out).toEqual({
       configured: true,
       nextPageToken: 'next-tok-1',
-      totalSize: 2,
+      totalSize: 3,
       language: 'languageConstants/1000',
       geoTargetConstants: planner.DEFAULT_SWFL_GEO_TARGET_CONSTANTS,
       ideas: [
@@ -129,10 +140,67 @@ describe('google-keyword-planner', () => {
           competition: 'MEDIUM',
           lowTopOfPageBidDollars: null,
           highTopOfPageBidDollars: 12.35,
+          monthlySearchVolumes: [
+            { year: 2026, month: 'JANUARY', monthlySearches: 0 },
+            { year: 2026, month: 'FEBRUARY', monthlySearches: null },
+          ],
+        },
+        {
+          keyword: 'rare local pest query',
+          avgMonthlySearches: null,
+          competition: 'LOW',
+          lowTopOfPageBidDollars: null,
+          highTopOfPageBidDollars: null,
           monthlySearchVolumes: [],
         },
       ],
     });
+  });
+
+  test('uses single-page GAPIC call (autoPaginate: false) to preserve nextPageToken across consecutive pages', async () => {
+    setConfiguredEnv();
+    const gapicGenerate = jest.fn()
+      .mockResolvedValueOnce([
+        [{ text: 'pest control bradenton', keyword_idea_metrics: { avg_monthly_searches: 1300, competition: 'HIGH' } }],
+        { page_token: 'cursor-page-2' },
+        { next_page_token: 'cursor-page-2', total_size: 2 },
+      ])
+      .mockResolvedValueOnce([
+        [{ text: 'pest control sarasota', keyword_idea_metrics: { avg_monthly_searches: 1100, competition: 'HIGH' } }],
+        null,
+        { next_page_token: '', total_size: 2 },
+      ]);
+    const loadService = jest.fn(() => ({ generateKeywordIdeas: gapicGenerate }));
+    mockGetCustomer.mockReturnValue({
+      loadService,
+      callHeaders: { 'developer-token': 'dev-tok' },
+    });
+
+    const page1 = await planner.generateKeywordIdeas({ keywords: ['pest control'], pageSize: 1 });
+    expect(loadService).toHaveBeenCalledWith('KeywordPlanIdeaServiceClient');
+    expect(gapicGenerate).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ page_size: 1 }),
+      { autoPaginate: false, otherArgs: { headers: { 'developer-token': 'dev-tok' } } },
+    );
+    expect(page1.ideas).toHaveLength(1);
+    expect(page1.ideas[0].keyword).toBe('pest control bradenton');
+    expect(page1.nextPageToken).toBe('cursor-page-2');
+    expect(page1.totalSize).toBe(2);
+
+    const page2 = await planner.generateKeywordIdeas({
+      keywords: ['pest control'],
+      pageSize: 1,
+      pageToken: page1.nextPageToken,
+    });
+    expect(gapicGenerate).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ page_size: 1, page_token: 'cursor-page-2' }),
+      { autoPaginate: false, otherArgs: { headers: { 'developer-token': 'dev-tok' } } },
+    );
+    expect(page2.ideas).toHaveLength(1);
+    expect(page2.ideas[0].keyword).toBe('pest control sarasota');
+    expect(page2.nextPageToken).toBeNull();
   });
 
   test('supports preset geo targets, numeric IDs, url_seed, and keyword_and_url_seed', async () => {
