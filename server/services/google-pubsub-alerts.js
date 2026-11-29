@@ -208,7 +208,11 @@ async function handleGmailPush(pushedHistoryId, now, cooldownMs, ackTimeoutMs, o
 
   const emailSync = options.emailSync || require('./email/email-sync');
   try {
-    const syncResult = await awaitBounded(emailSync.syncEmails(), ackTimeoutMs, 'Gmail incremental sync');
+    const syncResult = await awaitBounded(
+      emailSync.syncEmails({ includeCursorMeta: true }),
+      ackTimeoutMs,
+      'Gmail incremental sync'
+    );
     if (isGmailSyncIncomplete(syncResult, pushedHistoryId)) {
       logger.warn(`[google-pubsub] Gmail sync incomplete: ${syncResult.error || syncResult.skipped || 'cursor_behind_or_held'}`);
       return { ok: false, status: 500, error: 'Gmail incremental sync incomplete' };

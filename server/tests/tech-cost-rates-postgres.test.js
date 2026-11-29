@@ -85,7 +85,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       customer_id: customerId,
       technician_id: techId,
       scheduled_date: '2026-10-26',
-      service_type: 'Quarterly Termite Monitoring',
+      service_type: 'Wildlife Exclusion',
       status: 'completed',
       estimated_price: 129,
       actual_start_time: '2026-10-26T14:00:00Z',
@@ -218,7 +218,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       const recordId = randomUUID();
       await trx('service_records').insert({
         id: recordId, customer_id: customerId, scheduled_service_id: visitId, technician_id: techId,
-        service_date: '2026-10-26', service_type: 'Quarterly Termite Monitoring', status: 'completed',
+        service_date: '2026-10-26', service_type: 'Wildlife Exclusion', status: 'completed',
       });
       return recordId;
     };
@@ -402,7 +402,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       for (const [id, minutes] of [[visitId, 36], [other, 24]]) {
         await trx('service_records').insert({
           id: randomUUID(), customer_id: customerId, scheduled_service_id: id, technician_id: techId,
-          service_date: '2026-10-26', service_type: 'Quarterly Termite Monitoring', status: 'completed',
+          service_date: '2026-10-26', service_type: 'Wildlife Exclusion', status: 'completed',
           structured_notes: mark(minutes),
         });
       }

@@ -21,6 +21,7 @@ const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
 const { analysesIn } = require('../../utils/fertilizer-analysis');
 const { isToolFailure } = require('./outcomes');
 const { shippingLabel } = require('../price-scan/shipping-rules');
+const { resolveConfiguredLaborRate } = require('../labor-rate');
 
 const PROCUREMENT_TOOLS = [
   {
@@ -780,17 +781,19 @@ async function analyzeMargins(input) {
   });
 
   // Estimate per-service costs (rough — based on typical product usage)
+  const laborRate = await resolveConfiguredLaborRate(db);
+  const round2 = (n) => Math.round(n * 100) / 100;
   const serviceCosts = {
-    pest_control: { labor: 35 * 0.5, products: 8, avg_revenue: 125 },
-    lawn_care: { labor: 35 * 0.75, products: 15, avg_revenue: 89 },
-    mosquito: { labor: 35 * 0.5, products: 12, avg_revenue: 79 },
-    termite: { labor: 35 * 2, products: 45, avg_revenue: 350 },
-    tree_shrub: { labor: 35 * 0.75, products: 20, avg_revenue: 125 },
+    pest_control: { labor: round2(laborRate * 0.5), products: 8, avg_revenue: 125 },
+    lawn_care: { labor: round2(laborRate * 0.75), products: 15, avg_revenue: 89 },
+    mosquito: { labor: round2(laborRate * 0.5), products: 12, avg_revenue: 79 },
+    termite: { labor: round2(laborRate * 2), products: 45, avg_revenue: 350 },
+    tree_shrub: { labor: round2(laborRate * 0.75), products: 20, avg_revenue: 125 },
   };
 
   const margins = Object.entries(serviceCosts).map(([service, costs]) => {
-    const totalCost = costs.labor + costs.products;
-    const margin = costs.avg_revenue - totalCost;
+    const totalCost = round2(costs.labor + costs.products);
+    const margin = round2(costs.avg_revenue - totalCost);
     const marginPct = Math.round((margin / costs.avg_revenue) * 100);
     return {
       service, labor_cost: costs.labor, product_cost: costs.products,
@@ -801,10 +804,11 @@ async function analyzeMargins(input) {
 
   if (service_type) {
     const filtered = margins.filter(m => m.service.includes(service_type));
-    return { margins: filtered, by_category: byCategory };
+    return { labor_rate_per_hour: laborRate, margins: filtered, by_category: byCategory };
   }
 
   return {
+    labor_rate_per_hour: laborRate,
     margins: margins.sort((a, b) => b.margin_pct - a.margin_pct),
     by_category: Object.entries(byCategory).map(([cat, data]) => ({
       category: cat, product_count: data.products.length, total_catalog_cost: data.total_cost,

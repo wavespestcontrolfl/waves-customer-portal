@@ -92,6 +92,11 @@ const staticGets = (user) => ({
   '/api/admin/dispatch/alerts': { alerts: [], count: 0 },
   '/api/admin/communications/log': { log: [], items: [], messages: [], total: 0, page: 1, totalPages: 1 },
   '/api/admin/inventory/vendors': { vendors: [] },
+  '/api/admin/inventory/auto-order-policy': {
+    policy: { enabled: false, approvedItems: [], maxPerOrderCents: null, maxMonthlyCents: null, revision: 0, updatedAt: null, updatedBy: null, invalid: false },
+    items: [],
+    soleBuyerRule: 'Robot is sole buyer while enabled.',
+  },
   '/api/admin/inventory/stats': { total: 0, lowStock: 0, pendingApprovals: 0, value: 0 },
   '/api/admin/requests': { requests: [], total: 0 },
   '/api/health': { ok: true, status: 'ok', db: 'ok' },
