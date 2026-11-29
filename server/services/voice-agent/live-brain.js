@@ -1,42 +1,19 @@
 /**
- * The brain behind the GPT-Live trial line's client delegations
- * (GATE_VOICE_GPT_LIVE_TOOLS, owner 2026-11-24 "ok lets give it read and write").
+ * The brain behind GPT-Live client delegations:
+ *   - Sandbox mode (`mode: 'sandbox'`, default — GATE_VOICE_GPT_LIVE_TOOLS):
+ *     One RelayConversation per call with `sandbox: true` and `practiceLine: true`.
+ *     Public information only (4 tools), dry-run writes, no caller recognition,
+ *     no transfers, and `end()` stops the conversation without writing anything
+ *     to `call_log` (zero stored words on practice calls).
+ *   - Production mode (`mode: 'production'` — GATE_VOICE_GPT_LIVE_PRODUCTION):
+ *     One real production RelayConversation per call (`sandbox: false`,
+ *     `practiceLine: false`, `callTokenVerified: true`, claim owner `sessionKey`).
+ *     Unlocks verified caller lookup, recent SMS & verified emails, real open
+ *     times with area cues, real bookings, re-services, leads/estimates, office
+ *     transfers (propagated via `onHandoff`), and full close-time persistence
+ *     via `convo.end(reason)` (transcript, summary, `ai_handled`, capture floor).
  *
- * One RelayConversation (Sandy's own Claude/OpenAI agent) per call, always
- * built with sandbox: true and practiceLine: true. It is a PUBLIC-INFORMATION
- * line: four tools only (relay-tools PRACTICE_LINE_TOOLS: the services
- * catalog, pricing, zero-paid-lookup open times by city, and capture_lead as a
- * dry run), none of which starts a paid provider request (no geocode, forecast,
- * date parser or road time),
- * and NO caller context at all: no caller recognition, no account match, no
- * call_log claim, no recent-text hydration. It cannot see accounts, visits,
- * invoices, estimates, messages or call history, whatever number called. The
- * bridge (live-bridge.js) feeds it the caller's words and speaks its reply
- * through GPT-Live.
- *
- * What RelayConversation hands its `send` is not a JSON frame: relay-server
- * wraps it. `send(token, last)` gets a string of speech and whether it ends
- * the utterance (relay-server builds {type:'text', token, last} from it), and
- * `endSession(handoffData)` gets an object (relay-server builds the {type:'end'}
- * frame). A turn is over when handlePrompt()'s promise settles; every token
- * sent before then is the turn's reply.
- *
- * Nothing here transfers the call. The conversation is a practice line
- * (RelayConversation option practiceLine): it has no transfer tool and no
- * automatic handoff, so no handoff packet is ever written; its writes are
- * dry runs that tell the caller plainly nothing was booked or saved; and it
- * never ends itself, so questions after a dry-run booking still get answers.
- * The end/handoff callback answers false ("not sent") as a last backstop.
- *
-
- * The close does not run RelayConversation.end(). end() writes the call's
- * transcript (the caller's words) into call_log, stamps the row ai_handled and
- * completed, syncs a message row and records commitments: the bridge's own
- * promise is that the trial line stores no words, and the bridge owns the
- * row's close. end() here stops the conversation and writes nothing.
- *
- * Logging: callSid, codes and timings only, never the caller's words or the
- * reply.
+ * Logging: callSid, codes and timings only, never the caller's words or the reply.
  */
 
 const logger = require('../logger');
@@ -47,37 +24,124 @@ const logger = require('../logger');
 const SOFT_DEADLINE_MS = 6000;
 const ASK_DEADLINE_MS = 20000;
 // Spoken at the hard deadline, and for every ask after it (the brain is retired
-// then): GPT-Live paraphrases it and the call goes on. It promises nothing the
-// system files: no callback, no office task.
+// then): GPT-Live paraphrases it and the call goes on. Promises nothing unfiled.
 const TIMEOUT_REPLY = "I can't pull that up right now. You can call or text the office for that.";
+const PROD_TIMEOUT_REPLY = "I couldn't pull that up just now. You can stay on the line or call or text the Waves office.";
 const CLOSED_REPLY = "I can't check that right now.";
 
 function errCode(err) {
   return String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32);
 }
 
+function parseMetadata(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function normalizeHandoff(handoffData, sessionKey) {
+  const data = handoffData && typeof handoffData === 'object' ? handoffData : {};
+  return {
+    reason: String(data.reason || 'agent_complete').slice(0, 64),
+    owner: typeof data.owner === 'string' && data.owner ? data.owner.slice(0, 128) : (sessionKey || null),
+    captured: data.captured === true,
+    at: new Date().toISOString(),
+  };
+}
+
+function buildConvoArgs({ isProd, sid, row, sessionKey, sessionGeneration, language, getBrain }) {
+  if (!isProd) {
+    return {
+      callSid: sid,
+      callTokenVerified: false,
+      from: row.from_phone || null,
+      to: row.to_phone || null,
+      language: null,
+      sandbox: true,
+      practiceLine: true,
+      send: (token) => getBrain().collect(token),
+      endSession: () => {
+        logger.info(`[voice-live-brain] end/handoff frame ignored callSid=${sid}`);
+        return false;
+      },
+    };
+  }
+  const rowMeta = parseMetadata(row.metadata);
+  return {
+    callSid: sid,
+    sessionKey: sessionKey || null,
+    sessionGeneration: Number(sessionGeneration) || null,
+    callTokenVerified: true,
+    from: row.from_phone || null,
+    to: row.to_phone || null,
+    language: language || rowMeta.caller_language || null,
+    sandbox: false,
+    practiceLine: false,
+    send: (token) => getBrain().collect(token),
+    endSession: (handoffData) => getBrain().handleEndSession(handoffData),
+  };
+}
+
+async function loadVerifiedCallRow(db, sid, isProd) {
+  const { VOICE_RELAY_SANDBOX_SOURCE, isInternalCallSource } = require('./relay-protocol');
+  const cols = isProd ? ['source', 'from_phone', 'to_phone', 'metadata'] : ['source', 'from_phone', 'to_phone'];
+  const row = await db('call_log').where({ twilio_call_sid: sid }).first(...cols);
+  if (isProd) {
+    if (!row || isInternalCallSource(row.source)) throw new Error('live_brain_not_production');
+  } else if (!row || row.source !== VOICE_RELAY_SANDBOX_SOURCE) {
+    throw new Error('live_brain_not_sandbox');
+  }
+  return row;
+}
+
+function defaultMakeConvo(args) {
+  const { RelayConversation } = require('./relay-conversation');
+  return new RelayConversation(args);
+}
+
 class LiveBrain {
   // `convo` is the one conversation. Build it with LiveBrain.open(): the
   // constructor is public for tests only and takes the conversation built.
-  constructor({ callSid, convo, deadlineMs = ASK_DEADLINE_MS, softMs = SOFT_DEADLINE_MS }) {
+  constructor({
+    callSid,
+    convo,
+    deadlineMs = ASK_DEADLINE_MS,
+    softMs = SOFT_DEADLINE_MS,
+    mode = 'sandbox',
+    sessionKey = null,
+    onHandoff = null,
+  }) {
     this.callSid = callSid;
     this.convo = convo;
     this.deadlineMs = deadlineMs;
     this.softMs = softMs;
+    this.mode = mode === 'production' ? 'production' : 'sandbox';
+    this.isProduction = this.mode === 'production';
+    this.sessionKey = sessionKey || null;
+    this.onHandoff = typeof onHandoff === 'function' ? onHandoff : null;
+    this.pendingHandoff = null;
     this.ended = false;
-    this.lastUsage = { rounds: 0 }; // the latest ask's model rounds (counts only; the practice line has no paid tool)
-    this.lastRan = false; // whether the latest ask reached the conversation (a retired or closed brain answers without running)
-    this.retired = false; // a hard timeout retires the conversation: its turn may still be running
-    this.queue = Promise.resolve(); // asks run one at a time
-    this.softTimeouts = 0; // asks still running at the soft deadline (they may still answer)
-    this.hardTimeouts = 0; // asks given up at the hard deadline
-    this.turn = null; // the turn collecting tokens: { tokens: [], closed: false }
+    this.lastUsage = { rounds: 0 };
+    this.lastRan = false;
+    this.retired = false;
+    this.queue = Promise.resolve();
+    this.softTimeouts = 0;
+    this.hardTimeouts = 0;
+    this.turn = null;
     this.wakeEnded = null;
     this.endedPromise = new Promise((resolve) => { this.wakeEnded = resolve; });
   }
 
-  // Model rounds the conversation has started so far (counts only: a round counts when it STARTS, so a
-  // timed-out or aborted one still counts). The practice line has no paid tool, so rounds are its whole spend.
+  timeoutReply() {
+    return this.isProduction ? PROD_TIMEOUT_REPLY : TIMEOUT_REPLY;
+  }
+
+  // Model rounds the conversation has started so far (counts only).
   usage() {
     const stats = this.convo && Array.isArray(this.convo._turnStats) ? this.convo._turnStats : [];
     let rounds = 0;
@@ -92,51 +156,69 @@ class LiveBrain {
     return true;
   }
 
-  // Builds the call's one conversation. The sandbox proof is read again here
-  // from the call's own row: the bridge proved it at the door, and this refuses
-  // anything but a sandbox-sourced inbound row, whatever the caller asks.
-  // `make` is injected by tests (and builds a RelayConversation by default).
-  static async open({ callSid, db, make, deadlineMs, softMs }) {
-    const { VOICE_RELAY_SANDBOX_SOURCE } = require('./relay-protocol');
-    const sid = String(callSid || '').trim();
-    if (!sid) throw new Error('live_brain_no_callsid');
-    const row = await db('call_log').where({ twilio_call_sid: sid }).first('source', 'from_phone', 'to_phone');
-    if (!row || row.source !== VOICE_RELAY_SANDBOX_SOURCE) throw new Error('live_brain_not_sandbox');
-    let brain = null;
-    const build = make || ((args) => {
-      const { RelayConversation } = require('./relay-conversation');
-      return new RelayConversation(args);
-    });
-    const convo = build({
-      callSid: sid,
-      // No caller context is resolved on a practice line, so nothing here proves or grants an
-      // identity. The number only fills a dry-run capture_lead's callback field.
-      callTokenVerified: false,
-      from: row.from_phone || null,
-      to: row.to_phone || null,
-      language: null,
-      sandbox: true, // always: a write tool never runs on this line
-      practiceLine: true, // no transfer, explicit dry-run wording, never ends itself
-      send: (token) => brain.collect(token),
-      endSession: () => {
-        logger.info(`[voice-live-brain] end/handoff frame ignored callSid=${sid}`);
-        return false;
-      },
-    });
-    brain = new LiveBrain({ callSid: sid, convo, deadlineMs, softMs });
-    if (convo && convo.sandbox !== true) {
-      // Belt and braces: a conversation that is not in dry-run mode never serves a call.
-      throw new Error('live_brain_not_sandbox');
+  // Production-only endSession handler: accepts handoffs from RelayConversation
+  // (transfer_to_office, agent_complete, turn_cap, superseded) and notifies the
+  // bridge so it stamps call_log and closes the Twilio stream cleanly.
+  handleEndSession(handoffData) {
+    if (!this.isProduction) {
+      logger.info(`[voice-live-brain] end/handoff frame ignored callSid=${this.callSid}`);
+      return false;
     }
+    const normalized = normalizeHandoff(handoffData, this.sessionKey);
+    if (!this.pendingHandoff) this.pendingHandoff = normalized;
+    if (this.onHandoff) {
+      try { this.onHandoff(normalized); } catch { /* callback errors never reject tool execution */ }
+    }
+    return true;
+  }
+
+  // Production-only fallback: if a caller spoke with Marin directly without
+  // triggering any tool delegation, seed those utterances into convo before
+  // convo.end() runs so call_log still gets a transcript, summary, and capture floor.
+  // Strictly a no-op in sandbox mode (sandbox never stores caller words).
+  noteDirectTurns(turns) {
+    if (!this.isProduction || !this.convo || !Array.isArray(turns) || !turns.length) return;
+    if (Array.isArray(this.convo._transcript) && this.convo._transcript.length > 0) return;
+    for (const entry of turns) {
+      const role = entry && entry.role === 'agent' ? 'agent' : 'caller';
+      const text = String((entry && entry.text) || '').trim();
+      if (!text) continue;
+      if (typeof this.convo._recordTranscript === 'function') this.convo._recordTranscript(role, text);
+      if (role === 'caller' && Array.isArray(this.convo._userTurns)) this.convo._userTurns.push(text);
+    }
+  }
+
+  // Builds the call's one conversation, re-proving sandbox vs production from call_log.
+  static async open(opts = {}) {
+    const sid = String(opts.callSid || '').trim();
+    if (!sid) throw new Error('live_brain_no_callsid');
+    const isProd = opts.mode === 'production';
+    const row = await loadVerifiedCallRow(opts.db, sid, isProd);
+    let brain = null;
+    const build = opts.make || defaultMakeConvo;
+    const convo = build(buildConvoArgs({
+      isProd,
+      sid,
+      row,
+      sessionKey: opts.sessionKey || null,
+      sessionGeneration: opts.sessionGeneration || null,
+      language: opts.language || null,
+      getBrain: () => brain,
+    }));
+    brain = new LiveBrain({
+      callSid: sid,
+      convo,
+      deadlineMs: opts.deadlineMs,
+      softMs: opts.softMs,
+      mode: isProd ? 'production' : 'sandbox',
+      sessionKey: isProd ? (opts.sessionKey || null) : null,
+      onHandoff: isProd ? (opts.onHandoff || null) : null,
+    });
+    if (!isProd && convo && convo.sandbox !== true) throw new Error('live_brain_not_sandbox');
+    if (isProd && convo && convo.sandbox === true) throw new Error('live_brain_not_production');
     return brain;
   }
 
-  // One caller turn in, the conversation's whole reply out (its tokens joined).
-  // At the soft deadline it counts that and calls onSoft() once (the bridge says
-  // a holding line), then keeps waiting: tokens still collect, and a late answer
-  // is the answer. At the hard deadline it resolves TIMEOUT_REPLY, counts the
-  // timeout and aborts the conversation's round so the next ask starts clean.
-  // Rejects only when the conversation's turn fails.
   ask(text, opts = {}) {
     const run = this.queue.then(() => this.runAsk(text, opts));
     this.queue = run.catch(() => {});
@@ -144,13 +226,12 @@ class LiveBrain {
   }
 
   async runAsk(text, { onSoft, softMs, deadlineMs } = {}) {
-    // The caller may pass what is left of the delegation's deadlines (the bridge counts from the delegation's arrival).
     const hardMs = Number.isFinite(deadlineMs) ? deadlineMs : this.deadlineMs;
     const holdMs = Number.isFinite(softMs) ? softMs : this.softMs;
     this.lastRan = false;
     const prompt = String(text || '').trim();
     if (this.ended || !prompt) return CLOSED_REPLY;
-    if (this.retired) return TIMEOUT_REPLY;
+    if (this.retired) return this.timeoutReply();
     this.lastRan = true;
     const before = this.usage();
     const turn = { tokens: [], closed: false };
@@ -175,15 +256,12 @@ class LiveBrain {
       if (outcome === 'deadline') {
         this.hardTimeouts += 1;
         logger.warn(`[voice-live-brain] ask hit the ${hardMs} ms deadline callSid=${this.callSid}`);
-        // The turn may still be awaiting a tool and could start another model round, so
-        // the conversation is retired for good: ended (queued turns stop), aborted, and
-        // never asked again. Later asks answer TIMEOUT_REPLY without touching it.
         this.retired = true;
         try {
-          this.convo.ended = true;
+          if (!this.isProduction) this.convo.ended = true;
           this.convo.interrupt();
         } catch { /* nothing to abort */ }
-        return TIMEOUT_REPLY;
+        return this.timeoutReply();
       }
       return turn.tokens.join('').replace(/\s+/g, ' ').trim();
     } catch (err) {
@@ -199,9 +277,10 @@ class LiveBrain {
     }
   }
 
-  // Stops the conversation and writes nothing (see the header: RelayConversation.end()
-  // would store the transcript on the call's row). `ended` stops queued turns, and
-  // interrupt() aborts a round in flight. Never throws.
+  // Sandbox: stops the conversation and writes nothing to call_log.
+  // Production: runs convo.end(reason) so RelayConversation drains in-flight
+  // writes, runs the capture floor if needed, and writes transcript + ai_handled.
+  // Never throws.
   async end(reason) {
     if (this.ended) return;
     this.ended = true;
@@ -209,14 +288,25 @@ class LiveBrain {
     this.wakeEnded();
     try {
       if (this.convo) {
-        this.convo.ended = true;
-        this.convo.interrupt();
+        if (this.isProduction && typeof this.convo.end === 'function') {
+          await this.convo.end(reason || 'bridge_closed');
+        } else {
+          this.convo.ended = true;
+          this.convo.interrupt();
+        }
       }
     } catch (err) {
       logger.warn(`[voice-live-brain] close failed callSid=${this.callSid} code=${errCode(err)}`);
     }
-    logger.info(`[voice-live-brain] closed callSid=${this.callSid} reason=${String(reason || '').slice(0, 32)}`);
+    logger.info(`[voice-live-brain] closed callSid=${this.callSid} mode=${this.mode} reason=${String(reason || '').slice(0, 32)}`);
   }
 }
 
-module.exports = { LiveBrain, SOFT_DEADLINE_MS, ASK_DEADLINE_MS, TIMEOUT_REPLY, CLOSED_REPLY };
+module.exports = {
+  LiveBrain,
+  SOFT_DEADLINE_MS,
+  ASK_DEADLINE_MS,
+  TIMEOUT_REPLY,
+  PROD_TIMEOUT_REPLY,
+  CLOSED_REPLY,
+};
