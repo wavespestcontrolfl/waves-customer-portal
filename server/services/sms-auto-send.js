@@ -746,6 +746,7 @@ async function autoSendReadiness(params, gratitudeLane) {
     intent,
     voiceProfileVersion: profile.version,
     gratitudeSourceDigest: params.gratitudeSourceDigest,
+    draftPromptVersion: params.promptVersion || null,
     forRetention: true,
   });
   if (!elig.eligible) {

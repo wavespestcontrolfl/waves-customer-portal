@@ -1890,8 +1890,8 @@ async function commitIntentModeChange({ suggestMode, intent, mode, actor, adminU
       new_mode: mode,
       reason: reason || null,
     };
-    if (promotedElig) {
-      meta.qualified_cohort = promotedElig.cohortKey || null;
+    if (promotedElig?.cohortKey) {
+      meta.qualified_cohort = promotedElig.cohortKey;
       meta.qualified_voice_profile = promotedElig.voiceProfilePin ?? '__none__';
     }
     await trx('activity_log').insert({

@@ -813,23 +813,44 @@ async function fetchSuggestOutcomes({ intent, dbi = db, cohortVersions, voicePro
 }
 
 function buildEligibilityVerdict({ judge, suggest, cohortQualified }) {
-  if (!cohortQualified) return evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
+  if (!cohortQualified) {
+    const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
+    const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true, cohortQualified: false });
+    return { ...rung, shouldDemote: health.shouldDemote };
+  }
   const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true, cohortQualified: true });
-  return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
+  return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers, shouldDemote: health.shouldDemote };
+}
+
+async function demoteSingleIntentOnFailure({ intent, activePromptVersion, pin, blockers, dbi }) {
+  try {
+    const row = await dbi('sms_intent_modes').where({ intent, mode: 'auto_send' }).first('intent', 'updated_at');
+    if (!row) return false;
+    const reason = `Auto-demoted below 90% quality floor: ${(blockers || []).join(' ')}`.slice(0, 500);
+    const runTx = (fn) => (typeof dbi.transaction === 'function' ? dbi.transaction(fn) : fn(dbi));
+    return await runTx((trx) => demoteIntentIfUnchanged({ trx, row, activePromptVersion, pin, reason }));
+  } catch (err) {
+    logger.warn(`[sms-graduation] live auto-demote failed (${intent}): ${err.message}`);
+    return false;
+  }
 }
 
 async function activePromptHasOwnEvidence({ intent, activePromptVersion, cohort, pin, dbi }) {
-  // When cohort is already solely the active prompt, the passing verdict itself
-  // proves the active prompt has 50+ passing grades. Under all_live or a pooled
-  // cohort, verify the active prompt itself has live observations before
-  // stamping it as qualified for the 90% retention window.
   if (Array.isArray(cohort) && cohort.length === 1 && cohort[0] === activePromptVersion) return true;
   const ownSignals = await fetchLiveJudgeSignals(dbi, { cohortVersions: [activePromptVersion], voiceProfileVersion: pin });
   const ownJudge = ownSignals.get(intent) || {};
-  const ownGraded = (ownJudge.gradedAccepted || 0) + (ownJudge.gradedCorrected || 0);
-  if (ownGraded > 0) return true;
+  if ((ownJudge.gradedAccepted || 0) + (ownJudge.gradedCorrected || 0) > 0) return true;
   const ownSuggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: [activePromptVersion], voiceProfileVersion: pin });
   return ((ownSuggest.accepted || 0) + (ownSuggest.corrected || 0) + (ownSuggest.ignored || 0)) > 0;
+}
+
+async function finalizeEligibilityQualification({ eligible, forRetention, cohortQualified, intent, activePromptVersion, cohort, cohortKey, pin, dbi }) {
+  if (!eligible) return false;
+  const hasOwn = await activePromptHasOwnEvidence({ intent, activePromptVersion, cohort, pin, dbi }).catch(() => false);
+  if (hasOwn && forRetention && !cohortQualified) {
+    await recordCohortQualification({ intent, cohortKey, voiceProfilePin: pin, dbi });
+  }
+  return hasOwn;
 }
 
 /**
@@ -839,7 +860,7 @@ async function activePromptHasOwnEvidence({ intent, activePromptVersion, cohort,
  * regression after the flip STOPS auto-send. Fail closed: escalation intents,
  * and any signal-fetch error, return not-eligible.
  */
-async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersion, gratitudeSourceDigest = null, forRetention = false } = {}) {
+async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersion, gratitudeSourceDigest = null, forRetention = false, draftPromptVersion = null } = {}) {
   if (intent === GRATITUDE_INTENT) {
     return require('./sms-gratitude-qualification').evaluateGratitudeQualification({
       dbi, voiceProfileVersion, sourceDigest: gratitudeSourceDigest,
@@ -853,6 +874,9 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   // querying judge + suggest signals so a prompt switch under all_live or a
   // pooled override can never reuse its predecessor's qualification.
   const activePromptVersion = resolveActivePromptVersion();
+  if (draftPromptVersion && draftPromptVersion !== activePromptVersion) {
+    return { eligible: false, blockers: ['Draft prompt version does not match active drafter version — auto-send blocked.'] };
+  }
   const cohort = resolveCohortVersions({ currentVersion: activePromptVersion });
   const cohortKey = cohortKeyFrom(cohort, activePromptVersion);
   let judge;
@@ -871,23 +895,25 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   const cohortQualified = forRetention
     && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
   const verdict = buildEligibilityVerdict({ judge, suggest, cohortQualified });
+  if (forRetention && verdict.shouldDemote) {
+    await demoteSingleIntentOnFailure({ intent, activePromptVersion, pin, blockers: verdict.blockers, dbi });
+  }
   const examBlockers = await checkSealedExamBlockers({ intent, dbi });
   if (examBlockers && examBlockers.length) {
     return { eligible: false, basis: null, blockers: [...verdict.blockers, ...examBlockers], judge, suggest };
   }
 
   const eligible = verdict.eligible && verdict.nextRung === 'auto_send';
-  if (eligible && forRetention && !cohortQualified) {
-    const hasOwn = await activePromptHasOwnEvidence({ intent, activePromptVersion, cohort, pin, dbi }).catch(() => false);
-    if (hasOwn) await recordCohortQualification({ intent, cohortKey, voiceProfilePin: pin, dbi });
-  }
+  const canRecordQualification = await finalizeEligibilityQualification({
+    eligible, forRetention, cohortQualified, intent, activePromptVersion, cohort, cohortKey, pin, dbi,
+  });
   return {
     eligible,
     basis: eligible ? (verdict.basis ?? null) : null,
     blockers: verdict.blockers,
     judge,
     suggest,
-    cohortKey,
+    cohortKey: canRecordQualification ? cohortKey : null,
     voiceProfilePin: pin == null ? '__none__' : String(pin),
   };
 }
