@@ -2916,6 +2916,82 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-alias-push-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [];
+          const alias = responses;
+          alias.push(raw);
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-alias-elem-assign-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [];
+          const alias = responses;
+          alias[0] = raw;
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-alias-reassigned-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [safe];
+          let alias = responses;
+          alias = [];
+          alias.push(raw);
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-spread-copy-not-alias-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const safe = await createDeepMessage(client, {});
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [safe];
+          const copy = [...responses];
+          copy.push(raw);
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-push-arg-reassigns-receiver-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [];
+          let alias = responses;
+          alias.push(raw, alias = []);
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/bind-arg-reassigns-target-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          let read = (r) => r.content[0].text;
+          const bound = read.bind(null, raw, read = () => {});
+          bound();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -3756,6 +3832,36 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           schedules[index]('0 8 * * *', () => {});
         }
         module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-alias-push.js', `
+        const cron = require('node-cron');
+        const schedules = [];
+        const alias = schedules;
+        alias.push(cron.schedule);
+        schedules[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-alias-elem-assign.js', `
+        const cron = require('node-cron');
+        const schedules = [];
+        const alias = schedules;
+        alias[0] = cron.schedule;
+        schedules[0]('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-bind-arg-reassigns-target.js', `
+        const cron = require('node-cron');
+        let reg = (fn) => fn('0 8 * * *', () => {});
+        const bound = reg.bind(null, cron.schedule, reg = () => {});
+        bound();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-bind-arg-reassigns-schedule-target.js', `
+        const cron = require('node-cron');
+        let sched = cron.schedule;
+        const bound = sched.bind(null, '0 8 * * *', () => {}, sched = () => {});
+        bound();
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
