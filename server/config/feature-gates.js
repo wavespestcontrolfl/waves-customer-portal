@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_GA4_MEASUREMENT_PROTOCOL=true (gates the server-side GA4 Measurement Protocol offline conversion helper in server/services/analytics/ga4-measurement-protocol.js — phone_booking, estimate_accepted, job_completed_revenue — using GA4_MEASUREMENT_ID and GA4_API_SECRET with strict client_id and allowlisted non-PII params. Helper-only foundation: no booking/estimate/job producer is wired yet. Has a gate as a named instant kill switch for outbound third-party analytics calls. Read at call time via isGa4MeasurementProtocolLive(), strict 'true', dark by default. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.)
  *   GATE_BORACARE_ATTIC_V2=true (owner 2026-11-28 "yes": enables Bora-Care attic v2 pricing — treatment type [Curative 1:1 vs Preventative 5:1], attic peak height [<=6 ft 3.5x wood surface vs >6 ft 4.5x], attic access/insulation difficulty [+40% labor], 1x flat wall/surface coverage, and gallon-aware FlowZone refill labor. Has a gate because it changes prices on new Bora-Care estimates. Off = legacy flat 275 sq ft/gal formula; pre-gate estimates replay unchanged via stamped pricingKnobs. Read at call time via boraCareAtticV2Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_SMS_POST_VISIT_REDRAFT=true (owner 2026-11-27, Decision 4D: when a visit completes and the customer sent an unanswered inbound SMS earlier that same ET day whose original house_voice draft predated closeout, generates ONE linked post_visit_closeout revision draft with fresh visit findings — never alters the original draft, never auto-sends, never enters the nightly judge baseline. Paid Anthropic draft+verify call on Railway [est. 1-2/day x ~$0.02 = ~$0.02-0.04/day, ~$0.60-1.20/mo; findPostVisitRedraftCandidates is a read-only discovery helper for a future Mac runner], so ships 100% DARK. Requires smsPromptB1Live() [GATE_SMS_PROMPT_B1 + GATE_SMS_REAL_ANSWERS] so visit findings actually load. Strict `=== 'true'`, read at call time via smsPostVisitRedraftLive(). Off = zero DB queries, zero API cost. Kill: unset.)
  *   GATE_NEW_LEAD_DRIP_EXTENDED=true (owner 2026-11-27 "ok go", Decision 2: extends the residential new-lead drip with Email Steps 3 [Day 10] and 4 [Day 21] in automation_steps [stored enabled=false, checked by all 7 stops in new-lead-drip-stops.js] plus Day 2 and Day 5 SMS follow-ups for phone-only residential unquoted leads [new-lead-phone-sms-drip.js, 8 AM-8 PM ET, fail-closed suppression check, canonical sendCustomerMessage]. Emails and texts leads and carries small SMS cost (~$0.34/mo), so it ships 100% DARK and requires explicit owner flip. Strict `=== 'true'`, read at call time via newLeadDripExtendedLive(). Off = Steps 3 & 4 never load and phone-only SMS drip returns immediately with zero queries. Kill: unset.)
@@ -9377,3 +9378,14 @@ function isGoogleAdsConversionAdjustmentsLive() {
 }
 // GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS reader, on its own line so gate PRs never conflict.
 module.exports.isGoogleAdsConversionAdjustmentsLive = isGoogleAdsConversionAdjustmentsLive;
+
+// GATE_GA4_MEASUREMENT_PROTOCOL read at CALL time: strict 'true', dark by default.
+// Gates the server-side GA4 Measurement Protocol offline conversion helper (phone_booking, estimate_accepted,
+// job_completed_revenue) in server/services/analytics/ga4-measurement-protocol.js. Helper-only foundation;
+// production booking/estimate/job transitions are not wired yet. Named instant kill switch for outbound
+// third-party analytics traffic. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.
+function isGa4MeasurementProtocolLive() {
+  return process.env.GATE_GA4_MEASUREMENT_PROTOCOL === 'true';
+}
+// GATE_GA4_MEASUREMENT_PROTOCOL reader, on its own line so gate PRs never conflict.
+module.exports.isGa4MeasurementProtocolLive = isGa4MeasurementProtocolLive;
