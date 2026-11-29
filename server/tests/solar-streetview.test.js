@@ -65,7 +65,6 @@ describe('fetchSolarBuildingInsights', () => {
         imageryDate: { year: 2025, month: 4, day: 9 },
         solarPotential: {
           wholeRoofStats: { areaMeters2: 200 },
-          buildingStats: { areaMeters2: 180 },
           roofSegmentStats: [{}, {}, {}, {}],
           maxSunshineHoursPerYear: 1742.6,
         },
@@ -89,7 +88,26 @@ describe('fetchSolarBuildingInsights', () => {
     expect(getMonthlyUsage().solar).toBe(1);
   });
 
-  it('prefers projected groundAreaMeters2 over pitched roof areaMeters2 when both are present', async () => {
+  it('prefers full-building buildingStats.groundAreaMeters2 over segmented wholeRoofStats.groundAreaMeters2', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        solarPotential: {
+          buildingStats: { areaMeters2: 260, groundAreaMeters2: 215 },
+          wholeRoofStats: { areaMeters2: 230, groundAreaMeters2: 190 },
+          roofSegmentStats: [{}, {}],
+          maxSunshineHoursPerYear: 1650,
+        },
+      }),
+    });
+
+    const result = await fetchSolarBuildingInsights(27.3364, -82.5307);
+
+    expect(result.buildingFootprintSqft).toBe(Math.round(215 * SQFT_PER_SQM));
+  });
+
+  it('prefers projected wholeRoofStats.groundAreaMeters2 over pitched roof areaMeters2 when buildingStats is absent', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       status: 200,

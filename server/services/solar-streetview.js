@@ -176,13 +176,14 @@ function extractSolarMetrics(data) {
   const potential = data?.solarPotential;
   if (!potential || typeof potential !== 'object') return null;
 
-  // Prefer projected horizontal groundAreaMeters2 so pitched roofs do not inflate
-  // the building footprint; fall back to areaMeters2 when groundAreaMeters2 is absent.
+  // Prefer full-building projected groundAreaMeters2 (which includes unassigned
+  // roof sections omitted by wholeRoofStats), falling back to segmented
+  // wholeRoofStats.groundAreaMeters2, then surface areaMeters2 when absent.
   const areaSqm = pickPositiveNumber(
-    potential.wholeRoofStats?.groundAreaMeters2,
     potential.buildingStats?.groundAreaMeters2,
-    potential.wholeRoofStats?.areaMeters2,
+    potential.wholeRoofStats?.groundAreaMeters2,
     potential.buildingStats?.areaMeters2,
+    potential.wholeRoofStats?.areaMeters2,
   );
 
   const buildingFootprintSqft = areaSqm !== null ? Math.round(areaSqm * SQFT_PER_SQM) : null;
