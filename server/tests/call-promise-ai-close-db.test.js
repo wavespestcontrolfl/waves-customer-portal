@@ -8,6 +8,7 @@ process.env.GATE_CALL_COMMITMENTS = 'true';
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 
+const { randomUUID } = require('crypto');
 const { dispatchWithFallback } = require('../services/llm/call');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -21,8 +22,8 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
   let cc;
   let close;
   let seq = 0;
-  const made = { callIds: [], customerIds: [], smsIds: [], commitmentIds: [], visitIds: [] };
-  const saved = { close: process.env.PROMISE_EVIDENCE_CLOSE };
+  const made = { callIds: [], customerIds: [], smsIds: [], commitmentIds: [], visitIds: [], invoiceIds: [] };
+  const saved = { close: process.env.PROMISE_EVIDENCE_CLOSE, recordEvidence: process.env.GATE_PROMISE_RECORD_EVIDENCE };
   // What the mocked provider answers, by the promise's description; anything
   // else (a stray row in a shared scratch database) is answered "open".
   const scenario = new Map();
@@ -39,8 +40,10 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
   });
   afterAll(async () => {
     if (saved.close === undefined) delete process.env.PROMISE_EVIDENCE_CLOSE; else process.env.PROMISE_EVIDENCE_CLOSE = saved.close;
+    if (saved.recordEvidence === undefined) delete process.env.GATE_PROMISE_RECORD_EVIDENCE; else process.env.GATE_PROMISE_RECORD_EVIDENCE = saved.recordEvidence;
     const del = async (table, ids, column = 'id') => { if (ids.length) await db(table).whereIn(column, ids).del(); };
     await db('audit_log').whereIn('resource_id', made.commitmentIds).del();
+    await del('invoices', made.invoiceIds);
     await del('job_status_history', made.visitIds, 'job_id');
     await del('reschedule_log', made.visitIds, 'scheduled_service_id');
     await del('scheduled_services', made.visitIds);
@@ -111,6 +114,12 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
     made.visitIds.push(r.id);
     return r.id;
   };
+  const addInvoice = async (w, extra = {}) => {
+    const [r] = await db('invoices').insert({ customer_id: w.customerId, token: randomUUID(), invoice_number: `WPC-AI-${w.n}`,
+      title: 'Annual Prepay Plan', total: 595, subtotal: 595, line_items: '[]', status: 'sent', sent_at: later(20), ...extra }).returning('id');
+    made.invoiceIds.push(r.id);
+    return r.id;
+  };
   const say = (w, answer) => scenario.set(w.commitment.description, answer);
   const fulfilledBy = (ref, quote) => ({ ok: true, json: { verdict: 'fulfilled', record_ref: ref, quote } });
   const row = (id) => db('call_commitments').where({ id }).first();
@@ -173,6 +182,50 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       const result = await run(w);
       expect(result).toMatchObject({ model_calls: 1, closed: 1 });
       expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', check: 'thread_confirmation', witness: 'customer', record_type: 'sms_log', record_id: reply });
+    });
+
+    test('an invoice sent after the call closes a staff promise under GATE_PROMISE_RECORD_EVIDENCE, survives payment, and reopens if voided', async () => {
+      const prev = process.env.GATE_PROMISE_RECORD_EVIDENCE;
+      process.env.GATE_PROMISE_RECORD_EVIDENCE = 'true';
+      try {
+        const w = await world();
+        const invoice = await addInvoice(w);
+        say(w, fulfilledBy(`invoice:${invoice}`, 'Annual Prepay Plan'));
+        expect(await run(w)).toMatchObject({ model_calls: 1, closed: 1, lost: 0 });
+        const after = await row(w.commitment.id);
+        expect(after.status).toBe('fulfilled');
+        expect(after.fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'invoice', record_id: invoice, label: 'invoice' });
+        // Normal status progression (sent -> paid) keeps the close standing with no model call.
+        const callsBefore = dispatchWithFallback.mock.calls.length;
+        await db('invoices').where({ id: invoice }).update({ status: 'paid' });
+        await cc.refreshFulfillment(db, w.call.id);
+        expect((await row(w.commitment.id)).status).toBe('fulfilled');
+        expect(dispatchWithFallback.mock.calls.length).toBe(callsBefore);
+        // A voided invoice no longer proves the promise: refresh reopens it.
+        await db('invoices').where({ id: invoice }).update({ status: 'void' });
+        await cc.refreshFulfillment(db, w.call.id);
+        expect((await row(w.commitment.id)).status).toBe('open');
+      } finally {
+        if (prev === undefined) delete process.env.GATE_PROMISE_RECORD_EVIDENCE; else process.env.GATE_PROMISE_RECORD_EVIDENCE = prev;
+      }
+    });
+
+    test('an invoice proof with a non-contradicting later customer text closes once and does not loop', async () => {
+      const prev = process.env.GATE_PROMISE_RECORD_EVIDENCE;
+      process.env.GATE_PROMISE_RECORD_EVIDENCE = 'true';
+      try {
+        const w = await world();
+        const invoice = await addInvoice(w);
+        await addCustomerText(w, 'Sounds good, thanks!');
+        say(w, (payload) => (payload.text.includes('Decide whether any LATER text says otherwise')
+          ? { ok: true, json: { verdict: 'not_contradicted', record_ref: null } }
+          : fulfilledBy(`invoice:${invoice}`, 'Annual Prepay Plan')));
+        expect(await run(w)).toMatchObject({ closed: 1, lost: 0 });
+        expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'invoice', record_id: invoice, later_text_check: expect.any(String) });
+        expect(await run(w)).toMatchObject({ candidates: 0, model_calls: 0, closed: 0 });
+      } finally {
+        if (prev === undefined) delete process.env.GATE_PROMISE_RECORD_EVIDENCE; else process.env.GATE_PROMISE_RECORD_EVIDENCE = prev;
+      }
     });
   });
 
@@ -773,6 +826,21 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       expect(result).toMatchObject({ model_calls: 1, deferred: 1 });
       expect(asked(first)).toHaveLength(1);
       expect(asked(second)).toHaveLength(0);
+    });
+
+    test('a fulfilled verdict on an unclosable record type or non-UUID id is downgraded, cached, and never re-billed', async () => {
+      const w = await world();
+      await addSms(w);
+      const stubVerify = jest.fn(async () => ({ verdict: 'fulfilled', record_type: 'payment', record_id: randomUUID(), matched_at: later().toISOString(), quote: 'Payment received' }));
+      const stubThread = jest.fn(async () => ({ verdict: 'fulfilled', record_type: 'sms', record_id: 'not-a-uuid', matched_at: later(60).toISOString(), quote: 'Done', basis: 'thread_confirmation', witness: 'customer', evidence_hash: 'thread-hash-1' }));
+      expect(await run(w, { verify: stubVerify, verifyThread: stubThread })).toMatchObject({ model_calls: 1, closed: 0, lost: 0 });
+      const stored = (await row(w.commitment.id)).contact_check.ai_close;
+      expect(stored.fulfillment_check).toMatchObject({ verdict: 'uncertain', reason: 'unsupported_record_type', retry_after: null, evidence_hash: expect.any(String) });
+      expect(stored.thread_check).toMatchObject({ verdict: 'uncertain', reason: 'unsupported_record_type', retry_after: null, evidence_hash: 'thread-hash-1' });
+      expect((await row(w.commitment.id)).status).toBe('open');
+      // Next pass reuses the cached downgrade for the record check: no second model call.
+      const stubVerifyAgain = jest.fn(async (current) => current.sms_context.fulfillment_check);
+      expect(await run(w, { verify: stubVerifyAgain, verifyThread: jest.fn(async () => null) })).toMatchObject({ model_calls: 0, closed: 0, lost: 0 });
     });
   });
 
