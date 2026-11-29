@@ -175,4 +175,30 @@ describe('HomeNoteSection voice dictation', () => {
     act(() => { speech.onTranscript('Check back shed.'); });
     expect(screen.getByLabelText('About this home')).toHaveValue('Side gate sticks. Check back shed.');
   });
+
+  it('keeps dictation serviceId pinned to the open edit when Visit Brief refreshes omit homeNote or switch grouped-stop members', () => {
+    const request = vi.fn();
+    const services = [
+      { id: 'svc-1', status: 'scheduled', customer_id: 'cust-1' },
+      { id: 'svc-2', status: 'scheduled', customer_id: 'cust-1' },
+    ];
+    const b1 = { 'svc-1': { brief: { homeNote: { note: NOTE, customerId: 'cust-1' } } } };
+    const { rerender } = render(
+      <HomeNoteSection request={request} stopKey="stop-1" services={services} byService={b1} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Speak note/i }));
+    expect(speech.lastOptions.dictationContext).toEqual({ customerId: 'cust-1', serviceId: 'svc-1' });
+    expect(speech.lastOptions.uploadServiceId).toBe('svc-1');
+
+    // Refresh omits homeNote (e.g. transient lookup failure): dictation serviceId stays pinned to svc-1.
+    rerender(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={{}} />);
+    expect(speech.lastOptions.dictationContext).toEqual({ customerId: 'cust-1', serviceId: 'svc-1' });
+    expect(speech.lastOptions.uploadServiceId).toBe('svc-1');
+
+    // Refresh supplies homeNote from sibling grouped-stop member svc-2: dictation serviceId stays pinned to svc-1.
+    const b2 = { 'svc-2': { brief: { homeNote: { note: NOTE, customerId: 'cust-1' } } } };
+    rerender(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={b2} />);
+    expect(speech.lastOptions.dictationContext).toEqual({ customerId: 'cust-1', serviceId: 'svc-1' });
+    expect(speech.lastOptions.uploadServiceId).toBe('svc-1');
+  });
 });

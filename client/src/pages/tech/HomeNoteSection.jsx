@@ -357,7 +357,7 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   const onSpoken = useCallback((spoken) => setDraft((prev) => appendHomeNoteText(prev, spoken)), []);
   const { dictation, pending: dictationPending, stopRef: stopDictationRef, toggleMic, micButtonRef } = useHomeNoteDictation({
     customerId: livePin?.customerId || load.customerId || null,
-    serviceId: serviceId || picked?.id || null,
+    serviceId: serviceId || livePin?.memberId || picked?.id || null,
     pinRef,
     editSessionRef,
     onSpoken,
