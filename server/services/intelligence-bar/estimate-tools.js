@@ -43,6 +43,7 @@ const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('..
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
 const { GET_ESTIMATE_DETAIL_TOOL, getEstimateDetail } = require('./estimate-detail');
+const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('../labor-rate');
 
 const PROPERTY_FACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const PROPERTY_FACT_FALLBACK_SECRET = crypto.randomBytes(32);
@@ -1796,6 +1797,8 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     engineInput.services.pest.version = pricedPestVersion;
   }
 
+  const loadedLaborRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+
   return {
     engine_input: engineInput,
     monthly_total: Math.round(monthlyTotal * 100) / 100,
@@ -1817,7 +1820,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
       }
       : {}),
     margin_check: {
-      loaded_labor_rate_per_hour: 35,
+      loaded_labor_rate_per_hour: loadedLaborRate,
       target_collected_margin: 0.35,
       all_recurring_lines_at_or_above_target: compactLines
         .filter((line) => line.annual != null && line.collected_margin != null)
@@ -2955,6 +2958,7 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   }
 
   const allLaneReasons = [...new Set([...pricingLaneReasons, ...laneReasons])];
+  const loadedLaborRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
   return {
     preview: true,
     action: input.estimateId ? 'revise_agent_draft' : 'create_or_update_lead_agent_draft',
@@ -2962,6 +2966,7 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
     lines,
     lane: allLaneReasons.length ? 'yellow' : 'green',
     lane_reasons: allLaneReasons.slice(0, 30),
+    loadedLaborRate,
     engineResult,
     // The raw engineResult never leaves the server (the unconfirmed return
     // strips it), so the fingerprint binds the persisted prices through this
@@ -3039,7 +3044,7 @@ function agentEstimatePayload(input, preview, existingData = {}, accountPricing 
         assumptions: Array.isArray(input.assumptions) ? input.assumptions.slice(0, 30) : [],
         uncertainty: Array.isArray(input.uncertainty) ? input.uncertainty.slice(0, 30) : [],
         pricingAuthority: 'generateEstimate',
-        loadedLaborRate: 35,
+        loadedLaborRate: preview.loadedLaborRate ?? DEFAULT_LABOR_RATE,
         targetCollectedMargin: 0.35,
         existingCustomerExpansion: accountPricing.recognized,
         ...(preview.operator_price_adjustment

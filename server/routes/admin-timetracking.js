@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const timeTracking = require('../services/time-tracking');
+const { resolveConfiguredLaborRate } = require('../services/labor-rate');
 const featureGates = require('../config/feature-gates');
 const { techWorkDaysLive } = featureGates;
 // Looked up at call time: a missing reader (a partial feature-gates mock) reads as off.
@@ -392,6 +393,7 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     }
 
     const isAdminRequest = isAdminCaller(req);
+    const defaultLaborRate = isAdminRequest ? await resolveConfiguredLaborRate(db) : undefined;
     res.json({
       // codex round-1 P2: the projected summaries drop job_count/
       // total_job_minutes/revenue_generated/utilization_pct entirely for a
@@ -401,6 +403,7 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
       // tells the client which shape it got so it can hide those tiles/
       // columns instead of rendering an absent value as a real zero.
       viewerRole: isAdminRequest ? 'admin' : 'technician',
+      ...(isAdminRequest ? { defaultLaborRate } : {}),
       activeShifts: isAdminRequest ? liveStatus : liveStatus.map(techSafeActiveShift),
       todaySummaries: isAdminRequest ? todaySummaries : todaySummaries.map(techSafeDailySummary),
       weekDailies: isAdminRequest ? weekDailies : weekDailies.map(techSafeDailySummary),
@@ -797,6 +800,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
     if (technicianId) trailingQuery = trailingQuery.where('technician_id', technicianId);
     const trailingRows = await trailingQuery;
 
+    const defaultLaborRate = await resolveConfiguredLaborRate(db);
     res.json({
       serviceTypeStats,
       utilizationByTech,
@@ -804,6 +808,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
       overtimeTrend,
       efficiencyByTech,
       efficiencyBands: analyticsMath.EFFICIENCY_BANDS,
+      defaultLaborRate,
       loadAhead: {
         weeks: analyticsMath.buildLoadAhead(aheadDays, now, { technicianId: technicianId || null }),
         trailing: analyticsMath.buildTrailing(trailingRows),
@@ -2130,7 +2135,9 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
     }, 0);
 
     const hasConfiguredRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
-    const rate = hasConfiguredRate ? Number(tech.pay_rate) : 35;
+    const rate = hasConfiguredRate
+      ? Number(tech.pay_rate)
+      : await resolveConfiguredLaborRate(db, { onDate: to });
     // Round line items to cents and reconcile gross from those rounded
     // components so the response is internally self-consistent — the
     // earnings modal renders reg + ot + gross side by side, and admins

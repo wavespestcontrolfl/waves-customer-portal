@@ -3,7 +3,7 @@ import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  D, MONO, LABOR_RATE,
+  D, MONO, resolveLaborRate,
   adminFetch, sCard, sBadge, sInput, fmt, errMessage, ymdOnly, thStyle, tdStyle, LoadFailedNotice,
 } from "./staffShared";
 
@@ -492,7 +492,7 @@ export function AnalyticsTab() {
                   "Tech",
                   "Latest Week",
                   "4-Week Avg",
-                  "vs $35 Benchmark",
+                  `vs $${Number.isInteger(resolveLaborRate(data.defaultLaborRate)) ? resolveLaborRate(data.defaultLaborRate) : resolveLaborRate(data.defaultLaborRate).toFixed(2)} Benchmark`,
                   "Status",
                 ].map((h) => (
                   <th key={h} style={thStyle}>
@@ -515,7 +515,7 @@ export function AnalyticsTab() {
                     : sortedWeeks.length > 0
                       ? sortedWeeks.reduce((s, w) => s + parseFloat(w.avg_rpmh || 0), 0) / sortedWeeks.length
                       : 0;
-                const vsTarget = avg4 - LABOR_RATE;
+                const vsTarget = avg4 - resolveLaborRate(data.defaultLaborRate);
                 const color =
                   vsTarget >= 0 ? D.green : vsTarget >= -10 ? D.amber : D.red;
                 return (

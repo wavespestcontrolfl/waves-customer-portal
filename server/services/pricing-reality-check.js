@@ -1,8 +1,9 @@
 const db = require('../models/db');
 const { etParts, parseETDateTime } = require('../utils/datetime-et');
 const { minutesFromElapsed } = require('../utils/duration-minutes');
+const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 
-const LABOR_RATE_DOLLARS_PER_HOUR = 35;
+const LABOR_RATE_DOLLARS_PER_HOUR = DEFAULT_LABOR_RATE;
 const DEFAULT_LOOKBACK_DAYS = 90;
 const ALLOWED_LOOKBACK_DAYS = new Set([30, 90, 365]);
 const DEFAULT_GROUP_BY = 'service_type';
@@ -410,7 +411,7 @@ function billingCohort(row) {
   return 'Standard';
 }
 
-function normalizeServiceRow(row) {
+function normalizeServiceRow(row, laborRateDollarsPerHour = LABOR_RATE_DOLLARS_PER_HOUR) {
   const completedAt = firstFiniteDate(
     row.completed_at,
     row.actual_end_time,
@@ -454,7 +455,7 @@ function normalizeServiceRow(row) {
     varianceMinutes,
     percentVariance: quotedMinutes && varianceMinutes != null ? (varianceMinutes / quotedMinutes) * 100 : null,
     dollarMarginImpact: quotedMinutes != null && actualMinutes != null
-      ? ((quotedMinutes - actualMinutes) / 60) * LABOR_RATE_DOLLARS_PER_HOUR
+      ? ((quotedMinutes - actualMinutes) / 60) * laborRateDollarsPerHour
       : null,
     propertyId: null,
     customerId: row.customer_id || null,
@@ -466,13 +467,13 @@ function normalizeServiceRow(row) {
   };
 }
 
-function serviceMetric(row) {
+function serviceMetric(row, laborRateDollarsPerHour = LABOR_RATE_DOLLARS_PER_HOUR) {
   const varianceMinutes = row.actualMinutes - row.quotedMinutes;
   return {
     ...row,
     varianceMinutes,
     percentVariance: (varianceMinutes / row.quotedMinutes) * 100,
-    dollarMarginImpact: ((row.quotedMinutes - row.actualMinutes) / 60) * LABOR_RATE_DOLLARS_PER_HOUR,
+    dollarMarginImpact: ((row.quotedMinutes - row.actualMinutes) / 60) * laborRateDollarsPerHour,
   };
 }
 
@@ -626,14 +627,18 @@ function buildPricingRealityCheckFromRows(rows, params = {}) {
   const lookbackDays = params.lookbackDays || DEFAULT_LOOKBACK_DAYS;
   const groupBy = params.groupBy || DEFAULT_GROUP_BY;
   const outlierLimit = params.outlierLimit || DEFAULT_OUTLIER_LIMIT;
-  const normalized = rows.map(normalizeServiceRow);
+  const parsedRate = Number(params.laborRateDollarsPerHour);
+  const laborRateDollarsPerHour = Number.isFinite(parsedRate) && parsedRate > 0
+    ? parsedRate
+    : LABOR_RATE_DOLLARS_PER_HOUR;
+  const normalized = rows.map((row) => normalizeServiceRow(row, laborRateDollarsPerHour));
   const availableFilters = buildAvailableFilters(normalized);
   const filtered = filterRows(normalized, params.filters || {});
   const coverage = coverageFor(filtered);
   const included = withOutliers(
     filtered
       .filter((row) => !row.exclusionReason)
-      .map(serviceMetric),
+      .map((row) => serviceMetric(row, laborRateDollarsPerHour)),
   );
   const summary = aggregateMetrics(included);
   const segments = aggregateSegments(included, groupBy);
@@ -645,7 +650,7 @@ function buildPricingRealityCheckFromRows(rows, params = {}) {
 
   return {
     lookbackDays,
-    laborRateDollarsPerHour: LABOR_RATE_DOLLARS_PER_HOUR,
+    laborRateDollarsPerHour,
     generatedAt: new Date().toISOString(),
     coverage,
     summary,
@@ -735,8 +740,11 @@ async function fetchPricingRealityRows({ lookbackDays }) {
 }
 
 async function getPricingRealityCheck(params) {
-  const rows = await fetchPricingRealityRows({ lookbackDays: params.lookbackDays });
-  return buildPricingRealityCheckFromRows(rows, params);
+  const [rows, laborRateDollarsPerHour] = await Promise.all([
+    fetchPricingRealityRows({ lookbackDays: params.lookbackDays }),
+    resolveConfiguredLaborRate(db),
+  ]);
+  return buildPricingRealityCheckFromRows(rows, { ...params, laborRateDollarsPerHour });
 }
 
 module.exports = {

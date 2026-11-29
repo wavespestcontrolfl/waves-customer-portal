@@ -20,7 +20,9 @@ export const D = {
   inputBorder: "#D4D4D8",
 };
 export const MONO = "'JetBrains Mono', monospace";
-export const LABOR_RATE = 35;
+// Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
+export const DEFAULT_LABOR_RATE = 35;
+export const LABOR_RATE = DEFAULT_LABOR_RATE;
 
 // Paid minutes are shift minutes less the day's stored unpaid meal. Waves takes
 // no unpaid lunch (owner 2026-11-22), so the stored meal is 0 and every figure
@@ -126,10 +128,14 @@ export const isErrorToastText = (msg) =>
   /^(failed|error|could not|upload failed|download failed|restore failed|approve failed|bulk approve failed|unlock failed|dispute failed|confirm failed|export failed|load failed|detail load failed|earnings failed|photo upload failed|saved, but not|approved payroll export failed)/i.test(
     String(msg || "").trim(),
   );
-export const effectivePayRate = (tech) =>
+export const resolveLaborRate = (configuredRate, fallback = DEFAULT_LABOR_RATE) => {
+  const n = Number(configuredRate);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) =>
   tech && tech.pay_rate != null && tech.pay_rate !== "" && Number.isFinite(Number(tech.pay_rate))
     ? Number(tech.pay_rate)
-    : LABOR_RATE;
+    : resolveLaborRate(fallbackRate);
 export const ymdOnly = (v) => (v == null ? "" : String(v).slice(0, 10));
 
 export const STATUS_COLORS = {

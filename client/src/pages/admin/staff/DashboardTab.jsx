@@ -4,7 +4,7 @@ import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
   D, MONO, DAYS, TYPE_COLORS,
   adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
-  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
+  effectivePayRate, resolveLaborRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
 } from "./staffShared";
 
 // =============================================================================
@@ -76,12 +76,13 @@ export function DashboardTab({ showToast }) {
   );
   const todayJobs = todaySummaries.reduce((s, d) => s + (d.job_count || 0), 0);
   // Labor cost is per-tech: regular hours at pay_rate, overtime hours at 1.5x,
-  // plus active-shift elapsed hours (falling back to LABOR_RATE = $35 only when
-  // pay_rate is unset, preserving an explicit $0 rate).
+  // plus active-shift elapsed hours (falling back to the configured default
+  // labor rate only when pay_rate is unset, preserving an explicit $0 rate).
+  const fallbackLaborRate = resolveLaborRate(data.defaultLaborRate);
   const todayLaborCost =
     todaySummaries.reduce((s, d) => {
       const tech = allTechs.find((t) => t.id === d.technician_id);
-      const rate = effectivePayRate(tech);
+      const rate = effectivePayRate(tech, fallbackLaborRate);
       const paidMin = paidMinutesOf(d);
       const otMin = Math.min(paidMin, Math.max(0, parseFloat(d.overtime_minutes || 0)));
       const regMin = Math.max(0, paidMin - otMin);
@@ -89,7 +90,7 @@ export function DashboardTab({ showToast }) {
     }, 0) +
     activeShifts.reduce((s, sh) => {
       const tech = allTechs.find((t) => t.id === sh.technician_id);
-      return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech);
+      return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech, fallbackLaborRate);
     }, 0);
   const todayUtil = todayShiftMin > 0 ? (todayJobMin / todayShiftMin) * 100 : 0;
 

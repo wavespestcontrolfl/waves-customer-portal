@@ -152,18 +152,66 @@ describe('standard job costing', () => {
       expect(res.labor_cost).toBe(11.67);
     });
 
-    test('specialty and one-off names keep their measured time', async () => {
+    test('specialty stops use their own standard on-site minutes', async () => {
+      const specialtyCases = [
+        ['Mosquito Treatment - Essential Barrier', 30],
+        ['Mosquito Control Pest Control', 30],
+        ['Mosquito Misting Service Plan', 25],
+        ['Mosquito Misting Plan', 25],
+        ['Mosquito Misting Refill', 20],
+        ['Tree & Shrub Service', 30],
+        ['Commercial Tree & Shrub', 30],
+        ['Palm Injection', 30],
+        ['Palm Injection Treatment', 30],
+        ['WDO Inspection', 35],
+        ['WDO Inspection (Real Estate)', 35],
+        ['Wood-Destroying Organism Inspection', 35],
+        ['Wasp Nest Removal', 30],
+        ['Lawn Care Wasp Removal', 30],
+        ['Bee Removal', 30],
+        ['Hornet Nest Removal', 30],
+        ['Cockroach Treatment Service', 40],
+        ['Pest Control — Cockroach Treatment', 40],
+        ['German Roach Cleanout', 45],
+        ['German Cockroach Treatment', 45],
+        ['Rodent Trapping', 45],
+        ['Rodent Trapping Service', 45],
+        ['Rodent Trap Check', 20],
+        ['Rodent Trap Check - Additional', 20],
+        ['Rodent Bait Monitoring', 20],
+        ['Commercial Rodent Bait Stations', 20],
+        ['Termite Bait Monitoring', 30],
+        ['Quarterly Termite Monitoring', 30],
+        ['Commercial Termite Bait Monitoring', 30],
+        ['Flea & Tick Treatment', 45],
+        ['Flea Elimination Package', 45],
+        ['Flea Pest Control', 45],
+        ['Dead Animal Removal', 45],
+        ['Dead Rodent Removal & Odor Treatment', 45],
+        ['Waves Assessment', 30],
+        ['Monthly Lawn Care Service', 20],
+        ['PEST CONTROL', 25],
+      ];
+      for (const [name, expectedMinutes] of specialtyCases) {
+        expect(standardLaborMinutesFor(name)).toBe(expectedMinutes);
+      }
+      // Verify end-to-end costing picks up the specialty standard minutes (35m WDO -> 35/60 * 35 = 20.42).
+      const wdo = await cost(fakeDb(withSvc({ service_type: 'WDO Inspection' })));
+      expect(wdo.laborHours).toBe(0.58);
+      expect(wdo.labor_cost).toBe(20.42);
+    });
+
+    test('unstandardized variable-duration jobs keep their measured time', async () => {
       for (const name of [
-        'Rodent Control Service', 'Termite Inspection', 'Mosquito Control Pest Control', 'Pest Control — Cockroach Treatment',
-        'Lawn Care Wasp Removal', 'Bed Bug Treatment', 'Flea Pest Control', 'Wildlife Exclusion',
+        'Rodent Control Service', 'Termite Inspection', 'Pest Control Inspection',
+        'Bed Bug Treatment', 'Wildlife Exclusion', 'Rodent Exclusion',
+        'Termite Bait System Installation', 'Mosquito Misting System Installation',
+        'Termite Liquid Trenching', 'Bora-Care Treatment', 'Pre-Slab Termiticide',
       ]) {
         expect(standardLaborMinutesFor(name)).toBeNull();
         const res = await cost(fakeDb(withSvc({ service_type: name })));
         expect(res.labor_cost).toBe(35);
       }
-      expect(standardLaborMinutesFor('Tree & Shrub Service')).toBeNull();
-      expect(standardLaborMinutesFor('Monthly Lawn Care Service')).toBe(20);
-      expect(standardLaborMinutesFor('PEST CONTROL')).toBe(25);
     });
 
     test('a visit that is not completed books no standard labor', async () => {
@@ -185,7 +233,7 @@ describe('standard job costing', () => {
 
     test('a measured span over 480 minutes books the scheduled estimate, and logs only the visit id', async () => {
       const stale = {
-        service_type: 'Tree & Shrub Service', actual_start_time: '2026-10-01T14:00:00Z', actual_end_time: '2026-10-20T15:00:00Z',
+        service_type: 'Wildlife Exclusion', actual_start_time: '2026-10-01T14:00:00Z', actual_end_time: '2026-10-20T15:00:00Z',
       };
       const res = await cost(fakeDb(withSvc(stale)));
       expect(res.labor_cost).toBe(26.25); // 45 minutes
@@ -196,7 +244,7 @@ describe('standard job costing', () => {
       expect(noEstimate.labor_cost).toBe(0);
       // 480 minutes exactly and below stay measured.
       const edge = await cost(fakeDb(withSvc({
-        service_type: 'Tree & Shrub Service', actual_start_time: '2026-10-20T10:00:00Z', actual_end_time: '2026-10-20T18:00:00Z',
+        service_type: 'Wildlife Exclusion', actual_start_time: '2026-10-20T10:00:00Z', actual_end_time: '2026-10-20T18:00:00Z',
       })));
       expect(edge.laborHours).toBe(8);
     });

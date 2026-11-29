@@ -17,6 +17,7 @@ const {
   _private: { extractionFromCall, firstExternalPhone, last10 },
 } = require('./estimator-engine/context-builder');
 const { loadCurrentServiceSpendContext } = require('./estimate-membership-context');
+const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 
 const MAX_EXTRACTED_CHARS = 12000;
 const MAX_TRANSCRIPT_CHARS = 24000;
@@ -433,7 +434,13 @@ async function resolveCustomer(lead, extraction, phoneKey) {
   };
 }
 
-function suggestedPrompt(lead, currentEstimate, customerAccount = null) {
+function formatLaborRateLabel(rate) {
+  const n = Number(rate);
+  if (!Number.isFinite(n) || n <= 0) return `$${DEFAULT_LABOR_RATE}`;
+  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
+}
+
+function suggestedPrompt(lead, currentEstimate, customerAccount = null, loadedLaborRate = DEFAULT_LABOR_RATE) {
   const name = [lead.first_name, lead.last_name].filter(Boolean).join(' ') || 'this lead';
   const action = currentEstimate?.status === 'draft' && currentEstimate?.source === 'estimator_engine'
     ? 'Review and revise the existing Agent Estimate draft'
@@ -441,7 +448,7 @@ function suggestedPrompt(lead, currentEstimate, customerAccount = null) {
   const accountInstruction = customerAccount?.recognized
     ? ' This is a recognized customer expansion: preserve every active current service and its existing paid price, use the current service keys only to establish the starting membership tier, and quote only services the customer wants to add. Pass this selected lead ID to compute_estimate so the engine applies the combined tier only to those additions. Select the customer presentation from the newly quoted service mix.'
     : '';
-  return `${action} for ${name}. Read every supplied quote-form field, call transcript, and SMS before selecting services.${accountInstruction} Verify the home/building sqft and lot sqft; for commercial properties verify the treated unit/building sqft, and for lawn verify treatable turf rather than assuming the whole lot. Check the selected service protocols, product availability (say untracked when no count exists), and collected margin using the $35 loaded labor rate. Use only compute_estimate for dollars. Show assumptions and conflicting facts, then propose create_agent_estimate_draft for my confirmation. Never send automatically.`;
+  return `${action} for ${name}. Read every supplied quote-form field, call transcript, and SMS before selecting services.${accountInstruction} Verify the home/building sqft and lot sqft; for commercial properties verify the treated unit/building sqft, and for lawn verify treatable turf rather than assuming the whole lot. Check the selected service protocols, product availability (say untracked when no count exists), and collected margin using the ${formatLaborRateLabel(loadedLaborRate)} loaded labor rate. Use only compute_estimate for dollars. Show assumptions and conflicting facts, then propose create_agent_estimate_draft for my confirmation. Never send automatically.`;
 }
 
 async function buildAgentEstimateContext(leadId) {
@@ -528,7 +535,7 @@ async function buildAgentEstimateContext(leadId) {
       call.for_this_lead || String(call.id).startsWith('lead-summary:')
     ))
     : rawCalls).map(sanitizePackCall);
-  const [smsThread, priorEstimates, activities, currentEstimate, memories] = await Promise.all([
+  const [smsThread, priorEstimates, activities, currentEstimate, memories, loadedLaborRate] = await Promise.all([
     (phoneHistorySuppressed || !phoneKey) ? Promise.resolve([]) : loadSmsThread(phoneKey, { limit: 60 }),
     (phoneHistorySuppressed || !phoneKey) ? Promise.resolve([]) : loadPriorEstimates(phoneKey, { limit: 8 }),
     // shared_phone_note carries ANOTHER prospect's name/estimate state — the
@@ -548,6 +555,7 @@ async function buildAgentEstimateContext(leadId) {
       : Promise.resolve(null),
     db('agent_estimate_memory').where({ status: 'approved' }).orderBy('reviewed_at', 'desc')
       .limit(20).select('id', 'rule_text', 'rationale', 'version', 'reviewed_at').catch(() => []),
+    resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
   ]);
 
   const profileIsExisting = !!lead.customer_id || !!customer;
@@ -707,13 +715,13 @@ async function buildAgentEstimateContext(leadId) {
     approved_learning: memories,
     pricing_policy: {
       pricing_authority: 'generateEstimate',
-      loaded_labor_rate_per_hour: 35,
+      loaded_labor_rate_per_hour: loadedLaborRate,
       target_collected_margin: 0.35,
       protocols_and_inventory_may_change_scope_or_review_status_but_never_price: true,
       inventory_null_means: 'untracked, not in stock',
       send_policy: 'operator_only',
     },
-    suggested_prompt: suggestedPrompt(lead, currentEstimate, customerAccount),
+    suggested_prompt: suggestedPrompt(lead, currentEstimate, customerAccount, loadedLaborRate),
   };
 }
 

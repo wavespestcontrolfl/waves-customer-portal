@@ -64,11 +64,11 @@ const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
 const { storedThousandths } = require('./flagged-product-lines');
+const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
 const stampedZeroFreeLive = () => require('./billing-lane').stampedZeroFreeLive();
 
-const DEFAULT_LABOR_RATE = 35; // fallback if company_financials empty
 const DEFAULT_DRIVE_COST_PER_STOP = 6;
 // GATE_TECH_COST_RATES: the drive a visit is charged when no matched GPS leg
 // exists for it. The 10-26 measurement: 11 miles and 24 minutes per stop.
@@ -80,15 +80,33 @@ const MARGIN_PCT_LIMIT = 999.99;
 // Standard minutes. Owner ruling 2026-10-31: measured check-in-to-report spans are inflated
 // by on-site conversation and by writing the report in the van, and one lawn visit closed weeks after
 // check-in carried 528 hours. So a lawn care visit is costed at 20 on-site minutes and a pest control
-// visit at 25, whatever the clock says. A service type that also names a specialty or one-off job has no
-// standard and keeps its measured time. A measured result over staleSpanMinutes is a stale span and
-// books the visit's scheduled estimate instead.
+// visit at 25, whatever the clock says. Specialty stops carry their own standard on-site minutes
+// (checked before generic lawn/pest so combined names match their specialty). Variable-duration jobs
+// (bed bugs, exclusions, installations, trenching, Bora-Care, pre-slab, non-WDO inspections) keep
+// measured time. A measured result over staleSpanMinutes is a stale span and books the visit's
+// scheduled estimate instead.
 const JOB_COST_STANDARD = Object.freeze({
   rules: Object.freeze([
+    Object.freeze({ pattern: /mosquito.*misting.*refill|misting.*refill/i, minutes: 20 }),
+    Object.freeze({ pattern: /mosquito.*misting.*(?:plan|service|maint)/i, minutes: 25 }),
+    Object.freeze({ pattern: /mosquito/i, minutes: 30 }),
+    Object.freeze({ pattern: /palm\s*(?:injection|treatment)/i, minutes: 30 }),
+    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, minutes: 30 }),
+    Object.freeze({ pattern: /\bwdo\b|wood[- ]destroying/i, minutes: 35 }),
+    Object.freeze({ pattern: /\b(?:wasp|bee|hornet|yellow\s*jacket|stinging)\b/i, minutes: 30 }),
+    Object.freeze({ pattern: /german\s*(?:cock)?roach/i, minutes: 45 }),
+    Object.freeze({ pattern: /cockroach|\broach\b/i, minutes: 40 }),
+    Object.freeze({ pattern: /rodent.*trap.*check|\btrap\s*check\b/i, minutes: 20 }),
+    Object.freeze({ pattern: /rodent.*trap/i, minutes: 45 }),
+    Object.freeze({ pattern: /rodent.*(?:bait|station|monitor)/i, minutes: 20 }),
+    Object.freeze({ pattern: /termite.*(?:bait|station|monitor)/i, minutes: 30 }),
+    Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: 45 }),
+    Object.freeze({ pattern: /dead\s*(?:animal|rodent|wildlife)/i, minutes: 45 }),
+    Object.freeze({ pattern: /waves\s*assessment/i, minutes: 30 }),
     Object.freeze({ pattern: /lawn care/i, minutes: 20 }),
     Object.freeze({ pattern: /pest control/i, minutes: 25 }),
   ]),
-  excluded: /cockroach|roach|rodent|termite|mosquito|bed ?bug|flea|wasp|bee|wildlife|exclusion|inspection/i,
+  excluded: /bed ?bug|\bexclusion\b|\binstall(?:ation)?\b|trench|bora[- ]?care|pre[- ]?slab/i,
   staleSpanMinutes: 480,
   defaultDriveMinutes: 20,
 });
@@ -174,14 +192,19 @@ async function getFinancials(db, onDate) {
     } else {
       row = await db('company_financials').orderBy(order('desc')).first();
     }
+    const rowRate = Number(row?.loaded_labor_rate);
+    const laborRate = Number.isFinite(rowRate) && rowRate > 0
+      ? rowRate
+      : await resolveConfiguredLaborRate(db, { onDate: dateStr });
     return {
-      laborRate: Number(row?.loaded_labor_rate) || DEFAULT_LABOR_RATE,
+      laborRate,
       driveCostPerStop: row?.drive_cost_per_stop != null
         ? Number(row.drive_cost_per_stop)
         : DEFAULT_DRIVE_COST_PER_STOP,
     };
   } catch {
-    return { laborRate: DEFAULT_LABOR_RATE, driveCostPerStop: DEFAULT_DRIVE_COST_PER_STOP };
+    const laborRate = await resolveConfiguredLaborRate(db, { onDate });
+    return { laborRate: laborRate || DEFAULT_LABOR_RATE, driveCostPerStop: DEFAULT_DRIVE_COST_PER_STOP };
   }
 }
 
@@ -201,6 +224,7 @@ function techCostRatesOn() {
 function standardLaborMinutesFor(serviceType) {
   const name = String(serviceType || '');
   if (JOB_COST_STANDARD.excluded.test(name)) return null;
+  if (/\binspection\b/i.test(name) && !/\bwdo\b|wood[- ]destroying/i.test(name)) return null;
   const rule = JOB_COST_STANDARD.rules.find((r) => r.pattern.test(name));
   return rule ? rule.minutes : null;
 }

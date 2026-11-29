@@ -92,8 +92,8 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
     id: 'svc-1',
     customer_id: 'cust-1',
     technician_id: 'tech-1',
-    // A specialty name has no standard minutes (job-costing.js JOB_COST_STANDARD), so these cases keep pinning the measured labor paths.
-    service_type: 'Quarterly Termite Monitoring',
+    // An unstandardized specialty name has no standard minutes (job-costing.js JOB_COST_STANDARD), so these cases keep pinning the measured labor paths.
+    service_type: 'Wildlife Exclusion',
     scheduled_date: '2026-06-20',
     status: 'completed',
     estimated_price: 129,

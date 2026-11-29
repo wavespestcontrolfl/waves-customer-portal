@@ -4,6 +4,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { costLineFromUsage } = require('../services/product-costing');
+const { resolveConfiguredLaborRate } = require('../services/labor-rate');
 const { BED_BUG, TERMITE } = require('../services/pricing-engine/constants');
 const { costPlusListKnobError } = require('../services/pricing-engine/lawn-cost-plus-knobs');
 
@@ -1303,8 +1304,11 @@ router.post('/margin-check', async (req, res) => {
       return res.json({ error: 'Pricing engine not available', services: [] });
     }
 
-    const GLOBAL = pricingEngine.constants?.GLOBAL || { LABOR_RATE: 35, DRIVE_TIME: 20 };
-    const laborRate = GLOBAL.LABOR_RATE || 35;
+    if (typeof pricingEngine.needsSync === 'function' && pricingEngine.needsSync()) {
+      try { await pricingEngine.syncConstantsFromDB(db); } catch { /* fall through to configured rate */ }
+    }
+    const GLOBAL = pricingEngine.constants?.GLOBAL || { DRIVE_TIME: 20 };
+    const laborRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
     const driveMin = GLOBAL.DRIVE_TIME || 20;
     const driveCost = laborRate * driveMin / 60;
     // Fully-allocated COGS per POLICY.md's MARGIN_FLOOR definition: labor +
