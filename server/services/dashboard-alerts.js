@@ -213,20 +213,16 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
   } catch (err) { failures.push({ id: 'service_requests_new' }); logger.error(`[dashboard-alerts] service_requests_new: ${err.message}`); }
 }
 
-// Member-backed standing alerts derive their SLA anchor from the oldest CURRENT
-// member row (so a continuously nonempty queue never inherits a stale first_seen_at
-// from long-cleared rows, and works before the first cron pass). Aggregate-only
-// alerts without member rows fall back to dashboard_alert_state.first_seen_at.
+// Creation-anchored member queues derive their SLA anchor from the oldest
+// current member's created_at (so a continuously nonempty queue never inherits
+// a stale first_seen_at from cleared rows). Window-entry, composite-key, and
+// count-only alerts (e.g. estimates_expiring, closeout_gaps_today,
+// payments_failed_today) use dashboard_alert_state.first_seen_at — the moment
+// the condition entered the active queue.
 const MEMBER_ANCHOR_TABLE = Object.freeze({
   leads_awaiting_contact: 'leads',
-  leads_unattributed_7d: 'leads',
-  builder_warranty_expiring: 'leads',
   estimate_drafts_unsent: 'estimates',
-  estimates_expiring: 'estimates',
   stale_draft_invoices: 'invoices',
-  payments_failed_today: 'payments',
-  calls_unmapped_today: 'call_log',
-  closeout_gaps_today: 'scheduled_services',
 });
 
 async function oldestMemberCreatedAt(table, memberIds) {
@@ -247,7 +243,7 @@ async function attachStandingAnchors(alerts) {
       if (ts) a.oldestCreatedAt = ts;
     }
   }
-  const stillMissing = alerts.filter((a) => !a.oldestCreatedAt && !MEMBER_ANCHOR_TABLE[a.id]).map((a) => a.id);
+  const stillMissing = alerts.filter((a) => !a.oldestCreatedAt).map((a) => a.id);
   if (!stillMissing.length) return;
   try {
     const rows = (await db('dashboard_alert_state').whereIn('alert_id', stillMissing).select('alert_id', 'first_seen_at')) || [];
