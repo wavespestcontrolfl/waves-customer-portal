@@ -14,9 +14,6 @@ vi.mock("./AutoDispatchPage", () => ({ default: () => <div>Auto-Dispatch workspa
 vi.mock("./AgentOpsPage", () => ({
   default: () => <div>Overview workspace</div>,
 }));
-vi.mock("./AgentDecisionsPage", () => ({
-  default: () => <div>Decisions workspace</div>,
-}));
 vi.mock("./AgentShadowDraftsPage", () => ({
   default: () => <div>Shadow workspace</div>,
 }));
@@ -149,11 +146,11 @@ describe("AgentsHubPage Hygiene tab (GATE_DATA_HYGIENE_UI)", () => {
   });
 
   it.each([
-    [{}, "xl:grid-cols-6"],
-    [{ hygiene: true }, "xl:grid-cols-7"],
-    [{ hygiene: true, typed: true }, "xl:grid-cols-8"],
-    [{ hygiene: true, typed: true, queue: true }, "xl:grid-cols-9"],
-    [{ typed: true }, "xl:grid-cols-7"],
+    [{}, "xl:grid-cols-5"],
+    [{ hygiene: true }, "xl:grid-cols-6"],
+    [{ hygiene: true, typed: true }, "xl:grid-cols-7"],
+    [{ hygiene: true, typed: true, queue: true }, "xl:grid-cols-8"],
+    [{ typed: true }, "xl:grid-cols-6"],
   ])("keeps the tab grid valid for probe %j", async (features, cols) => {
     adminFetch.mockImplementation(async (path) => {
       if (path === "/admin/agents/control/hub") return { ...HUB, features };
@@ -169,17 +166,18 @@ describe("AgentsHubPage Hygiene tab (GATE_DATA_HYGIENE_UI)", () => {
 });
 
 describe("AgentsHubPage usage reporting", () => {
-  it("reports the rendered fallback for an invalid ?tab=, never the raw value", () => {
-    renderHub("/admin/agents?tab=typo");
+  it("reports the rendered fallback for an invalid ?tab= or retired ?tab=decisions, never the raw value", () => {
+    renderHub("/admin/agents?tab=decisions");
 
     expect(screen.getByText("Overview workspace")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Decisions" })).toBeNull();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",
       search: "?tab=overview",
       authoritative: true,
     });
     expect(trackAdminPageView).not.toHaveBeenCalledWith(
-      expect.objectContaining({ search: "?tab=typo" }),
+      expect.objectContaining({ search: "?tab=decisions" }),
     );
   });
 

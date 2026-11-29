@@ -150,7 +150,7 @@ describe('notification copy follows the admin notification rule', () => {
     const confirmed = { ...dated, due_confirmed: true, needs_date_confirmation: true };
     for (const { spec } of [addendumSpec(confirmed, email), reminderSpec(confirmed, '7d'), reminderSpec(confirmed, '2d')]) {
       expect(() => composeAdminAlert(spec)).not.toThrow();
-      expect(spec.link).toBe(`/admin/bid-desk?bid=${confirmed.id}`);
+      expect(spec.link).toBe(`/admin/bids?bid=${confirmed.id}`);
       expect(spec.severity).toBe('needs-you');
     }
     expect(addendumSpec(confirmed, email).detail).toBe('Addendum on Sample Ridge Residences: confirm the due date');
@@ -222,6 +222,7 @@ describe('notOurWork (owner 2026-10-29: we do not mow)', () => {
     'Janitorial Services',
     'Irrigation Repair Annual Contract',
     'Landscape Maintenance Services',
+    'Landscape Management Services to DOS Historic Sites',
   ])('%s is not our work', (title) => {
     expect(notOurWork(title)).toBe(true);
   });
@@ -244,6 +245,7 @@ describe('notOurWork (owner 2026-10-29: we do not mow)', () => {
     'Lawn Maintenance with Mole-Cricket Bait',
     'Lot Clearing and Vegetation-Control',
     'Landscape Maintenance and Turf-Treatment',
+    'Landscape Management and Pest Control',
   ])('%s is kept', (title) => {
     expect(notOurWork(title)).toBe(false);
   });

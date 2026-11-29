@@ -69,7 +69,10 @@ describe("MorePage — the mobile Settings tab", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Operations', exact: true }));
     expect(screen.getByRole('link', { name: 'Assessments', exact: true })).toHaveAttribute('href', '/admin/lawn-assessments?tab=field');
     expect(screen.getByRole('link', { name: 'Health', exact: true })).toHaveAttribute('href', '/admin/tool-health');
-    expect(screen.getByRole('link', { name: 'Features', exact: true })).toHaveAttribute('href', '/admin/_design-system/flags');
+    expect(screen.getByRole('link', { name: 'UI flags', exact: true })).toHaveAttribute('href', '/admin/_design-system/flags');
+    expect(screen.getByRole('link', { name: 'Feature gates', exact: true })).toHaveAttribute('href', '/admin/settings?tab=gates');
+    expect(screen.getByRole('link', { name: 'Operating costs', exact: true })).toHaveAttribute('href', '/admin/settings?tab=operating-costs');
+    expect(screen.getByRole('link', { name: 'Pest pressure', exact: true })).toHaveAttribute('href', '/admin/settings/pest-pressure');
     expect(screen.getByRole('link', { name: 'Account', exact: true })).toHaveAttribute('href', '/admin/settings?tab=general');
     expect(screen.getByRole('link', { name: 'Agents', exact: true })).toHaveAttribute('href', '/admin/agents');
   });
@@ -99,7 +102,10 @@ describe("MorePage — the mobile Settings tab", () => {
     // …and there is no single "Settings" row pointing at a second index page.
     expect(screen.queryByRole("link", { name: /^Settings$/ })).not.toBeInTheDocument();
     // Standalone leaves that only the old mobile Settings index linked survive…
-    expect(screen.getByRole("link", { name: /Features/ })).toHaveAttribute("href", "/admin/_design-system/flags");
+    expect(screen.getByRole("link", { name: /UI flags/ })).toHaveAttribute("href", "/admin/_design-system/flags");
+    expect(screen.getByRole("link", { name: /Feature gates/ })).toHaveAttribute("href", "/admin/settings?tab=gates");
+    expect(screen.getByRole("link", { name: /Operating costs/ })).toHaveAttribute("href", "/admin/settings?tab=operating-costs");
+    expect(screen.getByRole("link", { name: /Pest pressure/ })).toHaveAttribute("href", "/admin/settings/pest-pressure");
     // …while destinations already in the Workspaces list are not repeated: the
     // Billing row opens Invoices, and its group lists only the other pages.
     fireEvent.click(screen.getByRole("button", { name: "Expand Billing", exact: true }));
@@ -128,6 +134,56 @@ describe("MorePage — the mobile Settings tab", () => {
     expect(screen.getByRole("link", { name: /^Account$/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Blackouts/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Targets/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Feature gates/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Operating costs/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Pest pressure/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /UI flags/ })).not.toBeInTheDocument();
+  });
+
+  it("posts /admin/auth/logout and unsubscribes Web Push BEFORE clearing token, and survives a rejected refetchFlags()", async () => {
+    const { refetchFlags } = await import("../../hooks/useFeatureFlag");
+    refetchFlags.mockRejectedValueOnce(new Error("offline"));
+    const unsubscribe = vi.fn(async () => true);
+    const prevSw = navigator.serviceWorker;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn(async () => ({
+          pushManager: { getSubscription: async () => ({ endpoint: "https://push.example/mobile", unsubscribe }) },
+        })),
+      },
+    });
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem("waves_admin_token", "mobile-jwt");
+    try {
+      renderMore();
+      fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+      expect(screen.getByText("Signed out")).toBeInTheDocument();
+      expect(localStorage.getItem("waves_admin_token")).toBeNull();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/admin/auth/logout",
+        expect.objectContaining({
+          method: "POST",
+          keepalive: true,
+          headers: expect.objectContaining({ Authorization: "Bearer mobile-jwt" }),
+        }),
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/admin/push/unsubscribe",
+        expect.objectContaining({
+          method: "POST",
+          keepalive: true,
+          headers: expect.objectContaining({ Authorization: "Bearer mobile-jwt" }),
+          body: JSON.stringify({ endpoint: "https://push.example/mobile" }),
+        }),
+      );
+      expect(unsubscribe).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: prevSw });
+      vi.unstubAllGlobals();
+    }
   });
 
   it("clears Email recovery and pending callbacks when signing out on mobile", () => {

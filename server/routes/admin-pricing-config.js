@@ -4,7 +4,15 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { costLineFromUsage } = require('../services/product-costing');
+const { resolveConfiguredLaborRate } = require('../services/labor-rate');
 const { BED_BUG, TERMITE } = require('../services/pricing-engine/constants');
+
+async function resolveMarginCheckLaborRate(pricingEngine) {
+  if (typeof pricingEngine.needsSync === 'function' && pricingEngine.needsSync()) {
+    try { await pricingEngine.syncConstantsFromDB(db); } catch { /* fall through to configured rate */ }
+  }
+  return resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+}
 const { costPlusListKnobError } = require('../services/pricing-engine/lawn-cost-plus-knobs');
 
 // Reads and the calculators (margin-check / estimate / quick-quote) stay
@@ -303,7 +311,7 @@ function validatePricingConfigData(configKey, data, oldConfig) {
   const isPositive = (v) => Number.isFinite(num(v)) && num(v) > 0;
   const isNonNegative = (v) => Number.isFinite(num(v)) && num(v) >= 0;
 
-  // lawn_pricing_v2.costPlusList (GATE_LAWN_COST_PLUS_LIST knobs) is checked on
+  // lawn_pricing_v2.costPlusList (saved-quote replay knobs) is checked on
   // its own, ahead of the key-specific chain below, so a sibling key (such as
   // bermudaSuppression) in the same save can never skip it. One validator with
   // the pricer: a save that passes here prices.
@@ -789,7 +797,7 @@ async function ensureTable() {
       // Display only (pestVisitCostModel prices the visit). As on main, direct_service_cost is the two concentrates plus on-site labor
       // (4.87 + 0.97 + 11.67), and fully_allocated_cost adds the surfactant and the drive labor (+ 0.50 + 11.67). The bifenthrin line
       // moved from Talak (1.30) to Crosscheck Plus (0.97), and both totals moved by the same 0.33 (migration 20261119020000).
-      { config_key: 'pest_service_costs', name: 'Pest Service Cost Breakdown', category: 'pest', sort_order: 5, data: JSON.stringify({ chemicals:{ taurus_sc:{ bottle_price:95.00, bottle_oz:78, oz_per_service:4, cost_per_service:4.87 }, crosscheck_plus:{ bottle_price:30.90, bottle_oz:128, oz_per_service:4, cost_per_service:0.97 }, surfactant:{ cost:0.50 }}, labor:{ spray_minutes:10, sweep_minutes:10, total_on_site_minutes:20, rate_per_hour:35, on_site_labor_cost:11.67, drive_minutes:20, drive_labor_cost:11.67 }, direct_service_cost:17.51, fully_allocated_cost:29.68 }), description: 'Per-service cost breakdown including drive time' },
+      { config_key: 'pest_service_costs', name: 'Pest Service Cost Breakdown', category: 'pest', sort_order: 5, data: JSON.stringify({ chemicals:{ taurus_sc:{ bottle_price:86.63, bottle_oz:78, oz_per_service:4, cost_per_service:4.44 }, crosscheck_plus:{ bottle_price:30.90, bottle_oz:128, oz_per_service:4, cost_per_service:0.97 }, surfactant:{ cost:0.50 }}, labor:{ spray_minutes:10, sweep_minutes:10, total_on_site_minutes:20, rate_per_hour:35, on_site_labor_cost:11.67, drive_minutes:20, drive_labor_cost:11.67 }, direct_service_cost:17.08, fully_allocated_cost:29.25 }), description: 'Per-service cost breakdown including drive time' },
       { config_key: 'waveguard_tiers', name: 'WaveGuard Bundle Discounts', category: 'waveguard', sort_order: 10, data: JSON.stringify({ bronze:{min_services:1,discount:0},silver:{min_services:2,discount:0.10},gold:{min_services:3,discount:0.15},platinum:{min_services:4,discount:0.20} }) },
       { config_key: 'waveguard_membership', name: 'WaveGuard Membership Fee', category: 'waveguard', sort_order: 11, data: JSON.stringify({ fee:99, waived_with_prepay:true }) },
       { config_key: 'lawn_st_augustine', name: 'St. Augustine', category: 'lawn', sort_order: 20, data: JSON.stringify([[0,35,45,55,65],[3000,35,45,55,65],[3500,35,45,55,68],[4000,35,45,55,73],[5000,35,45,59,84],[6000,35,46,66,96],[7000,38,50,73,107],[8000,41,55,80,118],[10000,47,64,94,140],[12000,54,73,109,162],[15000,63,86,130,195],[20000,80,108,165,250]]) },
@@ -1303,8 +1311,8 @@ router.post('/margin-check', async (req, res) => {
       return res.json({ error: 'Pricing engine not available', services: [] });
     }
 
-    const GLOBAL = pricingEngine.constants?.GLOBAL || { LABOR_RATE: 35, DRIVE_TIME: 20 };
-    const laborRate = GLOBAL.LABOR_RATE || 35;
+    const GLOBAL = pricingEngine.constants?.GLOBAL || { DRIVE_TIME: 20 };
+    const laborRate = await resolveMarginCheckLaborRate(pricingEngine);
     const driveMin = GLOBAL.DRIVE_TIME || 20;
     const driveCost = laborRate * driveMin / 60;
     // Fully-allocated COGS per POLICY.md's MARGIN_FLOOR definition: labor +
@@ -1545,6 +1553,14 @@ router.get('/:key', async (req, res, next) => {
       // while the gate is on, so gate-off shapes are unchanged.
       ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').cageTwoSizesLive?.() === true
         ? { poolCageTwoSizes: true } : {}),
+      // GATE_BORACARE_ATTIC_V2 (strict 'true', owner 2026-11-28): tells the estimator whether
+      // Bora-Care attic v2 inputs (treatment type, attic peak height, attic difficulty) are live.
+      ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').boraCareAtticV2Live?.() === true
+        ? { boraCareAtticV2: true } : {}),
+      // GATE_ESTIMATOR_NEW_SERVICES_V1 (strict 'true', owner 2026-11-28): exposes standalone Fire Ant,
+      // Tick Control, Restaurant German Roach auto-pricing, and Pre-Drywall 2-ft Borate preset.
+      ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').estimatorNewServicesV1Live?.() === true
+        ? { estimatorNewServicesV1: true } : {}),
       // GATE_EXCLUSION_WHOLE_HOME (strict 'true' like its reader): the estimator's startup read of this row
       // tells it whether to offer the Whole home seal scope. Present only while the gate is on.
       ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').exclusionWholeHomeLive?.() === true

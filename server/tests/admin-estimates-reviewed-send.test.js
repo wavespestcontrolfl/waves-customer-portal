@@ -138,8 +138,15 @@ function dataOf(estimate = row) {
 function estimateDatabase(table) {
   const filters = [];
   const builder = {};
-  const matches = () => (table === 'estimates' ? [row, ...groupRows] : table === 'call_log' ? callRows : [])
-    .filter((candidate) => filters.every((filter) => filter(candidate)));
+  const matches = () => {
+    if (table === 'estimates') return [row, ...groupRows];
+    if (table === 'call_log') return callRows;
+    if (table === 'customer_moves' && dataOf()?.move?.moveId === 'synthetic-move') {
+      return [{ id: 'synthetic-move', status: 'submitted', closed_reason: null, estimate_id: row.id, normalized_address: null }];
+    }
+    return [];
+  };
+  const filteredMatches = () => matches().filter((candidate) => filters.every((filter) => filter(candidate)));
   builder.where = jest.fn((key, value) => {
     if (typeof key === 'function') { key(builder); return builder; }
     for (const [field, expected] of Object.entries(typeof key === 'object' ? key : { [key]: value })) {
@@ -158,11 +165,11 @@ function estimateDatabase(table) {
   for (const method of ['whereRaw', 'orWhereRaw', 'orWhereNotNull', 'forUpdate', 'orderBy', 'limit', 'transacting']) builder[method] = jest.fn(() => builder);
   builder.orWhere = jest.fn((key) => { if (typeof key === 'function') key(builder); return builder; });
   builder.modify = jest.fn((callback) => { callback(builder); return builder; });
-  builder.first = jest.fn(async () => matches().length ? structuredClone(matches()[0]) : null);
-  builder.select = jest.fn(async () => matches().map((candidate) => structuredClone(candidate)));
+  builder.first = jest.fn(async () => filteredMatches().length ? structuredClone(filteredMatches()[0]) : null);
+  builder.select = jest.fn(async () => filteredMatches().map((candidate) => structuredClone(candidate)));
   builder.update = jest.fn(async (patch) => {
     mutations.push({ table, patch });
-    const targets = matches();
+    const targets = filteredMatches();
     if (!targets.length) return 0;
     // Every matched row takes the patch and the affected count comes back,
     // as knex reports it (the grouped delivery claim stamps every
@@ -237,16 +244,6 @@ beforeEach(() => {
 });
 
 describe('commercial bid authoring', () => {
-  test('the disabled gate refuses uploaded forms before parsing or database access', async () => {
-    gateEnvValue.mockReturnValue(false);
-    const layer = router.stack.find((entry) => entry.route?.path === '/:id/proposal/bid-form.pdf');
-    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-    const next = jest.fn();
-    await layer.route.stack[0].handle({}, res, next);
-    expect(res.status).toHaveBeenCalledWith(404);
-    expect(next).not.toHaveBeenCalled();
-    expect(db).not.toHaveBeenCalled();
-  });
   test('an export refuses a stale proposal before PDF generation', async () => {
     const res = await invoke('/:id/proposal/bid-form.pdf', 'post', { options: JSON.stringify({ expectedEditVersion: 'stale' }) });
     expect(res.statusCode).toBe(409);
@@ -264,7 +261,6 @@ describe('commercial bid authoring', () => {
     expect(res.body.error).toMatch(/while preparing the form/);
     expect(mutations).toHaveLength(0);
   });
-  beforeEach(() => gateEnvValue.mockImplementation((key) => key === 'GATE_COMMERCIAL_BID_BUILDER'));
   const proposal = () => ({ enabled: true, buildingUse: 'nonresidential', validThrough: '2099-12-21', buildings: [{ name: 'Synthetic field', lineItems: [{ id: 'application', description: 'Synthetic application', quantity: 25.8, unit: 'acre', unitPrice: 100, frequency: 'one_time' }] }] });
   const costing = { revenueYears: 1, rows: [{ category: 'labor', phase: 'Phase A', description: 'PRIVATE CREW COST', quantity: 40, unit: 'hour', unitCost: 35, occurrences: 4 }] };
   test('the admin proposal read returns private costs beside the normalized customer proposal', async () => {
@@ -682,24 +678,12 @@ describe('commercial bid authoring', () => {
     expect(siblingUpdates).toHaveLength(0);
   });
   test('an older editor omitting validity preserves the saved price hold', async () => {
-    gateEnvValue.mockReturnValue(false);
     row.status = 'draft'; row.estimate_data = { proposal: proposal() };
     const incoming = proposal(); delete incoming.validThrough;
     const res = await invoke('/:id/proposal', 'put', { proposal: incoming });
     expect(res.statusCode).toBe(200);
     expect(dataOf().proposal.validThrough).toBe('2099-12-21');
     expect(row.expires_at.toISOString()).toBe('2099-12-22T04:59:59.999Z');
-  });
-  test('a legacy editor cannot discard saved units by omitting line identifiers while the gate is off', async () => {
-    gateEnvValue.mockReturnValue(false);
-    row.status = 'draft'; row.estimate_data = { proposal: proposal(), proposalCosting: costing };
-    const incoming = proposal();
-    delete incoming.buildings[0].lineItems[0].id;
-    delete incoming.buildings[0].lineItems[0].unit;
-    const res = await invoke('/:id/proposal', 'put', { proposal: incoming });
-    expect(res.statusCode).toBe(409);
-    expect(mutations).toHaveLength(0);
-    expect(dataOf().proposal.buildings[0].lineItems[0].unit).toBe('acre');
   });
   test.each([
     ['draft', null, null, null], ['expired', null, null, null],
@@ -713,19 +697,6 @@ describe('commercial bid authoring', () => {
     expect(res.statusCode).toBe(200);
     expect(row.expires_at?.toISOString() ?? null).toBe(expected);
     if (!sentAt && !scheduledAt) expect(row.status).toBe('draft');
-  });
-  test.each(['validity', 'costing', 'unit'])('the disabled gate refuses new %s from a stale editor without changing the saved bid', async (field) => {
-    row.status = 'draft'; row.estimate_data = { proposal: proposal(), proposalCosting: costing };
-    const body = { proposal: proposal() };
-    if (field === 'validity') body.proposal.validThrough = null;
-    if (field === 'costing') body.projectCosting = { ...costing, rows: [] };
-    if (field === 'unit') body.proposal.buildings[0].lineItems[0].unit = 'sqft';
-    gateEnvValue.mockReturnValue(false);
-    const res = await invoke('/:id/proposal', 'put', body);
-    expect(res.statusCode).toBe(409);
-    expect(res.body.error).toMatch(/Bid authoring is currently disabled/);
-    expect(mutations).toHaveLength(0);
-    expect(dataOf()).toEqual({ proposal: proposal(), proposalCosting: costing });
   });
   test('an expired fixed bid can be explicitly revised and its expiry disposition is cleared', async () => {
     row.status = 'expired'; row.sent_at = new Date('2026-01-01T12:00:00Z');
@@ -905,7 +876,6 @@ describe('group publication navigation', () => {
     expect(buildPricingBundle.mock.calls.filter(([estimate]) => estimate.id === sibling.id)).toHaveLength(3);
     expect(require('../services/logger').warn).toHaveBeenCalledWith(expect.stringContaining('live-sibling group reconciliation failed'));
 
-    gateEnvValue.mockImplementation((key) => key === 'GATE_COMMERCIAL_BID_BUILDER');
     const saved = await invoke('/:id/proposal', 'put', { proposal: {
       enabled: true, buildingUse: 'nonresidential', validThrough: '2099-12-31', buildings: [{ name: 'Synthetic building',
         lineItems: [{ id: 'synthetic-line', quantity: 1, unitPrice: 100, frequency: 'one_time' }] }],
@@ -936,7 +906,6 @@ describe('group publication navigation', () => {
     expect(dataOf(older).groupLinkViewableThrough).toBeUndefined();
     expect(require('../services/logger').warn).toHaveBeenCalledWith(expect.stringContaining('live-sibling group reconciliation failed'));
 
-    gateEnvValue.mockImplementation((key) => key === 'GATE_COMMERCIAL_BID_BUILDER');
     const shortened = await invoke('/:id/proposal', 'put', { proposal: { ...authoredProposal, validThrough: '2099-12-21' } });
     expect(shortened.statusCode).toBe(200);
     expect(row.expires_at.toISOString()).toBe('2099-12-22T04:59:59.999Z');

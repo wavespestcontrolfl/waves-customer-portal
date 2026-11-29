@@ -26,7 +26,7 @@ const {
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
 const { loadPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
-const { mediaFromOutboundAttachments, signMediaForClient } = require('../services/sms-media');
+const { resolveVerifiedOutboundAttachments, signMediaForClient } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -73,6 +73,43 @@ async function technicianCustomerGuard(req, res, customerId) {
     return false;
   }
   return true;
+}
+
+// Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
+// read billing, invoice, payment, autopay, dunning, or card-credential SMS in
+// Communications -> Log. SQL filters before pagination/search; JS provides
+// defense-in-depth for PANs/card credentials, financial checks, and billing phrasing
+// without hiding operational requests ("check the bait station", "sent a photo").
+const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
+const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
+const TECH_HIDDEN_BILLING_TYPE_JS_RE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
+const TECH_HIDDEN_BILLING_EXTRA_JS_RE = /\b(?:auto[- ]?pay|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+const TECH_HIDDEN_FOREIGN_BILLING_RE = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
+
+function applyTechnicianBillingSmsFilter(query, req) {
+  if (!isTechnicianRequest(req)) return query;
+  const { hidePayerHoldsFromNonAdmin } = require('../services/payer-invoice-sms');
+  return hidePayerHoldsFromNonAdmin(query, req, 'messages.message_type')
+    .whereRaw("COALESCE(messages.message_type, '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
+    .whereRaw("COALESCE(messages.metadata->>'original_message_type', '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
+    .whereRaw("COALESCE(messages.metadata->>'billingDeliveryCategory', '') = ''")
+    .whereRaw("COALESCE(messages.body, '') !~* ?", [TECH_HIDDEN_BILLING_BODY_RE]);
+}
+
+function isTechnicianHiddenBillingMessage(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  if (TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(row?.message_type || ''))
+    || TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(meta.original_message_type || ''))) {
+    return true;
+  }
+  if (meta.billingDeliveryCategory) return true;
+  const body = String(row?.body || '');
+  if (!body) return false;
+  const { hasMoneyWords, hasCardCredentials } = require('../services/tech-visit-texts');
+  return hasMoneyWords(body)
+    || hasCardCredentials(body)
+    || TECH_HIDDEN_BILLING_EXTRA_JS_RE.test(body)
+    || TECH_HIDDEN_FOREIGN_BILLING_RE.test(body);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -548,8 +585,16 @@ async function sendSmsHandler(req, res, next) {
     let outreachLeadId = null;
     reviewRequestEmail = req.body.reviewRequestEmail === true;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
-    const cleanMediaUrls = Array.isArray(mediaUrls) ? mediaUrls.filter((u) => typeof u === 'string' && u.trim()) : [];
-    const media = mediaFromOutboundAttachments(mediaAttachments, cleanMediaUrls);
+    const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
+    const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
+    if (hasRawMediaUrls && rawAttachments.length === 0) {
+      return res.status(400).json({ error: 'Raw mediaUrls are not supported; upload attachments via /attach' });
+    }
+    const resolvedMedia = await resolveVerifiedOutboundAttachments(rawAttachments);
+    if (resolvedMedia.error) {
+      return res.status(resolvedMedia.status || 400).json({ error: resolvedMedia.error });
+    }
+    const { media, mediaUrls: verifiedMediaUrls } = resolvedMedia;
     if (!to || (!cleanBody && media.length === 0)) {
       return res.status(400).json({ error: 'to and body or media required' });
     }
@@ -594,6 +639,9 @@ async function sendSmsHandler(req, res, next) {
     // recruiting row behind it is explicit customer context and keeps the
     // ordinary path (Codex r16 P1).
     const recruitingContext = await recruitingReplyContext(replyToMessageId, to);
+    if (recruitingContext?.conflict) {
+      return res.status(409).json({ error: recruitingContext.error, code: 'RECRUITING_PHONE_MISMATCH' });
+    }
     if (recruitingContext || (!trustedCustomerId && await isRecruitingPhone(to, undefined, { activeOnly: true }))) {
       // Bar only: this branch SENDS (RecruitingComms.sendOwnerReply) before any draft verification, claim or pin, and it settles
       // no Agent Review decision. An Agent Review draft never goes out on an applicant thread: refused before any send or write.
@@ -1355,8 +1403,8 @@ async function sendSmsHandler(req, res, next) {
         agentDraft: verifiedAgentDraft || undefined,
         suggestedReply: verifiedAgentDraft || undefined,
         fromNumber: providerCoordinationFromNumber || fromNumber || homeLineSender || undefined,
-        mediaUrls: cleanMediaUrls.length ? cleanMediaUrls : undefined,
-        allowMediaUrls: cleanMediaUrls.length > 0,
+        mediaUrls: verifiedMediaUrls.length ? verifiedMediaUrls : undefined,
+        allowMediaUrls: verifiedMediaUrls.length > 0,
         media,
         // Operator hand-typed (or edited) this body in the Comms composer —
         // exempt it from the stale-month guard so an intentional reference to
@@ -2154,9 +2202,9 @@ async function callHandler(req, res, next) {
     // whether the UI linked the commitment (card) or the source call (the
     // existing Call Log action). Pre-policy attempts keep the legacy proof.
     // Who placed it, from the verified session, never the body: the callback
-    // spam settlement (GATE_CALLBACK_SPAM_CLOSES_PARENT) closes a voicemail's
-    // admin triage cards only on a callback an ADMIN placed, so a technician
-    // who can reach this route cannot settle admin review through it.
+    // spam settlement closes a voicemail's admin triage cards only on a
+    // callback an ADMIN placed, so a technician who can reach this route
+    // cannot settle admin review through it.
     const placedBy = { placed_by: req.technicianId, placed_by_role: req.techRole };
     // A commitment callback carries BOTH links: relatedCallId is set from the
     // promise row (authoritative, never the body) once it is locked below, so
@@ -2323,7 +2371,7 @@ async function callHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/call', callHandler);
+router.post('/call', requireAdmin, callHandler);
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).
@@ -2397,17 +2445,25 @@ router.get('/log', async (req, res, next) => {
     // owner-only — see utils/recruiting-thread-scope.js.
     query = hideRecruitingThreadsFromNonAdmin(query, req);
     // A technician's inbox is their own customers' threads only; unknown-sender
-    // threads (no customer behind them) are office work.
-    if (isTechnicianRequest(req)) query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
+    // threads (no customer behind them) and billing/money SMS are office work.
+    if (isTechnicianRequest(req)) {
+      query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
+      query = applyTechnicianBillingSmsFilter(query, req);
+    }
 
-    // Exclude internal admin phone messages from either side of the conversation.
+    // Exclude internal admin phone messages from either side of the conversation,
+    // including resolved addresses from sms_log / message metadata when
+    // conversations.our_endpoint_id or contact_phone is NULL.
     for (const phone of ADMIN_PHONES) {
       query = query
-        .whereNot('conversations.our_endpoint_id', phone)
+        .where(b => b.whereNot('conversations.our_endpoint_id', phone)
+          .orWhereNull('conversations.our_endpoint_id'))
         .where(b => b.whereNot('conversations.contact_phone', phone)
           .orWhereNull('conversations.contact_phone'))
         .where(b => b.whereNot('customers.phone', phone)
-          .orWhereNull('customers.phone'));
+          .orWhereNull('customers.phone'))
+        .whereRaw(`COALESCE(${addressProjection.endpointSql}, '') <> ?`, [phone])
+        .whereRaw(`COALESCE(${addressProjection.contactPhoneSql}, '') <> ?`, [phone]);
     }
 
     // Exact contact match for a lead that has no customer record yet. Never
@@ -2499,7 +2555,8 @@ router.get('/log', async (req, res, next) => {
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
       ? await filtered.where('messages.twilio_sid', anchorSid).first()
       : null;
-    const rows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const rawRows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
       if (priorOutboundBodies.has(String(row.id))) {
@@ -2811,6 +2868,19 @@ router.post('/messages/:id/like', async (req, res, next) => {
     if (reply.status >= 300) return res.status(reply.status).json(reply.json);
     // A suppressed send answers 200 with nothing delivered.
     if (verdict === 'not_sent') return res.status(422).json({ error: 'The thumbs-up was not sent, so the text has no like.' });
+    try {
+      const { markInboundSmsRead } = require('../services/inbound-sms-read');
+      const readBefore = target.createdAt ? new Date(target.createdAt) : new Date();
+      await markInboundSmsRead({
+        messageIds: [target.id],
+        conversationIds: target.conversationId ? [target.conversationId] : [],
+        readBefore,
+        adminUserId: req.technicianId,
+        role: req.techRole,
+      });
+    } catch (readErr) {
+      logger.warn('[communications] marking liked SMS read failed', { code: readErr?.code || 'unknown' });
+    }
     return res.json({ success: true, officeLike: officeLike.officeLikeForClient({ office_like: { ...claim, status: verdict } }) });
   } catch (err) { next(err); }
 });
@@ -2830,21 +2900,36 @@ function officeLikeSendVerdict(reply, err = null) {
 // GET /api/admin/communications/stats — channel analytics
 router.get('/stats', requireAdmin, async (req, res, next) => {
   try {
-    const som = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
+    const { parseETDateTime } = require('../utils/datetime-et');
+    const { year, month } = etParts(new Date());
+    const som = parseETDateTime(`${year}-${String(month).padStart(2, '0')}-01T00:00:00`).toISOString();
 
-    // Read from unified messages joined to conversations so we can filter
-    // out internal-admin-phone traffic on either endpoint side.
+    // Read from unified messages joined to conversations + linked sms_log so we
+    // filter out internal-admin-phone traffic using the exact same resolved
+    // addresses as /log (including rows identified solely by sms_log).
+    const statsLegacyLinkSql = canonicalSmsLegacyLinkSql({
+      messageAlias: 'messages', conversationAlias: 'conversations',
+    });
+    const statsAddressProjection = canonicalSmsAddressProjectionSql({
+      messageAlias: 'messages', conversationAlias: 'conversations',
+      customerAlias: 'customers', legacyAlias: 'sms_response',
+    });
     const baseSms = () => db('messages')
       .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
       .leftJoin('customers', 'conversations.customer_id', 'customers.id')
+      .joinRaw(`LEFT JOIN LATERAL (
+        ${statsLegacyLinkSql}
+      ) sms_response ON true`)
       .where('messages.channel', 'sms')
       .where('messages.created_at', '>=', som);
 
     const excludeAdmin = (q) => {
       for (const phone of ADMIN_PHONES) {
-        q = q.whereNot('conversations.our_endpoint_id', phone)
+        q = q.where(b => b.whereNot('conversations.our_endpoint_id', phone).orWhereNull('conversations.our_endpoint_id'))
           .where(b => b.whereNot('conversations.contact_phone', phone).orWhereNull('conversations.contact_phone'))
-          .where(b => b.whereNot('customers.phone', phone).orWhereNull('customers.phone'));
+          .where(b => b.whereNot('customers.phone', phone).orWhereNull('customers.phone'))
+          .whereRaw(`COALESCE(${statsAddressProjection.endpointSql}, '') <> ?`, [phone])
+          .whereRaw(`COALESCE(${statsAddressProjection.contactPhoneSql}, '') <> ?`, [phone]);
       }
       return q;
     };
@@ -3628,12 +3713,12 @@ async function emailReviewAskNow(primaryId) {
     const error = EMAIL_LEG_REASONS[copy?.reason] || 'Review request email could not be sent';
     return { status: 409, body: { error, outcome: 'blocked', reason: copy?.reason || null } };
   }
-  const ask = await ReviewService.sendGatedAsk({ customerId: primaryId, channel: 'email', triggeredBy: 'admin', strictChannel: true });
+  const ask = await ReviewService.sendGatedAsk({ customerId: primaryId, channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true });
   if (ask.outcome === 'sent') {
     const firstName = await emailContactFirstName(primaryId);
     return { status: 200, body: { kind: 'review_request', channel: 'email', sent: true, requestId: ask.requestId, firstName } };
   }
-  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY'].includes(ask.code)) {
+  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY', 'REVIEW_SEND_UNRESOLVED'].includes(ask.code)) {
     return { status: ask.httpStatus || 409, body: { error: ask.reason, outcome: 'blocked', code: ask.code, nextAllowedAt: ask.nextAllowedAt } };
   }
   const outcomeReasons = {
@@ -4338,8 +4423,8 @@ router.post('/schedule-sms', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/communications/scheduled — list scheduled messages
-router.get('/scheduled', async (req, res, next) => {
+// GET /api/admin/communications/scheduled — list scheduled messages (admin-only)
+router.get('/scheduled', requireAdmin, async (req, res, next) => {
   try {
     // Queued recruiting texts carry the bearer interview link — owner-only
     // (utils/recruiting-thread-scope.js), same as every other reader.
@@ -4370,11 +4455,35 @@ async function recruitingReplyContext(messageId, to) {
   if (!messageId || typeof messageId !== 'string') return null;
   const row = await db('messages')
     .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
+    .leftJoin('customers', 'conversations.customer_id', 'customers.id')
+    .leftJoin('job_applications', function joinApp() {
+      this.on(db.raw("job_applications.id::text = messages.metadata->>'job_application_id'"));
+    })
     .where('messages.id', messageId)
-    .first('messages.message_type', 'messages.metadata', 'conversations.contact_phone', 'conversations.our_endpoint_id');
+    .first(
+      'messages.message_type',
+      'messages.metadata',
+      'conversations.contact_phone',
+      'customers.phone as customer_phone',
+      db.raw("job_applications.contact_snapshot->>'phone' as application_phone"),
+      'conversations.our_endpoint_id',
+    );
   if (!row || !isRecruitingMessageType(row.message_type)) return null;
-  const rowPhone = normalizePhone(row.contact_phone);
-  if (!rowPhone || rowPhone !== normalizePhone(to)) return null;
+  const normalizedTo = normalizePhone(to);
+  const rowPhone = normalizePhone(row.contact_phone || row.customer_phone);
+  if (!normalizedTo || !rowPhone || rowPhone !== normalizedTo) return null;
+  // When contact_phone is null (customer-linked thread) or an application snapshot
+  // phone exists, verify the application's actual delivery phone matches `to` so
+  // sendOwnerReply can never deliver to a different phone after a profile edit.
+  // Return a conflict instead of null so callers refuse with 409 rather than
+  // falling through to the customer SMS pipeline when a customerId is present.
+  const appPhone = normalizePhone(row.application_phone);
+  if ((appPhone && appPhone !== normalizedTo) || (!row.contact_phone && !appPhone)) {
+    return {
+      conflict: true,
+      error: "This applicant's phone number changed — refresh the thread or reply from the recruiting queue.",
+    };
+  }
   const meta = parseJson(row.metadata, {});
   return { applicationId: meta.job_application_id || null, ourEndpointId: row.our_endpoint_id || null };
 }
@@ -4397,7 +4506,7 @@ async function recruitingReplyContext(messageId, to) {
 // cleanup and would strand its state, exactly like the Intelligence Bar's
 // cancel_queued_message already refuses to. Recruiting texts and
 // Agent-Review-linked rows are unaffected (the writer reconciles both).
-router.delete('/scheduled/:id', async (req, res, next) => {
+router.delete('/scheduled/:id', requireAdmin, async (req, res, next) => {
   try {
     const result = await cancelScheduledSmsRow({
       id: req.params.id, techRole: req.techRole, technicianId: req.technicianId, refuseWorkflowOwned: true,
@@ -4419,19 +4528,41 @@ router.delete('/scheduled/:id', async (req, res, next) => {
  * the call-disposition-as-spam flow. Surfaced here so the SMS inbox can block
  * without routing through the calls tab. */
 
-// Block list role rule (owner 2026-10-02): any staff login may READ the list
-// (the SMS tab filters and labels blocked threads from it); only an admin may
-// block or unblock — unblocking releases that number's held texts.
+// Block list role rule (updated owner 2026-11-29): admins read the full
+// company list (with reason); technicians only see blocked numbers that match
+// a customer on their own route (without admin reason), never unrelated
+// company-wide spam/office numbers. Only an admin may block or unblock.
 // GET /api/admin/communications/blocked-numbers — list + set for client-side filter
 router.get('/blocked-numbers', async (req, res, next) => {
   try {
-    const rows = await db('blocked_numbers').orderBy('blocked_at', 'desc');
+    let query = db('blocked_numbers');
+    if (isTechnicianRequest(req)) {
+      const scopedCustomers = technicianCustomerIdsSubquery(req, db);
+      query = query
+        .whereRaw("length(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g')) >= 10")
+        .where(function scopeBlockedToTechRoute() {
+          this.whereExists(function matchCustomerPhone() {
+            this.select(1)
+              .from('customers')
+              .whereIn('customers.id', scopedCustomers)
+              .whereRaw("length(regexp_replace(COALESCE(customers.phone, ''), '[^0-9]', '', 'g')) >= 10")
+              .whereRaw("RIGHT(regexp_replace(COALESCE(customers.phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g'), 10)");
+          }).orWhereExists(function matchConversationPhone() {
+            this.select(1)
+              .from('conversations')
+              .whereIn('conversations.customer_id', scopedCustomers)
+              .whereRaw("length(regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g')) >= 10")
+              .whereRaw("RIGHT(regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g'), 10)");
+          });
+        });
+    }
+    const rows = await query.orderBy('blocked_at', 'desc');
     res.json({
       numbers: rows.map(r => ({
         number: r.number,
         blockType: r.block_type,
-        // A technician learns that a number is blocked, not why: the reason an
-        // admin typed is office-only.
+        // A technician learns that a route-scoped number is blocked, not why:
+        // the reason an admin typed is office-only.
         ...(req.techRole === 'admin' ? { reason: r.reason } : {}),
         autoBlocked: !!r.auto_blocked,
         blockedAt: r.blocked_at,
@@ -4544,7 +4675,7 @@ router.delete('/spam-senders/:number', requireAdmin, async (req, res, next) => {
 
 // GET /api/admin/communications/compliance-export
 // Query: customerId?, phone?, days?, format=json|csv
-router.get('/compliance-export', async (req, res, next) => {
+router.get('/compliance-export', requireAdmin, async (req, res, next) => {
   try {
     const days = Math.min(Math.max(parsePositiveInt(req.query.days) || 90, 1), 730);
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
@@ -4655,7 +4786,7 @@ router.get('/compliance-export', async (req, res, next) => {
 });
 
 // GET /api/admin/communications/template-performance?days=30
-router.get('/template-performance', async (req, res, next) => {
+router.get('/template-performance', requireAdmin, async (req, res, next) => {
   try {
     const days = Math.min(Math.max(parsePositiveInt(req.query.days) || 30, 1), 365);
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
@@ -4699,7 +4830,7 @@ router.get('/template-performance', async (req, res, next) => {
 
 // POST /api/admin/communications/contact-compliance-checks
 // Manual/provider-import scaffold for DNC/RND/line-type results.
-router.post('/contact-compliance-checks', async (req, res, next) => {
+router.post('/contact-compliance-checks', requireAdmin, async (req, res, next) => {
   try {
     const normalized = normalizeCompliancePhone(req.body?.phone);
     if (!normalized) return res.status(400).json({ error: 'valid phone required' });
@@ -4726,7 +4857,7 @@ router.post('/contact-compliance-checks', async (req, res, next) => {
 // gate states, case counts by state, and the last few call outcomes off the
 // collections contact ledger (masked; no PII beyond what the admin bell
 // already shows). Safe with the lane dark — every count is simply zero.
-router.get('/collections-voice-status', async (req, res, next) => {
+router.get('/collections-voice-status', requireAdmin, async (req, res, next) => {
     let queryFailed = null;
   try {
     const { isVoiceLatePaymentEnabled, isPayLinkEnabled, isAutoDialEnabled } = require('../services/collections/outbound-voice/gates');
@@ -5014,3 +5145,4 @@ router._technicianCustomerGuard = technicianCustomerGuard;
 router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
+router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };

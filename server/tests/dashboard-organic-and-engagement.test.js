@@ -5,6 +5,8 @@
  */
 const mockOrganic = jest.fn();
 const mockDashboardTool = jest.fn();
+const mockLoadForecastInput = jest.fn();
+const mockComputeForecast = jest.fn();
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
@@ -113,6 +115,12 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
     jest.doMock('../services/dashboard-organic-traffic', () => ({
       computeOrganicTraffic: (...args) => mockOrganic(...args),
     }));
+    jest.doMock('../services/cash-forecast/load', () => ({
+      loadForecastInput: (...args) => mockLoadForecastInput(...args),
+    }));
+    jest.doMock('../services/cash-forecast/engine', () => ({
+      computeForecast: (...args) => mockComputeForecast(...args),
+    }));
     router = require('../routes/admin-dashboard');
   });
 
@@ -154,5 +162,35 @@ describe('admin-dashboard /organic-traffic and /report-engagement routes', () =>
     expect(ok.status).toBe(200);
     expect(mockDashboardTool).toHaveBeenCalledWith('get_report_engagement', { date_from: '2026-11-01', date_to: '2026-11-26' });
     expect(ok.body.total.open_rate_pct).toBe(62);
+  });
+
+  test('GET /cash-runway enforces requireFullAccess and returns cached forecast summary fields', async () => {
+    const layer = router.stack.find((e) => e.route?.path === '/cash-runway' && e.route?.methods?.get);
+    expect(layer).toBeTruthy();
+    const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
+    expect(layer.route.stack.map((s) => s.handle)).toContain(requireFullAccess);
+
+    mockLoadForecastInput.mockResolvedValueOnce({ balances: {} });
+    mockComputeForecast.mockReturnValueOnce({
+      today: '2026-11-29',
+      window_end: '2027-02-28',
+      opening: { bank_usd: 18500, card_owed_usd: 1100, partial: false },
+      expected_available: true,
+      lowest: {
+        booked: { usd: 14000, week_start: '2026-12-21' },
+        expected: { usd: 16500, week_start: '2026-12-21' },
+      },
+      weeks: [{ week_start: '2026-12-07' }],
+    });
+    const res = await invokeGet('/cash-runway');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      today: '2026-11-29',
+      window_end: '2027-02-28',
+      opening: { bank_usd: 18500, card_owed_usd: 1100, partial: false },
+      expected_available: true,
+    });
+    expect(res.body.weeks).toBeUndefined();
+    expect(typeof res.body.fetched_at).toBe('string');
   });
 });

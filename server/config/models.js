@@ -327,6 +327,11 @@ const DEFAULTS = Object.freeze({
   // claims). Gemini 4 Neon, the model the owner's call archive run listened
   // with. Dark behind GATE_CALL_SOUND_CHECK.
   GEMINI_CALL_SOUND_CHECK: 'gemini-4-neon',
+  // Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: "ok Gemini
+  // 4 Carbon for the truck check", tech-truck-photo-check.js): its own selector off
+  // MODEL_GEMINI_VISION so moving truck checks never widens spend on other photo
+  // lanes. Dark behind GATE_TECH_TRUCK_PHOTO_CHECK.
+  GEMINI_TRUCK_PHOTO_CHECK: 'gemini-4-carbon',
   // App lawn + tree/shrub/palm Photo ID (owner 2026-10-02, "same as pest"):
   // the model for photoIdPlantV2's one Gemini read; set from the 27-photo eval.
   GEMINI_PHOTO_ID_PLANT: 'gemini-3.6-flash',
@@ -499,6 +504,9 @@ const GEMINI_LAWN_ASSESSMENT = process.env.MODEL_GEMINI_LAWN_ASSESSMENT || DEFAU
 // photo-lane change never moves the one audio lane. Its daily spend cap is
 // priced from this model's llm_model_prices row; a model with no row makes no call.
 const GEMINI_CALL_SOUND_CHECK = process.env.MODEL_GEMINI_CALL_SOUND_CHECK || DEFAULTS.GEMINI_CALL_SOUND_CHECK;
+// Payday truck photo check (services/tech-truck-photo-check.js): its own selector
+// off MODEL_GEMINI_VISION so the truck photo lane runs Gemini 4 Carbon independently.
+const GEMINI_TRUCK_PHOTO_CHECK = process.env.MODEL_GEMINI_TRUCK_PHOTO_CHECK || DEFAULTS.GEMINI_TRUCK_PHOTO_CHECK;
 
 // Gemini TEXT drafting — MEASUREMENT-ONLY today: the sealed-eval exam's
 // experimental third leg drafts with it so Gemini can be ranked against the
@@ -606,6 +614,7 @@ const MODEL_CATALOG = {
   'gpt-5.6-luna': { label: 'GPT-5.6 Luna', provider: 'openai', caps: ['text', 'vision'], status: 'current', voice: { reasoning: 'none' } },
   'gpt-5.5': { label: 'GPT-5.5', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-5-mini': { label: 'GPT-5 mini', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
+  'gemini-4-carbon': { label: 'Gemini 4 Carbon', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-3.8-flash': { label: 'Gemini 3.8 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-3.6-flash': { label: 'Gemini 3.6 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-3.5-flash': { label: 'Gemini 3.5 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
@@ -683,6 +692,9 @@ const ROUTES = Object.freeze({
   // fallback: only the Gemini leg of llm/call.js takes audio, and a miss
   // leaves the call without a sound note. Dark behind GATE_CALL_SOUND_CHECK.
   callSoundCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_CALL_SOUND_CHECK }),
+  // Payday truck photo check (owner 2026-11-27, tech-truck-photo-check.js):
+  // Gemini 4 Carbon primary; Claude VISION backs it up in TEXT_POLICIES.truckPhotoCheck.
+  truckPhotoCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_TRUCK_PHOTO_CHECK }),
 });
 
 // Generated-text policies always cross providers. The shared LLM dispatcher
@@ -820,6 +832,23 @@ const TEXT_POLICIES = Object.freeze({
     // Gemini vision first, Claude VISION only when Gemini returns nothing usable. Honors the shared
     // GEMINI_VISION_MODEL override, so one env var moves every Gemini photo lane.
     primary: Object.freeze({ provider: PROVIDER.GEMINI, model: process.env.GEMINI_VISION_MODEL || GEMINI_VISION_BEST }),
+    fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISION }),
+  }),
+  techSnapId: Object.freeze({
+    name: 'techSnapId',
+    // Tech Vision "Snap-to-ID" button (services/tech-snap-id.js, laneId 'tech_snap_id',
+    // GATE_TECH_SNAP_ID): identifies pests, weeds/lawn issues, chemical labels, or gate codes
+    // from one field photo. Same shape as photoCaptions/recapClipPick: Gemini vision first,
+    // Claude VISION fallback only when Gemini misses. Honors GEMINI_VISION_MODEL override.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: process.env.GEMINI_VISION_MODEL || GEMINI_VISION_BEST }),
+    fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISION }),
+  }),
+  truckPhotoCheck: Object.freeze({
+    name: 'truckPhotoCheck',
+    // Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: "ok Gemini 4 Carbon for the truck check").
+    // Dedicated GEMINI_TRUCK_PHOTO_CHECK primary (never moves other photo lanes) with Claude VISION fallback.
+    // Dark behind GATE_TECH_TRUCK_PHOTO_CHECK.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_TRUCK_PHOTO_CHECK }),
     fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: VISION }),
   }),
   lawnVisitAssessment: Object.freeze({
@@ -1010,6 +1039,7 @@ module.exports = {
   GEMINI_PHOTO_ID_PEST,
   GEMINI_LAWN_ASSESSMENT,
   GEMINI_CALL_SOUND_CHECK,
+  GEMINI_TRUCK_PHOTO_CHECK,
   GEMINI_PHOTO_ID_PLANT,
   GEMINI_TEXT_BEST,
   GEMINI_VISION_FALLBACK,

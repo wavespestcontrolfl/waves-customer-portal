@@ -65,19 +65,51 @@ function StubBank({ bank }) {
   </>;
 }
 
-// How the production share of the pay week was worked out: credited production, the bar, what is above it, the rate, the share.
+function excessLineLabel(figures) {
+  const cap = centsToDollars(figures.singleStopCapCents);
+  const rate = figures.singleStopExcessRateBps / 100;
+  const total = Number(figures.singleStopExcessCents || 0);
+  const eligible = figures.singleStopExcessAboveBarCents == null
+    ? total
+    : Number(figures.singleStopExcessAboveBarCents);
+  const towardBar = Math.max(0, total - eligible);
+  if (towardBar <= 0) return `Over ${cap}/stop (${rate}% of ${centsToDollars(eligible)})`;
+  if (eligible <= 0) return `Over ${cap}/stop ($0.00 above bar; ${centsToDollars(towardBar)} toward bar)`;
+  return `Over ${cap}/stop (${rate}% of ${centsToDollars(eligible)} above bar; ${centsToDollars(towardBar)} toward bar)`;
+}
+
+// How the production share of the pay week was worked out: credited production, the bar, what is above it, the rate(s), the share.
 function StubProductionShare({ figures }) {
   if (!figures) return null;
   const barWords = figures.barType === 'per_shift'
     ? `Bar (${figures.shifts} ${figures.shifts === 1 ? 'shift' : 'shifts'})`
     : 'Bar (weekly)';
+  const hasTiers = figures.tier1CapCents != null;
+  const hasExcess = figures.singleStopCapCents != null && Number(figures.singleStopExcessCents) > 0;
   return <>
     <h2 className="field-section-heading">Production share</h2>
     <div className="pay-stub-meta" aria-label="Production share breakdown">
       <StubLine label="Credited production" value={centsToDollars(figures.creditedCents)} />
+      {hasExcess && (
+        <StubLine label="Tiered pool (capped)" value={centsToDollars(figures.pooledCreditedCents)} />
+      )}
       <StubLine label={barWords} value={centsToDollars(figures.barCents)} />
       <StubLine label="Above the bar" value={centsToDollars(figures.aboveBarCents)} />
-      <StubLine label="Rate" value={`${figures.rateBps / 100}%`} />
+      {hasTiers ? <>
+        <StubLine label={`Tier 1 (${figures.rateBps / 100}%)`} value={centsToDollars(figures.tier1ShareCents)} />
+        {Number(figures.tier2Cents) > 0 && (
+          <StubLine label={`Tier 2 (${figures.tier2RateBps / 100}%)`} value={centsToDollars(figures.tier2ShareCents)} />
+        )}
+        {figures.tier2CapCents != null && Number(figures.tier3Cents) > 0 && (
+          <StubLine label={`Tier 3 (${figures.tier3RateBps / 100}%)`} value={centsToDollars(figures.tier3ShareCents)} />
+        )}
+      </> : <StubLine label="Rate" value={`${figures.rateBps / 100}%`} />}
+      {hasExcess && (
+        <StubLine
+          label={excessLineLabel(figures)}
+          value={centsToDollars(figures.singleStopExcessShareCents)}
+        />
+      )}
       <StubLine label="Production share" value={centsToDollars(figures.shareCents)} strong />
     </div>
   </>;
@@ -714,7 +746,7 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
 // What the owner asked for while a new pay run is being made: no run id exists yet.
 const NEW_RUN = Symbol('new pay run');
 
-export default function PayRuns({ call, onRunsChanged, bankKey = '' }) {
+export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey = 0 }) {
   const weeks = useMemo(() => {
     const last = lastFinishedWeekStart();
     return Array.from({ length: WEEK_CHOICES }, (_, n) => addStaffCalendarDays(last, -7 * n));
@@ -807,14 +839,16 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '' }) {
     return refresh() || loadList();
   }, [open, loadList, refresh]);
 
-  // A yearly-hours setting changes what an open draft would pay. Read the run again, so a draft shows as
-  // out of date and Finalize waits for a Recompute.
+  // A yearly-hours, W-4, SIMPLE IRA, pay method, or rate-step setting changes what an open draft would pay.
+  // Read the run again, so a draft shows as out of date and Finalize waits for a Recompute.
   const bankKeySeen = useRef(bankKey);
+  const settingsKeySeen = useRef(settingsKey);
   useEffect(() => {
-    if (bankKeySeen.current === bankKey) return;
+    if (bankKeySeen.current === bankKey && settingsKeySeen.current === settingsKey) return;
     bankKeySeen.current = bankKey;
+    settingsKeySeen.current = settingsKey;
     refresh();
-  }, [bankKey, refresh]);
+  }, [bankKey, settingsKey, refresh]);
 
   function pickWeek(event) {
     setWeek(event.target.value);

@@ -89,6 +89,7 @@ describe('StripeService.createInvoicePaymentIntent', () => {
     // cases have no credit, so the original PI lifecycle must run untouched.
     const customersQuery = {
       where: jest.fn(() => customersQuery),
+      forUpdate: jest.fn(() => customersQuery),
       // opted in to automatic credit application (owner ruling 2026-08-28: default OFF, this harness models a customer who turned the slider on)
       first: jest.fn(async () => ({ account_credits: customerAccountCredits, auto_apply_account_credit: true })),
     };
@@ -129,6 +130,10 @@ describe('StripeService.createInvoicePaymentIntent', () => {
     // resetModules, so every case starts from this one).
     jest.doMock('../services/invoice-promo-code', () => ({
       pendingPromoCredit: jest.fn(async () => 0),
+      strictPendingPromoCredit: jest.fn(async () => 0),
+      assertNoPendingPromoCode: jest.fn(async () => {}),
+      invoiceIdsWithPendingPromo: jest.fn(async () => new Set()),
+      prelockPendingPromoDiscount: jest.fn(async () => {}),
       redeemAndApplyPromoCode: jest.fn(async () => 0),
     }));
   });
@@ -721,6 +726,7 @@ describe('StripeService.createInvoicePaymentIntent', () => {
     const withPromoWaiting = (amount) => {
       const promo = {
         pendingPromoCredit: jest.fn(async () => amount),
+        prelockPendingPromoDiscount: jest.fn(async () => {}),
         // The real step posts the credit and draws it against the invoice.
         redeemAndApplyPromoCode: jest.fn(async () => {
           invoiceRow.credit_applied = String(amount);

@@ -9,11 +9,12 @@
  *   now / packed  The open time of the day as booked, and of the night's best plan, from the app's own simulation:
  *                 the open start before the first stop (from the day's first hour), each wait between stops, the open
  *                 tail to the day's close, the biggest open block, the sellable minutes (blocks of SELLABLE_MIN or
- *                 more), the job slots (room for a new job: SLOT_MIN) and whether a lunch-length break is left.
+ *                 more) and the job slots (room for a new job: SLOT_MIN).
  *   p1            "Accept a packed day": the drive rule on the drive-best plan first; when it does not take the day,
  *                 the plan that ends earliest with no more drive (the planner's pack objective, ./index.js packPlan),
- *                 accepted when it keeps every promise, ends no later and makes the biggest open block P1_MIN_GAIN
- *                 minutes bigger, and the app's own simulation without the schedule blocks agrees (app_sim_rejects
+ *                 accepted when it keeps every promise, ends no later and either makes the biggest open block
+ *                 P1_MIN_GAIN minutes bigger (bigger_block) or finishes at least P1_MIN_GAIN minutes earlier
+ *                 (ends_earlier), and the app's own simulation without the schedule blocks agrees (app_sim_rejects
  *                 otherwise). p1.packed is that plan's open time; on a packed day the top-level `packed` is the same plan.
  *   s1            "Book into a block": each stop booked in the last 24 hours, replayed over the whole hours of its day
  *                 with the rest of the day as booked (see replayBooking).
@@ -32,7 +33,6 @@ const SLOT_MIN = 80;
 const NOTE_MIN = 15;
 const P1_MIN_GAIN = 30;
 const S1_DRIVE_ALLOWANCE_MIN = 5;
-const LUNCH = Object.freeze({ startMin: 11 * 60, endMin: 14 * 60, needMin: 30 });
 const MAX_BLOCKS = 8;
 const RECENT_HOURS = 24;
 
@@ -102,8 +102,6 @@ function openBlocks(sim, { departureMin, openMin, closeMin, unavailable, driveBl
   return minusUnavailable(blocks, unavailable);
 }
 
-const lunchOverlap = (b) => Math.min(b.startMin + b.min, LUNCH.endMin) - Math.max(b.startMin, LUNCH.startMin);
-
 /** Open-time figures of one simulated day, or null with no simulation. */
 function openTime(sim, bounds) {
   if (!sim) return null;
@@ -116,7 +114,6 @@ function openTime(sim, bounds) {
     biggestMin: round(blocks.reduce((max, b) => Math.max(max, b.min), 0)),
     sellableMin: round(sum(blocks.filter((b) => b.min >= SELLABLE_MIN), (b) => b.min)),
     slots: sum(blocks, (b) => Math.floor(b.min / SLOT_MIN)),
-    lunch: blocks.some((b) => lunchOverlap(b) >= LUNCH.needMin),
     blocks: blocks.filter((b) => b.min >= NOTE_MIN).slice(0, MAX_BLOCKS)
       .map((b) => ({ kind: b.kind, start: round(b.startMin), min: round(b.min), before: b.before })),
   };
@@ -131,29 +128,32 @@ const serviceBlocks = (blocks) => (blocks || [])
  * The day as booked and as planned, simulated with the schedule blocks (no drive or service inside one).
  * plannedKept: every promise of the planned day still holds once the blocks push stops later; null with no plan.
  */
-function planSims({ groups, currentOrder, best, origin, departureMin, blocks = [], marginMin = 0 }) {
+function planSims({ groups, currentOrder, best, origin, departureMin, blocks = [], marginMin = 0, returnByMin = null }) {
   const blockedIntervals = serviceBlocks(blocks);
   const current = simulate(planSequence(groups, currentOrder), { origin, departureMin, blockedIntervals });
   if (!best) return { current, planned: null, plannedKept: null };
   const seq = planSequence(groups, best.order, best.slots);
   const planned = simulate(seq, { origin, departureMin, blockedIntervals });
-  return { current, planned, plannedKept: !!planned && promisesKept(planned, seq, marginMin) };
+  const returnOk = returnByMin == null || (planned && planned.returnAtMin <= returnByMin);
+  return { current, planned, plannedKept: !!planned && promisesKept(planned, seq, marginMin) && returnOk };
 }
 
 /**
  * P1. `driveRuleAccepts`: the live drive rule already takes this plan, so P1 adds nothing for the day.
- * @returns {{ wouldAccept: boolean, reason: string, gainMin: number|null }}
+ * @returns {{ wouldAccept: boolean, reason: string, gainMin: number|null, endSavedMin: number|null }}
  */
 function packVerdict({ now, packed, kept, driveRuleAccepts }) {
   const gainMin = now && packed ? packed.biggestMin - now.biggestMin : null;
-  const no = (reason) => ({ wouldAccept: false, reason, gainMin });
+  const endSavedMin = now && packed ? now.endMin - packed.endMin : null;
+  const no = (reason) => ({ wouldAccept: false, reason, gainMin, endSavedMin });
   if (driveRuleAccepts) return no('drive_rule_accepts');
   if (!now || !packed) return no('no_plan');
   if (!kept) return no('promise_missed');
   if (packed.driveMin > now.driveMin) return no('more_drive');
   if (packed.endMin > now.endMin) return no('ends_later');
-  if (gainMin < P1_MIN_GAIN) return no('small_gain');
-  return { wouldAccept: true, reason: 'bigger_block', gainMin };
+  if (gainMin >= P1_MIN_GAIN) return { wouldAccept: true, reason: 'bigger_block', gainMin, endSavedMin };
+  if (endSavedMin >= P1_MIN_GAIN) return { wouldAccept: true, reason: 'ends_earlier', gainMin, endSavedMin };
+  return no('small_gain');
 }
 
 const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -192,12 +192,36 @@ function lastHour(row, closeMin) {
  * (blockedHours), and the window does not run into a schedule block.
  */
 function hourFree(input, hour) {
-  const { group, groups, rowHours, blockedHours = [], blocks = [] } = input;
-  const held = new Set(blockedHours);
-  for (const g of groups) if (g !== group) for (const r of g) for (const h of rowHours(r)) held.add(h);
+  const { group, groups, rowHours, blockedHours = [], blocks = [], maxPerHour = 1 } = input;
   const width = widthOf(group[0]);
-  for (let h = hour; h < hour + Math.ceil(width / 60); h += 1) if (held.has(h)) return false;
-  return !blocks.some((b) => hour * 60 < b.endMin && hour * 60 + width > b.startMin);
+  if (blocks.some((b) => hour * 60 < b.endMin && hour * 60 + width > b.startMin)) return false;
+  const blocked = new Set(blockedHours);
+  const needHours = [];
+  for (let h = hour; h < hour + Math.ceil(width / 60); h += 1) {
+    if (blocked.has(h)) return false;
+    needHours.push(h);
+  }
+  if (maxPerHour > 1) return hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour);
+  const held = new Set(groups.filter((g) => g !== group).flatMap((g) => g.flatMap((r) => rowHours(r))));
+  return needHours.every((h) => !held.has(h));
+}
+
+function hourFreeShared(group, groups, rowHours, needHours, width, maxPerHour) {
+  const { canShareHour } = require('../scheduling/shared-arrival-windows');
+  const ownShareable = group.length === 1 && width <= 60 && canShareHour(group[0]);
+  const counts = new Map();
+  const exclusive = new Set();
+  for (const g of groups) {
+    if (g === group) continue;
+    const gShareable = g.length === 1 && widthOf(g[0]) <= 60 && canShareHour(g[0]);
+    const gHours = new Set(g.flatMap((r) => rowHours(r)));
+    for (const h of gHours) {
+      counts.set(h, (counts.get(h) || 0) + 1);
+      if (!gShareable) exclusive.add(h);
+    }
+  }
+  if (!ownShareable) return needHours.every((h) => !counts.has(h));
+  return needHours.every((h) => !exclusive.has(h) && (counts.get(h) || 0) < maxPerHour);
 }
 
 /** The replayed stop at startMin with the rest of the day as booked, in time order; null when a promise breaks. */

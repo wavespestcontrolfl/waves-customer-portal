@@ -78,9 +78,12 @@ describe('content-brief-builder operator-intercept injection', () => {
     expect(faqSections).toHaveLength(1);
     expect(faqSections[0]).toBe('FAQ block');
 
-    // Operator internal links lead the list verbatim, with the standard
+    // Operator internal links lead the list verbatim (with any retired blog
+    // URLs resolved to their canonical merge targets), with the standard
     // service-hub links merged after them (hub_link_present support).
-    expect(brief.internal_links_to_add.slice(0, payload.internal_links.length)).toEqual(payload.internal_links);
+    const { resolveRetiredLinks } = require('../services/content/retired-blog-links');
+    const expectedLinks = resolveRetiredLinks(payload.internal_links);
+    expect(brief.internal_links_to_add.slice(0, expectedLinks.length)).toEqual(expectedLinks);
     // This asserted '/lawn-care/' until 2026-07-29, when a live fetch showed that
     // route 404s (no bare lawn hub page exists — only city-scoped ones). The
     // blackout guide below survives because THIS operator payload lists it

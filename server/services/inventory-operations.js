@@ -177,7 +177,39 @@ async function previewStockAdjustment(productId, raw, options = {}) {
   return adjustmentPreview(await loadProduct(productId), input, options);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,100}$/;
+
+function requireUuid(value, label, code = 'invalid_input') {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!UUID_RE.test(s)) throw inventoryError(`${label} must be a valid uuid`, 400, code);
+  return s;
+}
+
+function optionalUuid(value, label, code = 'invalid_input') {
+  if (value === undefined || value === null || value === '') return null;
+  return requireUuid(value, label, code);
+}
+
+function safeAuditUuid(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  return UUID_RE.test(s) ? s : null;
+}
+
+function isActiveTechnicianRow(tech) {
+  if (!tech) return false;
+  if (tech.employment_status !== undefined && tech.employment_status !== null && tech.employment_status !== 'active') return false;
+  if (tech.active !== undefined && tech.active !== null && tech.active === false) return false;
+  return true;
+}
+
+const garageTransferSchema = Joi.object({
+  toTechnicianId: Joi.string().required(),
+  fromTechnicianId: Joi.string().allow(null, ''),
+  quantity: numeric.positive().required(),
+  unit: Joi.string().trim().max(50).allow(null, ''),
+  note: optionalText.max(500),
+});
 
 function idempotencyKeyFrom(options) {
   const key = options.idempotencyKey;
@@ -209,6 +241,7 @@ async function savedAdjustment(trx, product, key, digest) {
 async function adjustStock(productId, raw, options = {}) {
   const input = validated(adjustmentSchema, raw);
   const idempotencyKey = idempotencyKeyFrom(options);
+  const technicianId = optionalUuid(options.technicianId, 'technicianId', 'invalid_technician_id');
   const digest = idempotencyKey && adjustmentDigest(input);
   const run = async (trx) => {
     const product = await loadProduct(productId, trx, true);
@@ -222,6 +255,7 @@ async function adjustStock(productId, raw, options = {}) {
     }).returning('*');
     const [movement] = await trx('product_inventory_movements').insert({
       product_id: productId, movement_type: input.movementType,
+      ...(technicianId ? { technician_id: technicianId } : {}),
       quantity: input.movementType === 'correction' ? plan.delta : Math.abs(plan.delta),
       unit: plan.inventoryUnit, stock_before: plan.stockBefore, stock_after: plan.stockAfter,
       lot_number: input.lotNumber || null,
@@ -238,6 +272,150 @@ async function adjustStock(productId, raw, options = {}) {
     await clearStockShortfallAlert(trx, productId, plan.stockAfter, plan.inventoryUnit);
     return { success: true, product: updated, movement,
       verification: { persisted: true, product_id: productId, movement_id: movement.id, stock_match: true }, href: adjustmentHref(product) };
+  };
+  return options.trx ? run(options.trx) : db.transaction(run);
+}
+
+/**
+ * Admin-only attribution of an existing restock movement to a technician (or
+ * clearing to null). Locks and updates ONLY product_inventory_movements.technician_id;
+ * NEVER mutates products_catalog.inventory_on_hand.
+ */
+async function attributeMovementTechnician(movementId, technicianId, options = {}) {
+  const id = requireUuid(movementId, 'movementId', 'invalid_movement_id');
+  if (technicianId === undefined) {
+    throw inventoryError('technicianId is required (pass null to clear)', 400, 'invalid_technician_id');
+  }
+  const nextTechnicianId = technicianId === null
+    ? null
+    : requireUuid(technicianId, 'technicianId', 'invalid_technician_id');
+
+  const run = async (trx) => {
+    const movement = await trx('product_inventory_movements').where({ id }).forUpdate().first();
+    if (!movement) throw inventoryError('Inventory movement not found', 404, 'movement_not_found');
+    if (movement.movement_type !== 'restock') {
+      throw inventoryError('Only restock movements can be attributed to a technician', 400, 'invalid_movement_type');
+    }
+    let resolvedTechId = null;
+    if (nextTechnicianId !== null) {
+      const tech = await trx('technicians').where({ id: nextTechnicianId }).first('id');
+      if (!tech) throw inventoryError('Technician not found', 404, 'technician_not_found');
+      resolvedTechId = tech.id;
+    }
+    const [updated] = await trx('product_inventory_movements')
+      .where({ id })
+      .update({ technician_id: resolvedTechId })
+      .returning('*');
+
+    const { recordAuditEvent } = require('./audit-log');
+    await recordAuditEvent({
+      actor_type: 'admin',
+      actor_id: safeAuditUuid(options.actorId),
+      action: 'inventory.movement_technician_attributed',
+      resource_type: 'product_inventory_movement',
+      resource_id: id,
+      metadata: {
+        productId: movement.product_id,
+        previousTechnicianId: movement.technician_id || null,
+        technicianId: resolvedTechId,
+        movementType: movement.movement_type,
+      },
+      ip_address: typeof options.ipAddress === 'string' ? options.ipAddress.slice(0, 64) : null,
+      user_agent: typeof options.userAgent === 'string' ? options.userAgent : null,
+      critical: true,
+      trx,
+    });
+    return {
+      success: true,
+      movement: updated,
+      previousTechnicianId: movement.technician_id || null,
+    };
+  };
+  return options.trx ? run(options.trx) : db.transaction(run);
+}
+
+/**
+ * Admin-only net-zero-stock garage transfer between technicians (e.g. handing
+ * jugs from Lakewood Ranch garage stock to Tech #2). Converts quantity into
+ * product.inventory_unit and records movement_type = 'tech_transfer' with
+ * stock_before === stock_after — ZERO change to company-wide inventory_on_hand.
+ */
+async function recordGarageTechTransfer(productId, raw, options = {}) {
+  const prodId = requireUuid(productId, 'productId', 'invalid_product_id');
+  const input = validated(garageTransferSchema, raw || {});
+  const toTechnicianId = requireUuid(input.toTechnicianId, 'toTechnicianId', 'invalid_technician_id');
+  const fromTechnicianId = optionalUuid(input.fromTechnicianId, 'fromTechnicianId', 'invalid_technician_id');
+  if (fromTechnicianId && fromTechnicianId.toLowerCase() === toTechnicianId.toLowerCase()) {
+    throw inventoryError('fromTechnicianId and toTechnicianId must be different', 400, 'same_technician');
+  }
+
+  const run = async (trx) => {
+    const product = await loadProduct(prodId, trx, true);
+    const enteredUnit = supportedUnit(input.unit || product.inventory_unit);
+    const inventoryUnit = supportedUnit(product.inventory_unit || enteredUnit);
+    const converted = convertedQuantity(input.quantity, enteredUnit, inventoryUnit);
+    const convertedQty = round4(converted.amount);
+    if (!(convertedQty > 0)) {
+      throw inventoryError('Transfer quantity must be positive after unit conversion');
+    }
+
+    const toTech = await trx('technicians')
+      .where({ id: toTechnicianId })
+      .first('id', 'name', 'employment_status', 'active');
+    if (!toTech) throw inventoryError('Receiving technician not found', 404, 'technician_not_found');
+    if (!isActiveTechnicianRow(toTech)) {
+      throw inventoryError('Receiving technician is not active', 422, 'technician_not_active');
+    }
+
+    let fromTech = null;
+    if (fromTechnicianId) {
+      fromTech = await trx('technicians').where({ id: fromTechnicianId }).first('id', 'name');
+      if (!fromTech) throw inventoryError('Source technician not found', 404, 'technician_not_found');
+    }
+
+    const currentStock = numberOrNull(product.inventory_on_hand) ?? 0;
+    const note = typeof input.note === 'string' && input.note.trim() ? input.note.trim() : null;
+    const [movement] = await trx('product_inventory_movements').insert({
+      product_id: prodId,
+      technician_id: toTech.id,
+      movement_type: 'tech_transfer',
+      quantity: convertedQty,
+      unit: inventoryUnit,
+      stock_before: currentStock,
+      stock_after: currentStock,
+      metadata: {
+        source: 'garage_transfer',
+        fromTechnicianId: fromTech ? fromTech.id : null,
+        adjustedBy: options.actorId || null,
+        note,
+        enteredQuantity: input.quantity,
+        enteredUnit,
+      },
+    }).returning('*');
+
+    const { recordAuditEvent } = require('./audit-log');
+    await recordAuditEvent({
+      actor_type: 'admin',
+      actor_id: safeAuditUuid(options.actorId),
+      action: 'inventory.garage_tech_transfer',
+      resource_type: 'product_inventory_movement',
+      resource_id: movement.id,
+      metadata: {
+        productId: prodId,
+        toTechnicianId: toTech.id,
+        fromTechnicianId: fromTech ? fromTech.id : null,
+        quantity: convertedQty,
+        unit: inventoryUnit,
+        enteredQuantity: input.quantity,
+        enteredUnit,
+        note,
+      },
+      ip_address: typeof options.ipAddress === 'string' ? options.ipAddress.slice(0, 64) : null,
+      user_agent: typeof options.userAgent === 'string' ? options.userAgent : null,
+      critical: true,
+      trx,
+    });
+    return { success: true, product, movement };
   };
   return options.trx ? run(options.trx) : db.transaction(run);
 }
@@ -634,7 +812,8 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   });
 }
 
-module.exports = { previewStockAdjustment, adjustStock, previewRestockRequest, createRestockRequest,
+module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnician, recordGarageTechTransfer,
+  previewRestockRequest, createRestockRequest,
   previewRestockAction, updateRestockRequest, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert };

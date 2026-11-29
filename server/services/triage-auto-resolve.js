@@ -1156,11 +1156,10 @@ function recordCarriesStatedStreet(item) {
 // outrank age-based dismissal, so a card that is BOTH old and moot records
 // the real reason it closed.
 const CLASSIFY_RULES = [
-  // The office called the voicemail back and reached a solicitor
-  // (GATE_CALLBACK_SPAM_CLOSES_PARENT): every ask a return call would have
-  // answered is moot. The processor closes them the moment the verdict
-  // lands (closeParentOnCallbackSpam); this rule re-closes what a later
-  // reprocess of the voicemail filed again. Same code set, same verdict.
+  // The office called the voicemail back and reached a solicitor: every ask a
+  // return call would have answered is moot. The processor closes them the
+  // moment the verdict lands (closeParentOnCallbackSpam); this rule re-closes
+  // what a later reprocess of the voicemail filed again. Same code set, same verdict.
   { rule: 'callback_spam', action: 'resolve',
     when: (item, ev) => ev?.callback_spam === true && require('./call-triage-flags').CALLBACK_SPAM_MOOT_CODES.has(item.reason_code) },
   // Address cards are moot ONLY for a pre-existing trusted customer with a
@@ -1307,20 +1306,38 @@ async function runTriageAutoResolve({ now = new Date() } = {}) {
   const { isEnabled } = require('../config/feature-gates');
   const { runExclusive } = require('../utils/cron-lock');
   if (!isEnabled('triageAutoResolve')) {
-    // callback_spam answers to GATE_CALLBACK_SPAM_CLOSES_PARENT alone: with
-    // the master gate off, the sweep still re-closes the moot cards a
-    // reprocess filed again after a standing callback verdict, that rule only.
-    if (isEnabled('callbackSpamClosesParent')) return runExclusive('triage-auto-resolve', () => sweep({ now, only: 'callback_spam' }));
-    return { skipped: true, reason: 'gated_off' };
+    // With the master gate off, the sweep still re-closes the moot cards a
+    // reprocess filed again after a standing callback-spam verdict, that rule only.
+    return runExclusive('triage-auto-resolve', () => sweep({ now, only: 'callback_spam' }));
   }
   return runExclusive('triage-auto-resolve', () => sweep({ now }));
+}
+
+// Non-claimant resolution rules safe to evaluate over a scoped subset of sibling
+// call_log IDs (never runs quote_promised/not_confirmed claimant/contest rules on a
+// partial customer slice, and never runs quiet_aged/advisory age-outs on fresh calls).
+const EPISODE_SAFE_SWEEP_RULES = Object.freeze(new Set([
+  'address_moot',
+  'staff_booked_at_account_address',
+  'visit_completed_at_address',
+  'house_number_adopted',
+  'name_moot',
+  'first_name_moot',
+]));
+
+async function reconcileSiblingCallsNow({ callIds = [], now = new Date() } = {}) {
+  const ids = [...new Set((Array.isArray(callIds) ? callIds : []).filter(Boolean))];
+  if (!ids.length) return { skipped: true, reason: 'no_calls', applied: 0 };
+  const { isEnabled } = require('../config/feature-gates');
+  if (!isEnabled('triageAutoResolve')) return { skipped: true, reason: 'gated_off', applied: 0 };
+  return sweep({ now, callIds: ids, allowedRules: EPISODE_SAFE_SWEEP_RULES });
 }
 
 // The joined evidence rows the classifier consumes. OPEN only —
 // in_progress is human-claimed and must never be swept. With `itemIds`,
 // reloads exactly those cards (still open-only) — used for the locked
-// revalidation pass.
-function loadCandidateItems(conn, itemIds = null) {
+// revalidation pass. With `callIds`, scopes the initial scan to those calls.
+function loadCandidateItems(conn, itemIds = null, callIds = null) {
   const q = conn('triage_items as t')
     .leftJoin('call_log as cl', 'cl.id', 't.call_log_id')
     .leftJoin('customers as c', 'c.id', 'cl.customer_id')
@@ -1380,6 +1397,7 @@ function loadCandidateItems(conn, itemIds = null) {
       'c.secondary_phone as customer_secondary_phone',
     );
   if (itemIds) q.whereIn('t.id', itemIds);
+  if (callIds) q.whereIn('t.call_log_id', callIds);
   return q;
 }
 
@@ -1426,11 +1444,8 @@ const cardBoundary = (item) => new Date(Math.max(
 // callback_spam: an office callback (call_log.source admin-callback, naming
 // this call in metadata.relatedCallId) that settled as spam and was dialed to
 // the number this call came from. Not bounded by the card's filing time: the
-// case this rule exists for is a card re-filed AFTER that callback. The
-// processor's gate decides whether the verdict closes anything at all.
+// case this rule exists for is a card re-filed AFTER that callback.
 async function loadCallbackSpamEvidence(conn, items, flag) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callbackSpamClosesParent')) return;
   const { CALLBACK_SPAM_MOOT_CODES } = require('./call-triage-flags');
   const candidates = items.filter((i) => CALLBACK_SPAM_MOOT_CODES.has(i.reason_code) && String(i.call_direction || '').startsWith('inbound'));
   if (!candidates.length) return;
@@ -2830,9 +2845,8 @@ async function loadEvidence(conn, items, { ignoreGate = false, now = new Date() 
     cur[key] = true;
     evidence.set(id, cur);
   };
-  // callback_spam evidence answers to GATE_CALLBACK_SPAM_CLOSES_PARENT alone
-  // (its own check inside): the verdict's fallback must not hide behind the
-  // general evidence gate.
+  // callback_spam evidence runs independently: the verdict's fallback must not
+  // hide behind the general evidence gate.
   await loadCallbackSpamEvidence(conn, items.filter((i) => i.status === 'open'), flag);
   if (!ignoreGate && !isEnabled('triageAutoResolveEvidence')) return evidence;
   const candidates = items.filter((i) => EVIDENCE_CODES.has(i.reason_code) && i.status === 'open');
@@ -2999,14 +3013,22 @@ async function reopenQuietAged({ since, apply = false, now = new Date(), conn = 
   return result;
 }
 
-async function sweep({ now = new Date(), only = null } = {}) {
-  const items = await loadCandidateItems(db);
+function ruleAllowedForSweep(decision, only, allowedRules) {
+  if (!decision) return false;
+  if (only && decision.rule !== only) return false;
+  if (allowedRules && !allowedRules.has(decision.rule)) return false;
+  return true;
+}
+
+async function sweep({ now = new Date(), only = null, callIds = null, allowedRules = null } = {}) {
+  const items = await loadCandidateItems(db, null, callIds);
+  if (!items.length) return { skipped: false, scanned: 0, applied: 0, deferred: 0, counts: {}, callsSynced: 0 };
   const evidence = await loadEvidence(db, items, { now });
 
   const decisions = [];
   for (const item of items) {
     const decision = classifyTriageItem(item, { evidence }, { now });
-    if (decision && (!only || decision.rule === only)) decisions.push({ item, ...decision });
+    if (ruleAllowedForSweep(decision, only, allowedRules)) decisions.push({ item, ...decision });
   }
   const { applied, deferred } = capDecisions(decisions);
 
@@ -3142,6 +3164,8 @@ module.exports = {
   unambiguousDictationTarget,
   loadUnambiguousEmailEvidence,
   runTriageAutoResolve,
+  reconcileSiblingCallsNow,
+  EPISODE_SAFE_SWEEP_RULES,
   planQuietAged,
   reopenQuietAged,
   planQuietAgedReopen,

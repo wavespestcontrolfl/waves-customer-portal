@@ -55,6 +55,8 @@ import VisualNotesReviewSection from './VisualNotesReviewSection';
 // design) — the drawer renders the same estimate-source lines and brief
 // facts in V2 zinc.
 import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/visitBrief';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
+import { usePlannedArrivals } from './usePlannedArrivals';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -196,16 +198,40 @@ function VisitExtras({ extras }) {
   );
 }
 
-function formatWindow(start, end) {
-  if (!start && !end) return null;
-  const s = (start || '').slice(0, 5);
-  const e = (end || '').slice(0, 5);
-  if (s && e) return `${s} – ${e}`;
-  return s || e;
+const TERMINAL_PLANNED_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show']);
+
+function plannedArrivalTechForJob(job) {
+  if (!job || TERMINAL_PLANNED_STATUSES.has(job.status) || !job.window_start) return null;
+  return job.tech_id || null;
+}
+
+function plannedArrivalDateForJob(job) {
+  return job ? job.scheduled_date : null;
+}
+
+function plannedArrivalKeyForJob(job, refetchSignal) {
+  if (!job) return '';
+  return `${job.id || ''}:${job.updated_at || ''}:${job.window_start || ''}:${refetchSignal}`;
+}
+
+function plannedArrivalForJob(job, plannedArrivals) {
+  if (!job) return null;
+  if (job.planned_arrival_min != null) return job.planned_arrival_min;
+  const hit = plannedArrivals[String(job.id)];
+  return hit ? hit.planned_arrival_min : null;
+}
+
+function formatWindow(start, end, plannedArrivalMin = null) {
+  return formatWindowWithPlanned({ windowStart: start, windowEnd: end, plannedArrivalMin });
 }
 
 export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
   const [job, setJob] = useState(null);
+  const plannedArrivals = usePlannedArrivals(
+    plannedArrivalTechForJob(job),
+    plannedArrivalDateForJob(job),
+    plannedArrivalKeyForJob(job, refetchSignal)
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [busyAction, setBusyAction] = useState(null);
@@ -538,8 +564,8 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 {job.address}
               </a>
             </Field>
-            <Field label="Window">
-              {formatWindow(job.window_start, job.window_end) || 'Anytime'}
+            <Field label="Arrival window">
+              {formatWindow(job.window_start, job.window_end, plannedArrivalForJob(job, plannedArrivals)) || 'Anytime'}
             </Field>
             <div className="mb-3">
               <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1">

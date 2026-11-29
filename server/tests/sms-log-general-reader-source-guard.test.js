@@ -347,7 +347,7 @@ const ALLOWLIST = [
   },
   {
     file: 'services/call-commitments.js',
-    snippet: 'const sms = await conn("sms_log")',
+    snippet: 'phone ? conn("sms_log")',
     reason: 'message_type restricted to \'confirmation\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
   },
   {

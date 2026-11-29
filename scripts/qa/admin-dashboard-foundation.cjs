@@ -58,6 +58,11 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
   if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };
   if (api === '/admin/dashboard/channel-roi') return { sources: [] };
+  if (api === '/admin/dashboard/ops-scoreboard') return { window: { from: '2026-09-04', to: '2026-09-10' }, aiCallShare: { aiHandled: 10, transferred: 2, humanAnswered: 8, voicemail: 5 }, driveMinutesPerStop: { share: 11.4, timedStops: 18, completedStops: 20, vanDrivingMiles: 140 }, bookingsWithoutStaff: { share: 0.4, ai: 2, customerSelfServe: 2, staff: 6 }, aiRouteDays: { share: 0.85, daysFollowed: 6, denominator: 7 }, customerPickerConversion: { share: 0.5, numerator: 2, denominator: 4 } };
+  if (api === '/admin/dashboard-ops/bi/reports') return { reports: [] };
+  if (api === '/admin/dashboard/organic-traffic') return { gsc: { empty: true }, ga4: { empty: true } };
+  if (api === '/admin/dashboard/report-engagement') return { total: { visits: 0, openRatePct: null, reservice14dCount: 0, reservice14dPct: null } };
+  if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
   if (api === '/admin/dashboard/widgets' && method === 'GET') return { widgets: [] };
   if (api === '/admin/dashboard/ai-chart/preview' && method === 'POST') return {
     spec: { title: 'Synthetic revenue', chartType: 'kpi', y: ['value'], yFormat: 'currency' },

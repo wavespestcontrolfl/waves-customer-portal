@@ -394,7 +394,8 @@ const LAWN_PRICING_V2 = {
   // perAppBase + perAppPer1000Sqft * (turf sqft / 1000).
   bermudaSuppression: { perAppBase: 15, perAppPer1000Sqft: 2, cost: { ...BERMUDA_SUPPRESSION_COST_DEFAULTS } },
   // Cost-plus list price for residential recurring lawn care (owner ruling
-  // 2026-10-09), behind GATE_LAWN_COST_PLUS_LIST (ships OFF). List price =
+  // 2026-10-09; saved-quote replay only — live env gate retired after owner
+  // 2026-11-06 ruled cost-plus list OFF for new quotes). List price =
   // annual cost / (1 - listMargin), never below the market table nor
   // minimumPerVisit. Discounts apply in full since owner 2026-11-02 (the
   // targetCollectedMarginFloor is a review line, not a discount stop).
@@ -1090,8 +1091,7 @@ const MOSQUITO = {
   priceStepSqFt: 500,
   productCosts: {
     bifenthrinOz: 30.90 / 128,      // LESCO Crosscheck Plus 1 gal (128 fl oz) @ $30.90 (owner 2026-11-18; was Atticus Talak 96 fl oz @ $41.57).
-    tekkoProOz: 52.97 / 16,         // Tekko Pro IGR 16 oz @ $52.97.
-    scionOz: 161.30 / 32,           // Scion 32 oz @ $161.30.
+    tekkoProOz: 53.50 / 16,         // Tekko Pro IGR 16 oz @ $53.50 (updated 2026-11-28 audit; was $52.97).
     in2CareStation: 13.14,
     summitDunkTablet: 26.88 / 20,   // Summit Mosquito Dunks 20 @ $26.88 (Amazon; SiteOne is by request only).
   },
@@ -1106,8 +1106,6 @@ const MOSQUITO = {
     bifenthrinBaseOz: 3,
     bifenthrinOzPer1000: 0.5,
     tekkoProOz: 1,
-    scionBaseOz: 0.75,
-    scionOzPer1000: 0.125,
   },
   addOns: {
     in2CareStation: { price: r(39), cost: 13.14, label: 'Mosquito Station' },
@@ -1900,7 +1898,7 @@ const SPECIALTY = {
     plugsPerTray: 64,
     laborPerPlugs: 150, // plugs per labor unit
     marginDivisor: 0.55,  // 45% target margin
-    floor: r(250),
+    floor: 250,
   },
   topDressing: {
     eighth: { formula: 'standard', floor: r(250), marginDivisor: 0.40, sandRate: 4.09, deliveryRate: 2.62 },  // 60% target margin
@@ -1972,9 +1970,16 @@ const SPECIALTY = {
     trenchDepthPremiumPerHalfFt: 0.15,
     // High/problem-soil (0.125%) application rate install premium (+12%).
     highRatePriceMultiplier: 1.12,
+    // Config-floor catalog cost link (owner 2026-11-27): db-bridge uses
+    // max(configured $/oz, approved products_catalog $/oz) within the 2x sanity
+    // band — protecting margin on vendor price spikes while never auto-cutting
+    // below the configured basis when cheaper generic swaps appear.
+    // Kill switch: link_container_costs_to_catalog = false on onetime_trenching.
+    linkContainerCostsToCatalog: true,
     products: {
       termidor_sc: {
         label: 'Termidor SC - Fipronil',
+        catalogProductName: 'Termidor SC',
         activeIngredient: 'fipronil',
         chemistryType: 'non_repellent',
         positioning: 'premium_non_repellent',
@@ -1995,6 +2000,7 @@ const SPECIALTY = {
       },
       taurus_sc: {
         label: 'Taurus SC - Fipronil',
+        catalogProductName: 'Taurus SC',
         activeIngredient: 'fipronil',
         chemistryType: 'non_repellent',
         positioning: 'standard_non_repellent',
@@ -2018,6 +2024,7 @@ const SPECIALTY = {
       // the bottle once (talstar_p).
       bifen_it: {
         label: 'Crosscheck Plus - Bifenthrin',
+        catalogProductName: 'LESCO Crosscheck Plus',
         activeIngredient: 'bifenthrin',
         chemistryType: 'repellent_pyrethroid',
         positioning: 'standard_repellent',
@@ -2047,6 +2054,7 @@ const SPECIALTY = {
       // out atticus talak for lesco crosscheck"). The talstar_p key stays so saved estimates replay.
       talstar_p: {
         label: 'Crosscheck Plus - Bifenthrin',
+        catalogProductName: 'LESCO Crosscheck Plus',
         activeIngredient: 'bifenthrin',
         chemistryType: 'repellent_pyrethroid',
         positioning: 'standard_repellent',
@@ -2129,6 +2137,24 @@ const SPECIALTY = {
     // 0.25 hr); that job lands ~$263 instead of the attic-floored $808.
     minJobPrice: 150,
     surfaceLaborSqFtPerHour: 640,
+    // Bora-Care attic v2 constants (GATE_BORACARE_ATTIC_V2, owner 2026-11-28):
+    // Nisus label: 400 sq ft bare wood surface per finished gal of solution.
+    // Attic floor-to-wood surface multipliers: <=6 ft peak = 3.5x, >6 ft peak = 4.5x.
+    // Curative spray (1:1) = 2 parts finished per gal concentrate (800 wood sq ft/gal).
+    // Preventative spray (5:1) = 6 parts finished per gal concentrate (2,400 wood sq ft/gal).
+    atticV2: {
+      finishedSqFtPerGal: 400,
+      woodMultiplierStandard: 3.5,
+      woodMultiplierTall: 4.5,
+      solutionPartsCurative: 2,
+      solutionPartsPreventative: 6,
+      difficultyLaborMultiplier: 1.4,
+      tankSizeGal: 4,
+      baseTankCount: 3,
+      refillHrsPerTank: 0.25,
+      maxLaborHrsStandard: 8,
+      maxLaborHrsMultiDay: 12,
+    },
   },
   preSlabTermidor: {
     bottleCost: 152.10,
@@ -2767,6 +2793,10 @@ const WAVEGUARD = {
   ],
   // Services excluded from percentage discounts (flat credits only where explicitly allowed)
   excludedFromPercentDiscount: {
+    // Owner ruling 2026-11-28: termite_bait still counts toward WaveGuard tier
+    // (stays in qualifyingServices), but receives 0% percentage discounts on new
+    // quotes (saved quotes replay frozen via legacyTermiteBaitPercentDiscount).
+    termite_bait: true,
     rodent_guarantee: true,     // Gated annual re-entry warranty ($199/$249/$299 by tier): fixed per-tier price, excluded from the recurring-customer one-time perk
     palm_injection: true,       // $10/palm/yr Gold+ flat credit
     bed_bug: true,              // Bed bug services are not eligible for recurring-customer discounts

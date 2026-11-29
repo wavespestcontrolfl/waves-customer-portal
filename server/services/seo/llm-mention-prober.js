@@ -30,6 +30,7 @@ const {
   RANK_METHOD_KNOWN_LIST, WAVES_RE, URL_RE, COMPETITORS, knownCompetitorHits, rankFor, rivalsOf,
 } = require('./llm-mention-companies');
 const MODELS = require('../../config/models');
+const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const { stripThinkingBlocks } = require('../llm/deep');
 const benchmark = require('../../data/aeo-benchmark-v1.json');
 const {
@@ -589,7 +590,7 @@ class LLMMentionProber {
       const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
       const resp = await ledgerCall('anthropic', MODELS.FAST, () => client.messages.create({
         model: MODELS.FAST,
-        max_tokens: 8,
+        max_tokens: anthropicMaxTokens(MODELS.FAST, 8),
         messages: [{
           role: 'user',
           content: `An AI answer mentioned "Waves Pest Control" like this:\n"""${context}"""\nReply with ONE word — positive, neutral, or negative — for how it portrays Waves.`,

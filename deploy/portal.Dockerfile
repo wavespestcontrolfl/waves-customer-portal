@@ -36,7 +36,20 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY . .
+
+# Copy only the runtime-floor inputs and workspace manifests first so Docker
+# caches npm ci and Playwright Chromium across source-only commits.
+COPY .nvmrc package.json package-lock.json ./
+COPY scripts/dev/runtime.js ./scripts/dev/runtime.js
+COPY client/package.json ./client/package.json
+COPY server/package.json ./server/package.json
+COPY video/package.json ./video/package.json
+COPY packages/affiliate-registry/package.json ./packages/affiliate-registry/package.json
+COPY packages/blog-schema/package.json ./packages/blog-schema/package.json
+COPY packages/invoice-property-groups/package.json ./packages/invoice-property-groups/package.json
+COPY packages/irrigation-runtime/package.json ./packages/irrigation-runtime/package.json
+COPY packages/lawn-cost-floor/package.json ./packages/lawn-cost-floor/package.json
+COPY packages/report-redaction/package.json ./packages/report-redaction/package.json
 
 # Node floor: node:24-bookworm is a moving tag, so a stale cached base image
 # could hold a Node 24 release older than 24.22.1, the October 21, 2026
@@ -49,6 +62,12 @@ RUN node -e "console.log('node', require('./scripts/dev/runtime').checkRuntime('
 # NPM_CONFIG_PRODUCTION=false for the same reason).
 RUN --mount=type=cache,id=s/1134d775-0e2a-48f3-b9a7-06b290821abf-/root/.npm,target=/root/.npm \
     npm ci --include=dev --no-audit --no-fund
+
+# Install Playwright Chromium before COPY . . and per-deploy ARGs so Railway
+# reuses the cached browser + Debian apt layer unless package-lock.json changes.
+RUN npx playwright install --with-deps chromium
+
+COPY . .
 
 # Build-time variables. Vite inlines the VITE_ names client code reads, so a
 # name missing here builds as undefined. RAILWAY_DEPLOYMENT_ID and
@@ -69,7 +88,7 @@ ARG VITE_POSTHOG_UI_HOST
 ARG VITE_TURNSTILE_SITE_KEY
 ARG VITE_WAVES_FDACS_LICENSE
 
-RUN npm run build && npx playwright install --with-deps chromium
+RUN npm run build
 
 # Smoke check: the image must run ffmpeg and print a PDF from Chromium
 # (service report PDFs, price scans). If either fails, the build fails and

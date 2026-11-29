@@ -22,7 +22,17 @@ jest.mock('../services/conversations', () => ({
 jest.mock('../models/db', () => jest.fn());
 
 const voiceRouter = require('../routes/twilio-voice-webhook');
-const { preconnectScreenDecision, preconnectScreenStamps, screenCandidate, buildPreconnectChallengeTwiML, preconnectOpening, knownCallerPhoneExists } = voiceRouter._test;
+const {
+  preconnectScreenDecision,
+  preconnectScreenStamps,
+  screenCandidate,
+  buildPreconnectChallengeTwiML,
+  preconnectOpening,
+  knownCallerPhoneExists,
+  appendVoicemailRecording,
+  voicemailShortGreeting,
+} = voiceRouter._test;
+const twilio = require('twilio');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const db = require('../models/db');
 const logger = require('../services/logger');
@@ -323,6 +333,64 @@ describe('buildPreconnectChallengeTwiML words (owner 2026-11-20)', () => {
       const spoken = says(twimlFor(number));
       expect(spoken).toHaveLength(2);
       expect(spoken[1]).toBe(SECOND);
+    }
+  });
+});
+
+describe('appendVoicemailRecording spoke-site brand isolation (owner 2026-11-20/11-29)', () => {
+  const prevMode = process.env.WAVES_VOICEMAIL_GREETING;
+  afterEach(() => {
+    if (prevMode === undefined) delete process.env.WAVES_VOICEMAIL_GREETING;
+    else process.env.WAVES_VOICEMAIL_GREETING = prevMode;
+  });
+
+  test('every non-hub spoke line says its own brand name on voicemail and never Waves Pest Control', () => {
+    const entries = [...TWILIO_NUMBERS.domainTracking, ...TWILIO_NUMBERS.lawnDomainTracking]
+      .filter((e) => e.domain !== 'wavespestcontrol.com');
+    expect(entries.length).toBe(16);
+    for (const e of entries) {
+      const cfg = TWILIO_NUMBERS.findByNumber(e.number);
+      const twiml = new twilio.twiml.VoiceResponse();
+      appendVoicemailRecording(twiml, { numberConfig: cfg });
+      const xml = twiml.toString();
+      expect(xml).toContain(`Thanks for calling ${e.spokenName}. We're with another customer right now.`);
+      expect(xml).not.toContain('Waves Pest Control');
+      expect(xml).not.toContain('<Play>');
+      if (e.domain !== 'waveslawncare.com') expect(xml).not.toContain('Waves');
+    }
+  });
+
+  test('spoke lines never play the Waves-branded MP3 even when WAVES_VOICEMAIL_GREETING=recorded', () => {
+    process.env.WAVES_VOICEMAIL_GREETING = 'recorded';
+    const spokeCfg = TWILIO_NUMBERS.findByNumber('+19412943355');
+    const spokeTwiml = new twilio.twiml.VoiceResponse();
+    appendVoicemailRecording(spokeTwiml, { numberConfig: spokeCfg });
+    const spokeXml = spokeTwiml.toString();
+    expect(spokeXml).toContain('Thanks for calling Palmetto Pest Control.');
+    expect(spokeXml).not.toContain('<Play>');
+    expect(spokeXml).not.toContain('Waves');
+
+    // Waves lines still use the recorded MP3 when mode=recorded
+    const wavesTwiml = new twilio.twiml.VoiceResponse();
+    appendVoicemailRecording(wavesTwiml, { numberConfig: TWILIO_NUMBERS.findByNumber('+19412975749') });
+    expect(wavesTwiml.toString()).toContain('<Play>');
+  });
+
+  test('Waves main, office, GBP, and null configs keep "Thanks for calling Waves Pest Control." unchanged', () => {
+    delete process.env.WAVES_VOICEMAIL_GREETING;
+    for (const cfg of [
+      null,
+      undefined,
+      TWILIO_NUMBERS.findByNumber('+19412975749'),
+      TWILIO_NUMBERS.findByNumber('+19413187612'),
+      TWILIO_NUMBERS.findByNumber('+19414910407'),
+    ]) {
+      expect(voicemailShortGreeting(cfg)).toBe(
+        "Thanks for calling Waves Pest Control. We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.",
+      );
+      const twiml = new twilio.twiml.VoiceResponse();
+      appendVoicemailRecording(twiml, { numberConfig: cfg });
+      expect(twiml.toString()).toContain('Thanks for calling Waves Pest Control.');
     }
   });
 });

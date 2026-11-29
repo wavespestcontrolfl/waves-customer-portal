@@ -122,7 +122,7 @@ describe('newsletter rendering contract', () => {
     expect(mutedColor).toBe('#4F5B70');
     expect(contrastRatio(mutedColor, pageBackground)).toBeGreaterThanOrEqual(4.5);
     expect(html).not.toMatch(/font-size:(?:11|12|13)px/);
-    expect(html).toContain('padding:4px');
+    expect(html).toContain('padding:12px');
     expect(html).toContain('width="20" height="20"');
   });
 
@@ -145,6 +145,9 @@ describe('newsletter rendering contract', () => {
     expect(transactional).toContain('.dm-lightcard { background: #FFFFFF !important; }');
     expect(transactional).toContain('class="dm-ink"');
     expect(transactional).toContain('class="dm-page-text"');
+    expect(transactional).toContain('alt="Waves Pest Control"');
+    expect(transactional).not.toContain('&amp; Lawn Care');
+    expect(transactional).not.toContain('& Lawn Care');
     // Every anchor inside the dark-aware newsletter card recolors.
     expect(html).toContain('.dm-card a { color: #6CC1F0 !important; }');
     // Legacy bodies without dm-* hooks stay on the light card.

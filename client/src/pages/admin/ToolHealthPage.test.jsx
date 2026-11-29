@@ -177,4 +177,21 @@ describe("ToolHealthPage foundation migration", () => {
     await screen.findByRole("heading", { name: "Recent errors" });
     expect(screen.queryByRole("link", { name: "Settings → Integrations" })).not.toBeInTheDocument();
   });
+
+  it("renders the PDF renderer status badge and clears session with ?next= on 401", async () => {
+    mount();
+    const pdfHeading = await screen.findByText("PDF render success rate");
+    const pdfCard = pdfHeading.closest("div")?.parentElement?.parentElement;
+    expect(within(pdfCard).getByText("Degraded")).toBeInTheDocument();
+
+    cleanup();
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => "expired-th", removeItem, length: 0, key: () => null });
+    const loc = { pathname: "/admin/tool-health", search: "?hours=24", hash: "", href: "" };
+    vi.stubGlobal("location", loc);
+    fetch.mockImplementation(async () => ({ ok: false, status: 401, json: async () => ({ error: "Expired" }) }));
+    mount();
+    await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
+    expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/tool-health?hours=24")}`);
+  });
 });

@@ -120,7 +120,7 @@ function isReservicePath(reqPath = '') {
 // contract as the reservice shell: never indexed/archived, token never leaks
 // via Referer, no caching.
 function isMovingPath(reqPath = '') {
-  return /^\/moving\/[a-f0-9]{48}\/?$/.test(String(reqPath || ''));
+  return /^\/moving\/[^/]+\/*$/i.test(routerDecodedPath(reqPath));
 }
 
 // Public lead consultation-booking page (/inspection/<leadId>.<exp>.<sig>) —
@@ -141,9 +141,12 @@ function isInspectionPath(reqPath = '') {
 // (job_applications.interview_token) that books or withdraws the applicant's
 // interview and renders their first name + slot, so the shell must never be
 // indexed/archived and must not leak the token via Referer (matches the
-// /api/public/careers/interview headers in server/index.js).
+// /api/public/careers/interview headers in server/index.js). Matched the same
+// way react-router 6 matches /careers/interview/:token (decoded, case-
+// insensitive, extra trailing slashes, any token) so every document that opens
+// the page carries the headers, matching isCareersOfferPath.
 function isCareersInterviewPath(reqPath = '') {
-  return /^\/careers\/interview\/[a-f0-9]{64}\/?$/.test(String(reqPath || ''));
+  return /^\/careers\/interview\/[^/]+\/*$/i.test(routerDecodedPath(reqPath));
 }
 
 // The path as the browser router (react-router 6) matches it: each segment percent-decoded, an encoded slash kept
@@ -167,11 +170,13 @@ function isCareersOfferPath(reqPath = '') {
   return /^\/careers\/offer\/[^/]+\/*$/i.test(routerDecodedPath(reqPath));
 }
 
-// The portal home and login page are an app door, not a search result.
+// The portal home, login, and booking pages are app doors, not search results.
 // GSC audit 2026-10-22: Google indexed portal.wavespestcontrol.com/ and /login
 // (102 impressions in 90 days) beside the marketing site.
+// GSC audit 2026-11-28: portal.wavespestcontrol.com/book?service=pest_control
+// also surfaced in Search Analytics beside www.wavespestcontrol.com/book/.
 function isPortalEntryPath(reqPath) {
-  return reqPath === '/' || reqPath === '/login' || reqPath === '/login/';
+  return /^\/(?:(?:login|book)\/*)?$/i.test(routerDecodedPath(reqPath));
 }
 
 function applySensitiveSpaHeaders(reqPath, res) {

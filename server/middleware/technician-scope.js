@@ -57,11 +57,20 @@ const TECHNICIAN_ALLOW_LIST = [
   // Instant answers (next stop, access notes, last treatment): read-only, and the
   // service pins every answer to the caller's own visits (tech-answers.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
+  // Vision Snap-to-ID (GATE_TECH_SNAP_ID, dark by default; stateless photo ID + Waves protocol lookup).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/analyze$/ },
+  // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
+  // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/mix-plan(\/sds-index)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/mix-plan\/calculate$/ },
   // Voice-to-text for every staff mic (GATE_SERVER_DICTATION): returns only the words the
   // caller spoke; a customer or visit id only steers spelling hints, never returns data.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/dictation\/availability$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
+  // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
   // Technician estimate tool (GATE_TECH_ESTIMATES + the technician's own switch; the router answers 404 otherwise):
   // the setup read, the list-price preview, saving a draft, and reading his OWN drafts (the router filters to the
   // caller's tool rows; any other id is a 404). It sends nothing; a customer is checked against his route.
@@ -72,6 +81,12 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/send$/i },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
+  // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },
+  // Monthly Scorecard v2 automated payday truck photo check (GATE_TECH_TRUCK_PHOTO_CHECK, dark by default; pinned to req.technicianId).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/truck-photo-check\/status$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/truck-photo-check$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/truck-photo-check\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(retake|disagree)$/i },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/social(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/projects(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/treatment-plans(\/.*)?$/ },
@@ -129,8 +144,13 @@ const TECHNICIAN_ALLOW_LIST = [
   // Own timesheet. The timesheet dispute and own mileage are not on the list
   // (owner 2026-11-04, D5 A): the dispute router is admin-only and no
   // technician screen offers it, and no technician mileage route exists.
+  // Admin timetracking is narrowed to the exact 3 technician-reachable routes
+  // (dashboard own-status feed, roster read, and own photo upload) so future
+  // routes added under /api/admin/timetracking fail closed for technicians.
   { bucket: 'own-time', methods: ANY, pattern: /^\/api\/tech\/timetracking(\/.*)?$/ },
-  { bucket: 'own-time', methods: ANY, pattern: /^\/api\/admin\/timetracking(\/.*)?$/ },
+  { bucket: 'own-time', methods: READ, pattern: /^\/api\/admin\/timetracking$/ },
+  { bucket: 'own-time', methods: READ, pattern: /^\/api\/admin\/timetracking\/technicians$/ },
+  { bucket: 'own-time', methods: ['POST'], pattern: /^\/api\/admin\/timetracking\/technicians\/[^/]+\/photo$/ },
 
   // Texts with customers on their own visits: admin-communications scopes a
   // technician's inbox, sends, drafts and read-marks to customers on their
@@ -154,7 +174,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // The single-draft read the SMS tab uses (the router scopes it to the
   // technician's customers); list and stats are admin-only in the router.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/drafts\/[^/]+$/ },
-  { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/sms-templates(\/.*)?$/ },
+  // SMS template reads only (never /issues, which returns cross-customer audit_log rows).
+  { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/sms-templates(\/(?!issues(\/|$))[^/]+(\/variants)?)?$/i },
 
   // Promises and reschedule proposals (the Promises tab, the field cards).
   { bucket: 'promises', methods: ANY, pattern: /^\/api\/admin\/call-recordings\/(commitments|proposals)(\/.*)?$/ },

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
-// Job card "Why they booked" box (GATE_JOB_CARD_CUSTOMER_CONTEXT, owner
-// "ok go" 2026-10-03). Typed and texted words are quoted; a call's AI
-// summary and the office's wording are not; nothing recorded renders nothing.
+// Job card "Why they booked" box (owner "ok go" 2026-10-03). Typed and texted
+// words are quoted; a call's AI summary and the office's wording are not;
+// nothing recorded renders nothing.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobCardCustomerRequest, JobCardCustomerTexts, JobCardPrepPhotos } from './SchedulePage';

@@ -352,6 +352,195 @@ function coveredBy(still, fenced) {
   return (still.with || []).every((id) => held.has(String(id)));
 }
 
+async function assertLockedPreferencesUnchanged(trx, row, config, refuse) {
+  if (config.assertPreferencesUnchanged !== true || !config.prefs || !row || !row.customer_id) return;
+  await trx('customers').where('id', row.customer_id).forShare().first('id');
+  const livePrefs = await preferences.getCustomerSchedulingPreferences(
+    row.customer_id,
+    row.service_type,
+    trx,
+    { serviceId: row.service_id, serviceKey: row.service_key_snapshot, lock: true },
+  );
+  const { preferencesPrint } = require('./proofreader/nightly');
+  if (preferencesPrint(livePrefs) !== preferencesPrint(config.prefs)) {
+    throw refuse(row.id, 'scheduling preferences changed before commit');
+  }
+}
+
+// GATE_AUTO_DISPATCH_RAIN_TERM='true': re-verify on the move transaction that
+// the visit is still outdoor work (e.g. a spray add-on was not removed since
+// scoring). Fails closed on an unreadable service list.
+async function assertRainTermOutdoor(trx, row, refuse) {
+  const { rainFitFor, bookingRainPlan } = require('../scheduling/rain-fit');
+  let plan;
+  try {
+    plan = await bookingRainPlan({
+      bestRows: true, serviceType: row.service_type, serviceTypes: [], serviceKeys: [], serviceId: row.id, moveAlone: false, strict: true,
+    }, trx);
+  } catch {
+    throw refuse(row.id, 'service list is unreadable for rain term (no move, fail closed)');
+  }
+  if (rainFitFor(plan.services) !== 'avoid') {
+    throw refuse(row.id, 'is no longer an outdoor visit for rain term');
+  }
+}
+
+const CO_VISIT_STOP_COLUMNS = [
+  'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
+  'scheduled_services.visit_id', 'scheduled_services.technician_id', 'scheduled_services.status',
+  'scheduled_services.scheduled_date', 'scheduled_services.window_start', 'scheduled_services.window_end',
+  'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_type',
+  'scheduled_services.route_order', 'scheduled_services.created_at', 'scheduled_services.time_window',
+  'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+  'scheduled_services.reservation_expires_at', 'scheduled_services.lat', 'scheduled_services.lng',
+  'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+  'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+];
+
+async function loadRowForCoVisitGuard(trx, row) {
+  if (!row || !row.id) return null;
+  if (row.customer_id) return row;
+  const loaded = await trx('scheduled_services').where('scheduled_services.id', row.id).first(...CO_VISIT_STOP_COLUMNS);
+  return loaded ? { ...row, ...loaded } : row;
+}
+
+function withCustomerGeoFields(row, customer) {
+  return {
+    ...row,
+    customer_address_line1: customer ? customer.address_line1 : (row.customer_address_line1 ?? null),
+    customer_address_line2: customer ? customer.address_line2 : (row.customer_address_line2 ?? null),
+    customer_city: customer ? customer.city : (row.customer_city ?? null),
+    customer_state: customer ? customer.state : (row.customer_state ?? null),
+    customer_zip: customer ? customer.zip : (row.customer_zip ?? null),
+    customer_latitude: customer ? customer.latitude : (row.customer_latitude ?? null),
+    customer_longitude: customer ? customer.longitude : (row.customer_longitude ?? null),
+  };
+}
+
+function queryDestinationRouteStops(trx, fullRow, best, receiving, allTechDayStops) {
+  const query = require('../visit-hold').excludeHeld(trx('scheduled_services')
+    .where('scheduled_services.scheduled_date', best.date)
+    .where((q) => {
+      if (allTechDayStops) q.where('scheduled_services.technician_id', receiving).orWhereNull('scheduled_services.technician_id');
+      else q.where('scheduled_services.technician_id', receiving);
+    })
+    .whereNot('scheduled_services.id', fullRow.id)
+    .whereNotIn('scheduled_services.status', ['cancelled', 'completed', 'skipped', 'rescheduled']), 'scheduled_services')
+    .whereNotNull('scheduled_services.window_start');
+  if (!allTechDayStops) query.where('scheduled_services.customer_id', fullRow.customer_id);
+  if (fullRow.visit_id != null) {
+    query.where((q) => q.whereNull('scheduled_services.visit_id').orWhereNot('scheduled_services.visit_id', fullRow.visit_id));
+  }
+  return query.orderBy('scheduled_services.id', 'asc').forShare().select(...CO_VISIT_STOP_COLUMNS);
+}
+
+async function loadCustomersById(trx, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const cols = ['id', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'latitude', 'longitude'];
+  if (unique.length === 1) {
+    const row = await trx('customers').where('id', unique[0]).first(...cols);
+    return row ? new Map([[String(row.id || unique[0]), row]]) : new Map();
+  }
+  const rows = await trx('customers').whereIn('id', unique).select(...cols);
+  return new Map((rows || []).map((c) => [String(c.id), c]));
+}
+
+async function assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse) {
+  const {
+    _internals: { rowToDayStop, serviceToRouteStop, candidateRouteOrder, hasAdjacentSameTechCoVisit, hhmmToMin },
+  } = require('./candidate-slots');
+  const { routeCost } = require('./route-model');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const stopRows = await queryDestinationRouteStops(trx, fullRow, best, receiving, true);
+  const custById = await loadCustomersById(trx, [fullRow.customer_id, ...(stopRows || []).map((r) => r.customer_id)]);
+  const moving = withCustomerGeoFields(fullRow, custById.get(String(fullRow.customer_id)));
+  const geo = resolveGeo(moving);
+  const startMin = hhmmToMin(best.start_time || fullRow.window_start);
+  if (!geo || startMin == null) {
+    throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+  }
+  const dayStops = (stopRows || [])
+    .map((r) => ({ ...rowToDayStop(withCustomerGeoFields(r, custById.get(String(r.customer_id)))), technician_id: r.technician_id ?? null }))
+    .filter(isActiveRouteStop);
+  const visitStop = serviceToRouteStop(moving, geo, startMin, [], candidateRouteOrder(moving, best), false, null);
+  const cost = routeCost(dayStops, visitStop);
+  if (!hasAdjacentSameTechCoVisit(moving, receiving, dayStops, visitStop, cost)) {
+    throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+  }
+}
+
+// Owner 2026-11-28 (same-tech co-visit pairing): a move whose legality relies
+// on pairing with an existing same-tech stop at the same premise must re-verify
+// that partner inside the move transaction (FOR SHARE) before committing — if
+// staff cancelled, completed, held, retimed, or reassigned the partner since
+// scoring, refuse the move (fail closed).
+async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config = null) {
+  if (!best || best.co_visit_pairing_required !== true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!receiving || !fullRow || !fullRow.customer_id) {
+    throw refuse(row && row.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  const expected = expectedNeighboursFor(fullRow, best, config);
+  if (best.co_visit_adjacency_required === true && !expected) {
+    await assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse);
+    return;
+  }
+  const { _internals: { isSameTechCoVisitPartner, sameCoords } } = require('./candidate-slots');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const partners = await queryDestinationRouteStops(trx, fullRow, best, receiving, false);
+  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+  const customer = custById.get(String(fullRow.customer_id));
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const matching = (partners || [])
+    .filter(isActiveRouteStop)
+    .map((p) => withCustomerGeoFields(p, customer))
+    .filter((p) => isSameTechCoVisitPartner(moving, receiving, p));
+  if (!matching.length) {
+    throw refuse(fullRow.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  if (best.co_visit_adjacency_required === true && expected) {
+    const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
+    const movingGeo = resolveGeo(moving);
+    const hasCertifiedZeroDetourNeighbor = matching.some((p) => expectedIds.has(String(p.id))
+      && sameCoords(movingGeo, resolveGeo(p)));
+    if (!hasCertifiedZeroDetourNeighbor) {
+      throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+    }
+  }
+}
+
+// Protect pairs formed AFTER scoring (e.g. staff added a matching same-tech
+// visit on the source day while proofreading ran): an ordinary date/tech move
+// to an unpaired destination must not silently split the newly formed pair.
+async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination) {
+  if (!config || config.sourceCoVisitCheck !== true || !destination) return;
+  if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
+  if (best && best.co_visit_pairing_required === true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!fullRow || !fullRow.customer_id || !fullRow.technician_id || !fullRow.scheduled_date) return;
+  const sourceDate = toDateStr(fullRow.scheduled_date);
+  const changesDayOrTech = sourceDate !== best.date
+    || String(fullRow.technician_id) !== String(receiving || '');
+  if (!changesDayOrTech) return;
+  const { _internals: { hasSameTechCoVisit } } = require('./candidate-slots');
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const sourcePartners = await queryDestinationRouteStops(
+    trx,
+    fullRow,
+    { date: sourceDate },
+    fullRow.technician_id,
+    false,
+  );
+  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+  const customer = custById.get(String(fullRow.customer_id));
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const active = (sourcePartners || []).filter(isActiveRouteStop).map((p) => withCustomerGeoFields(p, customer));
+  if (hasSameTechCoVisit(moving, fullRow.technician_id, active)) {
+    throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
+  }
+}
+
 function makeMoveGuard({ service, best, config = {} }) {
   const refuse = (rowId, why) => Object.assign(
     new Error(`Cannot auto-move this stop: service ${rowId} ${why}`),
@@ -374,11 +563,15 @@ function makeMoveGuard({ service, best, config = {} }) {
     await fenceCustomerCommsForMove(trx, row, refuse);
     // GATE_AUTO_DISPATCH_PROOFREADER: what the approval stood on still stands.
     await require('./proofreader/nightly').assertStillApproved(trx, service, config, refuse, row);
+    if (config.rainTermOutdoorCheck === true) await assertRainTermOutdoor(trx, row, refuse);
+    await assertLockedPreferencesUnchanged(trx, row, config, refuse);
     await checkFlexOwnBounds(trx, row, best, config.guardMode, refuse, destination, true);
     await assertSourceConflictHolds(trx, service, config.sourceConflict, refuse, sourceCheck);
     // The destination against the customer's blackout dates and mowing rule as saved now.
     await preferences.assertDestinationClear(trx, row, best.date, refuse, [row.service_type]);
     const receiving = best.technician_id || technicianId || row.technician_id || null;
+    await assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config);
+    await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
     // unassigned one. That is the receiving technician and the one this transaction writes (`technicianId`, the
@@ -607,6 +800,9 @@ function makeMemberGuard({ service, best, config = {}, techChanged = false }) {
   return async ({ trx, members, targets }) => {
     // GATE_AUTO_DISPATCH_PROOFREADER: a proofread move never moves a grouped stop.
     require('./proofreader/nightly').assertNotGrouped(members, config.proofread, refuse, service.id);
+    if (config.rejectGrouped === true && (members || []).length >= 2) {
+      throw refuse(service.id, 'is a grouped stop and cannot be moved by rain term');
+    }
     const siblings = (members || []).filter((m) => String(m.id) !== String(service.id));
     if (!siblings.length) return;
     checkMemberStatusAndTiming(siblings, targets, config, refuse);
@@ -983,114 +1179,59 @@ function applyPlaceInRouteOptions(options, service, best, config) {
   options.placeInRouteOpts = placeInRouteOptsFor(service, best, config);
 }
 
-async function attemptApplyAutoDispatchMove(service, best, fresh, runId, config) {
+function buildSingleMoveSpec(service, best, fresh, config) {
   const newWindow = { start: best.start_time, end: best.end_time };
   const options = {};
-  // Remaining per-run change budget (orchestrator): a grouped visit whose
-  // LOCKED member count exceeds it is refused inside the unit move before
-  // any write (VISIT_UNIT_OVER_CAP) — the pre-read reservation is advisory.
   if (Number.isFinite(config.remainingChanges)) options.maxUnitSize = Math.max(0, config.remainingChanges);
   const techChanged = Boolean(best.technician_id)
     && String(best.technician_id) !== String(service.technician_id ?? '');
   if (techChanged) {
-    // GATE_AUTO_DISPATCH_KEEP_TECH (config.keepTech): a visit that has a
-    // technician never changes it here; refused before any write (keep-tech.js).
     if (config.keepTech === true && service.technician_id) throw techChangeBlocked();
     options.technicianId = best.technician_id;
   }
-  // Every grouped member re-passes the apply-time hard guards under the
-  // unit mover's stop lock, or the grouped move is refused (codex r13 P1).
   options.memberGuard = makeMemberGuard({ service, best, config, techChanged });
-  // The tapped row itself re-passes the capability fence inside the rebooker's
-  // move transaction (a standalone visit has no member guard).
   options.moveGuard = makeMoveGuard({ service, best, config });
-
   if (fresh.recurring_dispatch_due_date) {
     const drift = routeTiers.daysBetween(toDateStr(fresh.recurring_dispatch_due_date), best.date);
     if (drift == null || Math.abs(drift) > 3) {
       throw Object.assign(new Error('Placement is outside the recurring due date ±3 days'), { code: 'RECURRING_DUE_DATE_LIMIT' });
     }
   }
-
-  // Re-assert the operator opt-out flags + original date INSIDE the rebooker's
-  // move transaction so a lock/reschedule landing between the read above and the
-  // move is caught atomically (0 rows → the rebooker throws 409). These columns
-  // are NOT NULL / always-present, so no null-predicate pitfalls.
   options.expect = {
     auto_dispatch_locked: false,
     auto_dispatch_excluded: false,
-    status: fresh.status, // original status too — a flip to 'rescheduled' fails the match → 409
+    status: fresh.status,
     scheduled_date: toDateStr(fresh.scheduled_date),
-    // Full original placement too, so a same-date window/tech edit by an operator
-    // also fails the atomic match (knex renders null as IS NULL — verified).
     window_start: fresh.window_start,
     window_end: fresh.window_end,
     technician_id: fresh.technician_id,
-    // recurring_dispatch_due_date is pinned with the location fields, null
-    // when absent. A customer confirmation no longer holds a visit (owner
-    // 2026-11-22), so it is not pinned; the customer's own pick or asked time
-    // is re-read on the move transaction (makeMoveGuard).
     ...Object.fromEntries(['recurring_dispatch_due_date', ...LOCATION_FIELDS]
       .map((field) => [field, fresh[field] ?? null])),
   };
-
-  // Canonical move — transactional, overlap-checked, silent. ALWAYS a
-  // single-row move: an optimizer nudge is placement, not intent, so it must
-  // never shift the customer's future series (a -7d nudge would drag every
-  // later visit -7d and compound on the next run) — hard-coded here, not a
-  // caller convention (owner ruling 2026-08-28).
   options.seriesPolicy = 'single';
-  // The visit keeps its own status inside the move transaction (pending
-  // stays pending), so no write after the commit has to put it back.
   options.keepStatus = true;
-  // When the arrival search certified a standalone mid-route order (route_order_ids),
-  // insert the moved visit into the destination day's route order on commit
-  // (arrival-route.js placeMovedVisit) from the same tech start point and
-  // departure time, verifying the road-checked neighbors under the lock.
-  // Legacy / shadow / grouped / unassigned-day candidates without a certified
-  // order keep the prior placement behavior so search, scoring, and commit agree.
   applyPlaceInRouteOptions(options, service, best, config);
-  const moveResult = (await SmartRebooker.reschedule(service.id, best.date, newWindow, 'auto_dispatch', 'auto_dispatch', options)) || {};
-  // A grouped stop moved as a unit (visit-groups.moveVisitAsUnit) reports its
-  // members here; a single-row move has none.
-  const visitMove = moveResult.visitMove || {};
+  return { newWindow, options, techChanged };
+}
 
-  // Stamp auto-dispatch bookkeeping (+ restore pending after a lifecycle
-  // rewind). The pre-move status is the FRESH one (options.expect made it
-  // atomic), not the stale scored status. post_status is what is persisted.
+async function finalizeCommittedSingleMove({ service, best, fresh, runId, config, techChanged, moveResult }) {
+  const visitMove = moveResult.visitMove || {};
   const postStatus = await stampMovedRow({
     id: service.id,
-    // The complete landed slot (end too) is part of the fence.
     slot: { scheduled_date: best.date, window_start: best.start_time, window_end: best.end_time },
     previousStatus: fresh.status,
     landedStatus: moveResult.landedStatus,
     runId,
     label: service.id,
   });
-
-  // A grouped stop that only PARTLY moved (primary committed, a sibling
-  // lost its CAS / hit a conflict) is an explicit failure for auto-dispatch
-  // (codex #3609 r7): no operator consumes the warning here, so the run
-  // must not report the optimization as applied. Bookkeeping for the rows
-  // that DID move still runs below; the throw carries movedCount so the
-  // orchestrator's change count and cap stay honest.
   const partialFailed = visitMove.failed || [];
-
-  // Every grouped sibling went through the same reschedule() with
-  // keepStatus. Apply the identical bookkeeping per moved sibling from its
-  // pre-move and landed status, so a pending recurring sibling keeps
-  // counting toward plan extension (codex #3609 r4). A mover that reports no
-  // landed slot cannot be fenced ⇒ skipped (fail closed, in stampMovedRow).
-  // Best-effort, like the tapped row.
   const siblingMembers = (visitMove.members || []).filter((m) => m && !m.isPrimary && String(m.id) !== String(service.id));
   for (const sib of siblingMembers) {
     await stampMovedRow({
       id: sib.id, slot: sib.landed, previousStatus: sib.previousStatus, landedStatus: sib.landedStatus, runId, label: `grouped sibling ${sib.id}`,
     });
   }
-
   await syncMovedReminders(service, best, moveResult, siblingMembers);
-
   const movedCount = 1 + siblingMembers.length;
   if (partialFailed.length) {
     throw Object.assign(
@@ -1098,30 +1239,131 @@ async function attemptApplyAutoDispatchMove(service, best, fresh, runId, config)
       { code: 'VISIT_PARTIAL_MOVE', movedCount, failedMembers: partialFailed.map((f) => f.id) },
     );
   }
-  // Every member moved but the visit record could not follow (codex r8):
-  // the cleanup seam may detach/dissolve the group against a parent that
-  // still names the old stop — an escalation, not a success.
   if (visitMove.parentRetargetFailed) {
     throw Object.assign(
       new Error(`grouped visit moved but its visit record could not be retargeted — ${(moveResult.warnings || []).join('; ')}`),
       { code: 'VISIT_PARENT_RETARGET_FAILED', movedCount },
     );
   }
-
   let notification = null;
   try {
     notification = await emitAutoDispatchChanged(service, best, runId, config);
   } catch (err) {
     logger.error(`[auto-dispatch] notify hook failed for ${service.id}: ${err.message}`);
   }
-
-  // `applied` is THIS attempt's candidate object — the caller (applyAutoDispatchMove's
-  // retry wrapper, and the orchestrator beyond it) needs to know WHICH
-  // candidate actually landed when a SLOT_TAKEN fallback lands on something
-  // other than the first one tried (Codex pre-push P1).
   return {
     ok: true, pre_status: fresh.status, post_status: postStatus, technician_changed: techChanged, notification, movedCount, applied: best,
   };
+}
+
+async function attemptApplyAutoDispatchMove(service, best, fresh, runId, config) {
+  const { newWindow, options, techChanged } = buildSingleMoveSpec(service, best, fresh, config);
+  const moveResult = (await SmartRebooker.reschedule(service.id, best.date, newWindow, 'auto_dispatch', 'auto_dispatch', options)) || {};
+  return finalizeCommittedSingleMove({ service, best, fresh, runId, config, techChanged, moveResult });
+}
+
+async function lockPairSchedulingDays(trx, { sourceTechId, sourceDate, bestA, bestB }) {
+  const { acquireOccupancyLock } = require('../scheduling/occupancy');
+  const { lockTechDays } = require('../scheduling/tech-day-lock');
+  const dates = [...new Set([sourceDate, bestA.date, bestB.date].filter(Boolean))].sort();
+  for (const date of dates) await acquireOccupancyLock(trx, date);
+  const techDays = [
+    { techId: sourceTechId, date: sourceDate }, { techId: null, date: sourceDate },
+    { techId: bestA.technician_id || sourceTechId, date: bestA.date }, { techId: null, date: bestA.date },
+    { techId: bestB.technician_id || sourceTechId, date: bestB.date }, { techId: null, date: bestB.date },
+  ];
+  await lockTechDays(trx, techDays);
+}
+
+async function reschedulePairLeg(pair, spec, trx, extraOptions = {}) {
+  try {
+    return (await SmartRebooker.reschedule(
+      pair.service.id, pair.best.date, spec.newWindow, 'auto_dispatch', 'auto_dispatch', { ...spec.options, ...extraOptions, trx },
+    )) || {};
+  } catch (err) {
+    if (err && typeof err === 'object') err.failedServiceId = String(pair.service.id);
+    throw err;
+  }
+}
+
+/**
+ * Commit both visits of a 2-stop light-day clearing move or a 2-way cross-day
+ * swap atomically inside ONE transaction. Locks all affected dates/tech-days
+ * in canonical order, rechecks live state under the lock, and commits both
+ * moves or rolls both back together so a failure on B can never leave A
+ * stranded. When `excludePartnerIds` is true (cross-day swap), each leg
+ * excludes its partner from occupancy checks because both trade slots in the
+ * same transaction.
+ */
+async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, sourceDate, verifySourceInTrx, excludePartnerIds = false } = {}) {
+  const [liveA, liveB] = await Promise.all([
+    revalidatePlacement(pairA.service),
+    revalidatePlacement(pairB.service),
+  ]);
+  if (!liveA.ok) throw Object.assign(new Error(liveA.reason), { code: liveA.code, failedServiceId: String(pairA.service.id) });
+  if (!liveB.ok) throw Object.assign(new Error(liveB.reason), { code: liveB.code, failedServiceId: String(pairB.service.id) });
+  const specA = buildSingleMoveSpec(pairA.service, pairA.best, liveA.fresh, pairA.config);
+  const specB = buildSingleMoveSpec(pairB.service, pairB.best, liveB.fresh, pairB.config);
+  if (pairA.service.customer_id != null) specA.options.expect.customer_id = pairA.service.customer_id;
+  if (pairB.service.customer_id != null) specB.options.expect.customer_id = pairB.service.customer_id;
+  specA.options.expect.estimated_duration_minutes = pairA.service.estimated_duration_minutes ?? null;
+  specB.options.expect.estimated_duration_minutes = pairB.service.estimated_duration_minutes ?? null;
+
+  const { moveResultA, moveResultB } = await db.transaction(async (trx) => {
+    await lockPairSchedulingDays(trx, { sourceTechId, sourceDate, bestA: pairA.best, bestB: pairB.best });
+    if (typeof verifySourceInTrx === 'function' && !(await verifySourceInTrx(trx))) {
+      throw Object.assign(new Error('Source 2-stop day changed before commit'), { statusCode: 409, code: 'ROUTE_ORDER_CHANGED', failedServiceId: null });
+    }
+    const deferPlaceA = excludePartnerIds && specA.options.placeInRoute === true;
+    const extraA = excludePartnerIds
+      ? { excludeServiceIds: [String(pairB.service.id)], ...(deferPlaceA ? { placeInRoute: false } : {}) }
+      : {};
+    const extraB = excludePartnerIds ? { excludeServiceIds: [String(pairA.service.id)] } : {};
+    const resA = await reschedulePairLeg(pairA, specA, trx, extraA);
+    const resB = await reschedulePairLeg(pairB, specB, trx, extraB);
+    if (deferPlaceA) {
+      try {
+        await require('../scheduling/arrival-route').placeMovedVisit(trx, {
+          serviceId: pairA.service.id,
+          ...specA.options.placeInRouteOpts,
+        });
+      } catch (err) {
+        if (err && typeof err === 'object') err.failedServiceId = String(pairA.service.id);
+        throw err;
+      }
+    }
+    return { moveResultA: resA, moveResultB: resB };
+  });
+
+  for (const [label, res] of [[pairA.service.id, moveResultA], [pairB.service.id, moveResultB]]) {
+    if (typeof res.postCommit === 'function') {
+      try { await res.postCommit(); } catch (err) {
+        logger.warn(`[auto-dispatch] pair post-commit cleanup failed for ${label}: ${err.message}`);
+      }
+    }
+  }
+  const finalizePairLeg = async (pair, fresh, spec, moveResult) => {
+    try {
+      return await finalizeCommittedSingleMove({
+        service: pair.service, best: pair.best, fresh, runId, config: pair.config, techChanged: spec.techChanged, moveResult,
+      });
+    } catch (err) {
+      logger.error(`[auto-dispatch] pair post-commit finalization failed for ${pair.service.id}: ${err.message}`);
+      return {
+        ok: true,
+        pre_status: fresh.status,
+        post_status: moveResult.landedStatus || fresh.status,
+        technician_changed: spec.techChanged,
+        notification: null,
+        movedCount: 1,
+        applied: pair.best,
+        postCommitError: err.message,
+      };
+    }
+  };
+  const resultA = await finalizePairLeg(pairA, liveA.fresh, specA, moveResultA);
+  const resultB = await finalizePairLeg(pairB, liveB.fresh, specB, moveResultB);
+  return { ok: true, resultA, resultB };
 }
 
 // The attempts list after a SLOT_TAKEN on attempt `triedCount` (Codex r1):
@@ -1339,7 +1581,7 @@ async function previewGroupMove(service, best, config, conn = db) {
 }
 
 module.exports = {
-  applyAutoDispatchMove, emitAutoDispatchChanged, revalidatePlacement, unitMoveSize, makeMemberGuard, makeMoveGuard, previewGroupMove,
+  applyAutoDispatchMove, applyAutoDispatchPairMove, emitAutoDispatchChanged, revalidatePlacement, unitMoveSize, makeMemberGuard, makeMoveGuard, previewGroupMove,
   // Exported for direct unit tests of the flex-tier apply-time guards (Codex
   // pre-push P1) — otherwise only reachable through the full member/move
   // guard closures.
@@ -1350,3 +1592,5 @@ module.exports.assertNotToldOnMove = assertNotToldOnMove;
 // Own lines: the day re-plan writer (services/day-replan/apply.js) runs the same silent reminder sync and pins the same fields.
 module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
+module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
+module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;

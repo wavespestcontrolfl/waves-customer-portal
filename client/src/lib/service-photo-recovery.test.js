@@ -6,6 +6,7 @@ import {
   persistCurrentPhotoStage,
   photoVisitChanged,
   postServicePhoto,
+  prepareServicePhotoForUpload,
   retainFailedPhoto,
   restoreServicePhoto,
 } from './service-photo-recovery';
@@ -154,4 +155,43 @@ it('marks an office handoff as terminal without uploading the photo again', asyn
     .rejects.toMatchObject({ uploadStage: 'reconciliation_handed_off' });
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(fetchMock.mock.calls[0][0]).toMatch(/photos\/reconcile$/);
+});
+
+describe('prepareServicePhotoForUpload (Wave 2 on-device photo shrinking)', () => {
+  it('shrinks a large freshly picked photo once and skips re-encoding on retry', async () => {
+    const original = { name: 'IMG_001.JPG', type: 'image/jpeg', size: 4 * 1024 * 1024, lastModified: 1700000000000 };
+    const shrunkFile = { name: 'IMG_001.jpg', type: 'image/jpeg', size: 220 * 1024, lastModified: 1700000000000 };
+    const encodeImage = vi.fn(async () => shrunkFile);
+    const photo = { draftId: 'd-1', draftStored: false, file: original, photoType: 'after', capturedAt: '2026-11-29T10:00:00Z' };
+
+    const first = await prepareServicePhotoForUpload(photo, { encodeImage, detectAnimated: async () => false });
+    expect(first).toEqual({ shrunk: true, file: shrunkFile });
+    expect(photo.file).toBe(shrunkFile);
+    expect(photo.compressed).toBe(true);
+    expect(encodeImage).toHaveBeenCalledTimes(1);
+    expect(encodeImage).toHaveBeenCalledWith(original, { maxEdge: 1600, quality: 0.82 });
+
+    const second = await prepareServicePhotoForUpload(photo, { encodeImage, detectAnimated: async () => false });
+    expect(second).toEqual({ shrunk: false, file: shrunkFile });
+    expect(encodeImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips shrinking restored drafts or photos with an existing upload receipt', async () => {
+    const encodeImage = vi.fn();
+    const storedDraft = {
+      draftId: 'd-2',
+      draftStored: true,
+      file: { name: 'stored.jpg', type: 'image/jpeg', size: 4 * 1024 * 1024 },
+    };
+    const withReceipt = {
+      draftId: 'd-3',
+      draftStored: false,
+      file: { name: 'receipt.jpg', type: 'image/jpeg', size: 4 * 1024 * 1024 },
+      uploadReceipt: { photo: { id: 'p-1' } },
+    };
+
+    expect(await prepareServicePhotoForUpload(storedDraft, { encodeImage })).toEqual({ shrunk: false, file: storedDraft.file });
+    expect(await prepareServicePhotoForUpload(withReceipt, { encodeImage })).toEqual({ shrunk: false, file: withReceipt.file });
+    expect(encodeImage).not.toHaveBeenCalled();
+  });
 });

@@ -178,6 +178,12 @@ function validateTrendThresholds(t, errors) {
   if (t.significantIncreaseFrom <= t.increasingFrom) {
     errors.push({ field: 'trendThresholds.significantIncreaseFrom', message: 'must be greater than increasingFrom' });
   }
+  if (t.stableBand >= t.increasingFrom) {
+    errors.push({ field: 'trendThresholds.stableBand', message: 'must be less than increasingFrom' });
+  }
+  if (-t.stableBand <= t.improvingAtOrBelow) {
+    errors.push({ field: 'trendThresholds.stableBand', message: 'must be less than the magnitude of improvingAtOrBelow' });
+  }
 }
 
 function validateFrequencyWindows(w, errors) {

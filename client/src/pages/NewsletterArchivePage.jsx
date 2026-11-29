@@ -16,6 +16,7 @@ import { COLORS as B, FONTS } from '../theme-brand';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import { DOC_COLUMN_MAX } from '../theme-doc';
 import { useGlassSurface } from '../glass/glass-engine';
+import { usePageTitle } from '../hooks/useNoIndexMeta';
 import PublicLoadError from '../components/PublicLoadError';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -90,19 +91,25 @@ export default function NewsletterArchivePage() {
   // the portal (Learn tab + portal /newsletter landing), so it renders like
   // the other glass surfaces. The public/SEO archive lives on the astro site.
   useGlassSurface(true);
+  return <NewsletterArchivePageInner key={id} id={id} />;
+}
+
+function NewsletterArchivePageInner({ id }) {
   const [post, setPost] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ok | notfound | error
   const [loadAttempt, setLoadAttempt] = useState(0);
+  usePageTitle(post?.subject ? `${post.subject} | Waves Pest Control` : 'Pest Insider Newsletter | Waves Pest Control');
 
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
-    fetch(`${API_BASE}/public/newsletter/posts/${id}`)
+    fetch(`${API_BASE}/public/newsletter/posts/${encodeURIComponent(id || '')}`)
       .then(async (r) => {
         if (cancelled) return;
         if (r.status === 404 || r.status === 410) { setStatus('notfound'); return; }
         if (!r.ok) { setStatus('error'); return; }
         const d = await r.json();
+        if (cancelled) return;
         setPost(d);
         setStatus('ok');
       })
@@ -116,7 +123,11 @@ export default function NewsletterArchivePage() {
   if (status === 'loading') {
     return (
       <WavesShell variant="customer" topBar="solid">
-        <div data-glass-clear="" style={{ background: PAGE_BG, flex: 1 }} />
+        <CustomerColumn data-glass-clear="" style={{ background: PAGE_BG }}>
+          <div role="status" aria-live="polite" style={{ padding: '48px 20px', textAlign: 'center', color: BODY, fontSize: 16 }}>
+            Loading newsletter issue…
+          </div>
+        </CustomerColumn>
       </WavesShell>
     );
   }

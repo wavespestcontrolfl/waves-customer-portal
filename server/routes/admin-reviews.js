@@ -1297,46 +1297,84 @@ router.post('/sync', async (req, res, next) => {
 // GBP LOCATION DATA — via Places API
 // =========================================================================
 
-// GET /api/admin/reviews/gbp-locations — all location details from Places API
+async function resolvePlacesPhoto(photo, apiKey) {
+  if (!photo?.name) return null;
+  try {
+    const mediaRes = await fetch(
+      `https://places.googleapis.com/v1/${photo.name}/media?maxWidthPx=800&skipHttpRedirect=true`,
+      { headers: { 'X-Goog-Api-Key': apiKey } }
+    );
+    if (!mediaRes.ok) return null;
+    const media = await mediaRes.json();
+    if (!media?.photoUri) return null;
+    return {
+      url: media.photoUri,
+      width: photo.widthPx,
+      height: photo.heightPx,
+      attributions: photo.authorAttributions || [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+// GET /api/admin/reviews/gbp-locations — all location details from Places API (New)
 router.get('/gbp-locations', async (req, res, next) => {
   try {
     const GOOGLE_KEY = process.env.GOOGLE_MAPS_API_KEY;
     if (!GOOGLE_KEY) return res.status(503).json({ error: 'GOOGLE_MAPS_API_KEY not configured' });
-    const fields = 'name,formatted_address,formatted_phone_number,opening_hours,website,photos,types,business_status,url,rating,user_ratings_total';
+    const fieldMask = [
+      'displayName',
+      'formattedAddress',
+      'nationalPhoneNumber',
+      'regularOpeningHours',
+      'currentOpeningHours',
+      'websiteUri',
+      'photos',
+      'types',
+      'businessStatus',
+      'googleMapsUri',
+      'rating',
+      'userRatingCount',
+    ].join(',');
 
     const locations = [];
     for (const loc of WAVES_LOCATIONS) {
       if (!loc.googlePlaceId) continue;
       try {
-        const r = await fetch(`https://maps.googleapis.com/maps/api/place/details/json?place_id=${loc.googlePlaceId}&fields=${fields}&key=${GOOGLE_KEY}`);
-        const data = await r.json();
-        if (data.status !== 'OK') continue;
-        const p = data.result;
+        const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(loc.googlePlaceId)}`, {
+          headers: {
+            'X-Goog-Api-Key': GOOGLE_KEY,
+            'X-Goog-FieldMask': fieldMask,
+          },
+        });
+        if (!r.ok) continue;
+        const p = await r.json();
 
-        // Build photo URLs
-        const photos = (p.photos || []).map(photo => ({
-          url: `https://maps.googleapis.com/maps/api/place/photo?maxwidth=800&photo_reference=${photo.photo_reference}&key=${GOOGLE_KEY}`,
-          width: photo.width,
-          height: photo.height,
-          attributions: photo.html_attributions,
-        }));
+        // Resolve photo media server-side (skipHttpRedirect=true) so the server
+        // API key is never exposed in photo URLs returned to the browser.
+        const resolvedPhotos = await Promise.all(
+          (p.photos || []).map(photo => resolvePlacesPhoto(photo, GOOGLE_KEY))
+        );
+        const photos = resolvedPhotos.filter(Boolean);
 
         // Parse hours
-        const hours = (p.opening_hours?.weekday_text || []);
+        const hours = p.regularOpeningHours?.weekdayDescriptions || [];
+        const openNow = p.currentOpeningHours?.openNow ?? p.regularOpeningHours?.openNow;
 
         locations.push({
           id: loc.id,
-          name: p.name,
-          address: p.formatted_address,
-          phone: p.formatted_phone_number,
-          website: p.website,
-          mapsUrl: p.url,
-          status: p.business_status,
+          name: p.displayName?.text || null,
+          address: p.formattedAddress,
+          phone: p.nationalPhoneNumber,
+          website: p.websiteUri,
+          mapsUrl: p.googleMapsUri,
+          status: p.businessStatus,
           rating: p.rating,
-          totalReviews: p.user_ratings_total,
+          totalReviews: p.userRatingCount,
           types: p.types,
           hours,
-          openNow: p.opening_hours?.open_now,
+          openNow,
           photos,
           reviewUrl: loc.googleReviewUrl,
           placeId: loc.googlePlaceId,
@@ -1350,6 +1388,12 @@ router.get('/gbp-locations', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 // GET /api/admin/reviews/export — export reviews as CSV
 router.get('/export', async (req, res, next) => {
   try {
@@ -1360,7 +1404,15 @@ router.get('/export', async (req, res, next) => {
     const header = 'Location,Reviewer,Rating,Review Text,Reply,Review Date,Synced At\n';
     const rows = reviews.map(r => {
       const reply = isDraftReply(r.review_reply) ? '' : (r.review_reply || '');
-      return `"${r.location_id}","${(r.reviewer_name || '').replace(/"/g, '""')}",${r.star_rating},"${(r.review_text || '').replace(/"/g, '""')}","${reply.replace(/"/g, '""')}","${r.review_created_at || ''}","${r.synced_at || ''}"`;
+      return [
+        escapeCsvCell(r.location_id || ''),
+        escapeCsvCell(r.reviewer_name || ''),
+        r.star_rating ?? '',
+        escapeCsvCell(r.review_text || ''),
+        escapeCsvCell(reply),
+        escapeCsvCell(r.review_created_at || ''),
+        escapeCsvCell(r.synced_at || ''),
+      ].join(',');
     }).join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
@@ -1413,10 +1465,13 @@ router.get('/stats', async (req, res, next) => {
     const avgResponseHours = responseTimes?.avg_hours ? Math.round(parseFloat(responseTimes.avg_hours)) : null;
 
     // --- Unanswered > 24h ---
+    const activeLocationIds = WAVES_LOCATIONS.map(l => l.id);
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 3600000).toISOString();
     const unansweredRow = await db('google_reviews')
       .where('reviewer_name', '!=', '_stats')
+      .whereIn('location_id', activeLocationIds)
       .modify(whereNeedsRealReply)
+      .modify(whereNotDismissed)
       // Removed reviews can't be answered — they'd sit in this metric forever.
       .whereNull('missing_since')
       .where('review_created_at', '<', twentyFourHoursAgo)
@@ -1424,7 +1479,7 @@ router.get('/stats', async (req, res, next) => {
       .first();
     const unansweredOver24h = parseInt(unansweredRow?.count || 0);
 
-    // --- Monthly review counts (last 6 months) ---
+    // --- Monthly review counts (last 6 months, grouped in Eastern time) ---
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
     const monthlyCounts = await db('google_reviews')
@@ -1432,11 +1487,11 @@ router.get('/stats', async (req, res, next) => {
       .whereNull('missing_since')
       .where('review_created_at', '>=', sixMonthsAgo.toISOString())
       .select(
-        db.raw("TO_CHAR(review_created_at, 'YYYY-MM') as month"),
+        db.raw("TO_CHAR(review_created_at AT TIME ZONE 'America/New_York', 'YYYY-MM') as month"),
         db.raw('COUNT(*) as count'),
         db.raw('ROUND(AVG(star_rating)::numeric, 1) as avg_rating')
       )
-      .groupByRaw("TO_CHAR(review_created_at, 'YYYY-MM')")
+      .groupByRaw("TO_CHAR(review_created_at AT TIME ZONE 'America/New_York', 'YYYY-MM')")
       .orderBy('month', 'asc');
 
     // --- Conversion rate (review requests sent vs submitted) ---

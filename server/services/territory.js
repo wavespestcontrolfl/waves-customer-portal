@@ -164,7 +164,7 @@ async function territoryTechnicianFor(conn, place = {}) {
 }
 
 /**
- * Territories by ZIP, build 3 (GATE_TERRITORY_READOUT): stops per technician and area, booked
+ * Territories by ZIP, build 3: stops per technician and area, booked
  * in [today, ahead) (pending / confirmed) and done in [back, today) (completed). A stop is one
  * customer at one appointment slot (sibling service rows count once, in one area).
  * The area is a sibling's service ZIP, else the customer's ZIP, through territory_zips; a ZIP

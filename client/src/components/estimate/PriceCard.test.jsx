@@ -1020,3 +1020,30 @@ describe('PriceCard — monthly average line', () => {
     expect(container.querySelector('[data-monthly-average-line]')).toBeNull();
   });
 });
+
+describe('PriceCard — lawn per-application minimum note (owner 2026-11-28)', () => {
+  const lawnRow = { service: 'lawn_care', label: 'Lawn Care', perTreatment: 57.33, displayPrice: 55, visitsPerYear: 9 };
+
+  it('says "$55/application minimum applies" when the server stamps the minimum on the cadence', () => {
+    const frequency = { key: 'standard', monthly: 41.25, perTreatment: 55, visitsPerYear: 9, minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: 55, perServiceTreatments: [lawnRow] };
+    const { container } = render(<PriceCard frequency={frequency} preferPerApplicationPrice waveGuardTier="Silver" />);
+    const note = container.querySelector('[data-testid="minimum-after-discount-note"]');
+    expect(note).not.toBeNull();
+    expect(note.textContent).toBe('$55/application minimum applies');
+    expect(container.textContent).not.toMatch(/visit minimum/i);
+  });
+
+  it('reads the stamp off a single treatment row too', () => {
+    const frequency = { key: 'standard', monthly: 41.25, perTreatment: 55, visitsPerYear: 9, perServiceTreatments: [{ ...lawnRow, minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: 55 }] };
+    const { container } = render(<PriceCard frequency={frequency} preferPerApplicationPrice />);
+    expect(container.querySelector('[data-testid="minimum-after-discount-note"]').textContent).toBe('$55/application minimum applies');
+  });
+
+  it('shows no note when the minimum did not set the price (or on a quote-required card)', () => {
+    const plain = { key: 'standard', monthly: 41.25, perTreatment: 55, visitsPerYear: 9, perServiceTreatments: [lawnRow] };
+    const { container, rerender } = render(<PriceCard frequency={plain} preferPerApplicationPrice />);
+    expect(container.querySelector('[data-testid="minimum-after-discount-note"]')).toBeNull();
+    rerender(<PriceCard frequency={{ ...plain, quoteRequired: true, monthly: null, minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: 55 }} preferPerApplicationPrice />);
+    expect(container.querySelector('[data-testid="minimum-after-discount-note"]')).toBeNull();
+  });
+});

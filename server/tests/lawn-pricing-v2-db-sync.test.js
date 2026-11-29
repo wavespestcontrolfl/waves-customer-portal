@@ -54,17 +54,17 @@ describeOrSkip('Lawn Pricing V2 DB sync', () => {
     });
     // Floors disarmed (owner ruling 2026-07-17, migration 20260717120000
     // sets programMinimumMonthly 0 on the row this suite loads): the market
-    // table is the price. The cost-floor math still reports — with spot
-    // reserves folded in (#2812) the reporting floor (~$593.72
-    // minimum-collected, costs ~$385.92) sits ABOVE the $576/yr quote,
-    // and nothing lifts the price.
+    // table is the price. The cost-floor math still reports — under Lawn V13
+    // ($22.87/1k/yr whole-lawn + $0.75/1k/visit spot reserve = $31.87/1k/yr),
+    // the reporting floor (~$486.20 minimum-collected, costs ~$316.03) sits
+    // cleanly under the $576/yr market quote.
     expect(lawn.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
-    expect(lawn.costs.total).toBeGreaterThanOrEqual(385);
-    expect(lawn.costs.total).toBeLessThan(386);
-    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(593);
-    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(594);
+    expect(lawn.costs.total).toBeGreaterThanOrEqual(316);
+    expect(lawn.costs.total).toBeLessThan(317);
+    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(486);
+    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(487);
     // Prices here are unchanged by the 2026-08-07 frequency discount: at
     // 4,250 sqft the 9x cell ($48/mo) already sits under its -4% cap ($54),
     // so only the version token moves.
@@ -113,24 +113,17 @@ describeOrSkip('Lawn Pricing V2 DB sync', () => {
     });
   });
 
-  test('DB-loaded lawn size table passes the cost-plus basis check, so GATE_LAWN_COST_PLUS_LIST can price', () => {
+  test('DB-loaded lawn size table passes the cost-plus basis check, so saved cost-plus quotes can replay', () => {
     const { resolveLawnCostPlusBasis } = require('../services/pricing-engine/lawn-cost-plus-knobs');
     // One column per sold cadence: a 5-wide row (the retired basic slot)
-    // made every lawn quote throw once the gate was on.
+    // made every cost-plus lawn replay throw.
     for (const rows of Object.values(constants.LAWN_BRACKETS)) {
       expect(rows.every((row) => row.length === constants.LAWN_FREQS.length + 1)).toBe(true);
     }
     expect(resolveLawnCostPlusBasis().error).toBeNull();
 
-    const prior = process.env.GATE_LAWN_COST_PLUS_LIST;
-    process.env.GATE_LAWN_COST_PLUS_LIST = 'true';
-    try {
-      const lawn = PricingEngine.priceLawnCare(property(), { track: 'st_augustine', lawnFreq: 9 });
-      // The cost-plus list never sits under the market table ($576/yr here).
-      expect(lawn.annual).toBeGreaterThanOrEqual(576);
-    } finally {
-      if (prior === undefined) delete process.env.GATE_LAWN_COST_PLUS_LIST;
-      else process.env.GATE_LAWN_COST_PLUS_LIST = prior;
-    }
+    const lawn = PricingEngine.priceLawnCare(property(), { track: 'st_augustine', lawnFreq: 9, costPlusList: true });
+    // The cost-plus list never sits under the market table ($576/yr here).
+    expect(lawn.annual).toBeGreaterThanOrEqual(576);
   });
 });

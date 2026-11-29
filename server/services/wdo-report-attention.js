@@ -32,11 +32,11 @@ const NotificationService = require('./notification-service');
 const episodes = require('./admin-alert-episodes');
 const { etDateString } = require('../utils/datetime-et');
 
-const SIGNED_UNSENT_HOURS = 48;
+const SIGNED_UNSENT_HOURS = 6;
 const STUCK_APPT_HOURS = 24;
 const HOLD_ATTENTION_ATTEMPTS = 5;
 const { STALE_SEND_PARK_ERROR } = require('./invoice-helpers');
-const UNSETTLEABLE_INVOICE_STATUSES = ['void', 'refunded', 'canceled', 'cancelled', 'uncollectible'];
+const UNSETTLEABLE_INVOICE_STATUSES = ['void', 'refunded', 'canceled', 'cancelled', 'uncollectible', 'disputed'];
 const REMIND_DAYS = 7;
 const CATEGORY = 'wdo_report_attention';
 const CLEARED_RESOLUTION = 'All WDO reports are sent and no WDO inspection is waiting.';
@@ -49,7 +49,8 @@ async function findAttentionItems(now = new Date()) {
   // A database migrated before the hold columns existed keeps both older checks: no hold exclusion, no hold bucket.
   const holdColumns = await db.schema.hasColumn('projects', 'report_hold_status');
   // Signed but never sent: the licensee did their part and the filing is
-  // sitting in drafts. 48h grace covers the normal same-week office send.
+  // sitting in drafts. 6h grace catches waiting reports the same day (key once
+  // Tech #2 handles WDO inspections without billing access).
   // Aged from the signature's own signed_at — updated_at moves on every
   // unrelated edit or staleness bookkeeping write, which would restart the
   // clock and postpone the alert indefinitely. Legacy signatures without a
@@ -119,16 +120,30 @@ async function findAttentionItems(now = new Date()) {
       .orWhere((releasing) => releasing
         .where('p.report_hold_status', 'releasing')
         .where('p.report_hold_locked_at', '<', new Date(now.getTime() - 60 * 60e3))))
-    .select('p.id', 'p.report_hold_attempts', 'p.report_hold_last_error');
+    .select('p.id', 'p.report_hold_attempts', 'p.report_hold_last_error', 'i.status as invoice_status');
 
-  return { signedUnsent, stuckAppts, stuckHolds };
+  const stuckApptIds = new Set(stuckAppts.map((a) => String(a.id)));
+  const rawUnsignedDrafts = await db('projects as dp')
+    .where('dp.project_type', 'wdo_inspection')
+    .where('dp.status', '<>', 'closed')
+    .whereNull('dp.wdo_signature')
+    .whereNull('dp.sent_at')
+    .whereNull('dp.sent_outside_portal_at')
+    .where('dp.created_at', '<', dayAgo)
+    .select('dp.id', 'dp.customer_id', 'dp.scheduled_service_id', 'dp.project_date', 'dp.created_at');
+  const unsignedDrafts = rawUnsignedDrafts.filter(
+    (p) => !p.scheduled_service_id || !stuckApptIds.has(String(p.scheduled_service_id)),
+  );
+
+  return { signedUnsent, stuckAppts, stuckHolds, unsignedDrafts };
 }
 
-function itemIds({ signedUnsent, stuckAppts, stuckHolds }) {
+function itemIds({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts = [] }) {
   return [
     ...signedUnsent.map((p) => `signed_unsent:${p.id}`),
     ...stuckAppts.map((a) => `stuck_appt:${a.id}`),
     ...stuckHolds.map((p) => `stuck_hold:${p.id}`),
+    ...unsignedDrafts.map((p) => `unsigned_draft:${p.id}`),
   ].sort();
 }
 
@@ -154,7 +169,7 @@ async function priorBellCovers(currentIds, now = new Date()) {
   return currentIds.every((id) => covered.has(id));
 }
 
-function summarize({ signedUnsent, stuckAppts, stuckHolds }) {
+function summarize({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts = [] }) {
   const parts = [];
   if (signedUnsent.length) {
     parts.push(`${signedUnsent.length} WDO report${signedUnsent.length === 1 ? '' : 's'} signed but never sent`);
@@ -162,8 +177,13 @@ function summarize({ signedUnsent, stuckAppts, stuckHolds }) {
   if (stuckAppts.length) {
     parts.push(`${stuckAppts.length} WDO inspection${stuckAppts.length === 1 ? '' : 's'} past date without a completed report`);
   }
+  if (unsignedDrafts.length) {
+    parts.push(`${unsignedDrafts.length} WDO report draft${unsignedDrafts.length === 1 ? '' : 's'} open over 24h without a licensee signature`);
+  }
   if (stuckHolds.length) {
-    parts.push(`${stuckHolds.length} held report${stuckHolds.length === 1 ? '' : 's'} not releasing`);
+    const disputedCount = stuckHolds.filter((p) => p.invoice_status === 'disputed').length;
+    const suffix = disputedCount ? ` (${disputedCount} disputed)` : '';
+    parts.push(`${stuckHolds.length} held report${stuckHolds.length === 1 ? '' : 's'} not releasing${suffix}`);
   }
   return parts.join(' · ');
 }
@@ -181,6 +201,7 @@ function bellMetadata(items, ids) {
     signed_unsent: items.signedUnsent.map((p) => p.id),
     stuck_appointments: items.stuckAppts.map((a) => a.id),
     stuck_holds: items.stuckHolds.map((p) => p.id),
+    ...(items.unsignedDrafts?.length ? { unsigned_drafts: items.unsignedDrafts.map((p) => p.id) } : {}),
   };
 }
 
@@ -266,7 +287,7 @@ async function runWdoReportAttentionSweep({ now = new Date() } = {}) {
     );
     // notifyAdmin returns null when the insert fails (its create() swallows
     // the error) — a bell that didn't land must fail the sweep loudly, not
-    // record a ring and go quiet for six hours. (Intentional suppression
+    // record a ring and go quiet until the next sweep. (Intentional suppression
     // returns a truthy sentinel and correctly counts as rung.)
     if (!bell) throw new Error('admin notification insert failed — bell not recorded');
     // The sentinel ({ id: null, suppressed: true }, the bell policy or an internal test customer) wrote no

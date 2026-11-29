@@ -16,6 +16,7 @@ import {
   Badge,
 } from "../../components/ui";
 import { refetchFlags } from "../../hooks/useFeatureFlag";
+import { handleAdminUnauthorized } from "../../lib/adminAuth";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -29,6 +30,10 @@ function adminFetch(path, init) {
       "Content-Type": "application/json",
     },
   }).then((r) => {
+    if (r.status === 401) {
+      handleAdminUnauthorized(token || "");
+      throw new Error("Session expired");
+    }
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     return r.json();
   });
@@ -102,34 +107,42 @@ export default function DesignSystemFlagsPage() {
   }, [load]);
 
   const toggle = async (userId, flagKey, next) => {
-    await adminFetch("/admin/feature-flags/toggle", {
-      method: "POST",
-      body: JSON.stringify({
-        user_id: userId,
-        flag_key: flagKey,
-        enabled: next,
-      }),
-    });
-    setStates((prev) => ({
-      ...prev,
-      [userId]: { ...(prev[userId] || {}), [flagKey]: next },
-    }));
-    // Refetch the in-memory flag cache when the toggler IS the current user
-    // so the change reflects without a full reload. waves_admin_user stores
-    // the user record as JSON (not the bare id); parse before comparing.
+    setErr(null);
     try {
-      const raw = localStorage.getItem("waves_admin_user");
-      const meId = raw && JSON.parse(raw)?.id;
-      if (meId === userId) refetchFlags();
-    } catch {
-      /* legacy bare-id format — skip refetch */
+      await adminFetch("/admin/feature-flags/toggle", {
+        method: "POST",
+        body: JSON.stringify({
+          user_id: userId,
+          flag_key: flagKey,
+          enabled: next,
+        }),
+      });
+      setStates((prev) => ({
+        ...prev,
+        [userId]: { ...(prev[userId] || {}), [flagKey]: next },
+      }));
+      // Refetch the in-memory flag cache when the toggler IS the current user
+      // so the change reflects without a full reload. waves_admin_user stores
+      // the user record as JSON (not the bare id); parse before comparing.
+      try {
+        const raw = localStorage.getItem("waves_admin_user");
+        const meId = raw && JSON.parse(raw)?.id;
+        if (meId === userId) Promise.resolve(refetchFlags()).catch(() => {});
+      } catch {
+        /* legacy bare-id format — skip refetch */
+      }
+      return true;
+    } catch (e) {
+      setErr(e?.message || "Could not update flag.");
+      return false;
     }
   };
 
   const addFlag = async () => {
     const key = newFlag.trim();
     if (!key || !newFlagUser) return;
-    await toggle(newFlagUser, key, true);
+    const ok = await toggle(newFlagUser, key, true);
+    if (!ok) return;
     setFlagKeys((prev) => [...new Set([...prev, key])].sort());
     setNewFlag("");
   };
@@ -145,7 +158,7 @@ export default function DesignSystemFlagsPage() {
       });
       setVisualSettings(normalizeVisualSettings(data));
       setVisualSettingsMessage("Visual Service Notes settings saved.");
-      refetchFlags();
+      Promise.resolve(refetchFlags()).catch(() => {});
       window.setTimeout(() => {
         setVisualSettingsMessage((current) =>
           current === "Visual Service Notes settings saved." ? "" : current
@@ -249,7 +262,7 @@ export default function DesignSystemFlagsPage() {
           <CardTitle>All flags × users</CardTitle>{" "}
         </CardHeader>{" "}
         <CardBody className="p-0">
-          {err && <div className="p-4 text-13 text-alert-fg">Error: {err}</div>}
+          {err && <div role="alert" className="p-4 text-13 text-alert-fg">Error: {err}</div>}
           {loading ? (
             <div className="p-6 text-13 text-ink-secondary">Loading…</div>
           ) : flagKeys.length === 0 ? (

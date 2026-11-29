@@ -1,10 +1,10 @@
 /**
  * Agent runs — the write API (agent-control S3). One supervised unit of
  * work = work item → run → attempt → steps, recorded in the agent_runs
- * family (migration 20260905000010) while GATE_AGENT_RUNS is on.
+ * family (migration 20260905000010).
  *
- *   startRun(args)                   → handle (always; inert when the gate
- *                                      is off or the DB refused)
+ *   startRun(args)                   → handle (always; inert when the DB
+ *                                      refused or args are invalid)
  *   runManaged(args, fn)             start → fn(handle) → finish / fail
  *   handle.heartbeat({ progress })   lease + heartbeat columns only, no event
  *   handle.step(spec, fn)            one timed agent_run_steps row around fn
@@ -43,7 +43,6 @@ const os = require('os');
 const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
-const { gateEnvValue } = require('../../config/feature-gates');
 const { sanitizeJobError } = require('../../utils/cron-lock');
 const { policyFor } = require('./lane-policies');
 const { classifyFailure, isQualityFailure, riskTierFor, RESULT, DISPOSITION, FAILURE_CLASS } = require('./taxonomy');
@@ -72,10 +71,6 @@ function warn(where, err) {
   lastWarnAt = now;
   const code = (err && (err.code || err.name)) || 'error';
   logger.warn(`[agent-runs] ${where} failed (${code})`);
-}
-
-function runGateOn() {
-  return gateEnvValue('GATE_AGENT_RUNS');
 }
 
 // Every ledger write goes through here: a failure is logged (rate-limited)
@@ -120,7 +115,7 @@ function eventRow(runId, eventType, message = null, metadata = null) {
   return { run_id: runId, event_type: clip(eventType, 40), message: clip(message, 2000), metadata: jsonb(metadata) };
 }
 
-// ── Inert handle (gate off / DB refused) ─────────────────────────────
+// ── Inert handle (invalid args / DB refused) ─────────────────────────
 
 function inertHandle(args = {}) {
   const laneId = args.laneId || null;
@@ -376,7 +371,6 @@ async function refusalBefore(trx, args, now) {
  * attempt.
  */
 async function startRun(args = {}) {
-  if (!runGateOn()) return inertHandle(args);
   if (!args.sourceSystem || !args.sourceRunId || (!args.laneId && !args.workflowId)) {
     warn('startRun', new Error('sourceSystem, sourceRunId and laneId|workflowId are required'));
     return inertHandle(args);
@@ -795,4 +789,4 @@ async function runManaged(startArgs, fn) {
   }
 }
 
-module.exports = { startRun, runManaged, runGateOn, WORKER_ID, NO_RETRY_CLASSES, ARTIFACT_KINDS, WORK_ITEM_STATUS };
+module.exports = { startRun, runManaged, WORKER_ID, NO_RETRY_CLASSES, ARTIFACT_KINDS, WORK_ITEM_STATUS };

@@ -17,7 +17,7 @@ Single source of truth for what this engine prices, how, and with what constants
 | `LABOR_RATE` | $35.00/hr | Loaded wages + benefits + WC + vehicle + insurance |
 | `DRIVE_TIME` | 20 min | Per-visit drive allowance baked into labor cost |
 | `ADMIN_ANNUAL` | $51 | Per-service/yr admin overhead (billing, scheduling, CRM) |
-| `MARGIN_FLOOR` | 35% | Margin REPORTING threshold for recurring lines (enforcement removed 2026-07-17 — owner ruling "forget all floors"; lawn enforced it again under `GATE_LAWN_COST_PLUS_LIST` from 2026-10-26 until the owner removed it on 2026-11-02, "remove this") |
+| `MARGIN_FLOOR` | 35% | Margin REPORTING threshold for recurring lines (enforcement removed 2026-07-17 — owner ruling "forget all floors"; lawn enforced it again from 2026-10-26 until the owner removed it on 2026-11-02, "remove this") |
 | `MARGIN_TARGET_TS` | 40% | Tree & Shrub admin-inclusive margin target (45% until the 2026-10-21 owner audit; DB-authoritative via `global_margin_target_ts`); `(annualDirectCost + ADMIN_ANNUAL) / (1 − target)` |
 | `CONDITIONAL_CEILING` | $60 | Max conditional material/yr before reprice |
 | `PROCESSING_ADJUSTMENT` | 1.00 | Retained no-op wrapper; checkout uses `computeChargeAmount` to add 2.90% only for confirmed credit funding |
@@ -113,8 +113,8 @@ into `priceLawnCare`.
 - MODERATE_SHADE: 0.625 lb N, 2 N-apps, Pillar
 - HEAVY_SHADE: 0.50 lb N, 2 N-apps, Pillar
 
-**Cost-plus list price (`GATE_LAWN_COST_PLUS_LIST`, ships OFF, ON in production since 2026-10-26; owner 2026-10-09):**
-residential recurring lawn care only. Off, everything above is unchanged. On:
+**Cost-plus list price (saved-quote replay only; live env gate retired after owner 2026-11-06 ruled cost-plus list OFF for new quotes):**
+residential recurring lawn care only. New quotes always price off the market table above. When replaying a saved cost-plus quote (`options.costPlusList: true` / stamped `pricingMetadata.lawnCostPlusList: true`):
 
 - `annualCost` = v13 whole-lawn product (`LAWN_PRICING_V2.costPlusList.materialPer1000SqftPerYear`
   by cadence, one program for every grass) + labor with `spotMinutesPerVisit` more
@@ -143,10 +143,10 @@ residential recurring lawn care only. Off, everything above is unchanged. On:
   0.05 to 0.75; `minimumPerVisit` 0 to 500, 2 decimals; `spotMinutesPerVisit` 0 to 120; material above 0
   to 500 per 1,000 sq ft a year, 2 decimals; loaded labor rate above 0 to 500; minutes 0 to 240; reserves
   and admin 0 to 1,000.
-- Resolution: `services.lawn.costPlusList ?? input.lawnCostPlusList ?? gate` (server-set only), stamped as
+- Resolution: `services.lawn.costPlusList ?? input.lawnCostPlusList ?? false` (server-set saved-quote replay only; new quotes always default to `false`), stamped as
   `pricingMetadata.lawnCostPlusList` plus the full basis (`lawnCostPlusListBasis`). A saved estimate replays as
   stamped on that basis; an ON stamp with no basis uses the live one; a priced lawn with no stamp means OFF;
-  no priced lawn pins nothing. Posted values are stripped.
+  no priced lawn pins nothing (a lawn added later prices off the market table). Posted values are stripped.
   The one-time lawn anchor stays on the market table; commercial lawn is untouched.
 - An invalid basis or `costPlusList` fails the calculation closed (400 `LAWN_COST_PLUS_LIST_KNOBS_INVALID`).
 
@@ -520,7 +520,8 @@ Qualifies off count of **qualifying recurring services** bundled together:
 `termite_bait`, `rodent_bait`
 **Non-qualifier (still priced but doesn't count):** `palm_injection`
 
-**Excluded from % discount (flat credits instead):**
+**Excluded from % discount (flat credits instead where noted):**
+- `termite_bait` — owner ruling 2026-11-28 (new quotes only): still counts toward the WaveGuard tier (`qualifyingServices`), but receives 0% tier/bundle percentage discount itself (saved quotes replay frozen via `legacyTermiteBaitPercentDiscount`)
 - `palm_injection` — $10/palm/year credit (Gold+ only), applied after billable annual pricing and capped at net $0
 - `bed_bug`, `bed_bug_chemical`, `bed_bug_heat` — excluded from all blanket recurring-customer bed bug discounts; no flat credit
 - `bora_care`, `pre_slab_termiticide`, `pre_slab_termidor` — fully excluded, no discount

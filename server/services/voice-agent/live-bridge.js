@@ -2,12 +2,13 @@
  * GPT-Live trial bridge (GATE_VOICE_GPT_LIVE_TEST, owner 2026-11-19, spend cap $5).
  *
  * One Twilio Media Streams socket on one side, one OpenAI GPT-Live session
- * (wss://api.openai.com/v1/live/sessions) on the other. The caller's mu-law
- * 8 kHz audio passes through unchanged in both directions, so the owner can
- * compare this one speech-to-speech model with Sandy's STT -> Claude -> TTS
- * chain by ear. relay-server.js hands the socket here only after the same
+ * (wss://api.openai.com/v1/live/sessions) on the other. Caller mu-law 8 kHz
+ * audio passes through unchanged to OpenAI; model outbound mu-law audio passes
+ * through a zero-dependency lookup-table gain + soft-clip limiter targeting
+ * -16 dBFS voiced RMS so replies play at crisp telephony volume without clipping.
+ * relay-server.js hands the socket here only after the same
  * door as /ws/voice-agent: per-call token, sandbox-sourced call_log row with
- * the gpt_live stamp the cell route wrote, gate on, token burned.
+ * the gpt_live stamp the route wrote, gate on, token burned.
  *
  * The server records reply delay (no call words) for each call on
  * call_log.metadata.gpt_live. GPT-Live sends no speech-started event, so
@@ -46,13 +47,19 @@
  */
 
 const logger = require('../logger');
-const { SOFT_DEADLINE_MS, ASK_DEADLINE_MS, TIMEOUT_REPLY } = require('./live-brain');
+const { ASK_DEADLINE_MS, TIMEOUT_REPLY, PROD_TIMEOUT_REPLY } = require('./live-brain');
 
 const OPENAI_LIVE_URL = 'wss://api.openai.com/v1/live/sessions';
 const LIVE_VOICES = Object.freeze(['marin', 'delta']);
 const DEFAULT_VOICE = 'marin';
 // The one answer to every delegation, spoken to the caller: the trial has no lookups.
 const DELEGATION_REPLY = "I can't look that up on this test line. You can call or text the Waves office for that.";
+// Production-safe fallback when a live delegation hits the cap or fails: never says "test line".
+const PROD_DELEGATION_REPLY = "I couldn't look that up just now. You can stay on the line or call or text the Waves office.";
+const PROD_DIRECT_TURNS_MAX = 120;
+const HANDOFF_WAIT_MS = 2500; // grace time for Marin to finish speaking a transfer/farewell before closing the stream
+const BRAIN_CLOSE_WAIT_MS = 12000; // above RelayConversation's 10s WRITE_DRAIN_TIMEOUT_MS so writes + transcript commit before Twilio closes
+const SUMMARY_WRITE_WAIT_MS = 3000; // bound summary/ledger DB writes so a row lock never strands Twilio open after OpenAI closes
 
 // Tools mode (GATE_VOICE_GPT_LIVE_TOOLS): one brain ask per delegation.
 const BRAIN_ASK_CAP = 15; // asks a call; after that the fixed sentence (each ask is a paid model call)
@@ -60,9 +67,25 @@ const BRAIN_REPLY_MAX_CHARS = 1800;
 const BRAIN_REPLY_MAX_TOKENS = 450; // one commentary append holds 500 tokens at most; bounded by UTF-8 bytes (tokens <= bytes)
 const BRAIN_NO_WORDS_REPLY = "Sorry, I didn't catch that. Could you say it again?";
 const BRAIN_OPEN_MAX_MS = 4000; // the brain must be open within this of a delegation reaching its turn, or the fixed sentence
-const BRAIN_STILL_REPLY = 'Still pulling that up.'; // spoken when an ask runs past the brain's soft deadline
+const BRIDGE_HOLD_MS = 2200; // speak a natural holding line after 2.2 s instead of leaving 6 s of dead air
+const BRAIN_STILL_REPLY = 'Still pulling that up.'; // fallback holding line when no topic keyword matched
+const HOLD_TIMES_RE = /\b(?:open\s+times?|availab\w*|schedule\w*|appoint\w*|book\w*|slot\w*|tomorrow|next\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+const HOLD_PRICING_RE = /\b(?:pric\w*|cost\w*|how\s+much|quote\w*|estimat\w*|rate\w*|fee\w*|monthly|quarterly|annual|prepay)\b/i;
+const HOLD_SERVICE_RE = /\b(?:pest\w*|ant\w*|roach\w*|rodent\w*|rat\w*|mice|mouse|termite\w*|wasp\w*|bee\w*|hornet\w*|mosquito\w*|lawn\w*|shrub\w*|bed\s*bug\w*|flea\w*|tick\w*|wdo|service\w*)\b/i;
+
+function pickHoldingReply(words) {
+  const text = String(words || '');
+  if (HOLD_TIMES_RE.test(text)) return 'Let me check open times for you.';
+  if (HOLD_PRICING_RE.test(text)) return 'Let me check pricing on that.';
+  if (HOLD_SERVICE_RE.test(text)) return 'One second while I check that for you.';
+  return BRAIN_STILL_REPLY;
+}
 const AGENT_TEXT_MAX_CHARS = 300; // what GPT-Live said, kept for the brain's context (the latest part)
+const AGENT_TRIM_HEAD_MAX_CHARS = 2000; // head prefix retained per agent utterance so interruption trimming never indexes past discarded leading chars
 const AGENT_UTTERANCES_KEPT = 4;
+const INTERRUPTED_SUFFIX = ' [interrupted]';
+const PENDING_MARKS_MAX = 200; // bounded map of unacked Twilio playback marks (counts/ms only, never words)
+const PRE_AUDIO_TRANSCRIPT_LEAD_MS = 500; // transcript delta that arrived slightly before its audio chunk still belongs to that reply
 const BRAIN_EMPTY_REPLY = "I wasn't able to get that just now. You can call or text the Waves office.";
 const CALLER_TEXT_MAX_CHARS = 1000; // caller words kept since the last delegation (the latest part)
 const UTTERANCE_GAP_MS = 1200; // transcript fragments this far apart start a new caller utterance
@@ -97,11 +120,80 @@ function mulawToLinear(byte) {
   return u & 0x80 ? 0x84 - x : x - 0x84;
 }
 
+// Inverse ITU-T G.711 linear (16-bit signed) to mu-law byte.
+const MULAW_BIAS = 0x84;
+const MULAW_CLIP = 32635;
+function linearToMulaw(sample) {
+  let sign = 0;
+  let mag = Math.round(sample);
+  if (mag < 0) {
+    sign = 0x80;
+    mag = -mag;
+  }
+  if (mag > MULAW_CLIP) mag = MULAW_CLIP;
+  mag += MULAW_BIAS;
+  let exp = 7;
+  for (let mask = 0x4000; exp > 0 && (mag & mask) === 0; exp -= 1, mask >>= 1);
+  const mant = (mag >> (exp + 3)) & 0x0f;
+  return (~(sign | (exp << 4) | mant)) & 0xff;
+}
+
 // Whether each mu-law byte is voice (digital silence is 0xFF and 0x7F).
 const VOICED_BYTE = Uint8Array.from({ length: 256 }, (_, b) => (Math.abs(mulawToLinear(b)) >= VOICED_SAMPLE_MIN ? 1 : 0));
 const REPLY_SILENCE_MIN_SAMPLES = REPLY_SILENCE_MIN_MS * MULAW_BYTES_PER_MS;
 // The squared linear value of each mu-law byte, for a frame's RMS.
 const MULAW_SQUARE = Float64Array.from({ length: 256 }, (_, b) => mulawToLinear(b) ** 2);
+
+// Real-time outbound voice volume optimizer (owner 2026-11-28, $0, <0.1 ms/chunk):
+// Precomputed mu-law -> mu-law gain tables from 0.0 dB to +10.0 dB in 0.5 dB
+// steps. Pure silence and quiet noise floor (<100 linear, -50.3 dBFS) pass
+// untouched; gain ramps smoothly between 100 and VOICED_SAMPLE_MIN (300) to
+// avoid crossover artifacts; voiced peaks above -4.3 dBFS soft-clip via tanh
+// asymptotic to 27004 (-1.68 dBFS, exact G.711 mu-law bin strictly below
+// -1.5 dBFS) so replies never hard-clip.
+const OUTBOUND_TARGET_RMS = 5193; // -16.0 dBFS on 16-bit full scale (32768 * 10^(-16/20))
+const OUTBOUND_MAX_GAIN_DB = 10;
+const OUTBOUND_GAIN_STEP_DB = 0.5;
+const OUTBOUND_NOISE_FLOOR = OPENING_SOUND_RMS_MIN; // 100 linear (-50.3 dBFS): never boost silence/hiss
+const OUTBOUND_LIMITER_KNEE = 20000; // -4.3 dBFS soft-clip knee
+const OUTBOUND_LIMITER_CEILING = 27004; // -1.68 dBFS exact mu-law ceiling (< -1.5 dBFS after quantization)
+const OUTBOUND_GAIN_ATTACK = 0.7; // fast ducking when speech gets louder
+const OUTBOUND_GAIN_RELEASE = 0.3; // smooth boost when speech gets quieter
+
+function buildOutboundGainLut(gainDb) {
+  const lut = new Uint8Array(256);
+  if (gainDb <= 0) {
+    for (let b = 0; b < 256; b += 1) lut[b] = b;
+    return lut;
+  }
+  const linearGain = 10 ** (gainDb / 20);
+  const headroom = OUTBOUND_LIMITER_CEILING - OUTBOUND_LIMITER_KNEE;
+  for (let b = 0; b < 256; b += 1) {
+    const sample = mulawToLinear(b);
+    const absIn = Math.abs(sample);
+    if (absIn < OUTBOUND_NOISE_FLOOR) {
+      lut[b] = b;
+      continue;
+    }
+    const ramp = absIn >= VOICED_SAMPLE_MIN
+      ? 1
+      : (absIn - OUTBOUND_NOISE_FLOOR) / (VOICED_SAMPLE_MIN - OUTBOUND_NOISE_FLOOR);
+    const effGain = 1 + (linearGain - 1) * ramp;
+    let absOut = absIn * effGain;
+    if (absOut > OUTBOUND_LIMITER_KNEE) {
+      absOut = OUTBOUND_LIMITER_KNEE + headroom * Math.tanh((absOut - OUTBOUND_LIMITER_KNEE) / headroom);
+    }
+    lut[b] = linearToMulaw(sample < 0 ? -absOut : absOut);
+  }
+  return lut;
+}
+
+const OUTBOUND_GAIN_LUTS = Object.freeze(
+  Array.from(
+    { length: Math.round(OUTBOUND_MAX_GAIN_DB / OUTBOUND_GAIN_STEP_DB) + 1 },
+    (_, step) => buildOutboundGainLut(step * OUTBOUND_GAIN_STEP_DB),
+  ),
+);
 
 const INSTRUCTIONS_MAX_CHARS = 60000; // about 16k tokens; OpenAI's limit is 16,384
 
@@ -135,23 +227,42 @@ const TRIAL_LIMITS = [
 // Tools mode replaces TRIAL_LIMITS (which says nothing can be looked up).
 const TOOLS_LIMITS = [
   'TRIAL LIMITS (this overrides everything above):',
-  'This is a practice line. Delegate only these: prices, services offered, and a new-customer request. For',
-  'those, say only what the delegation result says; never guess or invent a price or service. A request is',
-  'practice and changes nothing, and the result says so. You cannot check open appointment times, accounts,',
-  'visits, invoices, estimates, messages or call history: if asked, say this practice line cannot check that,',
-  'and they can call or text the Waves office. You cannot send a text or transfer the call, and nobody will',
-  'call back from this line.',
+  'This is a practice line. Delegate only these: prices, services offered, open appointment times by city,',
+  'and a new-customer request. For those, say only what the delegation result says; never guess or invent',
+  'a price, service or time. Open times are practice-only and nothing is booked or held; a request changes',
+  'nothing. You cannot check accounts, visits, invoices, estimates, messages or call history: if asked,',
+  'say this practice line cannot check that, and they can call or text the Waves office. You cannot send a',
+  'text or transfer the call, and nobody will call back from this line.',
+].join('\n');
+
+const PRODUCTION_LIVE_LIMITS = [
+  'LIVE CALL DELEGATION RULES (this overrides any conflict above):',
+  'This is a live Waves Pest Control customer call. You have full Waves office tools through delegation: verified customer account lookup, recent texts and emails, open appointment times, real bookings, re-services, pricing and estimates, new customer leads, and office transfers.',
+  'Always delegate whenever the caller asks about their account, upcoming or past visits, invoices, prices, services, open times, booking, rescheduling, re-service, sending an estimate, leaving a message or lead, or speaking with the office.',
+  'Never guess or invent a price, appointment time, visit status, or policy — speak only the facts returned by delegation. Keep every spoken reply natural, warm, and concise (1 to 2 short sentences).',
+].join('\n');
+
+const SPOKEN_DYNAMICS_ADDENDUM = [
+  'SPOKEN CALL DYNAMICS (this is a live speech-to-speech phone call):',
+  '- Sound like a warm, steady Southwest Florida front-desk teammate — never scripted, never hype. Use natural contractions (we\'re, I\'ll, don\'t, that\'s) and 1 to 2 short spoken sentences.',
+  '- Active listening: brief natural cues ("mm-hmm", "got it", "right") are fine during longer caller stories, but never talk over the caller.',
+  '- Interruption recovery: if the caller cuts in mid-sentence, stop immediately and answer what they just said. Never say "as I was saying" or apologize for being cut off.',
+  '- Calm urgency: for urgent pests (wasps, hornets, rodents, bed bugs, termite swarmers), validate calmly in one short beat ("I hear you, let\'s get that taken care of") and move straight to helping. For routine calls, stay relaxed and conversational.',
+  '- Never read menus or numbered lists aloud. When sharing open appointment times, speak two or three options naturally and lead with any window where a technician is already in their area.',
 ].join('\n');
 
 // ── Session setup pieces (pure, exported for tests) ────────────────────────
 
-// Sandy's production system prompt (the same pure builders RelayConversation
-// calls), then the trial limits last so they govern.
-function buildLiveInstructions({ tools = false } = {}) {
+// Sandy/Jennifer's production system prompt (the same pure builders
+// RelayConversation calls), spoken call dynamics, then the mode rules last so
+// they govern.
+function buildLiveInstructions({ tools = false, mode = 'sandbox', language = null } = {}) {
   const { buildBasePrompt, composeSystemPrompt, getVoiceProfileTextNonBlocking } = require('./relay-conversation');
   const { isContextEnabled } = require('./relay-context');
-  const base = buildBasePrompt(isContextEnabled(), null, { officeOpen: null });
-  const text = `${composeSystemPrompt(base, getVoiceProfileTextNonBlocking())}\n\n${tools ? TOOLS_LIMITS : TRIAL_LIMITS}`;
+  const isProd = mode === 'production';
+  const base = buildBasePrompt(isContextEnabled(), isProd ? (language || null) : null, { officeOpen: null });
+  const limits = isProd ? PRODUCTION_LIVE_LIMITS : (tools ? TOOLS_LIMITS : TRIAL_LIMITS);
+  const text = `${composeSystemPrompt(base, getVoiceProfileTextNonBlocking())}\n\n${SPOKEN_DYNAMICS_ADDENDUM}\n\n${limits}`;
   if (text.length >= INSTRUCTIONS_MAX_CHARS) {
     throw new Error(`live instructions are ${text.length} chars (limit ${INSTRUCTIONS_MAX_CHARS})`);
   }
@@ -165,9 +276,10 @@ function buildLiveInstructions({ tools = false } = {}) {
 // never spoken (9 s of silence, until the caller spoke). With this message the
 // model greeted 2.0 s after session.started (2026-11-21, Sandy's full prompt).
 // OpenAI does not promise the model speaks first.
-function buildSessionStart({ instructions, voice, greeting }) {
+function buildSessionStart({ instructions, voice, greeting, language = null }) {
   const { OPENAI_VOICE_LIVE } = require('../../config/models');
   const say = String(greeting || '').replace(/"/g, "'").trim();
+  const langName = /^es/i.test(String(language || '')) ? 'Spanish' : 'English';
   return {
     type: 'session.start',
     session: {
@@ -177,7 +289,7 @@ function buildSessionStart({ instructions, voice, greeting }) {
         input: [{
           type: 'message',
           role: 'developer',
-          content: [{ type: 'input_text', text: `Greet the caller now in English. Say exactly: "${say}" Then pause and listen.` }],
+          content: [{ type: 'input_text', text: `Greet the caller now in ${langName}. Say exactly: "${say}" Then pause and listen.` }],
         }],
       } : {}),
       audio: {
@@ -266,29 +378,47 @@ function defaultDeps() {
     now: () => Date.now(),
     admit: admitReservation,
     buildInstructions: buildLiveInstructions,
-    greeting: () => require('./relay-protocol').defaultWelcomeGreeting(),
+    greeting: (language) => (/^es/i.test(String(language || ''))
+      ? require('./relay-protocol').spanishWelcomeGreeting()
+      : require('./relay-protocol').defaultWelcomeGreeting()),
     db: () => require('../../models/db'),
     toolsOn: () => require('../../config/feature-gates').voiceGptLiveToolsLive(),
     brainFactory: (args) => require('./live-brain').LiveBrain.open(args),
     brainOpenMs: BRAIN_OPEN_MAX_MS,
-    brainSoftMs: SOFT_DEADLINE_MS,
+    brainSoftMs: BRIDGE_HOLD_MS,
     brainHardMs: ASK_DEADLINE_MS,
+    handoffWaitMs: HANDOFF_WAIT_MS,
     transcriptQuietMs: TRANSCRIPT_QUIET_MS,
     transcriptMaxWaitMs: TRANSCRIPT_MAX_WAIT_MS,
     apiKey: () => process.env.OPENAI_API_KEY,
     sessionCapMs: SESSION_CAP_MS,
     closeWaitMs: CLOSE_WAIT_MS,
+    brainCloseWaitMs: BRAIN_CLOSE_WAIT_MS,
+    summaryWriteWaitMs: SUMMARY_WRITE_WAIT_MS,
     startDeadlineMs: START_DEADLINE_MS,
   };
 }
 
 class LiveBridge {
-  constructor(twilioWs, { callSid, voice, cell }, deps = {}) {
+  constructor(twilioWs, {
+    callSid,
+    voice,
+    cell,
+    mode = 'sandbox',
+    sessionKey = null,
+    sessionGeneration = null,
+    language = null,
+  }, deps = {}) {
     this.deps = { ...defaultDeps(), ...deps };
     this.twilio = twilioWs;
     this.callSid = callSid;
     this.voice = voice;
     this.cell = cell;
+    this.mode = mode === 'production' ? 'production' : 'sandbox';
+    this.isProduction = this.mode === 'production';
+    this.sessionKey = this.isProduction ? (sessionKey || null) : null;
+    this.sessionGeneration = this.isProduction ? (Number(sessionGeneration) || null) : null;
+    this.language = this.isProduction ? (language || null) : null;
     this.openai = null;
     this.streamSid = null;
     this.ready = false; // session.started seen: caller audio may flow
@@ -323,13 +453,22 @@ class LiveBridge {
     this.errors = [];
     this.delegations = new Set();
     // Tools mode is read once per call, so its instructions and its delegation
-    // answers agree whatever happens to the gate mid-call. A read that throws is off.
-    this.tools = false;
-    try { this.tools = this.deps.toolsOn() === true; } catch { /* off */ }
+    // answers agree whatever happens to the gate mid-call. Production mode
+    // always runs with tools enabled. A sandbox read that throws is off.
+    this.tools = this.isProduction;
+    if (!this.isProduction) {
+      try { this.tools = this.deps.toolsOn() === true; } catch { /* off */ }
+    }
     this.brain = null;
     this.brainPromise = null; // the brain being opened, or open
+    this.brainClosing = false;
+    this.brainFinalized = null;
+    this.outcomeCompletedBeforeClose = null; // production snapshot taken before endBrain() so _runCaptureFloor() never masks a provider drop
     this.brainChain = Promise.resolve(); // delegations are answered one at a time
     this.delegationTimers = new Set(); // the arrival timers of delegations that may still be queued
+    this.pendingHandoff = null; // production-only: transfer / agent_complete / superseded handoff from brain
+    this.handoffTimer = null;
+    this.prodDirectTurns = []; // production-only in-memory turns seeded into convo.end() when no delegation ran
     this.brainAsks = 0;
     // Per ask (counts and ms only): the wait before the brain started (queue and
     // transcript settle), the brain's own time, and delegation to the answer.
@@ -345,8 +484,17 @@ class LiveBridge {
     this.callerPending = { text: '', startMs: null };
     this.callerLate = null;
     this.callerRecent = []; // { text, startMs }
-    this.agentRecent = []; // what GPT-Live said, { text, startMs }, so "yes, the second one" has a referent
+    this.agentRecent = []; // what GPT-Live said, { text, startMs, replyId, updatedWall, interrupted }, so "yes, the second one" has a referent
     this.agentFragmentEndMs = null;
+    this.replySeq = 0; // increments on each model reply start
+    this.replyVoicedStartPlayWall = null; // wall time Twilio starts playing the current reply's first voiced sample
+    this.replyVoicedSentMs = 0; // cumulative voiced audio ms queued at Twilio for the current reply
+    this.replyVoicedPlayedMs = 0; // cumulative voiced audio ms confirmed played via Twilio mark acks for the current reply
+    this.sawTwilioMark = false; // true once Twilio echoes any mark ack on this stream
+    this.pendingMarks = new Map(); // markName -> { replyId, voicedMs }
+    this.markSeq = 0;
+    this.bargeInCut = null; // { replyId, dropUntilWall } while dropping late cut-off transcript deltas
+    this.bargeInDropBuffer = []; // [{ msg, t }] stashed during bargeInCut in case a fast new reply's transcript precedes its audio
     this.callerFragments = 0;
     this.callerFragmentEndMs = null;
     this.usageConfirmed = false; // session.closed carried the final usage
@@ -362,6 +510,7 @@ class LiveBridge {
     this.ambiguousReplies = []; // reply starts inside a barge-in's tail-drop window
     this.openingAudio = []; // caller frames before session.started (memory only)
     this.ambiguousUntil = null; // reply starts before this follow a barge-in too closely to time
+    this.outboundGainDb = null; // smoothed outbound boost (dB) toward OUTBOUND_TARGET_RMS
   }
 
   // ── plumbing ─────────────────────────────────────────────────────────────
@@ -413,7 +562,31 @@ class LiveBridge {
     if (!msg || typeof msg !== 'object') return;
     if (msg.event === 'start') this.onTwilioStart(msg.start || {});
     else if (msg.event === 'media') this.onTwilioMedia(msg.media || {});
+    else if (msg.event === 'mark') this.onTwilioMark(msg.mark || {});
     else if (msg.event === 'stop') void this.finalize('twilio_stop');
+  }
+
+  onTwilioMark(mark) {
+    const name = typeof mark.name === 'string' ? mark.name : '';
+    if (!name) return;
+    const entry = this.pendingMarks.get(name);
+    if (!entry) return;
+    this.pendingMarks.delete(name);
+    this.sawTwilioMark = true;
+    if (entry.replyId === this.replySeq) {
+      this.replyVoicedPlayedMs = Math.max(this.replyVoicedPlayedMs, entry.voicedMs);
+    }
+  }
+
+  sendTwilioPlaybackMark() {
+    this.markSeq += 1;
+    const name = `r${this.replySeq}_${this.markSeq}`;
+    if (this.pendingMarks.size >= PENDING_MARKS_MAX) {
+      const oldest = this.pendingMarks.keys().next().value;
+      if (oldest !== undefined) this.pendingMarks.delete(oldest);
+    }
+    this.pendingMarks.set(name, { replyId: this.replySeq, voicedMs: this.replyVoicedSentMs });
+    this.toTwilio({ event: 'mark', streamSid: this.streamSid, mark: { name } });
   }
 
   // Startup runs once: a later start frame never opens a second paid session.
@@ -430,10 +603,13 @@ class LiveBridge {
       return;
     }
     this.streamSid = streamSid;
-    // OpenAI opens only on an admitted reservation.
+    // OpenAI opens only on an admitted reservation. In production mode, start
+    // opening the brain in parallel so caller account/SMS/email lookup completes
+    // while OpenAI connects and greets (zero dead air on turn 1).
     void this.admission.then((ok) => {
       if (this._finalizing) return;
       if (ok) {
+        if (this.isProduction && this.tools) void this.ensureBrain();
         this.openOpenAi();
         return;
       }
@@ -516,7 +692,11 @@ class LiveBridge {
     }
     let startMsg;
     try {
-      startMsg = buildSessionStart({ instructions: this.deps.buildInstructions({ tools: this.tools }), voice: this.voice, greeting: this.deps.greeting() });
+      const instructions = this.isProduction
+        ? this.deps.buildInstructions({ tools: this.tools, mode: 'production', language: this.language })
+        : this.deps.buildInstructions({ tools: this.tools });
+      const greeting = this.isProduction ? this.deps.greeting(this.language) : this.deps.greeting();
+      startMsg = buildSessionStart({ instructions, voice: this.voice, greeting, language: this.language });
     } catch (err) {
       logger.error(`[voice-live] session setup failed callSid=${this.callSid}: ${err.message}`);
       this.noteError('setup_failed');
@@ -656,10 +836,56 @@ class LiveBridge {
     }
     // Twilio plays this chunk after whatever is still queued.
     const playsAt = Math.max(t, this.playbackEndsAt);
-    if (last >= 0) this.voiceEndsAt = playsAt + (last + 1 - from) / MULAW_BYTES_PER_MS;
+    if (start >= 0 && this.replyVoicedStartPlayWall === null) {
+      this.replyVoicedStartPlayWall = playsAt + (start - from) / MULAW_BYTES_PER_MS;
+    }
+    if (last >= 0) {
+      const voicedEndWall = playsAt + (last + 1 - from) / MULAW_BYTES_PER_MS;
+      this.voiceEndsAt = voicedEndWall;
+      if (this.replyVoicedStartPlayWall === null) this.replyVoicedStartPlayWall = playsAt;
+      this.replyVoicedSentMs = Math.max(this.replyVoicedSentMs, Math.max(0, voicedEndWall - this.replyVoicedStartPlayWall));
+    }
     this.playbackEndsAt = playsAt + (audio.length - from) / MULAW_BYTES_PER_MS;
-    const payload = from ? audio.subarray(from).toString('base64') : msg.delta;
+    const slice = from ? audio.subarray(from) : audio;
+    const payload = this.optimizeOutboundAudio(slice, from ? null : msg.delta);
     this.toTwilio({ event: 'media', streamSid: this.streamSid, media: { payload } });
+    if (last >= 0 && this.replySeq > 0) this.sendTwilioPlaybackMark();
+  }
+
+  // Adaptive LUT gain targeting -16 dBFS voiced RMS with soft-clip protection.
+  // Silence-only chunks and already-loud chunks (>= -16 dBFS) pass through
+  // byte-identically with zero extra allocation.
+  optimizeOutboundAudio(slice, rawDelta) {
+    let voicedSqSum = 0;
+    let voicedCount = 0;
+    for (let i = 0; i < slice.length; i += 1) {
+      const b = slice[i];
+      if (VOICED_BYTE[b]) {
+        voicedSqSum += MULAW_SQUARE[b];
+        voicedCount += 1;
+      }
+    }
+    if (voicedCount === 0) return rawDelta !== null ? rawDelta : slice.toString('base64');
+    const rms = Math.sqrt(voicedSqSum / voicedCount);
+    // Already at or above -16 dBFS: immediately reset gain to 0 dB and pass
+    // through byte-identically (no residual boost after a quiet chunk).
+    if (rms >= OUTBOUND_TARGET_RMS) {
+      this.outboundGainDb = 0;
+      return rawDelta !== null ? rawDelta : slice.toString('base64');
+    }
+    const desiredDb = Math.min(OUTBOUND_MAX_GAIN_DB, 20 * Math.log10(OUTBOUND_TARGET_RMS / rms));
+    if (this.outboundGainDb === null) {
+      this.outboundGainDb = desiredDb;
+    } else {
+      const alpha = desiredDb < this.outboundGainDb ? OUTBOUND_GAIN_ATTACK : OUTBOUND_GAIN_RELEASE;
+      this.outboundGainDb += alpha * (desiredDb - this.outboundGainDb);
+    }
+    const step = Math.max(0, Math.min(OUTBOUND_GAIN_LUTS.length - 1, Math.round(this.outboundGainDb / OUTBOUND_GAIN_STEP_DB)));
+    if (step === 0) return rawDelta !== null ? rawDelta : slice.toString('base64');
+    const lut = OUTBOUND_GAIN_LUTS[step];
+    const out = Buffer.allocUnsafe(slice.length);
+    for (let i = 0; i < slice.length; i += 1) out[i] = lut[slice[i]];
+    return out.toString('base64');
   }
 
   // A reply's delay runs from the caller's last speech to the reply's first
@@ -684,10 +910,30 @@ class LiveBridge {
   onReplyStart(t, ambiguous, voiceAt) {
     const first = this.replyStartWall === null;
     const spoke = this.callerSpokeSinceReply;
+    this.replySeq += 1;
+    this.replyVoicedStartPlayWall = null;
+    this.replyVoicedSentMs = 0;
+    this.replyVoicedPlayedMs = 0;
+    this.bargeInCut = null;
+    this.pendingMarks.clear();
+    // Separate transcript entries across audio replies even when gaps < UTTERANCE_GAP_MS.
+    this.agentFragmentEndMs = null;
+    const pendingPreAudio = this.bargeInDropBuffer.splice(0).filter((entry) => entry.t >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS);
+    if (this.agentRecent.length) {
+      const last = this.agentRecent[this.agentRecent.length - 1];
+      if (last.replyId === this.replySeq) {
+        last.preAudio = false;
+        last.provisional = false;
+      } else if (last.provisional && !last.interrupted && last.updatedWall >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS) {
+        last.replyId = this.replySeq;
+        last.provisional = false;
+      }
+    }
     this.replyStartWall = t;
     this.replyVoiceWall = voiceAt;
     this.replyDelayIn = null;
     this.callerSpokeSinceReply = false;
+    for (const entry of pendingPreAudio) this.appendAgentTranscriptDelta(entry.msg, entry.t);
     if (!spoke) return; // no caller speech since the reply before this one began
     // Both times are the bridge's wall clock (deps.now), as every time in this
     // file. Never negative when that clock steps back, as before this change.
@@ -721,13 +967,114 @@ class LiveBridge {
     if (this.tools) this.noteCallerText(msg);
     const speechEnd = Number.isFinite(msg.end_ms) && this.sessionStartWall !== null ? this.sessionStartWall + msg.end_ms : null;
     if (text.trim() && this.isBargeIn(t, speechEnd)) {
+      this.trimInterruptedAgentText(t);
       this.toTwilio({ event: 'clear', streamSid: this.streamSid });
+      this.pendingMarks.clear();
       this.playbackEndsAt = t;
       this.voiceEndsAt = t;
       this.tailDropSince = t;
       this.ambiguousUntil = t + TAIL_DROP_MAX_MS;
       this.interruptions += 1;
     }
+  }
+
+  static trimWords(cleaned, ratio) {
+    if (!cleaned || !(ratio > 0)) return '';
+    if (ratio >= 1) return cleaned;
+    const words = cleaned.split(' ');
+    const keepWords = Math.floor(words.length * ratio);
+    if (keepWords <= 0) return '';
+    if (keepWords >= words.length) return cleaned;
+    return `${words.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
+  }
+
+  static trimEntryByRatio(entry, ratio) {
+    const head = String(entry.headText || entry.text || '').replace(/\s+/g, ' ').trim();
+    const fullTail = String(entry.text || '').replace(/\s+/g, ' ').trim();
+    const overflow = entry.overflowWords || 0;
+    if (!overflow) return LiveBridge.trimWords(head || fullTail, ratio);
+    if (ratio >= 1) return fullTail;
+    const headWords = head.split(' ').filter(Boolean);
+    const totalWords = headWords.length + overflow;
+    const keepWords = Math.floor(totalWords * ratio);
+    if (keepWords <= 0) return '';
+    if (keepWords >= totalWords) return fullTail;
+    if (keepWords <= headWords.length) return `${headWords.slice(0, keepWords).join(' ')}${INTERRUPTED_SUFFIX}`;
+    const tailWords = fullTail.split(' ').filter(Boolean);
+    const tailStart = totalWords - tailWords.length;
+    const prefix = keepWords > tailStart
+      ? tailWords.slice(0, keepWords - tailStart).join(' ')
+      : headWords.join(' ');
+    return prefix ? `${prefix}${INTERRUPTED_SUFFIX}` : '';
+  }
+
+  // Keep only the spoken prefix of an interrupted utterance (by word ratio) so
+  // the helper brain never assumes the caller heard a cut-off price or slot.
+  static trimTextByRatio(source, ratio) {
+    if (!(ratio > 0)) return '';
+    if (typeof source === 'object' && source !== null) return LiveBridge.trimEntryByRatio(source, ratio);
+    return LiveBridge.trimWords(String(source || '').replace(/\s+/g, ' ').trim(), ratio);
+  }
+
+  // Track head prefix + overflow word count for an agent utterance so long
+  // (>CALLER_TEXT_MAX_CHARS) replies still trim from word 1 accurately.
+  static trackAgentHeadPrefix(entry, rawDelta, isFresh) {
+    if (isFresh) {
+      entry.headText = rawDelta.slice(0, AGENT_TRIM_HEAD_MAX_CHARS);
+      entry.overflowWords = 0;
+      entry.inWord = !/\s$/.test(entry.headText);
+      const overflow = rawDelta.slice(AGENT_TRIM_HEAD_MAX_CHARS);
+      if (overflow) LiveBridge.countOverflowWords(entry, overflow);
+      return;
+    }
+    const room = AGENT_TRIM_HEAD_MAX_CHARS - (entry.headText ? entry.headText.length : 0);
+    if (room > 0) {
+      const toHead = rawDelta.slice(0, room);
+      entry.headText = (entry.headText || '') + toHead;
+      entry.inWord = !/\s$/.test(entry.headText);
+    }
+    const overflow = room > 0 ? rawDelta.slice(room) : rawDelta;
+    if (overflow) LiveBridge.countOverflowWords(entry, overflow);
+  }
+
+  static countOverflowWords(entry, overflow) {
+    let inW = entry.inWord === true;
+    let words = entry.overflowWords || 0;
+    for (let i = 0; i < overflow.length; i += 1) {
+      const isWs = /\s/.test(overflow[i]);
+      if (!isWs && !inW) words += 1;
+      inW = !isWs;
+    }
+    entry.overflowWords = words;
+    entry.inWord = inW;
+  }
+
+  // Estimates how much of the active reply's voiced audio actually played before
+  // barge-in (confirmed Twilio mark floor when marks are echoed, else wall-clock
+  // elapsed playback) and trims/drops the active reply in agentRecent.
+  trimInterruptedAgentText(t) {
+    const totalMs = this.replyVoicedSentMs > 0
+      ? this.replyVoicedSentMs
+      : Math.max(0, this.voiceEndsAt - (this.replyVoicedStartPlayWall ?? this.replyVoiceWall ?? t));
+    let playedMs = 0;
+    if (this.sawTwilioMark) playedMs = this.replyVoicedPlayedMs;
+    else if (this.replyVoicedStartPlayWall !== null) playedMs = Math.max(0, t - this.replyVoicedStartPlayWall);
+    const ratio = totalMs > 0 ? Math.max(0, Math.min(1, playedMs / totalMs)) : 0;
+    this.bargeInCut = { replyId: this.replySeq, dropUntilWall: t + TAIL_DROP_MAX_MS };
+    this.bargeInDropBuffer = [];
+    if (!this.agentRecent.length) return;
+    const last = this.agentRecent[this.agentRecent.length - 1];
+    if (last.replyId !== this.replySeq || last.interrupted) return;
+    const trimmed = LiveBridge.trimTextByRatio(last, ratio);
+    if (!trimmed) this.agentRecent.pop();
+    else {
+      last.text = trimmed;
+      last.headText = trimmed;
+      last.overflowWords = 0;
+      last.interrupted = true;
+    }
+    // Never glue the next reply's transcript onto an interrupted utterance.
+    this.agentFragmentEndMs = null;
   }
 
   // A barge-in is caller speech that runs past the start of the reply still
@@ -799,7 +1146,7 @@ class LiveBridge {
       const range = this.openRange(offsetMs); // this delegation's words, bound now, not when it reaches the front of the queue
       // A timer armed at ARRIVAL: a delegation still waiting for its turn (or for the brain to open) when its 20 s run out is
       // answered with the timeout line then, not whenever the queue reaches it. One already running is bounded by the brain's own deadline.
-      const entry = { id, expired: false, started: false, timer: null, softTimer: null, stillSaid: false };
+      const entry = { id, expired: false, started: false, timer: null, softTimer: null, stillSaid: false, range };
       entry.timer = setTimeout(() => this.expireQueued(entry), this.deps.brainHardMs);
       if (entry.timer.unref) entry.timer.unref();
       this.delegationTimers.add(entry.timer);
@@ -811,7 +1158,31 @@ class LiveBridge {
       this.brainChain = this.brainChain.then(() => this.answerWithBrain(id, receivedAt, range, entry)).catch(() => {});
       return;
     }
-    this.toOpenAi({ type: 'session.commentary.append', delegation_id: id, content: DELEGATION_REPLY });
+    this.toOpenAi({ type: 'session.commentary.append', delegation_id: id, content: this.fallbackReply() });
+  }
+
+  fallbackReply() {
+    return this.isProduction ? PROD_DELEGATION_REPLY : DELEGATION_REPLY;
+  }
+
+  timeoutReply() {
+    return this.isProduction ? PROD_TIMEOUT_REPLY : TIMEOUT_REPLY;
+  }
+
+  recordProdDirectTurn(role, text, fresh) {
+    if (!this.isProduction || !text) return;
+    const last = this.prodDirectTurns[this.prodDirectTurns.length - 1];
+    if (!text.trim()) {
+      if (last && last.role === role) last.text = (last.text + text).slice(-CALLER_TEXT_MAX_CHARS);
+      return;
+    }
+    if (last && last.role === role && !fresh) {
+      last.text = LiveBridge.joinFragments(last.text, text, false).slice(-CALLER_TEXT_MAX_CHARS);
+      return;
+    }
+    if (this.prodDirectTurns.length < PROD_DIRECT_TURNS_MAX) {
+      this.prodDirectTurns.push({ role, text: text.slice(-CALLER_TEXT_MAX_CHARS), at: this.deps.now() });
+    }
   }
 
   // ── tools mode: the brain answers ────────────────────────────────────────
@@ -834,15 +1205,16 @@ class LiveBridge {
     return start !== null && endMs !== null && endMs !== undefined && start - endMs >= UTTERANCE_GAP_MS;
   }
 
-  static addFragment(list, endMs, msg, keep) {
+  static addFragment(list, endMs, msg, keep, forceNew = false) {
     const text = typeof msg.delta === 'string' ? msg.delta : '';
+    const lastInterrupted = list.length > 0 && list[list.length - 1].interrupted === true;
     if (!text.trim()) {
       // a whitespace-only delta is the space between two words of the utterance in progress: kept, never a fragment of its own
-      if (list.length) list[list.length - 1].text = (list[list.length - 1].text + text).slice(-CALLER_TEXT_MAX_CHARS);
+      if (list.length && !lastInterrupted && !forceNew) list[list.length - 1].text = (list[list.length - 1].text + text).slice(-CALLER_TEXT_MAX_CHARS);
       return endMs;
     }
     const start = Number.isFinite(msg.start_ms) ? msg.start_ms : null;
-    const fresh = LiveBridge.startsUtterance(list.length > 0, endMs, msg);
+    const fresh = forceNew || lastInterrupted || LiveBridge.startsUtterance(list.length > 0, endMs, msg);
     if (fresh) list.push({ text: text.slice(-CALLER_TEXT_MAX_CHARS), startMs: start });
     else list[list.length - 1].text = (list[list.length - 1].text + text).slice(-CALLER_TEXT_MAX_CHARS);
     if (list.length > keep) list.shift();
@@ -867,6 +1239,7 @@ class LiveBridge {
       const open = this.callerLate && this.callerLate.open && LiveBridge.belongsToLate(this.callerLate, msg) ? this.callerLate : this.callerPending;
       if (open.text) open.text = (open.text + text).slice(-CALLER_TEXT_MAX_CHARS);
       LiveBridge.addFragment(this.callerRecent, this.callerFragmentEndMs, msg, 2);
+      if (this.isProduction) this.recordProdDirectTurn('caller', text, false);
       return;
     }
     this.callerFragments += 1;
@@ -880,10 +1253,49 @@ class LiveBridge {
     // Where the NEWEST caller utterance of this range began: GPT-Live's line that prompted the selection is the one
     // right before it ("hello" / the offer of two services / "the second one" names the offer, not the greeting).
     range.latestStartMs = this.callerRecent[this.callerRecent.length - 1].startMs;
+    if (this.isProduction) this.recordProdDirectTurn('caller', text, fresh);
+  }
+
+  appendAgentTranscriptDelta(msg, t) {
+    const prevLast = this.agentRecent.length ? this.agentRecent[this.agentRecent.length - 1] : null;
+    const prevIsActiveReply = prevLast && prevLast.replyId === this.replySeq;
+    const spokeAfterPlayback = this.callerSpokeAt !== null && this.callerSpokeAt >= this.voiceEndsAt;
+    const preAudioNext = this.replySeq === 0 || (
+      this.callerSpokeSinceReply === true
+      && t >= this.voiceEndsAt
+      && (!prevIsActiveReply || spokeAfterPlayback || LiveBridge.startsUtterance(true, this.agentFragmentEndMs, msg))
+    );
+    const targetReplyId = preAudioNext ? this.replySeq + 1 : this.replySeq;
+    const forceNew = Boolean(
+      prevLast
+      && prevLast.replyId !== targetReplyId,
+    );
+    const rawDelta = typeof msg.delta === 'string' ? msg.delta : '';
+    if ((!prevLast || forceNew) && !rawDelta.trim()) return;
+    this.agentFragmentEndMs = LiveBridge.addFragment(this.agentRecent, this.agentFragmentEndMs, msg, AGENT_UTTERANCES_KEPT, forceNew);
+    if (this.agentRecent.length) {
+      const last = this.agentRecent[this.agentRecent.length - 1];
+      const createdNew = last !== prevLast;
+      LiveBridge.trackAgentHeadPrefix(last, rawDelta, createdNew);
+      if (createdNew || last.replyId === undefined) {
+        last.replyId = targetReplyId;
+        last.preAudio = preAudioNext;
+        // A fresh utterance arriving without caller speech may also slightly precede its audio reply.
+        last.provisional = !preAudioNext && Boolean(prevLast && prevLast.replyId === this.replySeq);
+      }
+      last.updatedWall = t;
+      this.recordProdDirectTurn('agent', rawDelta, createdNew);
+    }
   }
 
   noteAgentText(msg) {
-    this.agentFragmentEndMs = LiveBridge.addFragment(this.agentRecent, this.agentFragmentEndMs, msg, AGENT_UTTERANCES_KEPT);
+    const t = this.deps.now();
+    if (this.bargeInCut && this.bargeInCut.replyId === this.replySeq && t < this.bargeInCut.dropUntilWall) {
+      if (this.bargeInDropBuffer.length < 32) this.bargeInDropBuffer.push({ msg, t });
+      return;
+    }
+    this.bargeInDropBuffer.length = 0;
+    this.appendAgentTranscriptDelta(msg, t);
   }
 
   // A delegation's own words, bound when it ARRIVES: everything not yet bound to
@@ -939,7 +1351,11 @@ class LiveBridge {
       words = clean(range.fallback.map((u) => u.text).join(' ')).slice(-CALLER_TEXT_MAX_CHARS);
       startMs = range.fallback.length ? range.fallback[range.fallback.length - 1].startMs : null;
     }
-    if (!words) return '';
+    if (!words) {
+      range.callerWords = '';
+      return '';
+    }
+    range.callerWords = words;
     const before = this.agentRecent.filter((u) => startMs === null || u.startMs === null || u.startMs < startMs);
     const agent = before.length ? clean(before[before.length - 1].text).slice(-AGENT_TEXT_MAX_CHARS) : '';
     return agent ? `Agent just said: ${agent}\nCaller said: ${words}` : words;
@@ -961,11 +1377,29 @@ class LiveBridge {
 
   ensureBrain() {
     if (!this.brainPromise) {
+      const factoryArgs = this.isProduction ? {
+        callSid: this.callSid,
+        db: this.deps.db(),
+        mode: 'production',
+        sessionKey: this.sessionKey,
+        sessionGeneration: this.sessionGeneration,
+        language: this.language,
+        now: this.deps.now,
+        onHandoff: (handoff) => this.onBrainHandoff(handoff),
+      } : {
+        callSid: this.callSid,
+        db: this.deps.db(),
+      };
       this.brainPromise = Promise.resolve()
-        .then(() => this.deps.brainFactory({ callSid: this.callSid, db: this.deps.db() }))
+        .then(() => this.deps.brainFactory(factoryArgs))
         .then((brain) => {
           this.brain = brain;
-          if (this._finalizing) void brain.end('bridge_closed');
+          if (this._finalizing && !this.isProduction) {
+            void brain.end('bridge_closed');
+          } else if (this._finalizing && this.isProduction && !this.brainClosing) {
+            if (typeof brain.syncSpokenTurns === 'function') brain.syncSpokenTurns(this.prodDirectTurns);
+            void brain.end('bridge_closed');
+          }
           return brain;
         })
         .catch((err) => {
@@ -977,14 +1411,46 @@ class LiveBridge {
     return this.brainPromise;
   }
 
+  onBrainHandoff(handoff) {
+    if (!this.isProduction || this._finalizing || !handoff) return;
+    if (!this.pendingHandoff) this.pendingHandoff = handoff;
+    if (handoff.reason === 'superseded') {
+      void this.finalize('handoff_superseded');
+    }
+  }
+
+  scheduleHandoffClose(handoff) {
+    if (!this.isProduction || this._finalizing || this.handoffTimer || !handoff) return;
+    const waitMs = handoff.reason === 'superseded' ? 0 : Math.max(0, Number(this.deps.handoffWaitMs) || 0);
+    const reason = `handoff_${String(handoff.reason || 'complete').slice(0, 32)}`;
+    if (waitMs === 0) {
+      void this.finalize(reason);
+      return;
+    }
+    this.handoffTimer = setTimeout(() => {
+      this.handoffTimer = null;
+      void this.finalize(reason);
+    }, waitMs);
+    if (this.handoffTimer.unref) this.handoffTimer.unref();
+  }
+
   // What to say for one delegation, and whether the brain was asked (so its
   // times are kept). Never throws. A delegation past the soft deadline gets a
   // holding line through say(), then this returns the real answer.
+  static callerHintFor(range) {
+    if (!range) return '';
+    if (range.callerWords) return range.callerWords;
+    if (range.text) return range.text;
+    return Array.isArray(range.fallback) && range.fallback.length
+      ? range.fallback.map((u) => u.text).join(' ')
+      : '';
+  }
+
   sayStill(entry) {
     this.delegationTimers.delete(entry.softTimer);
     if (entry.stillSaid || entry.expired || entry.answered || this._finalizing) return;
     entry.stillSaid = true;
-    this.speak(entry.id, BRAIN_STILL_REPLY);
+    this.speak(entry.id, pickHoldingReply(LiveBridge.callerHintFor(entry.range)));
   }
 
   expireQueued(entry) {
@@ -994,15 +1460,15 @@ class LiveBridge {
     clearTimeout(entry.softTimer);
     this.delegationTimers.delete(entry.softTimer);
     this.noteError('brain_expired_in_queue');
-    this.speak(entry.id, TIMEOUT_REPLY);
+    this.speak(entry.id, this.timeoutReply());
   }
 
   async brainReply(say, range, receivedAt, entry) {
     if (entry.expired) return { skipped: true };
-    if (this.brainAsks >= BRAIN_ASK_CAP) return { reply: DELEGATION_REPLY };
+    if (this.brainAsks >= BRAIN_ASK_CAP) return { reply: this.fallbackReply() };
     await range.settled;
     if (entry.expired) return { skipped: true };
-    if (this._finalizing) return { reply: DELEGATION_REPLY };
+    if (this._finalizing) return { reply: this.fallbackReply() };
     const words = range.prompt;
     if (!words) return { reply: BRAIN_NO_WORDS_REPLY };
     // A brain that is slow to open (a stalled database read) must not hold every queued
@@ -1017,7 +1483,7 @@ class LiveBridge {
     const brain = await waitAtMost(this.ensureBrain(), Math.min(this.deps.brainOpenMs, left));
     if (entry.expired) return { skipped: true };
     if (brain === undefined) this.noteError('brain_open_timeout');
-    if (!brain || this._finalizing) return { reply: DELEGATION_REPLY };
+    if (!brain || this._finalizing) return { reply: this.fallbackReply() };
     // The deadlines run from the delegation's ARRIVAL, queue time included: what is left of each is what the ask gets,
     // and a delegation that already passed its hard deadline while queued is answered with the timeout line, no model call.
     const { brainSoftMs, brainHardMs } = this.deps;
@@ -1034,19 +1500,19 @@ class LiveBridge {
     let reply;
     try {
       reply = await brain.ask(words, {
-        onSoft: () => { if (!entry.stillSaid) { entry.stillSaid = true; say(BRAIN_STILL_REPLY); } }, // the arrival timer may have said it already
+        onSoft: () => { if (!entry.stillSaid) { entry.stillSaid = true; say(pickHoldingReply(LiveBridge.callerHintFor(entry.range))); } }, // the arrival timer may have said it already
         softMs: Math.max(0, brainSoftMs - waited),
         deadlineMs: brainHardMs - waited,
       });
       if (brain.lastRan === false) {
         // A retired or closed brain answered without running anything: no paid call, so not counted or timed.
         this.brainAsks -= 1;
-        return { reply: capReply(reply) || DELEGATION_REPLY };
+        return { reply: capReply(reply) || this.fallbackReply() };
       }
     } catch (err) {
       this.noteError('brain_error');
       logger.warn(`[voice-live] brain ask failed callSid=${this.callSid} code=${errCode(err)}`);
-      return { reply: DELEGATION_REPLY, startedAt, endedAt: this.deps.now() };
+      return { reply: this.fallbackReply(), startedAt, endedAt: this.deps.now() };
     }
     const endedAt = this.deps.now();
     const spoken = capReply(reply);
@@ -1069,6 +1535,7 @@ class LiveBridge {
     clearTimeout(entry.softTimer);
     this.delegationTimers.delete(entry.softTimer);
     this.speak(id, reply); // nothing is sent if the call ended while the brain worked
+    if (this.isProduction && this.pendingHandoff) this.scheduleHandoffClose(this.pendingHandoff);
     if (startedAt === undefined) return;
     const ms = (from, to) => Math.max(0, to - from);
     this.brainWaitMs.push(ms(receivedAt, startedAt));
@@ -1078,10 +1545,15 @@ class LiveBridge {
     this.brainRounds.push(Number(usage.rounds) || 0);
   }
 
-  async endBrain() {
+  async endBrain(reason) {
     if (!this.brainPromise) return;
+    this.brainClosing = true;
     const brain = await this.brainPromise;
-    if (brain) await brain.end('bridge_closed');
+    if (!brain) return;
+    if (this.isProduction && typeof brain.syncSpokenTurns === 'function') {
+      brain.syncSpokenTurns(this.prodDirectTurns);
+    }
+    await brain.end(this.isProduction ? (reason || 'bridge_closed') : 'bridge_closed');
   }
 
   // ── finish ───────────────────────────────────────────────────────────────
@@ -1095,10 +1567,16 @@ class LiveBridge {
   async runFinalize(reason) {
     clearTimeout(this.capTimer);
     clearTimeout(this.startTimer);
+    clearTimeout(this.handoffTimer);
+    this.handoffTimer = null;
     for (const timer of this.delegationTimers) clearTimeout(timer);
     this.delegationTimers.clear();
+    if (this.isProduction) {
+      await this.runFinalizeProduction(reason);
+      return;
+    }
     // Stops the brain first: any model round it has running spends until it ends.
-    const brainEnded = this.endBrain().catch(() => {});
+    const brainEnded = this.endBrain('bridge_closed').catch(() => {});
     await this.closeOpenAi();
     await waitAtMost(brainEnded, this.deps.closeWaitMs);
     try { this.twilio.close(); } catch { /* already closed */ }
@@ -1116,6 +1594,48 @@ class LiveBridge {
       // A database error message can echo its bindings: log a bounded code
       // only, never err.message.
       logger.warn(`[voice-live] summary write failed callSid=${this.callSid} code=${errCode(err)}`);
+    }
+  }
+
+  // Production close order: snapshot pre-close completed outcome BEFORE
+  // endBrain() (so RelayConversation._runCaptureFloor() never masks an
+  // unhandled provider disconnect), commit transcript/handoff/ledger within
+  // strict bounds, and ALWAYS close Twilio's WebSocket in finally so a stalled
+  // DB query can never leave a caller on a silent stream.
+  async runFinalizeProduction(reason) {
+    try {
+      await this.closeOpenAi();
+      this.outcomeCompletedBeforeClose = Boolean(
+        this.pendingHandoff
+        || (this.brain && typeof this.brain.hasCompletedOutcome === 'function' && this.brain.hasCompletedOutcome()),
+      );
+      if (this.brainPromise) {
+        this.brainFinalized = false;
+        const brainEnded = this.endBrain(reason)
+          .then(() => { this.brainFinalized = true; })
+          .catch(() => {});
+        await waitAtMost(brainEnded, this.deps.brainCloseWaitMs);
+      } else {
+        this.brainFinalized = true;
+      }
+      await waitAtMost(this.admission, this.deps.closeWaitMs);
+      if (!this.admissionDone) {
+        void this.admission.then((ok) => (ok ? this.settleLedger(0) : null));
+      }
+      let summarySettled = false;
+      const summaryWrite = Promise.resolve()
+        .then(() => this.writeSummary(reason))
+        .then(() => { summarySettled = true; })
+        .catch((err) => {
+          summarySettled = true;
+          logger.warn(`[voice-live] summary write failed callSid=${this.callSid} code=${errCode(err)}`);
+        });
+      await waitAtMost(summaryWrite, this.deps.summaryWriteWaitMs);
+      if (!summarySettled) {
+        logger.warn(`[voice-live] summary write exceeded ${this.deps.summaryWriteWaitMs}ms — closing Twilio stream callSid=${this.callSid}`);
+      }
+    } finally {
+      try { this.twilio.close(); } catch { /* already closed */ }
     }
   }
 
@@ -1161,11 +1681,40 @@ class LiveBridge {
     return { usage, settled: this.usageConfirmed };
   }
 
+  isSupersededClose(reason) {
+    return reason === 'handoff_superseded' || Boolean(this.pendingHandoff && this.pendingHandoff.reason === 'superseded');
+  }
+
+  isBridgeFailure(reason) {
+    if (!this.ready) return !['twilio_stop', 'twilio_closed'].includes(reason);
+    if (['openai_closed', 'provider_closed', 'unexpected_delegation'].includes(reason)) {
+      if (this.pendingHandoff) return false;
+      if (this.outcomeCompletedBeforeClose !== null) return !this.outcomeCompletedBeforeClose;
+      if (this.brain && typeof this.brain.hasCompletedOutcome === 'function' && this.brain.hasCompletedOutcome()) return false;
+      return true;
+    }
+    return false;
+  }
+
+  productionSummaryFields(reason) {
+    if (!this.isProduction) return {};
+    const failed = this.isBridgeFailure(reason);
+    return {
+      mode: 'production',
+      failed,
+      ...(failed ? { failed_reason: reason } : {}),
+      brain_finalized: this.brainFinalized !== false,
+      ...(this.brainFinalized === false ? { brain_finalize_pending: true } : {}),
+      ...(this.pendingHandoff ? { handoff_reason: this.pendingHandoff.reason } : {}),
+    };
+  }
+
   summary(reason) {
     const sorted = [...this.latencies].sort((a, b) => a - b);
     const errors = [...this.errors];
     const { usage, settled } = this.settledUsage(errors);
     return {
+      ...this.productionSummaryFields(reason),
       usage_seconds: usage,
       openai_contacted: this.startSent,
       usage_confirmed: this.usageConfirmed,
@@ -1226,12 +1775,28 @@ class LiveBridge {
       logger.warn(`[voice-live] not admitted, no summary callSid=${this.callSid} reason=${reason}`);
       return;
     }
+    // A superseded production session must never overwrite the newer owner's
+    // gpt_live or gpt_live_handoff routing metadata on call_log.
+    if (this.isProduction && this.isSupersededClose(reason)) {
+      logger.info(`[voice-live] superseded session skipped call_log metadata write callSid=${this.callSid}`);
+      return;
+    }
     const merged = JSON.stringify(summary);
-    await db('call_log').where({ twilio_call_sid: this.callSid }).update({
-      metadata: db.raw(
+    const metaExpr = this.isProduction && this.pendingHandoff
+      ? db.raw(
+        "jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb) || ?::jsonb, true), '{gpt_live_handoff}', ?::jsonb, true)",
+        [merged, JSON.stringify(this.pendingHandoff)],
+      )
+      : db.raw(
         "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb) || ?::jsonb, true)",
         [merged],
-      ),
+      );
+    const query = db('call_log').where({ twilio_call_sid: this.callSid });
+    if (this.isProduction && this.sessionKey && typeof query.whereRaw === 'function') {
+      require('./relay-segments').closeFenceSql(query, this.sessionGeneration, this.sessionKey);
+    }
+    await query.update({
+      metadata: metaExpr,
       updated_at: new Date(),
     });
     logger.info(`[voice-live] done callSid=${this.callSid} reason=${reason} turns=${this.latencies.length} usage_s=${this.usageSeconds}`);
@@ -1249,8 +1814,13 @@ module.exports = {
   buildSessionStart,
   admitReservation,
   DELEGATION_REPLY,
+  PROD_DELEGATION_REPLY,
   TRIAL_LIMITS,
   TOOLS_LIMITS,
+  PRODUCTION_LIVE_LIMITS,
+  SPOKEN_DYNAMICS_ADDENDUM,
+  BRIDGE_HOLD_MS,
+  pickHoldingReply,
   BRAIN_ASK_CAP,
   BRAIN_REPLY_MAX_CHARS,
   capReply,
@@ -1260,4 +1830,9 @@ module.exports = {
   INSTRUCTIONS_MAX_CHARS,
   PER_CALL_RESERVE_USD,
   callCostUsd,
+  mulawToLinear,
+  linearToMulaw,
+  OUTBOUND_GAIN_LUTS,
+  OUTBOUND_TARGET_RMS,
+  OUTBOUND_LIMITER_CEILING,
 };

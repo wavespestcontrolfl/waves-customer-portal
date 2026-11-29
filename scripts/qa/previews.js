@@ -120,6 +120,10 @@ async function verifyScheduleFlow(page, key) {
   assert.equal(await page.getByRole('button', { name: /^Choose 9:00 AM/ }).count(), 0);
   await page.getByRole('button', { name: 'Show all open times', exact: true }).click();
   await page.getByRole('button', { name: /^Choose 9:00 AM/ }).first().click();
+  const details = page.locator('#reservice-details');
+  if (await details.count()) {
+    await details.fill('Ants are back near the kitchen window.');
+  }
   await page.screenshot({ path: path.join(artifactDir, `${key}-selected.png`), fullPage: true });
   await page.getByRole('button', { name: /^(Confirm|Book).*→/ }).click();
   await page.getByText("You're all set", { exact: true }).waitFor();

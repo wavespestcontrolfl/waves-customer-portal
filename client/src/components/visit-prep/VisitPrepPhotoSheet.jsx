@@ -19,6 +19,7 @@
  * itself needed no changes.
  */
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -68,7 +69,7 @@ export default function VisitPrepPhotoSheet({
     return response;
   };
 
-  return (
+  const sheet = (
     <div
       data-glass-scrim={compact ? undefined : ''}
       style={{
@@ -77,6 +78,7 @@ export default function VisitPrepPhotoSheet({
         zIndex: 1000,
         background: compact ? S.page : 'rgba(15,23,42,0.48)',
         backdropFilter: compact ? 'none' : 'blur(5px)',
+        WebkitBackdropFilter: compact ? 'none' : 'blur(5px)',
         display: 'flex',
         alignItems: compact ? 'stretch' : 'center',
         justifyContent: 'center',
@@ -119,6 +121,7 @@ export default function VisitPrepPhotoSheet({
             flexShrink: 0,
             background: 'rgba(255,255,255,0.96)',
             backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
             borderBottom: `1px solid ${S.border}`,
             // Full-screen on mobile: keep the header below the notch/status bar.
             padding: compact
@@ -173,10 +176,21 @@ export default function VisitPrepPhotoSheet({
           </button>
         </header>
 
-        <div style={{ padding: 20, overflowY: 'auto' }}>
+        <div
+          style={{
+            padding: compact
+              ? '20px 20px calc(20px + env(safe-area-inset-bottom, 0px))'
+              : 20,
+            overflowY: 'auto',
+          }}
+        >
           <VisitPrepPhotoForm photosRemaining={photosRemaining} onSubmit={handleSubmit} />
         </div>
       </div>
     </div>
   );
+
+  // Portal to document.body so position:fixed escapes any ancestor data-glass
+  // card (backdrop-filter / transform creates a fixed-position containing block).
+  return typeof document !== 'undefined' ? createPortal(sheet, document.body) : sheet;
 }

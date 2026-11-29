@@ -7,6 +7,7 @@ import VanScene from '../components/VanScene';
 import { WavesShell } from '../components/brand';
 import { COLORS, FONTS } from '../theme-brand';
 import { fireGlassConfetti, useGlassSurface } from '../glass/glass-engine';
+import { usePageTitle } from '../hooks/useNoIndexMeta';
 import WavesAIScheduleSearch from '../components/booking/WavesAIScheduleSearch';
 import SchedulePicker from '../components/booking/SchedulePicker';
 import CantFindTimeBlock from '../components/booking/CantFindTimeBlock';
@@ -16,6 +17,7 @@ import { api } from '../utils/api';
 import { ESTIMATE_QUOTE_URL } from '../lib/estimateMarketingRedirects';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { parseServiceParam } from '../lib/booking-service-param';
+import { etDateString, addETDays } from '../lib/timezone';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -23,10 +25,29 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // ("+1 (941) 555-1234") is 11 digits — drop the US country code so the same
 // input the gate accepts is also accepted by the contact step, the existing-
 // customer lookup, intent capture and confirm (they previously disagreed).
+const NANP_PHONE_RE = /^[2-9]\d{2}[2-9]\d{6}$/;
+
 const phoneDigits = (raw) => {
-  const d = String(raw || '').replace(/\D/g, '');
-  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const d = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+')) {
+    // Only +1 E.164 US/NANP numbers (11 digits starting with 1) strip the
+    // country code; foreign prefixes like +44 stay invalid instead of turning
+    // into 10 domestic digits.
+    const nat = trimmed.startsWith('+1') && d.length === 11 && d.startsWith('1') ? d.slice(1) : '';
+    return NANP_PHONE_RE.test(nat) ? nat : '';
+  }
+  const nat = d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
+  if (nat.length === 10 && !NANP_PHONE_RE.test(nat)) return '';
+  return nat;
 };
+
+const isContactPhoneInvalid = (existingCustomerId, rawPhone, normalizedDigits) => (
+  !existingCustomerId && String(rawPhone || '').trim().length > 0 && normalizedDigits.length !== 10
+);
+
+const confirmSubmittedPhone = (rawPhone) => phoneDigits(rawPhone) || String(rawPhone || '').trim();
 
 function bookingOfferAddress(address = {}) {
   return Object.fromEntries(Object.entries({
@@ -82,6 +103,12 @@ function arrivalEndLabel(start24) {
   return `${hour12}:${String(total % 60).padStart(2, '0')} ${suffix}`;
 }
 
+function formatSelectedSlotTime(slot) {
+  if (!slot?.start_label) return '';
+  const end = arrivalEndLabel(slot.start_time || slot.startTime24);
+  return end ? `${slot.start_label} – ${end}` : slot.start_label;
+}
+
 // Capture paid-click attribution from the current URL + Meta cookies so a direct
 // /book?gclid=… / ?fbclid=… booking on the portal page is attributed the same way
 // the astro funnel's BookingForm is. Mirrors the LeadAttribution shape the server
@@ -114,11 +141,42 @@ function captureBookingAttribution() {
   } catch { return null; }
 }
 
+const normalizeSlotHHMM = (t) => String(t || '').trim().slice(0, 5);
+
+function pickSlotFromDay(days, wantDate, wantTime) {
+  const day = (days || []).find((d) => d.date === wantDate);
+  const slots = day?.slots || [];
+  if (!day || !slots.length) return null;
+  const target = normalizeSlotHHMM(wantTime);
+  const exact = slots.find((s) => normalizeSlotHHMM(s.start_time) === target);
+  if (exact) return { day, slot: exact, exact: true };
+  const later = slots.find((s) => normalizeSlotHHMM(s.start_time) >= target) || slots[0];
+  return { day, slot: later, exact: false };
+}
+
+function buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate }) {
+  const params = new URLSearchParams({
+    ...bookingOfferAddress(address),
+    service_type: service.id,
+    duration_minutes: String(service.duration),
+    expand: 'open',
+    date_from: wantDate,
+    date_to: wantDate,
+  });
+  if (estimateIdParam) params.set('estimate_id', estimateIdParam);
+  if (coords?.lat && coords?.lng) {
+    params.set('lat', String(coords.lat));
+    params.set('lng', String(coords.lng));
+  }
+  return params;
+}
+
 export default function PublicBookingPage() {
   // Glass like every other customer surface (owner 2026-09-03 — supersedes
   // the 2026-07-21 marketing-chrome exception; the page is no longer
   // matched to a non-glass marketing context).
   useGlassSurface(true);
+  usePageTitle('Book an Appointment | Waves Pest Control');
   const [searchParams] = useSearchParams();
   const source = searchParams.get('source') || 'direct';
   // No ?service= at all (bare /book) keeps the Pest Control default. A param
@@ -280,9 +338,11 @@ export default function PublicBookingPage() {
     // AI-search/browse/open-day slot sources so step 2 refetches for the
     // new scope.
     setAvailability([]);
+    setAvailabilityLoaded(false);
     setRankedSlots([]);
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     setSearchResult(null);
     setBrowseDays(null);
     // Bump the same sequence the address edit uses: any IN-FLIGHT
@@ -294,11 +354,14 @@ export default function PublicBookingPage() {
   const [address, setAddress] = useState({ line1: '', line2: '', formatted: '', city: '', state: 'FL', zip: '' });
   const [coords, setCoords] = useState(null);
   const [availability, setAvailability] = useState([]);
+  const [availabilityLoaded, setAvailabilityLoaded] = useState(false);
   // Engine-ranked picks from the same response (the shared picker's "Our
   // best times" strip); cleared with availability.
   const [rankedSlots, setRankedSlots] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const [slotMovedNotice, setSlotMovedNotice] = useState('');
+  const appliedSlotParamRef = useRef(false);
   const [contact, setContact] = useState({ firstName: '', lastName: '', phone: '', email: '' });
   const [notes, setNotes] = useState('');
   const [existingCustomerId, setExistingCustomerId] = useState(null);
@@ -372,9 +435,11 @@ export default function PublicBookingPage() {
     // invalidator, this is belt-and-suspenders for the date-race path).
     latestPickedDateRef.current = null;
     setAvailability([]);
+    setAvailabilityLoaded(false);
     setRankedSlots([]);
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     setExistingCustomerId(null);
     setAddressMayMatchCustomer(false);
     setContact({ firstName: '', lastName: '', phone: '', email: '' });
@@ -394,6 +459,7 @@ export default function PublicBookingPage() {
     if (!service || !address.line1) return;
     const seq = addressLookupSeqRef.current;
     setLoading(true);
+    setAvailabilityLoaded(false);
     setError('');
     setNoTimesOffered(false);
     try {
@@ -432,6 +498,7 @@ export default function PublicBookingPage() {
       if (data.capture_token) captureTokenRef.current = data.capture_token;
       setAvailability(data.days || []);
       setRankedSlots(data.slots || []);
+      setAvailabilityLoaded(true);
       // Fire once per resolved address: loadAvailability re-runs when the server
       // returns coords for a manually typed address (setCoords → new callback
       // identity → step-2 effect re-fetches), which would otherwise double-count
@@ -459,6 +526,7 @@ export default function PublicBookingPage() {
       if (seq !== addressLookupSeqRef.current) return;
       setError(err.message);
       setAvailability([]);
+    setAvailabilityLoaded(false);
     setRankedSlots([]);
     } finally {
       // Only the current request owns the loading flag.
@@ -472,7 +540,7 @@ export default function PublicBookingPage() {
       ...c,
       firstName: customer.first_name || '',
       lastName: customer.last_name || '',
-      phone: customer.phone || '',
+      phone: customer.phone || c.phone || '',
       email: customer.email || '',
     }));
   }, []);
@@ -539,6 +607,75 @@ export default function PublicBookingPage() {
     if (step === 2) loadAvailability();
   }, [step, loadAvailability]);
 
+  // Restore ?slot=YYYY-MM-DD|HH:MM from abandoned-booking recovery links once
+  // availability loads; if the recovered date is outside the default window,
+  // check that date directly before falling back to an earlier-window slot.
+  useEffect(() => {
+    if (appliedSlotParamRef.current || !availabilityLoaded) return;
+    const raw = searchParams.get('slot');
+    const [wantDate, wantTime] = String(raw || '').split('|');
+    if (!wantDate || !wantTime) { appliedSlotParamRef.current = true; return; }
+
+    const applyPick = (day, slot, notice = '') => {
+      appliedSlotParamRef.current = true;
+      setSelectedDate(day.date);
+      setSelectedSlot({ ...slot, date: day.date, fullDate: day.fullDate });
+      setSlotMovedNotice(notice);
+    };
+    const fallbackInWindow = () => {
+      const openings = availability.flatMap((d) => (d.slots || []).map((sl) => ({ day: d, slot: sl })));
+      const target = normalizeSlotHHMM(wantTime);
+      const later = openings.find(({ day: d, slot: sl }) => (
+        d.date > wantDate || (d.date === wantDate && normalizeSlotHHMM(sl.start_time) >= target)
+      ));
+      const pick = later || openings[0];
+      if (!pick) { appliedSlotParamRef.current = true; return; }
+      applyPick(
+        pick.day,
+        pick.slot,
+        later ? 'Your earlier time just filled, so we picked the next open slot.' : 'Your earlier time just filled, so we picked the earliest open slot.',
+      );
+    };
+
+    const inWindow = availability.find((d) => d.date === wantDate);
+    if (inWindow) {
+      const match = pickSlotFromDay([inWindow], wantDate, wantTime);
+      if (match?.exact) applyPick(match.day, match.slot, '');
+      else fallbackInWindow();
+      return;
+    }
+
+    if (!service?.id || !address?.line1) {
+      fallbackInWindow();
+      return;
+    }
+
+    let cancelled = false;
+    const seq = addressLookupSeqRef.current;
+    (async () => {
+      try {
+        const params = buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate });
+        const res = await fetchBookingOffer(`${API_BASE}/booking/availability?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || seq !== addressLookupSeqRef.current || appliedSlotParamRef.current) return;
+        if (res.ok) {
+          if (data.capture_token) captureTokenRef.current = data.capture_token;
+          const match = pickSlotFromDay(data.days, wantDate, wantTime);
+          if (match) {
+            setPickedDate(wantDate);
+            setBrowseDays(data.days || [match.day]);
+            setError('');
+            setNoTimesOffered(false);
+            applyPick(match.day, match.slot, match.exact ? '' : 'Your earlier time just filled, so we picked the next open slot.');
+            return;
+          }
+        }
+      } catch { /* fall back to default window below */ }
+      if (!cancelled && seq === addressLookupSeqRef.current && !appliedSlotParamRef.current) fallbackInWindow();
+    })();
+    return () => { cancelled = true; };
+  }, [availability, availabilityLoaded, searchParams, service, address, coords, estimateIdParam, fetchBookingOffer]);
+
   // Detect existing customer by phone on step 3
   const checkExistingCustomer = useCallback(async (phone) => {
     const digits = phoneDigits(phone);
@@ -572,12 +709,17 @@ export default function PublicBookingPage() {
   // Fire-and-forget partial capture: once a visitor has entered a phone + picked
   // a slot, record a booking_intent so the recovery cron can follow up if they
   // bail before confirming. keepalive so it survives the tab closing right after.
-  const captureBookingIntent = () => {
+  const captureBookingIntent = async () => {
     const digits = phoneDigits(contact.phone);
     if (digits.length !== 10 || !selectedSlot || !captureTokenRef.current || !service) return;
     if (preferredSubmittedRef.current) return;
     try {
-      fetch(`${API_BASE}/booking/capture-intent`, {
+      const useAuthed = isAuthenticated && !tokenEntry;
+      if (useAuthed) await api.ensureFreshToken();
+      const doCaptureFetch = useAuthed
+        ? (url, opts) => api.fetchRaw(url, opts)
+        : (url, opts) => fetch(url, opts);
+      await doCaptureFetch(`${API_BASE}/booking/capture-intent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,
@@ -706,7 +848,7 @@ export default function PublicBookingPage() {
           new_customer: {
             first_name: contact.firstName,
             last_name: contact.lastName,
-            phone: phoneDigits(contact.phone),
+            phone: confirmSubmittedPhone(contact.phone),
             email: contact.email,
             address_line1: address.line1,
             address_line2: address.line2 || undefined,
@@ -766,7 +908,7 @@ export default function PublicBookingPage() {
   const contactPhoneDigits = phoneDigits(contact.phone);
   // Inline message instead of a silently disabled Confirm: only once the
   // visitor has typed something, never on the empty field.
-  const contactPhoneInvalid = !existingCustomerId && contactPhoneDigits.length > 0 && contactPhoneDigits.length !== 10;
+  const contactPhoneInvalid = isContactPhoneInvalid(existingCustomerId, contact.phone, contactPhoneDigits);
   const handleGateSendCode = async () => {
     if (gateDigits.length !== 10 || gateSending) return;
     setGateSending(true);
@@ -804,13 +946,11 @@ export default function PublicBookingPage() {
     fontSize: 14, fontWeight: 500, color: COLORS.slate600,
     display: 'block', marginBottom: 6,
   };
-  // ── custom date/time finder helpers ──
-  const pad2 = (n) => String(n).padStart(2, '0');
-  const toYmd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-  const browseMin = toYmd(new Date());
-  const browseMax = (() => { const d = new Date(); d.setDate(d.getDate() + 90); return toYmd(d); })();
+  // ── custom date/time finder helpers (Florida ET, never browser-local) ──
+  const browseMin = etDateString(new Date());
+  const browseMax = etDateString(addETDays(new Date(), 90));
 
-  const selectSlot = (date, slot) => { setSelectedDate(date); setSelectedSlot({ ...slot, date }); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
+  const selectSlot = (date, slot) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot({ ...slot, date }); setSlotMovedNotice(''); track(FUNNEL_EVENTS.BOOKING_SLOT_SELECTED, { date }); };
 
   const slotSearchBody = () => ({
     ...bookingOfferAddress(address),
@@ -821,6 +961,7 @@ export default function PublicBookingPage() {
   });
 
   const runAiSearch = async (query) => {
+    appliedSlotParamRef.current = true;
     const seq = addressLookupSeqRef.current;
     setAiSearching(true);
     try {
@@ -848,6 +989,7 @@ export default function PublicBookingPage() {
   };
 
   const onPickDate = async (date) => {
+    appliedSlotParamRef.current = true;
     latestPickedDateRef.current = date;
     // Also bind to the address: a same-date browse started for address A must
     // not restore A's days/capture token after the visitor edits to B.
@@ -859,6 +1001,7 @@ export default function PublicBookingPage() {
     setBrowseError('');
     setSelectedDate(null);
     setSelectedSlot(null);
+    setSlotMovedNotice('');
     if (!date) {
       setBrowseLoading(false);
       return;
@@ -905,8 +1048,6 @@ export default function PublicBookingPage() {
     || (browseDays || []).find((d) => d.date === selectedDate)
     || (searchResult?.days || []).find((d) => d.date === selectedDate)
   )?.fullDate;
-  // Slot length follows the service (60 → "1-hour", else "<n>-minute").
-  const slotLenLabel = service?.duration === 60 ? '1-hour' : `${service?.duration}-minute`;
   // A pending custom-date lookup will replace the picker (and clear the
   // selection) when it lands — Continue waits for it.
   const continueDisabled = !selectedSlot || browseLoading || aiSearching;
@@ -1206,7 +1347,7 @@ export default function PublicBookingPage() {
               Find a time
             </h1>
             <p style={{ fontSize: 16, color: COLORS.slate600, marginBottom: 20, lineHeight: 1.5 }}>
-              Pick a day and we'll show the open {slotLenLabel} windows. Days where a tech is already working nearby are marked.
+              Pick a day and we'll show the open 2-hour arrival windows. Days where a tech is already working nearby are marked.
             </p>
 
             {loading && (
@@ -1219,7 +1360,20 @@ export default function PublicBookingPage() {
               <div role="alert" style={{
                 background: '#FEF2F2', border: '1px solid #FECACA',
                 borderRadius: 10, padding: 14, fontSize: 14, color: '#991B1B', marginBottom: 16,
-              }}>{error}</div>
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+              }}>
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => { void loadAvailability(); }}
+                  style={{
+                    background: '#fff', border: '1px solid #FCA5A5', color: '#991B1B',
+                    borderRadius: 8, padding: '8px 14px', minHeight: 44, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
             )}
 
             {/* The shared picker (best times → day grid → the day's windows).
@@ -1228,16 +1382,21 @@ export default function PublicBookingPage() {
                 full window. */}
             {!loading && (
               <>
+                {slotMovedNotice ? (
+                  <div role="status" style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, background: '#EFF6FF', border: '1px solid #BFDBFE', color: COLORS.glassNavy, fontSize: 14 }}>
+                    {slotMovedNotice}
+                  </div>
+                ) : null}
                 <SchedulePicker
                   availability={pickedDayObj ? { days: [pickedDayObj] } : searchResult ? { days: searchResult.days } : { days: availability }}
                   rankedSlots={pickedDayObj ? null : searchResult ? searchResult.slots : rankedSlots}
                   selectedDate={pickedDayObj ? pickedDayObj.date : selectedDate}
-                  onSelectDay={(date) => { setSelectedDate(date); setSelectedSlot(null); }}
+                  onSelectDay={(date) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot(null); }}
                   selectedSlot={selectedSlot}
                   onSelectSlot={(slot) => (slot ? selectSlot(slot.date, slot) : setSelectedSlot(null))}
                   intro={pickedDayObj && !pickedDayObj.nearby
                     ? "No route near you that day yet — here's what's close."
-                    : `Tap a time — each is a ${slotLenLabel} window.`}
+                    : 'Tap a time — each is a 2-hour arrival window.'}
                   slotDetail={(slot) => slot.reason || null}
                   empty={searchResult ? (
                     <div style={{ marginBottom: 16, fontSize: 14, color: COLORS.slate600 }}>
@@ -1257,7 +1416,8 @@ export default function PublicBookingPage() {
                       setAiSession((n) => n + 1);
                     }}
                     style={{
-                      background: 'transparent', border: 'none', padding: 0, marginBottom: 16,
+                      background: 'transparent', border: 'none', padding: '10px 4px', minHeight: 44, marginBottom: 16,
+                      display: 'inline-flex', alignItems: 'center',
                       color: COLORS.wavesBlue, fontSize: 14, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline',
                     }}
                   >
@@ -1340,7 +1500,7 @@ export default function PublicBookingPage() {
               <Button variant="tertiary" onClick={() => setStep(1)}>← Back</Button>
               <Button
                 variant="primary"
-                onClick={() => { track(FUNNEL_EVENTS.BOOKING_CONTACT_STARTED, { is_existing_customer: !!existingCustomerId }); setStep(3); }}
+                onClick={() => { appliedSlotParamRef.current = true; track(FUNNEL_EVENTS.BOOKING_CONTACT_STARTED, { is_existing_customer: !!existingCustomerId }); setStep(3); }}
                 disabled={continueDisabled}
                 data-glass-accent=""
                 style={{ flex: 1, color: COLORS.glassNavy }}
@@ -1372,7 +1532,7 @@ export default function PublicBookingPage() {
                 Your selected time
               </div>
               <div style={{ fontSize: 16, fontWeight: 600, color: COLORS.glassNavy }}>
-                {selectedSlot?.fullDate || selectedDayLabel} · {selectedSlot?.start_label}
+                {selectedSlot?.fullDate || selectedDayLabel} · {formatSelectedSlotTime(selectedSlot)}
               </div>
               <div style={{ fontSize: 14, color: COLORS.slate600, marginTop: 2 }}>
                 {service?.label}
@@ -1599,26 +1759,14 @@ export default function PublicBookingPage() {
                 <div>{selectedSlot?.fullDate || selectedDayLabel}</div>
                 {/* Arrival window = start + 2h (owner rule) — never the
                     job-duration end_label the scheduler blocked out. */}
-                <div>
-                  {selectedSlot?.start_label}
-                  {(() => {
-                    const end = arrivalEndLabel(selectedSlot?.start_time || selectedSlot?.startTime24);
-                    return end ? ` – ${end}` : '';
-                  })()}
-                </div>
+                <div>{formatSelectedSlotTime(selectedSlot)}</div>
                 <div style={{ marginTop: 6 }}>{address.line1}{address.line2 ? ` · ${address.line2}` : ''}, {address.city} {address.zip}</div>
               </div>
             </div>
             {vanScene ? (
               <VanScene
                 title="Here's the van to look for in your driveway"
-                stamp={(() => {
-                  // Same day · full arrival window the recap above quotes —
-                  // never the bare start (the window is the promise).
-                  const end = arrivalEndLabel(selectedSlot?.start_time || selectedSlot?.startTime24);
-                  const window = selectedSlot?.start_label ? `${selectedSlot.start_label}${end ? ` – ${end}` : ''}` : null;
-                  return [selectedSlot?.fullDate || selectedDayLabel, window].filter(Boolean).join(' · ') || null;
-                })()}
+                stamp={[selectedSlot?.fullDate || selectedDayLabel, formatSelectedSlotTime(selectedSlot)].filter(Boolean).join(' · ') || null}
                 style={{ marginBottom: 20, borderRadius: 12, border: `1px solid ${COLORS.slate200}` }}
               />
             ) : null}
@@ -1628,7 +1776,7 @@ export default function PublicBookingPage() {
                 background: COLORS.white, border: `1px solid ${COLORS.slate200}`,
                 borderRadius: 12, padding: 18, marginBottom: 20, textAlign: 'left',
               }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.slate400, textTransform: 'uppercase', letterSpacing: '0.8px', marginBottom: 10 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.slate600, textTransform: 'uppercase', letterSpacing: '0.8px', marginBottom: 10 }}>
                   One last step
                 </div>
                 <div style={{ fontSize: 16, color: COLORS.slate600, lineHeight: 1.6, marginBottom: 14 }}>

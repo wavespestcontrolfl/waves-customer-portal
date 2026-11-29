@@ -30,7 +30,7 @@ suite('email reply context PostgreSQL contract', () => {
       phone: '+15555550123', email: `fixture-${randomUUID()}@example.test`,
       active: true, pipeline_stage: 'active_customer' }).returning('*');
     [inbound] = await mockDb('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(),
-      from_address: customer.email, to_address: mailboxAddress, customer_id: customer.id,
+      from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', reply_to_invalid: false, customer_id: customer.id,
       authentication_results: 'mx.google.com; dkim=pass header.d=example.test',
       received_at: now, body_text: 'When is our next service?', label_ids: JSON.stringify(['INBOX']) }).returning('*');
     aggregator = { getContextForCustomer: jest.fn(async () => ({ known: true })) };
@@ -62,6 +62,13 @@ suite('email reply context PostgreSQL contract', () => {
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
   });
 
+  test.each([true, null])('withholds facts when reply_to_invalid is %p on emails', async (replyToInvalid) => {
+    await mockDb('emails').where('id', inbound.id).update({ reply_to: null, reply_to_invalid: replyToInvalid });
+    const row = await mockDb('emails').where('id', inbound.id).first('*');
+    expect(await assemble(row)).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+    expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
+  });
+
   test('an inactive duplicate does not hide the sole active customer', async () => {
     await mockDb('customers').insert({ first_name: 'Archived Synthetic', phone: '+15555550124',
       email: customer.email, active: false, deleted_at: now });
@@ -84,9 +91,11 @@ suite('email reply context PostgreSQL contract', () => {
 
   test('thread selection excludes other participants, drafts, and future replies before limiting', async () => {
     const base = { gmail_thread_id: inbound.gmail_thread_id, received_at: new Date(now - 60000),
-      from_address: customer.email, to_address: mailboxAddress, customer_id: customer.id };
+      from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', reply_to_invalid: false, customer_id: customer.id,
+      authentication_results: inbound.authentication_results };
     await mockDb('emails').insert([
       { ...base, gmail_id: randomUUID(), body_text: 'Valid earlier question', label_ids: JSON.stringify(['INBOX']) },
+      { ...base, gmail_id: randomUUID(), authentication_results: 'mx.google.com; dkim=fail header.d=example.test', body_text: 'SPOOFED EARLIER', label_ids: JSON.stringify(['INBOX']) },
       { ...base, gmail_id: randomUUID(), from_address: mailboxAddress, to_address: customer.email, body_text: 'Valid earlier answer', label_ids: JSON.stringify(['SENT']) },
       { ...base, gmail_id: randomUUID(), from_address: 'other@example.test', body_text: 'OTHER CUSTOMER SECRET', label_ids: JSON.stringify(['INBOX']) },
       { ...base, gmail_id: randomUUID(), body_text: 'UNSENT DRAFT', label_ids: JSON.stringify(['DRAFT']) },
@@ -98,7 +107,7 @@ suite('email reply context PostgreSQL contract', () => {
     expect(text).toContain('Valid earlier question');
     expect(text).toContain('Valid earlier answer');
     expect(text).toContain('When is our next service?');
-    for (const secret of ['OTHER CUSTOMER SECRET', 'UNSENT DRAFT', 'FUTURE REPLY']) expect(text).not.toContain(secret);
+    for (const secret of ['SPOOFED EARLIER', 'OTHER CUSTOMER SECRET', 'UNSENT DRAFT', 'FUTURE REPLY']) expect(text).not.toContain(secret);
     expect(await mockDb('emails').where('id', inbound.id).first('is_read', 'auto_action')).toEqual({ is_read: false, auto_action: null });
   });
 

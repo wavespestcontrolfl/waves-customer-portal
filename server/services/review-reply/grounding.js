@@ -307,8 +307,11 @@ function servedCity(city) {
 async function loadActiveTechFirstNames(conn = db) {
   try {
     // technicians has `name` (full), not first_name — the first token is the
-    // name a reviewer would write.
-    const rows = await conn('technicians').where({ active: true }).select('name');
+    // name a reviewer would write. Exclude non-dispatchable office/test rows
+    // (such as Test Tech) so ordinary words never leak into review grounding.
+    const rows = await conn('technicians')
+      .where({ active: true, field_dispatchable: true })
+      .select('name');
     return [...new Set(rows.map((r) => String(r.name || '').trim().split(/\s+/)[0]).filter(Boolean))];
   } catch (err) {
     logger.warn(`[review-grounding] technicians read failed: ${err.message}`);

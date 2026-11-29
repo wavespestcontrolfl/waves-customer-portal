@@ -776,6 +776,93 @@ router.put('/campaigns/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function parseEstimateDataSafe(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function estimateRowIsSendReady(row) {
+  if (!row || row.status !== 'draft' || row.source === 'quote_wizard' || !row.hasShareLink) return false;
+  try {
+    // Share-link presence is verified above via SQL boolean (_est_has_link) and
+    // enforced authoritatively at POST /estimates/:id/send; token bytes never leave Postgres.
+    require('./admin-estimates')._internals.assertEstimateSendable(row, { requireShareLink: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildEstimateRowForPreview(lead, estCols, estData) {
+  return {
+    id: lead.estimate_id,
+    status: lead.estimate_status ?? null,
+    source: estCols.source ?? null,
+    monthly_total: estCols.monthly ?? null,
+    annual_total: estCols.annual ?? null,
+    onetime_total: estCols.onetime ?? null,
+    pricing_authority: estCols.authority ?? null,
+    hasShareLink: estCols.hasLink === true,
+    archived_at: estCols.archivedAt ?? null,
+    sent_at: estCols.sentAt ?? null,
+    scheduled_at: estCols.scheduledAt ?? null,
+    created_at: estCols.createdAt ?? null,
+    estimate_data: estData,
+  };
+}
+
+function previewMoney(primary, fallback) {
+  return Number(primary) || Number(fallback) || 0;
+}
+
+function buildEstimatePreview(lead, estCols) {
+  const estData = parseEstimateDataSafe(estCols.rawData) || {};
+  const automation = estData.automation || {};
+  const draft = automation.draftEstimateAutomation || {};
+  const gate = automation.leadEstimateAutomation || {};
+  const totals = draft.provisionalTotals || {};
+  const estRow = buildEstimateRowForPreview(lead, estCols, estData);
+  const reasons = [...(gate.review || []), ...(draft.review || [])].filter(Boolean);
+  const uniqueReasons = [...new Set(reasons)];
+  const defaultedMeasurements = draft.sizeSource === 'default' || uniqueReasons.includes('property_measurements_defaulted');
+  return {
+    status: estRow.status,
+    source: estRow.source,
+    monthly: previewMoney(estCols.monthly, totals.monthly),
+    annual: previewMoney(estCols.annual, totals.annual),
+    oneTime: previewMoney(estCols.onetime, totals.oneTimeTotal),
+    provisional: String(estCols.authority ?? '').toUpperCase() !== 'SERVER',
+    sendReady: !defaultedMeasurements && estimateRowIsSendReady(estRow),
+    sizeSource: draft.sizeSource ?? null,
+    measurements: draft.measurements ?? null,
+    quoteRequiredReason: draft.quoteRequiredReason ?? estData.quoteRequiredReason ?? null,
+    reviewReasons: uniqueReasons,
+  };
+}
+
+function withEstimatePreview(rows = []) {
+  return rows.map((row) => {
+    const {
+      _est_source: source,
+      _est_monthly: monthly,
+      _est_annual: annual,
+      _est_onetime: onetime,
+      _est_authority: authority,
+      _est_has_link: hasLink,
+      _est_archived_at: archivedAt,
+      _est_sent_at: sentAt,
+      _est_scheduled_at: scheduledAt,
+      _est_created_at: createdAt,
+      _est_data: rawData,
+      ...lead
+    } = row;
+    if (!lead.estimate_id || archivedAt) return lead;
+    const estCols = { source, monthly, annual, onetime, authority, hasLink, archivedAt, sentAt, scheduledAt, createdAt, rawData };
+    return { ...lead, estimate_preview: buildEstimatePreview(lead, estCols) };
+  });
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // LEAD MANAGEMENT (/:id routes last to avoid catching /sources, /campaigns, /analytics)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -803,6 +890,17 @@ router.get('/', async (req, res, next) => {
         'lead_sources.channel as source_channel',
         'lead_call.to_phone as call_dialed_phone',
         'estimates.status as estimate_status',
+        'estimates.source as _est_source',
+        'estimates.monthly_total as _est_monthly',
+        'estimates.annual_total as _est_annual',
+        'estimates.onetime_total as _est_onetime',
+        'estimates.pricing_authority as _est_authority',
+        db.raw("NULLIF(BTRIM(COALESCE(estimates.token, '')), '') IS NOT NULL as _est_has_link"),
+        'estimates.archived_at as _est_archived_at',
+        'estimates.sent_at as _est_sent_at',
+        'estimates.scheduled_at as _est_scheduled_at',
+        'estimates.created_at as _est_created_at',
+        'estimates.estimate_data as _est_data',
         db.raw("technicians.name as assigned_name"),
       )
       .whereNull('leads.deleted_at');
@@ -909,7 +1007,7 @@ router.get('/', async (req, res, next) => {
     if (attachableOnly) whereEstimateAttachable(countQuery);
     const { count } = await countQuery.count('* as count').first();
 
-    const leads = await query
+    let leads = await query
       .orderBy(sortCol, order === 'asc' ? 'asc' : 'desc')
       // Source labels are often shared. Received time makes equal labels
       // useful and stable before the UUID tie-breaker.
@@ -918,6 +1016,7 @@ router.get('/', async (req, res, next) => {
       .limit(lim)
       .offset((pg - 1) * lim);
 
+    leads = withEstimatePreview(leads);
     res.json({
       leads: withSourceEvidence(await withServiceDisplay(leads)),
       total: parseInt(count, 10),
@@ -1618,9 +1717,17 @@ router.post('/:id/send-sms', async (req, res, next) => {
       return res.status(409).json({ error: 'The lead phone changed. Reopen messages before sending.' });
     }
 
-    const { mediaFromOutboundAttachments } = require('../services/sms-media');
-    const cleanMediaUrls = Array.isArray(mediaUrls) ? mediaUrls.filter((u) => typeof u === 'string' && u.trim()) : [];
-    const media = mediaFromOutboundAttachments(mediaAttachments, cleanMediaUrls);
+    const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
+    const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
+    const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
+    if (hasRawMediaUrls && rawAttachments.length === 0) {
+      return res.status(400).json({ error: 'Raw mediaUrls are not supported; upload attachments via /attach' });
+    }
+    const resolvedMedia = await resolveVerifiedOutboundAttachments(rawAttachments);
+    if (resolvedMedia.error) {
+      return res.status(resolvedMedia.status || 400).json({ error: resolvedMedia.error });
+    }
+    const { media, mediaUrls: verifiedMediaUrls } = resolvedMedia;
     // Twilio caps a single MMS at 5MB total across all media — same check
     // and message as the generic route, so an attachment rejected here
     // reads the same to the operator whichever composer sent it.
@@ -1767,8 +1874,8 @@ router.post('/:id/send-sms', async (req, res, next) => {
         original_message_type: 'lead_outreach',
         adminUserId: req.technicianId,
         fromNumber: fromNumber || undefined,
-        mediaUrls: cleanMediaUrls.length ? cleanMediaUrls : undefined,
-        allowMediaUrls: cleanMediaUrls.length > 0,
+        mediaUrls: verifiedMediaUrls.length ? verifiedMediaUrls : undefined,
+        allowMediaUrls: verifiedMediaUrls.length > 0,
         media,
       },
     });
@@ -2648,3 +2755,4 @@ function convertLeadFromBar({ leadId, body, expected = null }) {
 }
 module.exports.convertLeadFromBar = convertLeadFromBar;
 module.exports._relatedVisits = { leadRelatedVisitQuery, loadLeadRelatedVisits, RELATED_VISITS_LIMIT };
+module.exports._estimatePreview = { withEstimatePreview };

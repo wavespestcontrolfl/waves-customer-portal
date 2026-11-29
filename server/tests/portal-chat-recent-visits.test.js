@@ -1,4 +1,4 @@
-// GATE_PORTAL_CHAT_VISIT_FACTS: "what was done last visit?" is answered from
+// Portal chat past-visit facts: "what was done last visit?" is answered from
 // the Completed tab's own read. The model gets the date, service, technician
 // first name and kinds of product. The reviewed summary is free text, so it
 // and the report link go on a server-built card the model never sees.
@@ -31,11 +31,11 @@ const VISITS = [
 
 beforeEach(() => jest.clearAllMocks());
 
-test('the tool is in the set only when its gate is on, and escalate stays last', () => {
-  expect(portalToolsFor({}).map((t) => t.name)).not.toContain('get_recent_visits');
-  expect(portalToolsFor({ payments: true, visits: true }).map((t) => t.name)).toEqual([
+test('the tool is always in the portal tool set, and escalate stays last', () => {
+  expect(portalToolsFor({}).map((t) => t.name)).toContain('get_recent_visits');
+  expect(portalToolsFor({ payments: true }).map((t) => t.name)).toEqual([
     'get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section',
-    'show_recent_payments', 'get_recent_visits', 'escalate',
+    'show_recent_payments', 'get_recent_visits', 'request_email_change', 'escalate',
   ]);
 });
 

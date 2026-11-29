@@ -203,6 +203,7 @@ async function revalidateSlot({ offer, durationMinutes = null, serviceLines }) {
     // No serviceIdentity — see this function's doc comment (Codex r6 P2):
     // the offer never had one, so the recheck must not manufacture one.
     serviceLines,
+    mintSignedOffers: false,
   });
   const day = (availability.days || []).find((d) => d && d.date === offer.date);
   const slot = ((day && day.slots) || []).find((s) => s && slotStartMinutes(s) === offer.startMinutes);
@@ -780,7 +781,12 @@ async function requestBookingText(input = {}, ctx = {}) {
   const slot = recheck.slot;
 
   const { resolveCallBookingPrice, callBookingInvoiceOnComplete } = require('../call-booking-catalog');
-  const priceInfo = resolveCallBookingPrice({ quotedPrice: null, catalogRow });
+  // A WDO inspection books at the table price of the home this visit is at (propertyLinkage, above), read here, before
+  // the booking transaction (owner 2026-11-27 "yes booking"); any other service keeps the catalog price.
+  const { wdoCallBookingPrice, wdoTableNote } = require('../wdo-booking-price');
+  const priceInfo = await wdoCallBookingPrice(resolveCallBookingPrice({ quotedPrice: null, catalogRow }), {
+    catalogRow, customerId, linkage: propertyLinkage,
+  });
 
   // Link the live call's call_log row (the signature-verified /voice webhook
   // creates it at call start) — it is what the review card FKs, and what lets
@@ -915,6 +921,7 @@ async function requestBookingText(input = {}, ctx = {}) {
       requestedSummary && requestedSummary.toLowerCase() !== String(catalogRow.name || '').toLowerCase()
         ? `Caller asked for: ${requestedSummary}.`
         : null,
+      wdoTableNote(priceInfo.wdoTable),
     ].filter(Boolean).join(' '),
     booking_source: 'phone_call',
     source_call_log_id: callLogId,
@@ -972,7 +979,7 @@ async function requestBookingText(input = {}, ctx = {}) {
     // above is the other half, and a reconnect can clear it). NOTHING was
     // written — the transaction rolled back. Re-arm the latch so a third
     // attempt is refused in memory instead of rolling back another write.
-    if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(callLogId);
+    if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(callLogId, { thirdParty });
     return 'A booking request has already been placed on this call — NOTHING new was booked. '
       + 'Tell the caller the Waves team member who calls to confirm can move the time if they need '
       + 'a different one. Do not say anything is booked or guaranteed.';
@@ -986,7 +993,7 @@ async function requestBookingText(input = {}, ctx = {}) {
       + 'member will call to schedule, and capture the lead with their preferred time.';
   }
 
-  if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(commit.callLogId || callLogId);
+  if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(commit.callLogId || callLogId, { thirdParty });
   // Service-line map shadow (GATE_SERVICE_LINE_MAP=shadow): the booking is committed;
   // log the technician the map would pick beside the one saved. Never awaited, never throws.
   void require('../scheduling/line-technician').recordLinePickShadow({

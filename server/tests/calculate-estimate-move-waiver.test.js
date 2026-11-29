@@ -101,6 +101,24 @@ test('a new-home estimate previews without the $99 and says so', async () => {
   expect(moving.payload.totals.year2).toBe(plain.payload.totals.year2);
 });
 
+test('B-20: a solo mosquito new-home estimate previews without the $99 setup fee', async () => {
+  const mosquitoQuote = (options = {}) => ({
+    profile: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'Single Family' },
+    selectedServices: ['MOSQUITO'],
+    options: { address: '40 Sample Road, Venice, FL 34285', mosquitoTier: 'monthly', existingCustomerId: 'cust-1', ...options },
+  });
+  const plain = await invoke(mosquitoQuote());
+  expect(plain.status).toBe(200);
+  expect(plain.payload.oneTime.membershipFee).toBe(99);
+
+  const moving = await invoke(mosquitoQuote({ moveId: 'move-1' }));
+  expect(moving.status).toBe(200);
+  expect(moving.payload.moveSetupFeeWaived).toBe(true);
+  expect(moving.payload.oneTime.membershipFee).toBe(0);
+  expect(moving.payload.oneTime.total).toBe(plain.payload.oneTime.total - 99);
+  expect(moving.payload.totals.year1).toBe(plain.payload.totals.year1 - 99);
+});
+
 // Returning-customer rule: the preview prices through the decision the save makes, so the two agree. Regressions
 // this would show: staff see a $99 the save drops (or the reverse), a technician is shown a visit date, a failed
 // history read prices as "no history".
@@ -109,7 +127,7 @@ test('a returning customer inside the window previews without the $99, and the t
   const plain = await invoke(quote());
   Returning.loadReturningVisitHistory.mockResolvedValueOnce(backAfter95Days);
   const back = await invoke(quote());
-  expect(Returning.loadReturningVisitHistory).toHaveBeenLastCalledWith(db, { customerId: 'cust-1' });
+  expect(Returning.loadReturningVisitHistory).toHaveBeenLastCalledWith(db, { customerId: 'cust-1', address: '40 Sample Road, Venice, FL 34285' });
   expect(back.payload.returningSetupFeeWaiver).toEqual(expect.objectContaining({ lastCompletedVisitDate: '2026-08-21', gapDays: 95, windowDays: 121 }));
   expect(back.payload.oneTime.membershipFee).toBe(0);
   expect(back.payload.oneTime.total).toBe(plain.payload.oneTime.total - 99);
@@ -197,4 +215,62 @@ test('a reopened move estimate previews waived only when it is this customer\'s 
   expect((await invoke(quote({ moveEstimateId: 'not-a-uuid' }))).payload.oneTime.membershipFee).toBe(99);
   expect(db).not.toHaveBeenCalled();
   expect((await invoke(quote({ moveEstimateId: ESTIMATE_ID }), 'technician')).status).toBe(403);
+});
+
+test('admin manual operatorSetupFeeWaiver previews solo pest and solo mosquito without the $99 fee', async () => {
+  const plainPest = await invoke(quote());
+  expect(plainPest.status).toBe(200);
+  expect(plainPest.payload.oneTime.membershipFee).toBe(99);
+
+  const waivedPest = await invoke({
+    ...quote(),
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'Price match Orkin' },
+  });
+  expect(waivedPest.status).toBe(200);
+  expect(waivedPest.payload.operatorSetupFeeWaived).toBe(true);
+  expect(waivedPest.payload.oneTime.membershipFee).toBe(0);
+  expect(waivedPest.payload.oneTime.total).toBe(plainPest.payload.oneTime.total - 99);
+  expect(waivedPest.payload.totals.year1).toBe(plainPest.payload.totals.year1 - 99);
+  expect(waivedPest.payload.totals.year2).toBe(plainPest.payload.totals.year2);
+
+  const mosquito = {
+    profile: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'Single Family' },
+    selectedServices: ['MOSQUITO'],
+    options: { address: '40 Sample Road, Venice, FL 34285', mosquitoTier: 'monthly', existingCustomerId: 'cust-1' },
+  };
+  const plainMosq = await invoke(mosquito);
+  expect(plainMosq.payload.oneTime.membershipFee).toBe(99);
+  const waivedMosq = await invoke({
+    ...mosquito,
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'Owner comp' },
+  });
+  expect(waivedMosq.status).toBe(200);
+  expect(waivedMosq.payload.operatorSetupFeeWaived).toBe(true);
+  expect(waivedMosq.payload.oneTime.membershipFee).toBe(0);
+  expect(waivedMosq.payload.totals.year1).toBe(plainMosq.payload.totals.year1 - 99);
+});
+
+test('manual operatorSetupFeeWaiver requires admin role and non-empty reason, and does not flag fee-less bundles', async () => {
+  const tech = await invoke({
+    ...quote(),
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'tech attempt' },
+  }, 'technician');
+  expect(tech.status).toBe(403);
+
+  const blankReason = await invoke({
+    ...quote(),
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: '   ' },
+  });
+  expect(blankReason.status).toBe(400);
+
+  // Bundle already has no $99 fee — preview stays fee-free without falsely flagging operatorSetupFeeWaived.
+  const bundle = await invoke({
+    profile: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, propertyType: 'Single Family' },
+    selectedServices: ['PEST', 'LAWN'],
+    options: { address: '40 Sample Road, Venice, FL 34285', pestFreq: 4, lawnFreq: 9, existingCustomerId: 'cust-1' },
+    operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'unused on bundle' },
+  });
+  expect(bundle.status).toBe(200);
+  expect(bundle.payload.oneTime.membershipFee).toBe(0);
+  expect(bundle.payload.operatorSetupFeeWaived).toBeUndefined();
 });

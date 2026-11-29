@@ -330,7 +330,10 @@ async function mintScheduledServiceInvoiceWithDeposit({
           scheduledServiceId: svc.id,
           assertEligibleInTrx,
           customerLock: membershipDues ? 'share' : 'key_share',
-          visitColumns: ['id', 'customer_id', 'source_estimate_id', 'estimated_price', 'primary_line_price', 'scheduled_date'],
+          visitColumns: [
+            'id', 'customer_id', 'source_estimate_id', 'estimated_price',
+            'primary_line_price', 'scheduled_date', 'is_recurring', 'is_callback', 'recurring_parent_id',
+          ],
         });
         if (!lockedSvc) {
           const e = new Error('Scheduled service not found');
@@ -425,18 +428,52 @@ async function mintScheduledServiceInvoiceWithDeposit({
         // the position of THIS caller's own recheckInTrx (which may itself
         // take further invoice-row locks, e.g. sibling rows) moved, relative
         // to a lock this transaction already owns exclusively by then.
-        if (sourceEstimateId) await acquireEstimateDepositLedgerLock(trx, sourceEstimateId);
+        let effectiveEstimateId = sourceEstimateId;
+        if (!effectiveEstimateId && lockedSvc.recurring_parent_id) {
+          const parentRow = await trx('scheduled_services')
+            .where({ id: lockedSvc.recurring_parent_id })
+            .first('source_estimate_id');
+          effectiveEstimateId = parentRow?.source_estimate_id || null;
+        }
+        if (effectiveEstimateId) await acquireEstimateDepositLedgerLock(trx, effectiveEstimateId);
         if (recheckInTrx) await recheckInTrx(trx);
         const depositCredit = withDeposit
           ? await pendingDepositCredit(sourceEstimateId, trx)
           : null;
+        const FirstVisitDiscount = require('./estimate-first-visit-discount');
+        const firstVisitEligible = lockedSvc.is_recurring === true
+          && !lockedSvc.is_callback
+          && !skipDepositCredit
+          && !!effectiveEstimateId;
+        const pendingFvd = firstVisitEligible
+          ? await FirstVisitDiscount.pendingFirstVisitDiscount(effectiveEstimateId, trx)
+          : null;
+        const fvdLine = pendingFvd && Array.isArray(createParams.lineItems)
+          ? FirstVisitDiscount.firstVisitDiscountLine(
+            pendingFvd,
+            FirstVisitDiscount.lineItemsNetSubtotal(createParams.lineItems),
+            effectiveEstimateId,
+          )
+          : null;
+        const finalCreateParams = fvdLine
+          ? { ...createParams, lineItems: [...createParams.lineItems, fvdLine] }
+          : createParams;
         const created = await InvoiceService.create({
-          ...createParams,
+          ...finalCreateParams,
           database: trx,
           ...(depositCredit && Number(depositCredit.amount) > 0
             ? { depositCredit: { amount: depositCredit.amount, estimateId: sourceEstimateId } }
             : {}),
         });
+        if (created?.id && fvdLine) {
+          await FirstVisitDiscount.claimFirstVisitDiscount({
+            estimateId: effectiveEstimateId,
+            invoiceId: created.id,
+            amount: Math.abs(fvdLine.unit_price),
+            label: fvdLine.description,
+            trx,
+          });
+        }
         const effective = Number(created?.applied_deposit_credit) || 0;
         if (effective > 0) {
           const allocated = await consumeDepositCredit({

@@ -2,15 +2,19 @@ const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
 const express = require('express');
 const crypto = require('crypto');
 const { estimateOfferVersion, annualPlanOfferFingerprint } = require('../services/estimate-offer-version');
-const { gateEnvValue } = require('../config/feature-gates');
 const { estimateNeverIssued, estimateHasBahiaLawn } = require('../services/estimate-bahia-review');
 const { legacyAutofillPriceReasons, rowHeldForLegacyAutofillPrice } = require('../services/estimate-legacy-autofill-hold');
 const { satellitePalmCountToConfirm } = require('../services/estimator-engine/lookup-palm-review');
 const router = express.Router();
+const ESTIMATE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+router.param('id', (req, _res, next, id) => {
+  req._estimateIdParam = id;
+  next();
+});
 const db = require('../models/db');
 const { DELIVERY_CLAIM_NOT_LIVE_SQL, callSideBlockForEstimateData, callSideBlocksForEstimates, REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const smsTemplatesRouter = require('./admin-sms-templates');
-const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 // Real handoffs kept in deliveryState.deliveredAt (oldest dropped first).
 const DELIVERY_HISTORY_MAX = 25;
@@ -52,6 +56,7 @@ const { deliveredEstimateScope } = require('../services/triage-auto-resolve');
 const updatedWording = require('../services/estimate-updated-wording');
 const {
   createOrReuseAdminEstimate,
+  deliveryClaimFresh,
   estimateExpiresAt,
   estimateReviseBlock,
   selfServeMintEditRefusal,
@@ -661,7 +666,36 @@ function palmCountGateFor(row, carriedCount) {
   return { confirmedPalmCount, palmCountCleared: cleared && confirmedPalmCount == null };
 }
 
-function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, ...palmCountGate } = {}) {
+function assertShareLinkPresent(estimate, requireShareLink) {
+  if (!requireShareLink || String(estimate.token || '').trim()) return;
+  const err = new Error('This estimate has no customer link token, so there is nothing to send. Rebuild it in the estimate tool to mint a shareable link.');
+  err.statusCode = 400;
+  throw err;
+}
+
+async function moveBlockReasonForEstimateData(conn, data) {
+  if (!data?.move?.moveId) return null;
+  return require('../services/customer-moves').moveLinkBlock(conn, data);
+}
+
+async function estimateLinkageBlockReason(conn, data, opts) {
+  return (await staleCallLinkageReason(conn, data, opts))
+    || (await moveBlockReasonForEstimateData(conn, data));
+}
+
+async function assertMoveEstimateSendable(conn, estimate) {
+  const data = parseEstimateData(estimate?.estimate_data);
+  const block = await moveBlockReasonForEstimateData(conn, data);
+  if (block) {
+    const err = new Error('This moving estimate is no longer current because the move changed or closed. Make a new estimate from the Moving card.');
+    err.statusCode = 409;
+    err.code = 'MOVE_ESTIMATE_STALE';
+    err.reason = block;
+    throw err;
+  }
+}
+
+function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, requireShareLink = true, ...palmCountGate } = {}) {
   assertBidSendDate(estimate);
   if (estimate.archived_at) {
     const err = new Error('Estimate is archived. Unarchive first.');
@@ -747,11 +781,7 @@ function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, ..
   // Without this gate the customer link is built by template literal and the
   // SMS/email ships a literal /estimate/null — a dead link — while the
   // estimate still gets stamped `sent`.
-  if (!String(estimate.token || '').trim()) {
-    const err = new Error('This estimate has no customer link token, so there is nothing to send. Rebuild it in the estimate tool to mint a shareable link.');
-    err.statusCode = 400;
-    throw err;
-  }
+  assertShareLinkPresent(estimate, requireShareLink);
   if (!SENDABLE_ESTIMATE_STATUSES.has(String(estimate.status || 'draft'))) {
     const err = new Error(`Estimate status ${estimate.status || 'unknown'} cannot be sent.`);
     err.statusCode = 400;
@@ -902,6 +932,11 @@ function scopeRevision(priorSendSnapshot, scope, deliveredAt) {
   return { scope, scopeHistory: [...prior, { deliveredAt, scope }].slice(-DELIVERY_HISTORY_MAX) };
 }
 
+function mergeSnapshotBooleanStamp(target, key, value) {
+  if (typeof value !== 'boolean') return;
+  target.sendSnapshot = { ...(target.sendSnapshot || {}), [key]: value };
+}
+
 async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { delivered = true, deliveredAt = null } = {}) {
   const estimateData = parseEstimateData(estimate.estimate_data) || {};
   const estimateDataForBundle = { ...estimateData };
@@ -940,6 +975,11 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // unstamped estimate that kept only its inputs and asks for lawn is a quote saved before the rule, on a first send and a resend alike.
   const priorLawnOneLane = require('../services/estimate-floor-signal-replay').savedLegacyLawnOneLaneSignal(estimateData).legacyLawnOneLane;
   if (typeof priorLawnOneLane === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyLawnOneLane: priorLawnOneLane };
+  // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): same replay freeze.
+  const priorTermiteBaitPct = require('../services/estimate-floor-signal-replay').savedLegacyTermiteBaitPercentDiscountSignal(estimateData).legacyTermiteBaitPercentDiscount;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyTermiteBaitPercentDiscount', priorTermiteBaitPct);
+  const priorLawnMinRaise = require('../services/estimate-floor-signal-replay').savedLegacyLawnMinRaiseListSignal(estimateData).legacyLawnMinRaiseList;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyLawnMinRaiseList', priorLawnMinRaise);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
   // recomputes them from those rows and its own answer stands.
@@ -959,6 +999,8 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // is a quote saved before the rule and reads legacy ($250 flat) on a first send and a resend alike.
   const priorWdoFlat = require('../services/estimate-floor-signal-replay').savedLegacyWdoFlatSignal(estimateData).legacyWdoFlat;
   if (typeof priorWdoFlat === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyWdoFlat: priorWdoFlat };
+  const priorNoYear1PrepayStamp = require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal(estimateData);
+  estimateDataForBundle.sendSnapshot = { ...estimateDataForBundle.sendSnapshot, ...priorNoYear1PrepayStamp };
   const snapshotAt = now().toISOString();
   const sendSnapshot = {
     ...(estimateData.sendSnapshot || {}),
@@ -1000,7 +1042,10 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     sendSnapshot.legacyOneTimePestBuffer = priorPestBuffer === true;
     sendSnapshot.legacyPestAboveTable = priorPestAboveTable === true;
     sendSnapshot.legacyWholeHomeSizing = priorWholeHomeSizing === true;
+    Object.assign(sendSnapshot, priorNoYear1PrepayStamp);
     sendSnapshot.legacyLawnOneLane = priorLawnOneLane === true;
+    sendSnapshot.legacyTermiteBaitPercentDiscount = priorTermiteBaitPct === true;
+    sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     // Carry the frozen one-time pest evidence onto the new bundle when there were no rows to recompute it from (never frozen -> absent).
     if (!rebuildHasPestRows) {
       for (const [key, value] of Object.entries(priorMarkers)) {
@@ -1035,22 +1080,35 @@ const proposalFallbackIntro = (firstName) => `Hi ${firstName}, thank you for cal
 
 // updated (GATE_ESTIMATE_UPDATED_WORDING): the same email for a corrected estimate, saying it is the updated one.
 // A proposal never takes it (it keeps its own copy).
+function escEmailHtml(s) {
+  if (s == null) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated = false }) {
   const isUpdated = updated === true && !proposalMode;
   const ready = isUpdated ? 'Your updated Waves estimate is ready' : 'Your Waves estimate is ready';
   const heading = proposalMode ? 'Your Waves proposal is ready' : ready;
+  const firstHtml = escEmailHtml(firstName);
+  const viewUrlHtml = escEmailHtml(viewUrl);
+  const priceLineHtml = escEmailHtml(priceLine);
   const intro = proposalMode
-    ? `${proposalFallbackIntro(firstName)} ${PROPOSAL_NEXT_STEP_SUMMARY}`
+    ? `${proposalFallbackIntro(firstHtml)} ${PROPOSAL_NEXT_STEP_SUMMARY}`
     : (isUpdated
-      ? `Hi ${firstName}, your updated service estimate is ready for review. It replaces the one we sent before. Tap below to view the full breakdown, add-ons, and pick a time that works for you.`
-      : `Hi ${firstName}, your customized service estimate is ready for review. Tap below to view the full breakdown, add-ons, and pick a time that works for you.`);
+      ? `Hi ${firstHtml}, your updated service estimate is ready for review. It replaces the one we sent before. Tap below to view the full breakdown, add-ons, and pick a time that works for you.`
+      : `Hi ${firstHtml}, your customized service estimate is ready for review. Tap below to view the full breakdown, add-ons, and pick a time that works for you.`);
   const html = wrapEmail({
     preheader: proposalMode
       ? 'Your proposal is attached. Here is how to get started.'
-      : (priceLine && priceLine.startsWith('$') ? `${ready} — ${priceLine}.` : `${ready} to review.`),
+      : (priceLine && priceLine.startsWith('$') ? `${ready} — ${priceLineHtml}.` : `${ready} to review.`),
     heading,
     intro,
-    ctaHref: viewUrl,
+    ctaHref: viewUrlHtml,
     ctaLabel: proposalMode ? 'View your proposal' : 'View Your Estimate',
     ...(proposalMode ? { footerNote: PROPOSAL_FALLBACK_NOTE } : {}),
   });
@@ -1376,7 +1434,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
   await transporter.sendMail({
     from: '"Waves Pest Control, LLC" <contact@wavespestcontrol.com>',
     to: estimate.customer_email,
-    subject: isUpdated ? smtpSubject : 'Your Waves Pest Control Estimate is Ready',
+    subject: smtpSubject,
     html,
     text,
     ...(smtpAttachments.length ? { attachments: smtpAttachments } : {}),
@@ -1384,25 +1442,12 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
   return { ok: true, providerAttempted: true, providerAccepted: true, provider: 'smtp_fallback' };
 }
 
-router.use(adminAuthenticate, requireTechOrAdmin);
-// 2026-08-25 role lockdown (first-hire prep): estimates are a sales/pricing
-// surface — owner-only, with a NARROW staff read allowlist for the flows
-// tech-visible surfaces actually use: the single-estimate read (/:id) and
-// the schedule-source read the Create Appointment modal fires. The
-// collection list, analytics (actuals-variance, win-loss, source
-// performance), proposals, pricing audits, and every mutation require the
-// admin role.
-const STAFF_ESTIMATE_GET_RE = /^\/[A-Za-z0-9-]+(\/schedule-source)?$/;
-const OWNER_ONLY_NAMED_GETS = new Set([
-  '/actuals-variance', '/win-loss-slices', '/source-performance',
-]);
-router.use((req, res, next) => (
-  req.method === 'GET'
-    && STAFF_ESTIMATE_GET_RE.test(req.path)
-    && !OWNER_ONLY_NAMED_GETS.has(req.path)
-    ? next()
-    : requireAdmin(req, res, next)
-));
+// Estimates are an owner/admin-only sales & pricing surface. Technicians use
+// /api/tech/estimates (which pins reads/writes to their own drafts & route).
+// The former GET /:id/schedule-source staff carve-out had no UI caller outside
+// the admin-only Pipeline page and returned unscoped customer PII, pricing, and
+// the live estimate token.
+router.use(adminAuthenticate, requireAdmin);
 
 // Post-commit bell for a save whose engine recompute FAILED (validation audit
 // SEC-002; pre-push codex P1): the resolver fails open and reports the
@@ -1448,8 +1493,9 @@ router.post('/', async (req, res, next) => {
       body: req.body,
       technicianId: req.technicianId,
       technician: req.technician,
-      // Moving PR B1: only an admin may start a new-home estimate (body.moveId).
+      // Moving PR B1 / B-42: only an admin may start a new-home estimate or waive setup fees.
       moveAllowed: req.techRole === 'admin',
+      waiveSetupFeeAllowed: req.techRole === 'admin',
     });
     notifyPricingFallbackAfterCommit(estimate, pricingFallbackReason);
     res.status(reused ? 200 : 201).json({
@@ -1481,6 +1527,50 @@ router.post('/', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/second-look — read-only ranked preview of eligible
+// expired residential non-termite estimates for the weekly approve-first
+// Second-Look check-in queue. Protected by router-level adminAuthenticate +
+// requireAdmin above; safe while GATE_ESTIMATE_SECOND_LOOK is off (gateLive: false).
+router.get('/second-look', async (req, res, next) => {
+  try {
+    const { listSecondLookCandidates } = require('../services/estimate-second-look');
+    const result = await listSecondLookCandidates({
+      limit: req.query.limit,
+      lookbackDays: req.query.lookbackDays ?? req.query.lookback_days,
+      cooldownDays: req.query.cooldownDays ?? req.query.cooldown_days,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/estimates/second-look/approve — approve and send Second-Look
+// emails for selected expired estimates (silently extends each quote 14 days,
+// zero SMS, emails via estimate.second_look template). Hard-blocked (409) while
+// GATE_ESTIMATE_SECOND_LOOK is off.
+router.post('/second-look/approve', async (req, res, next) => {
+  try {
+    const { approveAndSendSecondLook } = require('../services/estimate-second-look');
+    const performedBy = req.technician?.email || req.technician?.name || req.technicianId || 'admin';
+    const result = await approveAndSendSecondLook({
+      estimateIds: req.body?.estimateIds,
+      performedBy,
+      batchKey: req.body?.batchKey,
+    });
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({
+        success: false,
+        gateOff: Boolean(result.gateOff),
+        error: result.error,
+      });
+    }
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // PUT /api/admin/estimates/:id — revise an existing estimate in place. Same
 // body + server-authoritative pricing pipeline as create, but the row keeps
 // its id/token/status/expiry/linkage so the link the customer already has
@@ -1498,6 +1588,7 @@ router.put('/:id', async (req, res, next) => {
       body: req.body,
       technicianId: req.technicianId,
       technician: req.technician,
+      waiveSetupFeeAllowed: req.techRole === 'admin',
       dryRun,
     });
     if (!dryRun) {
@@ -1590,6 +1681,22 @@ router.get('/customer-spend/:customerId', async (req, res, next) => {
     });
   } catch (err) { next(err); }
 });
+
+function operatorFirstVisitDiscountForEditSource(estData, techRole) {
+  if (techRole !== 'admin') return null;
+  const fvd = require('../services/estimate-first-visit-discount').normalizeFirstVisitDiscount(estData?.firstVisitDiscount);
+  if (!fvd) return null;
+  return { amount: fvd.amount, label: fvd.label, internalReason: fvd.internalReason || '' };
+}
+
+function operatorSetupFeeWaiverForEditSource(estData, techRole) {
+  if (techRole !== 'admin') return null;
+  if (estData?.move && typeof estData.move === 'object') return null;
+  const adj = estData?.operatorPriceAdjustment;
+  if (!adj || typeof adj !== 'object' || adj.waiveSetupFee !== true) return null;
+  if (require('../services/returning-setup-fee-waiver').returningSetupFeeWaiverOf(estData)) return null;
+  return { waived: true, internalReason: String(adj.internalReason || '').trim() };
+}
 
 // GET /api/admin/estimates/:id/edit-source — everything the estimate builder
 // needs to reopen an existing estimate for in-place editing: the saved builder
@@ -1693,6 +1800,10 @@ router.get('/:id/edit-source', async (req, res, next) => {
       moveEstimate: estData.move && typeof estData.move === 'object'
         ? { moveId: estData.move.moveId || null, moveOutDate: estData.move.moveOutDate || null, moveInDate: estData.move.moveInDate || null }
         : null,
+      operatorFirstVisitDiscount: operatorFirstVisitDiscountForEditSource(estData, req.techRole),
+      // Admin manual $99 setup-fee waiver (distinct from move & returning-customer
+      // automatic waivers), so the builder reopens with its checkbox and reason seeded.
+      operatorSetupFeeWaiver: operatorSetupFeeWaiverForEditSource(estData, req.techRole),
       addressUnverified: estData.addressUnverified === true
         ? {
           reason: String(estData.addressUnverifiedFlag?.reason || 'County records could not confirm this house number.').slice(0, 600),
@@ -1748,6 +1859,7 @@ async function sendPreviewHandler(req, res, next) {
     const preview = await buildEstimateSendPreview(estimate);
     try {
       assertEstimateSendable(estimate, { palmCountCleared: true });
+      await assertMoveEstimateSendable(db, estimate);
     } catch (err) {
       preview.blockReason = err.message;
       preview.requiresEngineReview = err.code === 'ENGINE_REVIEW_REQUIRED';
@@ -1809,6 +1921,7 @@ async function sendEstimateHandler(req, res, next) {
       reviewedMessages = preview.messages;
     }
     assertEstimateSendable(estimate, { engineReviewAcknowledged, confirmedPalmCount });
+    await assertMoveEstimateSendable(db, estimate);
     // A typed satellite palm count passed on this pre-read row (it equals
     // confirmedPalmCount). Pin it (pre-push audit P1): the claims below check
     // it against the row they claim, and a schedule records it for the cron
@@ -1960,47 +2073,52 @@ async function sendEstimateHandler(req, res, next) {
     // took the lock — both then saw the other mid-send and both aborted,
     // delivering nothing. Ungrouped sends keep the standalone claim.
     if (!estimate.estimate_group_id) {
-      const claimed = await db('estimates')
-        .where({ id: estimate.id })
-        // Claim ONLY the membership this send observed (GH codex P1 r8): a
-        // SERVER revision grouping this row between the read above and this
-        // claim would otherwise hand sendEstimateNow a stale ungrouped
-        // object that skips the group claim while the public link renders
-        // every viewable sibling — a fallback sibling included. Zero rows →
-        // 409, the refreshed retry runs the grouped path.
-        .whereNull('estimate_group_id')
-        .whereNull('price_locked_at')
-        // An ARCHIVED row is never claimable for send (codex P0, PR
-        // #3304): linkage invalidation archives stale wrong-lead drafts
-        // atomically, and a send that read the row earlier must not
-        // deliver the old recipient's content after that commit.
-        .whereNull('archived_at')
-        .whereNotIn('status', ['sending', 'accepted', 'declined', 'expired'])
-        // Re-assert the pricing-authority gate ON the claim (pre-push codex
-        // P0): assertEstimateSendable checked the pre-read row, and a revision
-        // committing CLIENT_FALLBACK between that check and this claim must
-        // lose the race — a zero-row claim 409s, and the refreshed retry
-        // meets the gate's own message.
-        .modify((q) => {
-          if (gatedSendAuthorityPredicateApplies()) q.whereRaw(GATED_SEND_AUTHORITY_SQL);
-          if (req.body?.expectedEditVersion || pinnedPalmCount != null) {
-            // CAS the snapshot observed before this claim. The later delivery
-            // verdict also compares content; this pin stops two reviewed
-            // clicks that both pre-read the same sent/draft row from winning
-            // sequentially after the first handoff completes. A typed
-            // satellite palm count was checked on this same snapshot, so a
-            // revision that moves the priced count loses the claim too.
-            q.where('status', estimate.status)
-              .whereRaw("COALESCE(estimate_data, '{}'::jsonb) = ?::jsonb", [JSON.stringify(parseEstimateData(estimate.estimate_data) || {})]);
-          }
-          if (idempotencyKey) q.whereRaw("NOT (COALESCE(estimate_data->'manualSendAttempts', '[]'::jsonb) @> ?::jsonb)", [JSON.stringify([{ key: idempotencyKey }])]);
-          // The county-roll address block is reasserted IN the claim: a
-          // flagged /calculate that refreshed the draft after the
-          // request-time read must not be sent by a caller that omitted
-          // expectedEditVersion (codex #4667 r13 P1).
-          q.whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL);
-        })
-        .update({ status: 'sending', updated_at: db.fn.now() });
+      const { acquireEstimateSendScopeLocks } = require('../services/estimator-engine/call-estimate-auto-send');
+      const runClaim = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
+      const claimed = await runClaim(async (trx) => {
+        await acquireEstimateSendScopeLocks(trx, estimate, parseEstimateData(estimate.estimate_data));
+        return trx('estimates')
+          .where({ id: estimate.id })
+          // Claim ONLY the membership this send observed (GH codex P1 r8): a
+          // SERVER revision grouping this row between the read above and this
+          // claim would otherwise hand sendEstimateNow a stale ungrouped
+          // object that skips the group claim while the public link renders
+          // every viewable sibling — a fallback sibling included. Zero rows →
+          // 409, the refreshed retry runs the grouped path.
+          .whereNull('estimate_group_id')
+          .whereNull('price_locked_at')
+          // An ARCHIVED row is never claimable for send (codex P0, PR
+          // #3304): linkage invalidation archives stale wrong-lead drafts
+          // atomically, and a send that read the row earlier must not
+          // deliver the old recipient's content after that commit.
+          .whereNull('archived_at')
+          .whereNotIn('status', ['sending', 'accepted', 'declined', 'expired'])
+          // Re-assert the pricing-authority gate ON the claim (pre-push codex
+          // P0): assertEstimateSendable checked the pre-read row, and a revision
+          // committing CLIENT_FALLBACK between that check and this claim must
+          // lose the race — a zero-row claim 409s, and the refreshed retry
+          // meets the gate's own message.
+          .modify((q) => {
+            if (gatedSendAuthorityPredicateApplies()) q.whereRaw(GATED_SEND_AUTHORITY_SQL);
+            if (req.body?.expectedEditVersion || pinnedPalmCount != null) {
+              // CAS the snapshot observed before this claim. The later delivery
+              // verdict also compares content; this pin stops two reviewed
+              // clicks that both pre-read the same sent/draft row from winning
+              // sequentially after the first handoff completes. A typed
+              // satellite palm count was checked on this same snapshot, so a
+              // revision that moves the priced count loses the claim too.
+              q.where('status', estimate.status)
+                .whereRaw("COALESCE(estimate_data, '{}'::jsonb) = ?::jsonb", [JSON.stringify(parseEstimateData(estimate.estimate_data) || {})]);
+            }
+            if (idempotencyKey) q.whereRaw("NOT (COALESCE(estimate_data->'manualSendAttempts', '[]'::jsonb) @> ?::jsonb)", [JSON.stringify([{ key: idempotencyKey }])]);
+            // The county-roll address block is reasserted IN the claim: a
+            // flagged /calculate that refreshed the draft after the
+            // request-time read must not be sent by a caller that omitted
+            // expectedEditVersion (codex #4667 r13 P1).
+            q.whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL);
+          })
+          .update({ status: 'sending', updated_at: trx.fn.now() });
+      });
       if (!claimed) {
         return res.status(409).json({
           error: 'This estimate is being sent or is locked right now. Wait a moment and retry.',
@@ -2761,7 +2879,7 @@ async function estimateInvalidatedJustBeforeHandoff(estimateId, now = null) {
   // A bedroom re-price in flight (estimate-clarify-asks): the draft's
   // dollars are about to be replaced — not sendable meanwhile.
   if (require('../services/estimate-clarify-asks').repricePendingActive(eng)) return true;
-  if (await staleCallLinkageReason(db, data, { estimateStatus: row.status })) return true;
+  if (await estimateLinkageBlockReason(db, data, { estimateStatus: row.status })) return true;
   // Short-link, template and PDF preparation can carry an immediate send
   // past midnight after the preflight deadline check (GH codex P2 r4 on
   // #4309): re-read every property's fixed hold right before the provider
@@ -3010,6 +3128,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ...palmCountGateFor(estimate, options.confirmedPalmCount),
   };
   assertEstimateSendable(estimate, sendGateOptions);
+  await assertMoveEstimateSendable(db, estimate);
 
   // Send-time lead-with-one-service (GATE_ESTIMATE_LEAD_SERVICE_SEND): parks
   // the non-lead recurring lines as staff opt-out events BEFORE any delivery
@@ -3030,6 +3149,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     let shapedSendable = true;
     try {
       assertEstimateSendable(estimate, sendGateOptions);
+  await assertMoveEstimateSendable(db, estimate);
       let shapedData = {};
       try { shapedData = typeof estimate.estimate_data === 'string' ? JSON.parse(estimate.estimate_data) : (estimate.estimate_data || {}); } catch { shapedData = {}; }
       const lines = Array.isArray(shapedData?.engineResult?.lineItems) ? shapedData.engineResult.lineItems : [];
@@ -3180,7 +3300,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       // BEFORE its reconcile archives this draft — the marker check alone
       // misses that window, and stamping the claim below would then defer
       // the very reconcile meant to stop this send.
-      const staleLinkage = await staleCallLinkageReason(trx, data, { estimateStatus: verdictRow.status });
+      const staleLinkage = await estimateLinkageBlockReason(trx, data, { estimateStatus: verdictRow.status });
       if (staleLinkage) return staleLinkage;
       // Unparseable estimate_data: verdict passes (matches the prior
       // read-only behavior) but no claim is stamped — a blind rewrite
@@ -4740,6 +4860,8 @@ router.get('/', async (req, res, next) => {
           // to the proposal builder, not the normal edit flow (revise
           // rejects COMMERCIAL rows).
           isCommercialProposal: isCommercialProposalData(estData),
+          fixedBidValidity: hasFixedBidValidity(e),
+          repricePending: siblingRepricePending(e),
           confirmedAppointment,
           automation: leadEstimateAutomationSummary(estData),
           // Estimator-engine drafts keep their operator review material in
@@ -4910,7 +5032,7 @@ router.get('/:id/proposal', async (req, res, next) => {
       totals: computeProposalTotals(proposal),
       suggestedTaxRate,
       suggestedTaxSource,
-      bidToolsEnabled: gateEnvValue('GATE_COMMERCIAL_BID_BUILDER'),
+      bidToolsEnabled: true,
       // GATE_COMMERCIAL_AUTOPAY: the builder offers Auto Pay as the payment term (and prefills it).
       commercialAutopayEnabled: require('../config/feature-gates').commercialAutopayLive(),
       // GATE_BUILDING_USE_TAX: a residential building use means bills carry no tax only while it is on (tax-calculator.js
@@ -5041,16 +5163,6 @@ router.put('/:id/proposal', async (req, res, next) => {
     // Programs-only callers may omit buildings entirely — normalize once
     // and use the array everywhere (pre-push codex P1: undefined.some threw).
     const incomingBuildings = Array.isArray(incoming.buildings) ? incoming.buildings : [];
-    if (!gateEnvValue('GATE_COMMERCIAL_BID_BUILDER')) {
-      const savedUnits = new Map(savedProposal.buildings.flatMap((building) => building.lineItems.map((line) => [line.id, line.unit || null])));
-      const incomingLines = incomingBuildings.flatMap((building) => building.lineItems || building.line_items || []);
-      const omittedIdentifiers = [...savedUnits.values()].some(Boolean) && incomingLines.some((line) => !line.id);
-      const unitsChanged = omittedIdentifiers || incomingLines.some((line) => (line.unit || null) !== (savedUnits.get(line.id) || null));
-      if (Object.hasOwn(req.body || {}, 'projectCosting') || unitsChanged
-        || (incoming.validThrough || null) !== (savedProposal.validThrough || null)) {
-        return res.status(409).json({ error: 'Bid authoring is currently disabled. Reload the proposal before editing; saved bid units, costs and validity dates remain in place.' });
-      }
-    }
     const hasBuildings = incomingBuildings.length > 0;
     const incomingPrograms = Array.isArray(incoming.programs) ? incoming.programs : null;
     const hasPrograms = Boolean(incomingPrograms && incomingPrograms.length);
@@ -5635,7 +5747,6 @@ const bidFormUpload = require('multer')({
   limits: { fileSize: 12 * 1024 * 1024, files: 1, fields: 1, fieldSize: 64 * 1024 },
 }).single('sourcePdf');
 router.post('/:id/proposal/bid-form.pdf', (req, res, next) => {
-  if (!gateEnvValue('GATE_COMMERCIAL_BID_BUILDER')) return res.status(404).json({ error: 'Not found' });
   bidFormUpload(req, res, (err) => err ? res.status(400).json({ error: 'Upload one original PDF up to 12 MB, with the form options.' }) : next());
 }, async (req, res, next) => {
   try {
@@ -6127,6 +6238,7 @@ async function followUpRefusal(estimate) {
   if (smsProblem) return { status: 400, body: { error: smsProblem, code: 'INVALID_SMS_PHONE' } };
   if (estimate.status === 'accepted') return { status: 400, body: { error: 'Already accepted' } };
   assertEstimateSendable(estimate);
+  await assertMoveEstimateSendable(db, estimate);
   // Group-aware pricing-authority verdict (#3750, uncapped codex P0 r24):
   // this text carries the estimate link, and the link renders every
   // viewable sibling — a SERVER anchor beside an unverified sibling is
@@ -6278,12 +6390,19 @@ function bookingLinkOneTimeLabel(estimateData) {
   }
 }
 
+function isExpiredUnacceptedBookingOffer(estimate) {
+  return estimate.status !== 'accepted'
+    && Boolean(estimate.expires_at)
+    && new Date(estimate.expires_at).getTime() <= Date.now();
+}
+
 // Whether a list row may offer "Send booking link": the route's refusals that
-// depend on the row alone (status, archived, invoice mode, unresolved manager
-// approval, and a recurring-only offer, which routes through onboarding). The
-// phone checks and the booked-slot guard stay request-time in the route.
+// depend on the row alone (status, expiry, archived, invoice mode, unresolved
+// manager approval, and a recurring-only offer, which routes through onboarding).
+// The phone checks and the booked-slot guard stay request-time in the route.
 function bookingLinkEligible(estimate, estimateData = estimate.estimate_data) {
   if (!['sent', 'viewed', 'accepted'].includes(estimate.status)) return false;
+  if (isExpiredUnacceptedBookingOffer(estimate)) return false;
   if (estimate.archived_at || estimate.bill_by_invoice) return false;
   try {
     if (estimateDataHasUnresolvedManagerApproval(estimateData)) return false;
@@ -6319,6 +6438,11 @@ router.post('/:id/send-booking-link', async (req, res, next) => {
     if (!['sent', 'viewed', 'accepted'].includes(estimate.status)) {
       return res.status(400).json({
         error: `Booking link can only be sent for sent/viewed/accepted estimates. Current status: ${estimate.status}.`,
+      });
+    }
+    if (isExpiredUnacceptedBookingOffer(estimate)) {
+      return res.status(400).json({
+        error: 'This estimate has expired. Extend or resend it before sending a booking link.',
       });
     }
     if (estimate.archived_at) {
@@ -6372,30 +6496,34 @@ router.post('/:id/send-booking-link', async (req, res, next) => {
     // carry a stray expired timestamp the rescue hasn't cleared yet — the
     // expiry test must never apply to it, or a live appointment reads as
     // gone and a duplicate link goes out.
+    let linkedSvcId = null;
     try {
       const estData = typeof estimate.estimate_data === 'string'
         ? JSON.parse(estimate.estimate_data)
         : estimate.estimate_data;
-      const linkedSvcId = estData?.scheduled_service_id || null;
-      const { TERMINAL_STATUSES } = require('../services/waveguard-existing-services');
-      const linked = await db('scheduled_services')
-        .where((q) => {
-          q.where({ source_estimate_id: estimate.id });
-          if (linkedSvcId) q.orWhere({ id: linkedSvcId });
-        })
-        .whereNotIn('status', TERMINAL_STATUSES)
-        .andWhere((q) => {
-          q.whereNotNull('customer_id')
-            .orWhereNull('reservation_expires_at')
-            .orWhereRaw('reservation_expires_at > NOW()');
-        })
-        .first();
-      if (linked) {
-        return res.status(409).json({
-          error: `Customer already has an appointment on ${linked.scheduled_date} for this estimate. Use the Schedule view to manage the booking.`,
-        });
-      }
-    } catch (_) { /* on parse failure fall through — no false positive */ }
+      linkedSvcId = estData?.scheduled_service_id;
+    } catch { linkedSvcId = null; }
+    // Keep the DB collision check OUTSIDE the JSON parse catch: a transient
+    // DB failure must fail closed (500, no SMS) rather than sending a
+    // duplicate /book link to a customer who already has a live visit.
+    const { TERMINAL_STATUSES } = require('../services/waveguard-existing-services');
+    const linked = await db('scheduled_services')
+      .where((q) => {
+        q.where({ source_estimate_id: estimate.id });
+        if (linkedSvcId) q.orWhere({ id: linkedSvcId });
+      })
+      .whereNotIn('status', TERMINAL_STATUSES)
+      .andWhere((q) => {
+        q.whereNotNull('customer_id')
+          .orWhereNull('reservation_expires_at')
+          .orWhereRaw('reservation_expires_at > NOW()');
+      })
+      .first();
+    if (linked) {
+      return res.status(409).json({
+        error: `Customer already has an appointment on ${linked.scheduled_date} for this estimate. Use the Schedule view to manage the booking.`,
+      });
+    }
 
     // estimate_id stamps scheduled_services.source_estimate_id (same
     // correlation the accept-flow links carry) and the namespaced accept
@@ -6423,20 +6551,28 @@ router.post('/:id/send-booking-link', async (req, res, next) => {
     ));
     if (!msg) return res.status(422).json({ error: 'SMS template estimate_accepted_onetime is missing or inactive' });
 
+    const identity = estimate.customer_id
+      ? {
+        audience: 'customer',
+        customerId: estimate.customer_id,
+        identityTrustLevel: 'phone_matches_customer',
+      }
+      : {
+        audience: 'lead',
+        identityTrustLevel: 'phone_provided_unverified',
+        consentBasis: {
+          status: 'transactional_allowed',
+          source: 'admin_estimate_send_booking_link',
+          capturedAt: estimate.created_at || new Date().toISOString(),
+        },
+      };
     const smsResult = await sendCustomerMessage({
       to: estimate.customer_phone,
       body: msg,
       channel: 'sms',
-      audience: estimate.customer_id ? 'customer' : 'lead',
       purpose: 'estimate_followup',
-      customerId: estimate.customer_id || undefined,
       estimateId: estimate.id,
-      identityTrustLevel: estimate.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified',
-      consentBasis: estimate.customer_id ? undefined : {
-        status: 'transactional_allowed',
-        source: 'admin_estimate_send_booking_link',
-        capturedAt: estimate.created_at || new Date().toISOString(),
-      },
+      ...identity,
       entryPoint: 'admin_estimate_send_booking_link',
       metadata: {
         original_message_type: 'estimate_accepted_onetime_manual_resend',
@@ -6812,6 +6948,60 @@ router.patch('/:id', async (req, res, next) => {
   }
 });
 
+function draftDeleteError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+async function deleteDraftEstimateInTransaction(trx, estimateId) {
+  // Lock one_tap_purchases BEFORE estimates — matching server/services/one-tap-purchase.js
+  // confirmation lock order so concurrent delete vs confirm cannot deadlock.
+  const lockedOneTapRows = await trx('one_tap_purchases')
+    .where({ estimate_id: estimateId })
+    .orderBy('id')
+    .forUpdate()
+    .select('id', 'status');
+  const locked = await trx('estimates').where({ id: estimateId }).forUpdate().first();
+  if (!locked) throw draftDeleteError(404, 'Estimate not found');
+  if (
+    locked.status !== 'draft'
+    || !estimateNeverIssued(locked)
+    || locked.price_locked_at
+    || deliveryClaimFresh(parseEstimateData(locked.estimate_data)?.estimatorEngine)
+  ) {
+    throw draftDeleteError(409, 'This estimate changed while you were deleting it. Refresh and retry.');
+  }
+  if (lockedOneTapRows.some((r) => r.status === 'completed')) {
+    throw draftDeleteError(400, 'This estimate carries a completed one-tap purchase and cannot be deleted.');
+  }
+  // Release any live uncommitted slot holds inside this transaction AFTER the
+  // locked eligibility checks so a failed/409 delete never discards a customer's hold.
+  await require('../services/slot-reservation').releaseEstimateHolds({
+    estimateId,
+    database: trx,
+  });
+  if (lockedOneTapRows.length) {
+    await trx('one_tap_purchases')
+      .whereIn('id', lockedOneTapRows.map((r) => r.id))
+      .whereNot({ status: 'completed' })
+      .del();
+  }
+  await trx('leads')
+    .where({ estimate_id: estimateId })
+    .update({ estimate_id: null, updated_at: new Date() });
+  const deletedCount = await trx('estimates')
+    .where({ id: estimateId, status: 'draft' })
+    .whereNull('sent_at')
+    .whereNull('viewed_at')
+    .whereNull('price_locked_at')
+    .whereRaw(DELIVERY_CLAIM_NOT_LIVE_SQL)
+    .del();
+  if (!deletedCount) {
+    throw draftDeleteError(409, 'This estimate changed while you were deleting it. Refresh and retry.');
+  }
+}
+
 // DELETE /api/admin/estimates/:id — delete a draft estimate only.
 // Sent/customer-facing estimates must stay auditably available; use archive
 // for closed rows instead of breaking public links.
@@ -6822,49 +7012,39 @@ router.delete('/:id', async (req, res, next) => {
     if (estimate.status !== 'draft') {
       return res.status(400).json({ error: 'Only draft estimates can be deleted. Archive closed estimates instead.' });
     }
+    if (!estimateNeverIssued(estimate)) {
+      return res.status(400).json({ error: 'Previously issued estimates cannot be deleted. Archive them instead.' });
+    }
+    if (estimate.price_locked_at || deliveryClaimFresh(parseEstimateData(estimate.estimate_data)?.estimatorEngine)) {
+      return res.status(409).json({ error: 'This estimate is locked or being sent and cannot be deleted.' });
+    }
     // One-tap ledger rows FK this estimate (NO ACTION): without removing
     // them first the delete below dies on 23503. A completed ledger row is
-    // a consent artifact and must never be deleted — it also implies the
-    // estimate is accepted, so the draft-only guard above already blocks it;
-    // belt-and-braces refuse anyway. Live holds are the 15-min sweeper's
-    // problem once the ledger row is gone.
+    // a consent artifact and must never be deleted — re-asserted under lock
+    // inside the transaction too so a racing completion cannot be deleted.
     const oneTapRows = await db('one_tap_purchases')
       .where({ estimate_id: req.params.id })
       .select('id', 'status');
     if (oneTapRows.some((r) => r.status === 'completed')) {
       return res.status(400).json({ error: 'This estimate carries a completed one-tap purchase and cannot be deleted.' });
     }
-    // A reserved attempt's LIVE hold also references this estimate
-    // (scheduled_services.source_estimate_id, NO ACTION) — release it
-    // through the slot-reservation mechanism first or the estimate delete
-    // below still 23503s until the hold sweeper runs.
-    const liveHolds = await db('scheduled_services')
-      .where({ source_estimate_id: req.params.id })
-      .whereNull('customer_id')
-      .whereNotNull('reservation_expires_at')
-      .select('id');
-    for (const hold of liveHolds) {
-      await require('../services/slot-reservation').releaseReservation({
-        scheduledServiceId: hold.id,
-        estimateId: req.params.id,
-      });
-    }
-    await db.transaction(async (trx) => {
-      if (oneTapRows.length) {
-        await trx('one_tap_purchases')
-          .whereIn('id', oneTapRows.map((r) => r.id))
-          .whereNot({ status: 'completed' })
-          .del();
-      }
-      await trx('leads')
-        .where({ estimate_id: req.params.id })
-        .update({ estimate_id: null, updated_at: new Date() });
-      await trx('estimates').where({ id: req.params.id }).del();
-    });
+    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id));
     logger.info(`[estimates] Deleted estimate ${req.params.id}`);
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
+
+// Malformed UUID :id path parameters throw Postgres 22P02; answer 404 instead
+// of 500 while preserving unrelated 22P02 DB errors on valid estimate UUIDs
+// and keeping synthetic-id unit mocks unaffected.
+router.use((err, req, res, next) => (
+  err?.code === '22P02' && req._estimateIdParam && !ESTIMATE_UUID_RE.test(req._estimateIdParam)
+    ? res.status(404).json({ error: 'Estimate not found' })
+    : next(err)
+));
 
 // The old POST /cleanup-demo endpoint (bulk-delete estimates matching a
 // hardcoded list of seed customer names) is intentionally GONE: it was live
@@ -6904,6 +7084,8 @@ router._internals = {
   smtpFallbackAllowed,
   resolveEstimateStatusPatch,
   applyEstimateSearchFilter,
+  operatorFirstVisitDiscountForEditSource,
+  operatorSetupFeeWaiverForEditSource,
 };
 
 module.exports = router;

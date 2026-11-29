@@ -45,14 +45,23 @@ const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
 const { flexCandidateRules } = require('./flex-tier');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
-const { routeCost, routeOrderCovers, clusterShare } = require('./route-model');
+const { routeCost, routeOrderCovers, adjacentRouteStopIds, clusterShare } = require('./route-model');
 const { techStartPointsLive, techStartPoint, START_COLUMNS } = require('../scheduling/tech-start-point');
+const { loadTechRampMap, rampFromMap } = require('../scheduling/tech-ramp');
 const { ROAD_LEGS, roadLegsOf } = require('./road-check');
 const { occupiedRows, windowsOverlap } = require('../scheduling/occupancy');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
-const { currentConflict } = require('./current-conflict');
+const { currentConflict, samePlace } = require('./current-conflict');
 const { capacityEnabled } = require('../scheduling/policy');
 const { arrivalWindowRoutingEnabled } = require('../scheduling/arrival-route');
+const {
+  sharedArrivalWindowsLive,
+  PACK_CLOSE_MIN,
+  canShareHour,
+  isHardConflictRow,
+  packingPolicyForTech,
+  routeFitsSharedHour,
+} = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
@@ -88,9 +97,11 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.id',
   'scheduled_services.visit_id',
   'scheduled_services.customer_id',
+  'scheduled_services.property_id',
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
+  'scheduled_services.reservation_service_mix',
   'scheduled_services.time_window',
   'scheduled_services.window_start',
   'scheduled_services.window_end',
@@ -136,10 +147,13 @@ function rowToDayStop(r) {
     id: r.id,
     visit_id: r.visit_id,
     customer_id: r.customer_id,
+    property_id: r.property_id ?? null,
     route_order: r.route_order,
     created_at: r.created_at,
     time_window: r.time_window,
     preserveCapacity: preservesCapacity(r),
+    reservation_policy_version: r.reservation_policy_version ?? null,
+    reservation_service_mix: r.reservation_service_mix ?? null,
     // The co-visit merge (isCoVisitPair) reads the stop's coordinates and
     // premise under the canonical column names.
     lat: geo ? geo.lat : null,
@@ -245,7 +259,7 @@ async function loadDayStopRows(db, { technicianIds, dates, excludeIds }) {
   if (ids.length) query.whereNotIn('scheduled_services.id', ids);
   const rows = await query.select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
   return rows
-    .map((r) => ({ ...rowToDayStop(r), dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
+    .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);
 }
 
@@ -413,8 +427,22 @@ async function loadDateOccupiedSpans(db, dateStr, excludeIds) {
     },
     excludeServiceIds: [...excludeIds],
   });
+  const sharedLive = sharedArrivalWindowsLive();
   return occupiedRows(rows)
-    .map((r) => ({ startMin: r.startMin, endMin: r.endMin }))
+    .map((r) => (sharedLive
+      ? {
+        startMin: r.startMin,
+        endMin: r.endMin,
+        id: r.id,
+        technician_id: r.technician_id ?? null,
+        visit_id: r.visit_id ?? null,
+        customer_id: r.customer_id ?? null,
+        reservation_expires_at: r.reservation_expires_at ?? null,
+        reservation_service_mix: r.reservation_service_mix ?? null,
+        _interview: r._interview === true,
+        kind: r.kind || null,
+      }
+      : { startMin: r.startMin, endMin: r.endMin }))
     .filter((r) => r.startMin != null && Number.isFinite(r.endMin));
 }
 
@@ -537,13 +565,104 @@ function homeFor(ctx, technicianId) {
   return techStartPointsLive() ? scoredStartPoint(ctx, technicianId) : HQ;
 }
 
-function slotTaken(placement, occupied) {
+async function loadRampMinutes(ctx, technicianIds) {
+  if (!ctx || !(ctx.rampMinutes instanceof Map) || ctx.rampMinutes.allLoaded) return;
+  const cache = ctx.rampMinutes;
+  const missing = [...new Set((technicianIds || []).filter(Boolean).map(String))].filter((id) => !cache.has(id));
+  if (!missing.length) return;
+  const loaded = await loadTechRampMap(ctx.db, missing);
+  for (const id of missing) cache.set(id, rampFromMap(loaded, id));
+}
+
+function rampFor(ctx, technicianId) {
+  return (technicianId && ctx.rampMinutes && ctx.rampMinutes.get(String(technicianId))) || 0;
+}
+
+function withRamp(stop, rampExtraMinutes) {
+  if (!rampExtraMinutes || stop.ramp_extra_minutes != null) return stop;
+  return { ...stop, ramp_extra_minutes: rampExtraMinutes };
+}
+
+function sharedSlotFits(placement, overlaps, sharedCtx) {
+  if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return false;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
+  if (!cand?.technician_id || !geo || service?.visit_id != null) return false;
+  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return false;
+  const w = placement.windows[0];
+  const candidateStop = withRamp({
+    ...service,
+    lat: geo.lat,
+    lng: geo.lng,
+    technician_id: cand.technician_id,
+    window_start: w.start,
+    window_end: w.end,
+    route_order: null,
+  }, rampExtraMinutes);
+  if (!canShareHour(candidateStop)) return false;
+  const techStops = (dayStopList || [])
+    .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
+    .map((s) => withRamp(s, rampExtraMinutes));
+  const policy = packingPolicyForTech({ role, shift });
+  const verdict = routeFitsSharedHour({
+    stops: [...techStops, candidateStop],
+    origin: home,
+    departureMin,
+    returnByMin: policy.returnByMin,
+    allowEqualHourPermutations: true,
+    candidateId: candidateStop.id,
+  });
+  return verdict.fits === true;
+}
+
+function placementEndMin(placement) {
+  return Math.max(0, ...placement.windows.map((w) => hhmmToMin(w.end) || 0));
+}
+
+function latePlacementWithinReturnCutoff(placement, sharedCtx) {
+  if (!sharedCtx || !sharedArrivalWindowsLive()) return true;
+  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
+  const policy = packingPolicyForTech({ role, shift });
+  if (policy.returnByMin == null) return true;
+  const endMin = placementEndMin(placement);
+  const cutoffGateStart = shift ? Math.min(DAY_CLOSE, policy.returnByMin - 60) : DAY_CLOSE;
+  if (endMin <= cutoffGateStart) return true;
+  if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
+  const w = placement.windows[0];
+  const candidateStop = withRamp({
+    ...service,
+    lat: geo.lat,
+    lng: geo.lng,
+    technician_id: cand.technician_id,
+    window_start: w.start,
+    window_end: w.end,
+    route_order: null,
+  }, rampExtraMinutes);
+  const techStops = (dayStopList || [])
+    .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
+    .map((s) => withRamp(s, rampExtraMinutes));
+  const verdict = routeFitsSharedHour({
+    stops: [...techStops, candidateStop],
+    origin: home,
+    departureMin,
+    returnByMin: policy.returnByMin,
+    allowEqualHourPermutations: true,
+    candidateId: candidateStop.id,
+  });
+  return verdict.fits === true;
+}
+
+function slotTaken(placement, occupied, sharedCtx = null) {
   if (!placement) return true;
-  return placement.windows.some((w) => {
+  const overlaps = [];
+  for (const w of placement.windows) {
     const s = hhmmToMin(w.start);
     const e = hhmmToMin(w.end);
-    return occupied.some((o) => windowsOverlap(s, e, o.startMin, o.endMin));
-  });
+    for (const o of occupied) {
+      if (windowsOverlap(s, e, o.startMin, o.endMin)) overlaps.push(o);
+    }
+  }
+  if (!overlaps.length) return !latePlacementWithinReturnCutoff(placement, sharedCtx);
+  return !sharedSlotFits(placement, overlaps, sharedCtx);
 }
 
 // The route_order the moved visit would carry: reschedule() clears it on a
@@ -569,14 +688,69 @@ function certifiedRouteOrderIds(service, cand, stops, siblings) {
   return cand.route_order_ids;
 }
 
-function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ) {
+// Whether another active stop on the SAME technician's day belongs to the same
+// customer at the same premise (owner 2026-11-28: pair same-tech visits like
+// Lawn + T&S or Pest + Rodent/Termite on the same route day while keeping
+// separate visits/invoices). Reuses current-conflict.js samePlace so multi-home
+// accounts never pair across properties, and ignores unassigned stops.
+function isSameTechCoVisitPartner(service, techId, stop) {
+  if (!service?.customer_id || !techId || !stop) return false;
+  return stop.technician_id != null
+    && String(stop.technician_id) === String(techId)
+    && String(stop.customer_id || '') === String(service.customer_id)
+    && samePlace(stop, service);
+}
+
+function hasSameTechCoVisit(service, techId, stops) {
+  if (!service?.customer_id || !techId || !Array.isArray(stops) || !stops.length) return false;
+  return stops.some((stop) => isSameTechCoVisitPartner(service, techId, stop));
+}
+
+function sameCoords(a, b) {
+  return Boolean(a && b
+    && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat))
+    && Number.isFinite(Number(a.lng)) && Number.isFinite(Number(b.lng))
+    && Math.abs(Number(a.lat) - Number(b.lat)) < 1e-5
+    && Math.abs(Number(a.lng) - Number(b.lng)) < 1e-5);
+}
+
+// Verify the immediate route neighbor (prev or next by stop ID in the placed
+// chain) IS an active matching partner stop (same tech, customer, premise, and
+// coordinates) with 0 detour — prevents an unrelated co-located neighbor from
+// satisfying the pairing exception when the real partner sits elsewhere.
+function hasAdjacentSameTechCoVisit(service, techId, stops, visit, cost) {
+  if (!cost || cost.detourMinutes !== 0 || !visit || !visit.geo) return false;
+  const partnerById = new Map();
+  for (const stop of (stops || [])) {
+    if (stop && stop.id != null && isSameTechCoVisitPartner(service, techId, stop)) {
+      partnerById.set(String(stop.id), stop);
+    }
+  }
+  if (!partnerById.size) return false;
+  const { prevIds, nextIds } = adjacentRouteStopIds(stops, visit);
+  const matchesPartner = (id) => {
+    const partner = partnerById.get(String(id));
+    return Boolean(partner && sameCoords(partner.geo, visit.geo));
+  };
+  return prevIds.some(matchesPartner) || nextIds.some(matchesPartner);
+}
+
+function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
-  const cost = routeCost(
-    stops,
-    serviceToRouteStop(service, geo, hhmmToMin(cand.start_time), moved, candidateRouteOrder(service, cand), Boolean(certifiedOrder), certifiedOrder),
-    home,
+  const visitStop = serviceToRouteStop(
+    service,
+    geo,
+    hhmmToMin(cand.start_time),
+    moved,
+    candidateRouteOrder(service, cand),
+    Boolean(certifiedOrder),
+    certifiedOrder,
   );
+  const cost = routeCost(stops, visitStop, home, { rampExtraMinutes });
+  const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
+  const adjacentCoVisit = sameTechCoVisit
+    && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -586,6 +760,8 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     route_minutes: cost.routeTimeWithMinutes,
     stops_that_day: stops.length + 1,
     same_area_share: clusterShare(stops, geo),
+    same_tech_co_visit: sameTechCoVisit,
+    adjacent_same_tech_co_visit: adjacentCoVisit,
     model: 'shared_v1',
     [ROAD_LEGS]: roadLegsOf(cost, cand.date, hhmmToMin(cand.start_time)),
   };
@@ -598,26 +774,64 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
  * and re-scores each survivor on the shared model over its technician's day
  * (one batched day-stop read). Nothing here writes.
  */
+async function loadSharedTechContext(db, techIds, ctx) {
+  if (!sharedArrivalWindowsLive()) return null;
+  const unique = [...new Set((techIds || []).filter(Boolean).map(String))];
+  if (!unique.length) return { roles: new Map(), shiftOf: () => null };
+  let roles = new Map();
+  try {
+    const rows = await db('technicians').whereIn('id', unique).select('id', 'role');
+    roles = new Map((rows || []).map((r) => [String(r.id), r.role || null]));
+  } catch {
+    roles = new Map();
+  }
+  let shiftOf = typeof ctx.shiftOf === 'function' ? ctx.shiftOf : null;
+  if (!shiftOf) {
+    try {
+      const { loadTechShifts } = require('../technician-eligibility');
+      shiftOf = await loadTechShifts(db, { technicianIds: unique });
+    } catch {
+      // Fail closed when GATE_TECH_SHIFT_HOURS is active and shifts cannot be read:
+      // omit shared-hour clearance so overlapping slots stay taken.
+      return null;
+    }
+  }
+  return { roles, shiftOf };
+}
+
 async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx, drops) {
   const { excludeIds, siblings, visitWindowStart } = await groupContextFor(service, ctx);
   const group = { members: unitMembers(service, siblings), visitWindowStart };
   const dates = candidates.map((c) => c.date);
-  const [occupiedByDate, dayStops] = await Promise.all([
+  const techIds = candidates.map((c) => c.technician_id);
+  const [occupiedByDate, dayStops, sharedTech] = await Promise.all([
     loadOccupiedSpansByDate(ctx.db, dates, excludeIds),
-    loadDayStopRows(ctx.db, { technicianIds: candidates.map((c) => c.technician_id), dates, excludeIds }),
+    loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
+    loadSharedTechContext(ctx.db, techIds, ctx),
   ]);
-  await loadStartPoints(ctx, candidates.map((c) => c.technician_id));
+  await loadStartPoints(ctx, techIds);
+  await loadRampMinutes(ctx, techIds);
   const stopsByTechDay = new Map();
   const kept = [];
   for (const cand of candidates) {
     const placement = planUnitPlacement(service, group, cand);
-    if (slotTaken(placement, occupiedByDate.get(cand.date) || [])) {
-      if (drops) drops.slot_taken = (drops.slot_taken || 0) + 1;
-      continue;
-    }
     const key = `${cand.technician_id}|${cand.date}`;
     if (!stopsByTechDay.has(key)) stopsByTechDay.set(key, stopsForTechDay(dayStops, cand.technician_id, cand.date));
     const dayStopList = stopsByTechDay.get(key);
+    const sharedCtx = sharedTech
+      ? {
+        service, geo, cand, dayStopList,
+        home: homeFor(ctx, cand.technician_id),
+        departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
+        role: sharedTech.roles.get(String(cand.technician_id)) ?? null,
+        shift: sharedTech.shiftOf(cand.technician_id, cand.date),
+        rampExtraMinutes: rampFor(ctx, cand.technician_id),
+      }
+      : null;
+    if (slotTaken(placement, occupiedByDate.get(cand.date) || [], sharedCtx)) {
+      if (drops) drops.slot_taken = (drops.slot_taken || 0) + 1;
+      continue;
+    }
     // A candidate certified only via mid-route insertion (cand.route_order_ids)
     // must still match the day's stops cleanly; if an unassigned stop or
     // between-read edit invalidated its order, drop it rather than keeping an
@@ -626,7 +840,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, cand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id)));
+    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id), rampFor(ctx, cand.technician_id)));
   }
   return kept;
 }
@@ -858,16 +1072,19 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
   const dayTechs = await currentDayTechs(service, ctx, dateStr, category);
   const days = await Promise.all(dayTechs.map((technicianId) => loadDayStops(ctx.db, { technicianId, dateStr, excludeIds })));
   await loadStartPoints(ctx, dayTechs);
+  await loadRampMinutes(ctx, dayTechs);
   const startMin = hhmmToMin(service.window_start) ?? DAY_OPEN;
   return leastDrive(dayTechs.map((dayTech, i) => {
     const stops = days[i];
     // The unit as it stands: every member at its stored window and route_order
     // (route-model's groupUnit sequences it, as a candidate's is).
-    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech)) : null;
+    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech), { rampExtraMinutes: rampFor(ctx, dayTech) }) : null;
     return {
       ...(cost ? { detour_minutes: cost.detourMinutes, total_drive_minutes: cost.driveWithMinutes, route_minutes: cost.routeTimeWithMinutes } : {}),
       stops_that_day: stops.length + 1,
       same_area_share: clusterShare(stops, geo),
+      // An unassigned visit (technician_id null) is not yet paired with any tech's stop.
+      same_tech_co_visit: service.technician_id ? hasSameTechCoVisit(service, service.technician_id, stops) : false,
       model: 'shared_v1',
       [ROAD_LEGS]: roadLegsOf(cost, dateStr, startMin),
       ...(service.technician_id ? {} : { day_technician_id: dayTech }),
@@ -933,7 +1150,7 @@ const slotTechId = (slot) => slot.technician && slot.technician.id;
 const isTerritoryHolder = (techId, h) => String(techId) === String(h.territoryTechId)
   || (!!h.territoryCoverId && String(techId) === String(h.territoryCoverId));
 const HARD_FILTERS = [
-  ['after_hours', (slot) => hhmmToMin(slot.end_time) > DAY_CLOSE],
+  ['after_hours', (slot, h) => hhmmToMin(slot.end_time) > (sharedArrivalWindowsLive() && !h.service?.visit_id ? PACK_CLOSE_MIN : DAY_CLOSE)],
   ['blackout', (slot, h) => inBlackout(slot.date, h.prefs.blackout)],
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
   ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],
@@ -970,6 +1187,7 @@ function candidateFromSlot(slot, hard) {
     capability_level: cap,
     find_time_score: slot.score,
     ...(Array.isArray(slot.route_order_ids) ? { route_order_ids: slot.route_order_ids } : {}),
+    ...(Number.isFinite(slot.arrival_margin_minutes) ? { arrival_margin_minutes: slot.arrival_margin_minutes } : {}),
   };
 }
 
@@ -1429,7 +1647,7 @@ module.exports = {
   violatesPreferredTime,
   _internals: {
     candidateFromSlot, unitTerritory, dropCoverWhenOwnerHas, NO_SINGLE_TERRITORY, searchWindow, hhmmToMin, weekdayOf, isSaturday, isWeekendDay, loadDayStops, loadDayStopRows, loadGroupContext,
-    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
+    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
   },
 };
 // Own lines: the day-replan job reads the same open/close bounds the after_hours filter uses.

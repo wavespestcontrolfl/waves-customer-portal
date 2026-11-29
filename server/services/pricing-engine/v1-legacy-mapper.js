@@ -476,6 +476,22 @@ function termiticideMetadataFields(li = {}) {
   return fields;
 }
 
+function boraCarePushFields(li = {}) {
+  return {
+    ...(li.atticSqFt !== undefined ? { atticSqFt: Number(li.atticSqFt) > 0 ? Number(li.atticSqFt) : null } : {}),
+    ...(li.surfaceSqFt !== undefined ? { surfaceSqFt: Number(li.surfaceSqFt) > 0 ? Number(li.surfaceSqFt) : null } : {}),
+    ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
+  };
+}
+
+function boraCareRowFields(s = {}) {
+  return {
+    ...(s.atticSqFt !== undefined ? { atticSqFt: s.atticSqFt } : {}),
+    ...(s.surfaceSqFt !== undefined ? { surfaceSqFt: s.surfaceSqFt } : {}),
+    ...(s.pricingKnobs && typeof s.pricingKnobs === 'object' ? { pricingKnobs: s.pricingKnobs } : {}),
+  };
+}
+
 function termiticideDetail(li = {}, fallback = '') {
   if (li.service === 'trenching') {
     const lfDetail = li.dirtLF !== undefined && li.concreteLF !== undefined
@@ -525,6 +541,16 @@ function perkRateOf(li = {}) {
     if (Number.isFinite(rate) && rate > 0 && rate < 1) return rate;
   }
   return 0;
+}
+
+// Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): the engine line's net-minimum marker and
+// replay stamp ride the mapped lawn row so the customer card can say the minimum applies.
+function lawnMinimumStampFields(lawnLI) {
+  if (!lawnLI) return {};
+  return {
+    ...(lawnLI.minimumAfterDiscountApplied ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: lawnLI.minimumAfterDiscountPerVisit } : {}),
+    ...(typeof lawnLI.legacyLawnMinRaiseList === 'boolean' ? { legacyLawnMinRaiseList: lawnLI.legacyLawnMinRaiseList } : {}),
+  };
 }
 
 function mapV1ToLegacyShape(v1Result) {
@@ -911,6 +937,7 @@ function mapV1ToLegacyShape(v1Result) {
     },
     pricingVersion: lawnLI?.pricingVersion,
     pricingSource: lawnLI?.pricingSource,
+    ...lawnMinimumStampFields(lawnLI),
   });
   // pricingVersion identifies the cadence curve the pest line was priced
   // under — the public preference/floor clamps read it off the stored row
@@ -948,7 +975,17 @@ function mapV1ToLegacyShape(v1Result) {
     });
   }
   if (tbLI && !tbLI.quoteRequired && !tbLI.requiresMeasurement) {
-    svcAdd('Termite Bait', tbLI, { service: 'termite_bait' });
+    const tbLegacyDiscount = tbLI.legacyTermiteBaitPercentDiscount === true;
+    svcAdd('Termite Bait', tbLI, {
+      service: 'termite_bait',
+      countsTowardWaveGuardTier: true,
+      waveGuardTierEligible: true,
+      discountable: tbLegacyDiscount,
+      discountEligible: tbLegacyDiscount,
+      waveGuardDiscountEligible: tbLegacyDiscount,
+      excludeFromPctDiscount: !tbLegacyDiscount,
+      legacyTermiteBaitPercentDiscount: tbLegacyDiscount,
+    });
     // Termite bond rider (owner 2026-07-20) — standalone recurring line in
     // the totals, NOT tier-counted and NOT bundle-discountable (fixed
     // warranty rate; same posture as Recurring Foam). The row name is the
@@ -1216,6 +1253,10 @@ function mapV1ToLegacyShape(v1Result) {
       const mappedDetail = termiticideDetail(li, detail);
       v1SpecItems.push({
         service: li.service, name, price, det: mappedDetail,
+        ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
+        ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
+        ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
+        ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.
@@ -1277,11 +1318,10 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.includedFollowUps !== undefined ? { includedFollowUps: li.includedFollowUps } : {}),
         ...(li.includedCallbacks !== undefined ? { includedCallbacks: li.includedCallbacks } : {}),
         ...(typeof li.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: li.unlimitedCallbacks } : {}),
-        // Trap-only billing mode + Bora-Care purchased areas (codex #3823 r8 P1s).
+        // Trap-only billing mode + Bora-Care purchased areas & quote-time knobs (codex #3823 r8 P1s).
         ...(li.retainerBilling || li.trapOnlyRetainerBilling
           ? { retainerBilling: li.retainerBilling || li.trapOnlyRetainerBilling } : {}),
-        ...(li.atticSqFt !== undefined ? { atticSqFt: Number(li.atticSqFt) > 0 ? Number(li.atticSqFt) : null } : {}),
-        ...(li.surfaceSqFt !== undefined ? { surfaceSqFt: Number(li.surfaceSqFt) > 0 ? Number(li.surfaceSqFt) : null } : {}),
+        ...boraCarePushFields(li),
         // Dead Rodent Removal & Odor Treatment: the access tier and the engine's on-site minutes
         // travel with the sold row so the booking sizes its slot by the tier (45 or 90 minutes),
         // not only by the catalog default.
@@ -1569,8 +1609,7 @@ function mapV1ToLegacyShape(v1Result) {
           ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
           ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
           ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
-          ...(s.atticSqFt !== undefined ? { atticSqFt: s.atticSqFt } : {}),
-          ...(s.surfaceSqFt !== undefined ? { surfaceSqFt: s.surfaceSqFt } : {}),
+          ...boraCareRowFields(s),
           source: s.source,
           pricingModel: s.pricingModel,
           legacyPricingModel: s.legacyPricingModel,
@@ -1887,6 +1926,28 @@ function areaAddOnsGatedStaffMessage(action) {
 // The staff-facing refusal for a stored estimate whose gated add-on is switched off: the
 // bermudagrass-suppression add-on first, then an area add-on. { code, message } or null; `action`
 // completes "...before <action>." ("sending", "accepting", "booking from it").
+const NEW_SERVICES_V1_KEYS = new Set(['area_addon_fire_ant_yard', 'tick_control']);
+function parseEstimateJson(raw) {
+  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
+  try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : null; } catch { return null; }
+}
+function estimateNewServicesV1Gated(estimateDataRaw, options) {
+  if (require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true) return false;
+  const data = parseEstimateJson(estimateDataRaw);
+  if (!data) return false;
+  const container = require('../estimate-result-container');
+  const proposal = container.proposalIsAuthoritative(data) ? data.proposal : null;
+  const buildingLines = (proposal?.buildings || []).flatMap((b) => b?.lineItems || []);
+  const proposalRows = proposal
+    ? [proposal.lineItems, buildingLines, proposal.programs, proposal.correctiveWork].filter(Array.isArray).flat()
+    : [];
+  const auth = proposalRows.length > 0 ? null : (container.storedEstimateContainer(data, options) || {});
+  const rows = proposalRows.length > 0
+    ? proposalRows
+    : [auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems, auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems].filter(Array.isArray).flat();
+  return rows.some((r) => r && r.service !== 'area_addon' && NEW_SERVICES_V1_KEYS.has(r.service));
+}
+
 function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {
   if (estimateDataCarriesBermudaSuppression(estimateDataRaw)
     && !require('../../config/feature-gates').gateEnvValue('GATE_BERMUDA_SUPPRESSION')) {
@@ -1916,6 +1977,12 @@ function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {
       message: MOSQUITO_MISTING_INSTALL_UNRESOLVED_STAFF_MESSAGE,
     };
   }
+  if (estimateNewServicesV1Gated(estimateDataRaw, options)) {
+    return {
+      code: 'ESTIMATOR_NEW_SERVICES_DISABLED',
+      message: `This estimate includes Fire Ant or Tick Control, which is currently disabled (GATE_ESTIMATOR_NEW_SERVICES_V1). Re-enable the gate or rebuild the estimate without it before ${action}.`,
+    };
+  }
   return estimateAreaAddOnsGated(estimateDataRaw, options)
     ? { code: AREA_ADDONS_GATED_CODE, message: areaAddOnsGatedStaffMessage(action) } : null;
 }
@@ -1943,6 +2010,9 @@ function gatedAddOnCustomerRefusal(estimateDataRaw, options) {
   }
   if (!(options && options.allowAcceptPending) && estimateMistingInstallUnresolved(estimateDataRaw, options)) {
     return { error: AREA_ADDONS_GATED_CUSTOMER_MESSAGE, code: MOSQUITO_MISTING_INSTALL_UNRESOLVED_CODE, reason: MOSQUITO_MISTING_INSTALL_UNRESOLVED_REASON };
+  }
+  if (estimateNewServicesV1Gated(estimateDataRaw, options)) {
+    return { error: AREA_ADDONS_GATED_CUSTOMER_MESSAGE, code: 'ESTIMATOR_NEW_SERVICES_DISABLED' };
   }
   return estimateAreaAddOnsGated(estimateDataRaw, options)
     ? { error: AREA_ADDONS_GATED_CUSTOMER_MESSAGE, code: AREA_ADDONS_GATED_CODE } : null;

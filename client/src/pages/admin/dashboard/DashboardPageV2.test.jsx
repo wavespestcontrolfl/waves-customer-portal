@@ -114,7 +114,7 @@ const FIXTURES = {
     total: { sent: 80, opened: 52, open_rate_pct: 65 },
     reserviceWithin14Days: { pest: { visits: 60, reserviced: 1, rate_pct: 1.7 }, lawn: { visits: 20, reserviced: 0, rate_pct: 0 } },
   },
-  "/admin/banking/cash-forecast": {
+  "/admin/dashboard/cash-runway": {
     window_end: "2026-09-30",
     opening: { bank_usd: 15200, partial: false, card_owed_usd: 1200 },
     expected_available: true,
@@ -477,7 +477,7 @@ describe("DashboardPageV2 sections", () => {
     );
     // RETENTION
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("14d Re-Service"),
+      screen.getByText("14d Re-Service (30d)"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("MRR trend"),
@@ -631,7 +631,7 @@ describe("DashboardPageV2 sections", () => {
     const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
     adminFetch.mockImplementation((path, options) => {
       const key = path.split("?")[0];
-      if (key === "/admin/banking/cash-forecast") return Promise.reject(forbidden);
+      if (key === "/admin/dashboard/cash-runway") return Promise.reject(forbidden);
       if (key === "/admin/ads/capital-allocation") return Promise.resolve({ channels: [] });
       return fetchFixture(path, options);
     });

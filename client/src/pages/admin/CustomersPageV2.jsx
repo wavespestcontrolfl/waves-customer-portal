@@ -1,4 +1,5 @@
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
+import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // client/src/pages/admin/CustomersPageV2.jsx
 // Monochrome V2 of CustomersPage. Strict 1:1 on data, endpoints, behavior:
 //   - GET  /admin/customers?search=&stage=&tier=&city=&page=&limit=
@@ -7,7 +8,8 @@ import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBa
 //   - DELETE /admin/customers/:id
 //   - GET  /admin/customers/pipeline/view
 // Scope: Directory view + header chrome + QuickAddModal redesigned.
-// Map and outreach reuse named exports from CustomersPage.jsx.
+// Map and AI Advisor lazy-load CustomerMap and CustomerIntelligenceTab from
+// client/src/components/admin/ (extracted when V1 CustomersPage.jsx retired).
 // Recorded health and retention segments compose with Directory filters.
 //
 // Daily driver: Virginia (CSR) + the owner. ~700 active customers + ~70
@@ -184,17 +186,27 @@ function loadCustomerPages(isMapLoad, fetchPage, params, isCurrent) {
   return isMapLoad ? fetchMapPages(fetchPage, params, isCurrent) : fetchPage(params);
 }
 
+const CUSTOMER_PANEL_LOADERS = {
+  CustomerMap: () => import("../../components/admin/CustomerMap"),
+  CustomerIntelligenceTab: () => import("../../components/admin/CustomerIntelligenceTab"),
+};
+
 function LegacyCustomersPanel({ exportName, props = {} }) {
   const [Component, setComponent] = useState(null);
   const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
+    const loadPanel = CUSTOMER_PANEL_LOADERS[exportName];
+    if (!loadPanel) {
+      setLoadError(new Error(`Unknown customer panel: ${exportName}`));
+      return undefined;
+    }
     // Counted while on its way: Back can open a customer page meanwhile
     // (lib/staleChunkReload.js).
-    trackStaffImport(() => import("./CustomersPage"))
+    trackStaffImport(loadPanel)
       .then((mod) => {
-        if (!cancelled) setComponent(() => mod[exportName] || null);
+        if (!cancelled) setComponent(() => mod[exportName] || mod.default || null);
       })
       .catch((err) => {
         if (!cancelled) setLoadError(err);
@@ -255,15 +267,6 @@ function directoryAddress(customer) {
 function messagesHref(c, isAdmin) {
   const base = `/admin/communications?phone=${encodeURIComponent(c.phone)}`;
   return isAdmin ? base : `${base}&customerId=${encodeURIComponent(c.id)}&thread=${encodeURIComponent(c.id)}`;
-}
-function getAdminRole() {
-  try {
-    return (
-      JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role || null
-    );
-  } catch {
-    return null;
-  }
 }
 
 // --- Pipeline card (V2) ---
@@ -1993,6 +1996,7 @@ function customerRouteSignature(searchParams, isAdmin) {
   const rawView = searchParams.get("view");
   const view = new Map([
     ["health", "directory"],
+    ["pipeline", isAdmin ? "pipeline" : "directory"],
     ["intelligence", isAdmin ? "intelligence" : "directory"],
     ["map", isAdmin ? "map" : "directory"],
   ]).get(rawView) || rawView || "directory";
@@ -2062,7 +2066,7 @@ export default function CustomersPageV2() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const location = useLocation();
-  const isAdmin = getAdminRole() === "admin";
+  const isAdmin = useIsStaffAdmin();
   const [customers, setCustomers] = useState([]);
   const [pipelineData, setPipelineData] = useState(null);
   const [pipelineLoading, setPipelineLoading] = useState(false);

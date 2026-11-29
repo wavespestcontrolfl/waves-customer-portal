@@ -8,6 +8,7 @@ import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import ActionInbox from "../ActionInbox";
 import StaleVisitsCard from "../StaleVisitsCard";
+import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard from "../OpsScoreboardCard";
 import WeeklyBiCard from "../WeeklyBiCard";
@@ -69,6 +70,7 @@ export default function TodaySection({
         {pending.alerts ? "Retrying action inbox…" : "Action inbox is out of date."}
       </ActionFeedback>}
       <StaleVisitsCard data={staleVisits} error={errors.staleVisits} pending={pending.staleVisits} onRetry={onRetry} />
+      <FillOpenHoursPanel />
       {/* Buyer view: the six numbers a buyer asks about, under the alerts. AR days is the core-KPI feed's own figure. */}
       <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} arDays={kpis?.ar?.days ?? null} />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

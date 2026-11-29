@@ -19,6 +19,7 @@ const {
 const logger = require('../services/logger');
 const { attributionWithSourceEvidence } = require('../services/lead-source-evidence');
 const { bookPreferredTimeLive } = require('../config/feature-gates');
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const {
@@ -29,12 +30,14 @@ const {
   dropSupersededPreferredFunnelRows,
 } = require('../services/booking-preferred-time');
 const { findAvailableSlots } = require('../services/scheduling/find-time');
+const { BLOCK_RANK_SCORE, BLOCK_RANK_POS } = require('../services/scheduling/block-rank');
 const { capacityEnabled, applySchedulingPolicy, placementFitsShift } = require('../services/scheduling/policy');
 const { resolveZoneRouteDaySlug } = require('../services/scheduling/zone-route-days');
 const { leadBookingZone } = require('../services/slot-zone');
 const { violatesTravelGap, travelGapEnabled, customerFacingBufferMinutes, requiredGapMinutes, effectiveEndMinutes } = require('../services/scheduling/travel-gap');
 const { expectedMinutesForServices } = require('../services/scheduling/expected-service-minutes');
 const { loadPackingAnchors } = require('../services/scheduling/packing-geometry');
+const { capExpectedMinutesWithRamp } = require('../services/scheduling/tech-ramp');
 
 // Series-creator owner-move guard (Codex #4716 r3 P1): shared by every
 // post-commit recurring-series creator in this file (the quarterly pest
@@ -152,9 +155,9 @@ const BOOKING_FUNNEL_SERVICE_LINES = Object.freeze({ rodent: 'exclusion' });
 // vocabulary normalizeBookingServiceKeys checks, so passing it AS serviceKey
 // silently degrades to the no-credit legacy gap. Tried only when serviceKey
 // resolves to no funnel key, so every existing funnel caller is unaffected.
-async function bookingExpectedMinutes(conn, serviceKey, durationMinutes, serviceIdentity = null) {
+async function bookingExpectedMinutes(conn, serviceKey, durationMinutes, serviceIdentity = null, preferServiceIdentity = false) {
   if (!travelGapEnabled()) return durationMinutes;
-  const keys = normalizeBookingServiceKeys(serviceKey);
+  const keys = preferServiceIdentity && serviceIdentity ? [] : normalizeBookingServiceKeys(serviceKey);
   if (keys.length) {
     const services = keys.map((key) => ({
       catalogServiceKey: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS[key] || null,
@@ -180,12 +183,13 @@ const {
   CUSTOMER_HOUR_GRID, pastCustomerLastStart, customerWindowAdmits, refreshCustomerBookingWindowConfig,
 } = require('../services/scheduling/customer-windows');
 const { violatesSelfServeNotice } = require('../services/scheduling/self-serve-notice');
-const { reserviceRankAfterNewLive, bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
+const { travelGapArrivalGraceMinutes } = require('../services/scheduling/travel-gap');
+const { bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
 const { multiTechConfirmLive } = require('../config/feature-gates');
 const {
   bookArrivalGraceMinutes, delayWithinGrace, bookGapAdmits, bookClashesWaivable,
 } = require('../services/scheduling/book-arrival-grace');
-const { etDateString, addETDays, addETBusinessDays } = require('../utils/datetime-et');
+const { etDateString, addETDays, addETBusinessDays, addETDaysAtWallClock, validCalendarDate } = require('../utils/datetime-et');
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { normalizeUnitLine, unitLineValueKey, splitStreetLineUnit, parseRawAddress } = require('../utils/address-normalizer');
 const {
@@ -322,16 +326,36 @@ function dateLabels(date) {
   };
 }
 
+const EXACT_START = Symbol('exactStart');
+
+function blockRankFields(slot, startMin) {
+  if (!slot || timeToMin(slot.start_time) !== startMin) return {};
+  return {
+    [EXACT_START]: true,
+    ...(slot[BLOCK_RANK_SCORE] != null ? { [BLOCK_RANK_SCORE]: slot[BLOCK_RANK_SCORE], [BLOCK_RANK_POS]: slot[BLOCK_RANK_POS] ?? 0 } : {}),
+  };
+}
+
+function keepsClaimedSlot(existing, reserviceRankActive, slot, startMin) {
+  if (!existing || reserviceRankActive) return false;
+  // A fanned-out packed endpoint must not block the exact-start slot for the
+  // SAME technician (which carries its own S1 block rank) from claiming this hour.
+  if (!existing[EXACT_START] && String(existing.technician_id) === String(slot?.technician?.id)
+    && timeToMin(slot?.start_time) === startMin && slot?.[BLOCK_RANK_SCORE] != null) return false;
+  return true;
+}
+
 function compareRankedSlots(a, b) {
-  // Rain fit first (GATE_CUSTOMER_RAIN_RANK; every candidate is tier 0 with
-  // the gate off, so this key is inert): customer-rain-rank.js.
+  // Rain fit first (customer-rain-rank.js).
   const rain = rainTierDiff(a, b);
   if (rain !== 0) return rain;
-  const scoreA = a.score ?? a.rank ?? 999999;
-  const scoreB = b.score ?? b.rank ?? 999999;
+  const scoreA = a[BLOCK_RANK_SCORE] ?? a.score ?? a.rank ?? 999999;
+  const scoreB = b[BLOCK_RANK_SCORE] ?? b.score ?? b.rank ?? 999999;
   if (scoreA !== scoreB) return scoreA - scoreB;
   const dateCmp = String(a.date).localeCompare(String(b.date));
   if (dateCmp !== 0) return dateCmp;
+  const posDiff = (a[BLOCK_RANK_POS] ?? 0) - (b[BLOCK_RANK_POS] ?? 0);
+  if (posDiff !== 0) return posDiff;
   // Idle minutes created by placing THIS candidate here (0 for a packed
   // position — see addCandidate) before start_time, so a score tie between
   // a packed candidate and a hole-making one never lets the earlier clock
@@ -393,9 +417,9 @@ function curateSlots(candidates, today, count = 4) {
   return picks.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time).localeCompare(String(b.start_time)));
 }
 
-// Re-service ranking profile (GATE_RESERVICE_RANK_AFTER_NEW, owner ruling
-// 2026-09-24: "prefer new customers over existing — new-customer bookings
-// get first pick of open time; re-service/callback pickers rank after").
+// Re-service ranking profile (owner ruling 2026-09-24: "prefer new customers
+// over existing — new-customer bookings get first pick of open time;
+// re-service/callback pickers rank after").
 // Values are minutes-equivalent, the same units as compareRankedSlots'
 // `score` (detour minutes + 0.5/day-out — scheduling/find-time.js), so they
 // combine with it directly.
@@ -481,16 +505,17 @@ function lineRankOf(ranking, slot) {
 // tie by the re-service profile's own rule (first claim keeps it otherwise).
 function claimDisplaces(candidate, existing, rank, heldRank) {
   if (rank !== heldRank) return rank < heldRank;
+  if (!existing[EXACT_START] && candidate[EXACT_START] && candidate[BLOCK_RANK_SCORE] != null
+    && String(candidate.technician_id) === String(existing.technician_id)) return true;
   return reserviceCandidateOutranks(candidate, existing);
 }
 
-// Whether the re-service rank profile actually applies (the gate AND the
-// caller's opt-in). A plain function so every top-level call site is a
-// single non-branching assignment — keeps the branch itself out of
-// buildBookingAvailability's own complexity count (origin/main parity,
-// Codex r2 P2 on #4926).
+// Whether the re-service rank profile applies (`rankProfile === 'reservice'`).
+// A plain function so every top-level call site is a single non-branching
+// assignment — keeps the branch itself out of buildBookingAvailability's own
+// complexity count (origin/main parity, Codex r2 P2 on #4926).
 function reserviceRankIsActive(rankProfile) {
-  return rankProfile === 'reservice' && reserviceRankAfterNewLive();
+  return rankProfile === 'reservice';
 }
 
 // Effective stops_that_day for the re-service ranking penalty ONLY (never
@@ -647,11 +672,7 @@ function applyReserviceProfile({ rankProfile, candidates, today, totalFeasible, 
   }
 
   // Spread straight into buildBookingAvailability's return value ({} when
-  // inactive) — the client (ScheduleFlowPage.jsx) keys its "keep the ranked
-  // strip after an AI search" exception on this flag rather than on
-  // flow==='reservice', so the kill switch (GATE_RESERVICE_RANK_AFTER_NEW
-  // off) restores the old UI even on the reservice route (pre-push audit
-  // r3 P1 on #4926). Building it here (a plain object, no branch in
+  // inactive). Building it here (a plain object, no branch in
   // buildBookingAvailability itself) keeps that function's own complexity
   // at origin/main parity.
   const rankProfileFields = active ? { rank_profile: 'reservice' } : {};
@@ -962,8 +983,97 @@ async function findAccountPropertyByAddress(customer, { address, zip, unit }, co
   return (accountRows || []).find(row => addressMatchesCustomer(row, address, zip, unit)) || null;
 }
 
+const { nanpNationalDigits, isValidNanpNumber } = require('../utils/phone');
+
+function normalizeUsPhoneLast10(raw) {
+  if (!isValidNanpNumber(raw)) return '';
+  return nanpNationalDigits(raw) || '';
+}
+
+function consumedHandoffContactMatches(submitted, consumedCust) {
+  const rawPhone = submitted?.phone ? String(submitted.phone).trim() : '';
+  const submitted10 = normalizeUsPhoneLast10(rawPhone);
+  if (rawPhone) {
+    const onFile10 = normalizeUsPhoneLast10(consumedCust?.phone);
+    return !!submitted10 && submitted10 === onFile10;
+  }
+  const submittedEmail = String(submitted?.email || '').trim().toLowerCase();
+  return !!submittedEmail && submittedEmail === String(consumedCust?.email || '').trim().toLowerCase();
+}
+
+const EXACT_US_PHONE_SQL = "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (?, ?) AND (TRIM(COALESCE(phone, '')) NOT LIKE '+%' OR TRIM(COALESCE(phone, '')) LIKE '+1%')";
+
+function queryActiveCustomerByPhone(rawDigits) {
+  const phone10 = normalizeUsPhoneLast10(rawDigits);
+  const query = phone10
+    ? db('customers').whereRaw(EXACT_US_PHONE_SQL, [phone10, `1${phone10}`])
+    : db('customers').whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?", [rawDigits]);
+  return query
+    .where(function () {
+      this.whereNull('deleted_at');
+    })
+    .andWhere(function () {
+      this.whereNull('active').orWhere('active', true);
+    });
+}
+
+async function findExistingCustomerForPhoneConfirm(phoneDigits, customerId) {
+  const phone10 = normalizeUsPhoneLast10(phoneDigits);
+  if (!phone10) return null;
+  const isUsMatch = (row) => !!row && (!row.phone || normalizeUsPhoneLast10(row.phone) === phone10);
+  if (customerId) {
+    const matched = await queryActiveCustomerByPhone(phone10).where('id', customerId).first();
+    if (isUsMatch(matched)) return matched;
+  }
+  const found = await queryActiveCustomerByPhone(phone10).first();
+  return isUsMatch(found) ? found : null;
+}
+
+async function resolveSelfBookingPhoneOwner(phoneDigits, customerId) {
+  const phone10 = normalizeUsPhoneLast10(phoneDigits);
+  if (!phone10) {
+    return { error: { ok: false, status: 400, error: 'Please enter a valid 10-digit US phone number.' } };
+  }
+  const existing = await findExistingCustomerForPhoneConfirm(phone10, customerId);
+  if (!existing) return { custId: null };
+  if (!customerId) {
+    // NOTE: a new_customer double-submit retry lands here (the first
+    // attempt created the profile) and gets this 409 rather than an
+    // idempotent replay — deliberately. Phone + date + start time is
+    // NOT proof of identity on a public route; replaying the booking
+    // row + confirmation code here would let anyone with a
+    // customer's phone number probe slots and harvest booking
+    // details. The in-transaction replay guard still covers callers
+    // that proved identity (customer_id / estimate token).
+    return { error: { ok: false, status: 409, error: 'This phone number is already on file. Please verify the customer profile before booking.' } };
+  }
+  if (String(existing.id) !== String(customerId)) {
+    return { error: { ok: false, status: 400, error: 'Customer lookup mismatch' } };
+  }
+  // Phone + customer_id resolves the BOOKING, but is knowledge, not
+  // possession: the id comes from the public address lookup and the
+  // phone can be typed by anyone who knows it. Not enough to WRITE a
+  // unit onto the record — only token-proven estimate paths backfill.
+  return { custId: existing.id };
+}
+
+function invalidateEstimateSlotCaches() {
+  try {
+    require('../services/estimate-slot-availability').invalidateAllEstimates();
+  } catch { /* best-effort */ }
+}
+
+const customerLookupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: unauthenticatedAuthLimitKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many lookups — please try again later.' },
+});
+
 // GET /api/booking/customer-lookup?phone=9415551234 OR ?address=...&city=...&zip=...
-router.get('/customer-lookup', async (req, res, next) => {
+router.get('/customer-lookup', noStore, customerLookupLimiter, async (req, res, next) => {
   try {
     const { phone, address, city, zip, unit } = req.query;
     const customerFields = ['id', 'first_name', 'last_name', 'email', 'address_line1', 'address_line2', 'city', 'state', 'zip'];
@@ -971,28 +1081,22 @@ router.get('/customer-lookup', async (req, res, next) => {
     let customer = null;
 
     if (phone) {
-      const digits = String(phone).replace(/\D/g, '');
-      if (digits.length !== 10) return res.json({ customer: null });
+      const digits = normalizeUsPhoneLast10(phone);
+      if (!digits || !address) return res.json({ customer: null });
 
-      const query = db('customers')
-        .whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') = ?", [digits])
-        .where(function () {
-          this.whereNull('deleted_at');
-        })
-        .andWhere(function () {
-          this.whereNull('active').orWhere('active', true);
-        });
-
-      customer = await query.select(phoneCustomerFields).first();
       // SECURITY: never disclose a customer's PII (name/email/address) on a
       // phone number alone — that lets anyone enumerate identities from a
-      // number they merely possess. Require a matching address before
-      // disclosing. The booking funnel always collects the address (step 1)
-      // before the phone step, so legitimate returning-customer autofill is
-      // unaffected; only the address-less enumeration path is closed.
-      if (customer && !(address && addressMatchesCustomer(customer, address, zip, unit))) {
-        customer = null;
-      }
+      // number they merely possess. Validate stored NANP numbers, match the
+      // submitted address across all shared-phone profiles, prefer exact unit
+      // matches via narrowCandidatesByUnit, and fail closed when multiple
+      // profiles remain ambiguous.
+      const candidates = await queryActiveCustomerByPhone(digits).select(phoneCustomerFields);
+      const addressMatched = (candidates || []).filter(
+        (row) => normalizeUsPhoneLast10(row.phone) === digits && addressMatchesCustomer(row, address, zip, unit),
+      );
+      const submittedUnit = unit || splitStreetLineUnit(address).unit;
+      const narrowed = narrowCandidatesByUnit(addressMatched, submittedUnit);
+      customer = narrowed.length === 1 ? narrowed[0] : null;
       // address_line2 is needed ABOVE for the unit-aware match but must not
       // be disclosed: a blank submitted unit stays compatible by design, so
       // phone + street knowledge would otherwise read back the apartment
@@ -1000,7 +1104,7 @@ router.get('/customer-lookup', async (req, res, next) => {
       // response carries the street only. The booking UI never consumes
       // either field from this response.
       if (customer) {
-        const { address_line2: _undisclosedUnit, ...publicCustomer } = customer;
+        const { address_line2: _undisclosedUnit, phone: _internalPhone, ...publicCustomer } = customer;
         publicCustomer.address_line1 = splitStreetLineUnit(publicCustomer.address_line1 || '').street
           || publicCustomer.address_line1;
         return res.json({ customer: publicCustomer });
@@ -1053,7 +1157,7 @@ router.get('/config', async (req, res, next) => {
       // (GATE_BOOK_PREFERRED_TIME) — fail-closed dark-ship flag; the POST
       // route also answers 404 while off.
       preferred_time: bookPreferredTimeLive(),
-      advance_days_min: config.advance_days_min ?? 1,
+      advance_days_min: config.advance_days_min ?? 0,
       advance_days_max: config.advance_days_max ?? 14,
       slot_duration_minutes: config.slot_duration_minutes ?? 60,
       day_start: config.day_start || '08:00',
@@ -1110,16 +1214,42 @@ function verifyCaptureToken(token, ipKey = '', now = Date.now()) {
 // by. Drives the soft "no route near you that day yet" messaging downstream.
 const NEARBY_DETOUR_MINUTES = 15;
 
+// Voice-only proximity marker computed from confirmed occupancy assigned to the
+// offered technician (never unassigned visits, never holds, fails closed when
+// occupancy is unavailable). Non-voice callers never pass includeVoiceAreaCue
+// and stay byte-for-byte identical.
+function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
+  if (!includeVoiceAreaCue) return slot;
+  const detour = slot && slot.detour_minutes != null ? Number(slot.detour_minutes) : NaN;
+  const techId = slot && slot.technician_id != null ? String(slot.technician_id) : '';
+  const rows = occupiedByDate && typeof occupiedByDate.get === 'function'
+    ? (occupiedByDate.get(slot.date) || [])
+    : null;
+  const hasAssignedStop = Boolean(
+    rows && techId && rows.some((row) => (
+      !row.hold
+      && row.technician_id != null
+      && String(row.technician_id) === techId
+      && row.lat != null
+      && row.lng != null
+      && Number.isFinite(Number(row.lat))
+      && Number.isFinite(Number(row.lng))
+    )),
+  );
+  const inArea = hasAssignedStop && Number.isFinite(detour) && detour >= 0 && detour <= NEARBY_DETOUR_MINUTES;
+  return { ...slot, tech_already_in_area: inArea };
+}
+
 // Whole-hour windows offered on a day with no existing stops, so a customer
 // who picks/searches an otherwise-empty day gets real choice across the open
 // block instead of just the 8 AM gap start. Shared grid
 // (scheduling/customer-windows.js); noon is a normal hour.
 const OPEN_DAY_WINDOWS = CUSTOMER_HOUR_GRID;
 
-// Rain chips (GATE_BOOKING_RAIN_CHIPS): office point for the NWS daily rain
-// outlook. Rain is a DAILY value on these surfaces, and SWFL storm systems
-// are regional — one office-point lookup covers the whole service area
-// without leaking per-customer coordinates into a weather API call chain.
+// Rain chips: office point for the NWS daily rain outlook. Rain is a DAILY
+// value on these surfaces, and SWFL storm systems are regional — one
+// office-point lookup covers the whole service area without leaking
+// per-customer coordinates into a weather API call chain.
 const RAIN_OFFICE_POINT = { lat: 27.4217, lng: -82.4065 };
 
 function inTimeOfDay(startTimeHHMM, timeOfDay) {
@@ -1257,7 +1387,7 @@ async function resolveOfferCoords({
 // read-only quoting tools) share one source of truth for the config window.
 async function loadBookingConfig() {
   return (await db('booking_config').first()) || {
-    advance_days_min: 1, advance_days_max: 14,
+    advance_days_min: 0, advance_days_max: 14,
     slot_duration_minutes: 60,
     day_start: '08:00', day_end: '18:00',
     max_self_books_per_day: 3,
@@ -1537,7 +1667,7 @@ function validateBookingSlotDate(slotDateStr, config = {}, now = new Date()) {
   if (!isRealCalendarDate(slotDateStr)) {
     return 'That date isn\'t a real calendar day — please pick another.';
   }
-  const minDate = etDateString(addETDays(now, config.advance_days_min ?? 1));
+  const minDate = etDateString(addETDays(now, config.advance_days_min ?? 0));
   const maxDate = etDateString(addETDays(now, MAX_BOOKING_HORIZON_DAYS));
   if (slotDateStr < minDate) {
     return 'That date is no longer open for online booking — please pick a later day.';
@@ -1633,7 +1763,13 @@ function bookSlotGrace(graceBuild, slot) {
 // same rule the commit applies via bookClashesWaivable — everything else is
 // the unchanged strict violatesTravelGap.
 function travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied }) {
-  if (!graceBuild || !(slotGrace > 0)) return violatesTravelGap(candidateEntity, dayOccupied);
+  if (!graceBuild || !(slotGrace > 0)) {
+    return violatesTravelGap(candidateEntity, dayOccupied, {
+      arrivalGraceMinutes: travelGapArrivalGraceMinutes(),
+      technicianId: slot?.technician?.id || null,
+      requireAssignedTech: true,
+    });
+  }
   return !bookGapAdmits(candidateEntity, dayOccupied, {
     technicianId: slot.technician.id, grace: slotGrace, arrivalDelayMinutes: slot.arrival_delay_minutes,
   });
@@ -1726,8 +1862,7 @@ function crewSlots(slots, crew) {
 // voice-agent callers (relay-tools.js, relay-booking.js) deliberately leave
 // this false — the call agent is unaffected by the notice rule.
 // `rankProfile`: opt-in, unset for every caller except reservice-public.js
-// (which always passes 'reservice'). Only takes effect when
-// GATE_RESERVICE_RANK_AFTER_NEW is also live — see applyReserviceProfile,
+// (which always passes 'reservice'). See applyReserviceProfile,
 // which owns every decision this profile makes (curateReserviceStrip's
 // packed-first, at-most-3, latency-guarded strip and the is_best_fit
 // lookup), so this function itself carries none of that branching. It only
@@ -1750,7 +1885,42 @@ function crewSlots(slots, crew) {
 // funneled far-south zone, the offered pool is funneled exactly as the estimate page's (funnelOfferPool).
 // Per truck (GATE_MULTI_TECH_CONFIRM, owner rule B) find-time's slots of a truck on another truck's zone
 // day go before any start is claimed (dropOtherTruckDays), so a start goes to the zone day's own truck.
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, crew, verifiedOnly }) {
+// Surfaces that never redeem offers through POST /api/booking/confirm run
+// their own auth/revalidation paths; omitting `slot_sig` blocks cross-surface
+// replay onto /api/booking/confirm.
+const NON_REDEEMABLE_OFFER_SURFACES = new Set([
+  'reschedule', 'reservice', 'inspection', 'commercial_first_visit', 'voice',
+]);
+
+function applySignedOfferPolicy(response, { mintSignedOffers, surface }) {
+  if (mintSignedOffers !== false && !NON_REDEEMABLE_OFFER_SURFACES.has(surface)) {
+    return response;
+  }
+  const omitSig = ({ slot_sig: _omitted, ...slot }) => slot;
+  return {
+    ...response,
+    slots: (response.slots || []).map(omitSig),
+    days: (response.days || []).map((day) => ({
+      ...day,
+      slots: (day.slots || []).map(omitSig),
+    })),
+  };
+}
+
+function shouldUseCapacityFanOut(noCustomerReads) {
+  return capacityEnabled() && !noCustomerReads;
+}
+
+function loadOfferFunnelIfAllowed({ noCustomerReads, slots, address, city, customerCity, dateFrom, dateTo, conn }) {
+  if (noCustomerReads || !slots?.length) return Promise.resolve(null);
+  return offerFunnelView({ address, city, customerCity, dateFrom, dateTo, conn });
+}
+
+function routeCheckSurfaceFor(surface, noCustomerReads) {
+  return noCustomerReads ? null : surface;
+}
+
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -1795,31 +1965,35 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // reads a fresh config row on every request — the exact offer/commit
   // parity break this predicate exists to prevent (push-audit P1 on #4663).
   await refreshCustomerBookingWindowConfig();
-  // Rain chips (GATE_BOOKING_RAIN_CHIPS): kick off ONE bounded office-point
-  // daily outlook so it overlaps the slot computation; stamped onto days/slots
-  // just before the return. Bounded + cached + fail-open in the service (null
-  // → nothing stamped, payload keeps today's exact shape); the extra .catch is
-  // belt-and-braces — weather decoration must never break or delay availability.
-  // `paidLookups: false` (availabilityForPin's read-only caller) reads no
-  // forecast at all: the service's backup is the paid Open-Meteo key.
-  const { isEnabled } = require('../config/feature-gates');
-  const rainOutlookPromise = paidLookups !== false && isEnabled('bookingRainChips')
+  // Rain chips: kick off ONE bounded office-point daily outlook so it overlaps
+  // the slot computation; stamped onto days/slots just before the return.
+  // Bounded + cached + fail-open in the service (null → nothing stamped); the
+  // extra .catch is belt-and-braces — weather decoration must never break or
+  // delay availability. `paidLookups: false` (availabilityForPin's read-only
+  // caller) reads no forecast at all: the service's backup is the paid
+  // Open-Meteo key.
+  const rainOutlookPromise = paidLookups !== false
     ? require('../services/weather-forecast')
       .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
       .catch(() => null)
     : null;
 
-  // Rain ranking (GATE_CUSTOMER_RAIN_RANK, dark): a tier per candidate just
-  // before the sort. The booking's rain fit and the forecast are read only
-  // once a candidate inside the next 3 dates exists. Today's order with the
-  // gate off, under the re-service profile, with `paidLookups: false` (no
-  // forecast, as for the rain chips above), or on any failure.
+  // Rain ranking: a tier per candidate just before the sort. The booking's
+  // rain fit and the forecast are read only once a candidate inside the next
+  // 3 dates exists. Today's order under the re-service profile, with
+  // `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
     serviceIdentity, serviceLabels, lat, lng, today, skip: paidLookups === false || reserviceRankIsActive(rankProfile), db,
   });
 
-  const candidateExpectedMinutes = await bookingExpectedMinutes(db, serviceKey, duration, serviceIdentity);
+  const candidateExpectedMinutes = await bookingExpectedMinutes(
+    db,
+    serviceKey,
+    duration,
+    serviceIdentity,
+    preferServiceIdentity,
+  );
   // Zone route days (GATE_ZONE_ROUTE_DAYS, owner ruling 2026-09-29): a
   // self-serve caller resolves the request's zone FROM COORDINATES (not city
   // text — 'North Venice' / 'Northport' are not in service_zones.cities) so
@@ -1901,6 +2075,8 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // availabilityForPin's read-only caller passes it (the hourly route check's slot-rule
     // decision); unset for every other caller = the shared allowance, as before.
     providerTravel: paidLookups,
+    // Practice line boundary: skip all `customers` joins/reads when true.
+    noCustomerReads: noCustomerReads === true,
     // An unreadable closed-day list (find-time's blackout read) throws for a caller that
     // counts openings (availabilityForPin `verifiedOnly`), as for the nightly dispatch
     // search; every other caller fails open (closed days offered), as before.
@@ -1938,7 +2114,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // gated (violatesTravelGap itself returns false when the gate is off);
     // the anchor load is no longer where that gate lives (GH codex #3803
     // r2 P2's dark-scan optimization is superseded by the shared loader).
-    const anchors = await loadPackingAnchors({ dateFrom: rangeFrom, dateTo: rangeTo, excludeServiceIds });
+    const anchors = await loadPackingAnchors({ dateFrom: rangeFrom, dateTo: rangeTo, excludeServiceIds, noCustomerReads: noCustomerReads === true });
     occupiedByDate = new Map();
     for (const anchor of anchors) {
       const row = {
@@ -1984,7 +2160,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // re-service profile live, a later technician whose ADJUSTED score is lower
   // (e.g. a packed day beating an empty one at the same start) displaces it,
   // so the empty-day penalty applies before this dedupe, not after.
-  const keepsFirstClaim = (existing) => Boolean(existing) && !reserviceRankActive;
+  const keepsFirstClaim = (existing, slot, startMin) => keepsClaimedSlot(existing, reserviceRankActive, slot, startMin);
   // Line map LIVE: a gap technician's slot never displaces the home technician's
   // at a date+start both have (rank 0 everywhere when the map is not in play).
   const claimedLineRank = new Map();
@@ -2043,12 +2219,13 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       // bookGapAdmits instead — the SAME rule createSelfBooking's commit
       // probe applies (bookClashesWaivable) — which waives ONLY the buffer
       // against the previous assigned committed stop, within grace.
+      const mirrorExpectedMinutes = capExpectedMinutesWithRamp(candidateExpectedMinutes, slot.ramp_extra_minutes, duration);
       const candidateEntity = {
-        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        startMin, endMin, lat, lng, windowMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       };
       if (dayOccupied && travelGapMirrorRefuses({ graceBuild, slot, slotGrace, candidateEntity, dayOccupied })) return;
       idleMinutes = idleMinutesAgainst(dayOccupied, startMin, endMin, {
-        lat, lng, durationMinutes: duration, expectedMinutes: candidateExpectedMinutes,
+        lat, lng, durationMinutes: duration, expectedMinutes: mirrorExpectedMinutes,
       });
     }
     const startTime = fmt(startMin);
@@ -2056,7 +2233,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     const key = `${slot.date}|${startTime}`;
     // result.slots is score-sorted, so the first candidate to claim a date+time
     // is the most route-efficient one — keep it (claimSlot: re-service profile).
-    if (keepsFirstClaim(candidateMap.get(key))) return;
+    if (keepsFirstClaim(candidateMap.get(key), slot, startMin)) return;
     const labels = dateLabels(slot.date);
     claimSlot(key, {
       date: slot.date,
@@ -2093,6 +2270,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       technician_id: slot.technician.id,
       rank: slot.rank,
       score: slot.score,
+      ...blockRankFields(slot, startMin),
       idle_minutes: idleMinutes,
       // Carried for the re-service rank profile's empty-day penalty
       // (reserviceAdjustedScore) — otherwise unused by any other caller.
@@ -2109,16 +2287,17 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
 
   // The far-south funnel's zone days (zoneFunnelAddress), read before the claims: per truck, a truck on another
   // truck's zone day never claims a start, so the zone truck keeps each start it has. Null = no funnel.
-  const offerFunnel = result.slots?.length
-    ? await offerFunnelView({ address: zoneFunnelAddress, city: zoneFunnelCity, customerCity: zoneFunnelCustomerCity, dateFrom: rangeFrom, dateTo: rangeTo, conn: db })
-    : null;
+  const offerFunnel = await loadOfferFunnelIfAllowed({
+    noCustomerReads, slots: result.slots, address: zoneFunnelAddress, city: zoneFunnelCity, customerCity: zoneFunnelCustomerCity,
+    dateFrom: rangeFrom, dateTo: rangeTo, conn: db,
+  });
   const findTimeSlots = dropOtherTruckDays(result.slots || [], offerFunnel || {}, (slot) => slot?.technician?.id);
   // A graced build never offers a slot whose simulated arrival delay is past
   // its grace (bookSlotGrace's -1): verifyArrivalCapacity would refuse it at
   // confirm. Ungraced builds pass every slot through untouched.
   const offerSlots = orderByLineRank(crewSlots(graceBuild ? findTimeSlots.filter((slot) => bookSlotGrace(graceBuild, slot) >= 0) : findTimeSlots, crew), lineRanking);
   for (const slot of offerSlots) {
-    if (capacityEnabled()) {
+    if (shouldUseCapacityFanOut(noCustomerReads)) {
       // Capacity evaluates each start against the whole route and live blocks.
       // Never synthesize additional hours from an otherwise empty route.
       addCandidate(slot, timeToMin(slot.start_time));
@@ -2178,7 +2357,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const stampedCandidates = (await rainRank.stamp([...candidateMap.values()])).sort(compareRankedSlots);
   // GATE_CUSTOMER_ROUTE_CHECK (customer-route-check.js): null with the gate
   // off or no surface named, and nothing below runs.
-  const routeCheck = routeCheckPlan({ surface, lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly });
+  const routeCheck = routeCheckPlan({ surface: routeCheckSurfaceFor(surface, noCustomerReads), lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly });
   // South-zone day funnel (GATE_SOUTH_ZONE_DAY_FUNNEL), opt-in per caller with the address text
   // (the lead assessment link): the pool narrows BEFORE the customer route check, as on the estimate page.
   const funneledCandidates = await funnelOfferPool(stampedCandidates, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
@@ -2260,14 +2439,14 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // rain_tier is internal ranking state too (customer-rain-rank.js); a
     // tier above 0 rides out as display_tier, which the picker sorts by
     // first (it re-sorts this list by nearby, then rank).
-    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withDisplayTier(slot, rain_tier)),
+    slots: curatedSlots.map(({ score, startTime24, endTime24, start, end, stops_that_day, rain_tier, ...slot }) => withVoiceAreaCue(withDisplayTier(slot, rain_tier), occupiedByDate, includeVoiceAreaCue)),
     days,
     nearby: days.some(d => d.nearby),
     total_feasible: totalFeasible,
     ...rankProfileFields,
   };
   detachVoiceRouteCheck(routeCheck, stampedCandidates);
-  return response;
+  return applySignedOfferPolicy(response, { mintSignedOffers, surface });
 }
 
 // The /book funnel's default offer window — anchored to ET calendar days so it
@@ -2275,7 +2454,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
 // horizon a caller-supplied range is clamped to.
 function bookingOfferWindow(config, today) {
   return {
-    minDate: etDateString(addETDays(today, config.advance_days_min ?? 1)),
+    minDate: etDateString(addETDays(today, config.advance_days_min ?? 0)),
     maxDate: etDateString(addETDays(today, MAX_BOOKING_HORIZON_DAYS)),
     defaultTo: etDateString(addETDays(today, config.advance_days_max ?? 14)),
   };
@@ -2418,15 +2597,43 @@ async function availabilityForPin({ lat, lng, serviceKey, internal = false, paid
   });
 }
 
+function hasInvalidDateRange(dateFrom, dateTo) {
+  if (dateFrom !== undefined && (typeof dateFrom !== 'string' || !validCalendarDate(dateFrom))) return true;
+  if (dateTo !== undefined && (typeof dateTo !== 'string' || !validCalendarDate(dateTo))) return true;
+  return false;
+}
+
+function requireSelfBookingEnabled(req, res, next) {
+  const { isEnabled } = require('../config/feature-gates');
+  if (!isEnabled('selfBooking')) {
+    return res.status(503).json({ error: 'Self-scheduling coming soon' });
+  }
+  return next();
+}
+
+function validateAvailabilityDateRange(req, res, next) {
+  const { date_from, date_to } = req.query;
+  if (hasInvalidDateRange(date_from, date_to)) {
+    return res.status(400).json({ error: 'date_from and date_to must be YYYY-MM-DD' });
+  }
+  return next();
+}
+
+const availabilityLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  keyGenerator: unauthenticatedAuthLimitKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many availability checks — please try again later.' },
+});
+
 // GET /api/booking/availability
 //   query: lat, lng, address, city, state, zip, unit, estimate_id,
 //          service_type, duration_minutes, date_from, date_to
-router.get('/availability', async (req, res, next) => {
+router.get('/availability', requireSelfBookingEnabled, availabilityLimiter, validateAvailabilityDateRange, async (req, res, next) => {
   try {
     const { isEnabled } = require('../config/feature-gates');
-    if (!isEnabled('selfBooking')) {
-      return res.status(503).json({ error: 'Self-scheduling coming soon' });
-    }
 
     const {
       lat, lng, address, city, state, zip, unit, estimate_id,
@@ -2435,7 +2642,7 @@ router.get('/availability', async (req, res, next) => {
     } = req.query;
 
     const config = (await db('booking_config').first()) || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       slot_duration_minutes: 60,
       day_start: '08:00', day_end: '18:00',
       max_self_books_per_day: 3,
@@ -2553,7 +2760,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
     if (cleanQuery.length > 500) return res.status(400).json({ error: 'query too long' });
 
     const config = (await db('booking_config').first()) || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       slot_duration_minutes: 60,
       day_start: '08:00', day_end: '18:00',
       max_self_books_per_day: 3,
@@ -2577,7 +2784,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
     const { parseWhen, summarizeWindow } = require('../services/scheduling/parse-when');
     const when = await parseWhen(cleanQuery, {
       now: today,
-      minDaysOut: config.advance_days_min ?? 1,
+      minDaysOut: config.advance_days_min ?? 0,
       maxDaysOut: MAX_BOOKING_HORIZON_DAYS,
       defaultWindowDays: config.advance_days_max ?? 14,
     });
@@ -2705,6 +2912,19 @@ const ADDRESS_UNVERIFIED_REFUSAL = () => ({
   code: 'ADDRESS_UNVERIFIED',
   error: 'County records could not confirm this house number. Our office will verify the address with you before scheduling.',
 });
+
+// Every self-booked visit anchors to the customer's saved property when it has
+// exactly one active property (never guessed on multi-property accounts, and
+// never overriding a stamp that already carries a property or its own street).
+// Without this the visit lands with a blank property_id and stays invisible to
+// property-keyed routing/hygiene until a human links it.
+async function selfBookingPropertyId(trx, { customerId, sourceEstimateId, stamp }) {
+  if (!(await trx.schema.hasColumn('scheduled_services', 'property_id'))) return null;
+  const target = { customer_id: customerId, source_estimate_id: sourceEstimateId || null, ...(stamp || {}) };
+  const cols = { property_id: true, source_estimate_id: true, service_address_line1: true };
+  await require('../services/customer-properties').anchorSoleProperty(target, cols, trx);
+  return target.property_id || null;
+}
 
 async function createSelfBooking(payload = {}) {
     const {
@@ -3108,7 +3328,11 @@ async function createSelfBooking(payload = {}) {
       }
     }
 
-    const phoneDigits = new_customer?.phone ? String(new_customer.phone).replace(/\D/g, '') : '';
+    const rawSubmittedPhone = new_customer?.phone ? String(new_customer.phone).trim() : '';
+    const phoneDigits = rawSubmittedPhone ? rawSubmittedPhone.replace(/\D/g, '') : '';
+    if (rawSubmittedPhone && !normalizeUsPhoneLast10(rawSubmittedPhone)) {
+      return { ok: false, status: 400, error: 'Please enter a valid 10-digit US phone number.' };
+    }
     // Customer-less draft replay recovery — GATE-INDEPENDENT (Codex #3500):
     // when the quote's customer mirror failed, the first signed booking
     // created the customer and consumed the draft; an identical retry must
@@ -3132,59 +3356,22 @@ async function createSelfBooking(payload = {}) {
             // slot tuple must not resolve someone else's identity and pull
             // their confirmation/notes/card URL through the replay. The
             // SUBMITTED contact must match the consuming booking's
-            // customer (same last-10-phone / email rule as
-            // bindGateEstimate) before the replay identity is assigned.
+            // customer (exact validated NANP digits / email) before the
+            // replay identity is assigned.
             const consumedCust = await db('customers')
               .where({ id: consumed.customer_id })
               .first('phone', 'email');
-            const last10 = (v) => {
-              const digits = String(v || '').replace(/\D/g, '');
-              return digits.length >= 10 ? digits.slice(-10) : '';
-            };
-            const submitted10 = last10(new_customer?.phone);
-            const submittedEmail = String(new_customer?.email || '').trim().toLowerCase();
-            const contactMatches = submitted10
-              ? submitted10 === last10(consumedCust?.phone)
-              : (!!submittedEmail
-                && submittedEmail === String(consumedCust?.email || '').trim().toLowerCase());
-            if (contactMatches) custId = consumed.customer_id;
+            if (consumedHandoffContactMatches(new_customer, consumedCust)) custId = consumed.customer_id;
           }
         }
       } catch (err) {
         logger.warn(`[booking:confirm] consumed-handoff customer recovery failed (continuing): ${err.message}`);
       }
     }
-    if (!custId && phoneDigits) {
-      const existing = await db('customers')
-        .whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') = ?", [phoneDigits])
-        .where(function () {
-          this.whereNull('deleted_at');
-        })
-        .andWhere(function () {
-          this.whereNull('active').orWhere('active', true);
-        })
-        .first();
-      if (existing) {
-        if (!customer_id) {
-          // NOTE: a new_customer double-submit retry lands here (the first
-          // attempt created the profile) and gets this 409 rather than an
-          // idempotent replay — deliberately. Phone + date + start time is
-          // NOT proof of identity on a public route; replaying the booking
-          // row + confirmation code here would let anyone with a
-          // customer's phone number probe slots and harvest booking
-          // details. The in-transaction replay guard still covers callers
-          // that proved identity (customer_id / estimate token).
-          return { ok: false, status: 409, error: 'This phone number is already on file. Please verify the customer profile before booking.' };
-        }
-        if (String(existing.id) !== String(customer_id)) {
-          return { ok: false, status: 400, error: 'Customer lookup mismatch' };
-        }
-        custId = existing.id;
-        // Phone + customer_id resolves the BOOKING, but is knowledge, not
-        // possession: the id comes from the public address lookup and the
-        // phone can be typed by anyone who knows it. Not enough to WRITE a
-        // unit onto the record — only token-proven estimate paths backfill.
-      }
+    if (!custId && rawSubmittedPhone) {
+      const phoneMatch = await resolveSelfBookingPhoneOwner(rawSubmittedPhone, customer_id);
+      if (phoneMatch.error) return phoneMatch.error;
+      if (phoneMatch.custId) custId = phoneMatch.custId;
     }
 
     if (customer_id && !custId && !phoneDigits && !estimate_id) {
@@ -3433,8 +3620,9 @@ async function createSelfBooking(payload = {}) {
       const account = await ensureCustomerAccount(db, {
         firstName: new_customer.first_name,
         lastName: new_customer.last_name || '',
-        phone: phoneDigits,
+        phone: normalizeUsPhoneLast10(rawSubmittedPhone) || phoneDigits,
         email: new_customer.email || null,
+        exactUsPhone: true,
       });
       // Only an account this request PROVABLY minted (the helper's explicit
       // flag) is ever rolled back — never an existing profile-less account
@@ -4593,6 +4781,9 @@ async function createSelfBooking(payload = {}) {
           // Same credit buildBookingAvailability offered this window under.
           // expectedIdentity: consultation page only (#4737 r1 P2).
           expectedMinutes: await bookingExpectedMinutes(trx, serviceKey, duration, callbackVisit?.expectedIdentity || null),
+          allowArrivalGrace: true,
+          serviceType: resolvedServiceType,
+          isCallback: Boolean(callbackVisit),
         },
       });
       // GATE_BOOK_ARRIVAL_GRACE: waive ONLY the graced offer's previous-side
@@ -4694,6 +4885,9 @@ async function createSelfBooking(payload = {}) {
         err.code = 'SLOT_TAKEN';
         throw err;
       }
+      const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
+        customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
+      });
       const [scheduledRow] = await trx('scheduled_services').insert({
         // A geocoded fallback has no customer pin to inherit. Persist the
         // exact checked pair and its address on THIS visit, not the profile.
@@ -4703,6 +4897,7 @@ async function createSelfBooking(payload = {}) {
           ? { source_estimate_generation: sourceEstimateGeneration }
           : {}),
         customer_id: custId,
+        ...(selfBookingPropertyAnchor ? { property_id: selfBookingPropertyAnchor } : {}),
         technician_id: technician_id || null,
         scheduled_date: slotDateStr,
         window_start: slot_start,
@@ -4949,6 +5144,7 @@ async function createSelfBooking(payload = {}) {
     // map would pick beside the one saved. Post-commit, never awaited, never throws;
     // gate off = returns at once. A double-submit replay has no serviceRow: no row.
     if (txResult?.serviceRow) {
+      invalidateEstimateSlotCaches();
       const row = txResult.serviceRow;
       void require('../services/scheduling/line-technician').recordLinePickShadow({
         source: 'book', scheduledServiceId: row.id, customerId: row.customer_id, date: row.scheduled_date,
@@ -7040,6 +7236,246 @@ const captureIntentHourlyLimiter = rateLimit({
 // estimate follow-up lane). admin-manual-booking-resend = admin estimate resend.
 const RECOVERY_SKIP_SOURCES = new Set(['admin-manual-booking-resend']);
 
+function customerContactMatchesCapture(customer, { submittedPhone, submittedEmail } = {}) {
+  if (!customer) return false;
+  const custPhone10 = normalizeUsPhoneLast10(customer.phone);
+  const subPhone10 = normalizeUsPhoneLast10(submittedPhone);
+  if (!custPhone10 || !subPhone10 || custPhone10 !== subPhone10) return false;
+  const subEmail = String(submittedEmail || '').trim().toLowerCase();
+  if (subEmail) {
+    const custEmail = String(customer.email || '').trim().toLowerCase();
+    if (!custEmail || subEmail !== custEmail) return false;
+  }
+  return true;
+}
+
+function bearerCustomerEligibleForBareRecovery(customer, { submittedPhone, submittedEmail } = {}) {
+  if (!customer || customer.deleted_at || customer.active === false) return false;
+  if (PRE_CUSTOMER_PIPELINE_STAGES.has(String(customer.pipeline_stage || ''))) return false;
+  return customerContactMatchesCapture(customer, { submittedPhone, submittedEmail });
+}
+
+async function handoffDraftDisallowsRecovery(handoffId, { submittedPhone, submittedEmail } = {}) {
+  try {
+    const draft = await db('estimates').where({ id: handoffId }).first(
+      'id', 'customer_id', 'source', 'status', 'archived_at', 'expires_at',
+      'customer_phone', 'customer_email', 'estimate_data',
+    );
+    if (!draft) return { disallowed: true, draftIneligible: true };
+    const hasDraftMeta = draft.source !== undefined || draft.status !== undefined
+      || draft.archived_at !== undefined || draft.expires_at !== undefined;
+    const { wizardDraftSelfServeBookable } = require('../services/booking-pay-at-visit');
+    const expired = Boolean(draft.expires_at && new Date(draft.expires_at) <= new Date());
+    if (hasDraftMeta && (expired || !wizardDraftSelfServeBookable(draft))) {
+      return { disallowed: true, draftIneligible: true };
+    }
+    const linkedCustomer = draft.customer_id
+      ? await db('customers').where({ id: draft.customer_id }).first('phone', 'email')
+      : null;
+    if (draft.customer_phone === undefined && linkedCustomer?.phone === undefined) {
+      return { disallowed: false, draftIneligible: false };
+    }
+    const contact = {
+      phone: draft.customer_phone || linkedCustomer?.phone,
+      email: draft.customer_email || linkedCustomer?.email,
+    };
+    if (!customerContactMatchesCapture(contact, { submittedPhone, submittedEmail })) {
+      return { disallowed: true, draftIneligible: false };
+    }
+    return { disallowed: false, draftIneligible: false };
+  } catch (err) {
+    logger.warn(`[booking:capture-intent] draft eligibility check failed — staging suppressed: ${err.message}`);
+    return { disallowed: true, draftIneligible: false };
+  }
+}
+
+// When GATE_BOOKING_CUSTOMERS_ONLY is enabled without an estimate handoff,
+// bare /capture-intent requests require both an active, established portal
+// customer bearer AND submitted phone/email matching that verified customer.
+async function bareCustomersOnlyCaptureState(req, isEnabled, { submittedPhone, submittedEmail } = {}) {
+  if (!isEnabled('bookingCustomersOnly')) return { suppressed: false, bearerCustomerId: null };
+  try {
+    const { resolveBearerCustomer } = require('../middleware/auth');
+    const customer = await resolveBearerCustomer(req);
+    if (!customer) return { suppressed: true, bearerCustomerId: null };
+    return {
+      suppressed: !bearerCustomerEligibleForBareRecovery(customer, { submittedPhone, submittedEmail }),
+      bearerCustomerId: customer.id,
+    };
+  } catch (err) {
+    logger.warn(`[booking:capture-intent] bearer check failed — staging suppressed: ${err.message}`);
+    return { suppressed: true, bearerCustomerId: null };
+  }
+}
+
+// Suppress recovery SMS/email staging while GATE_BOOKING_CUSTOMERS_ONLY is on
+// for (a) established or contact-mismatched/ineligible quote-wizard drafts and
+// (b) bare captures lacking an active established customer bearer + matching contact.
+async function resolveCaptureIntentSuppression(req, { isEnabled, handoffVerified, handoffId, submittedPhone, submittedEmail }) {
+  if (!isEnabled('bookingCustomersOnly')) return { suppressed: false, bearerCustomerId: null };
+  if (handoffVerified) {
+    let linked = false;
+    try {
+      linked = await establishedContactLinkedDraft(db, handoffId);
+    } catch (linkErr) {
+      logger.warn(`[booking:capture-intent] contact-link check failed — staging suppressed: ${linkErr.message}`);
+      linked = true;
+    }
+    if (linked) {
+      await suppressRecoveryIntents(db, { pricingEstimateId: handoffId }).catch((supErr) => {
+        logger.warn(`[booking:capture-intent] recovery-intent suppression failed: ${supErr.code || supErr.name || 'error'}`);
+      });
+      return { suppressed: true, bearerCustomerId: null, handoffContactMismatch: false };
+    }
+    const { disallowed, draftIneligible } = await handoffDraftDisallowsRecovery(handoffId, { submittedPhone, submittedEmail });
+    if (draftIneligible) {
+      await suppressRecoveryIntents(db, { pricingEstimateId: handoffId }).catch((supErr) => {
+        logger.warn(`[booking:capture-intent] recovery-intent suppression failed: ${supErr.code || supErr.name || 'error'}`);
+      });
+    }
+    return { suppressed: disallowed, bearerCustomerId: null, handoffContactMismatch: disallowed && !draftIneligible };
+  }
+  const bareState = await bareCustomersOnlyCaptureState(req, isEnabled, { submittedPhone, submittedEmail });
+  return { ...bareState, handoffContactMismatch: false };
+}
+
+async function lockHandoffSession(trx, pricingEstimateId, sessionId) {
+  if (!pricingEstimateId || !sessionId) return;
+  await trx.raw(
+    "SELECT pg_advisory_xact_lock(hashtext('booking-handoff-session'), hashtext(?::text))",
+    [`${pricingEstimateId}:${sessionId}`],
+  );
+}
+
+function scopeIntentWatermarkFilter(q, { sessionId, bearerCustomerId, pricingEstimateId }) {
+  if (bearerCustomerId) return q.where({ session_id: sessionId, customer_id: bearerCustomerId });
+  return q.where({ session_id: sessionId, pricing_estimate_id: pricingEstimateId });
+}
+
+async function hasNewerSessionIntent(conn, { sessionId, bearerCustomerId, pricingEstimateId, clientTs }) {
+  if (!sessionId || clientTs == null || (!bearerCustomerId && !pricingEstimateId)) return false;
+  const q = scopeIntentWatermarkFilter(
+    conn('booking_intents').whereNull('converted_at').where('capture_client_ts', '>', clientTs),
+    { sessionId, bearerCustomerId, pricingEstimateId },
+  );
+  return Boolean(await q.first('id'));
+}
+
+async function retireSupersededSessionIntent(trx, {
+  sessionId, bearerCustomerId = null, pricingEstimateId = null, clientTs, watermarkRow = null,
+}) {
+  if (!sessionId || (!bearerCustomerId && !pricingEstimateId)) return { stale: false };
+  const scope = { sessionId, bearerCustomerId, pricingEstimateId };
+  if (await hasNewerSessionIntent(trx, { ...scope, clientTs })) return { stale: true };
+  const tsPayload = clientTs != null ? { capture_client_ts: clientTs } : {};
+  const retireQ = scopeIntentWatermarkFilter(
+    trx('booking_intents').where({ suppressed: false }).whereNull('converted_at'),
+    scope,
+  );
+  if (clientTs != null) {
+    retireQ.where((sub) => sub.whereNull('capture_client_ts').orWhere('capture_client_ts', '<=', clientTs));
+  }
+  const retired = await retireQ.update({ suppressed: true, ...tsPayload, updated_at: trx.fn.now() });
+  if (retired === 0 && clientTs != null) {
+    const bumpQ = scopeIntentWatermarkFilter(
+      trx('booking_intents').where({ suppressed: true }).whereNull('converted_at')
+        .where((sub) => sub.whereNull('capture_client_ts').orWhere('capture_client_ts', '<=', clientTs)),
+      scope,
+    );
+    const bumped = await bumpQ.update({ ...tsPayload, updated_at: trx.fn.now() });
+    if (bumped === 0 && watermarkRow) {
+      await trx('booking_intents').insert({ ...watermarkRow, suppressed: true });
+    }
+  }
+  return { stale: false };
+}
+
+async function applyHandoffSessionWatermark(conn, {
+  handoffVerified, linkedEstablished, sessionId, pricingEstimateId, clientTs,
+}) {
+  if (!handoffVerified || !pricingEstimateId || !sessionId) return { stale: false };
+  if (linkedEstablished) {
+    return retireSupersededSessionIntent(conn, { sessionId, pricingEstimateId, clientTs });
+  }
+  if (await hasNewerSessionIntent(conn, { sessionId, pricingEstimateId, clientTs })) {
+    return { stale: true };
+  }
+  return { stale: false };
+}
+
+async function lockCustomerOwnerInTx(trx, initialCandidateId, resolveCustomerId) {
+  await lockCustomerComms(trx, initialCandidateId);
+  const heldKeys = new Set([String(initialCandidateId)]);
+  let ownerId = await resolveCustomerId();
+  for (let hop = 0; ownerId && !heldKeys.has(String(ownerId)); hop += 1) {
+    if (hop >= 4) {
+      // Degenerate ping-pong backstop: fail closed like a lookup
+      // error rather than writing under an unheld owner.
+      throw new Error('customer owner still moving under the comms fence (merge-undo churn)');
+    }
+    await lockCustomerComms(trx, ownerId);
+    heldKeys.add(String(ownerId));
+    ownerId = await resolveCustomerId();
+  }
+  return ownerId;
+}
+
+async function writeNonBearerIntent({
+  handoffVerified, linkedEstablished, handoffId, sessionId, clientTs,
+  row, resolveCustomerId, resolveOpenIntent, writeIntent,
+}) {
+  const serializeHandoff = Boolean(handoffVerified && handoffId && sessionId);
+  const candidateId = serializeHandoff ? null : await resolveCustomerId();
+  if (!serializeHandoff && !candidateId) {
+    row.customer_id = null;
+    return writeIntent(db, await resolveOpenIntent(db));
+  }
+  return db.transaction(async (trx) => {
+    if (serializeHandoff) await lockHandoffSession(trx, handoffId, sessionId);
+    const firstOwner = serializeHandoff ? await resolveCustomerId() : candidateId;
+    const ownerId = firstOwner ? await lockCustomerOwnerInTx(trx, firstOwner, resolveCustomerId) : null;
+    const wm = await applyHandoffSessionWatermark(trx, {
+      handoffVerified, linkedEstablished, sessionId, pricingEstimateId: handoffId, clientTs,
+    });
+    if (wm.stale) return { ok: true, stale: true };
+    row.customer_id = ownerId;
+    return writeIntent(trx, await resolveOpenIntent(trx));
+  });
+}
+
+async function writeBearerSerializedIntent({
+  trx, bearerCustomerId, sessionId, clientTs, submittedPhone, submittedEmail,
+  row, initialSuppressed, findOpenIntent, writeIntent,
+}) {
+  await lockCustomerComms(trx, bearerCustomerId);
+  const freshCustomer = await trx('customers')
+    .where({ id: bearerCustomerId })
+    .whereNull('deleted_at')
+    .first('id', 'active', 'pipeline_stage', 'phone', 'email');
+  const finalSuppressed = freshCustomer
+    ? !bearerCustomerEligibleForBareRecovery(freshCustomer, { submittedPhone, submittedEmail })
+    : true;
+  if (!(finalSuppressed || initialSuppressed)) {
+    if (await hasNewerSessionIntent(trx, { sessionId, bearerCustomerId, clientTs })) {
+      return { ok: true, stale: true };
+    }
+  } else {
+    const { stale } = await retireSupersededSessionIntent(trx, {
+      sessionId, bearerCustomerId, clientTs,
+    });
+    if (stale) return { ok: true, stale: true };
+  }
+  const writeRow = { ...row, customer_id: bearerCustomerId };
+  if (finalSuppressed || initialSuppressed) writeRow.suppressed = true;
+  else delete writeRow.suppressed;
+  return writeIntent(
+    trx,
+    await findOpenIntent(trx, Boolean(writeRow.suppressed), bearerCustomerId),
+    writeRow,
+    bearerCustomerId,
+  );
+}
+
 // POST /api/booking/capture-intent — partial capture of a high-intent /book
 // visitor (entered contact + picked a slot, hasn't confirmed yet) so the
 // abandoned-booking recovery cron can follow up if they never finish. One OPEN
@@ -7133,20 +7569,13 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
     // customer" (Codex r3 P2). A lookup error fails closed the same way
     // (suppressed row, ordinary response). Gate off: the flow still books, so
     // recovery is untouched.
-    let linkedEstablished = false;
-    if (handoffVerified && isEnabled('bookingCustomersOnly')) {
-      try {
-        linkedEstablished = await establishedContactLinkedDraft(db, handoffId);
-      } catch (linkErr) {
-        logger.warn(`[booking:capture-intent] contact-link check failed — staging suppressed: ${linkErr.message}`);
-        linkedEstablished = true;
-      }
-      if (linkedEstablished) {
-        await suppressRecoveryIntents(db, { pricingEstimateId: handoffId }).catch((supErr) => {
-          logger.warn(`[booking:capture-intent] recovery-intent suppression failed: ${supErr.code || supErr.name || 'error'}`);
-        });
-      }
-    }
+    const { suppressed: linkedEstablished, bearerCustomerId, handoffContactMismatch } = await resolveCaptureIntentSuppression(req, {
+      isEnabled,
+      handoffVerified,
+      handoffId,
+      submittedPhone: nc.phone || b.phone,
+      submittedEmail: nc.email || b.email,
+    });
     const row = {
       pricing_estimate_id: handoffVerified ? handoffId : null,
       pricing_estimate_token: handoffVerified ? handoffToken : null,
@@ -7186,6 +7615,28 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
 
     const tenMatch = (q) => q.whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [ten]);
 
+    const retireEarlySuppression = async (trx) => {
+      if (bearerCustomerId) await lockCustomerComms(trx, bearerCustomerId);
+      else await lockHandoffSession(trx, handoffId, sessionId);
+      const watermarkRow = bearerCustomerId ? { ...row, customer_id: bearerCustomerId, suppressed: true } : row;
+      await retireSupersededSessionIntent(trx, {
+        sessionId,
+        bearerCustomerId,
+        pricingEstimateId: handoffVerified ? handoffId : null,
+        clientTs,
+        watermarkRow,
+      });
+    };
+
+    const finishEarly = async (reason) => {
+      if (linkedEstablished && sessionId && (bearerCustomerId || (handoffVerified && handoffId && handoffContactMismatch))) {
+        await db.transaction(retireEarlySuppression).catch((retErr) => {
+          logger.warn(`[booking:capture-intent] early-exit retire failed: ${retErr.message}`);
+        });
+      }
+      return accepted(reason);
+    };
+
     // Already booked → nothing to recover. Check BOTH a recently-converted intent
     // AND a recent self_booked_appointment for the phone: a fire-and-forget
     // capture fired on the Confirm click can land AFTER /booking/confirm committed
@@ -7194,14 +7645,14 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
     // yet" nudge for a booking that already succeeded.
     const booked = await tenMatch(db('booking_intents').whereNotNull('converted_at')
       .where('converted_at', '>', new Date(Date.now() - 24 * 3600000))).first('id');
-    if (booked) return accepted('already_booked');
+    if (booked) return finishEarly('already_booked');
     const recentBooking = await db('self_booked_appointments as sba')
       .leftJoin('customers as c', 'sba.customer_id', 'c.id')
       .whereRaw("RIGHT(regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [ten])
       .where('sba.created_at', '>', new Date(Date.now() - 6 * 3600000))
       .whereNot('sba.status', 'cancelled')
       .first('sba.id');
-    if (recentBooking) return accepted('already_booked');
+    if (recentBooking) return finishEarly('already_booked');
 
     // Revalidate the SUBMITTED booking context server-side. The IP-bound token
     // proves the caller fetched availability, but not for THIS slot — so confirm
@@ -7212,7 +7663,7 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
     try {
       const { lat, lng } = await resolveBookingCoords({ lat: row.lat, lng: row.lng, address: row.address_line1, city: row.city });
       if (!lat || !lng || !row.slot_date || !row.slot_start) {
-        return accepted('unverified_slot');
+        return finishEarly('unverified_slot');
       }
       const cfg = (await db('booking_config').first()) || {};
       // Codex r5 P2 #5 — thread the same funnel identity /availability
@@ -7244,12 +7695,12 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
       const day = (avail.days || []).find((d) => String(d.date).slice(0, 10) === row.slot_date);
       const offered = !!day && Array.isArray(day.slots)
         && day.slots.some((s) => String(s.start_time).slice(0, 5) === String(row.slot_start).slice(0, 5));
-      if (!offered) return accepted('slot_unavailable');
+      if (!offered) return finishEarly('slot_unavailable');
       row.lat = lat;
       row.lng = lng;
     } catch (e) {
       logger.warn(`[booking:capture-intent] slot revalidation failed: ${e.message}`);
-      return accepted('unverified');
+      return finishEarly('unverified');
     }
 
     // Resolve an existing customer by phone so a recovery send to a known customer
@@ -7266,29 +7717,33 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
     // one — so a corrected phone (after a mistyped first attempt) updates the SAME
     // row instead of orphaning the wrong number as its own recovery-eligible
     // intent. Fall back to the phone match for older clients with no session id.
-    const resolveOpenIntent = async (conn) => {
+    const resolveOpenIntent = async (conn, suppressedFlag = linkedEstablished, scopedCustomerId = null) => {
       let found = null;
       if (sessionId) {
-        found = await conn('booking_intents').where({ session_id: sessionId })
-          .whereNull('converted_at').where('suppressed', linkedEstablished)
-          .orderBy('captured_at', 'desc').first('id');
+        const sq = conn('booking_intents').where({ session_id: sessionId })
+          .whereNull('converted_at').where('suppressed', suppressedFlag);
+        if (scopedCustomerId) sq.where({ customer_id: scopedCustomerId });
+        found = await sq.orderBy('captured_at', 'desc').first('id');
       }
       if (!found) {
-        found = await tenMatch(conn('booking_intents').whereNull('converted_at').where('suppressed', linkedEstablished))
-          .orderBy('captured_at', 'desc').first('id');
+        const pq = scopedCustomerId
+          ? tenMatch(conn('booking_intents').whereNull('converted_at').where('suppressed', suppressedFlag).where({ customer_id: scopedCustomerId }))
+          : tenMatch(conn('booking_intents').whereNull('converted_at').where('suppressed', linkedEstablished));
+        found = await pq.orderBy('captured_at', 'desc').first('id');
       }
       return found;
     };
-    const writeIntent = async (conn, open) => {
+    const writeIntent = async (conn, open, targetRow = row, scopedCustomerId = null) => {
       if (open) {
         // Guard against a stale capture overwriting corrected contact: only apply if
         // this request's client timestamp is >= the stored one (or either is absent).
         const upd = conn('booking_intents').where({ id: open.id });
+        if (scopedCustomerId) upd.where({ customer_id: scopedCustomerId });
         if (clientTs != null) upd.where((q) => q.whereNull('capture_client_ts').orWhere('capture_client_ts', '<=', clientTs));
-        const affected = await upd.update(row);
+        const affected = await upd.update(targetRow);
         return { ok: true, intent_id: open.id, updated: affected === 1, stale: affected === 0 };
       }
-      const [created] = await conn('booking_intents').insert(row).returning('id');
+      const [created] = await conn('booking_intents').insert(targetRow).returning('id');
       return { ok: true, intent_id: created?.id || created, created: true };
     };
     // Customer-linked captures serialize against an in-flight customer-merge
@@ -7315,28 +7770,30 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
     // lock with it — it is recipient state too.
     let result;
     try {
-      const candidateId = await resolveCustomerId();
-      if (!candidateId) {
-        row.customer_id = null;
-        result = await writeIntent(db, await resolveOpenIntent(db));
+      if (bearerCustomerId) {
+        result = await db.transaction((trx) => writeBearerSerializedIntent({
+          trx,
+          bearerCustomerId,
+          sessionId,
+          clientTs,
+          submittedPhone: nc.phone || b.phone,
+          submittedEmail: nc.email || b.email,
+          row,
+          initialSuppressed: linkedEstablished,
+          findOpenIntent: resolveOpenIntent,
+          writeIntent,
+        }));
       } else {
-        result = await db.transaction(async (trx) => {
-          const lockKey = async (id) => lockCustomerComms(trx, id);
-          await lockKey(candidateId);
-          const heldKeys = new Set([String(candidateId)]);
-          let ownerId = await resolveCustomerId();
-          for (let hop = 0; ownerId && !heldKeys.has(String(ownerId)); hop += 1) {
-            if (hop >= 4) {
-              // Degenerate ping-pong backstop: fail closed like a lookup
-              // error rather than writing under an unheld owner.
-              throw new Error('customer owner still moving under the comms fence (merge-undo churn)');
-            }
-            await lockKey(ownerId);
-            heldKeys.add(String(ownerId));
-            ownerId = await resolveCustomerId();
-          }
-          row.customer_id = ownerId;
-          return writeIntent(trx, await resolveOpenIntent(trx));
+        result = await writeNonBearerIntent({
+          handoffVerified,
+          linkedEstablished,
+          handoffId,
+          sessionId,
+          clientTs,
+          row,
+          resolveCustomerId,
+          resolveOpenIntent,
+          writeIntent,
         });
       }
     } catch (e) {
@@ -7445,12 +7902,15 @@ router.post('/preferred-time', ...preferredTimePreParserGuard, preferredTimeLimi
   }
 });
 
-// GET /api/booking/sources — aggregate by source (for admin dashboard / intelligence bar)
-router.get('/sources', async (req, res, next) => {
+// GET /api/booking/sources — aggregate by source (admin dashboard / intelligence bar)
+router.get('/sources', adminAuthenticate, requireAdmin, async (req, res, next) => {
   try {
-    const { days = 30 } = req.query;
-    const since = new Date();
-    since.setDate(since.getDate() - parseInt(days));
+    const rawDays = req.query.days;
+    const days = rawDays === undefined || rawDays === '' ? 30 : Number(rawDays);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      return res.status(400).json({ error: 'days must be an integer between 1 and 365' });
+    }
+    const since = addETDaysAtWallClock(new Date(), -days);
     const rows = await db('self_booked_appointments')
       .where('created_at', '>=', since)
       .whereNot('status', 'cancelled')
@@ -7458,7 +7918,7 @@ router.get('/sources', async (req, res, next) => {
       .count('* as count')
       .groupBy('source')
       .orderBy('count', 'desc');
-    res.json({ since: since.toISOString().split('T')[0], sources: rows });
+    res.json({ since: etDateString(since), sources: rows });
   } catch (err) { next(err); }
 });
 
@@ -7549,8 +8009,7 @@ module.exports._internals = {
   bookingOfferLocationKey,
   idleMinutesAgainst,
   BOOKING_FUNNEL_SERVICE_DURATIONS,
-  // Re-service rank profile (GATE_RESERVICE_RANK_AFTER_NEW) primitives,
-  // exported for direct unit coverage.
+  // Re-service rank profile primitives, exported for direct unit coverage.
   compareRankedSlots,
   curateSlots,
   reserviceAdjustedScore,
@@ -7562,6 +8021,7 @@ module.exports._internals = {
   applyReserviceProfile,
   businessDayHorizonEnd,
   NEARBY_DETOUR_MINUTES,
+  withVoiceAreaCue,
   RESERVICE_EMPTY_DAY_PENALTY_MINUTES,
   RESERVICE_IDLE_WEIGHT,
   RESERVICE_LATENCY_BUSINESS_DAYS,

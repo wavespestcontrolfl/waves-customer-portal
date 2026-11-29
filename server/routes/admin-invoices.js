@@ -14,7 +14,7 @@ const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkout
 const logger = require('../services/logger');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('../services/short-url');
-const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, visitRefusesSettlement, isStaleClaimReviewHold } = require('../services/invoice-helpers');
+const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCustomer, visitRefusesSettlement, isStaleClaimReviewHold } = require('../services/invoice-helpers');
 const CustomerCredit = require('../services/customer-credit');
 const PaymentPlans = require('../services/payment-plans');
 const { generateInvoiceSummary, generateThankYouMessage } = require('../services/invoice-ai-summary');
@@ -932,8 +932,43 @@ router.get('/:id/recipients', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const TECH_SAFE_INVOICE_KEYS = [
+  'id', 'customer_id', 'scheduled_service_id', 'invoice_number', 'title', 'status',
+  'subtotal', 'tax', 'tax_rate', 'tax_amount', 'total', 'amount_paid', 'balance_due',
+  'service_date', 'due_date', 'paid_at', 'created_at', 'updated_at', 'payment_method',
+];
+const TECH_SAFE_CUSTOMER_KEYS = [
+  'first_name', 'last_name', 'phone', 'email',
+];
+const TECH_SAFE_VISIT_CUSTOMER_KEYS = [
+  ...TECH_SAFE_CUSTOMER_KEYS, 'address_line1', 'city', 'state', 'zip',
+];
+
+function pickAllowedFields(source, keys) {
+  const out = {};
+  for (const key of keys) {
+    if (key in source) out[key] = source[key];
+  }
+  return out;
+}
+
+// Explicit field-checkout allowlist for technician single-invoice reads so
+// permanent public bearer tokens, third-party payer snapshots (AP email /
+// address), annual-prepay plan pricing (monthlyRate / prepayAmount), saved
+// card metadata, discounts, credits, and office notes can never leak.
+// Only visit-bound invoices include the service customer's address fields;
+// customer-level prepay invoices omit address keys across multi-home accounts.
+function techSafeInvoicePayload(invoice) {
+  const safe = pickAllowedFields(invoice, TECH_SAFE_INVOICE_KEYS);
+  safe.tech_card_on_file = invoice.tech_card_on_file === true;
+  const c = invoice.customer;
+  const customerKeys = invoice.scheduled_service_id ? TECH_SAFE_VISIT_CUSTOMER_KEYS : TECH_SAFE_CUSTOMER_KEYS;
+  safe.customer = (c && typeof c === 'object') ? pickAllowedFields(c, customerKeys) : null;
+  return safe;
+}
+
 // What a technician may read with GET /:id (technician visibility audit A10,
-// 2026-11-04): an invoice bound to one of its own current visits, or the
+// 2026-11-04): an invoice bound to one of its own visits TODAY (ET), or the
 // prepay invoice of an annual prepay term for a customer it serves (the
 // prepay switch mints that invoice with no visit link, then re-reads it after
 // tender). Not the customer's other invoices. Admins read any invoice.
@@ -942,7 +977,9 @@ async function technicianMayReadInvoice(req, invoice) {
   if (invoice.scheduled_service_id) {
     const visit = await technicianCurrentVisitFilter(
       req,
-      db('scheduled_services').where({ 'scheduled_services.id': invoice.scheduled_service_id, customer_id: invoice.customer_id }),
+      db('scheduled_services')
+        .where({ 'scheduled_services.id': invoice.scheduled_service_id, customer_id: invoice.customer_id })
+        .where('scheduled_services.scheduled_date', etDateString()),
     ).first('scheduled_services.id');
     return !!visit;
   }
@@ -954,7 +991,8 @@ async function technicianMayReadInvoice(req, invoice) {
 // above lets a technician token reach this handler for their own tap-to-pay
 // checkout (PrepaySwitchSheet / AnnualPrepayLauncher re-reading after
 // tender) — so a technician request is scoped here by
-// technicianMayReadInvoice. Admin requests are unscoped (ADMIN-BUG-R05).
+// technicianMayReadInvoice and stripped of bearer tokens & office-only
+// billing fields via techSafeInvoicePayload. Admin requests are unscoped.
 router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
@@ -969,12 +1007,12 @@ router.get('/:id', async (req, res, next) => {
     if (isTechnicianRequest(req)) {
       // The visit payment sheet shows Card on File to a technician only when
       // this invoice is one it may charge (GATE_TECH_CARD_ON_FILE), judged on
-      // the stored lines before the property strip below.
+      // the stored lines before techSafeInvoicePayload omits line_items.
       invoice.tech_card_on_file = techCardOnFileLive() && await technicianMayChargeCardOnFile(req, invoice);
-      invoice.line_items = require('../services/invoice-property-lines').techSafeInvoiceLineItems(invoice.line_items);
+      return res.json(techSafeInvoicePayload(invoice));
     }
     // Coverage-service suggestion for the annual-prepay modal (real recurring
-    // service, not the invoice title). Modal-only; safe to attach for all GETs.
+    // service, not the invoice title). Modal-only; safe to attach for admin GETs.
     invoice.suggested_coverage = await suggestCoverageServiceType(invoice.customer_id);
     res.json(invoice);
   } catch (err) { next(err); }
@@ -1047,6 +1085,16 @@ function isFirstDeliveryRow(row) {
 
 // POST / — create invoice manually
 // Named so the Intelligence Bar's create_invoice card (createInvoiceFromBar, below) runs this very handler.
+function shouldReconcileSetupFeeAfterCreate(stampedEstimateId, ibApproved) {
+  return Boolean(stampedEstimateId) && ibApproved?.deferSetupFeeReconcile !== true;
+}
+
+async function runIbPostCreateHook(trx, ibApproved, created) {
+  if (typeof ibApproved?.callerPostCreate === 'function') {
+    await ibApproved.callerPostCreate(trx, created);
+  }
+}
+
 const invoiceCreateHandler = async (req, res, next) => {
   try {
     // req.ibApprovedCreate is set only by createInvoiceFromBar (never an HTTP field): the scope the card was approved under
@@ -1109,10 +1157,11 @@ const invoiceCreateHandler = async (req, res, next) => {
           throw Object.assign(new Error('The invoice total differs from the one the card showed, so nothing was created.'),
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
+        await runIbPostCreateHook(trx, ibApproved, created);
         return created;
       })
       : await InvoiceService.create(createArgs);
-    if (stampedEstimateId) {
+    if (shouldReconcileSetupFeeAfterCreate(stampedEstimateId, ibApproved)) {
       // Post-commit retirement: the new coverage rewrites/resolves the
       // parked alert now, not on the next completion. Best-effort — the
       // invoice exists either way, and completion reconciles again.
@@ -1799,6 +1848,45 @@ router.put('/:id', requireAdmin, invoiceUpdateHandler);
 // channel status so the UI can toast accordingly. Missing phone / email
 // on the customer record is treated as "channel skipped", not an error.
 router.post('/:id/send', requireAdmin, invoiceSendHandler);
+function validateSendCcEmail(invoiceCcEmail) {
+  if (invoiceCcEmail != null && typeof invoiceCcEmail !== 'string') {
+    return { error: 'The CC must be one email address' };
+  }
+  const ccEmail = cleanEmail(invoiceCcEmail);
+  if (ccEmail && ccEmail.length > BILLING_RECIPIENT_EMAIL_MAX_LENGTH) {
+    return { error: `CC email address must be ${BILLING_RECIPIENT_EMAIL_MAX_LENGTH} characters or fewer` };
+  }
+  if (ccEmail && !isEmailLike(ccEmail)) {
+    return { error: 'Invalid CC email address' };
+  }
+  return { ccEmail };
+}
+
+function shouldPersistOverrideBillingRecipient(shouldSave, overrideEmail, result) {
+  return Boolean(
+    shouldSave
+    && overrideEmail
+    && result?.email?.ok === true
+    && !result?.already_delivered
+    && !result?.email?.alreadyDelivered,
+  );
+}
+
+async function persistBillingRecipientAfterSend(invoiceId, { email, name }) {
+  try {
+    const invoice = await db('invoices')
+      .where({ id: invoiceId })
+      .select('customer_id', 'payer_id', 'payer_statement_id', 'scheduled_send_error')
+      .first();
+    // Third-party Bill-To / withdrawn invoice: never persist an AP address onto
+    // the homeowner's billing recipient prefs.
+    if (!invoice || invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)) return;
+    await saveBillingRecipientPreference(invoice.customer_id, { email, name });
+  } catch (err) {
+    logger.warn(`[admin-invoices:send] saveBillingRecipientPreference failed for invoice ${invoiceId} (${err?.code || err?.name || 'error'})`);
+  }
+}
+
 async function invoiceSendHandler(req, res, next) {
   try {
     const { id } = req.params;
@@ -1840,13 +1928,11 @@ async function invoiceSendHandler(req, res, next) {
     const overrideEmail = cleanEmail(invoiceRecipientEmail);
     const overrideName = cleanOptionalText(invoiceRecipientName);
     // One CC address for the invoice email (a copy of the same email and PDF). Never saved.
-    const ccEmail = cleanEmail(invoiceCcEmail);
-    if (invoiceCcEmail != null && typeof invoiceCcEmail !== 'string') {
-      return res.status(400).json({ error: 'The CC must be one email address', code: 'invalid_cc' });
+    const ccCheck = validateSendCcEmail(invoiceCcEmail);
+    if (ccCheck.error) {
+      return res.status(400).json({ error: ccCheck.error, code: 'invalid_cc' });
     }
-    if (ccEmail && !isEmailLike(ccEmail)) {
-      return res.status(400).json({ error: 'Invalid CC email address', code: 'invalid_cc' });
-    }
+    const ccEmail = ccCheck.ccEmail;
     const shouldSaveBillingRecipient = saveBillingRecipient === true;
     let emailRecipientOverride = null;
 
@@ -1859,25 +1945,6 @@ async function invoiceSendHandler(req, res, next) {
         email: overrideEmail,
         name: overrideName || undefined,
       };
-
-      if (shouldSaveBillingRecipient) {
-        const invoice = await db('invoices')
-          .where({ id })
-          .select('customer_id', 'payer_id')
-          .first();
-        if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
-        // Third-party Bill-To: a one-off AP override on a payer invoice is the
-        // payer's address — never persist it to the homeowner's billing prefs
-        // (that would reroute the homeowner's own future self-pay invoices to
-        // the third party). The payer snapshot/AP path (payer.freezeApEmail)
-        // handles persisting the delivered AP email for payer invoices.
-        if (!invoice.payer_id) {
-          await saveBillingRecipientPreference(invoice.customer_id, {
-            email: overrideEmail,
-            name: overrideName,
-          });
-        }
-      }
     }
 
     let result;
@@ -1978,6 +2045,9 @@ async function invoiceSendHandler(req, res, next) {
           || 'Invoice send failed on both channels',
       });
     }
+    if (shouldPersistOverrideBillingRecipient(shouldSaveBillingRecipient, overrideEmail, result)) {
+      await persistBillingRecipientAfterSend(id, { email: overrideEmail, name: overrideName });
+    }
     res.json(result);
   } catch (err) {
     // Pre-push audit P1 (PR #4633): a concurrent claim already owns
@@ -2032,10 +2102,17 @@ const invoiceScheduleSendHandler = async (req, res, next) => {
     // for delivery to them (Codex #4311 r29 P0). The Bill-To reconciliation
     // is what releases such a row; scheduling is refused until then.
     const scheduleTarget = await db('invoices').where({ id: req.params.id }).first('scheduled_send_error');
-    if (require('../services/invoice-helpers').invoiceWithdrawnFromCustomer(scheduleTarget)) {
+    const invoiceHelpers = require('../services/invoice-helpers');
+    if (invoiceHelpers.invoiceWithdrawnFromCustomer(scheduleTarget)) {
       return res.status(409).json({
         error: 'This invoice is billed to a third-party payer and has been withdrawn from the customer — clear the Bill-To first.',
         code: 'invoice_withdrawn_from_customer',
+      });
+    }
+    if (invoiceHelpers.invoiceHeldForChemicalReview(scheduleTarget)) {
+      return res.status(409).json({
+        error: 'This invoice is held for office billing review of a chemical area add-on — review and send or clear the hold first.',
+        code: 'INVOICE_CHEMICAL_ADDON_HOLD',
       });
     }
 
@@ -2043,7 +2120,7 @@ const invoiceScheduleSendHandler = async (req, res, next) => {
       .where({ id: req.params.id })
       .whereIn('status', ['draft', 'scheduled'])
       .whereNull('payer_statement_id')
-      .whereRaw("(scheduled_send_error IS NULL OR scheduled_send_error NOT LIKE 'payer_billed:%')")
+      .whereRaw("(scheduled_send_error IS NULL OR (scheduled_send_error NOT LIKE 'payer_billed:%' AND scheduled_send_error NOT LIKE 'chemical_addon_review:%'))")
       // req.ibApprovedSchedule is set only by scheduleSendFromBar (never an HTTP field): the invoice edit time the card
       // showed, as one more predicate on this UPDATE. The page's call is unchanged.
       .modify((q) => {
@@ -2054,8 +2131,8 @@ const invoiceScheduleSendHandler = async (req, res, next) => {
         scheduled_send_at: when,
         scheduled_send_attempts: 0,
         // The accepted-Text/pending-Email marker (a Text leg the visit summary text carries)
-        // survives a reschedule: clearing it would text the pay link a second time.
-        scheduled_send_error: db.raw("CASE WHEN scheduled_send_error LIKE 'BILLING_EMAIL_PENDING_AFTER_CHANNEL_ACCEPTED%' OR scheduled_send_error LIKE 'SUMMARY_TEXT_PLANNED%' THEN scheduled_send_error ELSE NULL END"),
+        // and chemical review-hold stamps survive any reschedule.
+        scheduled_send_error: db.raw("CASE WHEN scheduled_send_error LIKE 'BILLING_EMAIL_PENDING_AFTER_CHANNEL_ACCEPTED%' OR scheduled_send_error LIKE 'SUMMARY_TEXT_PLANNED%' OR scheduled_send_error LIKE 'chemical_addon_review:%' THEN scheduled_send_error ELSE NULL END"),
         scheduled_request_review: Boolean(requestReview),
         scheduled_review_delay_minutes: requestReview ? reviewDelayMinutes : null,
         updated_at: new Date(),
@@ -3161,6 +3238,59 @@ router.get('/:id/credit-context', async (req, res, next) => {
 // session can't charge the card after the credit is consumed; if that PI has
 // money in flight the request is refused for manual review.
 
+async function runApplyCreditPostCommitEffects({
+  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole,
+}) {
+  try {
+    const FollowUps = require('../services/invoice-followups');
+    await FollowUps.stopOnPayment(id);
+  } catch (err) {
+    logger.warn(`[admin-invoices:apply-credit] stopOnPayment failed: ${err.message}`);
+  }
+
+  try {
+    const ReviewService = require('../services/review-request');
+    await ReviewService.enrollForPaidInvoice(covered, { source: 'apply_credit' });
+  } catch (err) {
+    logger.warn(`[admin-invoices:apply-credit] review enrollment failed: ${err.message}`);
+  }
+
+  const final = await db('invoices').where({ id }).first();
+  try {
+    await AnnualPrepayRenewals.syncTermForInvoicePayment(final);
+  } catch (err) {
+    logger.warn(`[admin-invoices:apply-credit] annual prepay activation failed: ${err.message}`);
+  }
+
+  try {
+    await require('../services/setup-fee-alert-reconcile').reconcileSetupFeeAlertForInvoice(final);
+  } catch (err) {
+    logger.warn(`[admin-invoices:apply-credit] setup-fee alert reconcile failed: ${err.message}`);
+  }
+
+  try {
+    const { closeOutVisitForIssuedInvoice } = require('../services/invoice-issued-closeout');
+    await closeOutVisitForIssuedInvoice({
+      invoiceId: id,
+      trigger: 'paid',
+      actorTechnicianId: technicianId || null,
+      actorRole: actorRole || null,
+    });
+  } catch (err) {
+    logger.warn(`[admin-invoices:apply-credit] visit closeout failed: ${err.message}`);
+  }
+
+  await db('activity_log').insert({
+    customer_id: covered.customer_id,
+    action: 'invoice_marked_prepaid',
+    description: `$${cover.toFixed(2)} account credit applied to ${covered.invoice_number}`
+      + ` — marked PREPAID (remaining credit $${balanceAfter.toFixed(2)}) — ${recordedBy}`
+      + (trimmedNote ? ` — ${trimmedNote.slice(0, 120)}` : ''),
+  }).catch((err) => logger.warn(`[admin-invoices:apply-credit] activity_log insert failed: ${err.message}`));
+
+  return final;
+}
+
 router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -3172,11 +3302,11 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     const invoice = await db('invoices').where({ id }).first();
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
     // Third-party Bill-To: account credit belongs to the homeowner. A
-    // payer-billed invoice is owed by the payer, not the homeowner — drawing
-    // down the service customer's credit to mark the AP invoice prepaid would
-    // consume the wrong party's money. Reject it before any state change (a
-    // payer-facing credit flow is Phase 2).
-    if (invoice.payer_id) {
+    // payer-billed or statement-accrued invoice is owed by the payer, not the
+    // homeowner — drawing down the service customer's credit to mark the AP
+    // invoice prepaid would consume the wrong party's money. Reject it before
+    // any state change (and re-check inside the locked transaction below).
+    if (invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)) {
       return res.status(400).json({ error: 'Invoice is billed to a third-party payer — account credit cannot be applied to payer invoices' });
     }
     try {
@@ -3235,6 +3365,10 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
         // (server/services/invoice.js) exists to close. Re-verify here too.
         if (locked.customer_id !== invoice.customer_id) {
           const err = new Error('This invoice\'s owner changed — retry applying credit');
+          err.statusCode = 409; err.isOperational = true; throw err;
+        }
+        if (locked.payer_id || locked.payer_statement_id || invoiceWithdrawnFromCustomer(locked)) {
+          const err = new Error('Invoice is billed to a third-party payer — account credit cannot be applied to payer invoices');
           err.statusCode = 409; err.isOperational = true; throw err;
         }
         try {
@@ -3347,45 +3481,16 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     }
 
     const { invoice: covered, cover, balanceAfter } = outcome;
-
-    // Stop reminders + activate any linked annual-prepay term, mirroring the
-    // manual/Stripe paid paths (term activation keys on paid_at, now stamped).
-    try {
-      const FollowUps = require('../services/invoice-followups');
-      await FollowUps.stopOnPayment(id);
-    } catch (err) {
-      logger.warn(`[admin-invoices:apply-credit] stopOnPayment failed: ${err.message}`);
-    }
-
-    // Full-credit settlement is a payment event too: a completion invoice
-    // delivered unpaid deferred its review ask to payment, and this path
-    // reaches neither the Stripe webhook nor record-payment — enroll here or
-    // the requested ask is permanently lost (Codex P2, PR #3104 r3). Guards
-    // (completion opt-out, visit outcome, dedupe) live in the helper;
-    // standalone invoices no-op.
-    try {
-      const ReviewService = require('../services/review-request');
-      await ReviewService.enrollForPaidInvoice(covered, { source: 'apply_credit' });
-    } catch (err) {
-      logger.warn(`[admin-invoices:apply-credit] review enrollment failed: ${err.message}`);
-    }
-
-    try {
-      const final = await db('invoices').where({ id }).first();
-      await AnnualPrepayRenewals.syncTermForInvoicePayment(final);
-    } catch (err) {
-      logger.warn(`[admin-invoices:apply-credit] annual prepay activation failed: ${err.message}`);
-    }
-
-    await db('activity_log').insert({
-      customer_id: covered.customer_id,
-      action: 'invoice_marked_prepaid',
-      description: `$${cover.toFixed(2)} account credit applied to ${covered.invoice_number}`
-        + ` — marked PREPAID (remaining credit $${balanceAfter.toFixed(2)}) — ${recordedBy}`
-        + (trimmedNote ? ` — ${trimmedNote.slice(0, 120)}` : ''),
-    }).catch((err) => logger.warn(`[admin-invoices:apply-credit] activity_log insert failed: ${err.message}`));
-
-    const final = await db('invoices').where({ id }).first();
+    const final = await runApplyCreditPostCommitEffects({
+      id,
+      covered,
+      cover,
+      balanceAfter,
+      recordedBy,
+      trimmedNote,
+      technicianId: req.technicianId || null,
+      actorRole: req.techRole || null,
+    });
     res.json({
       ok: true,
       invoice: final,
@@ -3524,6 +3629,15 @@ router.post('/:id/reverse-prepaid', requireAdmin, async (req, res, next) => {
             const err = new Error(lockedRefusal); err.statusCode = 409; err.isOperational = true; throw err;
           }
         }
+
+        // B-33: lock linked WDO projects (canonical invoices → projects order)
+        // and refuse reversing a prepaid invoice once its held FDACS report
+        // has started releasing or been delivered.
+        await require('../services/project-report-hold').assertNoReleasedWdoReportHoldForInvoice(
+          trx,
+          id,
+          { lock: true, action: 'reverse_prepaid', when: isPrepaid },
+        );
 
         const { balanceAfter } = await CustomerCredit.postCreditMovement({
           customerId: locked.customer_id,

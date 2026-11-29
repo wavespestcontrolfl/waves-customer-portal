@@ -1,5 +1,6 @@
 import { buttonStyles, Button } from "../ui";
-import { formatETDateOnly, formatETDateTime, formatETTime, etDatetimeLocalToISO } from "../../lib/timezone";
+import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { formatWindowWithPlanned } from "../../lib/arrivalWindowDisplay";
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const date = (value) => formatETDateOnly(value, { month: "long", day: "numeric" });
@@ -7,11 +8,15 @@ const date = (value) => formatETDateOnly(value, { month: "long", day: "numeric" 
 function NextAppointment({ isAdmin, customer, upcoming, instructions, onViewServices }) {
   const next = upcoming[0];
   if (!next) return <section className="c360-next-service"><h2>Next appointment</h2><p>No upcoming appointment.</p>{isAdmin && <a className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })} href={`/admin/schedule?customer=${customer.id}`}>Book appointment</a>}</section>;
-  const windowTime = (value) => formatETTime(etDatetimeLocalToISO(`${String(next.scheduled_date).slice(0, 10)}T${String(value).slice(0, 5)}`));
+  const windowLabel = formatWindowWithPlanned({
+    windowStart: next.window_start,
+    windowEnd: next.window_end,
+    plannedArrivalMin: next.planned_arrival_min ?? next.plannedArrivalMin ?? null,
+  });
   const appointmentHref = `/admin/schedule?date=${String(next.scheduled_date).slice(0, 10)}&appointment=${encodeURIComponent(next.id)}`;
   return <section className="c360-next-service"><h2>Next appointment</h2>
     <h3>{next.service_type || "Service"}</h3>
-    <p>{date(next.scheduled_date)} · {next.window_start ? `${windowTime(next.window_start)}${next.window_end ? `–${windowTime(next.window_end)}` : " · End not set"}` : "Window not set"}</p>
+    <p>{date(next.scheduled_date)} · {windowLabel || "Window not set"}</p>
     <p>{next.technician_name || "Unassigned"} · {String(next.status || "Status not set").replaceAll("_", " ")}</p>
     {instructions && <p className="c360-appointment-note">{instructions}</p>}
     <div className="c360-summary-actions"><a className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })} href={appointmentHref}>View appointment</a><a className="u-focus-ring" href={appointmentHref}>Reschedule</a></div>

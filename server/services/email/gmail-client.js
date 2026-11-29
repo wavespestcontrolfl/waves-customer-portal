@@ -7,6 +7,7 @@ const SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/gmail.labels',
+  'https://www.googleapis.com/auth/postmaster.traffic.readonly',
 ];
 
 function getOAuth2Client() {
@@ -108,6 +109,8 @@ async function getMessage(messageId) {
   return parseMessage(res.data);
 }
 
+const { parseReplyToHeaders, isValidSingleMailbox } = require('./reply-to-parser');
+
 function parseMessage(msg) {
   const headers = msg.payload?.headers || [];
   const getHeader = (name) => headers.find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';
@@ -126,19 +129,7 @@ function parseMessage(msg) {
   // list stays null ENTIRELY (extracting just the first address would
   // silently drop the ticketing/audit recipient), as does any other junk —
   // replies then fall back to From.
-  const replyToRaw = getHeader('Reply-To');
-  let replyTo = null;
-  if (replyToRaw) {
-    // Commas inside quoted display names ("Doe, Jane" <j@x>) are legal;
-    // any comma OUTSIDE quotes means more than one mailbox — reject the
-    // whole header before extracting anything.
-    const unquoted = replyToRaw.replace(/"[^"]*"/g, '');
-    if (!unquoted.includes(',')) {
-      const replyToMatch = replyToRaw.match(/<([^>]+)>/);
-      const replyToAddr = (replyToMatch ? replyToMatch[1] : replyToRaw).trim();
-      if (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(replyToAddr)) replyTo = replyToAddr;
-    }
-  }
+  const { replyTo, replyToInvalid } = parseReplyToHeaders(headers);
   // Authentication-Results is only trustworthy when GMAIL wrote it — a
   // sender can inject their own copy claiming dkim=pass. Take the first
   // instance whose authserv-id is Google's receiving MX.
@@ -175,6 +166,7 @@ function parseMessage(msg) {
     // draft to join the source thread.
     message_id: getHeader('Message-ID') || null,
     reply_to: replyTo,
+    reply_to_invalid: replyToInvalid,
     // RFC 8058 one-click consent — POST is only allowed when the sender
     // explicitly declared it.
     list_unsubscribe_post: listUnsubscribePost || null,
@@ -450,10 +442,10 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
   const safeSubject = encodeHeaderUtf8(subject);
   const safeInReplyTo = sanitizeHeaderValue(inReplyTo);
   if (!safeTo) throw new Error('Recipient (to) is required');
-  // Exactly ONE plain mailbox: a parsed From like "victim@x.com,
-  // attacker@y.com" must never become a draft that discloses the reply to a
-  // second address the moment the operator clicks Send.
-  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(safeTo)) {
+  // Exactly ONE valid mailbox (shared with parseReplyToHeaders so valid RFC 5322
+  // quoted local parts accepted at ingestion can also receive drafts, while
+  // multi-recipient lists like "victim@x.com, attacker@y.com" are still rejected).
+  if (!isValidSingleMailbox(safeTo)) {
     throw new Error('Draft recipient must be a single plain mailbox address');
   }
 
@@ -530,8 +522,10 @@ async function getThread(threadId) {
     userId: 'me',
     id: threadId,
     format: 'metadata',
-    // Message-ID: a reply into the thread names the message it answers (In-Reply-To), so a recipient's client threads it
-    metadataHeaders: ['From', 'Date', 'Message-ID'],
+    // Message-ID / In-Reply-To / To / Reply-To: lets auto-reply screening verify
+    // raw Reply-To headers and lets stale-claim reconciliation match the actual
+    // prospect-addressed reply instead of an operator forward to a colleague.
+    metadataHeaders: ['From', 'To', 'Reply-To', 'Date', 'Message-ID', 'In-Reply-To'],
   });
   return res.data;
 }

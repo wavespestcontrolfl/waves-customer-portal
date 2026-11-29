@@ -423,7 +423,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   test('the thread\'s turn has its own prompt and exactly four tools, whatever other portal chat gates are on', async () => {
     const { THREAD_PROMPT } = require('../services/ai-assistant/thread-lane');
     const FOUR = ['get_upcoming_services', 'offer_reschedule_link', 'stay_silent', 'escalate'];
-    const others = ['GATE_PORTAL_CHAT_OPEN', 'GATE_PORTAL_CHAT_EMAIL_CHANGE', 'GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_VISIT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE', 'GATE_PORTAL_CHAT_RESERVICE_LAWN'];
+    const others = ['GATE_PORTAL_CHAT_OPEN', 'GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE'];
     try {
       for (const on of [false, true]) {
         for (const gate of others) { if (on) process.env[gate] = 'true'; else delete process.env[gate]; }
@@ -550,30 +550,25 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   const firstText = (call = 0) => [].concat(mockCreate.mock.calls[call][0].messages[0].content).map((b) => (typeof b === 'string' ? b : b.text)).join('');
 
   test('the model reads what the customer sees: an earlier staff answer reaches a later night turn as the team\'s words, and the thread ends with the new message', async () => {
-    process.env.GATE_PORTAL_CHAT_EMAIL_CHANGE = 'true';
-    try {
-      const pat = await customer('Ctx');
-      const day = await post(pat, 'Can you come Friday?', { hour: DAY });
-      await PortalMessages.staffReply({ kind: 'message', id: (await thread(pat.id)).id, body: 'Friday at 9 works.', actor });
-      mockCreate.mockResolvedValueOnce(toolUse('escalate', { reason: 'Asks about Tuesday', topic: 'other' }));
-      const night = await post(pat, 'ok, and what about Tuesday?');
-      await settled(night.id);
+    const pat = await customer('Ctx');
+    const day = await post(pat, 'Can you come Friday?', { hour: DAY });
+    await PortalMessages.staffReply({ kind: 'message', id: (await thread(pat.id)).id, body: 'Friday at 9 works.', actor });
+    mockCreate.mockResolvedValueOnce(toolUse('escalate', { reason: 'Asks about Tuesday', topic: 'other' }));
+    const night = await post(pat, 'ok, and what about Tuesday?');
+    await settled(night.id);
 
-      const { messages, tools } = mockCreate.mock.calls[0][0];
-      expect(messages).toHaveLength(1);
-      expect(messages[0].role).toBe('user');
-      const content = firstText();
-      expect(content).toContain('Customer: "Can you come Friday?"');
-      expect(content).toContain('Waves team: "Friday at 9 works."');
-      expect(content).not.toContain('Waves AI:');
-      expect(content.endsWith('ok, and what about Tuesday?')).toBe(true);
-      expect(content.indexOf('Can you come Friday?')).toBeLessThan(content.indexOf('Friday at 9 works.'));
-      // The staff answer is quoted conversation in the customer turn, never an assistant message of the model's own.
-      expect(tools.map((t) => t.name)).not.toContain('request_email_change');
-      expect(day.id).not.toBe(night.id);
-    } finally {
-      delete process.env.GATE_PORTAL_CHAT_EMAIL_CHANGE;
-    }
+    const { messages, tools } = mockCreate.mock.calls[0][0];
+    expect(messages).toHaveLength(1);
+    expect(messages[0].role).toBe('user');
+    const content = firstText();
+    expect(content).toContain('Customer: "Can you come Friday?"');
+    expect(content).toContain('Waves team: "Friday at 9 works."');
+    expect(content).not.toContain('Waves AI:');
+    expect(content.endsWith('ok, and what about Tuesday?')).toBe(true);
+    expect(content.indexOf('Can you come Friday?')).toBeLessThan(content.indexOf('Friday at 9 works.'));
+    // The staff answer is quoted conversation in the customer turn, never an assistant message of the model's own.
+    expect(tools.map((t) => t.name)).not.toContain('request_email_change');
+    expect(day.id).not.toBe(night.id);
   }, 60000);
 
   test('an AI answer the customer never saw is not in a later turn\'s input, even though the assistant saved it privately', async () => {

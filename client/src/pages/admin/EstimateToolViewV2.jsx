@@ -35,6 +35,7 @@ import {
 } from "../../lib/estimateEngine";
 import { useNavigate } from "react-router-dom";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload, overridableLines } from "../../lib/linePriceOverrides";
@@ -866,8 +867,10 @@ const PROPERTY_FORM_FIELDS = [
   "termiteFootprintSqFt", "termitePerimeterLF", "trenchingPerimeterLF",
   "trenchingConcreteLF", "trenchingDirtLF", "boracareSqft", "boracareSurfaceLinearFt",
   "trenchingConcretePct", "trenchingEstimateFromFootprint", "trenchingLabelConfirmed",
-  "boracareSurfaceHeightFt", "preslabSqft", "preslabLabelConfirmed", "plugArea",
+  "boracareSurfaceHeightFt", "boracareTreatmentType", "boracareAtticHeight", "boracareAtticDifficulty",
+  "preslabSqft", "preslabLabelConfirmed", "plugArea",
   "topDressArea", "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
+  "fireAntAreaSqFt", "tickAreaSqFt",
   // Area add-on tiers follow the property's measurements, so they clear with it,
   // and so does the one visit choice for the group.
   "areaAddOns", "areaAddOnVisit",
@@ -1762,6 +1765,83 @@ function RoachOverrideAppliedNote({ estimate, variant }) {
   );
 }
 
+// Admin manual $99 WaveGuard setup-fee waiver helpers (owner 2026-11-29).
+// The $99 fee applies only to a solo recurring Pest or solo recurring Mosquito
+// residential quote for a non-member (bundles, active members, moves, and
+// commercial quotes never carry it).
+export function isWaveGuardSetupFeeCandidate(
+  form = {},
+  { existingCustomerMatch = null, moveMode = false, editMoveEstimate = null } = {},
+) {
+  if (moveMode || editMoveEstimate) return false;
+  if (isCommercialEstimateInput(form)) return false;
+  if (form.isRecurringCustomer === "YES" || existingCustomerMatch?.hasActivePlan) return false;
+  const hasFeeService = Boolean(form.svcPest) !== Boolean(form.svcMosquito);
+  if (!hasFeeService) return false;
+  const hasOtherQualifying = Boolean(
+    form.svcLawn || form.svcTs || form.svcTermiteBait || form.svcRodentBait,
+  );
+  return !hasOtherQualifying;
+}
+
+function isAdminOperatorSession() {
+  try {
+    const raw = localStorage.getItem("waves_admin_user");
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.role === "string" && parsed.role.trim()) {
+      return parsed.role.trim().toLowerCase() === "admin";
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function resolveManualSetupFeeWaiver(form, ctx, isAdmin) {
+  if (!isAdmin || form.waiveWaveGuardSetupFee !== true) return { active: false, reason: "" };
+  if (!isWaveGuardSetupFeeCandidate(form, ctx)) return { active: false, reason: "" };
+  return { active: true, reason: String(form.waiveWaveGuardSetupFeeReason || "").trim() };
+}
+
+function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, onReasonChange }) {
+  return (
+    <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-3 space-y-2" data-testid="waveguard-setup-waiver-control">
+      <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
+        <Checkbox
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onToggle(e.target.checked)}
+          className="shrink-0"
+        />
+        <span>
+          <span className="font-medium">Waive $99 WaveGuard setup fee</span>
+          <span className="block text-14 text-ink-secondary">
+            Admin only — removes the $99 setup fee from this estimate and the first invoice.
+          </span>
+        </span>
+      </label>
+      {checked && !applicable && (
+        <div className="text-14 text-ink-secondary pl-6">
+          The $99 WaveGuard setup fee does not apply to this service mix — no waiver is sent.
+        </div>
+      )}
+      {checked && applicable && (
+        <div className="pl-6">
+          <Field label="Internal reason for setup fee waiver" id="estimate-waiveSetupFeeReason" className="mb-0">
+            <Input
+              id="estimate-waiveSetupFeeReason"
+              value={reason}
+              onChange={(e) => onReasonChange(e.target.value)}
+              placeholder="Required (e.g. Price match, Owner comp)"
+            />
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
@@ -1770,6 +1850,110 @@ function RoachOverrideAppliedNote({ estimate, variant }) {
 // Program picker and submitted as 6x, never as a tier the builder rejects.
 export function sellableTreeShrubTier(tier) {
   return tier === "enhanced" ? "enhanced" : "standard";
+}
+
+export function hasAnyRecurringServiceSelected(form = {}) {
+  return Boolean(
+    form.svcLawn
+    || form.svcPest
+    || form.svcTs
+    || form.svcMosquito
+    || form.svcTermiteBait
+    || form.svcMisting
+    || form.svcRodentBait
+    || form.svcFoamRecurring
+    || form.svcTrapOnlyRetainer
+    || form.svcRodentGuarantee,
+  );
+}
+
+function resolveOperatorFirstVisitDiscount(form = {}, isAdmin = false) {
+  if (!isAdmin) return { active: false, invalid: false, amount: 0, label: "", reason: "" };
+  const rawStr = String(form.firstVisitDiscountAmount ?? "").trim();
+  if (!rawStr) return { active: false, invalid: false, amount: 0, label: "", reason: "" };
+  const amount = Math.round(Number(rawStr) * 100) / 100;
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { active: false, invalid: true, amount: 0, label: "", reason: "" };
+  }
+  const label = String(form.firstVisitDiscountLabel || "").trim() || "First-visit discount";
+  const reason = String(form.firstVisitDiscountReason || "").trim();
+  return { active: true, invalid: false, amount, label, reason };
+}
+
+function FirstVisitDiscountControl({
+  amount,
+  recurringSelected,
+  onApplyPreset,
+  onClear,
+}) {
+  return (
+    <div
+      className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-3 space-y-3"
+      data-testid="first-visit-discount-control"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <PanelTitle className="mb-0">First-Visit-Only Discount (optional, admin)</PanelTitle>
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-zinc-900 hover:bg-zinc-100"
+            onClick={() => onApplyPreset("50", "$50 off first visit")}
+          >
+            $50 off first visit
+          </button>
+          <button
+            type="button"
+            className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-zinc-900 hover:bg-zinc-100"
+            onClick={() => onApplyPreset("50", "$50 off setup")}
+          >
+            $50 off setup
+          </button>
+          {String(amount || "").trim() !== "" && (
+            <button
+              type="button"
+              className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-ink-secondary hover:bg-zinc-100"
+              onClick={onClear}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Field label="Dollar $ off first bill" id="estimate-firstVisitDiscountAmount" className="mb-2">
+          <InputV2
+            k="firstVisitDiscountAmount"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="0"
+          />
+        </Field>
+        <Field label="Label (shown on customer bill)" id="estimate-firstVisitDiscountLabel" className="mb-2">
+          <InputV2
+            k="firstVisitDiscountLabel"
+            placeholder="e.g. $50 off first visit"
+          />
+        </Field>
+        <div className="sm:col-span-2">
+          <Field label="Internal reason (required when amount > $0)" id="estimate-firstVisitDiscountReason" className="mb-2">
+            <InputV2
+              k="firstVisitDiscountReason"
+              placeholder="Why is this first-visit discount granted?"
+            />
+          </Field>
+        </div>
+      </div>
+      {!recurringSelected && Number(amount) > 0 && (
+        <div className="text-12 text-amber-800">
+          Select a recurring service for this first-visit discount to apply. One-time-only estimates use the regular manual discount above.
+        </div>
+      )}
+      <div className="text-12 text-ink-tertiary">
+        Reduces ONLY the customer&apos;s first bill (first invoice or Year-1 prepay). Ongoing visit prices and Year 2+ stay unchanged. Re-click Generate Estimate to recalculate.
+      </div>
+    </div>
+  );
 }
 
 export default function EstimateToolViewV2({
@@ -1792,6 +1976,7 @@ export default function EstimateToolViewV2({
   onStartNew,
 } = {}) {
   const navigate = useNavigate();
+  const isAdminOperator = useMemo(() => isAdminOperatorSession(), []);
   // ── Google Maps script (verbatim from V1) ─────────────────────
   const addressRef = useRef(null);
   const autocompleteRef = useRef(null);
@@ -1974,6 +2159,11 @@ export default function EstimateToolViewV2({
     manualDiscountValue: "",
     manualDiscountLabel: "",
     manualDiscountInternalReason: "",
+    firstVisitDiscountAmount: "",
+    firstVisitDiscountLabel: "",
+    firstVisitDiscountReason: "",
+    waiveWaveGuardSetupFee: false,
+    waiveWaveGuardSetupFeeReason: "",
     serviceSpecificDiscountKeys: [],
     grassType: "st_augustine",
     mosquitoProgram: "monthly12",
@@ -2011,6 +2201,9 @@ export default function EstimateToolViewV2({
     boracareSqft: "",
     boracareSurfaceLinearFt: "",
     boracareSurfaceHeightFt: "",
+    boracareTreatmentType: "curative",
+    boracareAtticHeight: "standard",
+    boracareAtticDifficulty: "standard",
     preslabSqft: "",
     preslabProductKey: "termidor_sc",
     preslabLabelConfirmed: false,
@@ -2071,16 +2264,19 @@ export default function EstimateToolViewV2({
     trapOnlyResponseCallbacksUsed: "0",
     trapOnlyExtraCallbackCount: "0",
     trapOnlyAttachedToCompletedTrappingJob: false,
-    svcRodentWireMesh: false,
     meshLinearFeet: "",
     meshSubstrate: "wood_soft",
     meshMeasuredOrEstimated: "estimated",
-    svcRodentBirdBox: false,
     birdBoxType: "standard_bird_box",
     birdBoxQuantity: "1",
     svcRodentSanitation: false,
     svcRodentDeadAnimal: false,
     svcFlea: false,
+    svcFireAnt: false,
+    fireAntAreaSqFt: "",
+    svcTickControl: false,
+    tickAreaSqFt: "",
+    tickVisits: "1",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
     fleaExteriorSourceSuspected: false,
@@ -2323,6 +2519,8 @@ export default function EstimateToolViewV2({
       "svcFlea",
       "svcWasp",
       "svcRoach",
+      "svcFireAnt",
+      "svcTickControl",
       "svcBedbug",
       "svcExclusion",
       "svcRodentGuarantee",
@@ -2487,6 +2685,14 @@ export default function EstimateToolViewV2({
           // The saved form snapshot, else the add-on list the stored request carried.
           areaAddOns: savedAreaAddOns(d),
           areaAddOnVisit: savedAreaAddOnVisit(d),
+          firstVisitDiscountAmount: d.operatorFirstVisitDiscount?.amount > 0
+            ? String(d.operatorFirstVisitDiscount.amount)
+            : "",
+          firstVisitDiscountLabel: d.operatorFirstVisitDiscount?.label || "",
+          firstVisitDiscountReason: d.operatorFirstVisitDiscount?.internalReason || "",
+          // Authoritative admin manual setup-fee waiver (distinct from move & returning waivers).
+          waiveWaveGuardSetupFee: d.operatorSetupFeeWaiver?.waived === true,
+          waiveWaveGuardSetupFeeReason: d.operatorSetupFeeWaiver?.internalReason || "",
         };
   }
 
@@ -2554,39 +2760,7 @@ export default function EstimateToolViewV2({
     property_id: viewedEstimateReady ? form.propertyId || null : null,
     estimate_id: viewedEstimateReady ? savedId || editMode?.id || editEstimateId || null : null });
   const openMessages = useCustomerSms();
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const beforeUnload = (event) => { event.preventDefault(); event.returnValue = ""; };
-    const guardLink = (event) => {
-      const link = event.target.closest?.("a[href]");
-      if (!link || link.target === "_blank" || event.metaKey || event.ctrlKey || link.hash) return;
-      if (!window.confirm("Leave this estimate with unsaved changes?")) {
-        event.preventDefault(); event.stopPropagation();
-      }
-    };
-    // Browser Back/Forward does not click an anchor. BrowserRouter tracks
-    // an index on each entry, letting cancellation restore that entry before
-    // its ordinary popstate listener can unmount this unsaved editor.
-    const entryIndex = window.history.state?.idx;
-    let restoring = false;
-    const guardHistory = (event) => {
-      if (restoring) { restoring = false; event.stopImmediatePropagation(); return; }
-      const nextIndex = event.state?.idx;
-      if (!Number.isInteger(entryIndex) || !Number.isInteger(nextIndex) || entryIndex === nextIndex) return;
-      if (window.confirm("Leave this estimate with unsaved changes?")) return;
-      event.stopImmediatePropagation();
-      restoring = true;
-      window.history.go(entryIndex - nextIndex);
-    };
-    window.addEventListener("popstate", guardHistory, true);
-    window.addEventListener("beforeunload", beforeUnload);
-    document.addEventListener("click", guardLink, true);
-    return () => {
-      window.removeEventListener("popstate", guardHistory, true);
-      window.removeEventListener("beforeunload", beforeUnload);
-      document.removeEventListener("click", guardLink, true);
-    };
-  }, [dirty]);
+  useUnsavedLeaveGuard(dirty, "Leave this estimate with unsaved changes?");
 
   // Multi-property group: anchor id set when the operator chains "Add another
   // property" off a saved estimate (the next save joins the anchor's group via
@@ -2737,7 +2911,12 @@ export default function EstimateToolViewV2({
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
         setEstimate(d.result && !stale
-          ? { ...d.result, engineRequest: d.engineRequest, ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
+          ? {
+            ...d.result,
+            engineRequest: d.engineRequest,
+            ...(d.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}),
+            ...(d.operatorSetupFeeWaiver?.waived === true ? { operatorSetupFeeWaived: true } : {}),
+          }
           : null);
         setSavedId(stale ? null : d.id);
         setReopenNotice(notice);
@@ -3813,6 +3992,10 @@ export default function EstimateToolViewV2({
   // failure / older server all keep the option hidden rather than offering
   // a control the engine would reject with a 400.
   const [bermudaSuppressionAvailable, setBermudaSuppressionAvailable] = useState(false);
+  // Bora-Care attic v2 availability (GATE_BORACARE_ATTIC_V2, owner 2026-11-28).
+  // Read from the same lawn_pricing_v2 startup fetch; explicit true only.
+  const [boraCareAtticV2Available, setBoraCareAtticV2Available] = useState(false);
+  const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -3844,6 +4027,8 @@ export default function EstimateToolViewV2({
           // The same row carries the pest cage gate (GATE_CAGE_TWO_SIZES): only ever sets true here;
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
+          if (row?.boraCareAtticV2 === true) setBoraCareAtticV2Available(true);
+          if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4613,6 +4798,8 @@ export default function EstimateToolViewV2({
       if (form.svcRodentSanitation) selectedServices.push("RODENT_SANITATION");
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
+      if (form.svcFireAnt) selectedServices.push("FIRE_ANT");
+      if (form.svcTickControl) selectedServices.push("TICK_CONTROL");
       if (form.svcWasp) selectedServices.push("STING");
       if (form.svcRoach) selectedServices.push("ROACH");
       if (form.svcBedbug) selectedServices.push("BEDBUG");
@@ -4654,6 +4841,23 @@ export default function EstimateToolViewV2({
         selectedPreset: selectedManualPreset,
         valueOverride: manualDiscountValue,
       });
+      const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(form, isAdminOperator);
+      if (firstVisitDiscountResolved.invalid) {
+        alert("First-visit discount amount must be greater than zero.");
+        return null;
+      }
+      if (firstVisitDiscountResolved.active && !firstVisitDiscountResolved.reason) {
+        alert("Enter an internal reason for the first-visit discount.");
+        return null;
+      }
+      const operatorFirstVisitDiscount = firstVisitDiscountResolved.active
+        && hasAnyRecurringServiceSelected(form)
+        ? {
+          amount: firstVisitDiscountResolved.amount,
+          label: firstVisitDiscountResolved.label,
+          internalReason: firstVisitDiscountResolved.reason,
+        }
+        : undefined;
       const serviceSpecificDiscounts = buildServiceSpecificDiscountPayloads({
         form,
         presets: serviceCreditPresets,
@@ -4882,6 +5086,13 @@ export default function EstimateToolViewV2({
         boracareSqft: boracareSqftRaw,
         boracareSurfaceLinearFt,
         boracareSurfaceHeightFt,
+        ...(boraCareAtticV2Available ? {
+          boracareTreatmentType: form.boracareTreatmentType || "curative",
+          boracareAtticHeight: form.boracareAtticHeight || "standard",
+          boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
+        } : {}),
+        ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
+        ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined, tickVisits: parseInt(form.tickVisits, 10) || 1 } : {}),
         preslabSqft,
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -5159,10 +5370,29 @@ export default function EstimateToolViewV2({
       const lead = !editMode?.id && form.leadId
         ? { leadId: form.leadId, customerPhone: form.customerPhone || "", customerEmail: form.customerEmail || "" }
         : undefined;
+      const setupFeeWaiver = resolveManualSetupFeeWaiver(
+        form,
+        { existingCustomerMatch, moveMode, editMoveEstimate },
+        isAdminOperator,
+      );
+      if (setupFeeWaiver.active && !setupFeeWaiver.reason) {
+        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        return null;
+      }
+      const operatorSetupFeeWaiver = setupFeeWaiver.active
+        ? { waiveSetupFee: true, internalReason: setupFeeWaiver.reason }
+        : undefined;
       const r = await fetch("/api/admin/estimator/calculate-estimate", {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ profile, selectedServices, options, lead }),
+        body: JSON.stringify({
+          profile,
+          selectedServices,
+          options,
+          lead,
+          ...(operatorSetupFeeWaiver ? { operatorSetupFeeWaiver } : {}),
+          ...(operatorFirstVisitDiscount ? { operatorFirstVisitDiscount } : {}),
+        }),
       });
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
@@ -5206,6 +5436,25 @@ export default function EstimateToolViewV2({
         alert("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
         return null;
       }
+
+      // Stale Bora-Care v2 gate check: uses the server's live boraCareAtticV2 flag
+      // (independent of whether a reopened legacy quote replayed on pre-gate knobs).
+      // If the tab loaded with GATE_BORACARE_ATTIC_V2 on and the gate was flipped off
+      // mid-session, hide the V2 controls, reset to defaults, and require regeneration.
+      const serverBoraCareV2Live = result?.boraCareAtticV2 === true;
+      if (boraCareAtticV2Available && !serverBoraCareV2Live && selectedServices.includes("BORACARE")) {
+        setBoraCareAtticV2Available(false);
+        setForm((f) => ({
+          ...f,
+          boracareTreatmentType: "curative",
+          boracareAtticHeight: "standard",
+          boracareAtticDifficulty: "standard",
+        }));
+        setEstimate(null);
+        alert("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
+        return null;
+      }
+      setBoraCareAtticV2Available(serverBoraCareV2Live);
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
@@ -5312,8 +5561,30 @@ export default function EstimateToolViewV2({
         manualDiscount: E.manualDiscount || E.totals?.manualDiscount || null,
         serviceSpecificDiscounts: E.serviceSpecificDiscounts || E.totals?.serviceSpecificDiscounts || [],
       };
+      const saveSetupFeeWaiver = resolveManualSetupFeeWaiver(
+        savingInputs,
+        { existingCustomerMatch, moveMode, editMoveEstimate },
+        isAdminOperator,
+      );
+      if (saveSetupFeeWaiver.active && !saveSetupFeeWaiver.reason) {
+        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        return null;
+      }
+      const estimateDataPayload = {
+        inputs: savingInputs,
+        result: E,
+        summary: estimateSummary,
+        engineRequest: E.engineRequest || null,
+        ...(saveSetupFeeWaiver.active
+          ? { operatorPriceAdjustment: { waiveSetupFee: true, internalReason: saveSetupFeeWaiver.reason } }
+          : {}),
+      };
       const isEditRevision = !!editMode?.id;
       if (!isEditRevision && !draftIdRef.current) draftIdRef.current = crypto.randomUUID();
+      const savedFirstVisitDiscount = !quoteRequired
+        && (E.recurring?.services || []).length > 0
+        ? resolveOperatorFirstVisitDiscount(savingInputs, isAdminOperator)
+        : { active: false };
       const payload = {
         ...(isEditRevision ? { expectedEditVersion: editMode.editVersion } : { clientDraftId: draftIdRef.current }),
         propertyId: form.propertyId || null,
@@ -5323,7 +5594,18 @@ export default function EstimateToolViewV2({
         customerEmail: form.customerEmail || "",
         leadId: isEditRevision ? null : form.leadId || null,
         customerId: form.customerId || existingCustomerMatch?.id || null,
-        estimateData: { inputs: savingInputs, result: E, summary: estimateSummary, engineRequest: E.engineRequest || null },
+        estimateData: {
+          ...estimateDataPayload,
+          ...(savedFirstVisitDiscount.active
+            ? {
+              firstVisitDiscount: {
+                amount: savedFirstVisitDiscount.amount,
+                label: savedFirstVisitDiscount.label,
+                internalReason: savedFirstVisitDiscount.reason,
+              },
+            }
+            : {}),
+        },
         monthlyTotal,
         annualTotal: monthlyTotal * 12,
         onetimeTotal,
@@ -5558,6 +5840,9 @@ export default function EstimateToolViewV2({
       boracareSqft: "",
       boracareSurfaceLinearFt: "",
       boracareSurfaceHeightFt: "",
+      boracareTreatmentType: "curative",
+      boracareAtticHeight: "standard",
+      boracareAtticDifficulty: "standard",
       preslabSqft: "",
       preslabProductKey: "termidor_sc",
       preslabLabelConfirmed: false,
@@ -5597,6 +5882,11 @@ export default function EstimateToolViewV2({
       manualDiscountValue: "",
       manualDiscountLabel: "",
       manualDiscountInternalReason: "",
+      firstVisitDiscountAmount: "",
+      firstVisitDiscountLabel: "",
+      firstVisitDiscountReason: "",
+      waiveWaveGuardSetupFee: false,
+      waiveWaveGuardSetupFeeReason: "",
       serviceSpecificDiscountKeys: [],
       _termiteFootprintAuto: false,
       _footprintUnknownLookup: false,
@@ -5962,6 +6252,11 @@ export default function EstimateToolViewV2({
             )}
           </div>
         )}
+        {E?.operatorSetupFeeWaived && !editMoveEstimate && !moveMode && (
+          <div className="mb-4 border-hairline border-zinc-900 rounded-xs bg-zinc-50 px-4 py-3 text-14 text-zinc-700" data-testid="operator-setup-fee-waived-banner">
+            Manual waiver: the $99 WaveGuard setup fee is waived on this estimate.
+          </div>
+        )}
         {editMode && (
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-hairline border-zinc-900 rounded-xs bg-zinc-50 px-4 py-3">
             <div className="text-14 text-zinc-700">
@@ -6044,10 +6339,9 @@ export default function EstimateToolViewV2({
               )}
             </div>
             <div className="text-14 text-ink-secondary mt-2">
-              The 10% Multi-Home Discount applies to ADDED properties only —
-              it is pre-selected on each new draft here. The first property
-              stays full price (owner ruling 2026-08-06); do not add the
-              discount to the anchor estimate.
+              The 10% Multi-Home Discount applies to every qualifying property
+              in a multi-home group (owner ruling 2026-08-06) — it is
+              pre-selected on each new draft here.
             </div>
           </Card>
         )}
@@ -6333,6 +6627,9 @@ export default function EstimateToolViewV2({
                       boracareSqft: "",
                       boracareSurfaceLinearFt: "",
                       boracareSurfaceHeightFt: "",
+                      boracareTreatmentType: "curative",
+                      boracareAtticHeight: "standard",
+                      boracareAtticDifficulty: "standard",
                       preslabSqft: "",
                       trenchingPerimeterLF: "",
                       trenchingConcreteLF: "",
@@ -7697,6 +7994,14 @@ export default function EstimateToolViewV2({
                   </Field>{" "}
                 </div>
               )}
+              <details
+                className="my-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50/60 px-3 py-2"
+                open={form.svcPlugging || form.svcTopdress || form.svcDethatch ? true : undefined}
+              >
+                <summary className="cursor-pointer text-14 font-medium text-zinc-700 select-none">
+                  Lawn Renovation (Plugging, Top Dressing, Dethatching)
+                </summary>
+                <div className="mt-2">
               <CheckboxV2 k="svcPlugging" label="Lawn Plugging Service" />
               {form.svcPlugging && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -7836,6 +8141,8 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
+                </div>
+              </details>
               <AreaAddOnsGroup
                 catalog={areaAddOnCatalog}
                 value={form.areaAddOns}
@@ -8060,27 +8367,89 @@ export default function EstimateToolViewV2({
                   )}
                   {form.svcBoracare && (
                     <>
-                      <Field label="Attic / Raw Wood Sq Ft" id="estimate-boracareSqft" className="mb-4">
+                      {estimatorNewServicesV1Available && (
+                        <div className="mb-3">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              estimateVersionRef.current += 1;
+                              setEstimate(null);
+                              setSavedId(null);
+                              setSavedViewUrl(null);
+                              setForm((f) => ({
+                                ...f,
+                                boracareSqft: "",
+                                _boracareSqftAuto: false,
+                                boracareSurfaceLinearFt: String(f.boracareSurfaceLinearFt || "").trim() || String(f.termitePerimeterLF || "").trim(),
+                                boracareSurfaceHeightFt: "2",
+                                boracareTreatmentType: "curative",
+                              }));
+                            }}
+                          >
+                            Apply New Construction 2-ft Band Preset
+                          </Button>
+                        </div>
+                      )}
+                      {boraCareAtticV2Available && (
+                        <>
+                          <Field label="Treatment Type" id="estimate-boracareTreatmentType" className="mb-4">
+                            <SelectV2
+                              k="boracareTreatmentType"
+                              options={[
+                                { value: "curative", label: "Curative Spray" },
+                                { value: "preventative", label: "Preventative Spray" },
+                              ]}
+                            />
+                          </Field>
+                          {(String(form.boracareSqft || "").trim() !== "" || String(form.boracareSurfaceLinearFt || "").trim() === "") && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <Field label="Attic Peak Height" id="estimate-boracareAtticHeight" className="mb-4">
+                                <SelectV2
+                                  k="boracareAtticHeight"
+                                  options={[
+                                    { value: "standard", label: "6 ft or shorter" },
+                                    { value: "tall", label: "Taller than 6 ft" },
+                                  ]}
+                                />
+                              </Field>
+                              <Field label="Attic Access / Insulation" id="estimate-boracareAtticDifficulty" className="mb-4">
+                                <SelectV2
+                                  k="boracareAtticDifficulty"
+                                  options={[
+                                    { value: "standard", label: "Standard" },
+                                    { value: "difficult", label: "Tight pitch / heavy insulation" },
+                                  ]}
+                                />
+                              </Field>
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <Field label={boraCareAtticV2Available ? "Attic Floor Sq Ft" : "Attic / Raw Wood Sq Ft"} id="estimate-boracareSqft" className="mb-4">
                         <InputV2
                           k="boracareSqft"
                           type="number"
-                          placeholder="Admin-entered"
+                          placeholder={boraCareAtticV2Available ? "Attic floor sq ft" : "Admin-entered"}
                         />
                       </Field>
-                      <Field label="Surface Linear Ft" id="estimate-boracareSurfaceLinearFt" className="mb-4">
+                      <Field label="Wall / Surface Linear Ft" id="estimate-boracareSurfaceLinearFt" className="mb-4">
                         <InputV2
                           k="boracareSurfaceLinearFt"
                           type="number"
-                          placeholder="Linear ft of surface"
+                          placeholder="Linear ft of wall or framing"
                         />
                       </Field>
-                      <Field label="Surface Height (ft)" id="estimate-boracareSurfaceHeightFt" className="mb-4">
-                        <InputV2
-                          k="boracareSurfaceHeightFt"
-                          type="number"
-                          placeholder="Default 8"
-                        />
-                      </Field>
+                      {(String(form.boracareSurfaceLinearFt || "").trim() !== "" || String(form.boracareSurfaceHeightFt || "").trim() !== "") && (
+                        <Field label="Wall / Surface Height (ft)" id="estimate-boracareSurfaceHeightFt" className="mb-4">
+                          <InputV2
+                            k="boracareSurfaceHeightFt"
+                            type="number"
+                            placeholder="Default 8 (walls only)"
+                          />
+                        </Field>
+                      )}
                     </>
                   )}
                   {form.svcPreslab && (
@@ -8141,6 +8510,8 @@ export default function EstimateToolViewV2({
                   )}
                 </div>
               )}
+              <div className="my-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Termite Foam</div>
               <CheckboxV2 k="svcFoam" label="Termite Foam Service" />
               {form.svcFoam && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8188,8 +8559,29 @@ export default function EstimateToolViewV2({
                   </div>
                 </div>
               )}
+              </div>
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
+              {estimatorNewServicesV1Available && (
+                <>
+                  <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
+                  {form.svcFireAnt && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+                      <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
+                        <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+                      </Field>
+                    </div>
+                  )}
+                  <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
+                  {form.svcTickControl && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+                      <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
+                        <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+                      </Field>
+                    </div>
+                  )}
+                </>
+              )}
               <CheckboxV2 k="svcOnetimeMosquito" label="One-Time Mosquito Control Service" />{" "}
               <CheckboxV2 k="svcFlea" label="Flea Control Service" />{" "}
               {form.svcFlea && (
@@ -8571,6 +8963,9 @@ export default function EstimateToolViewV2({
                 </div>
               )}
               <SubGroupLabel className="mt-3">Rodent</SubGroupLabel>{" "}
+              <div className="space-y-2">
+              <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Trapping & Removal</div>
               <CheckboxV2 k="svcRodentTrap" label="Rodent Trapping Service" />{" "}
               {form.svcRodentTrap && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8619,6 +9014,9 @@ export default function EstimateToolViewV2({
                 </div>
               )}
               {/* Legacy Wire Mesh / Bird Box checkboxes removed — folded into Rodent Exclusion V2 above */}
+              </div>
+              <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Attic Sanitation</div>
               <CheckboxV2 k="svcRodentSanitation" label="Rodent Sanitation" />
               {form.svcRodentSanitation && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8653,12 +9051,15 @@ export default function EstimateToolViewV2({
                         placeholder="Auto from footprint"
                       />
                     </Field>{" "}
-                    <Field label="Debris Cu Ft" id="estimate-sanitationDebris" className="mb-4">
+                    <Field label="Insulation / Debris Removal (cu ft)" id="estimate-sanitationDebris" className="mb-4">
                       <InputV2 k="sanitationDebris" type="number" min="0" />
                     </Field>{" "}
                   </div>{" "}
                 </div>
               )}
+              </div>
+              <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
+                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Exclusion & Guarantee</div>
               {/* New quotes only: hidden while the gate is off, unless this estimate already carries it
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
@@ -8759,6 +9160,8 @@ export default function EstimateToolViewV2({
                   </div>
                 </div>
               )}
+              </div>
+              </div>
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
@@ -8842,6 +9245,21 @@ export default function EstimateToolViewV2({
                 }}
               />
             )}
+            {isAdminOperator
+              && !moveMode
+              && !editMoveEstimate
+              && (isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate }) || form.waiveWaveGuardSetupFee) && (
+                <WaveGuardSetupWaiverControl
+                  checked={!!form.waiveWaveGuardSetupFee}
+                  reason={form.waiveWaveGuardSetupFeeReason || ""}
+                  applicable={isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate })}
+                  onToggle={(checked) => {
+                    set("waiveWaveGuardSetupFee", checked);
+                    if (!checked) set("waiveWaveGuardSetupFeeReason", "");
+                  }}
+                  onReasonChange={(val) => set("waiveWaveGuardSetupFeeReason", val)}
+                />
+              )}
             {/* Manual / Custom Discount */}
             <div>
               {" "}
@@ -8921,6 +9339,22 @@ export default function EstimateToolViewV2({
                 one-time services. Re-click Generate Estimate to recalculate.
               </div>{" "}
             </div>
+            {isAdminOperator
+              && (hasAnyRecurringServiceSelected(form) || String(form.firstVisitDiscountAmount || "").trim() !== "") && (
+                <FirstVisitDiscountControl
+                  amount={form.firstVisitDiscountAmount}
+                  recurringSelected={hasAnyRecurringServiceSelected(form)}
+                  onApplyPreset={(presetAmount, presetLabel) => {
+                    set("firstVisitDiscountAmount", presetAmount);
+                    set("firstVisitDiscountLabel", presetLabel);
+                  }}
+                  onClear={() => {
+                    set("firstVisitDiscountAmount", "");
+                    set("firstVisitDiscountLabel", "");
+                    set("firstVisitDiscountReason", "");
+                  }}
+                />
+              )}
             {serviceCreditPresets.length > 0 && (
               <div>
                 <PanelTitle>Service-Specific Credits</PanelTitle>
@@ -10280,6 +10714,27 @@ export default function EstimateToolViewV2({
                                   </div>
                                 )}
                             </>
+                          )}
+                          {E.firstVisitDiscount && E.firstVisitDiscount.amount > 0 && (
+                            <div
+                              className="py-1 text-14 text-emerald-700"
+                              data-testid="summary-first-visit-discount"
+                            >
+                              <div className="flex justify-between items-start gap-3">
+                                <span>
+                                  {E.firstVisitDiscount.label || "First-visit discount"}{" "}
+                                  <span className="text-14 text-ink-tertiary">(first bill only)</span>
+                                </span>
+                                <span className="text-14 font-medium u-nums">
+                                  -{fmt(E.firstVisitDiscount.amount)}
+                                </span>
+                              </div>
+                              {E.firstVisitDiscount.capped && (
+                                <div className="text-12 text-amber-800 mt-0.5">
+                                  Capped at first-bill total ({fmt(E.firstVisitDiscount.amount)}) — excess does not carry to visits 2+.
+                                </div>
+                              )}
+                            </div>
                           )}
                           <div className="flex justify-between items-center py-3 text-18 font-medium border-t-2 border-zinc-900 mt-2">
                             {" "}

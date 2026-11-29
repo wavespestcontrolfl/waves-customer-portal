@@ -74,7 +74,7 @@ const SERVICE_MAP = {
   },
   trenching: {
     label: 'Termidor Trench',
-    serviceTypes: ['Termidor Trench', 'Termite Trench'],
+    serviceTypes: ['Termidor Trench', 'Termite Trench', 'Liquid Termite Perimeter'],
     areaField: 'homeSqFt',
   },
   rodent_trapping: {
@@ -826,7 +826,8 @@ function protocolFor(line) {
   const map = SERVICE_MAP[line.serviceKey];
   const serviceType = map?.serviceTypes?.[0] || line.label;
   try {
-    const protocols = require('../config/protocols.json');
+    const { lawnProtocols } = require('./lawn-program');
+    const protocols = { ...require('../config/protocols.json'), lawn: lawnProtocols() };
     const match = matchServiceProtocol(protocols, serviceType);
     return {
       serviceType,
@@ -1385,6 +1386,7 @@ module.exports = {
   summarizePricingRisk,
   // Exported for regression tests (turf must map to lawn_care, not fall through
   // to an unmapped key that trips a false "Missing COGS" warning).
+  SERVICE_MAP,
   keyFromName,
   normalizeRecurringLines,
   normalizeOneTimeLines,

@@ -7,8 +7,20 @@ const { markEmailAsBid, columnsFor } = require('../services/bid-desk');
 const checklist = require('../services/bid-desk/checklist');
 const { TYPES: SOLICITATION_TYPES } = require('../models/migrations/20261023130000_bid_desk_checklist');
 const { daysLeft } = require('../services/bid-desk/rules');
+const { loadBidPacketReadiness } = require('../services/bid-desk/packet-readiness');
 const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = require('../utils/datetime-et');
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
+const { errorTag } = require('../services/bid-kit-log');
+
+// Scrub raw DB error messages (which can quote buyer names/emails or notes) before handing to errorHandler.
+function scrubBidDeskError(err) {
+  const out = new Error(`Bid Desk request failed (${errorTag(err)})`);
+  out.name = (err && err.name) || 'Error';
+  if (err && err.code) out.code = err.code;
+  if (err && err.status) out.status = err.status;
+  out.stack = `${out.name}: ${out.message}`;
+  return out;
+}
 
 // Bid Desk. Staff-only list, detail and decisions for bid invites found in the email table.
 // Nothing here sends a message to anyone; a due date only becomes "confirmed" when the operator types or confirms it.
@@ -60,6 +72,7 @@ const startSchema = Joi.object({ type: Joi.string().valid(...SOLICITATION_TYPES)
 const reorderSchema = Joi.object({ ids: Joi.array().items(Joi.string().uuid()).min(1).max(200).required() }).unknown(false);
 
 const DATE_CHANGED = 'The due date changed since you opened this bid. Reload and check it again.';
+const BID_CHANGED = 'This bid changed since you opened it. Reload and check it again.';
 
 const fromEmailSchema = Joi.object({ email_id: Joi.string().uuid().required() }).unknown(false);
 
@@ -128,8 +141,8 @@ function checklistPatch(value) {
 }
 
 function buildPatch(bid, value) {
-  const fenced = value.due_at !== undefined || value.confirm_due === true;
-  if (fenced && !value.expected_updated_at) return { error: { status: 409, body: { error: DATE_CHANGED } } };
+  const dateFenced = value.due_at !== undefined || value.confirm_due === true;
+  if (dateFenced && !value.expected_updated_at) return { error: { status: 409, body: { error: DATE_CHANGED } } };
   const patch = {};
   for (const key of ['job_walk_at', 'questions_due_at']) {
     if (value[key] === undefined) continue;
@@ -160,7 +173,7 @@ function buildPatch(bid, value) {
   const extra = checklistPatch(value);
   if (extra.error) return extra;
   Object.assign(patch, extra.patch);
-  return { patch, fenced };
+  return { patch, dateFenced };
 }
 
 // The checklist form spells the two extra dates in camelCase; they are the same columns as job_walk_at and
@@ -264,6 +277,21 @@ async function bidDocuments(conn, bidId) {
   }));
 }
 
+async function loadEstimateForBid(bid) {
+  if (!bid?.estimate_id) return null;
+  return db('estimates')
+    .where({ id: bid.estimate_id })
+    .first('id', 'estimate_slug', 'customer_name', 'status', 'archived_at', 'estimate_data', 'expires_at', 'monthly_total', 'onetime_total', 'address');
+}
+
+async function loadReadinessForBid(bid) {
+  const items = await checklist.listItems(db, bid.id);
+  const archivedTemplateKeys = items.length ? [] : await checklist.archivedTemplateKeys(db, bid.id);
+  const estimate = await loadEstimateForBid(bid);
+  const readiness = await loadBidPacketReadiness({ bid, checklistItems: items, archivedTemplateKeys, estimate });
+  return { items, estimate, readiness };
+}
+
 router.get('/:id', async (req, res, next) => {
   try {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Not found' });
@@ -274,10 +302,7 @@ router.get('/:id', async (req, res, next) => {
       .where('l.bid_id', bid.id)
       .orderBy('l.received_at')
       .select('l.email_id', 'l.kind', 'l.received_at', 'e.subject', 'e.from_name', 'e.from_address');
-    const items = await checklist.listItems(db, bid.id);
-    const estimate = bid.estimate_id
-      ? await db('estimates').where({ id: bid.estimate_id }).first('id', 'estimate_slug', 'customer_name', 'status')
-      : null;
+    const { items, estimate, readiness } = await loadReadinessForBid(bid);
     return res.json({
       bid: present(bid),
       emails,
@@ -287,6 +312,7 @@ router.get('/:id', async (req, res, next) => {
       checklist_missing: await checklist.missingCount(db, bid.id, bid.solicitation_type),
       estimate: estimate ? estimateSummary(estimate) : null,
       documents: await bidDocuments(db, bid.id),
+      readiness,
     });
   } catch (err) {
     return next(err);
@@ -303,18 +329,34 @@ async function saveBidUpdate(trx, bidId, value, { precheck = null } = {}) {
   if (!bid) return { status: 404, body: { error: 'Not found' } };
   const refusal = precheck ? precheck(bid) : null;
   if (refusal) return refusal;
-  // A linked estimate must exist (the foreign key would also refuse it, with a worse answer).
-  if (value.estimateId && !(await trx('estimates').where({ id: value.estimateId }).first('id'))) {
-    return { status: 400, body: { error: 'That estimate does not exist' } };
+  const dateFencedEarly = value.due_at !== undefined || value.confirm_due === true;
+  if (dateFencedEarly && !value.expected_updated_at) {
+    return { status: 409, body: { error: DATE_CHANGED } };
+  }
+  // Enforce the optimistic-version fence BEFORE field-level validation (such as
+  // jobWalkConfirmed when a concurrent save cleared job_walk_at) so stale edits
+  // always surface 409 conflict recovery instead of a misleading 400.
+  if (value.expected_updated_at && bid.updated_at) {
+    const rowMs = Math.trunc(new Date(bid.updated_at).getTime());
+    const expectedMs = Math.trunc(new Date(value.expected_updated_at).getTime());
+    if (Number.isFinite(rowMs) && Number.isFinite(expectedMs) && rowMs !== expectedMs) {
+      return { status: 409, body: { error: dateFencedEarly ? DATE_CHANGED : BID_CHANGED } };
+    }
+  }
+  // A linked estimate must exist and not be archived (matching GET /estimates).
+  // FOR SHARE holds the estimate row against a concurrent archive until this transaction commits.
+  if (value.estimateId && !(await trx('estimates').where({ id: value.estimateId }).whereNull('archived_at').forShare().first('id'))) {
+    return { status: 400, body: { error: 'That estimate does not exist or is archived' } };
   }
   const built = buildPatch(bid, value);
   if (built.error) return built.error;
-  const { patch, fenced } = built;
+  const { patch, dateFenced } = built;
+  const fenced = dateFenced || Boolean(value.expected_updated_at);
 
   const written = await trx('bid_opportunities').where({ id: bid.id })
     .modify((q) => { if (fenced) q.whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [value.expected_updated_at]); })
     .update({ ...patch, updated_at: trx.raw('clock_timestamp()') });
-  if (!written) return { status: 409, body: { error: DATE_CHANGED } };
+  if (!written) return { status: 409, body: { error: dateFenced ? DATE_CHANGED : BID_CHANGED } };
   const updated = await trx('bid_opportunities').where({ id: bid.id }).first(columnsFor());
   try {
     await trx.raw('SAVEPOINT bid_desk_close_alerts');
@@ -335,6 +377,16 @@ router.patch('/:id', async (req, res, next) => {
     if (error) return res.status(400).json({ error: 'Invalid bid update' });
     const value = withDateAliases(raw);
     const outcome = await db.transaction((trx) => saveBidUpdate(trx, req.params.id, value));
+    if (outcome.status === 200 && outcome.body?.bid) {
+      try {
+        const { readiness } = await loadReadinessForBid(outcome.body.bid);
+        outcome.body.readiness = readiness;
+      } catch (err) {
+        logger.warn(`[bid-desk] readiness reload after PATCH for ${req.params.id} failed: ${err?.name || 'Error'}`);
+        outcome.body.readiness = null;
+        outcome.body.readiness_unavailable = true;
+      }
+    }
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     next(err);
@@ -359,7 +411,11 @@ router.post('/:id/checklist/start', async (req, res, next) => {
       const bid = await bidExists(trx, req.params.id, true);
       if (!bid) return null;
       const type = value.type || bid.solicitation_type || null;
-      if (value.type && value.type !== bid.solicitation_type) await trx('bid_opportunities').where({ id: bid.id }).update({ solicitation_type: value.type });
+      if (value.type && value.type !== bid.solicitation_type) {
+        await trx('bid_opportunities')
+          .where({ id: bid.id })
+          .update({ solicitation_type: value.type, updated_at: trx.raw('clock_timestamp()') });
+      }
       const result = await checklist.startChecklist(trx, bid.id, type, { addMissing: req.query.add === 'missing' });
       const items = await checklist.listItems(trx, bid.id);
       return { ...result, type, checklist: items, checklist_progress: checklist.progressOf(items), checklist_missing: await checklist.missingCount(trx, bid.id, type) };
@@ -438,6 +494,9 @@ router.delete('/:id/checklist/:itemId', async (req, res, next) => {
     return next(err);
   }
 });
+
+// Scrub unhandled DB errors across every Bid Desk handler before errorHandler logs them.
+router.use((err, _req, _res, next) => next(scrubBidDeskError(err)));
 
 module.exports = router;
 // The save step, for the bell's bid buttons (services/bid-desk/alert-buttons.js).

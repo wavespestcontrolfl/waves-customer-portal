@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { COLORS, FONTS } from '../theme-brand';
 import { DOC_EYEBROW } from '../theme-doc';
@@ -6,10 +6,12 @@ import { estimateCard, estimateInnerBox, ESTIMATE_CARD_BORDER } from '../compone
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader from '../components/report/CustomerReportHeader';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import GuaranteeStrip from '../components/estimate/GuaranteeStrip';
 import QuestionsEscapeHatch from '../components/estimate/QuestionsEscapeHatch';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const lawnReportUrl = (tok, suffix = '') => `${API_BASE}/public/lawn-diagnostic/${encodeURIComponent(tok || '')}${suffix}`;
 
 // Warm-brand tokens — mirror the public estimate view (customer surface, not admin).
 const BG = '#FAF8F3';
@@ -94,7 +96,7 @@ function QuoteRequestForm({ token, firstName }) {
     if (!form.phone.trim() && !form.email.trim()) { setError('Add a phone number or email so we can reach you.'); setStatus('error'); return; }
     setStatus('loading');
     try {
-      const res = await fetch(`${API_BASE}/public/lawn-diagnostic/${token}/quote-request`, {
+      const res = await fetch(lawnReportUrl(token, '/quote-request'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), best_time: form.best_time.trim() }),
@@ -175,6 +177,7 @@ function tierPerApplication(tier = {}) {
 
 export default function LawnReportViewPage() {
   const { token } = useParams();
+  const reqSeqRef = useRef(0);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -184,25 +187,34 @@ export default function LawnReportViewPage() {
   // render modes — the route only ever serves the live customer view.
   const glassActive = true;
   useGlassSurface(glassActive);
+  useNoIndexMeta();
+  usePageTitle('Lawn Report | Waves Pest Control');
 
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
+    setReport(null);
     setNotFound(false);
     setLoadError(false);
     try {
-      const res = await fetch(`${API_BASE}/public/lawn-diagnostic/${token}`);
+      const res = await fetch(lawnReportUrl(token));
+      if (seq !== reqSeqRef.current) return;
       if (res.status === 404 || res.status === 410) { setNotFound(true); setLoading(false); return; }
       if (!res.ok) throw new Error(`lawn report fetch failed: ${res.status}`);
       const body = await res.json();
+      if (seq !== reqSeqRef.current) return;
       setReport(body.report || null);
     } catch {
-      setLoadError(true);
+      if (seq === reqSeqRef.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, [token]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    return () => { reqSeqRef.current += 1; };
+  }, [load]);
 
   if (loading) {
     return (

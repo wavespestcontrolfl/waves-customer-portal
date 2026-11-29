@@ -268,14 +268,14 @@ function DoneStep({ result, ui, onDone }) {
 function frameStyles(shell, compact) {
   if (compact) {
     return {
-      scrim: { background: shell.page, backdropFilter: 'none', alignItems: 'stretch', padding: 0 },
+      scrim: { background: shell.page, backdropFilter: 'none', WebkitBackdropFilter: 'none', alignItems: 'stretch', padding: 0 },
       dialog: { maxWidth: 'none', height: '100%', maxHeight: 'none', borderRadius: 0, boxShadow: 'none', border: 'none' },
       header: 'calc(12px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) 12px calc(14px + env(safe-area-inset-left, 0px))',
       body: '16px calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))',
     };
   }
   return {
-    scrim: { background: 'rgba(15,23,42,0.48)', backdropFilter: 'blur(5px)', alignItems: 'center', padding: 24 },
+    scrim: { background: 'rgba(15,23,42,0.48)', backdropFilter: 'blur(5px)', WebkitBackdropFilter: 'blur(5px)', alignItems: 'center', padding: 24 },
     dialog: {
       maxWidth: 560, height: 'auto', maxHeight: 'calc(100vh - 48px)', borderRadius: 8,
       boxShadow: '0 24px 70px rgba(15,23,42,0.28)', border: `1px solid ${shell.border}`,
@@ -314,6 +314,7 @@ function SheetFrame({ title, ui, dialogRef, onClose, children }) {
           flexShrink: 0,
           background: 'rgba(255,255,255,0.96)',
           backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
           borderBottom: `1px solid ${shell.border}`,
           padding: frame.header,
           display: 'flex',

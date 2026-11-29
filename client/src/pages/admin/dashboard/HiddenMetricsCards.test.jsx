@@ -118,6 +118,6 @@ describe("CashRunwayCard", () => {
     expect(screen.getByText("$2,150")).toBeInTheDocument();
     expect(screen.getByText("-$450").className).toContain("text-alert-fg");
     expect(screen.getByText("$11,200")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open cash forecast/ })).toHaveAttribute("href", "/admin/banking?tab=cash-forecast");
+    expect(screen.getByRole("link", { name: /Open cash forecast/ })).toHaveAttribute("href", "/admin/banking?tab=forecast");
   });
 });

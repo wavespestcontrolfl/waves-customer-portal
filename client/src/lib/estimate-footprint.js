@@ -8,7 +8,7 @@
 //     area), which isAreaAddOnOnly reads from the add-on list.
 import { isAreaAddOnOnly } from "./areaAddOns";
 
-export const FOOTPRINT_FREE_ONLY_SERVICES = Object.freeze(["BEDBUG", "PRESLAB", "BORACARE", "FOAM_RECURRING", "MOSQUITO_MISTING"]);
+export const FOOTPRINT_FREE_ONLY_SERVICES = Object.freeze(["BEDBUG", "PRESLAB", "BORACARE", "FOAM_RECURRING", "MOSQUITO_MISTING", "FIRE_ANT", "TICK_CONTROL"]);
 
 export function isFootprintFreeSelection(selectedServices, areaAddOns) {
   const selected = Array.isArray(selectedServices) ? selectedServices : [];

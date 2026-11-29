@@ -217,9 +217,9 @@ describe("CallLogTabV2 synced transcript", () => {
     );
   }
 
-  it("renders clickable segments when the gate is on and clicking seeks the recording", async () => {
+  it("renders clickable segments and clicking seeks the recording", async () => {
     localStorage.setItem("waves_admin_token", "staff-jwt");
-    stubCalls({ calls: [CALL], transcript_sync_enabled: true });
+    stubCalls({ calls: [CALL] });
     renderTab();
 
     fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
@@ -241,7 +241,7 @@ describe("CallLogTabV2 synced transcript", () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (String(url).includes("route-calibration")) return { ok: true, json: async () => ({}) };
       calls += 1;
-      if (calls === 1) return { ok: true, json: async () => ({ calls: [CALL], transcript_sync_enabled: true }) };
+      if (calls === 1) return { ok: true, json: async () => ({ calls: [CALL] }) };
       throw new Error("network down");
     }));
     renderTab();
@@ -258,20 +258,11 @@ describe("CallLogTabV2 synced transcript", () => {
   });
 
   it("falls back to plain text when the stored segments no longer match the transcript", async () => {
-    stubCalls({ calls: [{ ...CALL, transcription: "Agent: Waves Pest Control.\nCaller: I want to cancel my lawn plan." }], transcript_sync_enabled: true });
+    stubCalls({ calls: [{ ...CALL, transcription: "Agent: Waves Pest Control.\nCaller: I want to cancel my lawn plan." }] });
     renderTab();
     fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
     expect(screen.queryByRole("button", { name: /Speaker/ })).not.toBeInTheDocument();
     expect(screen.getByText(/cancel my lawn plan/)).toBeInTheDocument();
-  });
-
-  it("keeps the plain transcript when the gate is off", async () => {
-    stubCalls({ calls: [CALL], transcript_sync_enabled: false });
-    renderTab();
-
-    fireEvent.click(await screen.findByRole("button", { name: /^Transcription/ }));
-    expect(screen.queryByRole("button", { name: /Speaker/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/I need a termite inspection/)).toBeInTheDocument();
   });
 });
 
@@ -370,7 +361,7 @@ describe("CallLogTabV2 call history load failure", () => {
 });
 
 // The main site's web-only line (+19412542617) is a Waves line no sender picker
-// offers (CommunicationsPage.jsx REPLY_LINE_NUMBERS). A call to it with the
+// offers (constants/phoneNumbers.js REPLY_LINE_NUMBERS). A call to it with the
 // caller ID withheld has no one to call back: the callback must never target
 // the Waves line itself.
 describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
@@ -395,5 +386,87 @@ describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Call back" })).toHaveLength(1));
     expect(screen.getAllByRole("button", { name: "Text back" })).toHaveLength(1);
+  });
+});
+
+describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("never auto-POSTs /admin/call-recordings/process on tab load (C2-11)", async () => {
+    const postUrls = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
+      if (opts?.method === "POST") postUrls.push(String(url));
+      return {
+        ok: true,
+        json: async () => String(url).includes("route-calibration") || String(url).includes("/admin/call-recordings/stats")
+          ? {}
+          : {
+              calls: [{
+                id: "call-unprocessed",
+                twilio_call_sid: "CA" + "1".repeat(32),
+                direction: "inbound",
+                from_phone: "+19415550123",
+                answered_by: "human",
+                duration_seconds: 8,
+                recording_available: true,
+                transcription: null,
+                processing_status: null,
+                created_at: new Date().toISOString(),
+              }],
+            },
+      };
+    }));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    const processBtn = await screen.findByRole("button", { name: "Process" });
+    expect(processBtn).toBeInTheDocument();
+    expect(postUrls).toEqual([]);
+  });
+
+  it("fetches /ai/admin/calls once on mount (no double mount fetch) and renders '—' stat cards on error (C2-29)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let listFetches = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes("/ai/admin/calls?")) {
+        listFetches += 1;
+        return { ok: false, status: 503, json: async () => ({ error: "down" }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    }));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    expect(await screen.findByText("Call history could not load.")).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(listFetches).toBe(1);
+    const statDashes = screen.getAllByText("—");
+    expect(statDashes.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("ignores stale out-of-order Make-a-Call autocomplete responses (C2-29)", async () => {
+    let resolveFirst;
+    let resolveSecond;
+    vi.stubGlobal("fetch", vi.fn((url) => {
+      const u = String(url);
+      if (u.includes("/admin/customers?search=ja")) {
+        return new Promise((resolve) => {
+          if (u.includes("search=jan")) resolveSecond = resolve;
+          else resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ calls: [] }) });
+    }));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    const toInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    fireEvent.change(toInput, { target: { value: "ja" } });
+    fireEvent.change(toInput, { target: { value: "jan" } });
+    resolveSecond({ ok: true, json: async () => ({ customers: [{ id: "c2", firstName: "Janet", lastName: "New", phone: "+19415550002" }] }) });
+    expect(await screen.findByText("Janet New")).toBeInTheDocument();
+    resolveFirst({ ok: true, json: async () => ({ customers: [{ id: "c1", firstName: "Jack", lastName: "Stale", phone: "+19415550001" }] }) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("Janet New")).toBeInTheDocument();
+    expect(screen.queryByText("Jack Stale")).not.toBeInTheDocument();
   });
 });

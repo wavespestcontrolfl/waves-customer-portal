@@ -122,7 +122,8 @@ const BACKUP_ONLY_POLICIES = new Set(['callExtractionV1Backup']);
 // night: on 11-23 ET its 03:05 run (job_health success) had the 0 calls of
 // 11-22 to mine and alarmed "ZERO calls yesterday"; 11-24 made 10 calls.
 // smsOperationalActions: runs only when a customer texts, so one quiet day is normal.
-const EVENT_DRIVEN_POLICIES = new Set(['imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch', 'smsOperationalActions']);
+// techSnapId: runs only when a technician snaps a field photo, so quiet days are normal.
+const EVENT_DRIVEN_POLICIES = new Set(['imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch', 'smsOperationalActions', 'techSnapId']);
 
 // Silence is expected for both lists above; absence detection reads them as
 // one set.
@@ -235,11 +236,16 @@ function buildRow(policy, result, rowKind = 'chain') {
     row_kind: rowKind,
     policy: recordedPolicyLabel(policy).slice(0, 120),
     ok: !!result?.ok,
-    // WHY the chain failed, from the first leg's code — the class the alert
+    // WHY the chain failed, from the first attempted leg's code (skipping
+    // circuit_open short-circuits so an attempted backup's timeout or quality
+    // failure is never masked by the skipped primary) — the class the alert
     // rules and eval selection key on; null on success. A rejection from the
     // caller's validate hook keeps that provenance (its codes are the
     // lane's own vocabulary — model-quality, not plumbing).
-    error_class: result?.ok ? null : classifyFailure(failures[0]?.reason || result?.reason || 'error', { validator: failures[0]?.validator === true }),
+    error_class: result?.ok ? null : (() => {
+      const primaryFailure = failures.find((f) => f?.reason !== 'circuit_open') || failures[0];
+      return classifyFailure(primaryFailure?.reason || result?.reason || 'error', { validator: primaryFailure?.validator === true });
+    })(),
     provider: result?.ok ? result.provider || null : null,
     model: result?.ok ? result.model || null : null,
     fallback_used: !!result?.fallbackUsed,
@@ -565,6 +571,42 @@ function ledgerCallRejected(value, errorCode) {
   }
 }
 
+function anthropicResponseErrorCode(value) {
+  if (value?.stop_reason === 'refusal') return 'anthropic_refusal';
+  if (value?.stop_reason === 'max_tokens') return 'anthropic_incomplete';
+  return endedWithoutText(value) ? 'empty_text' : null;
+}
+
+function geminiResponseErrorCode(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'invalid_response';
+  let geminiEnvelopeError;
+  try { ({ geminiEnvelopeError } = require('./llm/call')); } catch { return null; }
+  if (typeof geminiEnvelopeError !== 'function') return null;
+  try {
+    return geminiEnvelopeError(value, null);
+  } catch { return 'invalid_response'; }
+}
+
+function openAIResponseErrorCode(value) {
+  if (!value || typeof value !== 'object') return 'invalid_response';
+  let openAIVerdict;
+  let extractOpenAIText;
+  try { ({ openAIVerdict, extractOpenAIText } = require('./llm/call')); } catch { return null; }
+  if (typeof openAIVerdict !== 'function') return null;
+  try {
+    const out = typeof extractOpenAIText === 'function' ? extractOpenAIText(value) : '';
+    return openAIVerdict(value, out)?.code || null;
+  } catch { return 'invalid_response'; }
+}
+
+function providerResponseErrorCode(provider, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'invalid_response';
+  if (provider === 'anthropic') return anthropicResponseErrorCode(value);
+  if (provider === 'gemini') return geminiResponseErrorCode(value);
+  if (provider === 'openai') return openAIResponseErrorCode(value);
+  return null;
+}
+
 /**
  * Run one raw provider call under the ledger. `fn` resolves the provider's
  * own value — an SDK Message or a parsed JSON body — which is returned
@@ -584,25 +626,23 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
   try {
     value = await fn();
   } catch (err) {
-    // The adapters' own reason (`<provider>_<status>`, `<provider>_timeout`);
-    // llm/call.js requires this module, so its require is lazy.
+    // The adapters' own reason (`<provider>_<status>`, `<provider>_timeout`),
+    // plus `invalid_response` when a 200 body fails JSON decoding (`resp.json()`
+    // throws SyntaxError) — llm/call.js requires this module, so its require is lazy.
     let errorCode = 'error';
-    try { errorCode = require('./llm/call').providerErrorReason(provider, err); } catch { /* keep the generic code */ }
+    if (err?.name === 'SyntaxError') {
+      errorCode = 'invalid_response';
+    } else {
+      try { errorCode = require('./llm/call').providerErrorReason(provider, err); } catch { /* keep the generic code */ }
+    }
     recordCall({ provider, requestedModel, ok: false, errorCode, latencyMs: Math.round(performance.now() - t0), promptVersion, laneId, policyLabel: policy });
     throw err;
   }
-  // An Anthropic Message that resolved with stop_reason 'refusal' is a
-  // failed call (the model declined; the DEEP helper falls over to OpenAI),
-  // billed for its tokens like any other answered request. 'max_tokens' is
-  // an incomplete one — the output was cut off (the DEEP helper warns and
-  // hands it back unchanged) — filed the way OpenAI's `incomplete` status
-  // already is, so the ledger's success rate and failure classes do not
-  // depend on which provider truncated (Codex r7 on #3846).
-  const errorCode = provider !== 'anthropic' ? null
-    : value?.stop_reason === 'refusal' ? 'anthropic_refusal'
-    : value?.stop_reason === 'max_tokens' ? 'anthropic_incomplete'
-    : endedWithoutText(value) ? 'empty_text'
-    : null;
+  // Classify provider-level outcomes (refusals, truncations, empty Anthropic
+  // answers) across Anthropic, Gemini, and OpenAI before callers parse or
+  // validate — preserving provider verdicts so downstream ledgerCallRejected
+  // calls never mask a refusal or MAX_TOKENS truncation as invalid_json.
+  const errorCode = providerResponseErrorCode(provider, value);
   const callId = recordCall({
     provider,
     requestedModel,
@@ -611,7 +651,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
     errorCode,
     usage: extractUsage(provider, value),
     latencyMs: Math.round(performance.now() - t0),
-    providerRef: value?.id,
+    providerRef: provider === 'gemini' ? (value?.responseId || value?.id) : value?.id,
     promptVersion,
     laneId,
     policyLabel: policy,
@@ -971,6 +1011,19 @@ function fallbackRateTripped(s) {
  * aggregated per policy: { policy, total, fallbacks, failed } plus the
  * prior-7-day totals { policy, total }.
  */
+function allProvidersFailedDetail(s) {
+  if (s.singleLeg) {
+    return `${s.failed} of ${s.total} calls failed (single-leg policy, no fallback configured — callers fell back to safe copy or errored)`;
+  }
+  if (s.circuitSkippedFailed > 0 || s.circuitSkippedUnattempted > 0) {
+    const parts = [];
+    if (s.circuitSkippedFailed > 0) parts.push(`${s.circuitSkippedFailed} skipped primary via open circuit and failed on backup`);
+    if (s.circuitSkippedUnattempted > 0) parts.push(`${s.circuitSkippedUnattempted} skipped primary via open circuit before backup ran`);
+    return `${s.failed} of ${s.total} calls failed (${parts.join('; ')} — callers fell back to safe copy or errored)`;
+  }
+  return `${s.failed} of ${s.total} calls failed on BOTH providers (callers fell back to safe copy or errored)`;
+}
+
 function detectExceptions(yesterdayStats, priorWeekStats, recorderIssue = null, absenceJudgeable = true, recentActivePolicies = null) {
   const exceptions = [];
 
@@ -998,10 +1051,9 @@ function detectExceptions(yesterdayStats, priorWeekStats, recorderIssue = null, 
         policy: s.policy,
         kind: 'all_providers_failed',
         // Single-leg policies (pinned sealed-exam lanes) have no fallback BY
-        // DESIGN — "failed on BOTH providers" would be false for them.
-        detail: s.singleLeg
-          ? `${s.failed} of ${s.total} calls failed (single-leg policy, no fallback configured — callers fell back to safe copy or errored)`
-          : `${s.failed} of ${s.total} calls failed on BOTH providers (callers fell back to safe copy or errored)`,
+        // DESIGN, and circuit-skipped chains only attempted the backup — never
+        // report either falsely as "failed on BOTH providers" or "no fallback".
+        detail: allProvidersFailedDetail(s),
       });
     }
     if (fallbackRateTripped(s)) {
@@ -1065,23 +1117,32 @@ async function loadStats(db, start, end) {
     .count({ total: '*' })
     .sum({ fallbacks: db.raw('CASE WHEN fallback_used THEN 1 ELSE 0 END') })
     .sum({ failed: db.raw('CASE WHEN ok THEN 0 ELSE 1 END') })
-    // Legs actually attempted on the worst failed chain: pinned single-leg
-    // policies (the sealed exams disable cross-provider fallback so provider
-    // A's exam can't be graded on provider B's draft) record exactly one
-    // failure entry, and the digest must not report their misses as "failed
-    // on BOTH providers".
+    // Legs configured/recorded on the worst failed chain (1 = single-leg policy
+    // like pinned sealed exams; 2 = multi-provider chain), plus separate counts
+    // for failed chains whose primary was short-circuited via `circuit_open`:
+    //   - circuit_skipped_failed: backup actually ran and failed
+    //   - circuit_skipped_unattempted: deadline/abort stopped the chain before any backup ran
     .max({ max_failure_legs: db.raw("CASE WHEN ok THEN NULL ELSE jsonb_array_length(COALESCE(failure_reasons, '[]'::jsonb)) END") })
+    .sum({ circuit_skipped_failed: db.raw("CASE WHEN NOT ok AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(failure_reasons, '[]'::jsonb)) AS f WHERE f->>'reason' = 'circuit_open') AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(failure_reasons, '[]'::jsonb)) AS f WHERE f->>'reason' NOT IN ('circuit_open', 'timeout_budget_exhausted')) THEN 1 ELSE 0 END") })
+    .sum({ circuit_skipped_unattempted: db.raw("CASE WHEN NOT ok AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(failure_reasons, '[]'::jsonb)) AS f WHERE f->>'reason' = 'circuit_open') AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(failure_reasons, '[]'::jsonb)) AS f WHERE f->>'reason' NOT IN ('circuit_open', 'timeout_budget_exhausted')) THEN 1 ELSE 0 END") })
     // Distinct ET days the policy actually ran — the cadence evidence the
     // gone-silent check splits on. Window bounds are already ET-day-aligned.
     .countDistinct({ active_days: db.raw("(created_at AT TIME ZONE 'America/New_York')::date") });
-  return rows.map((r) => ({
-    policy: r.policy,
-    total: Number(r.total),
-    fallbacks: Number(r.fallbacks || 0),
-    failed: Number(r.failed || 0),
-    singleLeg: Number(r.failed || 0) > 0 && Number(r.max_failure_legs) === 1,
-    activeDays: Number(r.active_days || 0),
-  }));
+  return rows.map((r) => {
+    const failed = Number(r.failed || 0);
+    const circuitSkippedFailed = Number(r.circuit_skipped_failed || 0);
+    const circuitSkippedUnattempted = Number(r.circuit_skipped_unattempted || 0);
+    return {
+      policy: r.policy,
+      total: Number(r.total),
+      fallbacks: Number(r.fallbacks || 0),
+      failed,
+      singleLeg: failed > 0 && circuitSkippedFailed === 0 && circuitSkippedUnattempted === 0 && Number(r.max_failure_legs) === 1,
+      circuitSkippedFailed,
+      circuitSkippedUnattempted,
+      activeDays: Number(r.active_days || 0),
+    };
+  });
 }
 
 /**
