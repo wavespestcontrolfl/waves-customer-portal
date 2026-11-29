@@ -103,7 +103,13 @@ function makeStatefulDb({
         if (sqlText.includes("->>'generation')")) {
           const rGen = row.metadata[postCallSms.READY_KEY]?.generation;
           const cGen = row.metadata[postCallSms.CONFIRMED_KEY]?.generation;
-          if (rGen == null || cGen == null || String(rGen) !== String(cGen)) return returning ? [] : 0;
+          const curGen = row.metadata.relay_reconnect_ms || 0;
+          if (rGen == null || cGen == null || String(rGen) !== String(cGen) || String(rGen) !== String(curGen)) return returning ? [] : 0;
+        }
+        if (sqlText.includes("relay_session_claim_owner") && row.metadata.relay_session_claim_owner) {
+          if (String(row.metadata[postCallSms.READY_KEY]?.owner || '') !== String(row.metadata.relay_session_claim_owner)) {
+            return returning ? [] : 0;
+          }
         }
         if (sqlText.includes("relay_transfer_ring_at' IS NULL") && row.metadata.relay_transfer_ring_at) {
           return returning ? [] : 0;
@@ -246,6 +252,7 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
 
   test('honors English + curly-apostrophe + Spanish verbal opt-outs AND prior-leg object turns { text }', async () => {
     const cases = [
+      ['Please don\u2019t send me a text after this call.'],
       ['Please don\u2019t send me any texts after this call.'],
       ['Please do not send texts to this number.'],
       ['Opt me out of texts please.'],
@@ -268,9 +275,11 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
     ['legal', 'GATE_SMS_AGENT_LEGAL', 'I am going to talk to my lawyer and sue if this is not fixed.'],
     ['billing_dispute', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'You charged me twice this month!'],
     ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'My dog ate the bait after the tech left!'],
+    ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'My child was exposed to the spray outside.'],
+    ['chemical_medical', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'Mi perro comió el cebo en el patio.'],
     ['complaint', 'GATE_SMS_AGENT_COMPLAINTS', 'This is unacceptable, your tech damaged my gate and I want to cancel my plan.'],
   ])('respects SMS hold switch %s (%s): blocks while OFF, allows when ON', async (code, gate, phrase) => {
-    const factsOff = baseFacts({ callerTurns: [phrase] });
+    const factsOff = baseFacts({ callerTurns: [phrase], callSummary: null });
     const resOff = await postCallSms.stageOrDispatchPostCallWrapup(factsOff);
     expect(resOff).toEqual({ sent: false, reason: `held_${code}` });
     expect(factsOff.db).not.toHaveBeenCalled();
@@ -278,9 +287,18 @@ describe('Eligibility, bilingual opt-outs, exposure/billing holds, and contact s
 
     process.env[gate] = 'true';
     const db = makeStatefulDb({ initialMeta: { [postCallSms.CONFIRMED_KEY]: CONFIRMED_GEN0 } });
-    const resOn = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db, callerTurns: [phrase] }));
+    const resOn = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db, callerTurns: [phrase], callSummary: null }));
     expect(resOn.sent).toBe(true);
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('skips wrap-up when captured lead has a different callback phone than the verified caller number', async () => {
+    const dbAlt = makeStatefulDb({
+      leadById: { phone: '+19415559999', extracted_data: {} },
+    });
+    const res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({ db: dbAlt, leadId: 'lead-alt-1' }));
+    expect(res).toEqual({ sent: false, reason: 'persisted_contact_restriction' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('blocks when phone matches a customer primary or secondary phone in DB while customerId is null (e.g. lookup timeout)', async () => {
@@ -410,7 +428,7 @@ describe('Generation-bound two-event terminal completion barrier', () => {
   });
 
   test('Order B: /relay-complete confirms first (waits) -> end() stages same generation -> dispatches ONCE', async () => {
-    const db = makeStatefulDb();
+    const db = makeStatefulDb({ initialMeta: { relay_reconnect_ms: 1700000123 } });
 
     const confirmRes = await postCallSms.confirmRelayCompleteForWrapup(db, { callSid: CALL_SID, sandbox: false, generation: 1700000123 });
     expect(confirmRes).toEqual({ sent: false, reason: 'waiting_or_claimed' });
@@ -434,6 +452,7 @@ describe('Generation-bound two-event terminal completion barrier', () => {
     expect(sendCustomerMessage).not.toHaveBeenCalled();
 
     // Leg 1 reconnects (generation 1700000999); caller asks for email only so Leg 1 does NOT stage
+    db._row.metadata.relay_reconnect_ms = 1700000999;
     const leg1Res = await postCallSms.stageOrDispatchPostCallWrapup(baseFacts({
       db,
       sessionGeneration: 1700000999,

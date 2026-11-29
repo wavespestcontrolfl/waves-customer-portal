@@ -40,7 +40,7 @@ const ENTRY_POINT = 'voice_relay_post_call_wrapup';
 // Conservative bilingual (English + Spanish) verbal opt-out / non-SMS preference screen.
 const VERBAL_OPT_OUT_OR_NON_SMS_RE = new RegExp(
   [
-    '\\b(?:stop|quit|don\'?t|do\\s+not|never|no\\s+longer\\s+want|do\\s+not\\s+want|don\'?t\\s+want)\\s+(?:send(?:ing)?\\s+)?(?:me\\s+)?(?:any\\s+)?(?:text(?:s|ing|\\s+messages?)?|sms|messages?)\\b',
+    '\\b(?:stop|quit|don\'?t|do\\s+not|never|no\\s+longer\\s+want|do\\s+not\\s+want|don\'?t\\s+want)\\s+(?:send(?:ing)?\\s+)?(?:me\\s+)?(?:(?:a|any|more)\\s+)?(?:text(?:s|ing|\\s+messages?)?|sms|messages?)\\b',
     '\\b(?:opt(?:\\s+me)?\\s+out|unsubscribe|no\\s+texts?|no\\s+sms|no\\s+text\\s+messages?|don\'?t\\s+contact|do\\s+not\\s+contact|take\\s+me\\s+off|remove\\s+me\\s+from)\\b',
     '\\b(?:prefer(?:s|red)?\\s+email|email\\s+only|call\\s+only|only\\s+email|only\\s+call|just\\s+call\\s+me|just\\s+email\\s+me)\\b',
     '\\b(?:no\\s+me\\s+env[ií]en?\\s+(?:m[aá]s\\s+)?(?:mensajes?|textos?)|no\\s+quiero\\s+(?:m[aá]s\\s+)?(?:mensajes?|textos?)|dejar\\s+de\\s+enviar\\s+(?:mensajes?|textos?)|detener\\s+(?:los\\s+)?(?:mensajes?|textos?)|no\\s+contactar|no\\s+me\\s+contacten?|solo\\s+correo|s[oó]lo\\s+correo|solo\\s+llamada|s[oó]lo\\s+llamada|darme\\s+de\\s+baja)\\b',
@@ -54,22 +54,22 @@ const WRAPUP_HOLD_CATEGORIES = Object.freeze([
   {
     gate: 'GATE_SMS_AGENT_LEGAL',
     code: 'legal',
-    re: /\b(?:lawyer|attorney|sue|suing|lawsuit|legal action|small claims|court|bbb|better business bureau|fdacs complaint|state complaint|report you to)\b/i,
+    re: /\b(?:lawyer|attorney|sue|suing|lawsuit|legal action|small claims|court|bbb|better business bureau|fdacs complaint|state complaint|report you to|abogado|demanda|demandar)\b/i,
   },
   {
     gate: 'GATE_SMS_AGENT_BILLING_DISPUTES',
     code: 'billing_dispute',
-    re: /\b(?:dispute|overcharg\w*|double[\s-]?charg\w*|double[\s-]?bill\w*|charg(?:ed|ing)\s+(?:me\s+)?twice|bill(?:ed|ing)\s+(?:me\s+)?twice|wrong\s+(?:amount|charge|price|bill)|incorrect\s+(?:charge|bill|invoice)|unauthorized charge|chargeback|billing error|fraudulent charge|refund)\b/i,
+    re: /\b(?:dispute|overcharg\w*|double[\s-]?charg\w*|double[\s-]?bill\w*|charg(?:ed|ing)\s+(?:me\s+)?twice|bill(?:ed|ing)\s+(?:me\s+)?twice|wrong\s+(?:amount|charge|price|bill)|incorrect\s+(?:charge|bill|invoice)|unauthorized charge|chargeback|billing error|fraudulent charge|refund|cobraron\s+doble|reembolso)\b/i,
   },
   {
     gate: 'GATE_SMS_AGENT_CHEMICAL_MEDICAL',
     code: 'chemical_medical',
-    re: /\b(?:allergic reaction|chemical burn|poison(?:ed|ing)?|hospital|emergency room|er visit|doctor|vet(?:erinarian)?\s*visit|sick from|inhaled|swallowed|ingested|rash from|toxic\w*|nausea|vomiting|dizzy|trouble breathing|(?:ate|eaten|licked|touched|breathed|got into)\s+(?:the\s+|some\s+)?(?:bait|spray|pesticide|chemical|granules|treatment|poison|product|rodenticide))\b/i,
+    re: /\b(?:allergic reaction|chemical burn|poison(?:ed|ing)?|hospital|emergency room|er visit|doctor|vet(?:erinarian)?\s*visit|sick from|inhaled|swallowed|ingested|exposed\s+to|exposure\s+to|rash from|toxic\w*|nausea|vomiting|dizzy|trouble breathing|(?:ate|eaten|licked|touched|breathed|got into)\s+(?:the\s+|some\s+)?(?:bait|spray|pesticide|chemical|granules|treatment|poison|product|rodenticide)|(?:comi[oó]|trag[oó]|lami[oó]|toc[oó]|inhal[oó]|expuest[oa])\s+(?:el\s+|la\s+|al\s+|a\s+la\s+|los\s+)?(?:cebo|veneno|pesticida|qu[ií]mic\w*|spray|producto|tratamiento)|intoxic\w*|veterinario|reacci[oó]n\s+al[eé]rgica)\b/i,
   },
   {
     gate: 'GATE_SMS_AGENT_COMPLAINTS',
     code: 'complaint',
-    re: /\b(?:furious|unacceptable|terrible service|worst service|damaged my|broke my|ruined my|file a complaint|formal complaint|cancel my plan|cancel my service|cancel service)\b/i,
+    re: /\b(?:furious|unacceptable|terrible service|worst service|damaged my|broke my|ruined my|file a complaint|formal complaint|cancel my plan|cancel my service|cancel service|queja\s+formal|cancelar\s+mi\s+(?:plan|servicio))\b/i,
   },
 ]);
 
@@ -176,11 +176,24 @@ function hasRestrictionInExtractedData(raw) {
   return Boolean(note && VERBAL_OPT_OUT_OR_NON_SMS_RE.test(note));
 }
 
-async function hasPersistedContactRestriction(db, { callSid, leadId }) {
+function hasAlternateCallbackPhone(row, callerPhone) {
+  if (!row) return false;
+  const callerE164 = toE164(callerPhone || '');
+  const leadPhone = toE164(row.phone || '');
+  if (leadPhone && callerE164 && leadPhone !== callerE164) return true;
+  const raw = row.extracted_data;
+  if (!raw) return false;
+  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const cb = toE164((data && data.callback_phone) || '');
+  return Boolean(cb && callerE164 && cb !== callerE164);
+}
+
+async function hasPersistedContactRestriction(db, { callSid, leadId, phone }) {
   try {
     const row = leadId
-      ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('extracted_data')
-      : await db('leads').where({ twilio_call_sid: callSid }).whereNull('deleted_at').first('extracted_data');
+      ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('phone', 'extracted_data')
+      : await db('leads').where({ twilio_call_sid: callSid }).whereNull('deleted_at').first('phone', 'extracted_data');
+    if (hasAlternateCallbackPhone(row, phone)) return true;
     return hasRestrictionInExtractedData(row && row.extracted_data);
   } catch (err) {
     logger.warn(`[voice-relay] post-call SMS lead restriction check failed callSid=${maskSid(callSid)} code=${errTag(err)}`);
@@ -222,7 +235,7 @@ async function dbSkipReason(db, phone, facts) {
   if (await phoneMatchesCustomerOrSecondary(db, phone, facts.customerId || null, facts.callSid)) {
     return 'secondary_or_unmatched_customer';
   }
-  if (await hasPersistedContactRestriction(db, { callSid: facts.callSid, leadId: facts.leadId || null })) {
+  if (await hasPersistedContactRestriction(db, { callSid: facts.callSid, leadId: facts.leadId || null, phone })) {
     return 'persisted_contact_restriction';
   }
   return null;
@@ -233,6 +246,7 @@ async function stageWrapupReady(db, { callSid, fence, readyPayload }) {
   q = whereNotSandboxCall(q);
   q = q.where('call_outcome', 'ai_handled')
     .whereRaw(`metadata->>'${CLAIM_STAMP_KEY}' IS NULL`)
+    .whereRaw("COALESCE((metadata->>'relay_reconnect_ms')::bigint, 0) = ?", [readyPayload.generation])
     .whereRaw("metadata->'relay_transfer_ring_at' IS NULL");
   if (typeof fence === 'function') q = fence(q) || q;
   const rows = await q.update({
@@ -250,6 +264,8 @@ async function claimConfirmedWrapupSms(db, callSid) {
     .whereRaw(`metadata->'${CONFIRMED_KEY}' IS NOT NULL`)
     .whereRaw(`metadata->'${READY_KEY}' IS NOT NULL`)
     .whereRaw(`(metadata->'${READY_KEY}'->>'generation') = (metadata->'${CONFIRMED_KEY}'->>'generation')`)
+    .whereRaw(`COALESCE((metadata->>'relay_reconnect_ms')::bigint, 0) = COALESCE((metadata->'${READY_KEY}'->>'generation')::bigint, -1)`)
+    .whereRaw(`(metadata->>'relay_session_claim_owner' IS NULL OR metadata->'${READY_KEY}'->>'owner' = metadata->>'relay_session_claim_owner')`)
     .whereRaw("metadata->'relay_transfer_ring_at' IS NULL");
   const rows = await q.update({
     metadata: db.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CLAIM_STAMP_KEY}', ?::text)`, [new Date().toISOString()]),
@@ -347,6 +363,7 @@ async function stageOrDispatchPostCallWrapup(facts = {}) {
       customerId: facts.customerId || null,
       leadId: facts.leadId || null,
       generation: normalizeGeneration(facts.sessionGeneration),
+      owner: facts.sessionKey || null,
     };
     const staged = await stageWrapupReady(db, { callSid: facts.callSid, fence: facts.fence, readyPayload });
     if (!staged) return { sent: false, reason: 'not_staged' };
@@ -370,10 +387,13 @@ async function confirmRelayCompleteForWrapup(db, { callSid, sandbox = false, gen
     const stamp = { at: new Date().toISOString(), generation: normalizeGeneration(generation) };
     let q = conn('call_log').where('twilio_call_sid', callSid);
     q = whereNotSandboxCall(q);
-    await q.whereRaw("metadata->'relay_transfer_ring_at' IS NULL").update({
-      metadata: conn.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CONFIRMED_KEY}', ?::jsonb)`, [JSON.stringify(stamp)]),
-      updated_at: new Date(),
-    });
+    await q
+      .whereRaw("COALESCE((metadata->>'relay_reconnect_ms')::bigint, 0) = ?", [stamp.generation])
+      .whereRaw("metadata->'relay_transfer_ring_at' IS NULL")
+      .update({
+        metadata: conn.raw(`COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('${CONFIRMED_KEY}', ?::jsonb)`, [JSON.stringify(stamp)]),
+        updated_at: new Date(),
+      });
     return await tryDispatchConfirmedWrapup(conn, callSid);
   } catch (err) {
     logger.warn(`[voice-relay] post-call wrap-up confirm failed callSid=${maskSid(callSid)} code=${errTag(err)}`);
