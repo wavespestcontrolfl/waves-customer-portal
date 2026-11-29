@@ -51,16 +51,21 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(huge.requiresCustomQuote).toBe(true);
 
     const est = generateEstimate({ lawnSqFt: 5000, services: { fireAnt: { areaSqFt: 5000 } } });
-    expect(est.lineItems.find((l) => l.service === 'fire_ant')?.price).toBeGreaterThanOrEqual(199);
+    const row = est.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+    expect(row?.price).toBeGreaterThanOrEqual(199);
+    expect(row?.total).toBeUndefined();
   });
 
-  test('gate ON prices Tick Control 1-visit and 2-visit programs and >20k custom quote', () => {
+  test('gate ON prices Tick Control 1-visit and 2-visit programs, scales up to 20k sq ft, and >20k custom quote', () => {
     process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
     const oneVisit = priceTickControl({}, { areaSqFt: 5000, visits: 1 });
     const twoVisit = priceTickControl({}, { areaSqFt: 5000, visits: 2 });
+    const largeTwoVisit = priceTickControl({}, { areaSqFt: 20000, visits: 2 });
     expect(oneVisit.price).toBeGreaterThanOrEqual(175);
     expect(twoVisit.price).toBeGreaterThan(oneVisit.price);
+    expect(largeTwoVisit.price).toBeGreaterThan(275);
     expect(twoVisit.visits).toBe(2);
+    expect(twoVisit.total).toBeUndefined();
 
     const huge = priceTickControl({}, { areaSqFt: 22000, visits: 1 });
     expect(huge.price).toBeNull();
