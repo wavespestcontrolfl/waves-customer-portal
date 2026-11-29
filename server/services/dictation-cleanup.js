@@ -15,6 +15,9 @@ const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
 const DEFAULT_CLEANUP_MODEL = 'gpt-5-mini';
 const MIN_CLEANUP_CHARS = 12;
 const CLEANUP_TIMEOUT_MS = 2500;
+const CLEANUP_MIN_OUTPUT_TOKENS = 1024;
+const CLEANUP_MAX_OUTPUT_TOKENS = 2048;
+const REASONING_MODEL_RE = /^gpt-[56](?:\.|-|$)/i;
 const META_PREFIX_RE = /^(here(?:'s| is)|cleaned(?:\s+text)?\s*:|output\s*:|transcript\s*:)/i;
 
 const CLEANUP_INSTRUCTIONS = [
@@ -63,6 +66,20 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CLEANUP_TIMEOUT_MS);
   timer.unref?.();
+  const model = cleanupModel();
+  const payload = {
+    model,
+    store: false,
+    instructions: CLEANUP_INSTRUCTIONS,
+    input: raw,
+    max_output_tokens: Math.min(
+      CLEANUP_MAX_OUTPUT_TOKENS,
+      Math.max(CLEANUP_MIN_OUTPUT_TOKENS, Math.ceil(raw.length / 2) + 512),
+    ),
+  };
+  if (REASONING_MODEL_RE.test(model)) {
+    payload.reasoning = { effort: 'low' };
+  }
   try {
     const resp = await fetchImpl(OPENAI_RESPONSES_API, {
       method: 'POST',
@@ -70,13 +87,7 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        model: cleanupModel(),
-        store: false,
-        instructions: CLEANUP_INSTRUCTIONS,
-        input: raw,
-        max_output_tokens: Math.min(1000, Math.max(120, Math.ceil(raw.length / 2) + 80)),
-      }),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
     if (!resp.ok) {

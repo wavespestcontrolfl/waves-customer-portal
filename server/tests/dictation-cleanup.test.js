@@ -51,6 +51,8 @@ describe('dictation-cleanup', () => {
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
     expect(body.model).toBe('gpt-5-mini');
     expect(body.store).toBe(false);
+    expect(body.reasoning).toEqual({ effort: 'low' });
+    expect(body.max_output_tokens).toBeGreaterThanOrEqual(1024);
   });
 
   test('rejects incomplete responses with partial text and returns the full original transcript', async () => {
