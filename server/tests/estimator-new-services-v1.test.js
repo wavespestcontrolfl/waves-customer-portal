@@ -53,6 +53,7 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     const est = generateEstimate({ lawnSqFt: 5000, services: { fireAnt: { areaSqFt: 5000 } } });
     const row = est.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
     expect(row?.price).toBeGreaterThanOrEqual(199);
+    expect(row?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
     expect(row?.total).toBeUndefined();
 
     // Enforces TopChoice annual 1x/yr limit when property history already has an application
@@ -98,6 +99,12 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
         },
       };
       expect(soldAddOnKeys(proposalData)).toContain('fire_ant_yard');
+      // Unitemized enabled proposal falls back to authoritative engine container
+      const unitemizedProposal = {
+        proposal: { enabled: true },
+        engineResult: { lineItems: [{ service: 'area_addon_fire_ant_yard', price: 199 }] },
+      };
+      expect(soldAddOnKeys(unitemizedProposal)).toContain('fire_ant_yard');
       const historyCheck = await quoteAreaAddOnHistory(null, {
         entries: [{ key: 'fire_ant_yard' }],
         customerId: '00000000-0000-4000-8000-000000000001',
@@ -126,11 +133,14 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     const est = generateEstimate({ lawnSqFt: 5000, services: { tickControl: { areaSqFt: 5000 } } });
     expect(est.lineItems.find((l) => l.service === 'tick_control')?.price).toBe(oneVisit.price);
 
-    // Derived low-confidence turf without explicit area stamps manual review
+    // Derived low-confidence turf without explicit area stamps manual review and withholds billable price
     const derivedEst = generateEstimate({ homeSqFt: 2000, lotSqFt: 10000, services: { tickControl: {} } });
     const derivedRow = derivedEst.lineItems.find((l) => l.service === 'tick_control');
+    expect(derivedRow.price).toBeNull();
+    expect(derivedRow.quoteRequired).toBe(true);
     expect(derivedRow.requiresManualReview).toBe(true);
     expect(derivedRow.customQuoteReason).toBe('low_confidence_turf_requires_field_verification');
+    expect(derivedEst.summary.oneTimeTotal).toBe(0);
   });
 
   test('gate ON auto-prices Commercial/Restaurant German Roach with $650 base + $100/1500 sf, requires verified building size, stamps commercialPricingMode, and uses commercial copy', () => {
@@ -158,11 +168,16 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(noPlan.customQuoteReason).toBe('commercial_german_roach_requires_monthly_pest_plan');
     expect(noPlan.estimatedPrice).toBe(650);
 
-    const { resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
+    const { resolveOneTimeServiceCopy, oneTimeOnlyIntelligenceCopy } = require('../services/estimate-one-time-copy');
     const copy = resolveOneTimeServiceCopy(base);
     expect(copy.key).toBe('commercial_german_roach');
     expect(copy.outcome).toMatch(/monthly commercial pest plan/i);
     expect(copy.outcome).not.toMatch(/every room/i);
+
+    const pageCopy = oneTimeOnlyIntelligenceCopy([base]);
+    expect(pageCopy.key).toBe('commercial_german_roach');
+    expect(pageCopy.hero.h1).toMatch(/Commercial German Roach/i);
+    expect(pageCopy.aiBody).toMatch(/square footage/i);
 
     const bigger = priceCommercialGermanRoach({ homeSqFt: 4000 }, { hasActiveCommercialPestPlan: true });
     expect(bigger.price).toBe(750);
@@ -176,17 +191,27 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
       isCommercial: true,
       homeSqFt: 2500,
       buildingSizeMeasured: false,
-      hasActiveCommercialPestPlan: true,
+      verifiedActiveMonthlyCommercialPestPlan: true,
       services: { germanRoach: { severity: 'heavy' } },
     });
     const unmeasuredRow = unmeasuredEst.lineItems.find((l) => l.service === 'german_roach');
     expect(unmeasuredRow.price).toBeNull();
     expect(unmeasuredRow.commercialPricingMode).toBe('manual_quote');
 
+    // Without verified monthly plan (or with only quarterly pest) -> manual review, no $650 auto-price
+    const unverifiedPlanEst = generateEstimate({
+      isCommercial: true,
+      homeSqFt: 2500,
+      services: { germanRoach: { severity: 'heavy' } },
+    });
+    const unverifiedPlanRow = unverifiedPlanEst.lineItems.find((l) => l.service === 'german_roach');
+    expect(unverifiedPlanRow.price).toBeNull();
+    expect(unverifiedPlanRow.requiresManualReview).toBe(true);
+
     const est = generateEstimate({
       isCommercial: true,
       homeSqFt: 2500,
-      hasActiveCommercialPestPlan: true,
+      verifiedActiveMonthlyCommercialPestPlan: true,
       services: { germanRoach: { severity: 'heavy' } },
     });
     const row = est.lineItems.find((l) => l.service === 'german_roach');

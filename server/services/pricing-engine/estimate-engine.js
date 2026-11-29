@@ -2350,13 +2350,13 @@ function generateEstimate(input) {
   const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
   if (services.germanRoach && property.isCommercial && newServicesV1Live) {
     const grOpts = serviceOptions(services.germanRoach);
-    const hasMonthlyCommercialPest = Boolean(
-      services.pestControl
-      || services.commercialPest
-      || services.pest
-      || input.hasActiveCommercialPestPlan
-      || grOpts.hasActiveCommercialPestPlan,
-    );
+    const hasBundledMonthlyCommercialPest = lineItems.some((line) => line
+      && (line.service === 'pest_control' || line.service === 'commercial_pest')
+      && !line.quoteRequired
+      && !line.requiresCustomQuote
+      && Number(line.visitsPerYear || line.visits || 0) >= 12);
+    const hasMonthlyCommercialPest = hasBundledMonthlyCommercialPest
+      || input.verifiedActiveMonthlyCommercialPestPlan === true;
     lineItems.push(priceCommercialGermanRoach(property, {
       ...grOpts,
       buildingSizeMeasured: input.buildingSizeMeasured,
@@ -2445,6 +2445,8 @@ function generateEstimate(input) {
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
     const result = priceStandaloneFireAnt(property, { ...faOpts, history: services.areaAddOnHistory });
     if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
+      result.price = null;
+      result.quoteRequired = true;
       result.requiresManualReview = true;
       result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
       result.requiresCustomQuote = true;
@@ -2457,6 +2459,8 @@ function generateEstimate(input) {
     const explicitArea = Math.max(0, Number(tkOpts.areaSqFt) || 0);
     const result = priceTickControl(property, tkOpts);
     if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
+      result.price = null;
+      result.quoteRequired = true;
       result.requiresManualReview = true;
       result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
       result.requiresCustomQuote = true;

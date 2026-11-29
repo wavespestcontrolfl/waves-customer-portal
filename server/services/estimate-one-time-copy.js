@@ -155,13 +155,42 @@ function fillAreaAddOnLines(lines = [], item = {}) {
     .map((line) => line.replace('{Area}', area || '').replace('{Visit}', visit));
 }
 
+const COMMERCIAL_GERMAN_ROACH_PACK = {
+  headline: 'Commercial Kitchen German Roach Cleanout (4 Visits)',
+  outcome: 'Four-visit commercial kitchen cleanout targeting harborage, equipment voids, and breeding zones. Requires an active monthly commercial pest plan.',
+  includes: [
+    '4 structured cleanout visits targeting commercial kitchen harborage and equipment voids',
+    'Non-repellent crack-and-crevice treatment, insect growth regulator (IGR), and commercial gel bait rotation',
+    'Active monthly commercial pest plan required for ongoing kitchen protection',
+  ],
+  terms: 'Requires an active monthly commercial pest plan.',
+  hero: {
+    eyebrow: 'Commercial Kitchen Cleanout',
+    h1: '{Visits}-Visit Commercial German Roach Cleanout',
+    sub: 'Structured 4-visit commercial kitchen eradication program sized to your facility square footage. Requires an active monthly commercial pest plan.',
+  },
+  aiTitle: 'How This Commercial Cleanout Is Priced',
+  aiBody: 'Pricing is based on verified commercial building square footage and covers all four structured cleanout visits. Ongoing monthly commercial pest service is required to keep kitchen harborage clear.',
+  askChips: ['What prep is needed before visit 1?', 'How are the 4 visits spaced?', 'How does the monthly commercial plan work?'],
+};
+
+function isCommercialGermanRoachItem(item = {}) {
+  return item.isCommercial === true || item.commercialPricingMode === 'auto_estimate';
+}
+
 function oneTimeCopyKeyFor(item = {}) {
   if (!item || typeof item !== 'object') return null;
   if (item.kind === 'discount' || item.kind === 'included' || item.quoteRequired === true || item.kind === 'quote_required') return null;
   const service = String(item.service || '').toLowerCase().trim();
   if (service === 'area_addon') return areaAddOnCopyKey(item);
-  if (service) return SERVICE_KEY_TO_COPY[service] || null;
-  return copyKeyFromText(item);
+  if (service) {
+    const mapped = SERVICE_KEY_TO_COPY[service] || null;
+    if (mapped === 'german_roach' && isCommercialGermanRoachItem(item)) return 'commercial_german_roach';
+    return mapped;
+  }
+  const fromText = copyKeyFromText(item);
+  if (fromText === 'german_roach' && isCommercialGermanRoachItem(item)) return 'commercial_german_roach';
+  return fromText;
 }
 
 function visitWord(n) {
@@ -272,19 +301,14 @@ function resolveOneTimeServiceCopy(item = {}, options = {}) {
   const scope = copyScope(options);
   const key = oneTimeCopyKeyFor(item);
   if (!key) return null;
-  if (key === 'german_roach' && (item.isCommercial === true || item.commercialPricingMode === 'auto_estimate')) {
-    const outcome = 'Four-visit commercial kitchen cleanout targeting harborage, equipment voids, and breeding zones. Requires an active monthly commercial pest plan.';
+  if (key === 'commercial_german_roach') {
     return {
       key: 'commercial_german_roach',
-      headline: 'Commercial Kitchen German Roach Cleanout (4 Visits)',
-      outcome,
-      summary: outcome,
-      includes: [
-        '4 structured cleanout visits targeting commercial kitchen harborage and equipment voids',
-        'Non-repellent crack-and-crevice treatment, insect growth regulator (IGR), and commercial gel bait rotation',
-        'Active monthly commercial pest plan required for ongoing kitchen protection',
-      ],
-      terms: 'Requires an active monthly commercial pest plan.',
+      headline: COMMERCIAL_GERMAN_ROACH_PACK.headline,
+      outcome: COMMERCIAL_GERMAN_ROACH_PACK.outcome,
+      summary: COMMERCIAL_GERMAN_ROACH_PACK.outcome,
+      includes: [...COMMERCIAL_GERMAN_ROACH_PACK.includes],
+      terms: COMMERCIAL_GERMAN_ROACH_PACK.terms,
     };
   }
   const entry = PACK[key];
@@ -461,7 +485,7 @@ function oneTimeOnlyIntelligenceCopy(items = [], options = {}) {
   const keys = new Set(rows.map(oneTimeCopyKeyFor));
   if (keys.size !== 1) return null;
   const [key] = [...keys];
-  const entry = key ? PACK[key] : null;
+  const entry = key === 'commercial_german_roach' ? COMMERCIAL_GERMAN_ROACH_PACK : (key ? PACK[key] : null);
   if (!entry || !entry.hero) return null;
   // Scope from EVERY row of the key, never an arbitrary first row (codex
   // pre-push P1): the largest visit count, and exterior priced if any row

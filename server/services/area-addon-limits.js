@@ -448,18 +448,25 @@ function soldAddOnKeys(estimateData, options = {}) {
   const buildingLines = Array.isArray(proposal.buildings)
     ? proposal.buildings.flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : []))
     : [];
-  const authRows = container.proposalIsAuthoritative(estimateData)
+  const proposalRows = container.proposalIsAuthoritative(estimateData)
     ? [
       ...(Array.isArray(proposal.lineItems) ? proposal.lineItems : []),
       ...buildingLines,
       ...(Array.isArray(proposal.programs) ? proposal.programs : []),
       ...(Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : []),
     ]
+    : [];
+  const authRows = proposalRows.length > 0
+    ? proposalRows
     : (() => {
-      const auth = container.authoritativeEstimateResult(estimateData, options) || {};
+      const auth = container.storedEstimateContainer(estimateData, options)
+        || container.authoritativeEstimateResult(estimateData, options)
+        || {};
       return [
         ...(auth?.oneTime?.items || []),
         ...(auth?.oneTime?.specItems || []),
+        ...(auth?.results?.oneTime?.items || []),
+        ...(auth?.results?.oneTime?.specItems || []),
         ...(auth?.lineItems || []),
       ];
     })();

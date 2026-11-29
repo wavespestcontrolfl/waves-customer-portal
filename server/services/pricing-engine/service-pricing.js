@@ -8336,10 +8336,14 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
 }
 
 function priceStandaloneFireAnt(property = {}, options = {}) {
+  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { serviceKey: 'area_addon_fire_ant_yard', materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5, maxPerYear: 1 };
+  const catalogServiceKey = addonCfg.serviceKey || 'area_addon_fire_ant_yard';
   const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
   if (area <= 0) {
     return {
       service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
       label: 'Fire Ant Yard Treatment (Annual Broadcast)',
       areaSqFt: 0,
       price: null,
@@ -8351,6 +8355,8 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
   if (area > 20000) {
     return {
       service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
       label: 'Fire Ant Yard Treatment — Custom Quote',
       areaSqFt: area,
       price: null,
@@ -8360,12 +8366,12 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
       warnings: ['Properties above 20,000 sq ft require a custom quote.'],
     };
   }
-  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5, maxPerYear: 1 };
   const limitVerdict = areaAddOnLimitVerdict('fire_ant_yard', options.history);
   if (limitVerdict) {
     return {
       service: 'area_addon_fire_ant_yard',
       addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
       label: 'Fire Ant Yard Treatment — Staff Review Required',
       areaSqFt: area,
       price: null,
@@ -8380,15 +8386,16 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
     };
   }
   const k = area / 1000;
-  const materialCost = k * Number(addonCfg.materialPer1000 || 3.66);
-  const driveMin = Number(GLOBAL.DRIVE_TIME || 25);
-  const laborMin = Number(addonCfg.setupMin || 6) + driveMin + 15 + k * Number(addonCfg.minPer1000 || 2.5);
+  const materialCost = k * Number(addonCfg.materialPer1000 ?? 3.66);
+  const driveMin = Number(GLOBAL.DRIVE_TIME ?? 25);
+  const laborMin = Number(addonCfg.setupMin ?? 6) + driveMin + 15 + k * Number(addonCfg.minPer1000 ?? 2.5);
   const laborCostVal = (laborMin / 60) * GLOBAL.LABOR_RATE;
   const rawPrice = Math.round((materialCost + laborCostVal + 12) / 0.45);
   const price = Math.max(199, rawPrice);
   return {
     service: 'area_addon_fire_ant_yard',
     addOnKey: 'fire_ant_yard',
+    catalogServiceKey,
     label: 'Fire Ant Yard Treatment (Annual Broadcast)',
     areaSqFt: area,
     price,
