@@ -123,43 +123,50 @@ function propertyFactsCarryFallback(engine) {
     || /fallback/i.test(String(lot.source || ''));
 }
 
-function checkRowStateForAutoSend(estimate, summary, now, staleClaimMinutes) {
-  if (estimate.source !== 'estimator_engine') return 'not_estimator_engine_source';
-  if (estimate.status !== 'draft') return 'not_draft';
-  if (estimate.estimate_group_id != null) return 'grouped_estimate_requires_review';
-  if (estimate.archived_at || estimate.archivedAt) return 'archived';
-  if (estimate.sent_at || estimate.sentAt) return 'already_sent';
-  if (estimate.scheduled_at || estimate.scheduledAt) return 'already_scheduled';
+function isExpiredAt(estimate, now) {
   const expiresAt = estimate.expires_at || estimate.expiresAt;
-  if (expiresAt && Number.isFinite(new Date(expiresAt).getTime()) && new Date(expiresAt).getTime() <= now.getTime()) {
-    return 'expired';
-  }
-  if (summary.autoSend.attemptedAt || summary.autoSend.attempted_at) return 'already_attempted';
-  if (summary.autoSend.blockedAt || summary.autoSend.blocked_at) return 'already_blocked';
+  const ms = expiresAt ? new Date(expiresAt).getTime() : NaN;
+  return Number.isFinite(ms) && ms <= now.getTime();
+}
+
+function checkRowStateForAutoSend(estimate, summary, now, staleClaimMinutes) {
   const claimedAt = summary.autoSend.claimedAt || summary.autoSend.claimed_at;
-  if (claimedAt && !isStaleAutoSendClaim(summary.autoSend, now, staleClaimMinutes)) return 'already_claimed';
-  return null;
+  const checks = [
+    [estimate.source !== 'estimator_engine', 'not_estimator_engine_source'],
+    [estimate.status !== 'draft', 'not_draft'],
+    [estimate.estimate_group_id != null, 'grouped_estimate_requires_review'],
+    [Boolean(estimate.archived_at || estimate.archivedAt), 'archived'],
+    [Boolean(estimate.sent_at || estimate.sentAt), 'already_sent'],
+    [Boolean(estimate.scheduled_at || estimate.scheduledAt), 'already_scheduled'],
+    [isExpiredAt(estimate, now), 'expired'],
+    [Boolean(summary.autoSend.attemptedAt || summary.autoSend.attempted_at), 'already_attempted'],
+    [Boolean(summary.autoSend.blockedAt || summary.autoSend.blocked_at), 'already_blocked'],
+    [Boolean(claimedAt && !isStaleAutoSendClaim(summary.autoSend, now, staleClaimMinutes)), 'already_claimed'],
+  ];
+  const hit = checks.find(([failed]) => failed);
+  return hit ? hit[1] : null;
 }
 
 function checkShadowAndPricing(estimate, summary) {
   const { data, engine, shadow } = summary;
-  if (data.proposal && typeof data.proposal === 'object') return 'authored_proposal';
-  if (String(estimate.pricing_authority || estimate.pricingAuthority || '').toUpperCase() !== 'SERVER') {
-    return 'pricing_authority_not_server';
-  }
-  if (!engine.callLogId) return 'missing_call_log_id';
-  if (engine.origin && engine.origin !== 'call') return 'non_call_origin';
-  if (engine.linkage_invalidated_at || engine.invalidation_pending_at || engine.reprice_pending_at || engine.superseded_at) {
-    return 'estimator_linkage_or_reprice_pending';
-  }
-  if (engine.lane !== 'green') return 'pricing_lane_not_green';
-  if (Array.isArray(engine.laneReasons) && engine.laneReasons.length > 0) return 'pricing_lane_has_review_reasons';
-  if (propertyFactsCarryFallback(engine)) return 'fallback_property_measurement_requires_review';
-  if (shadow.verdict !== 'would_send') return 'shadow_verdict_not_would_send';
-  if (Array.isArray(shadow.reasons) && shadow.reasons.length > 0) return 'shadow_has_hold_reasons';
-  if (Array.isArray(shadow.fixes) && shadow.fixes.length > 0) return 'shadow_has_unresolved_fixes';
-  if (estimateCarriesHeldScope(estimate, data)) return 'termite_or_commercial_hold';
-  return null;
+  const authority = String(estimate.pricing_authority || estimate.pricingAuthority || '').toUpperCase();
+  const pending = Boolean(engine.linkage_invalidated_at || engine.invalidation_pending_at || engine.reprice_pending_at || engine.superseded_at);
+  const checks = [
+    [Boolean(data.proposal && typeof data.proposal === 'object'), 'authored_proposal'],
+    [authority !== 'SERVER', 'pricing_authority_not_server'],
+    [!engine.callLogId, 'missing_call_log_id'],
+    [Boolean(engine.origin && engine.origin !== 'call'), 'non_call_origin'],
+    [pending, 'estimator_linkage_or_reprice_pending'],
+    [engine.lane !== 'green', 'pricing_lane_not_green'],
+    [Array.isArray(engine.laneReasons) && engine.laneReasons.length > 0, 'pricing_lane_has_review_reasons'],
+    [propertyFactsCarryFallback(engine), 'fallback_property_measurement_requires_review'],
+    [shadow.verdict !== 'would_send', 'shadow_verdict_not_would_send'],
+    [Array.isArray(shadow.reasons) && shadow.reasons.length > 0, 'shadow_has_hold_reasons'],
+    [Array.isArray(shadow.fixes) && shadow.fixes.length > 0, 'shadow_has_unresolved_fixes'],
+    [estimateCarriesHeldScope(estimate, data), 'termite_or_commercial_hold'],
+  ];
+  const hit = checks.find(([failed]) => failed);
+  return hit ? hit[1] : null;
 }
 
 function checkTimingAndContact(estimate, config, now) {
