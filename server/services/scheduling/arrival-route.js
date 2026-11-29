@@ -19,6 +19,7 @@ const { currentOrder, effectiveWindowRange, simulateArrivalRoute, workDuration,
   staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
 const { SHIFT, capacityEnabled, placementFitsShift } = require('./policy');
 const { placedVisitMinutes } = require('./planning-minutes');
+const { normalizeRampMinutes, resolveTechRampMinutes } = require('./tech-ramp');
 const { allocationKey, occupiedRows } = require('./visit-capacity');
 const { SIM_META } = require('./block-rank');
 const warningDetail = require('./route-warning-detail');
@@ -227,6 +228,9 @@ async function loadArrivalRouteContext({
   // route under way starts from the stop the tech is at or driving to
   // (resolvePlacementOrigin) instead of reading as unverified.
   fromActiveStop = false,
+  // Optional preloaded Month-1 technician per-stop buffer (0..60). When unset,
+  // loaded once from technicians.ramp_extra_minutes for techId.
+  rampExtraMinutes,
   // A caller outside any transaction that must not geocode (a staff save's
   // road purchase, buySaveRoads): read the geocoder's cache only, as the
   // save's own locked read does.
@@ -315,6 +319,7 @@ async function loadArrivalRouteContext({
     && (row.window_start || row.time_window || ['completed', 'en_route', 'on_site'].includes(row.status))
     && !(excludeEstimateId && row.source_estimate_id === excludeEstimateId && row.reservation_expires_at
       && (!includeClaimedReservations || row.customer_id == null))), planningMinutes);
+  const resolvedRamp = await resolveTechRampMinutes(conn, techId, rampExtraMinutes);
   const activeStop = fromActiveStop && date === etDateString(now) ? await loadActiveStop(conn, dayRows, techId) : null;
   return { target: movedTarget || target, rows: dayRows,
   date, now, grouped, activeTarget, activeStop, prospective: !!prospective,
@@ -326,6 +331,7 @@ async function loadArrivalRouteContext({
   travel, preserveCapacity, blocks,
   planningMinutes,
   vanDepartureMin,
+  rampExtraMinutes: resolvedRamp,
   // Where this tech's day starts and ends (GATE_TECH_START_POINTS; off = HQ).
   home: startPoints ? await loadTechStartPoint(conn, techId) : RouteOptimizer.HQ };
 }
@@ -369,8 +375,8 @@ function etMinuteOn(value, date) {
 // current stop"): on site, its arrival plus its job length; en route, the
 // drive from where the van left (the model, from `from`) plus the job.
 // Never before now.
-function activeStopFreeAt(stop, stamps, from, date, nowMin) {
-  const work = workDuration(stop);
+function activeStopFreeAt(stop, stamps, from, date, nowMin, rampExtraMinutes = 0) {
+  const work = workDuration(stop) + normalizeRampMinutes(rampExtraMinutes);
   if (stop.status === 'on_site') {
     const arrived = etMinuteOn(stamps.arrived_at, date) ?? etMinuteOn(stamps.check_in_time, date) ?? nowMin;
     return Math.max(nowMin, arrived + work);
@@ -567,7 +573,7 @@ function resolvePlacementOrigin(context, capacity, departureMin, target, own, fa
     if (completed.length) origin = completed[0];
     if (continuesFrom) {
       if (!hasCoords(continuesFrom)) return refuse(noPinCause(continuesFrom, []));
-      startMin = Math.max(startMin, activeStopFreeAt(continuesFrom, context.activeStop, origin, context.date, parts.hour * 60 + parts.minute));
+      startMin = Math.max(startMin, activeStopFreeAt(continuesFrom, context.activeStop, origin, context.date, parts.hour * 60 + parts.minute, context.rampExtraMinutes));
       origin = continuesFrom;
       activeOrigin = continuesFrom;
     }
@@ -1107,6 +1113,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   const resolvedOrigin = resolvePlacementOrigin(context, capacity, departureMin, target, own, originFail);
   if (!resolvedOrigin) return unverifiedBecause(() => originFail.cause || { code: 'unknown' });
   const { origin, startMin, pending } = resolvedOrigin;
+  const ramp = normalizeRampMinutes(context.rampExtraMinutes);
   const groupedPending = capacity ? groupRouteStops(pending) : pending;
   if (!groupedPending) return unverifiedBecause({ code: 'group_unmodeled' });
   // Clock-order fallback (owner 2026-09-25): a stored order with gaps,
@@ -1137,7 +1144,10 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
         // untouched column, and a row that already carries one keeps it.
         raw_estimate_minutes: row.memberIds ? row.estimated_duration_minutes
           : ('raw_estimate_minutes' in row ? row.raw_estimate_minutes : row.estimated_duration_minutes),
-        estimated_duration_minutes: row.memberIds ? row.estimated_duration_minutes : workDuration(row) })), {
+        estimated_duration_minutes: row.memberIds
+          ? row.estimated_duration_minutes
+          : workDuration(row),
+        ...(ramp > 0 ? { ramp_extra_minutes: ramp } : {}), })), {
         origin, startMin, dayEndMin, includeReturnInFinish: capacity, bufferMinutes, end: context.home || RouteOptimizer.HQ,
         blockedIntervals: blockedIntervalsFor(context.blocks),
         ...extra,
@@ -1262,6 +1272,7 @@ function routeFingerprint(context) {
   // Prospective creation time is bookkeeping, not a changed route input.
   for (const row of rows) if (row.id === '__candidate__') row.created_at = null;
   return createHash('sha256').update(JSON.stringify({ rows,
+    rampExtraMinutes: normalizeRampMinutes(context.rampExtraMinutes),
     blocks: [...(context.blocks || [])].sort((a, b) => String(a.id).localeCompare(String(b.id))) })).digest('hex');
 }
 

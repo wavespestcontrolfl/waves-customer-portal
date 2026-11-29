@@ -17,6 +17,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
+const { loadTechRampMap } = require('../scheduling/tech-ramp');
 const { getAutoDispatchConfig } = require('./config');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const {
@@ -1414,6 +1415,8 @@ async function evaluateServiceForRun(service, run) {
     // GATE_TECH_START_POINTS: the run's technician start points, read once
     // per technician (candidate-slots.js loadStartPoints); unused gate off.
     startPoints: run.startPoints,
+    // Month-1 per-stop buffer cache (scheduling/tech-ramp.js), preloaded once per run.
+    rampMinutes: run.rampMinutes,
     topN: 60,
     // GATE_AUTO_DISPATCH_CONFLICT_MOVES: read the visit's current conflict.
     conflictMoves: config.conflictMovesEnabled === true,
@@ -2311,6 +2314,9 @@ async function runAutoDispatch(opts = {}) {
 
   try {
     run.capabilityFor = makeCapabilityFn(await loadCapabilityMap());
+    const rampMap = await loadTechRampMap(db);
+    rampMap.allLoaded = true;
+    run.rampMinutes = rampMap;
     const loadBoundary = resolveLoadBoundary(run.guardMode, nowDate, lockBoundary, today);
     const services = await loadEligibleServices(loadBoundary, lookaheadEnd, today);
     run.loaded = services;

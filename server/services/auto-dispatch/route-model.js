@@ -24,6 +24,7 @@
 const {
   workDuration, currentOrder, effectiveWindowRange, isCoVisitPair, startCoVisitChain, advanceCoVisit,
 } = require('../route-reorder-window-fit');
+const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { driveMin, haversine, HQ } = require('./geo');
 
 const DEFAULT_DURATION_MINUTES = 60;
@@ -272,11 +273,12 @@ function chainWithVisit(sequence, visit) {
  * `home` (default the office) is where the technician's day starts and ends:
  * both ends of every chain, and the first/last neighbour of an end stop.
  */
-function routeCost(otherStops, visit, home = HQ) {
+function routeCost(otherStops, visit, home = HQ, options = {}) {
+  const ramp = normalizeRampMinutes(options?.rampExtraMinutes);
   const sequence = physicalStops(otherStops);
   const driveWithoutMinutes = chainDriveMinutes(sequence.map((s) => s.geo), home);
-  // Every other stop is on-site time, located or not.
-  const otherServiceMinutes = sequence.reduce((sum, s) => sum + s.minutes, 0);
+  // Every other stop is on-site time, located or not, plus per-stop Month-1 ramp buffer.
+  const otherServiceMinutes = sequence.reduce((sum, s) => sum + s.minutes + ramp, 0);
   const routeTimeWithoutMinutes = driveWithoutMinutes + otherServiceMinutes;
   if (!visit || !visit.geo) {
     return {
@@ -295,8 +297,8 @@ function routeCost(otherStops, visit, home = HQ) {
   const baselineDrive = Array.isArray(visit.routeOrderIds)
     ? chainDriveMinutes(chain.filter((s) => s.id !== visit.id && !(s.memberIds || []).includes(visit.id)).map((s) => s.geo), home)
     : driveWithoutMinutes;
-  // The moving unit: the visit plus any co-located group members moving with it.
-  const visitMinutes = stopPlanningMinutes(visit) + sumPlanningMinutes(visit.unitMembers);
+  // The moving unit: the visit plus any co-located group members moving with it (+ one ramp buffer per physical stop).
+  const visitMinutes = stopPlanningMinutes(visit) + sumPlanningMinutes(visit.unitMembers) + ramp;
   const routeTimeWithMinutes = driveWithMinutes + otherServiceMinutes + visitMinutes;
   const detourMinutes = Math.max(0, driveWithMinutes - baselineDrive, driveWithMinutes - driveWithoutMinutes);
   return {
