@@ -173,3 +173,204 @@ describe("review-ask hold decisions (GATE_REVIEW_ASK_TECH_VOICE)", () => {
     expect(line).toMatch(/Hold: overdue bill since /);
   });
 });
+
+describe("ReviewVelocityEngine safety and UX fixes", () => {
+  const customer2 = {
+    ...customer,
+    id: "customer-22",
+    name: "Jordan Venice",
+    firstName: "Jordan",
+    phone: "+19415550122",
+    city: "Venice",
+    locationId: "venice",
+    sendable: true,
+    cadenceable: true,
+  };
+  const customerIneligible = {
+    ...customer,
+    id: "customer-33",
+    name: "Alex Cooldown",
+    firstName: "Alex",
+    phone: "+19415550133",
+    city: "Sarasota",
+    locationId: "sarasota",
+    sendable: false,
+    cadenceable: false,
+    eligibilityReasons: ["cooldown"],
+  };
+
+  it("Pipeline Send requires confirmation, blocks double-click, sets sendable=false after delivery, and guards Cadence double-click", async () => {
+    let resolveSend;
+    let resolveCadence;
+    const sendPosts = [];
+    const cadencePosts = [];
+    vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.endsWith("/admin/reviews/send-request")) {
+        sendPosts.push(JSON.parse(options.body));
+        return new Promise((resolve) => {
+          resolveSend = () => resolve(response({ success: true }));
+        });
+      }
+      if (options.method === "POST" && path.endsWith("/admin/reviews/outreach/start-sequence")) {
+        cadencePosts.push(JSON.parse(options.body));
+        return new Promise((resolve) => {
+          resolveCadence = () => resolve(response({ started: 1, results: [{ started: true }] }));
+        });
+      }
+      if (path.includes("outreach-candidates")) {
+        return Promise.resolve(response({ customers: [customer], reviewSequencesEnabled: true }));
+      }
+      if (path.includes("outreach-analytics")) {
+        return Promise.resolve(response({ funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] }));
+      }
+      return Promise.resolve(response({ items: [] }));
+    }));
+
+    render(<ReviewVelocityEngine />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/ }));
+    const row = (await screen.findByText("Taylor Example")).closest("tr");
+
+    // Clicking Send opens confirm dialog — no POST yet.
+    fireEvent.click(within(row).getByRole("button", { name: "Send" }));
+    expect(sendPosts).toEqual([]);
+    const dialog = await screen.findByRole("dialog", { name: "Send review request SMS?" });
+    expect(dialog).toHaveTextContent("Taylor Example");
+
+    // Confirming fires one POST; double-clicking confirm is blocked.
+    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send SMS" });
+    fireEvent.click(sendSmsBtn);
+    fireEvent.click(sendSmsBtn);
+    await waitFor(() => expect(sendPosts).toHaveLength(1));
+    resolveSend();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // After delivery, Send stays disabled because sendable became false.
+    await waitFor(() =>
+      expect(within(row).getByRole("button", { name: "Send" })).toBeDisabled(),
+    );
+
+    // Cadence double-click only fires one POST while in flight.
+    const cadenceBtn = within(row).getByRole("button", { name: "Cadence" });
+    fireEvent.click(cadenceBtn);
+    fireEvent.click(cadenceBtn);
+    await waitFor(() => expect(cadencePosts).toHaveLength(1));
+    expect(within(row).getByRole("button", { name: "Starting…" })).toBeDisabled();
+    resolveCadence();
+    await waitFor(() => expect(within(row).queryByRole("button", { name: "Starting…" })).toBeNull());
+  });
+
+  it("open CustomerDrawer updates live after sending, hides empty placeholder sections, and uses direct Google link copy", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.endsWith("/admin/reviews/send-request")) {
+        return response({ success: true });
+      }
+      if (path.includes("outreach-candidates")) {
+        return response({ customers: [customer], reviewSequencesEnabled: true });
+      }
+      if (path.includes("outreach-analytics")) {
+        return response({ funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] });
+      }
+      return response({ items: [] });
+    }));
+
+    render(<ReviewVelocityEngine />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/ }));
+    const row = (await screen.findByText("Taylor Example")).closest("tr");
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+
+    const sheet = await screen.findByRole("dialog", { name: "Review outreach for Taylor Example" });
+    // Empty placeholder sections are hidden.
+    expect(within(sheet).queryByText("No service records")).toBeNull();
+    expect(within(sheet).queryByText("No SMS history")).toBeNull();
+    // Copy accurately describes direct Google review link (no NPS recovery inbox gating).
+    expect(sheet).toHaveTextContent(/opens the customer's Google review page directly/);
+    expect(sheet).not.toHaveTextContent(/private recovery inbox/);
+
+    // Sending a review ask updates the still-open drawer live.
+    const sendBtn = within(sheet).getByRole("button", { name: "Send Review Request" });
+    fireEvent.click(sendBtn);
+    await waitFor(() =>
+      expect(within(sheet).getByRole("button", { name: "Send Review Request" })).toBeDisabled(),
+    );
+    expect(sheet).toHaveTextContent(/Not sendable: Asked within the last 30 days/);
+    expect(sheet).toHaveTextContent("SMS Sent");
+  });
+
+  it("Select All is controlled, BatchModal filters by sendable and reloads analytics/activity once at end, and Dashboard GBP card filters Pipeline by location", async () => {
+    const fetchSpy = vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.endsWith("/admin/reviews/send-request")) {
+        return response({ success: true });
+      }
+      if (path.includes("outreach-candidates")) {
+        return response({
+          customers: [customer, customer2, customerIneligible],
+          reviewSequencesEnabled: true,
+        });
+      }
+      if (path.includes("outreach-analytics")) {
+        return response({ funnel: { sent: 2, reviewed: 1, conversionRate: 50 }, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] });
+      }
+      return response({ items: [] });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    render(<ReviewVelocityEngine />);
+    await screen.findByText("Review Routing");
+
+    // Clicking Venice GBP card navigates to Pipeline filtered to Venice only.
+    fireEvent.click(screen.getByText("Venice"));
+    expect(await screen.findByText("Jordan Venice")).toBeInTheDocument();
+    expect(screen.queryByText("Taylor Example")).toBeNull();
+
+    // Clear location filter back to All Locations.
+    fireEvent.change(screen.getByLabelText("Filter by location"), { target: { value: "all" } });
+    expect(await screen.findByText("Taylor Example")).toBeInTheDocument();
+    expect(screen.getByText("Alex Cooldown")).toBeInTheDocument();
+
+    // Select All checks header checkbox; clicking Clear unchecks it.
+    const selectAll = screen.getByLabelText("Select all customers");
+    fireEvent.click(selectAll);
+    expect(selectAll).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(selectAll).not.toBeChecked();
+
+    // Toggling or double-clicking a row checkbox never opens the customer drawer.
+    const firstRow = screen.getByText("Taylor Example").closest("tr");
+    const rowCheckbox = within(firstRow).getByRole("checkbox");
+    fireEvent.doubleClick(rowCheckbox);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Select all 3 (2 sendable + 1 ineligible with phone) and run Batch Send.
+    fireEvent.click(selectAll);
+    fireEvent.click(screen.getByRole("button", { name: "Batch Send" }));
+    const modal = await screen.findByRole("dialog", { name: "Batch send review requests" });
+    expect(modal).toHaveTextContent("2 customers (1 ineligible selected customer will be skipped)");
+
+    const analyticsBefore = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-analytics")).length;
+    const activityBefore = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-activity")).length;
+
+    fireEvent.click(within(modal).getByRole("button", { name: "Confirm & Send" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Only the 2 sendable customers received POSTs (Alex Cooldown was skipped).
+    const sentIds = fetchSpy.mock.calls
+      .filter(([u, o]) => String(u).endsWith("/admin/reviews/send-request") && o?.method === "POST")
+      .map(([, o]) => JSON.parse(o.body).customerId);
+    expect(sentIds.sort()).toEqual(["customer-17", "customer-22"]);
+
+    // Analytics & activity reloaded ONCE at the end (not once per item).
+    const analyticsAfter = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-analytics")).length;
+    const activityAfter = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-activity")).length;
+    expect(analyticsAfter - analyticsBefore).toBe(1);
+    expect(activityAfter - activityBefore).toBe(1);
+  });
+
+  it("handles non-JSON server error responses gracefully instead of crashing with SyntaxError", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
+    render(<ReviewVelocityEngine />);
+    expect(await screen.findByText(/Couldn't load candidates: HTTP 502/)).toBeInTheDocument();
+  });
+});

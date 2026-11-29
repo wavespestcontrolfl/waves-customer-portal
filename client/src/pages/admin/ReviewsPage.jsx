@@ -18,6 +18,11 @@ import {
   Button,
   buttonStyles,
   Card,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
   Select as UiSelect,
   Textarea,
@@ -309,42 +314,223 @@ function autoReplyTitle(a) {
   return bits.join(" · ") || "Automatic reply pipeline";
 }
 
+function ConfirmActionDialog({
+  open,
+  title,
+  confirmLabel,
+  confirmVariant = "primary",
+  busy = false,
+  busyLabel = "Working...",
+  disabled = false,
+  onCancel,
+  onConfirm,
+  children,
+}) {
+  return (
+    <Dialog
+      open={open}
+      onClose={() => {
+        if (!busy) onCancel();
+      }}
+      size="sm"
+      className="admin-shell-v2 font-sans"
+    >
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+      </DialogHeader>
+      <DialogBody>{children}</DialogBody>
+      <DialogFooter>
+        <Button onClick={onCancel} disabled={busy} variant="secondary">
+          Cancel
+        </Button>
+        <Button
+          onClick={onConfirm}
+          disabled={busy || disabled}
+          variant={confirmVariant}
+        >
+          {busy ? busyLabel : confirmLabel}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+const ET_SHORT_TIME_OPTS = {
+  timeZone: "America/New_York",
+  hour: "numeric",
+  minute: "2-digit",
+  month: "short",
+  day: "numeric",
+};
+
+function autoReplyStatusNote(autoReply) {
+  const formattedDue = autoReply.dueAt
+    ? new Date(autoReply.dueAt).toLocaleString("en-US", ET_SHORT_TIME_OPTS)
+    : "";
+  if (autoReply.status === "parked") {
+    return autoReply.reason === "persist_failed"
+      ? "This reply is LIVE on Google but was not recorded here — confirm it after the next sync, or post / rewrite it."
+      : "Google did not answer in time — this reply MAY be live. Check the review after the next sync, or post / rewrite it.";
+  }
+  if (autoReply.status === "failed") {
+    const reasonBit = autoReply.reason
+      ? ` (${autoReply.reason.replace(/_/g, " ")})`
+      : "";
+    const dueBit = formattedDue ? `, next attempt ${formattedDue} ET` : "";
+    return `Auto-reply retrying${reasonBit}${dueBit}.`;
+  }
+  return `Auto-reply scheduled${formattedDue ? ` for ${formattedDue} ET` : ""}.`;
+}
+
+const POSTABLE_DRAFT_STATUSES = new Set(["drafted", "parked", "failed", "queued"]);
+const RECONCILE_PARK_REASONS = new Set(["google_uncertain", "persist_failed"]);
+
+function shouldShowAutoReplyBanner(review, autoReply) {
+  if (!autoReply || review.draftReply) return false;
+  if (autoReply.status === "queued" || autoReply.status === "failed") {
+    return true;
+  }
+  return (
+    autoReply.status === "parked" &&
+    RECONCILE_PARK_REASONS.has(autoReply.reason)
+  );
+}
+
+function ReviewAutoReplyPanel({
+  review,
+  autoReply,
+  editing,
+  autoBusy,
+  hasVisibleDraft,
+  onUseDraft,
+  onRequestPostNow,
+  onSkipAuto,
+}) {
+  if (review.missingSince || review.reply) return null;
+  const postNowDisabled = autoBusy || !hasVisibleDraft;
+  const postNowLabel = autoBusy ? "Working..." : "Post now";
+  const postNowTitle = hasVisibleDraft
+    ? "Post to Google now (skips the delay and shadow mode)"
+    : "No draft text is ready to preview — wait for a draft or write a reply below";
+  if (review.draftReply && !editing) {
+    const showAutoActions = Boolean(
+      autoReply && POSTABLE_DRAFT_STATUSES.has(autoReply.status),
+    );
+    return (
+      <Card className="p-[10px] mb-[10px]">
+        {" "}
+        <div className="text-ui-body text-ink-secondary mb-[4px]">
+          Saved draft
+        </div>{" "}
+        <div className="text-ui-body text-zinc-900 whitespace-pre-wrap">
+          {review.draftReply}
+        </div>{" "}
+        {review.draftStale && (
+          <div className="mt-[6px] text-ui-body">
+            This draft was written before the reviewer changed the review — read
+            the current review and edit it before posting.
+          </div>
+        )}
+        <Button onClick={onUseDraft} variant="secondary" className="mt-[8px]">
+          Use Draft
+        </Button>{" "}
+        {showAutoActions && (
+          <>
+            <Button
+              onClick={onRequestPostNow}
+              disabled={postNowDisabled}
+              title={postNowTitle}
+              variant="primary"
+              className="mt-[8px] ml-[8px]"
+            >
+              {postNowLabel}
+            </Button>{" "}
+            <Button
+              onClick={onSkipAuto}
+              disabled={autoBusy}
+              title="Take this review out of the automatic reply pipeline"
+              variant="secondary"
+              className="mt-[8px] ml-[4px]"
+            >
+              Skip auto
+            </Button>
+          </>
+        )}
+      </Card>
+    );
+  }
+  if (!shouldShowAutoReplyBanner(review, autoReply)) return null;
+  return (
+    <div className="text-ui-body text-ink-secondary mb-[8px]">
+      {autoReply.draft && (
+        <Card className="p-[10px] mb-[8px] text-zinc-900 whitespace-pre-wrap">
+          <div className="text-ink-secondary mb-[4px]">
+            {autoReply.status === "parked"
+              ? "Auto-reply text attempted (needs reconciling)"
+              : "Auto-reply draft (publish retrying)"}
+          </div>
+          {autoReply.draft}
+        </Card>
+      )}
+      {autoReplyStatusNote(autoReply)}{" "}
+      <Button
+        onClick={onRequestPostNow}
+        disabled={postNowDisabled}
+        title={postNowTitle}
+        variant="primary"
+      >
+        {postNowLabel}
+      </Button>{" "}
+      ·{" "}
+      <Button onClick={onSkipAuto} disabled={autoBusy} variant="secondary">
+        Skip auto
+      </Button>
+    </div>
+  );
+}
+
+const LOCATION_LABELS = {
+  bradenton: "Lakewood Ranch",
+  parrish: "Parrish",
+  sarasota: "Sarasota",
+  venice: "Venice",
+};
+
+function canDismissReview(review, onDismiss) {
+  if (!onDismiss || review.missingSince) return false;
+  if (
+    review.autoReply?.status === "posted" &&
+    !["human", "agent_ops"].includes(review.autoReply?.version)
+  ) {
+    return false;
+  }
+  if (
+    review.autoReply?.status === "parked" &&
+    review.autoReply?.reason === "review_edited_after_post"
+  ) {
+    return false;
+  }
+  return true;
+}
+
 // --- Review Card ---
 function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   const [autoBusy, setAutoBusy] = useState(false);
+  const autoBusyRef = useRef(false);
+  const [dismissBusy, setDismissBusy] = useState(false);
+  const dismissBusyRef = useRef(false);
+  const [confirmPostOpen, setConfirmPostOpen] = useState(false);
+  const [confirmDismissOpen, setConfirmDismissOpen] = useState(false);
+  const [cardError, setCardError] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
   const autoReply = review.autoReply || null;
-  const runAuto = async (action) => {
-    if (!onAutoReplyAction) return;
-    if (action === "retract" && !window.confirm("Delete this reply on Google?"))
-      return;
-    setAutoBusy(true);
-    try {
-      // Post now is bound to the draft this card displayed (null = none):
-      // the server refuses if a different draft is on the row by then.
-      await onAutoReplyAction(
-        review.id,
-        action,
-        action === "post-now"
-          ? {
-              expectedDraft:
-                review.draftReply || (autoReply && autoReply.draft) || null,
-            }
-          : undefined,
-      );
-      if (action === "retract") {
-        setReplyText("");
-        setEditing(false);
-      }
-    } catch (e) {
-      alert(
-        `${action === "retract" ? "Retract" : action === "post-now" ? "Post now" : "Skip"} failed: ${e.message}`,
-      );
-    } finally {
-      setAutoBusy(false);
-    }
-  };
+  const visibleDraft = review.draftReply || autoReply?.draft || null;
+  const hasVisibleDraft = Boolean(visibleDraft && visibleDraft.trim());
+
   const [editing, setEditing] = useState(false);
   const [replyText, setReplyText] = useState(review.reply || "");
+  const dirtyRef = useRef(false);
   // Set by "Use Draft": the pipeline draft's identity, sent with the reply so
   // the server can refuse a draft the sync invalidated after it was loaded.
   const [draftToken, setDraftToken] = useState(null);
@@ -354,27 +540,108 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   // Set by "Use Draft" on a machine-authored draft (Agent Ops, or a restored
   // attempt from an AI draft): the server checks its app name strictly.
   const [fromAgentDraft, setFromAgentDraft] = useState(false);
-  // The card keeps its key across reloads; when the live reply changes
-  // underneath it (retract, sync, Google-side edit) the editor must follow,
-  // or a retracted reply could be re-posted from stale editor text.
-  // The draft slot this editor session observed (sent as expectedDraft). A
-  // reload that changes the saved draft resets the editor too, so the
-  // observed value can never drift from what the editor was seeded with.
+  // The draft slot this editor session observed (sent as expectedDraft).
   const [observedDraft, setObservedDraft] = useState(review.draftReply || null);
+  const prevSyncRef = useRef({
+    id: review.id,
+    reply: review.reply,
+    draftReply: review.draftReply,
+    reviewToken: review.reviewToken,
+  });
+
+  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
+
+  // The card keeps its key across reloads; when the live reply or saved draft
+  // changes underneath it (retract, sync, Google-side edit) a clean editor
+  // follows. Never wipe unsaved manual edits during a mount or background
+  // refresh for the same review.
   useEffect(() => {
+    const prev = prevSyncRef.current;
+    const idChanged = prev.id !== review.id;
+    const serverChanged =
+      prev.reply !== review.reply ||
+      prev.draftReply !== review.draftReply ||
+      prev.reviewToken !== review.reviewToken;
+    prevSyncRef.current = {
+      id: review.id,
+      reply: review.reply,
+      draftReply: review.draftReply,
+      reviewToken: review.reviewToken,
+    };
+    if (!idChanged && !serverChanged) return;
+    if (!idChanged && dirtyRef.current) return;
     setReplyText(review.reply || "");
     setEditing(false);
+    dirtyRef.current = false;
     setDraftToken(null);
     setGroundingToken(null);
     setFromAgentDraft(false);
     setObservedDraft(review.draftReply || null);
-  }, [review.reply, review.draftReply, review.reviewToken]);
+  }, [review.id, review.reply, review.draftReply, review.reviewToken]);
+
+  const runAuto = async (action) => {
+    if (!onAutoReplyAction || autoBusyRef.current) return;
+    if (action === "post-now" && !hasVisibleDraft) return;
+    if (action === "retract" && !window.confirm("Delete this reply on Google?"))
+      return;
+    autoBusyRef.current = true;
+    setAutoBusy(true);
+    setCardError(null);
+    try {
+      // Post now is bound to the draft this card displayed:
+      // the server refuses if a different draft is on the row by then.
+      await onAutoReplyAction(
+        review.id,
+        action,
+        action === "post-now" ? { expectedDraft: visibleDraft } : undefined,
+      );
+      if (action === "retract") {
+        dirtyRef.current = false;
+        setReplyText("");
+        setEditing(false);
+      }
+      if (action === "post-now") setConfirmPostOpen(false);
+    } catch (e) {
+      const label =
+        action === "retract"
+          ? "Retract"
+          : action === "post-now"
+            ? "Post now"
+            : "Skip";
+      setCardError(`${label} failed: ${e.message}`);
+      if (action === "post-now") setConfirmPostOpen(false);
+    } finally {
+      autoBusyRef.current = false;
+      setAutoBusy(false);
+    }
+  };
+
+  const runDismiss = async () => {
+    if (!onDismiss || dismissBusyRef.current) return;
+    dismissBusyRef.current = true;
+    setDismissBusy(true);
+    setCardError(null);
+    try {
+      const result = await onDismiss(review.id);
+      if (result && result.ok === false) {
+        setCardError(`Could not dismiss review: ${result.error}`);
+      }
+    } catch (e) {
+      setCardError(`Could not dismiss review: ${e.message}`);
+    } finally {
+      dismissBusyRef.current = false;
+      setDismissBusy(false);
+      setConfirmDismissOpen(false);
+    }
+  };
+
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const handleSubmit = async () => {
-    if (!replyText.trim()) return;
+    if (!replyText.trim() || submitting) return;
     setSubmitting(true);
+    setCardError(null);
     try {
       await onReplySubmit(review.id, replyText.trim(), {
         draftToken,
@@ -384,22 +651,25 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         expectedDraft: observedDraft,
         expectedReview: review.reviewToken || null,
       });
+      dirtyRef.current = false;
       setEditing(false);
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
     } catch (e) {
-      alert("Failed to post reply: " + e.message);
+      setCardError("Failed to post reply: " + e.message);
     } finally {
       setSubmitting(false);
     }
   };
   const handleAiReply = async () => {
     setAiLoading(true);
+    setCardError(null);
     try {
       const data = await adminFetch(`/admin/reviews/${review.id}/ai-reply`, {
         method: "POST",
       });
       if (data.reply) {
+        dirtyRef.current = true;
         setReplyText(data.reply);
         setGroundingToken(data.groundingToken || null);
         setDraftToken(null);
@@ -407,17 +677,33 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         setEditing(true);
       }
     } catch (e) {
-      alert("AI reply failed: " + e.message);
+      setCardError("AI reply failed: " + e.message);
     } finally {
       setAiLoading(false);
     }
   };
-  const LOCATION_LABELS = {
-    bradenton: "Lakewood Ranch",
-    parrish: "Parrish",
-    sarasota: "Sarasota",
-    venice: "Venice",
+  const handleCopyReply = () => {
+    if (!navigator.clipboard?.writeText) {
+      setCardError("Clipboard unavailable — copy the text manually.");
+      return;
+    }
+    navigator.clipboard
+      .writeText(replyText)
+      .then(() => {
+        setCopied(true);
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {
+        setCardError("Could not copy to clipboard — copy the text manually.");
+      });
   };
+  const canRetract = Boolean(
+    autoReply &&
+      (autoReply.status === "posted" ||
+        (autoReply.status === "parked" &&
+          autoReply.reason === "review_edited_after_post")),
+  );
   return (
     <Card id={`review-${review.id}`} className="p-[20px] mb-[12px]">
       {/* Header */}
@@ -487,140 +773,41 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
 
       {/* Reply section */}
       <div className="border-t border-hairline border-zinc-200 pt-[12px] mt-[8px]">
+        {cardError && (
+          <div
+            role="alert"
+            className="text-alert-fg text-ui-body mb-[8px] rounded-md border-hairline border-zinc-200 p-[10px]"
+          >
+            {cardError}
+          </div>
+        )}
         {review.missingSince && (
           <div className="text-ui-body text-ink-secondary mb-[8px]">
             Removed from Google — replying is disabled. The review is retained
             here as evidence for a missing-reviews support case.
           </div>
         )}
-        {!review.missingSince &&
-          review.draftReply &&
-          !review.reply &&
-          !editing && (
-            <Card className="p-[10px] mb-[10px]">
-              {" "}
-              <div className="text-ui-body text-ink-secondary mb-[4px]">
-                Saved draft
-              </div>{" "}
-              <div className="text-ui-body text-zinc-900 whitespace-pre-wrap">
-                {review.draftReply}
-              </div>{" "}
-              {review.draftStale && (
-                <div className="mt-[6px] text-ui-body">
-                  This draft was written before the reviewer changed the review
-                  — read the current review and edit it before posting.
-                </div>
-              )}
-              <Button
-                onClick={() => {
-                  setReplyText(review.draftReply);
-                  setDraftToken(review.draftToken || null);
-                  setGroundingToken(null);
-                  setFromAgentDraft(Boolean(review.draftFromAgent));
-                  setEditing(true);
-                }}
-                variant="secondary"
-                className="mt-[8px]"
-              >
-                Use Draft
-              </Button>{" "}
-              {autoReply &&
-                ["drafted", "parked", "failed", "queued"].includes(
-                  autoReply.status,
-                ) && (
-                  <>
-                    <Button
-                      onClick={() => runAuto("post-now")}
-                      disabled={autoBusy}
-                      title="Post this draft to Google now (skips the delay and shadow mode)"
-                      variant="primary"
-                      className="mt-[8px] ml-[8px]"
-                    >
-                      {autoBusy ? "Working..." : "Post now"}
-                    </Button>{" "}
-                    <Button
-                      onClick={() => runAuto("skip")}
-                      disabled={autoBusy}
-                      title="Take this review out of the automatic reply pipeline"
-                      variant="secondary"
-                      className="mt-[8px] ml-[4px]"
-                    >
-                      Skip auto
-                    </Button>
-                  </>
-                )}
-            </Card>
-          )}
-        {!review.missingSince &&
-          autoReply &&
-          (["queued", "failed"].includes(autoReply.status) ||
-            (autoReply.status === "parked" &&
-              ["google_uncertain", "persist_failed"].includes(
-                autoReply.reason,
-              ))) &&
-          !review.draftReply &&
-          !review.reply && (
-            <div className="text-ui-body text-ink-secondary mb-[8px]">
-              {autoReply.draft && (
-                <Card className="p-[10px] mb-[8px] text-zinc-900 whitespace-pre-wrap">
-                  <div className="text-ink-secondary mb-[4px]">
-                    {autoReply.status === "parked"
-                      ? "Auto-reply text attempted (needs reconciling)"
-                      : "Auto-reply draft (publish retrying)"}
-                  </div>
-                  {autoReply.draft}
-                </Card>
-              )}
-              {autoReply.status === "parked"
-                ? autoReply.reason === "persist_failed"
-                  ? "This reply is LIVE on Google but was not recorded here — confirm it after the next sync, or post / rewrite it."
-                  : "Google did not answer in time — this reply MAY be live. Check the review after the next sync, or post / rewrite it."
-                : autoReply.status === "failed"
-                  ? `Auto-reply retrying${autoReply.reason ? ` (${autoReply.reason.replace(/_/g, " ")})` : ""}${
-                      autoReply.dueAt
-                        ? `, next attempt ${new Date(
-                            autoReply.dueAt,
-                          ).toLocaleString("en-US", {
-                            timeZone: "America/New_York",
-                            hour: "numeric",
-                            minute: "2-digit",
-                            month: "short",
-                            day: "numeric",
-                          })} ET`
-                        : ""
-                    }.`
-                  : `Auto-reply scheduled${
-                      autoReply.dueAt
-                        ? ` for ${new Date(autoReply.dueAt).toLocaleString(
-                            "en-US",
-                            {
-                              timeZone: "America/New_York",
-                              hour: "numeric",
-                              minute: "2-digit",
-                              month: "short",
-                              day: "numeric",
-                            },
-                          )} ET`
-                        : ""
-                    }.`}{" "}
-              <Button
-                onClick={() => runAuto("post-now")}
-                disabled={autoBusy}
-                title="Post to Google now (skips the delay and shadow mode)"
-                variant="primary"
-              >
-                {autoBusy ? "Working..." : "Post now"}
-              </Button>{" "}
-              ·{" "}
-              <Button
-                onClick={() => runAuto("skip")}
-                disabled={autoBusy}
-                variant="secondary"
-              >
-                Skip auto
-              </Button>
-            </div>
-          )}
+        <ReviewAutoReplyPanel
+          review={review}
+          autoReply={autoReply}
+          editing={editing}
+          autoBusy={autoBusy}
+          hasVisibleDraft={hasVisibleDraft}
+          onUseDraft={() => {
+            dirtyRef.current = true;
+            setReplyText(review.draftReply);
+            setDraftToken(review.draftToken || null);
+            setGroundingToken(null);
+            setFromAgentDraft(Boolean(review.draftFromAgent));
+            setEditing(true);
+          }}
+          onRequestPostNow={() => {
+            if (!hasVisibleDraft || autoBusyRef.current) return;
+            setCardError(null);
+            setConfirmPostOpen(true);
+          }}
+          onSkipAuto={() => runAuto("skip")}
+        />
         {success && (
           <div className="text-zinc-900 text-ui-body mb-[8px]">
             Reply posted successfully
@@ -645,6 +832,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 <Button
                   onClick={() => {
                     // An ordinary manual edit carries no draft identity (codex r55).
+                    dirtyRef.current = true;
                     setDraftToken(null);
                     setGroundingToken(null);
                     setFromAgentDraft(false);
@@ -663,19 +851,16 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 >
                   {aiLoading ? "Generating..." : "AI Reply"}
                 </Button>{" "}
-                {autoReply &&
-                  (autoReply.status === "posted" ||
-                    (autoReply.status === "parked" &&
-                      autoReply.reason === "review_edited_after_post")) && (
-                    <Button
-                      onClick={() => runAuto("retract")}
-                      disabled={autoBusy}
-                      title="Delete this automatically posted reply on Google"
-                      variant="danger"
-                    >
-                      {autoBusy ? "Working..." : "Retract"}
-                    </Button>
-                  )}
+                {canRetract && (
+                  <Button
+                    onClick={() => runAuto("retract")}
+                    disabled={autoBusy}
+                    title="Delete this automatically posted reply on Google"
+                    variant="danger"
+                  >
+                    {autoBusy ? "Working..." : "Retract"}
+                  </Button>
+                )}
               </div>
             )}{" "}
           </div>
@@ -684,7 +869,10 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
             {" "}
             <Textarea
               value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setReplyText(e.target.value);
+              }}
               placeholder="Write your reply..."
               rows={3}
               className="w-full resize-y box-border"
@@ -710,13 +898,8 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 {aiLoading ? "Generating..." : "AI Reply"}
               </Button>
               {replyText.trim() && (
-                <Button
-                  onClick={() => {
-                    navigator.clipboard.writeText(replyText);
-                  }}
-                  variant="secondary"
-                >
-                  Copy
+                <Button onClick={handleCopyReply} variant="secondary">
+                  {copied ? "Copied" : "Copy"}
                 </Button>
               )}
               {editing && (
@@ -725,8 +908,10 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     // Cancel discards the draft AND its identity: a later
                     // manual reply on this card must not carry the tokens of
                     // a draft that was thrown away (codex r55).
+                    dirtyRef.current = false;
                     setEditing(false);
                     setReplyText(review.reply || "");
+                    setObservedDraft(review.draftReply || null);
                     setDraftToken(null);
                     setGroundingToken(null);
                     setFromAgentDraft(false);
@@ -740,32 +925,60 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
           </div>
         ) : null}
       </div>
-      {/* Dismiss — hidden on removed rows: they are retained evidence, the
-          Removed filter ignores the flag, and a dismissed+reinstated review
-          would vanish from every live view (server 409s stale pages).
-          Also hidden on a pipeline-posted reply: it must stay reachable for
-          the edited-after-post bell and Retract (server 409s too). */}
-      {onDismiss &&
-        !review.missingSince &&
-        !(
-          review.autoReply?.status === "posted" &&
-          !["human", "agent_ops"].includes(review.autoReply?.version)
-        ) &&
-        !(
-          review.autoReply?.status === "parked" &&
-          review.autoReply?.reason === "review_edited_after_post"
-        ) && (
-          <div className="text-right mt-[8px]">
-            {" "}
-            <Button
-              onClick={() => onDismiss(review.id)}
-              variant="secondary"
-              className="opacity-[0.6]"
-            >
-              Dismiss
-            </Button>{" "}
-          </div>
-        )}
+      {/* Dismiss — hidden on removed rows and pipeline-posted replies (server 409s). */}
+      {canDismissReview(review, onDismiss) && (
+        <div className="text-right mt-[8px]">
+          {" "}
+          <Button
+            onClick={() => {
+              if (dismissBusyRef.current) return;
+              setCardError(null);
+              setConfirmDismissOpen(true);
+            }}
+            disabled={dismissBusy || autoBusy}
+            variant="secondary"
+            className="opacity-[0.6]"
+          >
+            {dismissBusy ? "Dismissing..." : "Dismiss"}
+          </Button>{" "}
+        </div>
+      )}
+      <ConfirmActionDialog
+        open={confirmPostOpen}
+        title="Post reply to Google?"
+        confirmLabel="Post to Google"
+        busy={autoBusy}
+        busyLabel="Posting..."
+        disabled={!hasVisibleDraft}
+        onCancel={() => setConfirmPostOpen(false)}
+        onConfirm={() => runAuto("post-now")}
+      >
+        <p className="text-ui-body text-zinc-900 mb-[10px]">
+          This reply to{" "}
+          <strong>{review.reviewerName || "this reviewer"}</strong> will be
+          published live on Google immediately:
+        </p>
+        <Card className="p-[12px] text-ui-body text-zinc-900 whitespace-pre-wrap">
+          {visibleDraft}
+        </Card>
+      </ConfirmActionDialog>
+      <ConfirmActionDialog
+        open={confirmDismissOpen}
+        title="Dismiss this review?"
+        confirmLabel="Dismiss Review"
+        confirmVariant="danger"
+        busy={dismissBusy}
+        busyLabel="Dismissing..."
+        onCancel={() => setConfirmDismissOpen(false)}
+        onConfirm={runDismiss}
+      >
+        <p className="text-ui-body text-zinc-900">
+          Dismiss the review from{" "}
+          <strong>{review.reviewerName || "this reviewer"}</strong>? It will be
+          hidden from the active queue (it does not delete the review on
+          Google).
+        </p>
+      </ConfirmActionDialog>
     </Card>
   );
 }
@@ -1038,12 +1251,103 @@ function RepairCandidateCard({
     </Card>
   );
 }
+const PAYOUT_LEDGER_INITIAL_LIMIT = 50;
+
+function PayoutLedgerCard({
+  payouts,
+  pendingCount,
+  pendingTotalCents,
+  markingPaid,
+  showAllPayouts,
+  onToggleShowAll,
+  onRequestMarkPaid,
+}) {
+  const hasMoreRows = payouts.length > PAYOUT_LEDGER_INITIAL_LIMIT;
+  const visiblePayouts = showAllPayouts
+    ? payouts
+    : payouts.slice(0, PAYOUT_LEDGER_INITIAL_LIMIT);
+  const hiddenCount = payouts.length - visiblePayouts.length;
+  return (
+    <Card className="p-[16px]">
+      <div className="flex justify-between items-center gap-[10px] mb-[12px] flex-wrap">
+        <div className="text-ui-body font-medium text-zinc-900">
+          Payout Ledger
+        </div>
+        <Button
+          onClick={onRequestMarkPaid}
+          disabled={markingPaid || pendingCount === 0}
+          variant="secondary"
+          className="inline-flex items-center gap-[6px]"
+        >
+          <CheckCircle2 size={15} />
+          {markingPaid ? "Updating..." : "Mark Pending Paid"}
+        </Button>
+      </div>
+
+      {hasMoreRows && (
+        <div className="flex justify-between items-center gap-[8px] flex-wrap rounded-md border-hairline border-zinc-200 p-[10px] mb-[10px] text-ui-body text-ink-secondary">
+          <span>
+            Showing {visiblePayouts.length} of {payouts.length} payouts.
+            {hiddenCount > 0 && pendingCount > 0
+              ? ` Mark Pending Paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
+              : ""}
+          </span>
+          <Button onClick={onToggleShowAll} variant="secondary">
+            {showAllPayouts
+              ? `Show first ${PAYOUT_LEDGER_INITIAL_LIMIT}`
+              : `Show all ${payouts.length}`}
+          </Button>
+        </div>
+      )}
+
+      {payouts.length === 0 ? (
+        <div className="text-ink-secondary text-ui-body">
+          No payout rows in this period.
+        </div>
+      ) : (
+        <div className="grid gap-[8px]">
+          {visiblePayouts.map((p) => (
+            <Card
+              key={p.id}
+              className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
+            >
+              <div>
+                <div className="text-ui-body font-medium text-zinc-900">
+                  {p.technicianName}
+                </div>
+                <div className="text-ui-body text-ink-secondary mt-[2px]">
+                  {[
+                    p.customerName,
+                    p.source?.replace("_", " "),
+                    fmtShortDate(p.earnedAt),
+                  ]
+                    .filter(Boolean)
+                    .join(" | ")}
+                </div>
+              </div>
+              <div className="text-ui-body font-medium">
+                {/* The summary calls unpaid bonuses "Pending Payroll";
+                    keep the ledger vocab aligned (status is 'earned'). */}
+                {payoutStatusLabel(p)}
+              </div>
+              <div className="font-medium">{money(p.amountCents)}</div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function ReviewIncentivesPanel() {
   const [days, setDays] = useState("30");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [markingPaid, setMarkingPaid] = useState(false);
+  const markingPaidRef = useRef(false);
+  const [confirmPayOpen, setConfirmPayOpen] = useState(false);
+  const [showAllPayouts, setShowAllPayouts] = useState(false);
   const [readError, setReadError] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [paidNotice, setPaidNotice] = useState(null);
@@ -1100,6 +1404,7 @@ function ReviewIncentivesPanel() {
       });
   }, [days]);
   useEffect(() => {
+    setShowAllPayouts(false);
     load();
   }, [load]);
   useVisiblePageRefresh(
@@ -1135,7 +1440,8 @@ function ReviewIncentivesPanel() {
   const markPendingPaid = async () => {
     // The same list that enabled the button: over-cap rows never go in (owner 2026-11-20 D4).
     const ids = pendingIds;
-    if (!ids.length) return;
+    if (!ids.length || markingPaidRef.current) return;
+    markingPaidRef.current = true;
     loadGen.current += 1;
     setLoading(false);
     setQueueLoading(false);
@@ -1148,10 +1454,13 @@ function ReviewIncentivesPanel() {
         body: JSON.stringify({ ids }),
       });
       setPaidNotice(paidNoticeFor(result));
+      setConfirmPayOpen(false);
       load();
     } catch (e) {
       setActionError(e.message);
+      setConfirmPayOpen(false);
     } finally {
+      markingPaidRef.current = false;
       setMarkingPaid(false);
     }
   };
@@ -1283,9 +1592,14 @@ function ReviewIncentivesPanel() {
   };
   const summary = data?.summary || {};
   const payouts = data?.payouts || [];
-  const pendingIds = payouts
-    .filter((p) => p.status !== "paid" && !p.overMonthlyCap)
-    .map((p) => p.id);
+  const pendingPayouts = payouts.filter(
+    (p) => p.status !== "paid" && !p.overMonthlyCap,
+  );
+  const pendingIds = pendingPayouts.map((p) => p.id);
+  const pendingTotalCents = pendingPayouts.reduce(
+    (sum, p) => sum + (Number(p.amountCents) || 0),
+    0,
+  );
   const policy = data?.policy || {};
 
   const needsAttributionCount = queueLoading
@@ -1311,7 +1625,7 @@ function ReviewIncentivesPanel() {
             Technician Review Incentives
           </div>
           <div className="text-ui-body text-ink-secondary mt-[2px]">
-            Flat {money(policy.amountCents || 500)} bonus per confirmed Google
+            Flat {money(policy.amountCents ?? 1500)} bonus per confirmed Google
             review.
           </div>
         </div>
@@ -1683,61 +1997,47 @@ function ReviewIncentivesPanel() {
               )}
             </Card>
 
-            <Card className="p-[16px]">
-              <div className="flex justify-between items-center gap-[10px] mb-[12px] flex-wrap">
-                <div className="text-ui-body font-medium text-zinc-900">
-                  Payout Ledger
-                </div>
-                <Button
-                  onClick={markPendingPaid}
-                  disabled={markingPaid || pendingIds.length === 0}
-                  variant="secondary"
-                  className="inline-flex items-center gap-[6px]"
-                >
-                  <CheckCircle2 size={15} />
-                  {markingPaid ? "Updating..." : "Mark Pending Paid"}
-                </Button>
-              </div>
-
-              {payouts.length === 0 ? (
-                <div className="text-ink-secondary text-ui-body">
-                  No payout rows in this period.
-                </div>
-              ) : (
-                <div className="grid gap-[8px]">
-                  {payouts.slice(0, 50).map((p) => (
-                    <Card
-                      key={p.id}
-                      className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
-                    >
-                      <div>
-                        <div className="text-ui-body font-medium text-zinc-900">
-                          {p.technicianName}
-                        </div>
-                        <div className="text-ui-body text-ink-secondary mt-[2px]">
-                          {[
-                            p.customerName,
-                            p.source?.replace("_", " "),
-                            fmtShortDate(p.earnedAt),
-                          ]
-                            .filter(Boolean)
-                            .join(" | ")}
-                        </div>
-                      </div>
-                      <div className="text-ui-body font-medium">
-                        {/* The summary calls unpaid bonuses "Pending Payroll";
-                            keep the ledger vocab aligned (status is 'earned'). */}
-                        {payoutStatusLabel(p)}
-                      </div>
-                      <div className="font-medium">{money(p.amountCents)}</div>
-                    </Card>
-                  ))}
-                </div>
-              )}
-            </Card>
+            <PayoutLedgerCard
+              payouts={payouts}
+              pendingCount={pendingIds.length}
+              pendingTotalCents={pendingTotalCents}
+              markingPaid={markingPaid}
+              showAllPayouts={showAllPayouts}
+              onToggleShowAll={() => setShowAllPayouts((v) => !v)}
+              onRequestMarkPaid={() => {
+                if (markingPaidRef.current || pendingIds.length === 0) return;
+                setConfirmPayOpen(true);
+              }}
+            />
           </div>
         </>
       )}
+      <ConfirmActionDialog
+        open={confirmPayOpen}
+        title="Mark pending payouts as paid?"
+        confirmLabel="Confirm Mark Paid"
+        busy={markingPaid}
+        busyLabel="Updating..."
+        disabled={pendingIds.length === 0}
+        onCancel={() => setConfirmPayOpen(false)}
+        onConfirm={markPendingPaid}
+      >
+        <p className="text-ui-body text-zinc-900">
+          Mark{" "}
+          <strong>
+            {pendingIds.length} pending payout
+            {pendingIds.length === 1 ? "" : "s"}
+          </strong>{" "}
+          totaling <strong>{money(pendingTotalCents)}</strong> as paid?
+        </p>
+        {!showAllPayouts && payouts.length > PAYOUT_LEDGER_INITIAL_LIMIT && (
+          <p className="text-ui-body text-ink-secondary mt-[8px]">
+            This includes all {pendingIds.length} pending payouts across all{" "}
+            {payouts.length} ledger rows (including rows past the first{" "}
+            {PAYOUT_LEDGER_INITIAL_LIMIT} currently displayed).
+          </p>
+        )}
+      </ConfirmActionDialog>
     </div>
   );
 }
@@ -1745,6 +2045,91 @@ function ReviewIncentivesPanel() {
 // =============================================================================
 // MAIN COMPONENT
 // =============================================================================
+
+function readReviewsDeepLink() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const responded = q.get("responded");
+    return {
+      responded: ["responded", "needs-reply", "all", "removed"].includes(
+        responded,
+      )
+        ? responded
+        : null,
+      review: q.get("review") || null,
+    };
+  } catch {
+    return {
+      responded: null,
+      review: null,
+    };
+  }
+}
+
+function applyReplyToReviewsData(prev, reviewId, replyText) {
+  const target = (prev.reviews || []).find((r) => r.id === reviewId);
+  const wasUnresponded = Boolean(target && !target.reply);
+  return {
+    ...prev,
+    stats:
+      wasUnresponded && prev.stats
+        ? {
+            ...prev.stats,
+            unresponded: Math.max(0, (prev.stats.unresponded || 0) - 1),
+            responded: (prev.stats.responded || 0) + 1,
+          }
+        : prev.stats,
+    reviews: prev.reviews.map((r) =>
+      r.id === reviewId
+        ? {
+            ...r,
+            reply: replyText,
+            replyUpdatedAt: new Date().toISOString(),
+            // The saved draft slot is consumed by the post (server-side the
+            // "[DRAFT]" became the reply): clear it and its identity so a
+            // follow-up edit does not report the obsolete draft as observed.
+            draftReply: null,
+            draftToken: null,
+            draftFromAgent: false,
+            draftStale: false,
+            // A manual post closes out the auto-reply state server-side
+            // (skipped/manual_reply); mirror it so Retract — which deletes
+            // whatever reply is live — is not offered on a human's reply.
+            autoReply: r.autoReply
+              ? {
+                  ...r.autoReply,
+                  status: "skipped",
+                  reason: "manual_reply",
+                }
+              : null,
+          }
+        : r,
+    ),
+  };
+}
+
+function matchesReviewFilters(
+  r,
+  { filterLocation, filterRating, filterResponded, trimmedSearch },
+) {
+  if (filterLocation !== "all" && r.locationId !== filterLocation) return false;
+  if (filterRating !== "all" && r.starRating !== Number(filterRating))
+    return false;
+  if (filterResponded === "responded" && !r.reply) return false;
+  // Needs Reply keeps stamped (removed-from-Google) rows visible even when
+  // replied — mirrors the server-side inclusion; the removal alert links here.
+  if (filterResponded === "needs-reply" && r.reply && !r.missingSince)
+    return false;
+  if (filterResponded === "removed" && !r.missingSince) return false;
+  if (trimmedSearch) {
+    const matches =
+      (r.reviewerName || "").toLowerCase().includes(trimmedSearch) ||
+      (r.reviewText || "").toLowerCase().includes(trimmedSearch) ||
+      (r.matchedCustomer?.name || "").toLowerCase().includes(trimmedSearch);
+    if (!matches) return false;
+  }
+  return true;
+}
 
 export default function ReviewsPage() {
   const [activeTab, setActiveTab] = useState("reviews");
@@ -1756,49 +2141,32 @@ export default function ReviewsPage() {
   const [filterLocation, setFilterLocation] = useState("all");
   const [filterRating, setFilterRating] = useState("all");
   // Default to "needs-reply" so the queue shows only the reviews still
-  // waiting on a portal response. Reviews we've already replied to
-  // (either via the portal or directly on Google — the latter flowing
-  // back through the hourly Places sync as `review_reply`) drop off the
-  // list automatically. Operators can flip back to "All Reviews" via
-  // the filter dropdown when they need the full archive.
-  // Deep links from auto-reply bells: ?responded=responded|needs-reply|all
-  // picks the view (a posted reply has left the default needs-reply view)
-  // and ?review=<id> scrolls to that card once loaded.
-  const deepLink = (() => {
-    try {
-      const q = new URLSearchParams(window.location.search);
-      const responded = q.get("responded");
-      return {
-        responded: ["responded", "needs-reply", "all", "removed"].includes(
-          responded,
-        )
-          ? responded
-          : null,
-        review: q.get("review") || null,
-      };
-    } catch {
-      return {
-        responded: null,
-        review: null,
-      };
-    }
-  })();
+  // waiting on a portal response. Deep links from auto-reply bells:
+  // ?responded=responded|needs-reply|all picks the view and ?review=<id>
+  // pins/scrolls to that card until the user changes any filter or search.
+  const initialDeepLinkRef = useRef(null);
+  if (initialDeepLinkRef.current === null) {
+    initialDeepLinkRef.current = readReviewsDeepLink();
+  }
+  const [pinnedReviewId, setPinnedReviewId] = useState(
+    () => initialDeepLinkRef.current.review,
+  );
   const [filterResponded, setFilterResponded] = useState(
-    deepLink.responded || "needs-reply",
+    () => initialDeepLinkRef.current.responded || "needs-reply",
   );
   const [search, setSearch] = useState("");
   const scrolledToRef = useRef(false);
   useEffect(() => {
-    if (!deepLink.review || scrolledToRef.current || !data?.reviews?.length)
+    if (!pinnedReviewId || scrolledToRef.current || !data?.reviews?.length)
       return;
-    const el = document.getElementById(`review-${deepLink.review}`);
+    const el = document.getElementById(`review-${pinnedReviewId}`);
     if (el) {
       scrolledToRef.current = true;
-      el.scrollIntoView({
+      el.scrollIntoView?.({
         block: "center",
       });
     }
-  }, [data]);
+  }, [data, pinnedReviewId]);
   const loadSeqRef = useRef(0);
   // Server pages at 200 rows; without a pager a large profile wipe would
   // leave older stamped reviews unreachable from the Removed filter (only
@@ -1826,11 +2194,11 @@ export default function ReviewsPage() {
       if (search.trim()) params.set("search", search.trim());
       // A notification deep link names one review; the server pins it into the
       // first page so an old row (beyond the page size) is still reached.
-      if (pageNum === 1 && deepLink.review)
-        params.set("review", deepLink.review);
+      if (pageNum === 1 && pinnedReviewId)
+        params.set("review", pinnedReviewId);
       return params;
     },
-    [filterLocation, filterRating, filterResponded, search, deepLink.review],
+    [filterLocation, filterRating, filterResponded, search, pinnedReviewId],
   );
   const loadData = useCallback(() => {
     const loadSeq = loadSeqRef.current + 1;
@@ -1952,49 +2320,26 @@ export default function ReviewsPage() {
       loadData();
       return;
     }
-    // Update local state
-    setData((prev) => ({
-      ...prev,
-      reviews: prev.reviews.map((r) =>
-        r.id === reviewId
-          ? {
-              ...r,
-              reply: replyText,
-              replyUpdatedAt: new Date().toISOString(),
-              // The saved draft slot is consumed by the post (server-side the
-              // "[DRAFT]" became the reply): clear it and its identity so a
-              // follow-up edit does not report the obsolete draft as observed.
-              draftReply: null,
-              draftToken: null,
-              draftFromAgent: false,
-              draftStale: false,
-              // A manual post closes out the auto-reply state server-side
-              // (skipped/manual_reply); mirror it so Retract — which deletes
-              // whatever reply is live — is not offered on a human's reply.
-              autoReply: r.autoReply
-                ? {
-                    ...r.autoReply,
-                    status: "skipped",
-                    reason: "manual_reply",
-                  }
-                : null,
-            }
-          : r,
-      ),
-    }));
+    // Update local state (including unresponded/responded stats)
+    setData((prev) => applyReplyToReviewsData(prev, reviewId, replyText));
   };
   const handleDismiss = async (reviewId) => {
-    await adminFetch(`/admin/reviews/${reviewId}/dismiss`, { method: "POST" });
-    // Dismissed rows are excluded from every view except Removed, so the same
-    // shrinking-result-set offset skew as handleReply applies here.
-    if (filterResponded !== "removed" && hasMore) {
-      loadData();
-      return;
+    try {
+      await adminFetch(`/admin/reviews/${reviewId}/dismiss`, { method: "POST" });
+      // Dismissed rows are excluded from every view except Removed, so the same
+      // shrinking-result-set offset skew as handleReply applies here.
+      if (filterResponded !== "removed" && hasMore) {
+        loadData();
+        return { ok: true };
+      }
+      setData((prev) => ({
+        ...prev,
+        reviews: prev.reviews.filter((r) => r.id !== reviewId),
+      }));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e?.message || "Failed to dismiss review" };
     }
-    setData((prev) => ({
-      ...prev,
-      reviews: prev.reviews.filter((r) => r.id !== reviewId),
-    }));
   };
   const handleRequestReview = (loc) => {
     if (loc.reviewUrl) {
@@ -2033,29 +2378,15 @@ export default function ReviewsPage() {
     ratedTotal > 0 ? Math.round((respondedCount / ratedTotal) * 100) : 0;
 
   // --- Filtering ---
-  const filtered = reviews.filter((r) => {
-    // Server-side filters load the matching result set. Keep this light client
-    // pass as a guard against stale in-flight responses during fast filter edits.
-    if (filterLocation !== "all" && r.locationId !== filterLocation)
-      return false;
-    if (filterRating !== "all" && r.starRating !== Number(filterRating))
-      return false;
-    if (filterResponded === "responded" && !r.reply) return false;
-    // Needs Reply keeps stamped (removed-from-Google) rows visible even when
-    // replied — mirrors the server-side inclusion; the removal alert links here.
-    if (filterResponded === "needs-reply" && r.reply && !r.missingSince)
-      return false;
-    if (filterResponded === "removed" && !r.missingSince) return false;
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matches =
-        (r.reviewerName || "").toLowerCase().includes(q) ||
-        (r.reviewText || "").toLowerCase().includes(q) ||
-        (r.matchedCustomer?.name || "").toLowerCase().includes(q);
-      if (!matches) return false;
-    }
-    return true;
-  });
+  const trimmedSearch = search.trim().toLowerCase();
+  const filtered = reviews.filter((r) =>
+    matchesReviewFilters(r, {
+      filterLocation,
+      filterRating,
+      filterResponded,
+      trimmedSearch,
+    }),
+  );
 
   // Build per-location lookup merging API locations with stats
   const locLookup = {};
@@ -2315,23 +2646,35 @@ export default function ReviewsPage() {
                 {" "}
                 <ReviewSelect
                   value={filterLocation}
-                  onChange={setFilterLocation}
+                  onChange={(v) => {
+                    setPinnedReviewId(null);
+                    setFilterLocation(v);
+                  }}
                   options={locationOptions}
                 />{" "}
                 <ReviewSelect
                   value={filterRating}
-                  onChange={setFilterRating}
+                  onChange={(v) => {
+                    setPinnedReviewId(null);
+                    setFilterRating(v);
+                  }}
                   options={ratingOptions}
                 />{" "}
                 <ReviewSelect
                   value={filterResponded}
-                  onChange={setFilterResponded}
+                  onChange={(v) => {
+                    setPinnedReviewId(null);
+                    setFilterResponded(v);
+                  }}
                   options={respondedOptions}
                 />{" "}
                 <Input
                   type="text"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setPinnedReviewId(null);
+                    setSearch(e.target.value);
+                  }}
                   placeholder="Search reviews..."
                   className="flex-[1_1_180px] min-w-[160px]"
                 />{" "}
