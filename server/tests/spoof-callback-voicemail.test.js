@@ -17,7 +17,6 @@ const {
   hasNoPriorWavesContact,
   detectSpoofCallbackVoicemail,
   applySpoofCallbackVoicemailOverride,
-  buildTerminalMetadataUpdate,
 } = require('../services/call-hygiene-guards');
 const { decideDisposition } = require('../services/call-disposition');
 const { resolveInvalidReason } = require('../services/call-invalid-reason');
@@ -82,7 +81,7 @@ describe('Spoofed-number callback voicemail detection (owner 2026-11-29)', () =>
     expect(extractCallerSpeechOnly('Agent: Someone from your office called me.')).toBe('');
   });
 
-  test('applySpoofCallbackVoicemailOverride mutates extracted and buildTerminalMetadataUpdate merges timings + spoof flag', async () => {
+  test('applySpoofCallbackVoicemailOverride mutates extracted on proven spoof callback', async () => {
     const extracted = { phone: CALLER_PHONE, is_spam: false, is_lead: true, call_type: 'new_inquiry', requested_service: 'other', matched_service: null };
     const hit = await applySpoofCallbackVoicemailOverride({
       db: buildMockDb(),
@@ -95,12 +94,6 @@ describe('Spoofed-number callback voicemail detection (owner 2026-11-29)', () =>
     });
     expect(hit).toBe(true);
     expect(extracted).toMatchObject({ is_spam: true, is_lead: false, call_type: 'wrong_number', requested_service: null, matched_service: null });
-
-    const rawCalls = [];
-    const fakeConn = { raw: (sql, params) => { rawCalls.push({ sql, params }); return sql; } };
-    expect(buildTerminalMetadataUpdate(fakeConn, '{"total_ms":1}', true)).toContain('spoof_callback_voicemail');
-    expect(buildTerminalMetadataUpdate(fakeConn, null, true)).toContain('spoof_callback_voicemail');
-    expect(buildTerminalMetadataUpdate(fakeConn, null, false)).toBeNull();
   });
 
   test('looksLikeSpoofCallbackTranscript matches spoofed callbacks and rejects service/vague voicemails', () => {

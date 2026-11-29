@@ -315,22 +315,6 @@ async function applySpoofCallbackVoicemailOverride({
   return true;
 }
 
-function buildTerminalMetadataUpdate(conn, v1Timings, spoofCallbackVoicemail) {
-  if (v1Timings && spoofCallbackVoicemail) {
-    return conn.raw(
-      "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true) || '{\"spoof_callback_voicemail\":true}'::jsonb",
-      [v1Timings],
-    );
-  }
-  if (v1Timings) {
-    return conn.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true)", [v1Timings]);
-  }
-  if (spoofCallbackVoicemail) {
-    return conn.raw("COALESCE(metadata, '{}'::jsonb) || '{\"spoof_callback_voicemail\":true}'::jsonb");
-  }
-  return null;
-}
-
 module.exports = {
   isCompetitorOrNonWavesComplaint,
   isActiveKnownCustomerCall,
@@ -344,5 +328,4 @@ module.exports = {
   hasNoPriorWavesContact,
   detectSpoofCallbackVoicemail,
   applySpoofCallbackVoicemailOverride,
-  buildTerminalMetadataUpdate,
 };

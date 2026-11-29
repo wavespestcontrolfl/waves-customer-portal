@@ -13695,8 +13695,16 @@ const CallRecordingProcessor = {
         terminalUpdate.call_outcome = 'voicemail';
       }
       const v1Timings = v1BackupTimingsJson(stageTimings, { processingStartedAt, procGeneration });
-      const terminalMeta = require('./call-hygiene-guards').buildTerminalMetadataUpdate(db, v1Timings, spoofCallbackVoicemail);
-      if (terminalMeta) terminalUpdate.metadata = terminalMeta;
+      if (v1Timings) {
+        terminalUpdate.metadata = db.raw(
+          spoofCallbackVoicemail
+            ? "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true) || '{\"spoof_callback_voicemail\":true}'::jsonb"
+            : "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{processing_timings}', ?::jsonb, true)",
+          [v1Timings],
+        );
+      } else if (spoofCallbackVoicemail) {
+        terminalUpdate.metadata = db.raw("COALESCE(metadata, '{}'::jsonb) || '{\"spoof_callback_voicemail\":true}'::jsonb");
+      }
       // Fenced like the finalization write, and BEFORE the shadow/triage
       // side effects (pre-push P1 r2): the settle above is not an
       // ownership guarantee — it returns true with nothing to clear, and
@@ -13841,11 +13849,7 @@ const CallRecordingProcessor = {
       // verdicts + terminal dispositions — it's the population the live
       // accrual exists to measure. Customer resolution hasn't run on this
       // path; enrichment keys on the webhook's pre-linked customer if any.
-      await applyZeroTriageLayers({
-        call, callSid, contactPhone, extracted, v2Result,
-        customerId: call.customer_id || null, transcript: transcription, procGeneration,
-        spoofCallback: spoofCallbackVoicemail,
-      });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
 
       // An applicant's voicemail (name + callback
       // number, no service ask) ends on this path too; the step skips spam and
