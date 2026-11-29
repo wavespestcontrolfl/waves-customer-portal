@@ -231,8 +231,8 @@ function evaluateStraightLineSwap({
 
   const stopABefore = toRouteStop(a, geoA, null, a.route_order, false);
   const stopBBefore = toRouteStop(b, geoB, null, b.route_order, false);
-  const stopAOnD2 = toRouteStop(a, geoA, slotAOnD2, null, true);
-  const stopBOnD1 = toRouteStop(b, geoB, slotBOnD1, null, true);
+  const stopAOnD2 = toRouteStop(a, geoA, slotAOnD2, null, false);
+  const stopBOnD1 = toRouteStop(b, geoB, slotBOnD1, null, false);
 
   const beforeD1 = routeCost(otherD1, stopABefore, home);
   const beforeD2 = routeCost(otherD2, stopBBefore, home);
@@ -255,6 +255,28 @@ function evaluateStraightLineSwap({
     dateB,
     entryA,
     entryB,
+    currentA: {
+      is_current: true,
+      date: dateA,
+      start_time: String(a.window_start || '').slice(0, 5),
+      technician_id: a.technician_id,
+      detour_minutes: beforeD1.detourMinutes,
+      total_drive_minutes: beforeD1.driveWithMinutes,
+      route_minutes: beforeD1.routeTimeWithMinutes,
+      stops_that_day: otherD1.length + 1,
+      capability_level: 'qualified',
+    },
+    currentB: {
+      is_current: true,
+      date: dateB,
+      start_time: String(b.window_start || '').slice(0, 5),
+      technician_id: b.technician_id,
+      detour_minutes: beforeD2.detourMinutes,
+      total_drive_minutes: beforeD2.driveWithMinutes,
+      route_minutes: beforeD2.routeTimeWithMinutes,
+      stops_that_day: otherD2.length + 1,
+      capability_level: 'qualified',
+    },
     slotAOnD2: buildSlotMetrics(slotAOnD2, afterD2, otherD2.length),
     slotBOnD1: buildSlotMetrics(slotBOnD1, afterD1, otherD1.length),
     beforeD1Drive: round2(beforeD1.driveWithMinutes),
@@ -309,9 +331,10 @@ function chainRoadLegs(chain, date, home, vanDepartureMin = SHIFT.startMinutes) 
   let prev = home;
   for (const stop of located) {
     legs.push({ date, from: prev, to: stop.geo, departureMin: dep });
-    const startMin = Number.isFinite(stop.startMin) ? stop.startMin : hhmmToMin(stop.window_start) ?? dep;
+    const arrival = dep + Math.round(driveMin(prev, stop.geo));
+    const startMin = Number.isFinite(stop.startMin) ? stop.startMin : hhmmToMin(stop.window_start) ?? arrival;
     const dur = stop.minutes || routeModel.stopPlanningMinutes(stop);
-    dep = Math.round(Math.max(dep, startMin) + dur);
+    dep = Math.round(Math.max(arrival, startMin) + dur);
     prev = stop.geo;
   }
   legs.push({ date, from: prev, to: home, departureMin: dep });
@@ -404,9 +427,9 @@ function swapConstraintNote({ partner, fromDate, toDate, swap, road }) {
   };
 }
 
-function buildSwapLegEval({ entry, targetSlot, partner, fromDate, toDate, swap, road, run, helpers }) {
+function buildSwapLegEval({ entry, measuredCurrent, targetSlot, partner, fromDate, toDate, swap, road, run, helpers }) {
   const { service, prefs, ctx } = entry;
-  const current = (entry.evalResult && entry.evalResult.current) || {
+  const current = (entry.evalResult && entry.evalResult.current) || measuredCurrent || {
     is_current: true,
     date: fromDate,
     start_time: String(service.window_start || '').slice(0, 5),
@@ -529,11 +552,11 @@ async function executeOneSwapCandidate(swap, run, helpers) {
   if (!road) return { swapped: false, savedMinutes: 0 };
 
   const evalA = buildSwapLegEval({
-    entry: swap.entryA, targetSlot: swap.slotAOnD2, partner: swap.entryB.service,
+    entry: swap.entryA, measuredCurrent: swap.currentA, targetSlot: swap.slotAOnD2, partner: swap.entryB.service,
     fromDate: swap.dateA, toDate: swap.dateB, swap, road, run, helpers,
   });
   const evalB = buildSwapLegEval({
-    entry: swap.entryB, targetSlot: swap.slotBOnD1, partner: swap.entryA.service,
+    entry: swap.entryB, measuredCurrent: swap.currentB, targetSlot: swap.slotBOnD1, partner: swap.entryA.service,
     fromDate: swap.dateB, toDate: swap.dateA, swap, road, run, helpers,
   });
 
@@ -578,6 +601,16 @@ function filterActiveEligible(run) {
   return entries;
 }
 
+function isClaimedOrUsed(idA, idB, usedIds, run) {
+  if (usedIds.has(idA) || usedIds.has(idB)) return true;
+  return Boolean(run.claimedPairIds && (run.claimedPairIds.has(idA) || run.claimedPairIds.has(idB)));
+}
+
+function swapSundaysAllowedNow(swap, run) {
+  return sundayAllowed(swap.entryA.service, swap.dateB, run)
+    && sundayAllowed(swap.entryB.service, swap.dateA, run);
+}
+
 async function runTwoWaySwapPass(run, helpers) {
   if (!isEnabled(run && run.config)) return { candidates: 0, swapped: 0, savedMinutes: 0 };
   const eligible = filterActiveEligible(run);
@@ -594,7 +627,8 @@ async function runTwoWaySwapPass(run, helpers) {
       if (run.config.mode === 'apply' && run.totals.changed + 2 > run.config.maxChangesPerRun) break;
       const idA = String(swap.entryA.service.id);
       const idB = String(swap.entryB.service.id);
-      if (usedIds.has(idA) || usedIds.has(idB)) continue;
+      if (isClaimedOrUsed(idA, idB, usedIds, run)) continue;
+      if (!swapSundaysAllowedNow(swap, run)) continue;
       try {
         const res = await executeOneSwapCandidate(swap, run, helpers);
         if (res.swapped) {
