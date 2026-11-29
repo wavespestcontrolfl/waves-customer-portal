@@ -400,7 +400,20 @@ async function pollLivePost(post) {
       updated_at: new Date(),
     };
 
-    await db('blog_posts').where({ id: post.id }).update(updates);
+    // Lifecycle CAS: an admin update or unpublish can transition the row out
+    // of 'merged' (new PR / branch / commit) while the external deployment and
+    // URL checks above are in flight. Only promote to 'live' if this exact
+    // merged lifecycle is still current so a stale poll never clobbers a newer
+    // update PR back to 'live'.
+    const casFilter = { id: post.id, astro_status: 'merged' };
+    if (post.astro_pr_number != null) casFilter.astro_pr_number = post.astro_pr_number;
+    if (post.astro_branch_name != null) casFilter.astro_branch_name = post.astro_branch_name;
+    if (post.astro_commit_sha != null) casFilter.astro_commit_sha = post.astro_commit_sha;
+    const transitioned = await db('blog_posts').where(casFilter).update(updates);
+    if (!transitioned) {
+      logger.info(`[pages-poll] skipping live flip for ${post.slug || post.id} — row left merged state`);
+      return { skipped: true, reason: 'lifecycle_changed', url };
+    }
     await runPostPublishVisibility({ ...post, ...updates, astro_live_url: url });
     // Auto-share at the moment a MANUAL-lane post is verified live (owner
     // directive 2026-07-16, explicitly confirmed: every hub post shares
@@ -529,7 +542,7 @@ async function pollPending() {
   const pending = await db('blog_posts')
     .whereIn('astro_status', ['pr_open', 'build_failed', 'merged'])
     .whereNotNull('astro_branch_name')
-    .select('id', 'slug', 'target_sites', 'publish_status', 'astro_branch_name', 'astro_preview_url', 'astro_live_url', 'astro_status', 'astro_merged_at', 'astro_published_at', 'astro_commit_sha', 'astro_requires_human_merge');
+    .select('id', 'slug', 'target_sites', 'publish_status', 'astro_pr_number', 'astro_branch_name', 'astro_preview_url', 'astro_live_url', 'astro_status', 'astro_merged_at', 'astro_published_at', 'astro_commit_sha', 'astro_requires_human_merge');
 
   // Cap auto-merges per tick so a batch of simultaneously-green PRs doesn't all
   // squash to main at once (each merge rebuilds the whole Cloudflare Pages

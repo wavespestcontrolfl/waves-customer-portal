@@ -99,6 +99,59 @@ function throwIfAborted(signal) {
   if (signal?.aborted) throw abortReason(signal);
 }
 
+const HUNTSMAN_SEGMENT_RE = /(?:^|\/)florida-huntsman-spider(?:\/|$)/i;
+const BLOG_SEGMENT_RE = /^(?:\/(?:pest-control|lawn-care|mosquito|termite|tree-shrub|rodent|seasonal)\/[^/]+|\/blog(?:\/|$))/i;
+const SWFL_BUYER_SEGMENT_RE = /^(?:\/$|\/(?:pest-control|lawn-care|termite|mosquito|mosquito-control|cockroach-control|rodent-control|termite-control|commercial|inspections|pest-inspection|termite-inspection|mosquito-misting-systems|waveguard-memberships|service-areas|field-report|pest-pressure-index|quote|book|contact|pest-control-reviews|pest-control-deals|pest-control-calculator|pest-control-quote|pest-control-services)\/?$|\/(?:estimate|lp)\/|\/[a-z0-9-]+-fl\/?$)/i;
+
+function classifyGscPageSegment(url) {
+  let pathname = '';
+  try {
+    pathname = new URL(String(url || ''), DEFAULT_SITE_URL).pathname.toLowerCase();
+  } catch {
+    pathname = String(url || '').split(/[?#]/)[0].toLowerCase();
+  }
+  if (!pathname) pathname = '/';
+  if (HUNTSMAN_SEGMENT_RE.test(pathname)) return 'huntsmanNational';
+  if (BLOG_SEGMENT_RE.test(pathname)) return 'regularBlog';
+  if (SWFL_BUYER_SEGMENT_RE.test(pathname)) return 'swflBuyer';
+  return 'other';
+}
+
+function summarizeGscSegments(rows = []) {
+  const empty = () => ({ clicks: 0, impressions: 0, ctr: 0, pages: 0 });
+  const out = {
+    swflBuyer: empty(),
+    regularBlog: empty(),
+    huntsmanNational: empty(),
+    other: empty(),
+  };
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const url = row?.page_url || row?.url || '';
+    const seg = out[classifyGscPageSegment(url)];
+    const clicks = Number(row?.clicks) || 0;
+    const impressions = Number(row?.impressions) || 0;
+    seg.clicks += clicks;
+    seg.impressions += impressions;
+    seg.pages += 1;
+  }
+  for (const seg of Object.values(out)) {
+    seg.ctr = seg.impressions > 0 ? seg.clicks / seg.impressions : 0;
+  }
+  return out;
+}
+
+function segmentDelta(curSegments, prevSegments) {
+  const pct = (c, p) => (p > 0 ? Math.round(((c - p) / p) * 100) : 0);
+  const out = {};
+  for (const key of ['swflBuyer', 'regularBlog', 'huntsmanNational', 'other']) {
+    out[key] = {
+      clicks: pct(curSegments[key].clicks, prevSegments[key].clicks),
+      impressions: pct(curSegments[key].impressions, prevSegments[key].impressions),
+    };
+  }
+  return out;
+}
+
 // Branded query patterns for Waves
 const BRANDED_PATTERNS = [
   /waves/i, /waveguard/i, /wave guard/i, /waves pest/i, /waves lawn/i,
@@ -695,6 +748,30 @@ class SearchConsoleService {
       .orderBy('clicks', 'desc')
       .limit(30);
 
+    // Segment split: SWFL local buyer/service pages vs regular blog vs Huntsman Spider (national)
+    const curSegmentPages = await applyDomainFilter(db('gsc_pages')
+      .where('date', '>=', since), domain)
+      .select('page_url')
+      .sum('clicks as clicks')
+      .sum('impressions as impressions')
+      .groupBy('page_url');
+
+    const prevSegmentPages = await applyDomainFilter(db('gsc_pages')
+      .where('date', '>=', prevSince)
+      .where('date', '<', since), domain)
+      .select('page_url')
+      .sum('clicks as clicks')
+      .sum('impressions as impressions')
+      .groupBy('page_url');
+
+    const curSegments = summarizeGscSegments(curSegmentPages);
+    const prevSegments = summarizeGscSegments(prevSegmentPages);
+    const segments = {
+      current: curSegments,
+      previous: prevSegments,
+      change: segmentDelta(curSegments, prevSegments),
+    };
+
     // Device breakdown
     const devices = await applyDomainFilter(db('gsc_performance_daily')
       .where('date', '>=', since), domain)
@@ -761,6 +838,7 @@ class SearchConsoleService {
       },
       topQueries,
       topPages,
+      segments,
       devices,
       opportunities,
       declining,
@@ -776,4 +854,10 @@ module.exports = new SearchConsoleService();
 // lockstep with what this sync can tag (the family miner's classifier
 // revalidation derives boundary-safe forms from these exact patterns —
 // a second hand-maintained term list drifts).
-module.exports._internals = { SERVICE_PATTERNS, gscAuthOptions, gscRequestOptions };
+module.exports._internals = {
+  SERVICE_PATTERNS,
+  gscAuthOptions,
+  gscRequestOptions,
+  classifyGscPageSegment,
+  summarizeGscSegments,
+};
