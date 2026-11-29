@@ -639,11 +639,25 @@ function lookupIndexedList(scopes, name) {
   return null;
 }
 
+function getIndexedSnapAt(list, idx) {
+  if (!list || idx < 0) return null;
+  if (idx < list.length) return list[idx] || null;
+  const last = list[list.length - 1];
+  return last?.isTailSummary ? last : null;
+}
+
+function sliceIndexedRest(list, idx) {
+  if (!list || idx < 0) return [];
+  if (idx < list.length) return boundIndexedOrigins(list.slice(idx));
+  const last = list[list.length - 1];
+  return last?.isTailSummary ? [last] : [];
+}
+
 function lookupIndexedOrigin(scopes, expr) {
   const idx = staticArrayIndex(expr);
   if (idx < 0 || expr.object?.type !== 'Identifier') return null;
   const list = lookupIndexedList(scopes, expr.object.name);
-  return list ? list[idx] || null : null;
+  return getIndexedSnapAt(list, idx);
 }
 
 function resolveFnAtom(expr, scopes, callReturnFns) {
@@ -744,7 +758,7 @@ function runMultiTargetCall(entries, cloneFn, joinFn, getState, setState, runOne
 
 function snapCacheTag(s) {
   const f = (s.fns || []).map(fnEntryTag).join('+');
-  return `${s.isRawResp ? 'R' : ''}${s.isRawContent ? 'C' : ''}${s.kind || 0}:${f}`;
+  return `${s.isRawResp ? 'R' : ''}${s.isRawContent ? 'C' : ''}${s.isTailSummary ? 'T' : ''}${s.kind || 0}:${f}`;
 }
 
 function capturedRawSignature(capturedScopes) {
@@ -773,12 +787,13 @@ function collectParamSlots(patterns, snaps, out = []) {
   (patterns || []).forEach((param, idx) => {
     if (!param) return;
     if (param.type === 'RestElement') {
-      const tail = snaps.slice(idx);
+      const tail = sliceIndexedRest(snaps, idx);
       if (param.argument?.type === 'ArrayPattern') collectParamSlots(param.argument.elements, tail, out);
       else if (param.argument?.type === 'Identifier') out.push({ restName: param.argument.name, snaps: tail });
       return;
     }
-    out.push({ param, snap: idx < snaps.length ? snaps[idx] : null, hasSnap: idx < snaps.length });
+    const snap = getIndexedSnapAt(snaps, idx);
+    out.push({ param, snap, hasSnap: Boolean(snap) });
   });
   return out;
 }
@@ -899,23 +914,24 @@ function pushArgElement(arg, walkFn, makeSnap, lookupList, out) {
 function walkAndCollectArgSnaps(args, walkFn, makeSnap, lookupList) {
   const out = [];
   for (const arg of args || []) pushArgElement(arg, walkFn, makeSnap, lookupList, out);
-  return out;
+  return out.some((s) => s?.isTailSummary) ? boundIndexedOrigins(out) : out;
 }
 
 function mergeSnapListsByIndex(a, b) {
   const len = Math.max(a.length, b.length);
   const out = [];
   for (let i = 0; i < len; i += 1) {
-    const ai = a[i];
-    const bi = b[i];
+    const ai = getIndexedSnapAt(a, i);
+    const bi = getIndexedSnapAt(b, i);
     out.push({
       isRawResp: Boolean(ai?.isRawResp || bi?.isRawResp),
       isRawContent: Boolean(ai?.isRawContent || bi?.isRawContent),
+      isTailSummary: Boolean(ai?.isTailSummary || bi?.isTailSummary),
       kind: (ai?.kind || 0) | (bi?.kind || 0),
       fns: mergeUniqueFnLists(ai?.fns || [], bi?.fns || []),
     });
   }
-  return out;
+  return boundIndexedOrigins(out);
 }
 
 function collectBranchArrayElementSnaps(expr, makeSnap, lookupList, recurse) {
@@ -968,9 +984,12 @@ function hasInterestingSnap(snaps) {
 const MAX_INDEXED_ORIGINS = 8;
 
 function boundIndexedOrigins(snaps) {
-  if (!snaps || snaps.length <= MAX_INDEXED_ORIGINS) return snaps ? snaps.slice() : [];
-  const head = snaps.slice(0, MAX_INDEXED_ORIGINS - 1);
-  head.push(mergeIterableElementSnaps(snaps.slice(MAX_INDEXED_ORIGINS - 1)));
+  if (!snaps) return [];
+  const tailIdx = snaps.findIndex((s) => s?.isTailSummary);
+  if (tailIdx < 0 && snaps.length <= MAX_INDEXED_ORIGINS) return snaps.slice();
+  const cut = tailIdx >= 0 ? Math.min(tailIdx, MAX_INDEXED_ORIGINS - 1) : MAX_INDEXED_ORIGINS - 1;
+  const head = snaps.slice(0, cut);
+  head.push({ ...mergeIterableElementSnaps(snaps.slice(cut)), isTailSummary: true });
   return head;
 }
 
@@ -1174,25 +1193,10 @@ function cloneIndexedMap(src) {
   return new Map(Array.from(src.entries(), ([k, v]) => [k, v.slice()]));
 }
 
-function mergeSnapItem(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return {
-    isRawResp: Boolean(a.isRawResp || b.isRawResp),
-    isRawContent: Boolean(a.isRawContent || b.isRawContent),
-    kind: (a.kind || 0) | (b.kind || 0),
-    fns: mergeUniqueFnLists(a.fns || [], b.fns || []),
-  };
-}
-
 function mergeIndexedOriginMaps(dst, src) {
   for (const [k, list] of src.entries()) {
     const prev = dst.get(k);
-    if (!prev) { dst.set(k, list.slice()); continue; }
-    const len = Math.max(prev.length, list.length);
-    const merged = [];
-    for (let i = 0; i < len; i += 1) merged.push(mergeSnapItem(prev[i] || null, list[i] || null));
-    dst.set(k, merged);
+    dst.set(k, prev ? mergeSnapListsByIndex(prev, list) : list.slice());
   }
 }
 
@@ -1452,9 +1456,16 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const bindArrayElementsFromIndexed = (pattern, initIndexed, targetScope) => {
     pattern.elements?.forEach((el, idx) => {
-      const snap = initIndexed[idx];
+      if (!el) return;
+      if (el.type === 'RestElement') {
+        const tail = sliceIndexedRest(initIndexed, idx);
+        if (el.argument?.type === 'Identifier' && tail.length) targetScope.indexedOrigins.set(el.argument.name, tail);
+        else if (el.argument?.type === 'ArrayPattern' && tail.length) bindArrayElementsFromIndexed(el.argument, tail, targetScope);
+        return;
+      }
+      const snap = getIndexedSnapAt(initIndexed, idx);
       if (!snap) return;
-      const target = el?.type === 'AssignmentPattern' ? el.left : el;
+      const target = el.type === 'AssignmentPattern' ? el.left : el;
       const t = taintFromOrigins(target, idx, snap.isRawResp, snap.isRawContent);
       if (t) applyHelperParamTaint(t, targetScope, recordHit);
       if (target?.type === 'Identifier' && snap.fns?.length) addLocalFns(targetScope, target.name, snap.fns);
@@ -1495,10 +1506,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     (pattern.elements || []).forEach((el, idx) => {
       if (!el) return;
       if (el.type === 'RestElement') {
-        assignArrayRest(el.argument, boundIndexedOrigins(rightIndexed.slice(idx)), assignArrayElementsFromIndexed);
+        assignArrayRest(el.argument, sliceIndexedRest(rightIndexed, idx), assignArrayElementsFromIndexed);
         return;
       }
-      const snap = rightIndexed[idx];
+      const snap = getIndexedSnapAt(rightIndexed, idx);
       if (!snap) return;
       assignArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap);
     });
@@ -2708,9 +2719,16 @@ function checkCronTimezone(file, src, ast) {
 
   const bindCronArrayFromIndexed = (pattern, initIndexed, targetScope) => {
     pattern.elements?.forEach((el, idx) => {
-      const snap = initIndexed[idx];
+      if (!el) return;
+      if (el.type === 'RestElement') {
+        const tail = sliceIndexedRest(initIndexed, idx);
+        if (el.argument?.type === 'Identifier' && tail.length) targetScope.indexedOrigins.set(el.argument.name, tail);
+        else if (el.argument?.type === 'ArrayPattern' && tail.length) bindCronArrayFromIndexed(el.argument, tail, targetScope);
+        return;
+      }
+      const snap = getIndexedSnapAt(initIndexed, idx);
       if (!snap) return;
-      const target = el?.type === 'AssignmentPattern' ? el.left : el;
+      const target = el.type === 'AssignmentPattern' ? el.left : el;
       const t = cronTaintFromKind(target, idx, snap.kind);
       if (t) recordCronBinding(t.pattern, t.kind, targetScope, false);
       if (target?.type === 'Identifier' && snap.fns?.length) addLocalFns(targetScope, target.name, snap.fns);
@@ -2739,10 +2757,10 @@ function checkCronTimezone(file, src, ast) {
     (pattern.elements || []).forEach((el, idx) => {
       if (!el) return;
       if (el.type === 'RestElement') {
-        assignCronArrayRest(el.argument, boundIndexedOrigins(rightIndexed.slice(idx)), assignCronArrayFromIndexed);
+        assignCronArrayRest(el.argument, sliceIndexedRest(rightIndexed, idx), assignCronArrayFromIndexed);
         return;
       }
-      const snap = rightIndexed[idx];
+      const snap = getIndexedSnapAt(rightIndexed, idx);
       if (!snap) return;
       assignCronArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap);
     });

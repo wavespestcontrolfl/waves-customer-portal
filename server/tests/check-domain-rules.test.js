@@ -2194,6 +2194,39 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero', 'no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-tail-beyond-cap-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [null, null, null, null, null, null, null, null, raw];
+          const response = responses[8];
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-tail-destructure-beyond-cap-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [null, null, null, null, null, null, null, null, raw];
+          const [, , , , , , , , response] = responses;
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-exact-cap-oob-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [null, null, null, null, null, null, null, raw];
+          const extra = responses[8];
+          return extra?.content?.[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual([]);
     });
   });
 
@@ -2797,6 +2830,12 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           schedules[0]('0 8 * * *', () => {});
         }
         module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-tail-beyond-cap.js', `
+        const cron = require('node-cron');
+        const schedules = [null, null, null, null, null, null, null, null, cron.schedule];
+        schedules[8]('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
