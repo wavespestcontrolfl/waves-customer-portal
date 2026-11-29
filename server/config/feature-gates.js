@@ -501,6 +501,7 @@
  *   GATE_ALERT_CLEAR_AGENT=shadow (owner 2026-11-26, alert clear-up agent PR 1: every 10 minutes an agent reads each open admin bell alert about a customer text, email, voicemail or missed call (category inbound_sms, inbound_email, voicemail_callback or missed_call, not Claude-queue rows) with what happened after it, and records in alert_clear_verdicts whether the work is done: answered, nothing_to_answer or still_owed. Plain rules go first; a staff text, a sent staff email or a human-answered call after the alert is the answer, and an alert that says we owe a quote, callback or promise is never closed by the model. Anything else is one paid Claude Sonnet read, capped per day (ALERT_CLEAR_AGENT_DAILY_CAP, default 150); code checks the record the model names as proof. SHADOW ONLY: it closes, edits and rings no notification and texts, emails and calls no one. It has a gate because each read is a paid API call. Off unless the value is exactly `shadow`; any other value is off and no query runs. Read at call time via alertClearAgentMode(). Kill: unset.)
  *   GATE_TECH_FIELD_PHOTO_ID=true (owner 2026-11-28, Field Tech Hub PR 3: enables POST /api/tech/pest-id for 1-tap technician Bug Snap-to-ID using Gemini-first pest-identification.js (~$0.002/photo; ~$0.03-$0.06/mo at 15-30 field photos/mo). Never sends customer messages or writes customer records; termites carry an "Inspection confirms" guidance line. Has a gate because each call incurs paid vision API spend. Read at call time via techFieldPhotoIdLive(), strict 'true', dark by default; off = 404 { enabled: false }, zero vision calls. Kill = unset.)
  *   GATE_TECH_FIELD_COACH=true (owner 2026-11-28, Field Tech Hub PR 3: named instant kill switch for the low-cost Field Coach AI on tech phones (~$0.33-$1.50/mo on Sonnet/Luna via INTELLIGENCE_BAR_TECH_MODEL, replacing expensive Opus). Has a gate because each query incurs paid model spend. Read at call time via techFieldCoachLive(), strict 'true', dark by default; off = deterministic free chips only. Kill = unset.)
+ *   GATE_TECH_TRUCK_PHOTO_CHECK=true (owner 2026-11-27, Monthly Scorecard v2 PR 4: enables payday 7-angle truck photo capture and automated Gemini 4 Carbon vision scoring with Claude VISION fallback (~$0.22/wk, ~$1-2/mo; 20-set ~$5 pre-launch test needs its own yes). Has a gate because each check incurs paid vision API spend. Read at call time via techTruckPhotoCheckLive(), strict 'true', dark by default; off = tech routes answer 404 { enabled: false }, scorecard returns owner_missing (full points), zero vision calls. Kill = unset.)
  */
 
 const isProd = process.env.NODE_ENV === 'production';
@@ -9457,3 +9458,12 @@ function draftInvoiceAutoSendLive() {
 }
 // GATE_DRAFT_INVOICE_AUTO_SEND reader, on its own line so gate PRs never conflict.
 module.exports.draftInvoiceAutoSendLive = draftInvoiceAutoSendLive;
+
+// GATE_TECH_TRUCK_PHOTO_CHECK read at CALL time (owner 2026-11-27, Scorecard PR 4): strict 'true', dark by default.
+// Gates payday 7-photo truck cleanliness & safety checks on Gemini 4 Carbon (~$1-2/mo).
+// Off = tech routes answer 404 { enabled: false }, scorecard returns owner_missing (full points), zero vision calls. Kill = unset.
+function techTruckPhotoCheckLive() {
+  return process.env.GATE_TECH_TRUCK_PHOTO_CHECK === 'true';
+}
+// GATE_TECH_TRUCK_PHOTO_CHECK reader, on its own line so gate PRs never conflict.
+module.exports.techTruckPhotoCheckLive = techTruckPhotoCheckLive;
