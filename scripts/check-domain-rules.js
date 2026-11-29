@@ -8992,13 +8992,6 @@ function buildVirtualRestEntry(supplied, excludedKeys, allocObjId) {
   };
 }
 
-function stmtAlwaysTerminates(stmt) {
-  if (!stmt) return false;
-  if (stmt.type === 'BreakStatement' || stmt.type === 'ReturnStatement' || stmt.type === 'ThrowStatement') return true;
-  if (stmt.type === 'BlockStatement' && stmt.body?.length) return stmtAlwaysTerminates(stmt.body[stmt.body.length - 1]);
-  return false;
-}
-
 const VIRTUAL_WRAPPER_HOOKS = new Set(['beforeEach', 'beforeAll']);
 
 function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
@@ -9019,6 +9012,12 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   let virtualReturnCollector = null;
   let terminated = false;
   let suspended = false;
+  let jump = null;
+  let pendingLabel = null;
+  let controlFrames = [];
+  let finallyTraps = [];
+
+  const isFlowStopped = () => terminated || suspended || Boolean(jump);
 
   const visitChildren = (node) => {
     for (const key of Object.keys(node)) {
@@ -9033,7 +9032,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   const walkStmtList = (stmts) => {
     for (const stmt of stmts || []) {
       walk(stmt);
-      if (terminated || suspended) break;
+      if (isFlowStopped()) break;
     }
   };
 
@@ -9072,28 +9071,58 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     else collector.exitScopes = joinVirtualExitList([collector.exitScopes, snap]);
   };
 
+  const findControlFrame = (kind, label) => {
+    for (let idx = controlFrames.length - 1; idx >= 0; idx -= 1) {
+      const frame = controlFrames[idx];
+      if (kind === 'continue' && frame.isSwitch) continue;
+      if (!label || frame.label === label) return { frame, idx };
+    }
+    return null;
+  };
+
+  const deliverControlExit = (targetFrame, targetIdx, kind, curScopes) => {
+    const trap = finallyTraps[finallyTraps.length - 1];
+    if (trap && trap.frameDepth > targetIdx) {
+      trap.pendingJumps.push({
+        targetFrame,
+        targetIdx,
+        kind,
+        fullScopes: sliceOuterVirtualScopes(curScopes, trap.enclosingLen),
+      });
+      return;
+    }
+    const snap = sliceOuterVirtualScopes(curScopes, targetFrame.baseLen);
+    if (kind === 'continue') targetFrame.continueExits = joinVirtualExitList([targetFrame.continueExits, snap]);
+    else targetFrame.breakExits = joinVirtualExitList([targetFrame.breakExits, snap]);
+  };
+
   const walkBranchWithStatus = (node, startScopes) => {
     const saved = scopes;
     const savedTerm = terminated;
     const savedSusp = suspended;
+    const savedJump = jump;
     scopes = startScopes;
     terminated = false;
     suspended = false;
-    try { walk(node); return { scopes, terminated, suspended }; } finally {
-      scopes = saved; terminated = savedTerm; suspended = savedSusp;
+    jump = null;
+    try { walk(node); return { scopes, terminated, suspended, jump }; } finally {
+      scopes = saved; terminated = savedTerm; suspended = savedSusp; jump = savedJump;
     }
   };
 
   const walkBranch = (node, startScopes) => walkBranchWithStatus(node, startScopes).scopes;
 
   const combineVirtualBranches = (a, b) => {
-    if (a.terminated && b.terminated) return { scopes: a.scopes, terminated: true, suspended: false };
-    const doneA = a.terminated || a.suspended;
-    const doneB = b.terminated || b.suspended;
-    if (doneA && doneB) return { scopes: a.suspended ? a.scopes : b.scopes, terminated: false, suspended: true };
-    if (doneA) return { scopes: b.scopes, terminated: false, suspended: false };
-    if (doneB) return { scopes: a.scopes, terminated: false, suspended: false };
-    return { scopes: joinVirtualScopes(a.scopes, b.scopes), terminated: false, suspended: false };
+    if (a.terminated && b.terminated) return { scopes: a.scopes, terminated: true, suspended: false, jump: null };
+    const doneA = a.terminated || a.suspended || Boolean(a.jump);
+    const doneB = b.terminated || b.suspended || Boolean(b.jump);
+    if (doneA && doneB) {
+      if (a.jump || b.jump) return { scopes: a.scopes, terminated: false, suspended: false, jump: a.jump || b.jump };
+      return { scopes: a.suspended ? a.scopes : b.scopes, terminated: false, suspended: true, jump: null };
+    }
+    if (doneA) return { scopes: b.scopes, terminated: false, suspended: false, jump: null };
+    if (doneB) return { scopes: a.scopes, terminated: false, suspended: false, jump: null };
+    return { scopes: joinVirtualScopes(a.scopes, b.scopes), terminated: false, suspended: false, jump: null };
   };
 
   const recordVirtualHit = (node, spec) => {
@@ -9167,32 +9196,56 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     return execScopes;
   };
 
-  const bindVirtualCallParams = (fnNode, callArgs, argEntries, fnScope) => {
+  const expandVirtualCallArgs = (callArgs, curScopes) => {
+    const out = [];
+    for (const arg of callArgs || []) {
+      if (arg?.type === 'SpreadElement') {
+        const spread = evalVirtualBinding(arg.argument, curScopes, 0, allocObjId);
+        if (!spread?.elements) break;
+        for (const el of spread.elements) out.push({ entry: el || null, isMissingOrUndef: !el });
+        continue;
+      }
+      const isMissingOrUndef = !arg || isUndefinedExpr(arg);
+      out.push({
+        entry: isMissingOrUndef ? null : evalVirtualBinding(arg, curScopes, 0, allocObjId),
+        isMissingOrUndef,
+      });
+    }
+    return out;
+  };
+
+  const bindVirtualCallParams = (fnNode, expandedArgs, fnScope) => {
     const assignFn = (name, val) => fnScope.set(name, val);
     (fnNode.params || []).forEach((p, idx) => {
-      const argNode = callArgs?.[idx];
-      const isMissingOrUndef = !argNode || isUndefinedExpr(argNode);
-      bindVirtualPattern(p, isMissingOrUndef ? null : (argEntries[idx] || null), isMissingOrUndef, assignFn);
+      if (p?.type === 'RestElement') {
+        const elements = expandedArgs.slice(idx).map((a) => cloneVirtualEntry(a.entry));
+        const restEntry = { virtualState: null, boolVal: true, strVal: null, objIds: null, props: null, elements };
+        bindVirtualPattern(p.argument, restEntry, false, assignFn);
+        return;
+      }
+      const slot = expandedArgs[idx];
+      const isMissingOrUndef = !slot || slot.isMissingOrUndef;
+      bindVirtualPattern(p, isMissingOrUndef ? null : (slot.entry || null), isMissingOrUndef, assignFn);
     });
   };
 
-  const evalVirtualFnBody = (fnNode, callArgs, argEntries, fnScope, lexDepth, isUnawaitedAsync) => {
-    bindVirtualCallParams(fnNode, callArgs, argEntries, fnScope);
+  const evalVirtualFnBody = (fnNode, expandedArgs, fnScope, lexDepth, isUnawaitedAsync) => {
+    bindVirtualCallParams(fnNode, expandedArgs, fnScope);
     if (fnNode.async && !isUnawaitedAsync && fnNode.body.type !== 'BlockStatement') {
       markAwaitedCalls(fnNode.body, awaitedCalls);
     }
     walk(fnNode.body);
-    if (!terminated && !suspended && fnNode.body.type !== 'BlockStatement') {
+    if (!isFlowStopped() && fnNode.body.type !== 'BlockStatement') {
       virtualReturnCollector.entry = cloneVirtualEntry(evalVirtualBinding(fnNode.body, scopes, 0, allocObjId));
     }
-    const fallthrough = (terminated || suspended) ? null : sliceOuterVirtualScopes(scopes, lexDepth);
+    const fallthrough = isFlowStopped() ? null : sliceOuterVirtualScopes(scopes, lexDepth);
     return joinVirtualExitList([virtualReturnCollector.suspendExits, virtualReturnCollector.exitScopes, fallthrough]);
   };
 
   const invokeVirtualFn = (fnNode, callArgs, callNode = null, fnDepth = null, forceAwaited = false) => {
     if (!fnNode?.body || fnNode.generator || activeVirtualFns.has(fnNode)) return;
     activeVirtualFns.add(fnNode);
-    const argEntries = (callArgs || []).map((a) => evalVirtualBinding(a, scopes, 0, allocObjId));
+    const expandedArgs = expandVirtualCallArgs(callArgs, scopes);
     const callerScopes = scopes;
     const lexDepth = Math.min(fnDepth || callerScopes.length, callerScopes.length);
     const isUnawaitedAsync = Boolean(fnNode.async && !forceAwaited && (!callNode || !awaitedCalls.has(callNode)));
@@ -9203,18 +9256,30 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     const savedRet = virtualReturnCollector;
     const savedTerm = terminated;
     const savedSusp = suspended;
+    const savedJump = jump;
+    const savedLabel = pendingLabel;
+    const savedCtrl = controlFrames;
+    const savedTraps = finallyTraps;
     const collector = { entry: null, exitScopes: null, suspendExits: null, baseLen: lexDepth, fnNode, isUnawaitedAsync };
     virtualReturnCollector = collector;
     terminated = false;
     suspended = false;
+    jump = null;
+    pendingLabel = null;
+    controlFrames = [];
+    finallyTraps = [];
     let finalOuter = null;
     try {
-      finalOuter = evalVirtualFnBody(fnNode, callArgs, argEntries, fnScope, lexDepth, isUnawaitedAsync);
+      finalOuter = evalVirtualFnBody(fnNode, expandedArgs, fnScope, lexDepth, isUnawaitedAsync);
       if (callNode && !isUnawaitedAsync && collector.entry) callReturnEntries.set(callNode, cloneVirtualEntry(collector.entry));
     } finally {
       virtualReturnCollector = savedRet;
       terminated = savedTerm;
       suspended = savedSusp;
+      jump = savedJump;
+      pendingLabel = savedLabel;
+      controlFrames = savedCtrl;
+      finallyTraps = savedTraps;
       fnScopeIdxStack.pop();
       activeVirtualFns.delete(fnNode);
     }
@@ -9239,7 +9304,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
 
   const handleVirtualCall = (node) => {
     visitChildren(node);
-    if (terminated || suspended) return;
+    if (isFlowStopped()) return;
     applyVirtualObjectAssign(node, scopes, allocObjId);
     const called = resolveVirtualCalledFn(node);
     if (called) invokeVirtualFn(called.fnNode, called.args, node, called.fnDepth, Boolean(called.forceAwaited));
@@ -9269,8 +9334,20 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     isolated.push(fnScope);
     fnScopeIdxStack.push(isolated.length - 1);
     const savedRet = virtualReturnCollector;
+    const savedCtrl = controlFrames;
+    const savedTraps = finallyTraps;
+    const savedLabel = pendingLabel;
     virtualReturnCollector = null;
-    try { walkBranch(node.body, isolated); } finally { virtualReturnCollector = savedRet; fnScopeIdxStack.pop(); }
+    controlFrames = [];
+    finallyTraps = [];
+    pendingLabel = null;
+    try { walkBranch(node.body, isolated); } finally {
+      virtualReturnCollector = savedRet;
+      controlFrames = savedCtrl;
+      finallyTraps = savedTraps;
+      pendingLabel = savedLabel;
+      fnScopeIdxStack.pop();
+    }
   };
 
   const walkScopedContainer = (node) => {
@@ -9287,7 +9364,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     const assignTarget = (name, val) => scopes[targetIdx].set(name, val);
     for (const decl of node.declarations || []) {
       if (decl.init) walk(decl.init);
-      if (terminated || suspended) break;
+      if (isFlowStopped()) break;
       const initEntry = decl.init ? evalVirtualBinding(decl.init, scopes, 0, allocObjId) : null;
       const isMissing = !decl.init || isUndefinedExpr(decl.init);
       bindVirtualPattern(decl.id, initEntry, isMissing, assignTarget);
@@ -9333,7 +9410,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     if (mode === 'skip') { if (node.left) walk(node.left); return; }
     const before = cloneVirtualScopes(scopes);
     const rhsRes = walkBranchWithStatus(node.right, cloneVirtualScopes(before));
-    if (rhsRes.terminated || rhsRes.suspended) return;
+    if (rhsRes.terminated || rhsRes.suspended || rhsRes.jump) return;
     const saved = scopes;
     scopes = rhsRes.scopes;
     try { applyVirtualDirectAssign(node.left, node.right); } finally { scopes = saved; }
@@ -9346,14 +9423,14 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       return;
     }
     if (node.right) walk(node.right);
-    if (terminated || suspended) return;
+    if (isFlowStopped()) return;
     if (node.operator !== '=') { if (node.left) walk(node.left); return; }
     applyVirtualDirectAssign(node.left, node.right);
   };
 
   const walkVirtualIf = (node) => {
     walk(node.test);
-    if (terminated || suspended) return;
+    if (isFlowStopped()) return;
     const testBool = evalStaticVirtualValue(node.test, scopes);
     if (testBool === true) { walk(node.consequent); return; }
     if (testBool === false) { if (node.alternate) walk(node.alternate); return; }
@@ -9361,77 +9438,209 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     const cons = walkBranchWithStatus(node.consequent, cloneVirtualScopes(before));
     const alt = node.alternate
       ? walkBranchWithStatus(node.alternate, cloneVirtualScopes(before))
-      : { scopes: before, terminated: false, suspended: false };
+      : { scopes: before, terminated: false, suspended: false, jump: null };
     const comb = combineVirtualBranches(cons, alt);
     scopes = comb.scopes;
     terminated = comb.terminated;
     suspended = comb.suspended;
+    jump = comb.jump;
   };
 
   const walkVirtualLogical = (node) => {
     walk(node.left);
-    if (terminated || suspended) return;
+    if (isFlowStopped()) return;
     const before = cloneVirtualScopes(scopes);
     scopes = joinVirtualScopes(before, walkBranch(node.right, cloneVirtualScopes(before)));
   };
 
-  const bindVirtualLoopLeft = (left) => {
+  const bindVirtualLoopLeft = (left, itemEntry = null, isMissing = true) => {
     if (!left) return;
     if (left.type === 'VariableDeclaration') {
       const idx = left.kind === 'var' ? fnScopeIdxStack[fnScopeIdxStack.length - 1] : scopes.length - 1;
       for (const d of left.declarations || []) {
-        bindVirtualPattern(d.id, null, true, (name, val) => scopes[idx].set(name, val));
+        bindVirtualPattern(d.id, itemEntry, isMissing, (name, val) => scopes[idx].set(name, val));
       }
       return;
     }
-    bindVirtualPattern(left, null, true, (name, val) => findVirtualScopeForName(scopes, name).set(name, val));
+    bindVirtualPattern(left, itemEntry, isMissing, (name, val) => findVirtualScopeForName(scopes, name).set(name, val));
   };
 
-  const walkVirtualLoopStep = (node, startScopes) => {
+  const resolveVirtualIterableElements = (rightNode, curScopes) => {
+    const rhs = evalVirtualBinding(rightNode, curScopes, 0, allocObjId);
+    if (rhs?.elements) return rhs.elements;
+    if (isNamedProp(rightNode?.callee, 'values') && rightNode.callee?.object?.name === 'Object' && rightNode.arguments?.[0]) {
+      const objEntry = evalVirtualBinding(rightNode.arguments[0], curScopes, 0, allocObjId);
+      if (objEntry?.props?.size) return Array.from(objEntry.props.values());
+    }
+    return null;
+  };
+
+  const runLoopPostBody = (node, endScopes) => {
     const saved = scopes;
     const savedTerm = terminated;
     const savedSusp = suspended;
-    scopes = startScopes;
+    const savedJump = jump;
+    scopes = endScopes;
     terminated = false;
     suspended = false;
+    jump = null;
     try {
-      walk(node.body);
-      if (!terminated && !suspended) {
-        if (node.type === 'ForStatement') {
-          if (node.update) walk(node.update);
-          if (node.test) walk(node.test);
-        } else if (node.type === 'WhileStatement' && node.test) {
-          walk(node.test);
-        }
+      if (node.type === 'ForStatement') {
+        if (node.update) walk(node.update);
+        if (!isFlowStopped() && node.test) walk(node.test);
+      } else if ((node.type === 'WhileStatement' || node.type === 'DoWhileStatement') && node.test) {
+        walk(node.test);
       }
-      return scopes;
-    } finally { scopes = saved; terminated = savedTerm; suspended = savedSusp; }
+      if (isFlowStopped()) {
+        return { nextIterScopes: null, canContinue: false, exitAfterTest: null, postSusp: suspended, postJump: jump };
+      }
+      const hasBoolTest = node.test && (node.type === 'ForStatement' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement');
+      const testBool = hasBoolTest ? evalStaticVirtualValue(node.test, scopes) : null;
+      const canContinue = testBool !== false;
+      const exitAfterTest = testBool === true ? null : cloneVirtualScopes(scopes);
+      return { nextIterScopes: canContinue ? scopes : null, canContinue, exitAfterTest };
+    } finally { scopes = saved; terminated = savedTerm; suspended = savedSusp; jump = savedJump; }
+  };
+
+  const walkVirtualLoopStep = (node, startScopes, loopFrame) => {
+    loopFrame.continueExits = null;
+    const bodyRes = walkBranchWithStatus(node.body, startScopes);
+    const fallthrough = (!bodyRes.terminated && !bodyRes.suspended && !bodyRes.jump) ? bodyRes.scopes : null;
+    const endOfBody = joinVirtualExitList([fallthrough, loopFrame.continueExits]);
+    if (!endOfBody) {
+      return {
+        nextIterScopes: null,
+        canContinue: false,
+        exitAfterTest: null,
+        allSuspended: bodyRes.suspended,
+        allJump: bodyRes.jump,
+      };
+    }
+    return runLoopPostBody(node, endOfBody);
+  };
+
+  const runGeneralVirtualLoop = (node, loopFrame, zeroIterExit) => {
+    const before = cloneVirtualScopes(scopes);
+    const step1 = walkVirtualLoopStep(node, cloneVirtualScopes(before), loopFrame);
+    let step2 = null;
+    if (step1.canContinue && step1.nextIterScopes) {
+      const iter2Start = joinVirtualScopes(before, step1.nextIterScopes);
+      step2 = walkVirtualLoopStep(node, cloneVirtualScopes(iter2Start), loopFrame);
+    }
+    const postExits = joinVirtualExitList([zeroIterExit, loopFrame.breakExits, step1.exitAfterTest, step2?.exitAfterTest]);
+    if (postExits) {
+      return { scopes: sliceOuterVirtualScopes(postExits, loopFrame.breakBaseLen) };
+    }
+    if (step2?.allSuspended || step1.allSuspended) return { suspended: true };
+    if (step2?.allJump || step1.allJump) return { jump: step2?.allJump || step1.allJump };
+    return { terminated: true };
+  };
+
+  const runKnownForOfLoop = (node, elements, loopFrame) => {
+    if (!elements.length) return { scopes: sliceOuterVirtualScopes(scopes, loopFrame.breakBaseLen) };
+    if (elements.length > 16) {
+      const joined = elements.reduce((acc, el) => (acc ? joinVirtualEntries(acc, el) : cloneVirtualEntry(el)), null);
+      bindVirtualLoopLeft(node.left, joined, !joined);
+      return runGeneralVirtualLoop(node, loopFrame, cloneVirtualScopes(scopes));
+    }
+    let active = cloneVirtualScopes(scopes);
+    let lastStep = null;
+    for (const el of elements) {
+      const saved = scopes;
+      scopes = active;
+      try { bindVirtualLoopLeft(node.left, el || null, !el); } finally { scopes = saved; }
+      lastStep = walkVirtualLoopStep(node, cloneVirtualScopes(active), loopFrame);
+      if (!lastStep.nextIterScopes) { active = null; break; }
+      active = lastStep.nextIterScopes;
+    }
+    const exits = joinVirtualExitList([loopFrame.breakExits, active]);
+    if (exits) return { scopes: sliceOuterVirtualScopes(exits, loopFrame.breakBaseLen) };
+    if (lastStep?.allSuspended) return { suspended: true };
+    if (lastStep?.allJump) return { jump: lastStep.allJump };
+    return { terminated: true };
+  };
+
+  const applyLoopOutcome = (outcome) => {
+    if (outcome.scopes) { scopes = outcome.scopes; return; }
+    if (outcome.suspended) { suspended = true; return; }
+    if (outcome.jump) { jump = outcome.jump; return; }
+    if (outcome.terminated) terminated = true;
+  };
+
+  const evalLoopHeader = (node) => {
+    let entryTestBool = null;
+    if (node.type === 'ForStatement') {
+      if (node.init) walk(node.init);
+      if (!isFlowStopped() && node.test) {
+        walk(node.test);
+        if (!isFlowStopped()) entryTestBool = evalStaticVirtualValue(node.test, scopes);
+      }
+    } else if (node.type === 'WhileStatement') {
+      if (node.test) {
+        walk(node.test);
+        if (!isFlowStopped()) entryTestBool = evalStaticVirtualValue(node.test, scopes);
+      }
+    } else {
+      if (node.right) walk(node.right);
+    }
+    return entryTestBool;
   };
 
   const walkVirtualLoop = (node) => {
+    const label = pendingLabel;
+    pendingLabel = null;
+    const breakBaseLen = scopes.length;
     scopes.push(new Map());
+    const loopFrame = { label, breakBaseLen, continueBaseLen: scopes.length, breakExits: null, continueExits: null, isSwitch: false };
+    controlFrames.push(loopFrame);
+    let outcome = null;
     try {
-      if (node.type === 'ForStatement') {
-        if (node.init) walk(node.init);
-        if (node.test) walk(node.test);
-      } else if (node.type === 'WhileStatement') {
-        if (node.test) walk(node.test);
-      } else {
-        if (node.right) walk(node.right);
-        bindVirtualLoopLeft(node.left);
+      const entryTestBool = evalLoopHeader(node);
+      if (isFlowStopped()) return;
+      if (entryTestBool === false) {
+        outcome = { scopes: sliceOuterVirtualScopes(scopes, breakBaseLen) };
+        return;
       }
-      const before = cloneVirtualScopes(scopes);
-      const after1 = joinVirtualScopes(before, walkVirtualLoopStep(node, cloneVirtualScopes(before)));
-      scopes = joinVirtualScopes(after1, walkVirtualLoopStep(node, cloneVirtualScopes(after1)));
-    } finally { scopes.pop(); }
+      const elements = node.type === 'ForOfStatement' ? resolveVirtualIterableElements(node.right, scopes) : null;
+      if (elements) {
+        outcome = runKnownForOfLoop(node, elements, loopFrame);
+      } else {
+        if (node.type === 'ForInStatement' || node.type === 'ForOfStatement') bindVirtualLoopLeft(node.left);
+        const zeroIterExit = entryTestBool === true ? null : cloneVirtualScopes(scopes);
+        outcome = runGeneralVirtualLoop(node, loopFrame, zeroIterExit);
+      }
+    } finally {
+      controlFrames.pop();
+      scopes.pop();
+    }
+    if (outcome) applyLoopOutcome(outcome);
   };
 
   const walkVirtualDoWhile = (node) => {
-    walk(node.body);
-    if (node.test) walk(node.test);
-    const before = cloneVirtualScopes(scopes);
-    const next = walkBranch(node.body, cloneVirtualScopes(before));
-    scopes = joinVirtualScopes(before, next);
+    const label = pendingLabel;
+    pendingLabel = null;
+    const loopFrame = {
+      label, breakBaseLen: scopes.length, continueBaseLen: scopes.length,
+      breakExits: null, continueExits: null, isSwitch: false,
+    };
+    controlFrames.push(loopFrame);
+    let outcome = null;
+    try {
+      const step1 = walkVirtualLoopStep(node, cloneVirtualScopes(scopes), loopFrame);
+      let step2 = null;
+      if (step1.canContinue && step1.nextIterScopes) {
+        const iter2Start = joinVirtualScopes(scopes, step1.nextIterScopes);
+        step2 = walkVirtualLoopStep(node, cloneVirtualScopes(iter2Start), loopFrame);
+      }
+      const postExits = joinVirtualExitList([loopFrame.breakExits, step1.exitAfterTest, step2?.exitAfterTest]);
+      if (postExits) outcome = { scopes: postExits };
+      else if (step2?.allSuspended || step1.allSuspended) outcome = { suspended: true };
+      else if (step2?.allJump || step1.allJump) outcome = { jump: step2?.allJump || step1.allJump };
+      else outcome = { terminated: true };
+    } finally {
+      controlFrames.pop();
+    }
+    if (outcome) applyLoopOutcome(outcome);
   };
 
   const walkVirtualCatch = (node) => {
@@ -9440,6 +9649,19 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       if (node.param) bindVirtualPattern(node.param, null, true, (name) => scopes[scopes.length - 1].set(name, null));
       if (node.body) walk(node.body);
     } finally { scopes.pop(); }
+  };
+
+  const applyVirtualFinalizerToJumps = (trap, finalizer) => {
+    let allNormal = true;
+    for (const item of trap.pendingJumps) {
+      const finRes = walkBranchWithStatus(finalizer, cloneVirtualScopes(item.fullScopes));
+      if (finRes.terminated || finRes.suspended || finRes.jump) {
+        allNormal = false;
+        continue;
+      }
+      deliverControlExit(item.targetFrame, item.targetIdx, item.kind, finRes.scopes);
+    }
+    return allNormal;
   };
 
   const applyVirtualFinalizerToReturns = (subRet, savedRet, finalizer) => {
@@ -9462,7 +9684,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       virtualReturnCollector = prevRet;
     }
     savedRet.suspendExits = joinVirtualExitList([savedRet.suspendExits, finRet.suspendExits]);
-    if (!finRes.terminated && !finRes.suspended) {
+    if (!finRes.terminated && !finRes.suspended && !finRes.jump) {
       const updatedEntry = refreshVirtualEntryFromScopes(subRet.entry, finRes.scopes);
       recordCollectorExit(savedRet, updatedEntry, finRes.scopes);
     }
@@ -9479,11 +9701,27 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   const runTryCatchPair = (node, before) => {
     const tryRes = walkBranchWithStatus(node.block, cloneVirtualScopes(before));
     if (!node.handler) return tryRes;
-    const catchIn = (tryRes.terminated || tryRes.suspended)
+    const catchIn = (tryRes.terminated || tryRes.suspended || tryRes.jump)
       ? cloneVirtualScopes(before)
       : joinVirtualScopes(before, tryRes.scopes);
     const catchRes = walkBranchWithStatus(node.handler, cloneVirtualScopes(catchIn));
     return combineVirtualBranches(tryRes, catchRes);
+  };
+
+  const runFinallyAfterTry = (subRet, savedRet, trap, comb, finalizer) => {
+    if (subRet?.suspendExits && savedRet) {
+      savedRet.suspendExits = joinVirtualExitList([savedRet.suspendExits, subRet.suspendExits]);
+    }
+    if (subRet?.fullExitScopes && savedRet) applyVirtualFinalizerToReturns(subRet, savedRet, finalizer);
+    const allJumpsNormal = trap.pendingJumps.length ? applyVirtualFinalizerToJumps(trap, finalizer) : true;
+    scopes = comb.scopes;
+    terminated = comb.terminated;
+    suspended = comb.suspended;
+    jump = (comb.jump && allJumpsNormal) ? comb.jump : null;
+    if (!isFlowStopped()) walk(finalizer);
+    else if (terminated && !suspended && !subRet?.fullExitScopes && !trap.pendingJumps.length) {
+      walkBranchWithStatus(finalizer, cloneVirtualScopes(scopes));
+    }
   };
 
   const walkVirtualTry = (node) => {
@@ -9493,6 +9731,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       scopes = comb.scopes;
       terminated = comb.terminated;
       suspended = comb.suspended;
+      jump = comb.jump;
       return;
     }
     const savedRet = virtualReturnCollector;
@@ -9503,73 +9742,95 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
         fnNode: savedRet.fnNode, isUnawaitedAsync: savedRet.isUnawaitedAsync,
       }
       : null;
+    const trap = { enclosingLen: before.length, frameDepth: controlFrames.length, pendingJumps: [] };
     if (subRet) virtualReturnCollector = subRet;
+    finallyTraps.push(trap);
     let comb;
-    try { comb = runTryCatchPair(node, before); } finally { virtualReturnCollector = savedRet; }
-    if (subRet?.suspendExits && savedRet) {
-      savedRet.suspendExits = joinVirtualExitList([savedRet.suspendExits, subRet.suspendExits]);
+    try { comb = runTryCatchPair(node, before); } finally {
+      finallyTraps.pop();
+      virtualReturnCollector = savedRet;
     }
-    if (subRet?.fullExitScopes && savedRet) applyVirtualFinalizerToReturns(subRet, savedRet, node.finalizer);
-    scopes = comb.scopes;
-    terminated = comb.terminated;
-    suspended = comb.suspended;
-    if (!terminated && !suspended) walk(node.finalizer);
-    else if (terminated && !suspended && !subRet?.fullExitScopes) {
-      walkBranchWithStatus(node.finalizer, cloneVirtualScopes(scopes));
-    }
+    runFinallyAfterTry(subRet, savedRet, trap, comb, node.finalizer);
   };
 
   const walkVirtualCaseStmts = (stmts, startScopes) => {
     const saved = scopes;
     const savedTerm = terminated;
     const savedSusp = suspended;
+    const savedJump = jump;
     scopes = startScopes;
     terminated = false;
     suspended = false;
-    let broke = false;
+    jump = null;
     try {
       for (const stmt of stmts || []) {
         walk(stmt);
-        if (suspended || terminated || stmtAlwaysTerminates(stmt)) { broke = true; break; }
+        if (isFlowStopped()) break;
       }
-      return { outScopes: scopes, broke, caseSuspended: suspended };
-    } finally { scopes = saved; terminated = savedTerm; suspended = savedSusp; }
+      return {
+        outScopes: scopes,
+        stopped: isFlowStopped(),
+        caseSuspended: suspended,
+        caseTerminated: terminated,
+        caseJump: jump,
+      };
+    } finally { scopes = saved; terminated = savedTerm; suspended = savedSusp; jump = savedJump; }
+  };
+
+  const evalSwitchCaseEntries = (cases) => {
+    let testScopes = cloneVirtualScopes(scopes);
+    const entryByCase = new Map();
+    for (const c of cases) {
+      if (!c.test) continue;
+      testScopes = walkBranch(c.test, cloneVirtualScopes(testScopes));
+      entryByCase.set(c, cloneVirtualScopes(testScopes));
+    }
+    return { testScopes, entryByCase };
   };
 
   const walkVirtualSwitch = (node) => {
+    const label = pendingLabel;
+    pendingLabel = null;
     walk(node.discriminant);
-    if (terminated || suspended) return;
+    if (isFlowStopped()) return;
     const cases = node.cases || [];
     const hasDefault = cases.some((c) => !c.test);
+    const switchBaseLen = scopes.length;
     scopes.push(new Map());
+    const switchFrame = {
+      label, breakBaseLen: switchBaseLen, continueBaseLen: switchBaseLen,
+      breakExits: null, continueExits: null, isSwitch: true,
+    };
+    controlFrames.push(switchFrame);
+    let fallthrough = null;
+    let exitsNoDefault = null;
+    let anySuspended = false;
+    let lastOuterJump = null;
     try {
       for (const c of cases) hoistVirtualFunctions(c.consequent, scopes[scopes.length - 1], scopes.length);
-      let testScopes = cloneVirtualScopes(scopes);
-      const entryByCase = new Map();
-      for (const c of cases) {
-        if (!c.test) continue;
-        testScopes = walkBranch(c.test, cloneVirtualScopes(testScopes));
-        entryByCase.set(c, cloneVirtualScopes(testScopes));
-      }
-      let exits = hasDefault ? null : cloneVirtualScopes(testScopes);
-      let fallthrough = null;
-      let anySuspended = false;
+      const { testScopes, entryByCase } = evalSwitchCaseEntries(cases);
+      exitsNoDefault = hasDefault ? null : sliceOuterVirtualScopes(testScopes, switchBaseLen);
       for (const c of cases) {
         const entry = c.test ? entryByCase.get(c) : cloneVirtualScopes(testScopes);
         const start = fallthrough ? joinVirtualScopes(entry, fallthrough) : entry;
-        const { outScopes, broke, caseSuspended } = walkVirtualCaseStmts(c.consequent, cloneVirtualScopes(start));
-        if (caseSuspended) { anySuspended = true; fallthrough = null; continue; }
-        if (broke) {
-          exits = exits ? joinVirtualScopes(exits, outScopes) : outScopes;
-          fallthrough = null;
-        } else {
-          fallthrough = outScopes;
+        const res = walkVirtualCaseStmts(c.consequent, cloneVirtualScopes(start));
+        if (!res.stopped) { fallthrough = res.outScopes; continue; }
+        fallthrough = null;
+        if (res.caseSuspended) anySuspended = true;
+        else if (res.caseJump && (res.caseJump.kind !== 'break' || (res.caseJump.label && res.caseJump.label !== label))) {
+          lastOuterJump = res.caseJump;
         }
       }
-      if (fallthrough) exits = exits ? joinVirtualScopes(exits, fallthrough) : fallthrough;
-      if (exits) scopes = exits;
-      else if (anySuspended) suspended = true;
-    } finally { scopes.pop(); }
+      if (fallthrough) fallthrough = sliceOuterVirtualScopes(fallthrough, switchBaseLen);
+    } finally {
+      controlFrames.pop();
+      scopes.pop();
+    }
+    const exits = joinVirtualExitList([exitsNoDefault, switchFrame.breakExits, fallthrough]);
+    if (exits) { scopes = exits; return; }
+    if (lastOuterJump) { jump = lastOuterJump; return; }
+    if (anySuspended) { suspended = true; return; }
+    terminated = true;
   };
 
   const walkVirtualReturn = (node) => {
@@ -9579,7 +9840,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       }
       walk(node.argument);
     }
-    if (!suspended && virtualReturnCollector) {
+    if (!isFlowStopped() && virtualReturnCollector) {
       const ret = node.argument ? evalVirtualBinding(node.argument, scopes, 0, allocObjId) : null;
       recordCollectorExit(virtualReturnCollector, ret, scopes);
     }
@@ -9592,9 +9853,49 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
       if (!insideUnawaited) markAwaitedCalls(node.argument, awaitedCalls);
       walk(node.argument);
     }
-    if (insideUnawaited && !suspended) {
+    if (insideUnawaited && !isFlowStopped()) {
       captureSuspendSnapshot();
       suspended = true;
+    }
+  };
+
+  const walkVirtualBreak = (node) => {
+    const label = node.label?.name || null;
+    const match = findControlFrame('break', label);
+    if (match) deliverControlExit(match.frame, match.idx, 'break', scopes);
+    jump = { kind: 'break', label };
+  };
+
+  const walkVirtualContinue = (node) => {
+    const label = node.label?.name || null;
+    const match = findControlFrame('continue', label);
+    if (match) deliverControlExit(match.frame, match.idx, 'continue', scopes);
+    jump = { kind: 'continue', label };
+  };
+
+  const VIRTUAL_LOOP_OR_SWITCH = new Set([
+    'ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement', 'SwitchStatement',
+  ]);
+
+  const walkVirtualLabeled = (node) => {
+    const label = node.label?.name || null;
+    if (VIRTUAL_LOOP_OR_SWITCH.has(node.body?.type)) {
+      const prevLabel = pendingLabel;
+      pendingLabel = label;
+      try { walk(node.body); } finally { pendingLabel = prevLabel; }
+      return;
+    }
+    const frame = {
+      label, breakBaseLen: scopes.length, continueBaseLen: scopes.length,
+      breakExits: null, continueExits: null, isSwitch: true,
+    };
+    controlFrames.push(frame);
+    try { walk(node.body); } finally { controlFrames.pop(); }
+    if (jump?.kind === 'break' && jump.label === label) jump = null;
+    if (frame.breakExits) {
+      scopes = isFlowStopped() ? frame.breakExits : joinVirtualScopes(scopes, frame.breakExits);
+      terminated = false;
+      suspended = false;
     }
   };
 
@@ -9606,7 +9907,7 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   const walkVirtualUnary = (node) => {
     if (node.operator === 'delete' && isMemberLike(node.argument)) {
       walkMemberChildren(node.argument, walk);
-      if (!terminated && !suspended) deleteVirtualMemberBinding(node.argument, scopes, allocObjId);
+      if (!isFlowStopped()) deleteVirtualMemberBinding(node.argument, scopes, allocObjId);
       return;
     }
     visitChildren(node);
@@ -9618,6 +9919,9 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     AssignmentExpression: walkVirtualAssignment,
     ReturnStatement: walkVirtualReturn,
     AwaitExpression: walkVirtualAwait,
+    BreakStatement: walkVirtualBreak,
+    ContinueStatement: walkVirtualContinue,
+    LabeledStatement: walkVirtualLabeled,
     ThrowStatement: walkVirtualThrow,
     UnaryExpression: walkVirtualUnary,
     IfStatement: walkVirtualIf,
