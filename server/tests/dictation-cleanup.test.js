@@ -81,9 +81,16 @@ describe('dictation-cleanup', () => {
 
     const hugeFetch = jest.fn(async () => ({
       ok: true,
-      json: async () => ({ output_text: 'Treated the kitchen for ants. '.repeat(20) }),
+      json: async () => ({ status: 'completed', output_text: 'Treated the kitchen for ants. '.repeat(20) }),
     }));
     expect(await cleanupDictationTranscript(raw, { fetchImpl: hugeFetch })).toEqual({ text: raw, cleaned: false });
+
+    const truncatedFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ status: 'completed', output_text: 'Treated.' }),
+    }));
+    const longRaw = 'Treated the kitchen, swept the eaves, and checked all exterior bait stations.';
+    expect(await cleanupDictationTranscript(longRaw, { fetchImpl: truncatedFetch })).toEqual({ text: longRaw, cleaned: false });
   });
 
   test('extracts nested output[].content[].text and validates plausibility', () => {

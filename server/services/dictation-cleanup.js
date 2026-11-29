@@ -16,6 +16,7 @@ const DEFAULT_CLEANUP_MODEL = 'gpt-5-mini';
 const MIN_CLEANUP_CHARS = 12;
 const CLEANUP_TIMEOUT_MS = 2500;
 const META_PREFIX_RE = /^(here(?:'s| is)|cleaned(?:\s+text)?\s*:|output\s*:|transcript\s*:)/i;
+const SELF_CORRECTION_RE = /\b(no wait|scratch that|actually|i mean|sorry|make that|change that|correction|never mind|nevermind)\b/i;
 
 const CLEANUP_INSTRUCTIONS = [
   'Clean up this raw speech-to-text dictation from Waves Pest Control staff.',
@@ -49,6 +50,7 @@ function extractOutputText(data) {
 function isPlausibleCleanup(raw, cleaned) {
   if (!cleaned) return false;
   if (cleaned.length > Math.ceil(raw.length * 1.35) + 24) return false;
+  if (!SELF_CORRECTION_RE.test(raw) && cleaned.length < Math.floor(raw.length * 0.5)) return false;
   if (META_PREFIX_RE.test(cleaned) && !META_PREFIX_RE.test(raw)) return false;
   return true;
 }

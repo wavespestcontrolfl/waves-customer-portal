@@ -397,12 +397,16 @@ describe('server dictation endpoint', () => {
         expect(mockCleanup).toHaveBeenCalledWith('Um hi Sarah, move it to Tuesday no wait Wednesday.');
         expect(body.text).toBe('Hi Sara, move it to Wednesday.');
 
-        // Spoken dollar amounts skip cleanup so the money confirmation flags stay intact.
+        // Spoken or explicit dollar amounts skip cleanup so prices and money confirmation flags stay intact.
         mockCleanup.mockClear();
         const moneyBody = await say(baseUrl, 'The price is 6133 a month');
         expect(mockCleanup).not.toHaveBeenCalled();
         expect(moneyBody.text).toBe('The price is 6133 a month');
         expect(moneyBody.money.ambiguous).toEqual([{ heard: '6133', candidates: ['$61.33', '$6,133'] }]);
+
+        const explicitMoney = await say(baseUrl, 'The price is $61.33 a month');
+        expect(mockCleanup).not.toHaveBeenCalled();
+        expect(explicitMoney.text).toBe('The price is $61.33 a month');
       });
     });
   });

@@ -142,8 +142,11 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
     } catch (err) { return next(err); }
   });
 
+const EXPLICIT_MONEY_RE = /\$\s*\d|\b(dollars?|bucks?|cents?|price|charge|quote|invoice|total|credit|refund|balance)\b/i;
+
 async function maybeCleanupTranscript(heard) {
   if (!heard || featureGates.dictationCleanupLive?.() !== true) return heard;
+  if (EXPLICIT_MONEY_RE.test(heard)) return heard;
   const rawMoney = normalizeSpokenMoney(heard);
   if (rawMoney.changes.length || rawMoney.ambiguous.length) return heard;
   const resCleanup = await cleanupDictationTranscript(heard);
