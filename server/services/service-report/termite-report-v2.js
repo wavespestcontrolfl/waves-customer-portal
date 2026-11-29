@@ -753,7 +753,7 @@ function attachTermiteReportV2(data, service = {}, options) {
           ? report.todaysResult.body
           : null;
       })(),
-      techCareCard: require('./living-visuals-meta').buildTechCareCardFromReportData(data),
+      techCareCard: require('./living-visuals-meta').extractTechCareCard(options),
       protectionStreak: require('./living-visuals-meta').extractProtectionStreak(options),
     });
     // `source` tells the client which typed section the dashboard replaces:
@@ -844,9 +844,7 @@ function recordStage(service = {}) {
 function termiteReportV2PdfSignature(service = {}) {
   if (process.env.TERMITE_REPORT_V2 !== 'true') return '';
   if (!termiteBaitSnapshotOf(service)) return '';
-  // '-termv2b': Wave 2 living visuals composition (techCareCard,
-  // protectionStreak, and hero station shield emblem).
-  return recordStage(service) === 'monitoring' ? '-termv2b' : '';
+  return recordStage(service) === 'monitoring' ? '-termv2' : '';
 }
 
 module.exports = {

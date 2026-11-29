@@ -117,12 +117,18 @@ describe('Wave 2 Living Visuals kit', () => {
     expect(tab3).toHaveAttribute('aria-selected', 'true');
     expect(document.activeElement).toBe(tab3);
 
-    // Live browser printing (Cmd+P / window.print()) expands every stage via beforeprint.
+    // Live browser printing (Cmd+P / window.print()) expands every stage via beforeprint
+    // and restores the interactive tabs (keeping the selected tab) on afterprint.
     fireEvent(window, new Event('beforeprint'));
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByText(/Exterior barrier locks in/)).toBeInTheDocument();
     expect(screen.getByText(/Brief sightings are normal/)).toBeInTheDocument();
     expect(screen.getByText(/Outdoor pressure drops steadily/)).toBeInTheDocument();
+
+    fireEvent(window, new Event('afterprint'));
+    expect(screen.getByRole('tablist')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Days 8–14+' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Outdoor pressure drops steadily');
 
     rerender(<FourteenDayTimeline stages={STAGES} print />);
     expect(screen.queryByRole('tablist')).toBeNull();

@@ -359,8 +359,10 @@ label, worded "Pest pressure: …"), and the "Your plan" card (`planSummary` cou
 `reserviceEligible`). The one payload addition is `planSummary.tier`.
 
 Core V2 living-visuals metadata (Wave 2, ungated, owner-approved 2026-11-27;
-`/api/reports/:token/data` and the PDF renders that share `reports-public.js` /
-`pdf-queue.js` — no new route, token, privacy, or rate-limit surface; auth and
+LIVE web report only — `GET /api/reports/:token/data` when `mode === 'live'`
+and non-preview; `mode=pdf`, `static`, `sms_preview`, and `pdf-queue.js` omit
+these keys so `ServiceReportDocument` and every cached PDF key stay unchanged
+per owner scope; no new route, token, privacy, or rate-limit surface; auth and
 headers unchanged): `server/services/service-report/living-visuals-meta.js`
 adds up to three optional keys onto existing V2 report objects (omitted
 entirely whenever null/empty, never serialized as `null`):
@@ -376,7 +378,7 @@ entirely whenever null/empty, never serialized as `null`):
   `'WaveGuard <tier> Member'` only for WaveGuard tiers (`Bronze`, `Silver`,
   `Gold`, `Platinum`), else `null`.
 - `protectionStreak: { completedVisits, monthsSpan, label }` on
-  `pestReportV2`, `mosquitoReportV2`, and `termiteReportV2` (non-preview
+  `pestReportV2`, `mosquitoReportV2`, and `termiteReportV2` (live non-preview
   reports only, queried only when one of those three V2 dashboards applies):
   computed from completed, performed, customer-visible `service_records` on or
   before `service.service_date` (`COALESCE(service_records.status, 'completed')
@@ -395,11 +397,6 @@ entirely whenever null/empty, never serialized as `null`):
   drying claims and adapt Stage 1 (`Today`) to undisturbed-placement guidance.
   Every stage string passes `validateCustomerCopy` and carries no fixed
   re-entry timing.
-- PDF cache-key bumps: `pestReportV2PdfSignature` (`-pestv2d`),
-  `mosquitoReportV2PdfSignature` (`-mosqv2b`), `termiteReportV2PdfSignature`
-  (`-termv2b`), and `cockroachProgramSignature` / `cockroachReportV2PdfSignature`
-  (`-roachv2b-p<state>`) bump their composition suffixes so cached V2 PDFs
-  regenerate once with the new living visuals.
 
 Pest Report V2 "expectations" blocks (owner-approved 2026-09-27/28,
 `GATE_PEST_REPORT_EXPECTATIONS` — dark, off unless exactly `'true'`, read at

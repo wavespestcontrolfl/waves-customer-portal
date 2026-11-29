@@ -305,19 +305,17 @@ function needsStreakQuery({ data, service, dynamicContext, preview }) {
   return pestOn || mosquitoOn || termiteOn;
 }
 
-async function resolveTermiteProtectionStreak({ data, service, knex = null } = {}) {
-  if (!knex || process.env.TERMITE_REPORT_V2 !== 'true' || !service?.customer_id || !hasTermiteBaitReport(data)) {
-    return null;
-  }
-  const rows = await loadCompletedVisitHistoryForStreak(knex, service);
-  return buildProtectionStreak(rows, { asOfDate: service?.service_date });
-}
-
 /**
- * Shared route helper that builds living-visuals metadata once per report
- * without adding extra queries for lines that do not consume protectionStreak.
+ * Shared route helper that builds live-only living-visuals metadata once per
+ * report without adding extra queries for lines that do not consume
+ * protectionStreak. Non-live renders (pdf, static, sms_preview) and previews
+ * omit these fields so ServiceReportDocument and cached PDF keys stay
+ * untouched.
  */
-async function resolveLivingVisualsMeta({ data, service, dynamicContext = null, preview = false, knex = null } = {}) {
+async function resolveLivingVisualsMeta({ data, service, dynamicContext = null, mode = 'live', preview = false, knex = null } = {}) {
+  if (mode !== 'live' || preview) {
+    return { techCareCard: null, protectionStreak: null, fourteenDayTimeline: null };
+  }
   const techCareCard = buildTechCareCard({
     technician: data?.technician,
     applicatorFdacsId: data?.applicatorFdacsId,
@@ -346,15 +344,6 @@ async function resolveLivingVisualsMeta({ data, service, dynamicContext = null, 
   };
 }
 
-function buildTechCareCardFromReportData(data) {
-  return buildTechCareCard({
-    technician: data?.technician,
-    applicatorFdacsId: data?.applicatorFdacsId,
-    waveGuardTier: data?.waveGuardTier,
-    techVisitCard: data?.techVisitCard === true,
-  });
-}
-
 function attachLivingVisualsFields(payload, {
   techCareCard = null,
   protectionStreak = null,
@@ -371,18 +360,21 @@ function attachLivingVisualsFields(payload, {
   return Object.keys(extras).length ? { ...payload, ...extras } : payload;
 }
 
+function extractTechCareCard(options) {
+  return options && options.techCareCard ? options.techCareCard : null;
+}
+
 function extractProtectionStreak(options) {
   return options && options.protectionStreak ? options.protectionStreak : null;
 }
 
 module.exports = {
   buildTechCareCard,
-  buildTechCareCardFromReportData,
   buildProtectionStreak,
   loadCompletedVisitHistoryForStreak,
   buildFourteenDayTimeline,
   attachLivingVisualsFields,
+  extractTechCareCard,
   extractProtectionStreak,
   resolveLivingVisualsMeta,
-  resolveTermiteProtectionStreak,
 };

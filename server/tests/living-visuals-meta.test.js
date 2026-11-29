@@ -245,7 +245,13 @@ describe('living-visuals-meta — wiring into Core V2 report builders', () => {
       }),
     };
     const streak = { completedVisits: 5, monthsSpan: 15, label: '5 visits · 15 months cared for by Waves' };
-    attachTermiteReportV2(termiteData, termiteService, { protectionStreak: streak });
+    const termiteCard = buildTechCareCard({
+      technician: termiteData.technician,
+      applicatorFdacsId: termiteData.applicatorFdacsId,
+      waveGuardTier: termiteData.waveGuardTier,
+      techVisitCard: termiteData.techVisitCard,
+    });
+    attachTermiteReportV2(termiteData, termiteService, { techCareCard: termiteCard, protectionStreak: streak });
     expect(termiteData.termiteReportV2.techCareCard).toEqual({
       name: 'Adam S.',
       photoUrl: 'https://cdn.example.com/adam.jpg',
@@ -253,6 +259,13 @@ describe('living-visuals-meta — wiring into Core V2 report builders', () => {
       memberBadge: 'WaveGuard Platinum Member',
     });
     expect(termiteData.termiteReportV2.protectionStreak).toEqual(streak);
+
+    // Without live options (e.g. pdf-queue.js), Termite V2 omits living visuals cleanly.
+    const termitePdfData = { ...termiteData };
+    delete termitePdfData.termiteReportV2;
+    attachTermiteReportV2(termitePdfData, termiteService);
+    expect(termitePdfData.termiteReportV2).not.toHaveProperty('techCareCard');
+    expect(termitePdfData.termiteReportV2).not.toHaveProperty('protectionStreak');
 
     const roachData = {
       technician: { name: 'Adam S.', photoUrl: 'https://cdn.example.com/adam.jpg' },
@@ -269,7 +282,13 @@ describe('living-visuals-meta — wiring into Core V2 report builders', () => {
         },
       }),
     };
-    attachCockroachReportV2(roachData, roachService);
+    const roachCard = buildTechCareCard({
+      technician: roachData.technician,
+      applicatorFdacsId: roachData.applicatorFdacsId,
+      waveGuardTier: roachData.waveGuardTier,
+      techVisitCard: roachData.techVisitCard,
+    });
+    attachCockroachReportV2(roachData, roachService, { techCareCard: roachCard });
     expect(roachData.cockroachReportV2.techCareCard).toEqual({
       name: 'Adam S.',
       photoUrl: null,
@@ -278,19 +297,35 @@ describe('living-visuals-meta — wiring into Core V2 report builders', () => {
     });
   });
 
-  it('resolveLivingVisualsMeta skips streak DB query on lines that do not render protectionStreak', async () => {
+  it('resolveLivingVisualsMeta skips non-live modes and lines that do not render protectionStreak', async () => {
     process.env.PEST_REPORT_V2 = 'true';
     process.env.TERMITE_REPORT_V2 = 'true';
     const knexMock = jest.fn();
+
+    const pdfMeta = await resolveLivingVisualsMeta({
+      data: {
+        serviceLine: 'pest',
+        technician: { name: 'Adam S.' },
+        applications: [{ id: 1, method: 'perimeter_spray' }],
+      },
+      service: { customer_id: 9, service_date: '2026-11-29' },
+      dynamicContext: { premiumExperience: {} },
+      mode: 'pdf',
+      preview: false,
+      knex: knexMock,
+    });
+    expect(knexMock).not.toHaveBeenCalled();
+    expect(pdfMeta).toEqual({ techCareCard: null, protectionStreak: null, fourteenDayTimeline: null });
 
     const lawnMeta = await resolveLivingVisualsMeta({
       data: {
         serviceLine: 'lawn',
         technician: { name: 'Adam S.' },
-        applications: [{ id: 1 }],
+        applications: [{ id: 1, method: 'perimeter_spray' }],
       },
       service: { customer_id: 9, service_date: '2026-11-29' },
       dynamicContext: {},
+      mode: 'live',
       preview: false,
       knex: knexMock,
     });

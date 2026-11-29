@@ -1,8 +1,8 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ShieldCheck } from 'lucide-react';
 import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
-import { usePrintRequested } from '../usePrintRequested';
 import './livingVisuals.css';
 
 const TONE_ACCENT = {
@@ -198,17 +198,29 @@ const EYEBROW_STYLE = {
  */
 export function FourteenDayTimeline({ stages = [], title = 'What to expect over the next 14 days', print = false }) {
   const baseId = useId();
-  const printRequested = usePrintRequested();
+  const [isBrowserPrinting, setIsBrowserPrinting] = useState(false);
   const tabRefs = useRef([]);
   const validStages = Array.isArray(stages)
     ? stages.filter((s) => s && s.label && s.body)
     : [];
   const [activeIndex, setActiveIndex] = useState(0);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onBeforePrint = () => flushSync(() => setIsBrowserPrinting(true));
+    const onAfterPrint = () => setIsBrowserPrinting(false);
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
   if (!validStages.length) return null;
   const safeIndex = activeIndex < validStages.length ? activeIndex : 0;
   const current = validStages[safeIndex];
-  const showPrintStack = print || printRequested;
+  const showPrintStack = print || isBrowserPrinting;
 
   const selectStage = (nextIndex) => {
     setActiveIndex(nextIndex);

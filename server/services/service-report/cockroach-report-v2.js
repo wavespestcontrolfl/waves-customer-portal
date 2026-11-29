@@ -517,7 +517,7 @@ function frozenCockroachServiceKey(service = {}) {
  * fields (the customer surface carries them as cockroachReportV2.nextVisit
  * and the program position only). Best-effort: never throws.
  */
-function attachCockroachReportV2(data, service = {}) {
+function attachCockroachReportV2(data, service = {}, options) {
   if (!data || typeof data !== 'object') return data;
   // The DATE is live-only (report-data sets the field only in live mode;
   // pdf/static strip it) — its presence means "the calendar was resolved
@@ -573,7 +573,7 @@ function attachCockroachReportV2(data, service = {}) {
       upcomingRoachVisits,
       laterCompleted,
       positionReason,
-      techCareCard: require('./living-visuals-meta').buildTechCareCardFromReportData(data),
+      techCareCard: require('./living-visuals-meta').extractTechCareCard(options),
     });
     if (built) {
       data.cockroachReportV2 = { ...built, source: 'primary' };
@@ -813,9 +813,7 @@ function cockroachProgramSignature(program) {
       ? `${program.treatmentNumber}u${program.upcoming}l${program.laterCompleted || 0}`
       : 'n';
   }
-  // '-roachv2b': Wave 2 living visuals composition (techCareCard and radial
-  // visit progress ring).
-  return `-roachv2b-p${state}`;
+  return `-roachv2a-p${state}`;
 }
 
 async function cockroachReportV2PdfSignature(service = {}, knex = null) {

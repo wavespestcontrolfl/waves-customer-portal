@@ -742,7 +742,7 @@ describe('cockroach treatment program (COCKROACH_REPORT_V2) — program lineage'
     expect(data.cockroachUpcomingRoachVisits).toBe(1);
     expect(data.cockroachNextTreatmentVisit).toEqual({ serviceType: 'German Roach Cleanout', scheduledDate: '2999-01-05', windowStart: '10:00:00' });
     // the state the payload carries is stamped for the PDF store key
-    expect(data.cockroachReportV2RenderedSignature).toBe('-roachv2b-p2u1l0');
+    expect(data.cockroachReportV2RenderedSignature).toBe('-roachv2a-p2u1l0');
   });
 
   test('pdf/static builds carry the program position and the upcoming count, never the date', async () => {
@@ -769,7 +769,7 @@ describe('cockroach treatment program (COCKROACH_REPORT_V2) — program lineage'
     expect(data.cockroachProgramPosition).toEqual({ treatmentNumber: null, reason: 'no_lineage' });
     // bounded same-key pick: the first same-key booking inside the window
     expect(data.cockroachNextTreatmentVisit?.scheduledDate).toBeUndefined();
-    expect(data.cockroachReportV2RenderedSignature).toBe('-roachv2b-pn');
+    expect(data.cockroachReportV2RenderedSignature).toBe('-roachv2a-pn');
   });
 
   test('a treatment completed AFTER this one counts toward the total (an earlier report never shrinks)', async () => {
@@ -778,7 +778,7 @@ describe('cockroach treatment program (COCKROACH_REPORT_V2) — program lineage'
     fx.service_records.push({ id: 'rec-later-a', customer_id: 'customer-1', status: 'completed', service_date: '2026-06-01', service_type: 'German Roach Cleanout', scheduled_service_id: 'scheduled-later-a', service_data: JSON.stringify({ completedServiceKey: 'german_roach', typedReportSnapshot: { type: 'cockroach', serviceKey: 'german_roach', values: {} } }) });
     const data = await buildReportV1Data(ROACH_SERVICE, 'token-roach-later', makeKnex(fx), LIVE_V2);
     expect(data.cockroachProgramPosition).toEqual({ treatmentNumber: 2, laterCompleted: 1 });
-    expect(data.cockroachReportV2RenderedSignature).toBe('-roachv2b-p2u1l1');
+    expect(data.cockroachReportV2RenderedSignature).toBe('-roachv2a-p2u1l1');
   });
 
   test('a finite-plan chain (recurring_parent_id + recurring_ongoing=false) is program lineage; an open-ended child under the same parent is not', async () => {

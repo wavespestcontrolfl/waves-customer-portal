@@ -145,8 +145,8 @@ describe('mosquitoReportV2PdfSignature — PDF cache-key component', () => {
 
   it('marks mosquito-line records only when the gate is on', () => {
     process.env.MOSQUITO_REPORT_V2 = 'true';
-    expect(mosquitoReportV2PdfSignature({ service_line: 'mosquito' })).toBe('-mosqv2b');
-    expect(mosquitoReportV2PdfSignature({ service_type: 'Mosquito Control (Monthly)' })).toBe('-mosqv2b');
+    expect(mosquitoReportV2PdfSignature({ service_line: 'mosquito' })).toBe('-mosqv2');
+    expect(mosquitoReportV2PdfSignature({ service_type: 'Mosquito Control (Monthly)' })).toBe('-mosqv2');
     // Non-mosquito lines keep their keys — a gate flip must not
     // mass-invalidate cached pest/lawn report PDFs.
     expect(mosquitoReportV2PdfSignature({ service_line: 'pest' })).toBe('');

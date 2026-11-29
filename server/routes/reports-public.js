@@ -627,7 +627,7 @@ async function buildServiceReportV1ResponseData(service, token, {
   // gauge, all of which the dashboard would otherwise suppress. The same
   // classifier drives the PDF cache suffix (pest-report-v2.js).
   const { buildPestReportV2, buildCustomerConcernCard, isCockroachTypedReportType } = require('../services/service-report/pest-report-v2');
-  const livingVisuals = await resolveLivingVisualsMeta({ data, service, dynamicContext, preview, knex: db });
+  const livingVisuals = await resolveLivingVisualsMeta({ data, service, dynamicContext, mode, preview, knex: db });
   if (
     process.env.PEST_REPORT_V2 === 'true'
     && data.serviceLine === 'pest'
@@ -757,11 +757,16 @@ async function buildServiceReportV1ResponseData(service, token, {
   // Termite Report V2 — station-protection dashboard for termite BAIT
   // STATION visits (flag-gated). ONE composer shared with the queued PDF
   // renderer (pdf-queue.js) — see attachTermiteReportV2.
-  attachTermiteReportV2(data, service, { protectionStreak: livingVisuals.protectionStreak });
+  attachTermiteReportV2(data, service, {
+    techCareCard: livingVisuals.techCareCard,
+    protectionStreak: livingVisuals.protectionStreak,
+  });
 
   // Cockroach Report V2 — treatment-program dashboard for cockroach typed
   // primaries (flag-gated). Same ONE-composer contract as termite.
-  attachCockroachReportV2(data, service);
+  attachCockroachReportV2(data, service, {
+    techCareCard: livingVisuals.techCareCard,
+  });
 
   // Product TARGETS are free text from the tech's picker, so a chip can carry
   // a compliance claim the permanent PDF would print verbatim (codex P1

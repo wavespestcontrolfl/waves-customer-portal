@@ -377,9 +377,7 @@ function isRecurringMosquitoServiceType(serviceType) {
 function mosquitoReportV2PdfSignature(service = {}) {
   if (process.env.MOSQUITO_REPORT_V2 !== 'true') return '';
   const line = service.service_line || detectServiceLine(service.service_type);
-  // '-mosqv2b': Wave 2 living visuals composition (techCareCard,
-  // protectionStreak, fourteenDayTimeline, and hero shield emblem).
-  return line === 'mosquito' ? '-mosqv2b' : '';
+  return line === 'mosquito' ? '-mosqv2' : '';
 }
 
 module.exports = {
