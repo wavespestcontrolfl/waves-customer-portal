@@ -15,6 +15,7 @@
  */
 
 const { isGenericTechnicianLabel } = require('../../utils/technician-name');
+const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
 const { isSprayApplicationMethod, isProductApplicationRow } = require('./service-line-configs');
 const { isPerformedVisitOutcome } = require('../pest-pressure/first-visit');
@@ -30,23 +31,10 @@ function normalizeMethodKey(method) {
 
 function parseCalendarDay(value) {
   if (!value) return null;
-  if (value instanceof Date) {
-    if (Number.isNaN(value.getTime())) return null;
-    const y = value.getUTCFullYear();
-    const m = String(value.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(value.getUTCDate()).padStart(2, '0');
-    return { key: `${y}-${m}-${d}`, year: y, month: value.getUTCMonth() };
-  }
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
-  if (!match) {
-    const parsed = new Date(String(value));
-    if (Number.isNaN(parsed.getTime())) return null;
-    return parseCalendarDay(parsed);
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  if (month < 0 || month > 11) return null;
-  return { key: `${match[1]}-${match[2]}-${match[3]}`, year, month };
+  const ymd = dateOnlyString(value) || dateOnlyString(new Date(String(value)));
+  if (!ymd || !validDateOnly(ymd)) return null;
+  const [year, monthNum] = ymd.split('-').map(Number);
+  return { key: ymd, year, month: monthNum - 1 };
 }
 
 function cleanVerifiedText(value) {
