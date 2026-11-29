@@ -34,7 +34,12 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const NOW = new Date('2026-08-27T12:00:00Z');
 
 beforeEach(() => {
-  mockState.technicians = [{ name: 'Marcus Reyes', active: true }, { name: 'Bob Ortiz', active: true }, { name: 'Al', active: true }];
+  mockState.technicians = [
+    { name: 'Marcus Reyes', active: true, field_dispatchable: true },
+    { name: 'Bob Ortiz', active: true, field_dispatchable: true },
+    { name: 'Al', active: true, field_dispatchable: true },
+    { name: 'Test Tech', active: true, field_dispatchable: false },
+  ];
   mockState.customers = [];
   mockState.scheduled_services = [];
 });
