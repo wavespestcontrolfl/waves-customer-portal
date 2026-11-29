@@ -38,10 +38,16 @@ function encodeEnvelope(obj) {
   };
 }
 
-function buildApp() {
+const { noStore } = require('../middleware/no-store');
+const { errorHandler } = require('../middleware/errors');
+
+function buildApp(jsonLimit = '1mb') {
   const app = express();
-  app.use(express.json());
+  app.use('/api/webhooks/google-pubsub', noStore);
+  app.use(express.json({ limit: jsonLimit }));
   app.use('/api/webhooks/google-pubsub', webhookRouter);
+  app.use('/api/webhooks/google-pubsub', webhookRouter.pubsubJsonErrorHandler);
+  app.use(errorHandler);
   return app;
 }
 
@@ -184,6 +190,11 @@ describe('google-pubsub-alerts', () => {
     test('rejects missing or malformed base64/JSON message data with 400', async () => {
       expect((await handlePubSubPush({})).status).toBe(400);
       expect((await handlePubSubPush({ message: {} })).status).toBe(400);
+      // Malformed base64 with invalid characters must be rejected even if Buffer.from would ignore them
+      const validB64 = Buffer.from(JSON.stringify({ emailAddress: 'a@b.com', historyId: '1' }), 'utf8').toString('base64');
+      expect(await handlePubSubPush({
+        message: { data: `!@#${validB64}` },
+      })).toMatchObject({ ok: false, status: 400 });
       expect(await handlePubSubPush({
         message: { data: Buffer.from('not-json', 'utf8').toString('base64') },
       })).toMatchObject({ ok: false, status: 400 });
@@ -232,6 +243,22 @@ describe('google-pubsub-alerts', () => {
         historyId: '102',
       }));
       expect(resolvedErr).toEqual({ ok: false, status: 500, error: 'Gmail incremental sync incomplete' });
+
+      // Cursor held due to failed message -> 500
+      emailSync.syncEmails.mockResolvedValueOnce({ newEmails: 0, lastHistoryId: '103', held: 1 });
+      const heldRes = await handlePubSubPush(encodeEnvelope({
+        emailAddress: 'contact@wavespestcontrol.com',
+        historyId: '103',
+      }));
+      expect(heldRes).toEqual({ ok: false, status: 500, error: 'Gmail incremental sync incomplete' });
+
+      // Joined an earlier poll whose historyId is behind the push -> 500
+      emailSync.syncEmails.mockResolvedValueOnce({ newEmails: 0, lastHistoryId: '100', held: 0 });
+      const behindRes = await handlePubSubPush(encodeEnvelope({
+        emailAddress: 'contact@wavespestcontrol.com',
+        historyId: '105',
+      }));
+      expect(behindRes).toEqual({ ok: false, status: 500, error: 'Gmail incremental sync incomplete' });
     });
 
     test('uses targeted syncSingleReview and returns retryable 500 on busy lock or storage failure', async () => {
@@ -285,6 +312,28 @@ describe('google-pubsub-alerts', () => {
         triggered: false,
         reason: 'unknown_location',
       });
+    });
+
+    test('rejects malformed review resource name with 400 without launching syncAllReviews, and retries concurrent_skip', async () => {
+      const malformed = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', review: 'accounts/111/bad-review-path' }),
+        { now: 30_000, cooldownMs: 5000 }
+      );
+      expect(malformed).toEqual({ ok: false, status: 400, error: 'Invalid GBP review resource name' });
+      expect(googleBusiness.syncAllReviews).not.toHaveBeenCalled();
+
+      // Valid fallback without review name, but one location had concurrent_skip -> 500
+      googleBusiness.syncAllReviews.mockResolvedValueOnce({
+        synced: 1,
+        new: 0,
+        errors: [],
+        sources: { bradenton: 'gbp', venice: 'concurrent_skip' },
+      });
+      const skippedRes = await handlePubSubPush(
+        encodeEnvelope({ type: 'NEW_REVIEW', location: 'accounts/111/locations/222' }),
+        { now: 30_001, cooldownMs: 5000 }
+      );
+      expect(skippedRes).toEqual({ ok: false, status: 500, error: 'GBP review sync incomplete' });
     });
 
     test('falls back to syncAllReviews only when GBP push has no review resource name', async () => {
@@ -394,6 +443,35 @@ describe('google-pubsub-alerts', () => {
 
       expect(res.status).toBe(500);
       expect(res.body.ok).toBe(false);
+    });
+
+    test('returns 400 on malformed JSON body and 413 on oversized body through production errorHandler with privacy headers', async () => {
+      const smallAppServer = http.createServer(buildApp('256b'));
+      await new Promise((resolve) => smallAppServer.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = smallAppServer.address();
+        const url = `http://127.0.0.1:${port}/api/webhooks/google-pubsub`;
+
+        const badJsonRes = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"broken":',
+        });
+        expect(badJsonRes.status).toBe(400);
+        expect(badJsonRes.headers.get('cache-control')).toBe('no-store');
+        expect(badJsonRes.headers.get('x-robots-tag')).toBe('noindex');
+        expect(badJsonRes.headers.get('referrer-policy')).toBe('no-referrer');
+
+        const hugeRes = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pad: 'x'.repeat(1024) }),
+        });
+        expect(hugeRes.status).toBe(413);
+        expect(hugeRes.headers.get('cache-control')).toBe('no-store');
+      } finally {
+        await new Promise((resolve) => smallAppServer.close(resolve));
+      }
     });
 
     test('returns 400 on malformed message data when gate is on', async () => {
@@ -542,6 +620,29 @@ describe('google-pubsub-alerts', () => {
         ok: false,
         error: 'Existing pubsubTopic mismatch',
         existingTopic: 'projects/other/topics/existing',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    test('stops before PATCH when GET returns 200 with empty or unreadable JSON', async () => {
+      process.env.GATE_GOOGLE_PUBSUB_ALERTS = 'true';
+      const fetchMock = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => '',
+      });
+
+      const res = await configureGbpNotifications({
+        accountName: 'accounts/12345',
+        topicName: 'projects/waves/topics/gbp',
+        accessToken: 'gbp-access-token',
+        fetchImpl: fetchMock,
+      });
+
+      expect(res).toEqual({
+        ok: false,
+        status: 200,
+        error: 'Unreadable GBP notificationSetting response',
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });

@@ -50,4 +50,20 @@ router.post('/', async (req, res) => {
   return res.status(200).json(result);
 });
 
+function pubsubJsonErrorHandler(err, req, res, next) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    return res.status(413).json({ ok: false, error: 'Payload too large' });
+  }
+  if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err?.status === 400)) {
+    return res.status(400).json({ ok: false, error: 'Malformed JSON body' });
+  }
+  return next(err);
+}
+
+router.pubsubJsonErrorHandler = pubsubJsonErrorHandler;
+
 module.exports = router;

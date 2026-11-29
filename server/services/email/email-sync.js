@@ -241,7 +241,7 @@ async function incrementalSync(state) {
         last_sync_at: new Date(),
         errors: null,
       });
-      return { newEmails: 0 };
+      return { newEmails: 0, lastHistoryId: history.historyId || state.last_history_id, held: 0 };
     }
 
     const messageIds = new Set();
@@ -303,8 +303,9 @@ async function incrementalSync(state) {
       if (await holdForRetry(msgId, succeededMessages > 0)) held += 1;
     }
 
+    const nextHistoryId = held ? state.last_history_id : latestHistoryId;
     await db('email_sync_state').where('id', state.id).update({
-      last_history_id: held ? state.last_history_id : latestHistoryId,
+      last_history_id: nextHistoryId,
       last_sync_at: new Date(),
       errors: held ? `incremental sync incomplete: ${held} message(s) failed — cursor withheld, retrying next run` : null,
     });
@@ -314,7 +315,7 @@ async function incrementalSync(state) {
       await db('email_sync_state').where('id', state.id).increment('emails_synced', newEmails);
       logger.info(`[email-sync] Incremental sync: ${newEmails} new, ${messageIds.size} checked`);
     }
-    return { newEmails };
+    return { newEmails, lastHistoryId: nextHistoryId, held };
   } catch (err) {
     // If historyId is expired, do a full re-sync
     if (err.message?.includes('historyId') || err.code === 404) {

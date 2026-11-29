@@ -28,9 +28,12 @@ const DEFAULT_ACK_TIMEOUT_MS = 8000;
 const GBP_REVIEW_EVENTS = new Set(['NEW_REVIEW', 'UPDATED_REVIEW']);
 const ACCOUNT_NAME_RE = /^accounts\/[A-Za-z0-9_-]+$/;
 const REVIEW_RESOURCE_RE = /^accounts\/\d+\/locations\/\d+\/reviews\/[A-Za-z0-9_-]+$/;
+const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const NUMERIC_ID_RE = /^\d+$/;
 const NON_RETRYABLE_GBP_SKIPS = new Set(['unknown_location', 'invalid_review_resource']);
 
 const lastTriggerAt = new Map();
+let gbpFallbackInFlight = null;
 
 let _oidcClient = null;
 function getOidcClient() {
@@ -43,6 +46,7 @@ function getOidcClient() {
 
 function resetCooldowns() {
   lastTriggerAt.clear();
+  gbpFallbackInFlight = null;
 }
 
 function getCooldownMs(overrideMs) {
@@ -132,8 +136,13 @@ function decodePubSubMessageData(body) {
     return { ok: false, status: 400, error: 'Missing Pub/Sub message.data' };
   }
 
+  const trimmed = rawData.trim();
+  if (!STRICT_BASE64_RE.test(trimmed)) {
+    return { ok: false, status: 400, error: 'Malformed base64/JSON in Pub/Sub message.data' };
+  }
+
   try {
-    const decoded = Buffer.from(rawData, 'base64').toString('utf8');
+    const decoded = Buffer.from(trimmed, 'base64').toString('utf8');
     const parsed = JSON.parse(decoded);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, status: 400, error: 'Pub/Sub message.data must decode to a JSON object' };
@@ -164,26 +173,44 @@ function checkCooldown(kind, now, cooldownMs) {
   return null;
 }
 
-function extractReviewResourceName(payload) {
-  const raw = payload.review || payload.reviewName || payload.resourceName || '';
+function inspectReviewResourceField(payload) {
+  const raw = payload.review ?? payload.reviewName ?? payload.resourceName;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { provided: false, valid: true, resourceName: null };
+  }
   const trimmed = String(raw).trim();
-  return REVIEW_RESOURCE_RE.test(trimmed) ? trimmed : null;
+  if (!REVIEW_RESOURCE_RE.test(trimmed)) {
+    return { provided: true, valid: false, resourceName: null };
+  }
+  return { provided: true, valid: true, resourceName: trimmed };
 }
 
-function isGmailSyncIncomplete(result) {
+function isHistoryBehind(syncedHistoryId, pushedHistoryId) {
+  const syncedStr = String(syncedHistoryId ?? '').trim();
+  const pushedStr = String(pushedHistoryId ?? '').trim();
+  if (!NUMERIC_ID_RE.test(syncedStr) || !NUMERIC_ID_RE.test(pushedStr)) return false;
+  return BigInt(syncedStr) < BigInt(pushedStr);
+}
+
+function isGmailSyncIncomplete(result, pushedHistoryId) {
   if (!result || typeof result !== 'object') return false;
-  return Boolean(result.error || result.ok === false || result.retry === true || result.skipped);
+  if (result.error || result.ok === false || result.retry === true || result.skipped) return true;
+  if (Number(result.held) > 0) return true;
+  if (result.lastHistoryId !== undefined && isHistoryBehind(result.lastHistoryId, pushedHistoryId)) {
+    return true;
+  }
+  return false;
 }
 
-async function handleGmailPush(now, cooldownMs, ackTimeoutMs, options) {
+async function handleGmailPush(pushedHistoryId, now, cooldownMs, ackTimeoutMs, options) {
   const cooldownHit = checkCooldown('gmail', now, cooldownMs);
   if (cooldownHit) return cooldownHit;
 
   const emailSync = options.emailSync || require('./email/email-sync');
   try {
     const syncResult = await awaitBounded(emailSync.syncEmails(), ackTimeoutMs, 'Gmail incremental sync');
-    if (isGmailSyncIncomplete(syncResult)) {
-      logger.warn(`[google-pubsub] Gmail sync incomplete: ${syncResult.error || syncResult.skipped || 'retry_required'}`);
+    if (isGmailSyncIncomplete(syncResult, pushedHistoryId)) {
+      logger.warn(`[google-pubsub] Gmail sync incomplete: ${syncResult.error || syncResult.skipped || 'cursor_behind_or_held'}`);
       return { ok: false, status: 500, error: 'Gmail incremental sync incomplete' };
     }
     lastTriggerAt.set('gmail', now);
@@ -192,6 +219,11 @@ async function handleGmailPush(now, cooldownMs, ackTimeoutMs, options) {
     logger.error(`[google-pubsub] Gmail incremental sync failed: ${err?.message || err}`);
     return { ok: false, status: 500, error: 'Gmail incremental sync failed' };
   }
+}
+
+function hasConcurrentSkipSource(sources) {
+  if (!sources || typeof sources !== 'object') return false;
+  return Object.values(sources).some((s) => s === 'concurrent_skip');
 }
 
 function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType) {
@@ -207,7 +239,13 @@ function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType)
   }
   const hasErrors = Array.isArray(syncResult?.errors) && syncResult.errors.length > 0;
   const targetedStoredNothing = Boolean(reviewResourceName) && syncResult && syncResult.synced === 0;
-  if (syncResult?.skipped || syncResult?.error || hasErrors || targetedStoredNothing) {
+  if (
+    syncResult?.skipped
+    || syncResult?.error
+    || hasErrors
+    || targetedStoredNothing
+    || hasConcurrentSkipSource(syncResult?.sources)
+  ) {
     return { ok: false, status: 500, error: 'GBP review sync incomplete' };
   }
   return {
@@ -219,16 +257,30 @@ function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType)
   };
 }
 
+function runDeduplicatedGbpFallback(googleBusiness) {
+  if (!gbpFallbackInFlight) {
+    gbpFallbackInFlight = Promise.resolve(googleBusiness.syncAllReviews()).finally(() => {
+      gbpFallbackInFlight = null;
+    });
+  }
+  return gbpFallbackInFlight;
+}
+
 async function handleGbpReviewPush(payload, reviewEventType, now, cooldownMs, ackTimeoutMs, options) {
+  const reviewField = inspectReviewResourceField(payload);
+  if (!reviewField.valid) {
+    return { ok: false, status: 400, error: 'Invalid GBP review resource name' };
+  }
+
   const cooldownHit = checkCooldown('gbp_review', now, cooldownMs);
   if (cooldownHit) return cooldownHit;
 
   const googleBusiness = options.googleBusiness || require('./google-business');
-  const reviewResourceName = extractReviewResourceName(payload);
+  const reviewResourceName = reviewField.resourceName;
   const runSync = () => (
     reviewResourceName && typeof googleBusiness.syncSingleReview === 'function'
       ? googleBusiness.syncSingleReview(reviewResourceName)
-      : googleBusiness.syncAllReviews()
+      : runDeduplicatedGbpFallback(googleBusiness)
   );
 
   try {
@@ -254,7 +306,7 @@ async function handlePubSubPush(body, options = {}) {
   const ackTimeoutMs = Number.isFinite(options.ackTimeoutMs) ? options.ackTimeoutMs : DEFAULT_ACK_TIMEOUT_MS;
 
   if (payload.emailAddress && payload.historyId !== undefined && payload.historyId !== null) {
-    return handleGmailPush(now, cooldownMs, ackTimeoutMs, options);
+    return handleGmailPush(payload.historyId, now, cooldownMs, ackTimeoutMs, options);
   }
 
   const reviewEventType = String(payload.type || payload.notificationType || '').toUpperCase();
@@ -321,7 +373,10 @@ async function readExistingGbpSetting(baseUrl, token, fetchImpl) {
   if (!res.ok) {
     return { ok: false, status: res.status, error: data?.error?.message || `HTTP ${res.status}` };
   }
-  return { ok: true, existing: data || {} };
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { ok: false, status: res.status, error: 'Unreadable GBP notificationSetting response' };
+  }
+  return { ok: true, existing: data };
 }
 
 function mergeGbpNotificationTypes(existing) {
