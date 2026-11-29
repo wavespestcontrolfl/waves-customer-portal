@@ -191,7 +191,7 @@ describe('service report PDF Pest Pressure cache config', () => {
       expect(rendered.termiteReportV2.nextStep).toBe('Recheck next quarter.');
       expect(rendered.termiteReportV2.nextVisit).toBeNull();
       expect(rendered).not.toHaveProperty('termiteNextMonitoringVisit');
-      expect(result.key).toContain('-termv2');
+      expect(result.key).toContain('-termv2b');
     } finally {
       if (original === undefined) delete process.env.TERMITE_REPORT_V2;
       else process.env.TERMITE_REPORT_V2 = original;

@@ -190,7 +190,7 @@ describe('pestReportV2PdfSignature — PDF cache-key component', () => {
   test('trace-or-nothing gate appends -ton1 to every pest-line key (cached PDFs re-render once)', () => {
     process.env.PEST_REPORT_V2 = 'true';
     process.env.GATE_PEST_TRACE_OR_NOTHING = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-ton1-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2d-ton1-rain1-noarea1');
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'cockroach' } }),
@@ -198,7 +198,7 @@ describe('pestReportV2PdfSignature — PDF cache-key component', () => {
     // Non-pest lines stay untouched in every gate state.
     expect(pestReportV2PdfSignature({ service_line: 'lawn' })).toBe('');
     delete process.env.GATE_PEST_TRACE_OR_NOTHING;
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2d-rain1-noarea1');
   });
 
   test('-ton1 keys pest PDFs even with PEST_REPORT_V2 off — the suppression is V2-independent (codex P1)', () => {
@@ -211,7 +211,7 @@ describe('pestReportV2PdfSignature — PDF cache-key component', () => {
 
   test('every pest-line key carries -rain1 and no other line does', () => {
     process.env.PEST_REPORT_V2 = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2d-rain1-noarea1');
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'cockroach' } }),
@@ -230,8 +230,8 @@ describe('pestReportV2PdfSignature — PDF cache-key component', () => {
 
   it('marks pest-line records only when the gate is on', () => {
     process.env.PEST_REPORT_V2 = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-rain1-noarea1');
-    expect(pestReportV2PdfSignature({ service_type: 'Quarterly Pest Control' })).toBe('-pestv2c-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2d-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_type: 'Quarterly Pest Control' })).toBe('-pestv2d-rain1-noarea1');
     // Cockroach typed records dropped the dashboard (owner 2026-07-27) —
     // their PDFs carry a distinct suffix so cached dashboard renders
     // re-render once on next view.
@@ -251,7 +251,7 @@ describe('pestReportV2PdfSignature — PDF cache-key component', () => {
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'bed_bug' } }),
-    })).toBe('-pestv2c-rain1-noarea1');
+    })).toBe('-pestv2d-rain1-noarea1');
     // Other lines keep their keys — the pest gate must not invalidate
     // cached lawn/mosquito/termite report PDFs.
     expect(pestReportV2PdfSignature({ service_line: 'mosquito' })).toBe('');

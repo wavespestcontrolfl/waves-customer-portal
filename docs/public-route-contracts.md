@@ -395,6 +395,11 @@ entirely whenever null/empty, never serialized as `null`):
   drying claims and adapt Stage 1 (`Today`) to undisturbed-placement guidance.
   Every stage string passes `validateCustomerCopy` and carries no fixed
   re-entry timing.
+- PDF cache-key bumps: `pestReportV2PdfSignature` (`-pestv2d`),
+  `mosquitoReportV2PdfSignature` (`-mosqv2b`), `termiteReportV2PdfSignature`
+  (`-termv2b`), and `cockroachProgramSignature` / `cockroachReportV2PdfSignature`
+  (`-roachv2b-p<state>`) bump their composition suffixes so cached V2 PDFs
+  regenerate once with the new living visuals.
 
 Pest Report V2 "expectations" blocks (owner-approved 2026-09-27/28,
 `GATE_PEST_REPORT_EXPECTATIONS` — dark, off unless exactly `'true'`, read at

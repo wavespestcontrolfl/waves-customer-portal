@@ -844,7 +844,9 @@ function recordStage(service = {}) {
 function termiteReportV2PdfSignature(service = {}) {
   if (process.env.TERMITE_REPORT_V2 !== 'true') return '';
   if (!termiteBaitSnapshotOf(service)) return '';
-  return recordStage(service) === 'monitoring' ? '-termv2' : '';
+  // '-termv2b': Wave 2 living visuals composition (techCareCard,
+  // protectionStreak, and hero station shield emblem).
+  return recordStage(service) === 'monitoring' ? '-termv2b' : '';
 }
 
 module.exports = {

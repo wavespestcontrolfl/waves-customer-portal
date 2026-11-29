@@ -794,14 +794,14 @@ describe('termiteBaitSnapshotOf / companion snapshots (combined visits)', () => 
     expect(termiteReportV2PdfSignature(ownKey)).toBe('');
     // a termite-program PRIMARY key still decides for a companion stamped from it
     expect(recordStage(combined)).toBe('monitoring');
-    expect(termiteReportV2PdfSignature(combined)).toBe('-termv2');
+    expect(termiteReportV2PdfSignature(combined)).toBe('-termv2b');
     // a primary keeps the record-level key first (unchanged order)
     expect(recordStage({ service_data: JSON.stringify({ completedServiceKey: 'termite_installation_setup', typedReportSnapshot: { type: 'termite_bait_station', serviceKey: 'termite_bait', values: {} } }) })).toBe('installation');
   });
 
   it('the PDF signature keys on the companion snapshot too', () => {
     process.env.TERMITE_REPORT_V2 = 'true';
-    expect(termiteReportV2PdfSignature(combined)).toBe('-termv2');
+    expect(termiteReportV2PdfSignature(combined)).toBe('-termv2b');
     expect(termiteReportV2PdfSignature(internalOnly)).toBe('');
   });
 });
@@ -821,9 +821,9 @@ describe('termiteReportV2PdfSignature — PDF cache-key component', () => {
 
   it('keys on the frozen typed snapshot type — the same predicate as the render gate, not the service name', () => {
     process.env.TERMITE_REPORT_V2 = 'true';
-    expect(termiteReportV2PdfSignature(baitRecord)).toBe('-termv2');
+    expect(termiteReportV2PdfSignature(baitRecord)).toBe('-termv2b');
     // object-shaped service_data (already parsed by a caller)
-    expect(termiteReportV2PdfSignature({ service_data: { typedReportSnapshot: { type: 'termite_bait_station' } } })).toBe('-termv2');
+    expect(termiteReportV2PdfSignature({ service_data: { typedReportSnapshot: { type: 'termite_bait_station' } } })).toBe('-termv2b');
   });
 
   it('frozenTermiteServiceKey / recordStage: completedServiceKey, else the snapshot\'s own serviceKey, else names', () => {
@@ -842,7 +842,7 @@ describe('termiteReportV2PdfSignature — PDF cache-key component', () => {
     expect(recordStage(combined)).toBe('detection');
     process.env.TERMITE_REPORT_V2 = 'true';
     expect(termiteReportV2PdfSignature(snap({ serviceKey: 'termite_monitoring' }))).toBe('');
-    expect(termiteReportV2PdfSignature(snap({ serviceKey: 'termite_bait' }))).toBe('-termv2');
+    expect(termiteReportV2PdfSignature(snap({ serviceKey: 'termite_bait' }))).toBe('-termv2b');
   });
 
   it('keys the stage from the frozen completedServiceKey first; names only for legacy records without one', () => {
@@ -851,10 +851,10 @@ describe('termiteReportV2PdfSignature — PDF cache-key component', () => {
     expect(termiteReportV2PdfSignature({ ...baitRecord, service_type: 'Termite Bait Station Installation' })).toBe('');
     expect(termiteReportV2PdfSignature({ ...baitRecord, service_type: 'Termite Bait Setup' })).toBe('');
     expect(termiteReportV2PdfSignature({ ...baitRecord, service_type: 'Termite Monitoring Service' })).toBe('');
-    expect(termiteReportV2PdfSignature({ ...baitRecord, service_type: 'Termite Bait Station Service' })).toBe('-termv2');
+    expect(termiteReportV2PdfSignature({ ...baitRecord, service_type: 'Termite Bait Station Service' })).toBe('-termv2b');
     // frozen key wins over a customized label in BOTH directions
     const frozen = (key, service_type) => ({ service_type, service_data: JSON.stringify({ completedServiceKey: key, typedReportSnapshot: { type: 'termite_bait_station', values: {} } }) });
-    expect(termiteReportV2PdfSignature(frozen('termite_bait', 'Termite Bait Station Installation'))).toBe('-termv2');
+    expect(termiteReportV2PdfSignature(frozen('termite_bait', 'Termite Bait Station Installation'))).toBe('-termv2b');
     expect(termiteReportV2PdfSignature(frozen('termite_installation_setup', 'Termite Bait Station Service'))).toBe('');
     expect(termiteReportV2PdfSignature(frozen('termite_monitoring', 'Termite Bait Station Service'))).toBe('');
   });

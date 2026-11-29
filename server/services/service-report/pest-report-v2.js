@@ -420,9 +420,12 @@ function pestReportV2PdfSignature(service = {}) {
   // defense rows change what a pest PDF renders — PDFs cached under
   // '-pestv2b' would keep serving the old composition on permanent links.
   // ('b' was the typed-activity composition, owner ruling 2026-07-14.)
+  // 'd' = Wave 2 living visuals composition (techCareCard, protectionStreak,
+  // fourteenDayTimeline, and hero shield emblem): PDFs cached under '-pestv2c'
+  // regenerate once on next view with the new composition.
   // Bump this suffix whenever the pest-line report COMPOSITION changes —
   // each pest PDF re-renders once on next view.
-  return `-pestv2c${tonSuffix}${pexSuffix}${rainSuffix}${areaSuffix}`;
+  return `-pestv2d${tonSuffix}${pexSuffix}${rainSuffix}${areaSuffix}`;
 }
 
 module.exports = {

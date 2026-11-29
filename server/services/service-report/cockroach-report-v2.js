@@ -813,7 +813,9 @@ function cockroachProgramSignature(program) {
       ? `${program.treatmentNumber}u${program.upcoming}l${program.laterCompleted || 0}`
       : 'n';
   }
-  return `-roachv2a-p${state}`;
+  // '-roachv2b': Wave 2 living visuals composition (techCareCard and radial
+  // visit progress ring).
+  return `-roachv2b-p${state}`;
 }
 
 async function cockroachReportV2PdfSignature(service = {}, knex = null) {

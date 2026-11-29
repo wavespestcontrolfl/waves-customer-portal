@@ -226,11 +226,11 @@ describe('cockroachReportV2RenderedSignature — the store key describes the ren
   it('reads the stamped state from the payload; falls back to unknown; empty when the gate is off or no snapshot', () => {
     process.env.COCKROACH_REPORT_V2 = 'true';
     const service = { service_data: JSON.stringify({ typedReportSnapshot: { type: 'cockroach', values: {} } }) };
-    expect(cockroachReportV2RenderedSignature({ cockroachReportV2RenderedSignature: '-roachv2a-p2u1' }, service)).toBe('-roachv2a-p2u1');
-    expect(cockroachReportV2RenderedSignature({}, service)).toBe('-roachv2a-pf');
-    expect(cockroachReportV2RenderedSignature({ cockroachReportV2RenderedSignature: '-roachv2a-p2u1' }, {})).toBe('');
+    expect(cockroachReportV2RenderedSignature({ cockroachReportV2RenderedSignature: '-roachv2b-p2u1' }, service)).toBe('-roachv2b-p2u1');
+    expect(cockroachReportV2RenderedSignature({}, service)).toBe('-roachv2b-pf');
+    expect(cockroachReportV2RenderedSignature({ cockroachReportV2RenderedSignature: '-roachv2b-p2u1' }, {})).toBe('');
     process.env.COCKROACH_REPORT_V2 = 'false';
-    expect(cockroachReportV2RenderedSignature({ cockroachReportV2RenderedSignature: '-roachv2a-p2u1' }, service)).toBe('');
+    expect(cockroachReportV2RenderedSignature({ cockroachReportV2RenderedSignature: '-roachv2b-p2u1' }, service)).toBe('');
     delete process.env.COCKROACH_REPORT_V2;
   });
 });
@@ -467,7 +467,7 @@ describe('cockroachReportV2PdfSignature / snapshot helpers', () => {
     expect(await cockroachReportV2PdfSignature(roach)).toBe('');
     process.env.COCKROACH_REPORT_V2 = 'true';
     // no knex → program state unresolved (keys as failed); the render makes no program claims either
-    expect(await cockroachReportV2PdfSignature(roach)).toBe('-roachv2a-pf');
+    expect(await cockroachReportV2PdfSignature(roach)).toBe('-roachv2b-pf');
     expect(await cockroachReportV2PdfSignature({ service_data: JSON.stringify({ typedReportSnapshot: { type: 'german_roach_knockdown', values: {} } }) })).toBe('');
     expect(await cockroachReportV2PdfSignature({ service_data: '{not json' })).toBe('');
     expect(await cockroachReportV2PdfSignature({})).toBe('');
@@ -507,15 +507,15 @@ describe('cockroachReportV2PdfSignature / snapshot helpers', () => {
       return knex;
     };
     const sig = await cockroachReportV2PdfSignature(record, fake(false));
-    expect(sig).toBe('-roachv2a-p2u1l0');
+    expect(sig).toBe('-roachv2b-p2u1l0');
     // the calendar changes → different key → cache miss → re-render
     tables.scheduled_services = tables.scheduled_services.filter((r) => r.id !== 'sch-3');
-    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2a-p2u0l0');
+    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2b-p2u0l0');
     // lineage lookup fails → FAILED key (render fails closed with the warning line)
-    expect(await cockroachReportV2PdfSignature(record, fake(true))).toBe('-roachv2a-pf');
+    expect(await cockroachReportV2PdfSignature(record, fake(true))).toBe('-roachv2b-pf');
     // a valid no-lineage result keys separately from a failure: different copy, different key
     tables.scheduled_services = tables.scheduled_services.map((r) => (r.id === 'sch-2' ? { id: 'sch-2' } : r));
-    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2a-pn');
+    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2b-pn');
     // finite-plan chain (recurring_parent_id + recurring_ongoing=false on both ends) IS lineage:
     // visit 2 of a chained package counts its parent as treatment 1 and its finite sibling as ahead
     tables.scheduled_services = [
@@ -525,10 +525,10 @@ describe('cockroachReportV2PdfSignature / snapshot helpers', () => {
       // an OPEN-ENDED child under the same parent never matches (routine schedule)
       { id: 'sch-4', customer_id: 'c1', scheduled_date: '2999-01-06', status: 'confirmed', service_type: 'German Roach Cleanout', recurring_parent_id: 'sch-1', recurring_ongoing: true, service_key_snapshot: 'german_roach' },
     ];
-    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2a-p2u1l0');
+    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2b-p2u1l0');
     // …and an open-ended source visit is NOT a finite plan: no lineage
     tables.scheduled_services[0] = { id: 'sch-2', recurring_parent_id: 'sch-1', recurring_ongoing: true };
-    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2a-pn');
+    expect(await cockroachReportV2PdfSignature(record, fake(false))).toBe('-roachv2b-pn');
   });
 
   it('frozen key: completedServiceKey first, else the snapshot\'s own serviceKey', () => {
