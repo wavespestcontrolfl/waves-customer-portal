@@ -180,6 +180,17 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     unknownGrassMessage: 'Check grass first: Headway (liquid) on Bermudagrass is max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf).',
   }),
   Object.freeze({
+    key: 'headway_g',
+    shortName: 'Headway G',
+    pattern: '\\bheadway\\s*(?:g\\b|granular\\b)',
+    restrictOn: Object.freeze([]),
+    cautionOn: Object.freeze(['bermuda']),
+    restrictedMessage: '',
+    cautionMessage: 'Headway G (granular) on Bermudagrass: label max is 3 lb per 1,000 sq ft every 30 days (avoid >90°F on stressed turf).',
+    bermudaPatchMessage: 'Bermudagrass patches noted: Headway G (granular) max on Bermuda patches is 3 lb per 1,000 sq ft every 30 days.',
+    unknownGrassMessage: 'Check grass first: Headway G (granular) on Bermudagrass is max 3 lb per 1,000 sq ft every 30 days.',
+  }),
+  Object.freeze({
     key: 'dismiss',
     shortName: 'Dismiss',
     pattern: '\\bdismiss\\b|sulfentrazone',
@@ -205,7 +216,7 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
     heading: 'Bermuda on file',
     lines: Object.freeze([
       'Do not spray Atrazine (Waves policy), Fusilade II, or Segment II on Bermudagrass (Recognition + Fusilade II tank mix kills Bermuda).',
-      'Headway (liquid) on Bermudagrass: max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern / EW: 50–85°F only (none if <40°F within 10 days).',
+      'Headway on Bermudagrass: max 3 fl oz (liquid) or 3 lb (Headway G) per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern / EW: 50–85°F only (none if <40°F within 10 days).',
     ]),
   }),
   zoysia: Object.freeze({
@@ -248,7 +259,7 @@ function extraMixedGrassLines(otherGrasses = []) {
     lines.push(`Bahiagrass patches also noted: keep ${names} off Bahia.`);
   }
   if (list.includes('bermudagrass')) {
-    lines.push('Bermudagrass patches also noted: keep Atrazine off Bermudagrass patches (Waves policy); Headway (liquid) max 3 fl oz per 1,000 sq ft every 30 days on Bermuda patches.');
+    lines.push('Bermudagrass patches also noted: keep Atrazine off Bermudagrass patches (Waves policy); Headway max on Bermuda patches is 3 fl oz (liquid) or 3 lb (Headway G) per 1,000 sq ft every 30 days.');
   }
   return lines;
 }
@@ -359,9 +370,9 @@ function extraLegacyPatchGrasses(legacyText, grassKey) {
   const text = String(legacyText || '');
   if (!text) return [];
   const extras = [];
-  if (grassKey !== 'bermuda' && /\b(bermuda|celebration|tifway|tifgrand|latitude\s*36)\b/i.test(text)) extras.push('bermudagrass');
+  if (grassKey !== 'bermuda' && /\b(bermuda(?:\s*grass)?|celebration|tifway|tifgrand|latitude\s*36)\b/i.test(text)) extras.push('bermudagrass');
   if (/carpet\s*grass/i.test(text)) extras.push('carpetgrass');
-  if (grassKey !== 'bahia' && /\b(bahia|argentine|pensacola)\b/i.test(text)) extras.push('bahiagrass');
+  if (grassKey !== 'bahia' && /\b(bahia(?:\s*grass)?|argentine|pensacola)\b/i.test(text)) extras.push('bahiagrass');
   return extras;
 }
 

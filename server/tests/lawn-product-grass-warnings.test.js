@@ -66,7 +66,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(ctx.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/tank-mix with Fusilade II/i);
     expect(matchMessages(ctx.rules, 'Fusilade II Post Emergent Liquid Herbicide')[0]).toMatch(/kills Bermudagrass/i);
     expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
-    expect(matchMessages(ctx.rules, 'Headway G')).toEqual([]);
+    expect(matchMessages(ctx.rules, 'Headway G')[0]).toMatch(/Headway G \(granular\) on Bermudagrass.*3 lb/i);
     expect(matchMessages(ctx.rules, 'Monument 75WG')).toEqual([]);
     expect(matchMessages(ctx.rules, 'Tribute Total WDG')).toEqual([]);
   });
@@ -117,7 +117,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
 
     const zoysiaBermuda = activeGrassProductRules({ grassType: 'zoysia', otherGrasses: ['bermudagrass'] });
     expect(matchMessages(zoysiaBermuda.rules, 'Headway Fungicide')[0]).toMatch(/Bermudagrass patches noted.*3 fl oz/i);
-    expect(matchMessages(zoysiaBermuda.rules, 'Headway G')).toEqual([]);
+    expect(matchMessages(zoysiaBermuda.rules, 'Headway G')[0]).toMatch(/Bermudagrass patches noted.*3 lb/i);
     expect(matchMessages(zoysiaBermuda.rules, 'Atrazine 4L')[0]).toMatch(/Waves policy.*Bermuda/i);
 
     const zoysiaBahia = activeGrassProductRules({ grassType: 'zoysia', otherGrasses: ['bahiagrass'] });
@@ -139,7 +139,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
       expect(matchMessages(ctx.rules, 'Recognition')[0]).toMatch(/Fusilade II on Bermudagrass/i);
       expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam or Bitterblue/i);
       expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
-      expect(matchMessages(ctx.rules, 'Headway G')).toEqual([]);
+      expect(matchMessages(ctx.rules, 'Headway G')[0]).toMatch(/Headway G \(granular\) on Bermudagrass.*3 lb/i);
       expect(matchMessages(ctx.rules, 'Dismiss 64 oz')[0]).toMatch(/85°F/i);
     }
   });
@@ -164,7 +164,7 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(bahiaLine).toMatch(/Monument/i);
     expect(bahiaLine).toMatch(/Celsius WG/i);
     expect(bermudaLine).toMatch(/Atrazine/i);
-    expect(bermudaLine).toMatch(/Headway \(liquid\).*3 fl oz/i);
+    expect(bermudaLine).toMatch(/3 fl oz.*3 lb/i);
   });
 
   test('grassBriefWarningsForVisit returns warnings for lawn treatments, null for pest/WDO, and fails soft on errors', async () => {
@@ -251,12 +251,13 @@ describe('grassBriefWarnings & DB loaders', () => {
     const mixedLegacyDb = fakeKnex({
       customer_properties: [],
       customer_turf_profiles: null,
-      customers: { lawn_type: 'St. Augustine and Bermuda' },
+      customers: { lawn_type: 'St. Augustine and Bermudagrass' },
     });
     const mixedLegacyCtx = await buildGrassProductWarningContext({ id: 'v-legacy-mix', customer_id: 'c1' }, mixedLegacyDb);
     expect(mixedLegacyCtx.grassType).toBe('st_augustine');
     expect(mixedLegacyCtx.otherGrasses).toContain('bermudagrass');
     expect(matchMessages(mixedLegacyCtx.rules, 'Headway Fungicide')[0]).toMatch(/Bermudagrass patches noted.*3 fl oz/i);
+    expect(matchMessages(mixedLegacyCtx.rules, 'Headway G')[0]).toMatch(/Bermudagrass patches noted.*3 lb/i);
     expect(matchMessages(mixedLegacyCtx.rules, 'Atrazine 4L')[0]).toMatch(/Waves policy.*Bermuda/i);
   });
 });
