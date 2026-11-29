@@ -911,6 +911,11 @@ function boundIndexedOrigins(snaps) {
   return head;
 }
 
+function resolveIndexedListExpr(init, makeSnap, lookupList) {
+  const snaps = collectArrayElementSnaps(init, makeSnap, lookupList);
+  return hasInterestingSnap(snaps) ? boundIndexedOrigins(snaps) : null;
+}
+
 function indirectCallKind(callee) {
   if (isNamedProp(callee, 'call')) return 'call';
   if (isNamedProp(callee, 'apply')) return 'apply';
@@ -1400,15 +1405,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     fns: resolveFnNodes(arg, scopes, callReturnFns),
   });
 
-  const resolveAnthropicInitIndexed = (init) => {
-    if (!init) return null;
-    if (init.type === 'Identifier') return lookupIndexedList(scopes, init.name);
-    if (init.type === 'ArrayExpression') {
-      const snaps = collectArrayElementSnaps(init, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n));
-      return hasInterestingSnap(snaps) ? boundIndexedOrigins(snaps) : null;
-    }
-    return null;
-  };
+  const resolveAnthropicInitIndexed = (init) => resolveIndexedListExpr(init, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n));
 
   const bindInitializedDecl = (decl, targetScope) => {
     const flags = {
@@ -1649,6 +1646,40 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     recordPossibleThrow();
   };
 
+  const assignArrayRest = (arg, tail, assignRecurse) => {
+    if (!tail.length) return;
+    if (arg?.type === 'Identifier') findBindingScope(scopes, arg.name).indexedOrigins.set(arg.name, tail);
+    else if (arg?.type === 'ArrayPattern') assignRecurse(arg, tail);
+  };
+
+  const assignArrayTarget = (target, snap) => {
+    if (target?.type === 'Identifier') {
+      const owner = findBindingScope(scopes, target.name);
+      if (snap.isRawResp) owner.rawResponses.set(target.name, true);
+      if (snap.isRawContent) owner.rawContentArrays.set(target.name, true);
+      if (snap.fns?.length) addLocalFns(owner, target.name, snap.fns);
+      return;
+    }
+    if (target?.type === 'ObjectPattern' && snap.isRawResp) {
+      recordObjectPatternContent(target, scopes, true, recordHit, target);
+    } else if (target?.type === 'ArrayPattern' && target.elements?.[0] && snap.isRawContent) {
+      recordHit(target);
+    }
+  };
+
+  const assignArrayElementsFromIndexed = (pattern, rightIndexed) => {
+    (pattern.elements || []).forEach((el, idx) => {
+      if (!el) return;
+      if (el.type === 'RestElement') {
+        assignArrayRest(el.argument, boundIndexedOrigins(rightIndexed.slice(idx)), assignArrayElementsFromIndexed);
+        return;
+      }
+      const snap = rightIndexed[idx];
+      if (!snap) return;
+      assignArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap);
+    });
+  };
+
   const assignIdentifierOrigin = (node) => {
     const targetScope = findBindingScope(scopes, node.left.name);
     const isRawResp = isRawResponseExpr(node.right, scopes, hasAnthropicSignal, callReturnOrigins);
@@ -1676,8 +1707,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       return;
     }
     if (node.left?.type === 'ArrayPattern') {
+      const rightIndexed = resolveAnthropicInitIndexed(node.right);
       if (node.left.elements?.[0] && isRawContentExpr(node.right, scopes, hasAnthropicSignal, callReturnOrigins)) recordHit(node);
       clearAssignedPattern(node.left, scopes);
+      if (rightIndexed) assignArrayElementsFromIndexed(node.left, rightIndexed);
       walk(node.left);
       recordPossibleThrow();
       return;
@@ -1977,19 +2010,27 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const outerLen = before.length;
     const switchBase = [...cloneScopes(before), switchScope];
     const target = { kind: 'switch', label, baseLen: outerLen, breaks: null, continues: null };
+    let testState = cloneScopes(switchBase);
+    const caseEntryStates = new Map();
+    for (const c of cases) {
+      if (!c.test) continue;
+      testState = walkInScopes(c.test, cloneScopes(testState));
+      caseEntryStates.set(c, cloneScopes(testState));
+    }
+    const afterAllTests = testState;
     let fallthrough = null;
     breakTargets.push(target);
     try {
       for (const c of cases) {
-        if (c.test) walkInScopes(c.test, cloneScopes(switchBase));
-        const start = fallthrough ? joinScopes(switchBase, fallthrough) : cloneScopes(switchBase);
+        const matchEntry = c.test ? caseEntryStates.get(c) : cloneScopes(afterAllTests);
+        const start = fallthrough ? joinScopes(matchEntry, fallthrough) : matchEntry;
         const res = runSwitchCase(c.consequent, start);
         fallthrough = res.terminated ? null : res.scopes;
       }
     } finally {
       breakTargets.pop();
     }
-    let merged = hasDefault ? null : cloneScopes(before);
+    let merged = hasDefault ? null : afterAllTests.slice(0, outerLen);
     merged = joinOptionalScopes(merged, target.breaks);
     merged = joinOptionalScopes(merged, fallthrough ? fallthrough.slice(0, outerLen) : null);
     if (merged) { scopes = merged; terminated = false; }
@@ -2530,15 +2571,7 @@ function checkCronTimezone(file, src, ast) {
     fns: resolveFnNodes(arg, scopes, callReturnFns),
   });
 
-  const resolveCronInitIndexed = (init) => {
-    if (!init) return null;
-    if (init.type === 'Identifier') return lookupIndexedList(scopes, init.name);
-    if (init.type === 'ArrayExpression') {
-      const snaps = collectArrayElementSnaps(init, makeCronSnap, (n) => lookupIndexedList(scopes, n));
-      return hasInterestingSnap(snaps) ? boundIndexedOrigins(snaps) : null;
-    }
-    return null;
-  };
+  const resolveCronInitIndexed = (init) => resolveIndexedListExpr(init, makeCronSnap, (n) => lookupIndexedList(scopes, n));
 
   const bindCronArrayFromIndexed = (pattern, initIndexed, targetScope) => {
     pattern.elements?.forEach((el, idx) => {
@@ -2750,19 +2783,27 @@ function checkCronTimezone(file, src, ast) {
     const outerLen = before.length;
     const switchBase = [...cloneCronScopes(before), switchScope];
     const target = { kind: 'switch', label, baseLen: outerLen, breaks: null, continues: null };
+    let testState = cloneCronScopes(switchBase);
+    const caseEntryStates = new Map();
+    for (const c of cases) {
+      if (!c.test) continue;
+      testState = walkCronInScopes(c.test, cloneCronScopes(testState));
+      caseEntryStates.set(c, cloneCronScopes(testState));
+    }
+    const afterAllTests = testState;
     let fallthrough = null;
     breakTargets.push(target);
     try {
       for (const c of cases) {
-        if (c.test) walkCronInScopes(c.test, cloneCronScopes(switchBase));
-        const start = fallthrough ? joinCronScopes(switchBase, fallthrough) : cloneCronScopes(switchBase);
+        const matchEntry = c.test ? caseEntryStates.get(c) : cloneCronScopes(afterAllTests);
+        const start = fallthrough ? joinCronScopes(matchEntry, fallthrough) : matchEntry;
         const res = runCronSwitchCase(c.consequent, start);
         fallthrough = res.terminated ? null : res.scopes;
       }
     } finally {
       breakTargets.pop();
     }
-    let merged = hasDefault ? null : cloneCronScopes(before);
+    let merged = hasDefault ? null : afterAllTests.slice(0, outerLen);
     merged = joinOptionalScopes(merged, target.breaks, joinCronScopes);
     merged = joinOptionalScopes(merged, fallthrough ? fallthrough.slice(0, outerLen) : null, joinCronScopes);
     if (merged) { scopes = merged; terminated = false; }
@@ -2874,6 +2915,37 @@ function checkCronTimezone(file, src, ast) {
     recordPossibleThrow();
   };
 
+  const assignCronArrayRest = (arg, tail, assignRecurse) => {
+    if (!tail.length) return;
+    if (arg?.type === 'Identifier') findCronOwnerScope(scopes, arg.name).indexedOrigins.set(arg.name, tail);
+    else if (arg?.type === 'ArrayPattern') assignRecurse(arg, tail);
+  };
+
+  const assignCronArrayTarget = (target, snap) => {
+    if (target?.type === 'Identifier') {
+      const owner = findCronOwnerScope(scopes, target.name);
+      if (snap.kind) owner.bindings.set(target.name, snap.kind);
+      if (snap.fns?.length) addLocalFns(owner, target.name, snap.fns);
+      return;
+    }
+    if (target?.type === 'ObjectPattern' && (snap.kind & CRON_OBJ)) {
+      recordCronObjectPattern(target, (name) => findCronOwnerScope(scopes, name));
+    }
+  };
+
+  const assignCronArrayFromIndexed = (pattern, rightIndexed) => {
+    (pattern.elements || []).forEach((el, idx) => {
+      if (!el) return;
+      if (el.type === 'RestElement') {
+        assignCronArrayRest(el.argument, boundIndexedOrigins(rightIndexed.slice(idx)), assignCronArrayFromIndexed);
+        return;
+      }
+      const snap = rightIndexed[idx];
+      if (!snap) return;
+      assignCronArrayTarget(el.type === 'AssignmentPattern' ? el.left : el, snap);
+    });
+  };
+
   const assignCronEqual = (left, right) => {
     const rightFns = resolveFnNodes(right, scopes, callReturnFns);
     const rightIndexed = resolveCronInitIndexed(right);
@@ -2882,6 +2954,8 @@ function checkCronTimezone(file, src, ast) {
       const owner = findCronOwnerScope(scopes, left.name);
       if (rightFns.length) setLocalFns(owner, left.name, rightFns);
       if (rightIndexed) owner.indexedOrigins.set(left.name, rightIndexed.slice());
+    } else if (left?.type === 'ArrayPattern' && rightIndexed) {
+      assignCronArrayFromIndexed(left, rightIndexed);
     }
   };
 
