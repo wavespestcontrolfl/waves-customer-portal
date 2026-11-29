@@ -1774,8 +1774,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // WDO report attention sweep — exception-based bell for reports stalled
     // BEFORE send (inspection never closed out, signed-but-unsent drafts,
     // holds failing release). Quiet when clean; cross-replica
-    // serialized inside the sweep itself. Every 6h with an early first run
-    // so a fresh deploy surfaces existing stalls the same morning.
+    // serialized inside the sweep itself. Runs hourly so the 6-hour
+    // signed-unsent handoff threshold surfaces promptly (not up to 12 hours
+    // later), with an early first run so a fresh deploy surfaces stalls.
     {
       const runWdoAttentionSweep = async () => {
         try {
@@ -1786,7 +1787,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         }
       };
       scheduledCron.scheduleTimeout(runWdoAttentionSweep, 2 * 60 * 1000).unref();
-      scheduledCron.scheduleInterval(runWdoAttentionSweep, 6 * 60 * 60 * 1000).unref();
+      scheduledCron.scheduleInterval(runWdoAttentionSweep, 60 * 60 * 1000).unref();
     }
 
     // WDO report hold release sweep — sends a held report once its invoice is paid or covered by
