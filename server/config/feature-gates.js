@@ -484,6 +484,7 @@
  *   GATE_PAYROLL_MERCURY_STATUS=true (basic payroll option A, owner plan 2026-10-30: Waves works out each W-2 paycheck and Mercury sends it only after the owner approves it in the Mercury app. Needs GATE_PAYROLL. This is the read-only half: the 15-minute poller that reads each payment's approval request and transaction from Mercury, the recipient check when a Mercury recipient id is saved on a technician, the warnings before a send, and the payment chips on the pay run. Needs the env MERCURY_API_TOKEN (a custom token with read scopes and Send Money with Approval) and MERCURY_ACCOUNT_ID; MERCURY_API_BASE defaults to https://api.mercury.com/api/v1. The token, account number, routing number and any Mercury answer are never logged or stored. Read at call time via payrollMercuryStatusLive(), strict 'true', dark by default; off = no Mercury call at all and every payroll output and route is byte for byte today's; rollback = unset. Sends nothing to a customer or staff member.)
  *   GATE_PAYROLL_MERCURY_PAY=true (basic payroll option A, owner plan 2026-10-30. Needs GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS. Turns on Send to Mercury and Send again on a finalized pay run: for each bank-transfer paycheck with a Mercury recipient id the portal asks Mercury for an APPROVAL REQUEST (POST request-send-money); no money moves until a different Mercury user approves it in the Mercury app, and the portal never calls Mercury's direct send. A request is never sent twice by code: a lost answer becomes an 'unknown' payment the owner resolves. Read at call time via payrollMercuryPayLive(), strict 'true', dark by default; off = no request is ever made; rollback = unset (existing payment rows stay and still block a void).)
  *   GATE_BUG_ID_EXTENSION=true (owner 2026-10-31, "Let's do the insect identification": the Chrome extension's bug identifier, POST /api/public/bug-id-extension/identify. Anonymous and worldwide, so no lead capture, no pricing, no row and no stored photo; 1–3 photos go to the v2 species-catalog pest engine (identifyPestV2, Gemini-only ladder, as the customer app) and only its customer-facing v2 answer comes back. Paid vision per request, bounded by 6/hour and 15/day per IP plus one worldwide daily cap of its own (PUBLIC_LLM_DAILY_CAP_BUG_ID_EXTENSION, default 100, bucket bug-id-extension) that counts whatever GATE_PUBLIC_LLM_SHARED_CAP says and fails closed. Read at call time via bugIdExtensionLive(), strict 'true', dark by default; off = the whole /api/public/bug-id-extension surface answers 404 before cors(), any limiter or body parser. Sends nothing to anyone. Kill switch: unset.)
+ *   GATE_TECH_SNAP_ID=true (Waves Vision "Snap-to-ID" button in the tech Intelligence Bar: enables GET /api/tech/snap-id {enabled:true} and POST /api/tech/snap-id/analyze for 1-tap photo identification of pests, weeds/lawn issues, chemical labels, and gate codes with deterministic Waves protocol lookup from protocols.json. Stateless: stores no photos, writes no DB or customer records, and sends no customer messages. Has a gate as a paid vision API spend guard [Gemini vision primary, Claude vision fallback] and instant kill switch. Read at call time via techSnapIdLive(), strict 'true', dark by default; off = GET reports {enabled:false} and POST answers 404, zero vision calls. Kill = unset.)
  *
  * In development, most gates are OPEN by default so you can test locally.
  * Customer-facing auto-send gates still require explicit opt-in everywhere.
@@ -8733,6 +8734,15 @@ function recapGlassesClipsLive() {
 function techSetTextsLive() {
   return process.env.GATE_TECH_SET_TEXTS === 'true';
 }
+// GATE_TECH_SNAP_ID read at CALL time, strict `=== 'true'`, dark. Paid vision API spend guard + instant kill switch.
+// On, GET /api/tech/snap-id returns { enabled: true } and POST /api/tech/snap-id/analyze identifies a technician's
+// field photo (pest, weed/lawn, chemical label, or gate code) with deterministic Waves protocol lookup from
+// protocols.json (services/tech-snap-id.js, routes/tech-snap-id.js). Stateless: stores no photos, writes no DB or
+// customer records, sends no customer messages. Off = GET reports { enabled: false }, POST answers 404, zero vision
+// calls. Kill = unset.
+function techSnapIdLive() {
+  return process.env.GATE_TECH_SNAP_ID === 'true';
+}
 // GATE_CALL_LEAD_LAZY_STRIPE reader, on its own line so gate PRs never conflict.
 module.exports.callLeadLazyStripeLive = callLeadLazyStripeLive;
 // GATE_EMAIL_AUTH_STRICT reader, on its own line so gate PRs never conflict.
@@ -8865,6 +8875,8 @@ module.exports.autoDispatchRainTermMode = autoDispatchRainTermMode;
 module.exports.recapGlassesClipsLive = recapGlassesClipsLive;
 // GATE_TECH_SET_TEXTS reader, on its own line so gate PRs never conflict.
 module.exports.techSetTextsLive = techSetTextsLive;
+// GATE_TECH_SNAP_ID reader, on its own line so gate PRs never conflict.
+module.exports.techSnapIdLive = techSnapIdLive;
 // GATE_RESERVICE_ASKS reader, on its own line so gate PRs never conflict.
 module.exports.reserviceAsksLive = reserviceAsksLive;
 // GATE_IN_PERSON_CARD reader, on its own line so gate PRs never conflict.
