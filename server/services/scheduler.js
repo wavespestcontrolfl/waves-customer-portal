@@ -587,11 +587,11 @@ async function recoverStaleScheduledEstimateClaims(now) {
   // window is a crashed send; surface it as `send_failed` so it stays editable
   // and re-sendable rather than permanently locked.
   //
-  // EXCLUDE lead-auto-send claims: they reuse the same row shape
-  // (source='lead_webhook', status='sending', no scheduled_at) but have their
-  // OWN recovery that returns an unattempted claim to `draft` for retry. Leave
-  // a row that still has an unattempted autoSend claim to that recovery so a
-  // crashed auto-send isn't downgraded to a manual `send_failed`.
+  // EXCLUDE automated quote-send claims (lead_webhook and estimator_engine):
+  // they reuse the same row shape (status='sending', no scheduled_at) but have
+  // their OWN recovery that preserves their auto-send / uncertain-delivery state.
+  // Leave rows with an unattempted autoSend claim to that recovery so a crashed
+  // auto-send isn't downgraded to a manual `send_failed`.
   const immediate = await db.raw(`
     UPDATE estimates
     SET status = 'send_failed',
@@ -601,7 +601,7 @@ async function recoverStaleScheduledEstimateClaims(now) {
       AND scheduled_at IS NULL
       AND updated_at <= ?
       AND NOT (
-        source = 'lead_webhook'
+        source IN ('lead_webhook', 'estimator_engine')
         AND COALESCE(
           estimate_data->'automation'->'autoSend'->>'claimedAt',
           estimate_data->'automation'->'autoSend'->>'claimed_at'

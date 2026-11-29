@@ -17,6 +17,7 @@ const {
   callEstimateAutoSendConfigFromEnv,
   callEstimateAutoSendEligibility,
   evaluateCallQuotePromise,
+  acquireEstimateSendScopeLocks,
   recoverStaleCallEstimateAutoSendClaims,
   processCallEstimateAutoSendBatch,
 } = require('../services/estimator-engine/call-estimate-auto-send');
@@ -222,7 +223,7 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
                 pageIdx += 1;
                 return out;
               }
-              if (table === 'call_commitments') return commitments;
+              if (table === 'call_commitments' || table === 'call_commitments as cc') return commitments;
               return [];
             }),
             first: jest.fn(async () => {
@@ -291,5 +292,22 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
     });
     expect(metaRes).toMatchObject({ scanned: 1, sent: 1, failed: 0 });
     expect(metaErrDb.updates.some((u) => u.patch.status === 'draft')).toBe(false);
+  });
+
+  test('acquireEstimateSendScopeLocks acquires shared advisory locks in sorted canonical key order', async () => {
+    const acquired = [];
+    const trx = {
+      raw: jest.fn(async (_sql, bindings) => { acquired.push(bindings); }),
+    };
+    const keys = await acquireEstimateSendScopeLocks(trx, {
+      customer_id: 'cust-9',
+      estimate_data: { lead_id: 'lead-7', estimatorEngine: { callLogId: 'call-3' } },
+    });
+    expect(keys).toEqual(['call:call-3', 'cust:cust-9', 'lead:lead-7']);
+    expect(acquired).toEqual([
+      ['estimate_send_scope', 'call:call-3'],
+      ['estimate_send_scope', 'cust:cust-9'],
+      ['estimate_send_scope', 'lead:lead-7'],
+    ]);
   });
 });

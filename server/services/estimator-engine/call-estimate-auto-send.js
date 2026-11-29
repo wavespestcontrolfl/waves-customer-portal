@@ -42,6 +42,7 @@ const {
   AUTO_SEND_BLOCK_STILL_NOT_SERVER_SQL,
 } = require('../lead-estimate-auto-send');
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
+const { staleAiRowSql } = require('../call-commitments');
 
 const DEFAULT_DELAY_MINUTES = 240; // minimum 4-hour staff edit/stop window
 const DEFAULT_LIMIT = 10;
@@ -314,15 +315,44 @@ async function verifyCustomerOwnerEmail(trx, estimate, callRow, estEmail) {
   return { ok: true };
 }
 
+// Canonical call-to-lead order matching context-builder.js:156-177 and
+// staleCallLinkageReason: newest live lead by twilio_call_sid first, then
+// metadata.lead_id fallback.
 async function resolveCurrentCallLead(trx, callRow) {
+  if (callRow.twilio_call_sid) {
+    const bySid = await trx('leads')
+      .where({ twilio_call_sid: callRow.twilio_call_sid })
+      .whereNull('deleted_at')
+      .orderBy('created_at', 'desc')
+      .first('id', 'email', 'phone');
+    if (bySid) return bySid;
+  }
   const md = parseJsonObject(callRow.metadata);
   if (md.lead_id) {
     return trx('leads').where({ id: md.lead_id }).whereNull('deleted_at').first('id', 'email', 'phone');
   }
-  if (callRow.twilio_call_sid) {
-    return trx('leads').where({ twilio_call_sid: callRow.twilio_call_sid }).whereNull('deleted_at').first('id', 'email', 'phone');
-  }
   return null;
+}
+
+// Shared transaction-scoped advisory locks acquired in strict lexicographical
+// key order by BOTH staff immediate sends (admin-estimates.js) and automated
+// call-promised sends here so competing claims on the same call, lead, or
+// customer serialize cleanly without deadlock.
+async function acquireEstimateSendScopeLocks(trx, estimate, parsedData = null) {
+  if (typeof trx?.raw !== 'function') return [];
+  const data = parsedData || parseJsonObject(estimate?.estimate_data || estimate?.estimateData);
+  const callLogId = data?.estimatorEngine?.callLogId || null;
+  const leadId = data?.lead_id || null;
+  const customerId = estimate?.customer_id || null;
+  const keys = [...new Set([
+    callLogId ? `call:${callLogId}` : null,
+    leadId ? `lead:${leadId}` : null,
+    customerId ? `cust:${customerId}` : null,
+  ].filter(Boolean))].sort();
+  for (const key of keys) {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['estimate_send_scope', key]);
+  }
+  return keys;
 }
 
 async function verifyUnlinkedLeadOwner(trx, estimate, callRow, estEmail) {
@@ -386,11 +416,12 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
   const ownerCheck = await verifyCallOwnerAndRecipient(trx, estimate, callRow, data);
   if (!ownerCheck.ok) return ownerCheck;
 
-  const commitmentQuery = trx('call_commitments')
-    .where({ call_log_id: callLogId, party: 'waves', kind: 'send_estimate' });
+  const commitmentQuery = trx('call_commitments as cc')
+    .where({ 'cc.call_log_id': callLogId, 'cc.party': 'waves', 'cc.kind': 'send_estimate' })
+    .whereRaw(`NOT ${staleAiRowSql('cc')}`);
   if (typeof commitmentQuery.forShare === 'function') commitmentQuery.forShare();
   const commitmentRows = await commitmentQuery
-    .select('id', 'status', 'channel', 'due_type', 'due_at', 'human_state', 'evidence');
+    .select('cc.id', 'cc.status', 'cc.channel', 'cc.due_type', 'cc.due_at', 'cc.human_state', 'cc.evidence');
   const promiseCheck = evaluateCallQuotePromise(commitmentRows, now);
   if (!promiseCheck.ok) return promiseCheck;
 
@@ -523,12 +554,10 @@ async function recoverStaleCallEstimateAutoSendClaims({
 }
 
 async function verifyAndClaimCallEstimate(database, estimate, { now = new Date() } = {}) {
-  const { engine } = estimateShadowSummary(estimate.estimate_data || estimate.estimateData);
+  const { data } = estimateShadowSummary(estimate.estimate_data || estimate.estimateData);
   const runTx = (fn) => (typeof database.transaction === 'function' ? database.transaction(fn) : fn(database));
   return runTx(async (trx) => {
-    if (typeof trx.raw === 'function' && engine.callLogId) {
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['call_estimate_auto_send', String(engine.callLogId)]);
-    }
+    await acquireEstimateSendScopeLocks(trx, estimate, data);
     const callCheck = await verifyCallPromiseAndCompetingInTx(trx, estimate, now);
     if (!callCheck.ok) return { claimed: null, blockReason: callCheck.reason };
 
@@ -715,6 +744,7 @@ module.exports = {
   callEstimateAutoSendConfigFromEnv,
   callEstimateAutoSendEligibility,
   evaluateCallQuotePromise,
+  acquireEstimateSendScopeLocks,
   candidateCallEstimateAutoSends,
   recoverStaleCallEstimateAutoSendClaims,
   verifyAndClaimCallEstimate,
