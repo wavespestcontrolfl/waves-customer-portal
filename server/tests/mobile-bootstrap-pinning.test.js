@@ -280,9 +280,21 @@ describe('native customer-app bootstrap reproducibility', () => {
         const matches = manifestAfterTwoRuns.match(new RegExp(name.replace(/\./g, '\\.'), 'g')) || [];
         expect(matches).toHaveLength(1);
       }
+      expect(manifestAfterTwoRuns).toContain('android:allowBackup="false"');
+      expect(manifestAfterTwoRuns).not.toContain('android:allowBackup="true"');
       expect(manifestAfterTwoRuns).toContain('android:resource="@drawable/ic_stat_waves"');
       expect(manifestAfterTwoRuns).toContain('android:resource="@color/waves_notification_color"');
       expect(manifestAfterTwoRuns).toContain('android:value="waves_service_updates"');
+
+      // Also verify an existing android:allowBackup="true" is overwritten to false.
+      fs.writeFileSync(
+        manifestPath,
+        '<?xml version="1.0" encoding="utf-8"?>\n<manifest>\n    <application android:allowBackup="true">\n        <activity android:name=".MainActivity" />\n    </application>\n</manifest>\n',
+      );
+      expect(run().status).toBe(0);
+      const manifestAfterOverwrite = fs.readFileSync(manifestPath, 'utf8');
+      expect(manifestAfterOverwrite).toContain('android:allowBackup="false"');
+      expect(manifestAfterOverwrite).not.toContain('android:allowBackup="true"');
 
       for (const bucket of ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']) {
         for (const file of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']) {
@@ -303,8 +315,19 @@ describe('native customer-app bootstrap reproducibility', () => {
       expect(source).toContain('minSdkVersion = $ANDROID_MIN_SDK');
       expect(source).toContain('WAVES_ANDROID_VERSION_NAME');
       expect(source).toContain('WAVES_ANDROID_VERSION_CODE');
+      expect(source).toContain('pin_android_allow_backup_false');
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
+  });
+
+  test('WavesPay iOS pins Keychain items to ThisDeviceOnly and sanitizes WKDownload filenames', () => {
+    const keychain = fs.readFileSync(path.join(root, 'ios/WavesPay/Sources/Keychain.swift'), 'utf8');
+    expect(keychain).toContain('kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly');
+    expect(keychain).not.toMatch(/kSecAttrAccessibleAfterFirstUnlock(?!ThisDeviceOnly)/);
+
+    const portalView = fs.readFileSync(path.join(root, 'ios/WavesPay/Sources/PortalView.swift'), 'utf8');
+    expect(portalView).toContain('static func safeDownloadFilename(');
+    expect(portalView).toContain('Portal.safeDownloadFilename(suggestedFilename)');
   });
 });
