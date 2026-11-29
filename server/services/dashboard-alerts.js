@@ -225,6 +225,15 @@ const MEMBER_ANCHOR_TABLE = Object.freeze({
   stale_draft_invoices: 'invoices',
 });
 
+// Daily standing checks reset each Eastern calendar day; a persisted
+// dashboard_alert_state.first_seen_at from yesterday ET belongs to yesterday's
+// queue and must not make today's brand-new daily alert inherit a stale SLA.
+const DAILY_STANDING_ALERT_IDS = new Set([
+  'payments_failed_today',
+  'calls_unmapped_today',
+  'closeout_gaps_today',
+]);
+
 async function oldestMemberCreatedAt(table, memberIds) {
   if (!table || !Array.isArray(memberIds) || !memberIds.length) return null;
   try {
@@ -235,7 +244,7 @@ async function oldestMemberCreatedAt(table, memberIds) {
   }
 }
 
-async function attachStandingAnchors(alerts) {
+async function attachStandingAnchors(alerts, today = etDateString()) {
   if (!alerts.length) return;
   for (const a of alerts) {
     if (!a.oldestCreatedAt && MEMBER_ANCHOR_TABLE[a.id] && Array.isArray(a.members) && a.members.length) {
@@ -251,7 +260,10 @@ async function attachStandingAnchors(alerts) {
     for (const r of rows) {
       if (r?.alert_id && r?.first_seen_at) {
         const ms = new Date(r.first_seen_at).getTime();
-        if (Number.isFinite(ms)) byId.set(String(r.alert_id), new Date(ms).toISOString());
+        if (!Number.isFinite(ms)) continue;
+        const alertId = String(r.alert_id);
+        if (DAILY_STANDING_ALERT_IDS.has(alertId) && etDateString(new Date(ms)) !== today) continue;
+        byId.set(alertId, new Date(ms).toISOString());
       }
     }
     for (const a of alerts) {
@@ -1011,7 +1023,7 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
   } catch (err) { failures.push({ id: 'customer_duplicates_review' }); logger.error(`[dashboard-alerts] customer_duplicates_review: ${err.message}`); }
 
   await appendPortalInboxStandingAlerts(alerts, failures);
-  await attachStandingAnchors(alerts);
+  await attachStandingAnchors(alerts, today);
 
   // Everything not explicitly tagged above is a passive watch-state alarm; the
   // client separates do-this-now actions from alerts on `kind`, and urgent

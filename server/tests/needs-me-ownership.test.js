@@ -188,4 +188,95 @@ describe('needs-me AI default ownership and deadlines', () => {
     expect(Object.keys(STANDING_OWNERSHIP).length).toBeGreaterThanOrEqual(20);
     expect(resolveStandingOwnership('ar_overdue_60').who).toBe('person');
   });
+
+  test('Intelligence Bar and MCP needs_me projection forwards due_at, overdue, sla_hours, default_action, and hold_reason', async () => {
+    const { executeNeedsMeTool } = require('../services/intelligence-bar/needs-me-tools');
+    const { computeDashboardAlerts } = require('../services/dashboard-alerts');
+    const { _resetStandingObserved } = require('../services/needs-me');
+    const { shapeAnswer } = require('../routes/mcp-admin')._private;
+    _resetStandingObserved();
+    computeDashboardAlerts.mockResolvedValue({
+      alerts: [
+        {
+          id: 'ar_overdue_60',
+          severity: 'critical',
+          count: 2,
+          label: '2 invoices 60+ days overdue',
+          href: '/admin/invoices',
+          oldestCreatedAt: '2026-11-20T12:00:00.000Z',
+        },
+        {
+          id: 'payments_failed_today',
+          severity: 'critical',
+          count: 1,
+          label: '1 failed payment today',
+          href: '/admin/invoices',
+        },
+      ],
+      failures: [],
+    });
+
+    const bar = await executeNeedsMeTool('needs_me', {});
+    const ar = bar.items.find((i) => i.id === 'live:ar_overdue_60');
+    expect(ar).toMatchObject({
+      who: 'person',
+      sla_hours: 72,
+      due_at: '2026-11-23T12:00:00.000Z',
+      overdue: true,
+      default_action: 'hold_for_person',
+      hold_reason: 'collections_service_stop',
+    });
+    // Brand-new count-only standing alert before the 5-min cron writes
+    // dashboard_alert_state still gets a non-null first-observed due_at.
+    const failedToday = bar.items.find((i) => i.id === 'live:payments_failed_today');
+    expect(failedToday).toMatchObject({
+      who: 'either',
+      sla_hours: 24,
+      overdue: false,
+      default_action: 'escalate_to_person',
+    });
+    expect(typeof failedToday.due_at).toBe('string');
+    expect(Number.isFinite(new Date(failedToday.due_at).getTime())).toBe(true);
+
+    // MCP admin projection preserves the structured deadline/ownership fields.
+    const mcp = shapeAnswer('needs_me', bar);
+    const mcpAr = mcp.data.items.find((i) => i.id === 'live:ar_overdue_60');
+    expect(mcpAr).toMatchObject({
+      sla_hours: 72,
+      due_at: '2026-11-23T12:00:00.000Z',
+      overdue: true,
+      default_action: 'hold_for_person',
+      hold_reason: 'collections_service_stop',
+    });
+  });
+
+  test('dashboard-alerts ignores stale yesterday ET first_seen_at for daily alerts', async () => {
+    jest.resetModules();
+    const rowsByTable = {
+      payments: { count: '1' },
+      dashboard_alert_state: [
+        { alert_id: 'payments_failed_today', first_seen_at: '2020-01-01T15:00:00.000Z' },
+      ],
+    };
+    const mockDb = jest.fn((table) => {
+      const t = String(table);
+      const b = {};
+      for (const m of ['where', 'whereNull', 'whereNotNull', 'whereRaw', 'whereIn', 'whereNotIn',
+        'orWhereRaw', 'orWhereNull', 'orWhere', 'orWhereNot', 'orWhereIn', 'orWhereNotIn',
+        'leftJoin', 'join', 'select', 'count', 'countDistinct', 'orderBy', 'modify', 'limit']) {
+        b[m] = (...args) => { if (typeof args[0] === 'function') args[0].call(b, b); return b; };
+      }
+      b.first = () => Promise.resolve(rowsByTable[t]);
+      b.then = (res, rej) => Promise.resolve(rowsByTable[t]).then(res, rej);
+      return b;
+    });
+    mockDb.raw = jest.fn((sql) => ({ sql, rows: [] }));
+    mockDb.schema = { hasTable: jest.fn().mockResolvedValue(false) };
+    jest.doMock('../models/db', () => mockDb);
+    const actualDashboardAlerts = jest.requireActual('../services/dashboard-alerts');
+    const { alerts } = await actualDashboardAlerts.computeDashboardAlertsUncached();
+    const failed = alerts.find((a) => a.id === 'payments_failed_today');
+    expect(failed).toBeDefined();
+    expect(failed.oldestCreatedAt).toBeUndefined();
+  });
 });

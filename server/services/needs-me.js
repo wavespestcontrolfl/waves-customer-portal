@@ -14,6 +14,39 @@ const { legacyKindFromTitle } = require('./agent-activity');
 const { TRIGGER_REGISTRY } = require('./notification-triggers');
 const { SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
 const { resolveStandingOwnership, resolveAlertDeadline } = require('../config/needs-me-ownership');
+const { etDateString } = require('../utils/datetime-et');
+
+const DAILY_STANDING_IDS = new Set(['payments_failed_today', 'calls_unmapped_today', 'closeout_gaps_today']);
+// First-observed fallback anchor for brand-new count-only standing alerts
+// before the 5-minute dashboard-alerts cron writes dashboard_alert_state (or
+// daily standing alerts on a new Eastern day before the cron ticks).
+const standingFirstObserved = new Map();
+
+function resolveStandingAnchor(alert, todayET, now) {
+  const id = String(alert.id || '');
+  if (alert.oldestCreatedAt) {
+    standingFirstObserved.set(id, { date: todayET, iso: alert.oldestCreatedAt });
+    return alert.oldestCreatedAt;
+  }
+  const existing = standingFirstObserved.get(id);
+  if (existing && (!DAILY_STANDING_IDS.has(id) || existing.date === todayET)) {
+    return existing.iso;
+  }
+  const iso = (now instanceof Date ? now : new Date()).toISOString();
+  standingFirstObserved.set(id, { date: todayET, iso });
+  return iso;
+}
+
+function pruneStandingObserved(alerts, failures) {
+  const keep = new Set((alerts || []).map((a) => String(a.id)));
+  for (const f of failures || []) {
+    if (f?.id) keep.add(String(f.id));
+    for (const id of f?.alertIds || []) keep.add(String(id));
+  }
+  for (const id of standingFirstObserved.keys()) {
+    if (!keep.has(id)) standingFirstObserved.delete(id);
+  }
+}
 
 const DEFAULT_LIMIT = 200;
 const ROW_CAP = 500; // most items one response returns
@@ -349,7 +382,13 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
       for (const failure of result.failures || []) {
         warnings.push({ source: 'dashboard_alerts', generator: failure.id, error: 'unavailable' });
       }
-      return (result.alerts || []).map((a) => mapStanding(a, generatedAt));
+      const todayET = etDateString(generatedAt);
+      const standingAlerts = result.alerts || [];
+      pruneStandingObserved(standingAlerts, result.failures);
+      return standingAlerts.map((a) => mapStanding(
+        { ...a, oldestCreatedAt: resolveStandingAnchor(a, todayET, generatedAt) },
+        generatedAt,
+      ));
     });
   }
 
@@ -384,4 +423,11 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
   };
 }
 
-module.exports = { listNeedsMe, mapAlertRow, mapStanding, decodeCursor, openAlertRows };
+module.exports = {
+  listNeedsMe,
+  mapAlertRow,
+  mapStanding,
+  decodeCursor,
+  openAlertRows,
+  _resetStandingObserved: () => standingFirstObserved.clear(),
+};
