@@ -64,6 +64,13 @@ function normalizeFrequency(value) {
 
 const { PROPOSAL_UNITS, roundDecimal, proposalLineAmount } = require('../../shared/proposal-bid.cjs');
 
+// Standalone Fire Ant / Tick Control identity comes only from the line's own service key.
+// A shared catalogServiceKey on an `area_addon` line must not rewrite that add-on.
+const STANDALONE_NEW_SERVICE_IDENTITY = new Map([
+  ['area_addon_fire_ant_yard', { service: 'area_addon_fire_ant_yard', catalogServiceKey: 'area_addon_fire_ant_yard' }],
+  ['tick_control', { service: 'tick_control', catalogServiceKey: 'tick_control' }],
+]);
+
 function normalizeLineItem(raw = {}) {
   const mistingIdentity = require('../utils/mosquito-misting-system').mistingProposalIdentity(raw);
   const q = num(raw.quantity, 1);
@@ -84,11 +91,9 @@ function normalizeLineItem(raw = {}) {
   const visitsPerYear = frequency === 'per_application'
     ? Math.max(0, Math.round(num(raw.visitsPerYear ?? raw.visits_per_year, 0)))
     : 0;
-  // Standalone identity comes only from the line's own service key. A shared catalogServiceKey on an `area_addon` line must not rewrite it.
-  const newServiceKey = raw.service === 'area_addon' ? undefined : [raw.service, raw.serviceKey].find((k) => k === 'area_addon_fire_ant_yard' || k === 'tick_control');
-  const fireAntService = newServiceKey
-    ? { service: newServiceKey, catalogServiceKey: newServiceKey }
-    : {};
+  const fireAntService = STANDALONE_NEW_SERVICE_IDENTITY.get(
+    [raw.service, raw.serviceKey].find((k) => raw.service !== 'area_addon' && STANDALONE_NEW_SERVICE_IDENTITY.has(k)),
+  );
   return {
     ...(typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(raw.id) ? { id: raw.id } : {}),
     description: String(raw.description || raw.name || '').slice(0, 300),

@@ -1143,7 +1143,14 @@ async function handleLeadInquiry(email, classification) {
   // Thumbtack leads. Fail-soft: a draft failure never undoes the lead that just landed.
   if (!automatedSender) {
     try {
-      await draftReplyForEmail(email, { customer: null, tone: 'lead' });
+      await draftReplyForEmail(email, {
+        customer: null,
+        tone: 'lead',
+        leadId: lead.id,
+        extracted,
+        classification,
+        automatedSender,
+      });
     } catch (e) {
       logger.warn(`[email-actions] lead reply draft failed (lead stands, email ${email.id}): ${e.message}`);
     }
@@ -1628,7 +1635,305 @@ function resolveDraftReplyAddress(email) {
   return replyAddress;
 }
 
-async function draftReplyForEmail(email, { customer = null, tone = 'service' } = {}) {
+const LEAD_AUTO_REPLY_ISO_WITH_ZONE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const SINGLE_PLAIN_MAILBOX_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const LEAD_AUTO_REPLY_HOLD_RE = /\b(termite|termites|wdo|wood[\s-]?destroying|subterranean|drywood|tenting|fumigation|bora[\s-]?care|sentricon|trelona|commercial|business|company|office|facility|building|shop|store|suite|restaurant|warehouse|property\s+management|hoa|condo|apartment|multi[\s-]?family|hotel|motel|resort|church|school|daycare|clinic|salon|retail|storefront|plaza|strip\s+mall|storage\s+facility|industrial|factory|bid|rfp|proposal)\b/i;
+const LEAD_AUTO_REPLY_RESIDENTIAL_RE = /\b(home|house|residential|homeowner|residence|single[\s-]?family|townhome|townhouse|villa|yard|lawn|lanai|pool\s*cage|attic|driveway|my\s+place|our\s+home|our\s+house)\b/i;
+const LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE = /(\$\s*\d|\b\d+\s*(?:dollars|bucks|\/\s*(?:mo|month|yr|year|quarter|visit))\b|\b(?:booked|scheduled|confirmed|reserved|on\s+the\s+calendar|on\s+our\s+schedule|appointment\s+is\s+set|all\s+set\s+for)\b|\b(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b(?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)/i;
+const PENDING_DRAFT_STATES = ['pending', 'pending_auto_send'];
+
+function stripHtmlForScreening(html) {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseSavedClassification(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseLeadEmailAutoReplyCutoff(env = process.env) {
+  const raw = typeof env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER === 'string'
+    ? env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER.trim()
+    : '';
+  if (!raw || !LEAD_AUTO_REPLY_ISO_WITH_ZONE_RE.test(raw)) return null;
+  const parsed = new Date(raw);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function screenLeadSenderForAutoReply({ email, automatedSender, env }) {
+  if (require('../../config/feature-gates').leadEmailInquiryAutoReplyLive() !== true) {
+    return { eligible: false, reason: 'gate_off' };
+  }
+  const cutoff = parseLeadEmailAutoReplyCutoff(env);
+  if (!cutoff) return { eligible: false, reason: 'cutoff_unset_or_invalid' };
+  const receivedMs = email.received_at ? new Date(email.received_at).getTime() : NaN;
+  if (!Number.isFinite(receivedMs) || receivedMs <= cutoff.getTime()) {
+    return { eligible: false, reason: 'before_launch_cutoff' };
+  }
+  const fromAddr = String(email.from_address || '').trim();
+  const replyAddress = resolveDraftReplyAddress(email);
+  const singleValid = SINGLE_PLAIN_MAILBOX_RE.test(fromAddr) && replyAddress && SINGLE_PLAIN_MAILBOX_RE.test(String(replyAddress).trim());
+  if (!singleValid) return { eligible: false, reason: 'recipient_not_single_mailbox' };
+  if (automatedSender || isAutomatedSender(email.from_address, email.subject) || isHardSkippedLeadSender(email.from_address, email.subject)) {
+    return { eligible: false, reason: 'automated_or_skipped_sender' };
+  }
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  const fromNorm = normalizeAddress(email.from_address);
+  if (!fromNorm || email.reply_to_invalid === true
+    || normalizeAddress(email.reply_to || email.from_address) !== fromNorm
+    || !hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address), { strict: true, exact: true })) {
+    return { eligible: false, reason: 'sender_unauthenticated_or_reply_to_mismatch' };
+  }
+  return { eligible: true, reason: 'ok' };
+}
+
+function screenLeadContentForAutoReply({ email, extracted, classification }) {
+  const saved = parseSavedClassification(email.extracted_data);
+  const effClassification = classification || saved;
+  const effExtracted = extracted || saved?.extracted || null;
+  const combined = [
+    effExtracted?.service_interest,
+    effExtracted?.property_type,
+    effClassification?.summary,
+    email.subject,
+    email.body_text,
+    stripHtmlForScreening(email.body_html),
+    email.snippet,
+  ].filter(Boolean).join(' ');
+  if (LEAD_AUTO_REPLY_HOLD_RE.test(combined)) {
+    return { eligible: false, reason: 'termite_or_commercial_hold' };
+  }
+  const residentialFlag = String(effExtracted?.property_type || '').toLowerCase() === 'residential';
+  if (!residentialFlag && !LEAD_AUTO_REPLY_RESIDENTIAL_RE.test(combined)) {
+    return { eligible: false, reason: 'residential_evidence_missing' };
+  }
+  return { eligible: true, reason: 'ok' };
+}
+
+// Fail-closed predicate for Wave 1A email-inquiry auto-reply (owner 2026-11-28 "ok go"):
+// ships DARK behind GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY + strict CREATED_AFTER cutoff,
+// requires a single plain mailbox recipient, strict SPF/DKIM alignment + matching Reply-To,
+// excludes automated/Thumbtack relays, holds termite/WDO + commercial/institutional mail,
+// and requires positive residential evidence (unknown cases stay drafts).
+function leadEmailAutoReplyEligible({ email, tone, extracted = null, classification = null, automatedSender = false, env = process.env } = {}) {
+  if (tone !== 'lead' || !email) return { eligible: false, reason: 'not_lead' };
+  const senderCheck = screenLeadSenderForAutoReply({ email, automatedSender, env });
+  if (!senderCheck.eligible) return senderCheck;
+  return screenLeadContentForAutoReply({ email, extracted, classification });
+}
+
+async function loadSavedLeadEmailEvidence(email, classification, extracted) {
+  let effClassification = classification || parseSavedClassification(email?.extracted_data);
+  let effExtracted = extracted || effClassification?.extracted || null;
+  if (effClassification || !email?.id) return { ok: true, effClassification, effExtracted };
+  try {
+    const row = await db('emails').where({ id: email.id }).first('extracted_data');
+    effClassification = parseSavedClassification(row?.extracted_data);
+    effExtracted = effExtracted || effClassification?.extracted || null;
+    return effClassification || effExtracted
+      ? { ok: true, effClassification, effExtracted }
+      : { ok: false, reason: 'missing_classifier_evidence' };
+  } catch (err) {
+    logger.warn(`[email-actions] classifier evidence lookup failed for email ${email.id} — keeping as draft: ${err.message}`);
+    return { ok: false, reason: 'classifier_evidence_lookup_failed' };
+  }
+}
+
+async function checkLeadOpenForFirstTouch(effectiveLeadId, email) {
+  if (!effectiveLeadId) return { ok: false, reason: 'missing_lead_id' };
+  try {
+    const leadRow = await db('leads')
+      .where({ id: effectiveLeadId })
+      .whereNull('deleted_at')
+      .first('status', 'service_interest', 'customer_id', 'is_commercial', 'is_residential', 'email');
+    if (!leadRow || leadRow.status !== 'new') return { ok: false, reason: 'lead_already_contacted_or_missing' };
+    if (leadRow.is_commercial === true || leadRow.is_residential === false) {
+      return { ok: false, reason: 'termite_or_commercial_hold' };
+    }
+    if (leadRow.service_interest && LEAD_AUTO_REPLY_HOLD_RE.test(String(leadRow.service_interest))) {
+      return { ok: false, reason: 'termite_or_commercial_hold' };
+    }
+    const leadEmail = normalizeAddress(leadRow.email);
+    const fromEmail = normalizeAddress(email?.from_address);
+    if (!leadEmail || !fromEmail || leadEmail !== fromEmail) {
+      return { ok: false, reason: 'lead_email_mismatch' };
+    }
+    // Mirror markLeadContactedFromEvidence (lead-estimate-link.js): a lead staff
+    // manually returned to 'new' stays in drafts instead of sending an auto-reply
+    // whose status transition would later be rejected as reopened_by_person.
+    const reopened = await db('lead_activities')
+      .where({ lead_id: effectiveLeadId, activity_type: 'status_change' })
+      .whereRaw("description LIKE '%\u2192 new'")
+      .first('id');
+    if (reopened) return { ok: false, reason: 'lead_reopened_by_person' };
+    return { ok: true, customerId: leadRow.customer_id ?? null };
+  } catch (err) {
+    logger.warn(`[email-actions] lead check failed for email ${email?.id} — downgrading to draft: ${err.message}`);
+    return { ok: false, reason: 'lead_hold_lookup_failed' };
+  }
+}
+
+async function resolveLeadAutoSendPermission({ email, tone, extracted, classification, automatedSender, effectiveLeadId }) {
+  if (tone !== 'lead' || !email) return { eligible: false, reason: 'not_lead' };
+  if (require('../../config/feature-gates').leadEmailInquiryAutoReplyLive() !== true) {
+    return { eligible: false, reason: 'gate_off' };
+  }
+  const evidence = await loadSavedLeadEmailEvidence(email, classification, extracted);
+  if (!evidence.ok) return { eligible: false, reason: evidence.reason };
+  const base = leadEmailAutoReplyEligible({
+    email, tone, extracted: evidence.effExtracted, classification: evidence.effClassification, automatedSender,
+  });
+  if (!base.eligible) return base;
+  const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email);
+  return leadCheck.ok
+    ? { ...base, leadCustomerId: leadCheck.customerId }
+    : { eligible: false, reason: leadCheck.reason };
+}
+
+function threadDowngradesAutoSend(recheckMsgs, email, inboundAt) {
+  const { parseReplyToHeaders } = require('./reply-to-parser');
+  const fromNorm = normalizeAddress(email?.from_address);
+  for (const m of recheckMsgs || []) {
+    const labels = m.labelIds || [];
+    if (!labels.includes('SENT') && !labels.includes('DRAFT') && m.id !== email?.gmail_id && Number(m.internalDate || 0) > inboundAt) {
+      return 'newer_inbound_in_thread';
+    }
+    if (m.id === email?.gmail_id && Array.isArray(m?.payload?.headers)) {
+      const { replyTo, replyToInvalid } = parseReplyToHeaders(m.payload.headers);
+      if (replyToInvalid || (replyTo && normalizeAddress(replyTo) !== fromNorm)) {
+        return 'raw_reply_to_mismatch_or_multi';
+      }
+    }
+  }
+  return null;
+}
+
+async function settleAutoSentLeadEmail({ email, marker, sentId, effectiveLeadId, leadCustomerId = null }) {
+  const { markLeadContactedFromEvidence } = require('../lead-estimate-link');
+  const runTx = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
+  await runTx(async (trx) => {
+    await trx('emails').where({ id: email.id, draft_gmail_id: 'pending_auto_send' })
+      .update({ draft_gmail_id: marker, updated_at: new Date() });
+    if (effectiveLeadId) {
+      await markLeadContactedFromEvidence({
+        database: trx,
+        leadId: effectiveLeadId,
+        customerId: leadCustomerId ?? null,
+        evidenceType: 'lead_email_auto_reply',
+        evidenceId: String(sentId),
+        performedBy: 'Email Auto-Reply',
+        identity: { email: String(email.from_address || '').trim().toLowerCase() },
+      });
+    }
+  });
+}
+
+async function verifyReplyForDelivery({
+  replyText, firstName, email, unifiedOn, autoSend, labelFactsSection = '', labelInboundText = '',
+}) {
+  if (/[[\]]/.test(replyText)) {
+    await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
+      .update({ draft_gmail_id: 'refused_blank', updated_at: new Date() });
+    logger.warn(`[email-actions] reply draft for email ${email.id} still held a square bracket: not saved, the office replies by hand`);
+    return { abort: true, autoSend: false };
+  }
+  if (!replyText.trim()) {
+    await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
+      .update({ draft_gmail_id: 'refused_blank', updated_at: new Date() });
+    logger.warn(`[email-actions] reply draft for email ${email.id} was empty: not saved, the office replies by hand`);
+    return { abort: true, autoSend: false };
+  }
+  if (!unifiedOn && !autoSend) return { abort: false, autoSend: false };
+  const verdict = checkUnifiedEmailDraft({
+    replyText, firstName, emailId: email.id, email, labelFactsSection, labelInboundText,
+  });
+  const soft = verdict.soft || [];
+  if (verdict.refuse || (autoSend && soft.includes('empty_reply'))) {
+    await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
+      .update({ draft_gmail_id: 'refused_verifier', updated_at: new Date() });
+    logger.warn(`[email-actions] reply draft for email ${email.id} refused by verifier (${[...verdict.hard, ...(soft.includes('empty_reply') ? ['empty_reply'] : [])].join(', ')}): not saved`);
+    return { abort: true, autoSend: false };
+  }
+  if (autoSend && (soft.includes('signature_unsupported') || LEAD_AUTO_REPLY_UNSAFE_COMMITMENT_RE.test(replyText))) {
+    logger.warn(`[email-actions] reply for email ${email.id} carries unsupported sign-off or price/appointment claim — downgrading from auto-send to draft`);
+    return { abort: false, autoSend: false };
+  }
+  return { abort: false, autoSend };
+}
+
+async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend, leadId, leadCustomerId = null }) {
+  const effectiveLeadId = leadId || email.lead_id || null;
+  const canSendSingle = autoSend
+    && Boolean(inReplyTo && email.gmail_thread_id)
+    && SINGLE_PLAIN_MAILBOX_RE.test(String(replyAddress || '').trim());
+  if (canSendSingle) {
+    // Flip claim from 'pending' -> 'pending_auto_send' BEFORE calling Gmail
+    // (preserving emails.auto_action = 'lead_created' for reporting and retry
+    // eligibility). If DB settlement fails after Gmail accepts the send,
+    // reconcilePendingDrafts sees 'pending_auto_send' + live SENT and finishes
+    // settlement + markLeadContactedFromEvidence atomically without resending.
+    try {
+      const armed = await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
+        .update({ draft_gmail_id: 'pending_auto_send', updated_at: new Date() });
+      if (!armed) return null;
+    } catch (markErr) {
+      logger.warn(`[email-actions] could not arm pending_auto_send (email ${email.id}) — downgrading to draft: ${markErr.message}`);
+      return deliverLeadReplyOrDraft({ email, replyAddress, replySubject, htmlWithSignature, inReplyTo, autoSend: false, leadId, leadCustomerId });
+    }
+    let sent;
+    try {
+      sent = await gmailClient.sendMessage(replyAddress, replySubject, htmlWithSignature, email.gmail_thread_id, inReplyTo);
+    } catch (sendErr) {
+      logger.warn(`[email-actions] lead auto-reply sendMessage failed ambiguously (email ${email.id}) — claim retained for reconcile: ${sendErr.message}`);
+      return null;
+    }
+    if (!sent?.id) {
+      logger.warn(`[email-actions] lead auto-reply sendMessage returned no id (email ${email.id}) — claim retained for reconciler retry`);
+      return null;
+    }
+    const marker = `auto_sent:${sent.id}`;
+    try {
+      await settleAutoSentLeadEmail({ email, marker, sentId: sent.id, effectiveLeadId, leadCustomerId });
+    } catch (settleErr) {
+      logger.warn(`[email-actions] lead auto-reply ${sent.id} sent but transactional settle failed (email ${email.id}) — claim retained for reconcile: ${settleErr.message}`);
+    }
+    logger.info(`[email-actions] Lead inquiry auto-replied for email ${email.id} (message ${sent.id})`);
+    return marker;
+  }
+
+  let draft;
+  try {
+    draft = await gmailClient.createDraft(replyAddress, replySubject, htmlWithSignature, email.gmail_thread_id, inReplyTo);
+  } catch (createErr) {
+    logger.warn(`[email-actions] createDraft failed ambiguously (email ${email.id}) — claim retained for reconcile: ${createErr.message}`);
+    return null;
+  }
+  if (!draft?.id) {
+    logger.warn(`[email-actions] createDraft returned no id (email ${email.id}) — claim retained for reconciler retry`);
+    return null;
+  }
+  try {
+    await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
+      .update({ draft_gmail_id: draft.id, updated_at: new Date() });
+  } catch (settleErr) {
+    logger.warn(`[email-actions] draft ${draft.id} created but settle failed (email ${email.id}) — claim retained for reconcile: ${settleErr.message}`);
+  }
+  logger.info(`[email-actions] Reply draft created for email ${email.id} (draft ${draft.id})`);
+  return draft.id;
+}
+
+async function draftReplyForEmail(email, { customer = null, tone = 'service', leadId = null, extracted = null, classification = null, automatedSender = false } = {}) {
   if (!emailAutoDraftsEnabled()) return null;
   // INBOUND mail only: the sync ingests the whole mailbox, so Waves-authored
   // SENT/DRAFT rows (and anything from our own address) can reach the
@@ -1666,7 +1971,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
         trx('emails as e2')
           .select(trx.raw('1'))
           .whereRaw('e2.gmail_thread_id = ?', [email.gmail_thread_id])
-          .where('e2.draft_gmail_id', 'pending')
+          .whereIn('e2.draft_gmail_id', PENDING_DRAFT_STATES)
           .where('e2.draft_claimed_at', '>=', staleCutoff)
       )
       .update({ draft_gmail_id: 'pending', draft_claimed_at: new Date(), updated_at: new Date() });
@@ -1674,6 +1979,9 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
     // Same-row stale-claim takeover (crash recovery), judged by the
     // DEDICATED draft_claimed_at stamp — updated_at is refreshed by
     // ordinary label/read syncs and would keep a dead claim young forever.
+    // Never take over 'pending_auto_send' here: leave armed send claims
+    // exclusively to the send-aware reconciler so a Gmail-accepted send
+    // still records lead contact instead of losing its claim marker.
     return trx('emails')
       .where({ id: email.id, draft_gmail_id: 'pending' })
       .where('draft_claimed_at', '<', staleCutoff)
@@ -1686,7 +1994,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
           .select(trx.raw('1'))
           .whereRaw('e2.gmail_thread_id = ?', [email.gmail_thread_id])
           .whereRaw('e2.id <> ?', [email.id])
-          .where('e2.draft_gmail_id', 'pending')
+          .whereIn('e2.draft_gmail_id', PENDING_DRAFT_STATES)
           .where('e2.draft_claimed_at', '>=', staleCutoff)
       )
       .update({ draft_gmail_id: 'pending', draft_claimed_at: new Date(), updated_at: new Date() });
@@ -1761,31 +2069,20 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const replyText = stripPlaceholderSignOff(result.text);
-    // Owner 2026-11-20 (D2 A): no draft carries a blank to fill. A square bracket left after the sign-off cleanup is
-    // a blank ("[EXPIRATION DATE]") or a cut-off one, so the draft is not made and the office writes that reply by
-    // hand. The settle is final: the reconciler retries only 'pending' claims, and a redraft would be a second AI call.
-    if (/[[\]]/.test(replyText)) {
-      await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
-        .update({ draft_gmail_id: 'refused_blank', updated_at: new Date() });
-      logger.warn(`[email-actions] reply draft for email ${email.id} still held a square bracket: not saved, the office replies by hand`);
-      return null;
-    }
-    if (unifiedOn) {
-      const verdict = checkUnifiedEmailDraft({
-        replyText,
-        firstName: prompt.firstName,
-        emailId: email.id,
-        email,
-        labelFactsSection: prompt.labelFactsSection,
-        labelInboundText: prompt.labelInboundText,
-      });
-      if (verdict.refuse) {
-        await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
-          .update({ draft_gmail_id: 'refused_verifier', updated_at: new Date() });
-        logger.warn(`[email-actions] reply draft for email ${email.id} refused by verifier (${verdict.hard.join(', ')}): not saved`);
-        return null;
-      }
-    }
+    const effectiveLeadId = leadId || email.lead_id || null;
+    const autoReplyEligibility = await resolveLeadAutoSendPermission({
+      email, tone, extracted, classification, automatedSender, effectiveLeadId,
+    });
+    const deliveryCheck = await verifyReplyForDelivery({
+      replyText,
+      firstName: prompt.firstName,
+      email,
+      unifiedOn,
+      autoSend: autoReplyEligibility.eligible,
+      labelFactsSection: prompt.labelFactsSection,
+      labelInboundText: prompt.labelInboundText,
+    });
+    if (deliveryCheck.abort) return null;
     const htmlBody = escapeHtml(replyText).split(/\n{2,}/)
       .map((p) => `<p>${p.replace(/\n/g, '<br/>')}</p>`).join('');
     const htmlWithSignature = htmlBody + signature;
@@ -1803,6 +2100,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
     // The LLM call above takes seconds — re-check the LIVE thread before
     // creating anything: an operator draft or reply that appeared
     // mid-generation makes ours a duplicate over stale state.
+    let effectiveAutoSend = deliveryCheck.autoSend;
     try {
       const recheck = await gmailClient.getThread(email.gmail_thread_id);
       const recheckMsgs = recheck?.messages || [];
@@ -1817,43 +2115,27 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service' } =
           .update({ draft_gmail_id: 'reconciled_replied', updated_at: new Date() });
         return null;
       }
+      const downgradeReason = effectiveAutoSend ? threadDowngradesAutoSend(recheckMsgs, email, recheckInboundAt) : null;
+      if (downgradeReason) {
+        logger.warn(`[email-actions] live thread check downgraded auto-send to draft (${downgradeReason}, email ${email.id})`);
+        effectiveAutoSend = false;
+      }
     } catch (e) {
       // Can't verify — keep the claim; the daily reconciler settles it.
       logger.warn(`[email-actions] post-LLM thread re-check failed (email ${email.id}) — claim retained: ${e.message}`);
       return null;
     }
-    let draft;
-    try {
-      draft = await gmailClient.createDraft(
-        replyAddress,
-        /^re:/i.test(email.subject || '') ? email.subject : `Re: ${email.subject || ''}`,
-        htmlWithSignature,
-        email.gmail_thread_id,
-        inReplyTo
-      );
-    } catch (createErr) {
-      // AMBIGUOUS failure — Gmail may have created the draft before the
-      // error surfaced. Keep the claim; the stale-claim reconcile pass
-      // checks the live thread and either settles or safely retries.
-      logger.warn(`[email-actions] createDraft failed ambiguously (email ${email.id}) — claim retained for reconcile: ${createErr.message}`);
-      return null;
-    }
-    if (!draft?.id) {
-      logger.warn(`[email-actions] createDraft returned no id (email ${email.id}) — claim retained for reconciler retry`);
-      return null;
-    }
-    // A Gmail draft now EXISTS — from here on the claim is never released
-    // (releasing would let a retry duplicate it). A failed settle leaves
-    // 'pending'; the stale-claim recovery above reconciles it against the
-    // thread on a later pass.
-    try {
-      await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
-        .update({ draft_gmail_id: draft.id, updated_at: new Date() });
-    } catch (settleErr) {
-      logger.warn(`[email-actions] draft ${draft.id} created but settle failed (email ${email.id}) — claim retained for reconcile: ${settleErr.message}`);
-    }
-    logger.info(`[email-actions] Reply draft created for email ${email.id} (draft ${draft.id})`);
-    return draft.id;
+    const replySubject = /^re:/i.test(email.subject || '') ? email.subject : `Re: ${email.subject || ''}`;
+    return deliverLeadReplyOrDraft({
+      email,
+      replyAddress,
+      replySubject,
+      htmlWithSignature,
+      inReplyTo,
+      autoSend: effectiveAutoSend,
+      leadId: effectiveLeadId,
+      leadCustomerId: autoReplyEligibility.leadCustomerId,
+    });
   } catch (e) {
     // ALL failure paths keep the 'pending' claim — the daily reconciler is
     // the single retry mechanism: it checks the live thread, settles if a
@@ -1964,6 +2246,9 @@ module.exports = {
   maybeDraftEstimateFromEmailLead,
   // Exported for unit testing the new-lead email banner options
   ringNewLeadEmailOpts,
+  // Exported for unit testing Wave 1A email-inquiry auto-reply guards
+  parseLeadEmailAutoReplyCutoff,
+  leadEmailAutoReplyEligible,
   // Exported for unit testing the hands-off upgrade
   handleSpam,
   emailAutoDraftsEnabled,
