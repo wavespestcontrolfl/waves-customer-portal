@@ -7,9 +7,14 @@ const {
   rampFromMap,
   loadTechRampMinutes,
   loadTechRampMap,
+  loadRowRampMap,
+  applyCandidateRampMinutes,
+  annotateStopsWithRamp,
+  stampRampMinutes,
 } = require('../services/scheduling/tech-ramp');
 const { workDuration, startCoVisitChain, advanceCoVisit } = require('../services/route-reorder-window-fit');
-const { routeCost } = require('../services/auto-dispatch/route-model');
+const { routeCost, physicalStops } = require('../services/auto-dispatch/route-model');
+const { windowGuardSignature } = require('../services/route-reorder');
 
 describe('tech-ramp helpers', () => {
   test('normalizeRampMinutes clamps out-of-range and non-integer inputs safely to 0', () => {
@@ -99,5 +104,51 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
     expect(ramped.detourMinutes).toBe(base.detourMinutes);
     expect(ramped.routeTimeWithoutMinutes).toBe(base.routeTimeWithoutMinutes + 2 * 15);
     expect(ramped.routeTimeWithMinutes).toBe(base.routeTimeWithMinutes + 3 * 15);
+  });
+
+  test('routeCost charges only one ramp buffer when the mover joins an existing legacy co-visit', () => {
+    const p1 = { lat: 27.4, lng: -82.5 };
+    const shared = {
+      visit_id: null,
+      customer_id: 901,
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+      service_address_line1: '123 Bay St',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34236',
+      lat: p1.lat,
+      lng: p1.lng,
+      geo: p1,
+    };
+    const existing = { ...shared, id: 'e1', estimated_duration_minutes: 30 };
+    const mover = { ...shared, id: 'm1', startMin: 540, estimated_duration_minutes: 20 };
+    expect(physicalStops([existing, mover])).toHaveLength(1);
+    const base = routeCost([existing], mover);
+    const ramped = routeCost([existing], mover, undefined, { rampExtraMinutes: 15 });
+    expect(ramped.routeTimeWithoutMinutes).toBe(base.routeTimeWithoutMinutes + 15);
+    expect(ramped.routeTimeWithMinutes).toBe(base.routeTimeWithMinutes + 15);
+  });
+
+  test('loadRowRampMap & applyCandidateRampMinutes fall back to top-level technicianId when travel.technicianId is absent', async () => {
+    const conn = jest.fn(() => ({
+      whereIn: jest.fn(() => ({
+        select: jest.fn(async () => [{ id: 't-new', ramp_extra_minutes: 15 }]),
+      })),
+    }));
+    const candidate = { windowMinutes: 60, expectedMinutes: 35 };
+    const travel = { lat: 27.4, lng: -82.5, expectedMinutes: 35 };
+    const rampMap = await loadRowRampMap(conn, [], travel, 't-new');
+    applyCandidateRampMinutes(candidate, travel, rampMap, 60, 't-new');
+    expect(candidate.expectedMinutes).toBe(50);
+  });
+
+  test('annotateStopsWithRamp, stampRampMinutes & windowGuardSignature reflect ramp_extra_minutes changes', () => {
+    const stops = [{ id: 's1', technician_id: 't1', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 45 }];
+    annotateStopsWithRamp(stops, new Map([['t1', 15]]));
+    expect(stops[0].ramp_extra_minutes).toBe(15);
+    const sig15 = windowGuardSignature(stops[0]);
+    stampRampMinutes(stops, 0);
+    expect(stops[0].ramp_extra_minutes).toBe(0);
+    expect(windowGuardSignature(stops[0])).not.toBe(sig15);
   });
 });

@@ -596,7 +596,7 @@ async function findConflictingVisits({
 
   if (travel !== undefined && travelGapEnabled()) {
     return withMakeRoomDestinations(await withInterviewConflicts(await findConflictingVisitsWithTravel({
-      db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId,
+      db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId, technicianId,
     }), { db, date, windowStart, windowEnd, includeInterviews }), destinations);
   }
 
@@ -866,7 +866,7 @@ function stopCreditResolver(rows) {
  * inert (whereNotNull).
  */
 async function findConflictingVisitsWithTravel({
-  db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId = null,
+  db, date, windowStart, windowEnd, excludeIds, excludeCustomerId, excludeStatuses, includeHolds, travel, scopeTechId = null, technicianId,
 }) {
   const candStart = timeToMinutes(windowStart);
   const candEnd = timeToMinutes(windowEnd);
@@ -909,8 +909,8 @@ async function findConflictingVisitsWithTravel({
     .orderBy('scheduled_services.window_start', 'asc');
   if (!Array.isArray(rows)) return [];
 
-  const rampMap = await loadRowRampMap(db, rows, travel);
-  applyCandidateRampMinutes(candidate, travel, rampMap, candidateWindowMinutes);
+  const rampMap = await loadRowRampMap(db, rows, travel, technicianId);
+  applyCandidateRampMinutes(candidate, travel, rampMap, candidateWindowMinutes, technicianId);
 
   const stopExpectedMinutes = stopCreditResolver(rows);
 

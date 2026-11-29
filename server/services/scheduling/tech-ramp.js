@@ -61,11 +61,12 @@ async function resolveTechRampMinutes(conn, technicianId, overrideRamp) {
 
 /**
  * Load ramp buffers for a list of scheduled_services rows plus an optional
- * candidate travel descriptor.
+ * candidate travel descriptor or top-level candidate technicianId.
  */
-async function loadRowRampMap(conn, rows = [], travel = null) {
+async function loadRowRampMap(conn, rows = [], travel = null, candidateTechnicianId = null) {
   const ids = [];
-  if (travel && travel.technicianId) ids.push(travel.technicianId);
+  const candidateTechId = (travel && travel.technicianId) || candidateTechnicianId;
+  if (candidateTechId) ids.push(candidateTechId);
   for (const row of rows) {
     if (row && row.technician_id) ids.push(row.technician_id);
   }
@@ -76,11 +77,33 @@ async function loadRowRampMap(conn, rows = [], travel = null) {
  * Add the candidate technician's ramp minutes onto candidate.expectedMinutes
  * in place when finite travel timing was supplied, capped at windowMinutes.
  */
-function applyCandidateRampMinutes(candidate, travel, rampMap, candidateWindowMinutes) {
-  const techId = travel && travel.technicianId;
+function applyCandidateRampMinutes(candidate, travel, rampMap, candidateWindowMinutes, candidateTechnicianId = null) {
+  const techId = (travel && travel.technicianId) || candidateTechnicianId;
   const ramp = rampFromMap(rampMap, techId);
   if (ramp <= 0 || !travel || !Number.isFinite(travel.expectedMinutes)) return;
   candidate.expectedMinutes = Math.min(candidateWindowMinutes, travel.expectedMinutes + ramp);
+}
+
+/**
+ * Stamp `ramp_extra_minutes` onto each stop object in place from a loaded
+ * technician ramp map.
+ */
+function annotateStopsWithRamp(stops = [], rampMap = null) {
+  for (const stop of stops) {
+    if (stop) stop.ramp_extra_minutes = rampFromMap(rampMap, stop.technician_id);
+  }
+  return stops;
+}
+
+/**
+ * Stamp one technician's normalized ramp buffer onto a list of stop rows.
+ */
+function stampRampMinutes(stops = [], ramp = 0) {
+  const normalized = normalizeRampMinutes(ramp);
+  for (const stop of stops) {
+    if (stop) stop.ramp_extra_minutes = normalized;
+  }
+  return stops;
 }
 
 /**
@@ -117,4 +140,6 @@ module.exports = {
   loadTechRampMap,
   loadRowRampMap,
   applyCandidateRampMinutes,
+  annotateStopsWithRamp,
+  stampRampMinutes,
 };
