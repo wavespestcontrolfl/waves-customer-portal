@@ -71,6 +71,10 @@ const PLANNING_MINUTES = Object.freeze({
   stingingInsect: 30,
   fleaTick: 45,
   mosquito: 30,
+  // Mosquito Misting Service Plan (30m) and Refill (20m) are routine maintenance
+  // visits, not big-job installs (Mosquito Misting System Installation stays in SIZED_JOB).
+  mistingServicePlan: 30,
+  mistingRefill: 20,
   treeShrub: 30,
 });
 
@@ -134,6 +138,20 @@ function specialtyMinutes(stop, name) {
   return null;
 }
 
+function mistingMaintenanceMinutes(stop, name) {
+  if (!/misting/.test(name) || /installation|install\b|setup|set-up|design|consult/.test(name)) return null;
+  if (/refill/.test(name)) return PLANNING_MINUTES.mistingRefill;
+  if (/service|plan|maintenance/.test(name)) {
+    // A booked service-plan visit carrying a refill add-on stores its combined
+    // duration (e.g. 30 + 20 = 50m) below the 60m legacy default; keep that
+    // explicit combined duration instead of shrinking it back to 30m.
+    const est = Number(stop?.estimated_duration_minutes) || 0;
+    if (est > PLANNING_MINUTES.mistingServicePlan && est < LEGACY_DEFAULT_MINUTES) return est;
+    return PLANNING_MINUTES.mistingServicePlan;
+  }
+  return null;
+}
+
 function tableMinutes(stop) {
   const name = String(stop.service_type || '').toLowerCase();
   // A joined label ("Quarterly Lawn Care Service + Flea Control Service")
@@ -145,6 +163,10 @@ function tableMinutes(stop) {
   if (stop.is_callback === true || /re-?service|callback/.test(name)) {
     return /lawn|turf/.test(name) ? PLANNING_MINUTES.lawnSpot : PLANNING_MINUTES.reService;
   }
+  // Routine mosquito misting maintenance (Service Plan 30m, Refill 20m) must not
+  // fall into SIZED_JOB's 60m bucket; misting installation & design visits stay sized.
+  const misting = mistingMaintenanceMinutes(stop, name);
+  if (misting != null) return misting;
   if (SIZED_JOB.test(name)) return null;
   if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name);
   if (/assessment|inspection/.test(name)) return PLANNING_MINUTES.assessment;

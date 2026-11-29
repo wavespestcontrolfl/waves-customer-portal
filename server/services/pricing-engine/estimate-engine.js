@@ -537,7 +537,7 @@ function manualOneTimeLinePrice(item = {}) {
 function isManualOneTimeDiscountEligible(item) {
   if (!item) return false;
   if (item.discountable === false || item.discount?.discountable === false) return false;
-  if (item.discountEligible === false) return false;
+  if (item.discountEligible === false || item.nonDiscountable === true) return false;
   if (item.excludedFromCoupons === true || item.excludedFromBundleDiscounts === true) return false;
   if (item.quoteRequired || item.requiresCustomQuote || item.requiresMeasurement) return false;
   return manualOneTimeLinePrice(item) > 0;

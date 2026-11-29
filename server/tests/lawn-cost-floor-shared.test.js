@@ -5,58 +5,46 @@
  * and lawn-pricing-golden-master; this pins the pure functions directly.
  */
 const {
+  LAWN_V13_WHOLE_LAWN_PER_1K_YR,
+  LAWN_V13_SPOT_RESERVE_PER_1K_VISIT,
+  LAWN_V13_ANNUAL_PER_1K_YR,
   LAWN_MATERIAL_BUDGETS,
+  MATERIAL_REFERENCE_SQFT,
   lawnMaterialBudget,
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   computeLawnCostFloor,
 } = require('@waves/lawn-cost-floor');
-const protocols = require('../config/protocols.json');
 
-function protocolMaterialBudgetAtReferenceSqft(track, protocolTier, expectedVisits) {
-  const visits = protocols.lawn[track].visits.filter((visit) => visit.tiers?.[protocolTier]);
-  const totalAtTenK = visits.reduce((sum, visit) => sum + Number(visit.material_cost || 0), 0);
-  return Math.round((totalAtTenK / visits.length) * expectedVisits * (4500 / 10000));
+function v13ExpectedReferenceBudget(visits) {
+  const per1k = LAWN_V13_WHOLE_LAWN_PER_1K_YR * (visits / 12) + LAWN_V13_SPOT_RESERVE_PER_1K_VISIT * visits;
+  return Math.ceil(per1k * (MATERIAL_REFERENCE_SQFT / 1000));
 }
 
 describe('lawnMaterialBudget', () => {
-  it('returns the track/visits budget (sun/shade is not a pricing input)', () => {
-    // 2026-07-16: budgets fund the protocol spot-treatment reserves
-    // (scheduled material + conditional_cost per tier).
-    expect(lawnMaterialBudget('st_augustine', 9)).toBe(182);
-    expect(lawnMaterialBudget('bermuda', 9)).toBe(172);
-    expect(lawnMaterialBudget('zoysia', 9)).toBe(205);
-    expect(lawnMaterialBudget('zoysia', 12)).toBe(219);
-    expect(lawnMaterialBudget('st_augustine', 6)).toBe(103);
-    expect(lawnMaterialBudget('bermuda', 6)).toBe(93);
-    expect(lawnMaterialBudget('zoysia', 6)).toBe(124);
+  it('returns the unified Lawn V13 budget ($22.87/1k/yr base + $0.75/1k/visit spot reserve = $31.87/1k/yr)', () => {
+    expect(LAWN_V13_WHOLE_LAWN_PER_1K_YR).toBe(22.87);
+    expect(LAWN_V13_SPOT_RESERVE_PER_1K_VISIT).toBe(0.75);
+    expect(LAWN_V13_ANNUAL_PER_1K_YR).toBe(31.87);
+    for (const track of ['st_augustine', 'bermuda', 'zoysia', 'bahia']) {
+      expect(lawnMaterialBudget(track, 4)).toBe(48);
+      expect(lawnMaterialBudget(track, 6)).toBe(72);
+      expect(lawnMaterialBudget(track, 9)).toBe(108);
+      expect(lawnMaterialBudget(track, 12)).toBe(144);
+    }
   });
   it('falls back to st_augustine for an unknown track', () => {
     expect(lawnMaterialBudget('made_up', 6)).toBe(LAWN_MATERIAL_BUDGETS.st_augustine[6]);
   });
 
-  it('keeps Standard material guardrails at or above the inventory-backed protocol baseline', () => {
-    expect(lawnMaterialBudget('st_augustine', 6)).toBeGreaterThanOrEqual(
-      protocolMaterialBudgetAtReferenceSqft('st_augustine', 'bronze', 6)
-    );
-    expect(lawnMaterialBudget('bermuda', 6)).toBeGreaterThanOrEqual(
-      protocolMaterialBudgetAtReferenceSqft('bermuda', 'bronze', 6)
-    );
-    expect(lawnMaterialBudget('zoysia', 6)).toBeGreaterThanOrEqual(
-      protocolMaterialBudgetAtReferenceSqft('zoysia', 'bronze', 6)
-    );
-  });
-
-  it('keeps Enhanced material guardrails at or above the inventory-backed protocol baseline', () => {
-    expect(lawnMaterialBudget('st_augustine', 9)).toBeGreaterThanOrEqual(
-      protocolMaterialBudgetAtReferenceSqft('st_augustine', 'enhanced', 9)
-    );
-    expect(lawnMaterialBudget('bermuda', 9)).toBeGreaterThanOrEqual(
-      protocolMaterialBudgetAtReferenceSqft('bermuda', 'enhanced', 9)
-    );
-    expect(lawnMaterialBudget('zoysia', 9)).toBeGreaterThanOrEqual(
-      protocolMaterialBudgetAtReferenceSqft('zoysia', 'enhanced', 9)
-    );
+  it('keeps every cadence budget at or above the Lawn V13 cost basis at 4,500 sqft', () => {
+    for (const track of ['st_augustine', 'bermuda', 'zoysia', 'bahia']) {
+      for (const visits of [4, 6, 9, 12]) {
+        expect(lawnMaterialBudget(track, visits)).toBeGreaterThanOrEqual(
+          v13ExpectedReferenceBudget(visits)
+        );
+      }
+    }
   });
 });
 

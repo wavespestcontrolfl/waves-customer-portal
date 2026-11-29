@@ -36,29 +36,40 @@ const LAWN_COST_FLOOR_DEFAULTS = {
 // Visits per sold/hidden tier.
 const LAWN_TIER_VISITS = { basic: 4, standard: 6, enhanced: 9, premium: 12 };
 
-// Annual material budgets at the 4,500 sqft reference, by track → visits.
-// Sun/shade is NOT a pricing input — every lawn prices on its track's budget.
-// 2026-07-16 (owner-approved): budgets now FUND the protocol spot-treatment
-// reserves (protocols.json conditional_cost — ¼ of gated fungicide/
-// insecticide apps, ⅛ of herbicide spot). Reserve deltas follow the same
-// cadence conversion as the scheduled materials — average the flagged
-// calendar slots of the sold cadence's protocol tier (standard→bronze,
-// enhanced→enhanced, premium→premium, basic prorates bronze; the mapping
-// pinned by waveguard-pricing-exposure PROTOCOL_TIER_BY_PRICING_TIER),
-// multiply by the SOLD visit count (4/6/9/12), ceil so the funded floor
-// always covers the audited reserve. OR-alternative branches fund the
-// MAX-cost branch (e.g. zoysia Feb Medallion-or-Velista reserves the
-// $67.50 Velista side). Reserve deltas per track at 4/6/9/12 visits:
-// st_aug 11/16/15/20, bermuda 4/6/8/11, zoysia 16/23/31/41 (large-patch
-// program dominates), bahia 7/10/12/16.
-const LAWN_MATERIAL_BUDGETS = {
-  st_augustine: { 4: 75, 6: 103, 9: 182, 12: 225 },
-  bermuda: { 4: 61, 6: 93, 9: 172, 12: 226 },
-  zoysia: { 4: 83, 6: 124, 9: 205, 12: 219 },
-  bahia: { 4: 52, 6: 78, 9: 107, 12: 131 },
-};
+// Live Lawn V13 cost basis (2026-11-28 audit): one unified V13 program for
+// every grass track — $22.87/1k/yr whole-lawn product base (12 visits) plus
+// $0.75/1k/visit spot-treatment reserve ($9.00/1k/yr at 12 visits = $31.87/1k/yr).
+// Replaces the retired July 2026 $50/1k protocols.json.lawn budgets.
+const LAWN_V13_WHOLE_LAWN_PER_1K_YR = 22.87;
+const LAWN_V13_SPOT_RESERVE_PER_1K_VISIT = 0.75;
+const LAWN_V13_ANNUAL_PER_1K_YR = Math.round((LAWN_V13_WHOLE_LAWN_PER_1K_YR + 12 * LAWN_V13_SPOT_RESERVE_PER_1K_VISIT) * 100) / 100; // 31.87
 
 const MATERIAL_REFERENCE_SQFT = 4500;
+
+// Annual material budget at the 4,500 sqft reference for `visits` visits under
+// Lawn V13 (ceil so the funded cost basis always covers the audited reserve).
+// 4→$48, 6→$72, 9→$108, 12→$144 (vs retired July $225 = $50/1k).
+function v13ReferenceBudget(visits) {
+  const wholeLawnPer1k = LAWN_V13_WHOLE_LAWN_PER_1K_YR * (visits / 12);
+  const spotReservePer1k = LAWN_V13_SPOT_RESERVE_PER_1K_VISIT * visits;
+  return Math.ceil((wholeLawnPer1k + spotReservePer1k) * (MATERIAL_REFERENCE_SQFT / 1000));
+}
+
+const LAWN_V13_TRACK_BUDGETS = {
+  4: v13ReferenceBudget(4),
+  6: v13ReferenceBudget(6),
+  9: v13ReferenceBudget(9),
+  12: v13ReferenceBudget(12),
+};
+
+// Annual material budgets at the 4,500 sqft reference, by track → visits.
+// Sun/shade is NOT a pricing input — every lawn prices on V13's unified budget.
+const LAWN_MATERIAL_BUDGETS = {
+  st_augustine: { ...LAWN_V13_TRACK_BUDGETS },
+  bermuda: { ...LAWN_V13_TRACK_BUDGETS },
+  zoysia: { ...LAWN_V13_TRACK_BUDGETS },
+  bahia: { ...LAWN_V13_TRACK_BUDGETS },
+};
 
 // Annual material budget (at the reference sqft) for a track/visits combo.
 function lawnMaterialBudget(track, visits) {
@@ -134,6 +145,9 @@ function computeLawnCostFloor({
 module.exports = {
   LAWN_COST_FLOOR_DEFAULTS,
   LAWN_TIER_VISITS,
+  LAWN_V13_WHOLE_LAWN_PER_1K_YR,
+  LAWN_V13_SPOT_RESERVE_PER_1K_VISIT,
+  LAWN_V13_ANNUAL_PER_1K_YR,
   LAWN_MATERIAL_BUDGETS,
   MATERIAL_REFERENCE_SQFT,
   lawnMaterialBudget,

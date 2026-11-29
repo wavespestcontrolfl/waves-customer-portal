@@ -826,7 +826,8 @@ function protocolFor(line) {
   const map = SERVICE_MAP[line.serviceKey];
   const serviceType = map?.serviceTypes?.[0] || line.label;
   try {
-    const protocols = require('../config/protocols.json');
+    const { lawnProtocols } = require('./lawn-program');
+    const protocols = { ...require('../config/protocols.json'), lawn: lawnProtocols() };
     const match = matchServiceProtocol(protocols, serviceType);
     return {
       serviceType,

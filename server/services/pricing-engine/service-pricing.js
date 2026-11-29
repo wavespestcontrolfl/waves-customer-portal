@@ -4985,10 +4985,7 @@ function priceMosquito(property, options = {}) {
   const treatableThousands = Math.max(1, areaResolution.mosquitoTreatableSqFt / 1000);
   const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const usesPrecisionAdulticide = false;
-  const adulticideCost = usesPrecisionAdulticide
-    ? (usage.scionBaseOz + usage.scionOzPer1000 * treatableThousands) * costs.scionOz
-    : Math.max(usage.bifenthrinBaseOz, usage.bifenthrinOzPer1000 * treatableThousands) * costs.bifenthrinOz;
+  const adulticideCost = Math.max(usage.bifenthrinBaseOz, usage.bifenthrinOzPer1000 * treatableThousands) * costs.bifenthrinOz;
   const igrCost = usage.tekkoProOz * costs.tekkoProOz;
   const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
@@ -5082,7 +5079,7 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: usesPrecisionAdulticide ? 'Gamma-cyhalothrin' : 'Bifenthrin',
+      adulticide: 'Bifenthrin',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
@@ -7903,9 +7900,13 @@ function pricePreSlabTermiticide(input, options = {}) {
     'customFloorAfterVolumeDiscount',
     contextualMinimum.floor,
   );
+  const volumeTierApplied = volumeResolution.volumeDiscount !== 'none' && volumeDiscountMultiplier < 1;
   const baseResult = {
     service: 'pre_slab_termiticide',
     legacyService: productResolution.productKey === 'termidor_sc' ? 'pre_slab_termidor' : null,
+    // Builder volume tiers (5+ / 10+) already carry a negotiated volume discount;
+    // block manual/custom discounts from stacking on top of the volume tier.
+    ...(volumeTierApplied ? { discountable: false, discountEligible: false, nonDiscountable: true } : {}),
     productKey: productResolution.productKey,
     requestedProductKey: productResolution.requestedProductKey,
     productLabel: product.label,
