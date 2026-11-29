@@ -460,9 +460,17 @@ function collectPatternIdentifiers(pattern, out = []) {
 
 function findBindingScope(scopes, name) {
   for (let i = scopes.length - 1; i >= 0; i -= 1) {
-    if (scopes[i].rawResponses.has(name) || scopes[i].rawContentArrays.has(name)) return scopes[i];
+    const s = scopes[i];
+    if (s.rawResponses.has(name) || s.rawContentArrays.has(name) || s.localFns.has(name)) return s;
   }
   return scopes[scopes.length - 1];
+}
+
+function lookupLocalFn(scopes, name) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].localFns.has(name)) return scopes[i].localFns.get(name);
+  }
+  return null;
 }
 
 function lookupScopeFlag(scopes, kind, name) {
@@ -507,14 +515,35 @@ function isRawContentExpr(expr, scopes, hasAnthropicSignal) {
 }
 
 function newAnthropicScope() {
-  return { rawResponses: new Map(), rawContentArrays: new Map() };
+  return { rawResponses: new Map(), rawContentArrays: new Map(), localFns: new Map() };
 }
 
 function bindPatternClean(pattern, scope) {
   for (const name of collectPatternIdentifiers(pattern)) {
     scope.rawResponses.set(name, false);
     scope.rawContentArrays.set(name, false);
+    scope.localFns.set(name, null);
   }
+}
+
+function hoistBlockFunctions(stmts, scope) {
+  for (const stmt of stmts || []) {
+    if (stmt?.type !== 'FunctionDeclaration' || !stmt.id?.name) continue;
+    scope.localFns.set(stmt.id.name, stmt);
+    scope.rawResponses.set(stmt.id.name, false);
+    scope.rawContentArrays.set(stmt.id.name, false);
+  }
+}
+
+function markHelperChecked(cacheMap, fnNode, sig) {
+  let seen = cacheMap.get(fnNode);
+  if (!seen) {
+    seen = new Set();
+    cacheMap.set(fnNode, seen);
+  }
+  if (seen.has(sig)) return true;
+  seen.add(sig);
+  return false;
 }
 
 function recordObjectPatternContent(pattern, scopesOrScope, useOwners, recordHit, node) {
@@ -542,24 +571,18 @@ function recordRawContentBinding(decl, cur, { isRawResp, isRawContent, isObjFrom
   }
 }
 
-function applyObjectPatternAssign(pattern, isRawResp, scopes, recordHit, node) {
+function clearAssignedPattern(pattern, scopes) {
   for (const name of collectPatternIdentifiers(pattern)) {
     const owner = findBindingScope(scopes, name);
     owner.rawResponses.set(name, false);
     owner.rawContentArrays.set(name, false);
+    owner.localFns.set(name, null);
   }
-  if (isRawResp) recordObjectPatternContent(pattern, scopes, true, recordHit, node);
 }
 
-function collectLocalFunctions(ast) {
-  const fns = new Map();
-  walkAst(ast.program, (node) => {
-    if (node.type === 'FunctionDeclaration' && node.id?.name) fns.set(node.id.name, node);
-    else if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(node.init?.type)) {
-      fns.set(node.id.name, node.init);
-    }
-  });
-  return fns;
+function applyObjectPatternAssign(pattern, isRawResp, scopes, recordHit, node) {
+  clearAssignedPattern(pattern, scopes);
+  if (isRawResp) recordObjectPatternContent(pattern, scopes, true, recordHit, node);
 }
 
 const SCOPE_BLOCK_TYPES = new Set(['BlockStatement', 'CatchClause']);
@@ -572,6 +595,7 @@ function cloneScopes(stack) {
   return stack.map((s) => ({
     rawResponses: new Map(s.rawResponses),
     rawContentArrays: new Map(s.rawContentArrays),
+    localFns: new Map(s.localFns),
   }));
 }
 
@@ -581,14 +605,44 @@ function mergeScopeMaps(dst, src) {
   }
 }
 
+function mergeFnMaps(dst, src) {
+  for (const [k, v] of src.entries()) {
+    if (!dst.has(k)) dst.set(k, v);
+  }
+}
+
 function joinScopes(a, b) {
   const out = cloneScopes(a);
   const count = Math.min(out.length, b.length);
   for (let i = 0; i < count; i += 1) {
     mergeScopeMaps(out[i].rawResponses, b[i].rawResponses);
     mergeScopeMaps(out[i].rawContentArrays, b[i].rawContentArrays);
+    mergeFnMaps(out[i].localFns, b[i].localFns);
   }
   return out;
+}
+
+function joinOptionalScopes(a, b) {
+  if (a && b) return joinScopes(a, b);
+  return a || b || null;
+}
+
+function combineBranches(a, b) {
+  if (a.terminated && b.terminated) return { scopes: a.scopes, terminated: true };
+  if (a.terminated) return { scopes: b.scopes, terminated: false };
+  if (b.terminated) return { scopes: a.scopes, terminated: false };
+  return { scopes: joinScopes(a.scopes, b.scopes), terminated: false };
+}
+
+function findJumpTarget(targets, labelName, loopsOnly) {
+  for (let i = targets.length - 1; i >= 0; i -= 1) {
+    const t = targets[i];
+    if (loopsOnly && t.kind !== 'loop') continue;
+    if (labelName && t.label !== labelName) continue;
+    if (!labelName && t.kind === 'block') continue;
+    return t;
+  }
+  return null;
 }
 
 function mapsEqual(a, b) {
@@ -609,29 +663,6 @@ function scopesEqual(a, b) {
   return true;
 }
 
-function hasUnnestedBreak(node) {
-  let found = false;
-  walkAst(node, (inner) => {
-    if (found) return false;
-    if (inner !== node && (inner.type === 'SwitchStatement' || inner.type === 'DoWhileStatement' || LOOP_NODE_TYPES.has(inner.type) || FUNC_NODE_TYPES.has(inner.type))) {
-      return false;
-    }
-    if (inner.type === 'BreakStatement') { found = true; return false; }
-    return undefined;
-  });
-  return found;
-}
-
-function stmtAlwaysExits(node) {
-  if (!node) return false;
-  if (node.type === 'ReturnStatement' || node.type === 'ThrowStatement') return true;
-  if (node.type === 'BlockStatement') return (node.body || []).some(stmtAlwaysExits);
-  if (node.type === 'IfStatement') {
-    return Boolean(node.alternate) && stmtAlwaysExits(node.consequent) && stmtAlwaysExits(node.alternate);
-  }
-  return false;
-}
-
 // Origin-tracked lexical rule: tracks raw Anthropic SDK responses
 // (messages.create, messages.stream, finalMessage, createIbMessage, and
 // ledgerCall wrappers around them) and flags blind `content[0]` indexing or
@@ -645,9 +676,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   const hasAnthropicSignal = ANTHROPIC_FILE_SIGNAL_RX.test(src);
   if (!astHasRawAnthropicCall(ast, src)) return [];
 
-  const localFns = collectLocalFunctions(ast);
-  const checkedHelperArgs = new Set();
+  const checkedHelperArgs = new Map();
   let scopes = [newAnthropicScope()];
+  let terminated = false;
+  let breakTargets = [];
+  let tryThrowStack = [];
+  let pendingLabel = null;
   const hits = [];
   const seenLines = new Set();
 
@@ -656,6 +690,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (seenLines.has(line)) return;
     seenLines.add(line);
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  };
+
+  const recordPossibleThrow = () => {
+    if (!tryThrowStack.length) return;
+    const top = tryThrowStack[tryThrowStack.length - 1];
+    top.state = joinScopes(top.state, scopes.slice(0, top.baseLen));
   };
 
   const visitChildren = (node) => {
@@ -668,14 +708,42 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     }
   };
 
-  const walkInScopes = (node, startScopes) => {
-    const saved = scopes;
+  const walkWithStatus = (node, startScopes) => {
+    const savedScopes = scopes;
+    const savedTerm = terminated;
     scopes = startScopes;
+    terminated = false;
     try {
       walk(node);
-      return scopes;
+      return { scopes, terminated };
     } finally {
-      scopes = saved;
+      scopes = savedScopes;
+      terminated = savedTerm;
+    }
+  };
+
+  const walkInScopes = (node, startScopes) => walkWithStatus(node, startScopes).scopes;
+
+  const runIsolatedFnBody = (fnScopes, setupParams, body) => {
+    const savedScopes = scopes;
+    const savedTerm = terminated;
+    const savedBreaks = breakTargets;
+    const savedTry = tryThrowStack;
+    const savedLabel = pendingLabel;
+    scopes = fnScopes;
+    terminated = false;
+    breakTargets = [];
+    tryThrowStack = [];
+    pendingLabel = null;
+    try {
+      if (setupParams) setupParams();
+      walk(body);
+    } finally {
+      scopes = savedScopes;
+      terminated = savedTerm;
+      breakTargets = savedBreaks;
+      tryThrowStack = savedTry;
+      pendingLabel = savedLabel;
     }
   };
 
@@ -692,14 +760,18 @@ function checkBlindAnthropicContentZero(file, src, ast) {
         isObjFromRaw: decl.id?.type === 'ObjectPattern' && isRawResponseExpr(decl.init, scopes, hasAnthropicSignal),
       };
       bindPatternClean(decl.id, cur);
+      if (decl.id?.type === 'Identifier' && FUNC_NODE_TYPES.has(decl.init?.type)) {
+        cur.localFns.set(decl.id.name, decl.init);
+      }
       recordRawContentBinding(decl, cur, flags, recordHit);
       walk(decl.id);
+      recordPossibleThrow();
     }
   };
 
   const walkHelperCall = (callNode) => {
     if (callNode.callee?.type !== 'Identifier') return;
-    const fnNode = localFns.get(callNode.callee.name);
+    const fnNode = lookupLocalFn(scopes, callNode.callee.name);
     if (!fnNode) return;
     const tainted = [];
     (callNode.arguments || []).forEach((arg, idx) => {
@@ -709,70 +781,84 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       else if (isRawContentExpr(arg, scopes, hasAnthropicSignal)) tainted.push({ name: param.name, kind: 'rawContentArrays' });
     });
     if (!tainted.length) return;
-    const key = `${callNode.callee.name}:${tainted.map((t) => `${t.name}=${t.kind}`).join(',')}`;
-    if (checkedHelperArgs.has(key)) return;
-    checkedHelperArgs.add(key);
+    const sig = tainted.map((t) => `${t.name}=${t.kind}`).join(',');
+    if (markHelperChecked(checkedHelperArgs, fnNode, sig)) return;
     const isolated = cloneScopes(scopes);
     const fnScope = newAnthropicScope();
     isolated.push(fnScope);
     for (const p of (fnNode.params || [])) bindPatternClean(p, fnScope);
     for (const t of tainted) fnScope[t.kind].set(t.name, true);
-    walkInScopes(fnNode.body, isolated);
+    runIsolatedFnBody(isolated, null, fnNode.body);
   };
 
   const walkFunction = (node) => {
-    if (node.type === 'FunctionDeclaration' && node.id?.name) bindPatternClean(node.id, scopes[scopes.length - 1]);
+    if (node.type === 'FunctionDeclaration' && node.id?.name) {
+      const cur = scopes[scopes.length - 1];
+      bindPatternClean(node.id, cur);
+      cur.localFns.set(node.id.name, node);
+    }
     const isolated = cloneScopes(scopes);
     const fnScope = newAnthropicScope();
     isolated.push(fnScope);
-    const saved = scopes;
-    scopes = isolated;
-    try {
+    const bindParams = () => {
       for (const param of (node.params || [])) {
         bindPatternClean(param, fnScope);
         walk(param);
       }
-      walk(node.body);
-    } finally {
-      scopes = saved;
-    }
+    };
+    runIsolatedFnBody(isolated, bindParams, node.body);
   };
 
   const walkScopeBlock = (node) => {
-    scopes.push(newAnthropicScope());
-    if (node.type === 'CatchClause' && node.param) bindPatternClean(node.param, scopes[scopes.length - 1]);
-    visitChildren(node);
-    scopes.pop();
+    const scope = newAnthropicScope();
+    scopes.push(scope);
+    try {
+      if (node.type === 'CatchClause') {
+        if (node.param) bindPatternClean(node.param, scope);
+        walk(node.body);
+        return;
+      }
+      hoistBlockFunctions(node.body, scope);
+      for (const stmt of node.body || []) {
+        walk(stmt);
+        if (terminated) break;
+      }
+    } finally {
+      scopes.pop();
+    }
+  };
+
+  const walkLogicalAssignment = (node) => {
+    const before = cloneScopes(scopes);
+    const rightScopes = walkInScopes(node.right, cloneScopes(before));
+    scopes = joinScopes(before, rightScopes);
+    if (node.left?.type === 'Identifier') {
+      const targetScope = findBindingScope(scopes, node.left.name);
+      if (isRawResponseExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawResponses.set(node.left.name, true);
+      if (isRawContentExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawContentArrays.set(node.left.name, true);
+    } else if (node.left) {
+      walk(node.left);
+    }
+    recordPossibleThrow();
   };
 
   const walkAssignment = (node) => {
     if (node.operator === '&&=' || node.operator === '||=' || node.operator === '??=') {
-      const before = cloneScopes(scopes);
-      const rightScopes = walkInScopes(node.right, cloneScopes(before));
-      scopes = joinScopes(before, rightScopes);
-      if (node.left?.type === 'Identifier') {
-        const targetScope = findBindingScope(scopes, node.left.name);
-        if (isRawResponseExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawResponses.set(node.left.name, true);
-        if (isRawContentExpr(node.right, rightScopes, hasAnthropicSignal)) targetScope.rawContentArrays.set(node.left.name, true);
-      } else if (node.left) {
-        walk(node.left);
-      }
+      walkLogicalAssignment(node);
       return;
     }
     walk(node.right);
     if (node.left?.type === 'ObjectPattern') {
       applyObjectPatternAssign(node.left, isRawResponseExpr(node.right, scopes, hasAnthropicSignal), scopes, recordHit, node);
       walk(node.left);
+      recordPossibleThrow();
       return;
     }
     if (node.left?.type === 'ArrayPattern') {
       if (node.left.elements?.[0] && isRawContentExpr(node.right, scopes, hasAnthropicSignal)) recordHit(node);
-      for (const name of collectPatternIdentifiers(node.left)) {
-        const owner = findBindingScope(scopes, name);
-        owner.rawResponses.set(name, false);
-        owner.rawContentArrays.set(name, false);
-      }
+      clearAssignedPattern(node.left, scopes);
       walk(node.left);
+      recordPossibleThrow();
       return;
     }
     if (node.left?.type !== 'Identifier') {
@@ -780,23 +866,21 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       return;
     }
     const targetScope = findBindingScope(scopes, node.left.name);
-    const isRawResp = isRawResponseExpr(node.right, scopes, hasAnthropicSignal);
-    const isRawContent = isRawContentExpr(node.right, scopes, hasAnthropicSignal);
-    targetScope.rawResponses.set(node.left.name, isRawResp);
-    targetScope.rawContentArrays.set(node.left.name, isRawContent);
+    targetScope.rawResponses.set(node.left.name, isRawResponseExpr(node.right, scopes, hasAnthropicSignal));
+    targetScope.rawContentArrays.set(node.left.name, isRawContentExpr(node.right, scopes, hasAnthropicSignal));
+    if (FUNC_NODE_TYPES.has(node.right?.type)) targetScope.localFns.set(node.left.name, node.right);
+    else if (node.operator === '=') targetScope.localFns.set(node.left.name, null);
+    recordPossibleThrow();
   };
 
   const walkIf = (node) => {
     walk(node.test);
     const before = cloneScopes(scopes);
-    const cons = walkInScopes(node.consequent, cloneScopes(before));
-    const alt = node.alternate ? walkInScopes(node.alternate, cloneScopes(before)) : before;
-    const isIfStmt = node.type === 'IfStatement';
-    const consExits = isIfStmt && stmtAlwaysExits(node.consequent);
-    const altExits = isIfStmt && Boolean(node.alternate) && stmtAlwaysExits(node.alternate);
-    if (consExits && !altExits) scopes = alt;
-    else if (altExits && !consExits) scopes = cons;
-    else scopes = joinScopes(cons, alt);
+    const cons = walkWithStatus(node.consequent, cloneScopes(before));
+    const alt = node.alternate ? walkWithStatus(node.alternate, cloneScopes(before)) : { scopes: before, terminated: false };
+    const comb = combineBranches(cons, alt);
+    scopes = comb.scopes;
+    terminated = comb.terminated;
   };
 
   const walkLogical = (node) => {
@@ -806,97 +890,161 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     scopes = joinScopes(before, right);
   };
 
-  const walkTry = (node) => {
-    const before = cloneScopes(scopes);
-    const tryOut = walkInScopes(node.block, cloneScopes(before));
-    const tryExits = stmtAlwaysExits(node.block);
-    if (node.handler) {
-      const catchOut = walkInScopes(node.handler, joinScopes(before, tryOut));
-      const catchExits = stmtAlwaysExits(node.handler.body);
-      if (catchExits && !tryExits) scopes = tryOut;
-      else if (tryExits && !catchExits) scopes = catchOut;
-      else scopes = joinScopes(tryOut, catchOut);
-    } else {
-      scopes = tryOut;
-    }
-    if (node.finalizer) walk(node.finalizer);
+  const walkBreak = (node) => {
+    const target = findJumpTarget(breakTargets, node.label?.name || null, false);
+    if (target) target.breaks = joinOptionalScopes(target.breaks, cloneScopes(scopes.slice(0, target.baseLen)));
+    terminated = true;
   };
 
-  const runLoopIteration = (node, startScopes) => {
-    let cur = walkInScopes(node.body, startScopes);
-    if (node.update) cur = walkInScopes(node.update, cur);
-    if (node.test) cur = walkInScopes(node.test, cur);
-    return cur;
+  const walkContinue = (node) => {
+    const target = findJumpTarget(breakTargets, node.label?.name || null, true);
+    if (target) target.continues = joinOptionalScopes(target.continues, cloneScopes(scopes.slice(0, target.baseLen)));
+    terminated = true;
+  };
+
+  const walkReturnOrThrow = (node) => {
+    if (node.argument) walk(node.argument);
+    if (node.type === 'ThrowStatement') recordPossibleThrow();
+    terminated = true;
+  };
+
+  const walkLabeled = (node) => {
+    const labelName = node.label?.name || null;
+    const isLoopOrSwitch = node.body?.type === 'DoWhileStatement' || node.body?.type === 'SwitchStatement' || LOOP_NODE_TYPES.has(node.body?.type);
+    if (isLoopOrSwitch) {
+      const prev = pendingLabel;
+      pendingLabel = labelName;
+      try { walk(node.body); } finally { pendingLabel = prev; }
+      return;
+    }
+    const target = { kind: 'block', label: labelName, baseLen: scopes.length, breaks: null, continues: null };
+    breakTargets.push(target);
+    try {
+      walk(node.body);
+    } finally {
+      breakTargets.pop();
+    }
+    const norm = terminated ? null : scopes;
+    const merged = joinOptionalScopes(norm, target.breaks);
+    if (merged) { scopes = merged; terminated = false; }
+  };
+
+  const walkTry = (node) => {
+    const before = cloneScopes(scopes);
+    const throwEntry = { baseLen: before.length, state: cloneScopes(before) };
+    tryThrowStack.push(throwEntry);
+    let tryRes;
+    try {
+      tryRes = walkWithStatus(node.block, cloneScopes(before));
+    } finally {
+      tryThrowStack.pop();
+    }
+    if (node.handler) {
+      const catchIn = tryRes.terminated ? cloneScopes(throwEntry.state) : joinScopes(throwEntry.state, tryRes.scopes);
+      const catchRes = walkWithStatus(node.handler, catchIn);
+      const comb = combineBranches(tryRes, catchRes);
+      scopes = comb.scopes;
+      terminated = comb.terminated;
+    } else {
+      if (tryThrowStack.length) {
+        const outerTop = tryThrowStack[tryThrowStack.length - 1];
+        outerTop.state = joinScopes(outerTop.state, throwEntry.state.slice(0, outerTop.baseLen));
+      }
+      scopes = tryRes.scopes;
+      terminated = tryRes.terminated;
+    }
+    if (node.finalizer) {
+      if (!terminated) {
+        const finRes = walkWithStatus(node.finalizer, scopes);
+        scopes = finRes.scopes;
+        terminated = finRes.terminated;
+      } else {
+        walkWithStatus(node.finalizer, joinScopes(throwEntry.state, scopes));
+      }
+    }
+  };
+
+  const runLoopPasses = (node, hasZeroIterExit, label) => {
+    let loopHead = cloneScopes(scopes);
+    let exitState = hasZeroIterExit ? cloneScopes(scopes) : null;
+    for (let pass = 0; pass < 4; pass += 1) {
+      const target = { kind: 'loop', label, baseLen: loopHead.length, breaks: null, continues: null };
+      breakTargets.push(target);
+      let bodyRes;
+      try {
+        bodyRes = walkWithStatus(node.body, cloneScopes(loopHead));
+      } finally {
+        breakTargets.pop();
+      }
+      exitState = joinOptionalScopes(exitState, target.breaks);
+      let stepState = joinOptionalScopes(bodyRes.terminated ? null : bodyRes.scopes, target.continues);
+      if (!stepState) break;
+      if (node.update) stepState = walkInScopes(node.update, stepState);
+      if (node.test) stepState = walkInScopes(node.test, stepState);
+      exitState = joinOptionalScopes(exitState, stepState);
+      const nextHead = joinScopes(loopHead, stepState);
+      if (scopesEqual(loopHead, nextHead)) break;
+      loopHead = nextHead;
+    }
+    return exitState;
   };
 
   const walkLoop = (node) => {
+    const label = pendingLabel;
+    pendingLabel = null;
     const hasLoopScope = node.type !== 'WhileStatement';
     if (hasLoopScope) scopes.push(newAnthropicScope());
-    for (const part of [node.init, node.right, node.left, node.test]) {
-      if (part) walk(part);
+    try {
+      for (const part of [node.init, node.right, node.left, node.test]) {
+        if (part) walk(part);
+      }
+      scopes = runLoopPasses(node, true, label);
+      terminated = false;
+    } finally {
+      if (hasLoopScope) scopes.pop();
     }
-    let carried = cloneScopes(scopes);
-    for (let pass = 0; pass < 3; pass += 1) {
-      const iterOut = runLoopIteration(node, cloneScopes(carried));
-      const next = joinScopes(carried, iterOut);
-      if (scopesEqual(carried, next)) break;
-      carried = next;
-    }
-    scopes = carried;
-    if (hasLoopScope) scopes.pop();
   };
 
   const walkDoWhile = (node) => {
-    let carried = walkInScopes(node.body, cloneScopes(scopes));
-    if (node.test) carried = walkInScopes(node.test, carried);
-    for (let pass = 0; pass < 2; pass += 1) {
-      let iterOut = walkInScopes(node.body, cloneScopes(carried));
-      if (node.test) iterOut = walkInScopes(node.test, iterOut);
-      const next = joinScopes(carried, iterOut);
-      if (scopesEqual(carried, next)) break;
-      carried = next;
-    }
-    scopes = carried;
+    const label = pendingLabel;
+    pendingLabel = null;
+    const exitState = runLoopPasses(node, false, label);
+    if (exitState) { scopes = exitState; terminated = false; }
+    else terminated = true;
   };
 
   const runSwitchCase = (stmts, startScopes) => {
-    const saved = scopes;
-    scopes = startScopes;
-    let outcome = 'fallthrough';
-    let nestedBreaks = null;
-    try {
-      for (const stmt of stmts || []) {
-        if (stmt.type === 'BreakStatement') { outcome = 'break'; break; }
-        walk(stmt);
-        if (hasUnnestedBreak(stmt)) {
-          const snap = cloneScopes(scopes);
-          nestedBreaks = nestedBreaks ? joinScopes(nestedBreaks, snap) : snap;
-        }
-        if (stmtAlwaysExits(stmt)) { outcome = 'exit'; break; }
-      }
-      return { out: scopes, outcome, nestedBreaks };
-    } finally {
-      scopes = saved;
-    }
+    const caseScope = newAnthropicScope();
+    const withCase = [...startScopes, caseScope];
+    hoistBlockFunctions(stmts, caseScope);
+    return walkWithStatus({ type: 'BlockStatement', body: stmts || [] }, withCase);
   };
 
   const walkSwitch = (node) => {
+    const label = pendingLabel;
+    pendingLabel = null;
     walk(node.discriminant);
     const before = cloneScopes(scopes);
     const cases = node.cases || [];
     const hasDefault = cases.some((c) => !c.test);
-    let merged = hasDefault ? null : cloneScopes(before);
+    const target = { kind: 'switch', label, baseLen: before.length, breaks: null, continues: null };
     let fallthrough = null;
-    for (const c of cases) {
-      if (c.test) walkInScopes(c.test, cloneScopes(before));
-      const start = fallthrough ? joinScopes(before, fallthrough) : cloneScopes(before);
-      const { out, outcome, nestedBreaks } = runSwitchCase(c.consequent, start);
-      if (nestedBreaks) merged = merged ? joinScopes(merged, nestedBreaks) : nestedBreaks;
-      if (outcome === 'break') merged = merged ? joinScopes(merged, out) : out;
-      fallthrough = outcome === 'fallthrough' ? out : null;
+    breakTargets.push(target);
+    try {
+      for (const c of cases) {
+        if (c.test) walkInScopes(c.test, cloneScopes(before));
+        const start = fallthrough ? joinScopes(before, fallthrough) : cloneScopes(before);
+        const res = runSwitchCase(c.consequent, start);
+        fallthrough = res.terminated ? null : res.scopes.slice(0, before.length);
+      }
+    } finally {
+      breakTargets.pop();
     }
-    if (fallthrough) merged = merged ? joinScopes(merged, fallthrough) : fallthrough;
-    if (merged) scopes = merged;
+    let merged = hasDefault ? null : cloneScopes(before);
+    merged = joinOptionalScopes(merged, target.breaks);
+    merged = joinOptionalScopes(merged, fallthrough);
+    if (merged) { scopes = merged; terminated = false; }
+    else terminated = true;
   };
 
   const nodeHandlers = {
@@ -908,6 +1056,11 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     TryStatement: walkTry,
     DoWhileStatement: walkDoWhile,
     SwitchStatement: walkSwitch,
+    BreakStatement: walkBreak,
+    ContinueStatement: walkContinue,
+    ReturnStatement: walkReturnOrThrow,
+    ThrowStatement: walkReturnOrThrow,
+    LabeledStatement: walkLabeled,
   };
 
   const walk = (node) => {
@@ -922,6 +1075,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     visitChildren(node);
   };
 
+  hoistBlockFunctions(ast.program.body, scopes[0]);
   walk(ast.program);
   return hits;
 }

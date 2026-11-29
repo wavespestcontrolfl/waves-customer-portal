@@ -621,6 +621,148 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Exception path inside try preserves intermediate raw origin for empty catch.
+      expect(ruleIds('server/services/try-intermediate-throw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage, stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, doSomething) {
+          let response = await createDeepMessage(client, {});
+          try {
+            response = await client.messages.create({ model: 'x', messages: [] });
+            await doSomething();
+            response = stripThinkingBlocks(response);
+          } catch (e) {}
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Same try block passes when catch returns cleanly.
+      expect(ruleIds('server/services/try-intermediate-catch-return.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage, stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, doSomething) {
+          let response = await createDeepMessage(client, {});
+          try {
+            response = await client.messages.create({ model: 'x', messages: [] });
+            await doSomething();
+            response = stripThinkingBlocks(response);
+          } catch (e) {
+            return null;
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // Loop break/continue before normalization preserves raw origin after loop exit.
+      expect(ruleIds('server/services/do-while-break-before-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, stop, cond) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          do {
+            if (stop) break;
+            response = stripThinkingBlocks(response);
+          } while (cond);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/do-while-continue-before-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, stop, cond) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          do {
+            if (stop) continue;
+            response = stripThinkingBlocks(response);
+          } while (cond);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/while-break-before-norm.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, cond, stop) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          while (cond) {
+            if (stop) break;
+            response = stripThinkingBlocks(response);
+          }
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/do-while-safe-break.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client, stop, cond) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          do {
+            response = stripThinkingBlocks(response);
+            if (stop) break;
+          } while (cond);
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // Lexical helper resolution isolates same-named helpers across enclosing functions.
+      expect(ruleIds('server/services/helper-lexical-unsafe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText } = require('./llm/call');
+        async function run(client) {
+          function read(resp) {
+            return resp.content[0].text;
+          }
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return read(response);
+        }
+        function other() {
+          function read(resp) {
+            return anthropicText(resp);
+          }
+          return read;
+        }
+        module.exports = { run, other };
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/helper-lexical-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { anthropicText } = require('./llm/call');
+        async function run(client) {
+          function read(resp) {
+            return anthropicText(resp);
+          }
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return read(response);
+        }
+        function other() {
+          function read(resp) {
+            return resp.content[0].text;
+          }
+          return read;
+        }
+        module.exports = { run, other };
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/helper-lexical-hoisted.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await client.messages.create({ model: 'x', messages: [] });
+          return read(response);
+          function read(resp) {
+            return resp.content[0].text;
+          }
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
