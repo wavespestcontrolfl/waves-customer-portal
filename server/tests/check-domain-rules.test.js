@@ -1524,6 +1524,43 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/chained-assignment-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let raw;
+          const response = (raw = await client.messages.create({ model: 'x', messages: [] }));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/chained-assignment-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let raw;
+          const response = (raw = stripThinkingBlocks(await client.messages.create({ model: 'x', messages: [] })));
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/alias-preserves-lexical-env.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          let response;
+          function read() { return response.content[0].text; }
+          response = await client.messages.create({ model: 'x', messages: [] });
+          {
+            const response = createDeepMessage({});
+            const alias = read;
+            return alias();
+          }
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -1906,6 +1943,23 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           }
         }
         module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-chained-assignment.js', `
+        let rawSched;
+        const sched = (rawSched = require('node-cron').schedule);
+        sched('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-alias-lexical-env.js', `
+        let schedule;
+        function trigger() { schedule('0 8 * * *', () => {}); }
+        ({ schedule } = require('node-cron'));
+        {
+          const schedule = () => {};
+          const alias = trigger;
+          alias();
+        }
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
