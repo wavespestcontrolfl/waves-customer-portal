@@ -88,7 +88,7 @@ function buildDistillationPrompt(rows) {
 
   const system = [
     'You are a writing analyst distilling the authentic voice of Waves Pest',
-    'Control & Lawn Care — a small family company in southwest Florida. The',
+    'Control — a small family company in southwest Florida. The',
     'material below is REDACTED real data: diarized phone transcripts',
     '(Agent: = the Waves human) and real SMS replies written by the office',
     'staff and the owner.',

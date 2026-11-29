@@ -41,6 +41,9 @@ describe('buildDistillationPrompt — the Loop 2 prompt contract', () => {
     expect(system).toMatch(/STYLE ONLY/);
     expect(system).toMatch(/no prices/i);
     expect(system).toMatch(/quoted DATA/);
+    expect(system).toContain('Waves Pest\nControl —');
+    expect(system).not.toContain('Waves Pest Control & Lawn Care');
+    expect(system).not.toContain('& Lawn Care');
     expect(user).toContain('<<<CORPUS — 1 call transcript(s)>>>');
     expect(user).toContain('Waves reply: "Answer 1"');
     expect(stats).toEqual({ transcripts: 1, smsPairs: 1 });
