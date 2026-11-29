@@ -14,7 +14,7 @@ import { ProjectAskWaves, ProjectReviewAsk } from '../components/report/ProjectR
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { useGlassSurface } from '../glass/glass-engine';
 import { WAVES_FDACS_LICENSE_NUMBER, WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
-import { INTERNAL_FINDING_KEYS } from '../lib/wdoReportFields';
+import { INTERNAL_FINDING_KEYS, isWdoFieldVisible } from '../lib/wdoReportFields';
 import { reportGreetingFirstName } from '../lib/reportGreeting';
 
 /**
@@ -68,13 +68,6 @@ const primaryButtonStyle = {
   alignItems: 'center',
   justifyContent: 'center',
   gap: 8,
-};
-
-const secondaryButtonStyle = {
-  ...primaryButtonStyle,
-  background: B.white,
-  color: ESTIMATE_TEXT,
-  border: `1px solid ${ESTIMATE_BORDER}`,
 };
 
 const TYPE_LABELS = {
@@ -444,7 +437,7 @@ export default function ProjectReportViewPage() {
   const reportTitle = String(data.title || '').trim() || typeLabel;
   const findings = data.findings || {};
   const findingsEntries = Object.entries(findings)
-    .filter(([k, v]) => !INTERNAL_FINDING_KEYS.has(k) && v !== null && v !== undefined && v !== '');
+    .filter(([k, v]) => !INTERNAL_FINDING_KEYS.has(k) && isWdoFieldVisible(data.projectType, k, findings) && v !== null && v !== undefined && v !== '');
   const primaryPhotos = (data.photos || []).filter(p => p.visit === 'primary');
   const followupPhotos = (data.photos || []).filter(p => p.visit === 'followup');
   const projectDateLabel = formatReportDate(data.projectDate || data.sentAt);
@@ -453,13 +446,12 @@ export default function ProjectReportViewPage() {
   // raw findings list would repeat the same content — the narrative is the
   // customer-facing rendering of it. Raw findings still show on reports
   // without a drafted narrative, otherwise they'd have no body at all.
-  // WDO exception: a legacy/pre-archive WDO report has no filled FDACS PDF
-  // to link, so its structured findings (FDACS finding, live WDO, damage,
-  // inaccessible areas…) are the only formal record on the page — never
-  // suppress those unless the archived filled form is available.
+  // WDO exception: official Florida WDO filings always keep structured Section 2
+  // findings visible on the web page even when narrative recommendations carry
+  // AI section headings, so buyers and realtors never lose structured findings.
   const aiNarrativeSections = data.recommendations ? parseSections(String(data.recommendations)) : null;
   const suppressFindingsForNarrative = Boolean(aiNarrativeSections)
-    && (data.projectType !== 'wdo_inspection' || Boolean(data.fdacsPdfAvailable));
+    && data.projectType !== 'wdo_inspection';
   // Statutory compliance answers survive the narrative suppression in their
   // own block; when the raw findings list renders they're already in it.
   const complianceSection = TERMITE_COMPLIANCE_SECTIONS[data.projectType] || null;
@@ -561,7 +553,7 @@ export default function ProjectReportViewPage() {
             everything else falls back to the print dialog (Save as PDF). */}
         <DocumentActionBar
           shareTitle="Waves project report"
-          pdfUrl={data?.fdacsPdfAvailable ? `${API_BASE}/reports/project/${token}/fdacs-pdf` : null}
+          pdfUrl={data?.fdacsPdfAvailable ? `${API_BASE}/reports/project/${token}/fdacs-pdf?download=1` : null}
           pdfFileName="FDACS-13645-WDO-Inspection-Report.pdf"
           printFallbackDownload
         />
@@ -687,8 +679,17 @@ export default function ProjectReportViewPage() {
 
           {/* Recommendations — if the text is the three-section AI-drafted
                format, render each section with its own heading. Otherwise
-               fall back to the single "Recommendations" block. */}
-          {data.recommendations && <RecommendationsBlock text={data.recommendations} upcomingAppointment={data.upcomingAppointment} proseSize={isPaperDocument ? 14 : 16} />}
+               fall back to the single "Recommendations" block. Official paper
+               compliance filings (WDO / pre-treatment certificates) never
+               inject a "Book an appointment" sales CTA. */}
+          {data.recommendations && (
+            <RecommendationsBlock
+              text={data.recommendations}
+              upcomingAppointment={data.upcomingAppointment}
+              proseSize={isPaperDocument ? 14 : 16}
+              allowBookingCta={!isPaperDocument}
+            />
+          )}
         </div>
         )}
 
@@ -705,22 +706,9 @@ export default function ProjectReportViewPage() {
             </div>
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
               {data.fdacsPdfAvailable
-                ? 'Your completed, signed FDACS-13645 Wood-Destroying Organisms Inspection Report — exactly as it was filed.'
-                : 'This inspection follows Florida FDACS-13645, Wood-Destroying Organisms Inspection Report.'}
+                ? 'Your completed, signed FDACS-13645 Wood-Destroying Organisms Inspection Report is ready — use Download PDF above to save the official filing.'
+                : 'This inspection follows Florida FDACS-13645, Wood-Destroying Organisms Inspection Report. No signed FDACS-13645 PDF copy is attached to this link.'}
             </div>
-            <a
-              data-glass="chip"
-              href={data.fdacsPdfAvailable
-                ? `${API_BASE}/reports/project/${token}/fdacs-pdf`
-                : '/forms/fdacs-13645-wdo-inspection-report.pdf'}
-              target="_blank"
-              rel="noreferrer"
-              style={{
-                ...secondaryButtonStyle, marginTop: 16,
-              }}
-            >
-              <Icon name="document" size={15} strokeWidth={2} /> View FDACS-13645
-            </a>
           </div>
         )}
 
@@ -1462,7 +1450,10 @@ function RoofRatPhoto() {
 }
 
 function getPhotoLabel(photo) {
-  return photo.caption || (photo.category ? `${photo.category.replace(/_/g, ' ')} photo` : 'Service photo');
+  if (photo.caption) return photo.caption;
+  if (!photo.category) return 'Service photo';
+  const raw = `${photo.category.replace(/_/g, ' ')} photo`.replace(/\bwdo\b/gi, 'WDO');
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 function PhotoGrid({ title, photos, noCard }) {
@@ -1510,7 +1501,7 @@ function PhotoGrid({ title, photos, noCard }) {
                 </div>
               )}
               <div style={{ padding: '8px 8px' }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: ESTIMATE_TEXT, lineHeight: 1.35, textTransform: 'capitalize' }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: ESTIMATE_TEXT, lineHeight: 1.35 }}>
                   {label}
                 </div>
               </div>
@@ -1560,7 +1551,7 @@ function titleCase(s) {
   return s.split(' ').map(w => w[0] + w.slice(1).toLowerCase()).join(' ');
 }
 
-function RecommendationsBlock({ text, upcomingAppointment, proseSize = 16 }) {
+function RecommendationsBlock({ text, upcomingAppointment, proseSize = 16, allowBookingCta = true }) {
   const sections = parseSections(text);
   if (sections) {
     return (
@@ -1571,7 +1562,7 @@ function RecommendationsBlock({ text, upcomingAppointment, proseSize = 16 }) {
               {titleCase(s.heading)}
             </div>
             <div style={{ fontSize: proseSize, color: ESTIMATE_BODY, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{s.body}</div>
-            {s.heading === 'WHAT WE RECOMMEND' && shouldShowBookingCta(s.body) && <BookingCta upcomingAppointment={upcomingAppointment} text={s.body} />}
+            {allowBookingCta && s.heading === 'WHAT WE RECOMMEND' && shouldShowBookingCta(s.body) && <BookingCta upcomingAppointment={upcomingAppointment} text={s.body} />}
           </div>
         ))}
       </div>
@@ -1581,7 +1572,7 @@ function RecommendationsBlock({ text, upcomingAppointment, proseSize = 16 }) {
     <div style={{ marginTop: 16, padding: '16px 20px', borderRadius: 12, background: ESTIMATE_INPUT_BG, border: `1px solid ${ESTIMATE_INPUT_BORDER}` }}>
       <div data-gt="eyebrow" style={{ ...eyebrowStyle, marginBottom: 8 }}>Recommendations</div>
       <div style={{ fontSize: proseSize, color: ESTIMATE_BODY, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{text}</div>
-      {shouldShowBookingCta(text) && <BookingCta upcomingAppointment={upcomingAppointment} text={text} />}
+      {allowBookingCta && shouldShowBookingCta(text) && <BookingCta upcomingAppointment={upcomingAppointment} text={text} />}
     </div>
   );
 }

@@ -170,11 +170,13 @@ function isCareersOfferPath(reqPath = '') {
   return /^\/careers\/offer\/[^/]+\/*$/i.test(routerDecodedPath(reqPath));
 }
 
-// The portal home and login page are an app door, not a search result.
+// The portal home, login, and booking pages are app doors, not search results.
 // GSC audit 2026-10-22: Google indexed portal.wavespestcontrol.com/ and /login
 // (102 impressions in 90 days) beside the marketing site.
+// GSC audit 2026-11-28: portal.wavespestcontrol.com/book?service=pest_control
+// also surfaced in Search Analytics beside www.wavespestcontrol.com/book/.
 function isPortalEntryPath(reqPath) {
-  return reqPath === '/' || reqPath === '/login' || reqPath === '/login/';
+  return /^\/(?:(?:login|book)\/*)?$/i.test(routerDecodedPath(reqPath));
 }
 
 function applySensitiveSpaHeaders(reqPath, res) {

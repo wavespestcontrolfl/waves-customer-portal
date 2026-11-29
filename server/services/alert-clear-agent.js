@@ -977,7 +977,7 @@ async function callModel(input) {
     model: MODELS.ALERT_CLEAR,
     ...anthropicEffortConfig(MODELS.ALERT_CLEAR),
     max_tokens: anthropicMaxTokens(MODELS.ALERT_CLEAR, 1024),
-    system: SYSTEM_PROMPT,
+    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: input }],
   }), { laneId: 'alert_clear_agent' });
   if (response?.stop_reason === 'refusal' || response?.stop_reason === 'max_tokens') throw new Error(`model stop ${response.stop_reason}`);

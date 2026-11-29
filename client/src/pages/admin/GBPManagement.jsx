@@ -5,6 +5,11 @@ import {
   buttonStyles,
   Card,
   Checkbox,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Field,
   Input,
   Select,
@@ -24,10 +29,42 @@ function adminFetch(path, options = {}) {
       "Content-Type": "application/json",
     },
     ...options,
-  }).then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+  }).then(async (r) => {
+    const text = await r.text();
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        throw new Error("Unexpected non-JSON response from server");
+      }
+    }
+    if (!r.ok) {
+      throw new Error(
+        data?.error ? `HTTP ${r.status}: ${data.error}` : `HTTP ${r.status}`,
+      );
+    }
+    return data;
   });
+}
+function safeJsonParse(raw, fallback) {
+  if (raw == null) return fallback;
+  let parsed = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+  if (Array.isArray(fallback)) return Array.isArray(parsed) ? parsed : fallback;
+  if (fallback && typeof fallback === "object") {
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : fallback;
+  }
+  return parsed ?? fallback;
 }
 // Owner 2026-10-30 (audit RR-10/11/12, option A): the push to Google is
 // retired. It called Google's deprecated v4 locations API and would have
@@ -230,8 +267,10 @@ export default function GBPManagement() {
       showToast("Update approved");
       await refreshUpdates();
       await loadLocations();
+      return true;
     } catch (e) {
       showToast(`Approve failed: ${e.message}`);
+      return false;
     }
   };
   const handleReject = async (updateId) => {
@@ -241,8 +280,10 @@ export default function GBPManagement() {
       });
       showToast("Update rejected");
       await refreshUpdates();
+      return true;
     } catch (e) {
       showToast(`Reject failed: ${e.message}`);
+      return false;
     }
   };
   const handleBulkReject = async (ids) => {
@@ -253,8 +294,10 @@ export default function GBPManagement() {
       });
       showToast(`${ids.length} update(s) rejected`);
       await refreshUpdates();
+      return true;
     } catch (e) {
       showToast(`Bulk reject failed: ${e.message}`);
+      return false;
     }
   };
   const loc = locations.find((l) => l.id === selectedLocId) || locations[0];
@@ -474,6 +517,7 @@ export default function GBPManagement() {
           {subTab === "bulk" && (
             <BulkEditTab
               locations={locations}
+              unread={degraded}
               onSave={loadLocations}
               showToast={showToast}
             />
@@ -554,14 +598,14 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
             <span className="text-ui-body text-ink-secondary font-medium min-w-[120px]">
               {f.label}
             </span>
-            {f.link ? (
+            {f.link && f.value ? (
               <a
                 href={f.value}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-ui-body text-zinc-900 text-right max-w-[280px] overflow-hidden whitespace-nowrap"
               >
-                {f.value || "—"}
+                {f.value}
               </a>
             ) : (
               <span className="text-ui-body text-zinc-900 text-right max-w-[280px]">
@@ -629,30 +673,34 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
             <div className="text-ui-body text-ink-secondary">
               {GOOGLE_EDITS_NOTE}
             </div>
-            <a
-              href={`https://business.google.com/dashboard/l/${loc.googlePlaceId}`}
-              className={buttonStyles({
-                variant: "secondary",
-                density: "comfortable",
-                className: "text-center",
-              })}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open Google Business
-            </a>{" "}
-            <a
-              href={`https://business.google.com/posts/l/${loc.googlePlaceId}`}
-              className={buttonStyles({
-                variant: "secondary",
-                density: "comfortable",
-                className: "text-center",
-              })}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Create Google Post
-            </a>{" "}
+            {loc.googlePlaceId && (
+              <>
+                <a
+                  href={`https://business.google.com/dashboard/l/${loc.googlePlaceId}`}
+                  className={buttonStyles({
+                    variant: "secondary",
+                    density: "comfortable",
+                    className: "text-center",
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open Google Business
+                </a>{" "}
+                <a
+                  href={`https://business.google.com/posts/l/${loc.googlePlaceId}`}
+                  className={buttonStyles({
+                    variant: "secondary",
+                    density: "comfortable",
+                    className: "text-center",
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Create Google Post
+                </a>{" "}
+              </>
+            )}
           </div>{" "}
         </Card>
         {/* SAB indicator */}
@@ -668,10 +716,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
             </div>
             {info.service_areas &&
               (() => {
-                const areas =
-                  typeof info.service_areas === "string"
-                    ? JSON.parse(info.service_areas)
-                    : info.service_areas;
+                const areas = safeJsonParse(info.service_areas, []);
                 return (
                   areas.length > 0 && (
                     <div className="text-ui-body text-zinc-900 mt-[8px]">
@@ -702,17 +747,15 @@ function BusinessInfoTab({ loc, gbp, unread, onSave, showToast }) {
   });
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (gbp) {
-      setForm({
-        business_name: gbp.business_name || loc.name || "",
-        description: gbp.description || "",
-        phone: gbp.phone || loc.phone || "",
-        website_url: gbp.website_url || "",
-        primary_category: gbp.primary_category || "",
-        store_code: gbp.store_code || "",
-        hide_address: gbp.hide_address || false,
-      });
-    }
+    setForm({
+      business_name: gbp?.business_name || loc?.name || "",
+      description: gbp?.description || "",
+      phone: gbp?.phone || loc?.phone || "",
+      website_url: gbp?.website_url || "",
+      primary_category: gbp?.primary_category || "",
+      store_code: gbp?.store_code || "",
+      hide_address: Boolean(gbp?.hide_address),
+    });
   }, [gbp, loc]);
   const handleSave = async () => {
     setSaving(true);
@@ -850,21 +893,9 @@ function HoursTab({ loc, gbp, unread, onSave, showToast }) {
   const [specialHours, setSpecialHours] = useState([]);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (gbp?.regular_hours) {
-      const h =
-        typeof gbp.regular_hours === "string"
-          ? JSON.parse(gbp.regular_hours)
-          : gbp.regular_hours;
-      setHours(h);
-    }
-    if (gbp?.special_hours) {
-      const sh =
-        typeof gbp.special_hours === "string"
-          ? JSON.parse(gbp.special_hours)
-          : gbp.special_hours;
-      setSpecialHours(sh);
-    }
-  }, [gbp]);
+    setHours(safeJsonParse(gbp?.regular_hours, {}));
+    setSpecialHours(safeJsonParse(gbp?.special_hours, []));
+  }, [gbp, loc?.id]);
   const updateDay = (day, field, value) => {
     setHours((prev) => ({
       ...prev,
@@ -1040,14 +1071,9 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
   const [saving, setSaving] = useState(false);
   const [loadingSugg, setLoadingSugg] = useState(false);
   useEffect(() => {
-    if (gbp?.services) {
-      const s =
-        typeof gbp.services === "string"
-          ? JSON.parse(gbp.services)
-          : gbp.services;
-      setServices(s);
-    }
-  }, [gbp]);
+    setServices(safeJsonParse(gbp?.services, []));
+    setNewService("");
+  }, [gbp, loc?.id]);
   const loadSuggestions = async () => {
     setLoadingSugg(true);
     try {
@@ -1183,8 +1209,7 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
 function PhotosTab({ loc, gbp }) {
   const photos = useMemo(() => {
     if (!gbp?.photos) return loc.photos || [];
-    const p =
-      typeof gbp.photos === "string" ? JSON.parse(gbp.photos) : gbp.photos;
+    const p = safeJsonParse(gbp.photos, []);
     return p.length > 0 ? p : loc.photos || [];
   }, [gbp, loc]);
   return (
@@ -1195,17 +1220,19 @@ function PhotosTab({ loc, gbp }) {
         <div className="text-ui-body font-medium text-zinc-900">
           {loc.name} Photos ({photos.length})
         </div>{" "}
-        <a
-          href={`https://business.google.com/photos/l/${loc.googlePlaceId}`}
-          className={buttonStyles({
-            variant: "secondary",
-            density: "comfortable",
-          })}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Manage on Google
-        </a>{" "}
+        {loc.googlePlaceId && (
+          <a
+            href={`https://business.google.com/photos/l/${loc.googlePlaceId}`}
+            className={buttonStyles({
+              variant: "secondary",
+              density: "comfortable",
+            })}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Manage on Google
+          </a>
+        )}{" "}
       </div>
       {photos.length === 0 ? (
         <Card className="mb-3 text-center p-[40px] text-ink-secondary">
@@ -1252,6 +1279,10 @@ function UpdateQueueTab({
   onBulkReject,
 }) {
   const [selectedIds, setSelectedIds] = useState(new Set());
+  const [busyById, setBusyById] = useState({});
+  const busyIdsRef = useRef(new Set());
+  const [bulkRejecting, setBulkRejecting] = useState(false);
+  const bulkRejectingRef = useRef(false);
   const toggleSel = (id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -1259,6 +1290,41 @@ function UpdateQueueTab({
       else next.add(id);
       return next;
     });
+  };
+  const runItemAction = async (id, kind, fn) => {
+    if (busyIdsRef.current.has(id) || bulkRejectingRef.current) return;
+    busyIdsRef.current.add(id);
+    setBusyById((prev) => ({ ...prev, [id]: kind }));
+    try {
+      const ok = await fn(id);
+      if (ok !== false) {
+        setSelectedIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+    } finally {
+      busyIdsRef.current.delete(id);
+      setBusyById((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  };
+  const runBulkReject = async () => {
+    if (bulkRejectingRef.current || selectedIds.size === 0) return;
+    bulkRejectingRef.current = true;
+    setBulkRejecting(true);
+    try {
+      const ok = await onBulkReject([...selectedIds]);
+      if (ok !== false) setSelectedIds(new Set());
+    } finally {
+      bulkRejectingRef.current = false;
+      setBulkRejecting(false);
+    }
   };
   const locName = (id) => locations.find((l) => l.id === id)?.name || id;
   const fieldLabel = (f) =>
@@ -1273,13 +1339,13 @@ function UpdateQueueTab({
         </div>
         {selectedIds.size > 0 && (
           <Button
-            onClick={() => {
-              onBulkReject([...selectedIds]);
-              setSelectedIds(new Set());
-            }}
+            onClick={runBulkReject}
+            disabled={bulkRejecting}
             variant="danger"
           >
-            Reject Selected ({selectedIds.size})
+            {bulkRejecting
+              ? "Rejecting..."
+              : `Reject Selected (${selectedIds.size})`}
           </Button>
         )}
       </div>
@@ -1361,11 +1427,19 @@ function UpdateQueueTab({
               </div>{" "}
               <div className="flex w-full gap-[6px] sm:w-auto sm:flex-col">
                 {" "}
-                <Button onClick={() => onApprove(u.id)} variant="primary">
-                  Approve
+                <Button
+                  onClick={() => runItemAction(u.id, "approve", onApprove)}
+                  disabled={Boolean(busyById[u.id]) || bulkRejecting}
+                  variant="primary"
+                >
+                  {busyById[u.id] === "approve" ? "Approving..." : "Approve"}
                 </Button>{" "}
-                <Button onClick={() => onReject(u.id)} variant="danger">
-                  Reject
+                <Button
+                  onClick={() => runItemAction(u.id, "reject", onReject)}
+                  disabled={Boolean(busyById[u.id]) || bulkRejecting}
+                  variant="danger"
+                >
+                  {busyById[u.id] === "reject" ? "Rejecting..." : "Reject"}
                 </Button>{" "}
               </div>{" "}
             </Card>
@@ -1441,60 +1515,67 @@ function ChangeHistoryTab({
           </Button>
         </Card>
       )}
-      <Table className="w-full">
-        <THead>
-          <TR>
-            {["Location", "Field", "Source", "Status", "Old → New", "Date"].map(
-              (h) => (
+      <div className="overflow-x-auto">
+        <Table className="w-full">
+          <THead>
+            <TR>
+              {[
+                "Location",
+                "Field",
+                "Source",
+                "Status",
+                "Old → New",
+                "Date",
+              ].map((h) => (
                 <TH key={h} className="text-ink-secondary text-left">
                   {h}
                 </TH>
-              ),
+              ))}
+            </TR>
+          </THead>
+          <TBody>
+            {(updates || []).map((u) => (
+              <TR key={u.id}>
+                <TD>{locName(u.location_id)}</TD>
+                <TD className="text-zinc-900">{fieldLabel(u.field_name)}</TD>
+                <TD>
+                  <Badge tone="neutral">{u.source}</Badge>
+                </TD>
+                <TD>
+                  <Badge tone={statusTone(u.status)}>{u.status}</Badge>
+                </TD>
+                <TD className="text-ink-secondary max-w-[250px] overflow-hidden whitespace-nowrap">
+                  {(u.old_value || "").substring(0, 30)} →{" "}
+                  {(u.new_value || "").substring(0, 30)}
+                </TD>
+                <TD className="text-ink-secondary">
+                  {new Date(u.detected_at).toLocaleDateString()}
+                </TD>
+              </TR>
+            ))}
+            {updates?.length === 0 && !error && (
+              <TR>
+                <TD
+                  colSpan={6}
+                  className="p-[30px] text-center text-ink-secondary"
+                >
+                  No changes found
+                </TD>
+              </TR>
             )}
-          </TR>
-        </THead>
-        <TBody>
-          {(updates || []).map((u) => (
-            <TR key={u.id}>
-              <TD>{locName(u.location_id)}</TD>
-              <TD className="text-zinc-900">{fieldLabel(u.field_name)}</TD>
-              <TD>
-                <Badge tone="neutral">{u.source}</Badge>
-              </TD>
-              <TD>
-                <Badge tone={statusTone(u.status)}>{u.status}</Badge>
-              </TD>
-              <TD className="text-ink-secondary max-w-[250px] overflow-hidden whitespace-nowrap">
-                {(u.old_value || "").substring(0, 30)} →{" "}
-                {(u.new_value || "").substring(0, 30)}
-              </TD>
-              <TD className="text-ink-secondary">
-                {new Date(u.detected_at).toLocaleDateString()}
-              </TD>
-            </TR>
-          ))}
-          {updates?.length === 0 && !error && (
-            <TR>
-              <TD
-                colSpan={6}
-                className="p-[30px] text-center text-ink-secondary"
-              >
-                No changes found
-              </TD>
-            </TR>
-          )}
-          {!updates && !error && (
-            <TR>
-              <TD
-                colSpan={6}
-                className="p-[30px] text-center text-ink-secondary"
-              >
-                Loading changes...
-              </TD>
-            </TR>
-          )}
-        </TBody>
-      </Table>{" "}
+            {!updates && !error && (
+              <TR>
+                <TD
+                  colSpan={6}
+                  className="p-[30px] text-center text-ink-secondary"
+                >
+                  Loading changes...
+                </TD>
+              </TR>
+            )}
+          </TBody>
+        </Table>
+      </div>{" "}
     </div>
   );
 }
@@ -1502,33 +1583,28 @@ function ChangeHistoryTab({
 // ══════════════════════════════════════════════════════════════
 // BULK EDIT TAB
 // ══════════════════════════════════════════════════════════════
-function BulkEditTab({ locations, onSave, showToast }) {
+const BULK_EDIT_FIELDS = [
+  { value: "description", label: "Description" },
+  { value: "phone", label: "Phone" },
+  { value: "website_url", label: "Website URL" },
+  { value: "services", label: "Services (JSON)" },
+  { value: "hide_address", label: "Hide Address" },
+];
+
+function formatBulkPreview(field, value) {
+  if (field === "hide_address") {
+    return value === "true" ? "Hide Address (SAB)" : "Show Address";
+  }
+  return value ? value : "(empty — will clear existing values)";
+}
+
+function BulkEditTab({ locations, unread, onSave, showToast }) {
   const [selectedLocs, setSelectedLocs] = useState(new Set());
   const [field, setField] = useState("description");
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
-  const fields = [
-    {
-      value: "description",
-      label: "Description",
-    },
-    {
-      value: "phone",
-      label: "Phone",
-    },
-    {
-      value: "website_url",
-      label: "Website URL",
-    },
-    {
-      value: "services",
-      label: "Services (JSON)",
-    },
-    {
-      value: "hide_address",
-      label: "Hide Address",
-    },
-  ];
+  const savingRef = useRef(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const toggleLoc = (id) => {
     setSelectedLocs((prev) => {
       const n = new Set(prev);
@@ -1541,11 +1617,37 @@ function BulkEditTab({ locations, onSave, showToast }) {
     if (selectedLocs.size === locations.length) setSelectedLocs(new Set());
     else setSelectedLocs(new Set(locations.map((l) => l.id)));
   };
-  const handleApply = async () => {
+  const handleFieldChange = (nextField) => {
+    setField(nextField);
+    setValue(nextField === "hide_address" ? "false" : "");
+  };
+  const requestApply = () => {
+    if (unread || savingRef.current) return;
     if (selectedLocs.size === 0) {
       showToast("Select at least one location");
       return;
     }
+    if (field === "services") {
+      try {
+        const parsed = JSON.parse(value);
+        if (!Array.isArray(parsed)) {
+          showToast('Services must be a JSON array (e.g. ["Pest Control"])');
+          return;
+        }
+      } catch {
+        showToast('Services must be valid JSON (e.g. ["Pest Control"])');
+        return;
+      }
+    }
+    setConfirmOpen(true);
+  };
+  const handleApply = async () => {
+    if (unread || savingRef.current) return;
+    if (selectedLocs.size === 0) {
+      showToast("Select at least one location");
+      return;
+    }
+    savingRef.current = true;
     setSaving(true);
     try {
       let parsedValue = value;
@@ -1560,12 +1662,21 @@ function BulkEditTab({ locations, onSave, showToast }) {
         }),
       });
       showToast(`Updated "${field}" for ${selectedLocs.size} location(s)`);
+      setConfirmOpen(false);
       onSave();
     } catch (e) {
       showToast(`Bulk edit failed: ${e.message}`);
+      setConfirmOpen(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    setSaving(false);
   };
+  const activeFieldLabel =
+    BULK_EDIT_FIELDS.find((f) => f.value === field)?.label || field;
+  const selectedNames = locations
+    .filter((l) => selectedLocs.has(l.id))
+    .map((l) => l.name || l.id);
   return (
     <div className="max-w-[700px]">
       {" "}
@@ -1602,8 +1713,11 @@ function BulkEditTab({ locations, onSave, showToast }) {
         <FieldGroup>
           {" "}
           <Field label="Field to Edit">
-            <Select value={field} onChange={(e) => setField(e.target.value)}>
-              {fields.map((f) => (
+            <Select
+              value={field}
+              onChange={(e) => handleFieldChange(e.target.value)}
+            >
+              {BULK_EDIT_FIELDS.map((f) => (
                 <option key={f.value} value={f.value}>
                   {f.label}
                 </option>
@@ -1633,14 +1747,56 @@ function BulkEditTab({ locations, onSave, showToast }) {
             />
           )}
         </Field>{" "}
+        {unread && (
+          <div role="status" className="text-ui-body text-ink-secondary mb-[8px]">
+            {PROFILE_UNREAD_NOTE}
+          </div>
+        )}
         <Button
-          onClick={handleApply}
-          disabled={saving || selectedLocs.size === 0}
+          onClick={requestApply}
+          disabled={saving || unread || selectedLocs.size === 0}
           variant="primary"
         >
           {saving ? "Applying..." : `Apply to ${selectedLocs.size} Location(s)`}
         </Button>{" "}
       </Card>{" "}
+      <Dialog
+        open={confirmOpen}
+        onClose={() => {
+          if (!saving) setConfirmOpen(false);
+        }}
+        size="sm"
+        className="admin-shell-v2 font-sans"
+      >
+        <DialogHeader>
+          <DialogTitle>Confirm bulk edit</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <p className="text-ui-body text-zinc-900 mb-[8px]">
+            Overwrite <strong>{activeFieldLabel}</strong> across{" "}
+            <strong>
+              {selectedLocs.size} location{selectedLocs.size === 1 ? "" : "s"}
+            </strong>{" "}
+            ({selectedNames.join(", ")})?
+          </p>
+          <Card className="p-[10px] text-ui-body text-zinc-900 whitespace-pre-wrap mb-[8px]">
+            {formatBulkPreview(field, value)}
+          </Card>
+          <p className="text-ui-body text-ink-secondary">{GOOGLE_EDITS_NOTE}</p>
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            onClick={() => setConfirmOpen(false)}
+            disabled={saving}
+            variant="secondary"
+          >
+            Cancel
+          </Button>
+          <Button onClick={handleApply} disabled={saving} variant="primary">
+            {saving ? "Applying..." : "Confirm Bulk Edit"}
+          </Button>
+        </DialogFooter>
+      </Dialog>
     </div>
   );
 }
@@ -1663,7 +1819,12 @@ function NotificationsTab({ showToast }) {
     setReadState("loading");
     adminFetch("/admin/gbp/notifications?email=admin@wavespestcontrol.com")
       .then((d) => {
-        if (d.preferences) setPrefs(d.preferences);
+        if (d.preferences) {
+          setPrefs({
+            ...d.preferences,
+            field_filters: safeJsonParse(d.preferences.field_filters, []),
+          });
+        }
         setReadState("loaded");
       })
       .catch((e) => {
@@ -1721,9 +1882,17 @@ function NotificationsTab({ showToast }) {
       {" "}
       <Card className="p-5 mb-3">
         {" "}
-        <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
+        <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
           GBP Change Alerts
         </div>{" "}
+        <div
+          role="note"
+          className="mb-[16px] rounded-md border-hairline border-zinc-200 p-[12px] text-ui-body text-ink-secondary"
+        >
+          Preferences only: these GBP profile-change email alert settings are
+          saved for your account, but automatic email delivery is not yet
+          active.
+        </div>
         {readState === "failed" && (
           <div
             role="alert"

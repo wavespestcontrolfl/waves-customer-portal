@@ -13,6 +13,14 @@ jest.mock('../services/recap-visit-context', () => ({ buildRecapVisitContext: je
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn() }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
+// Post-commit fire-and-forget DB writers (`ensureCardForCompletion` and
+// `calculateJobCost`) each open `db.transaction()` savepoints without being
+// awaited by `completeScheduledService`. Left unmocked against the per-test
+// single-connection `mockPg` transaction, they spill across `afterEach`
+// rollback into the next test's transaction (`savepoint "trx..." does not
+// exist`, matching visit-completion-packets-postgres.test.js).
+jest.mock('../services/customer-card', () => ({ ensureCardForCompletion: jest.fn(async () => {}) }));
+jest.mock('../services/job-costing', () => ({ calculateJobCost: jest.fn(async () => {}) }));
 // The post-service review ask and the LLM recap are both suppressed for an
 // invoice-issued closeout: spied, never mocked away, so a regression that
 // reaches either shows up as a call.

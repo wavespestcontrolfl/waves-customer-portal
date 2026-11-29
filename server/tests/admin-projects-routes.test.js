@@ -2102,4 +2102,48 @@ describe('POST /admin/projects one-report-per-visit conflict', () => {
       expect(body.project.id).toBe('project-winner');
     });
   });
+
+  test('persists pre-save property_profile and wdo_history on WDO project creation', async () => {
+    db.schema = { hasTable: jest.fn().mockResolvedValue(true) };
+    const insertMock = jest.fn().mockReturnThis();
+    let projectsCalls = 0;
+    mockTables(() => {
+      projectsCalls += 1;
+      if (projectsCalls === 1) return chain({ first: jest.fn().mockResolvedValue(undefined) });
+      if (projectsCalls === 2) {
+        return chain({
+          columnInfo: jest.fn().mockResolvedValue({ property_profile: {}, wdo_history: {} }),
+        });
+      }
+      return chain({
+        insert: insertMock,
+        returning: jest.fn().mockResolvedValue([{
+          id: 'project-with-cache',
+          customer_id: 'customer-1',
+          project_type: 'wdo_inspection',
+          status: 'draft',
+          scheduled_service_id: 'svc-legacy',
+        }]),
+      });
+    });
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_id: 'customer-1',
+          project_type: 'wdo_inspection',
+          scheduled_service_id: 'svc-legacy',
+          property_profile: { foundationType: 'Slab', yearBuilt: 2015 },
+          wdo_history: { previousTreatment: 'no', permits: [] },
+        }),
+      });
+      expect(res.status).toBe(200);
+      expect(insertMock).toHaveBeenCalledWith(expect.objectContaining({
+        property_profile: JSON.stringify({ foundationType: 'Slab', yearBuilt: 2015 }),
+        wdo_history: JSON.stringify({ previousTreatment: 'no', permits: [] }),
+      }));
+    });
+  });
 });

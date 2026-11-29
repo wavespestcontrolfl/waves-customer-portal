@@ -294,60 +294,8 @@ jest.setTimeout(120000);
     });
   });
 
-  describe('candidate budget and the shared name index', () => {
-    const BUDGET_TAG = `${tag}-budget`;
-    const lastId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
-
-    beforeAll(async () => {
-      // 501 customers with the same sound-alike name; only the last one by id is Platinum.
-      const rows = Array.from({ length: 500 }, (_, n) => ({
-        first_name: 'Zara', last_name: 'Quillfern', phone: `+1555${String(8000000 + n)}`, company_name: BUDGET_TAG, active: true,
-      }));
-      rows.push({ id: lastId, first_name: 'Zara', last_name: 'Quillfern', phone: '+15558009999', company_name: BUDGET_TAG, active: true, waveguard_tier: 'Platinum' });
-      await db('customers').insert(rows);
-    });
-    afterAll(async () => { await db('customers').where({ company_name: BUDGET_TAG }).del(); });
-    test('filters apply before the candidate budget is used up: 501 matching names, a filter allowing only the last', async () => {
-      const { body } = await get('/admin/customers?search=Zara%20Quilfern&tier=Platinum&suggest=1');
-      expect(body.customers.map((row) => row.id)).toEqual([lastId]);
-      expect(body.customers[0].approximate).toBe(true);
-    });
-
-    const liveCount = async () => Number((await db('customers').whereNull('deleted_at').count('* as n').first()).n);
-    const cachedEntries = async () => (await require('../services/intelligence-bar/name-match').cachedNameIndex('customers:live', () => { throw new Error('index should be cached'); })).entries.length;
-    const warmLikeTheBar = () => {
-      const { nameCandidates, NAME_INDEX_BOOK_CAP } = require('../services/intelligence-bar/tools');
-      return require('../services/intelligence-bar/name-match')
-        .cachedNameIndex('customers:live', () => nameCandidates(db('customers').whereNull('customers.deleted_at'), NAME_INDEX_BOOK_CAP));
-    };
-
-    test('either caller warms the same whole-book index: picker first, then the Bar', async () => {
-      const fillers = Array.from({ length: 20100 }, (_, n) => ({
-        first_name: `Filler${n}`, last_name: 'Cap', phone: `+1556${String(n).padStart(7, '0')}`, company_name: BUDGET_TAG, active: true,
-      })); // more than the old 20,000 picker cap
-      for (let at = 0; at < fillers.length; at += 2000) await db('customers').insert(fillers.slice(at, at + 2000));
-      const total = await liveCount();
-      expect(total).toBeGreaterThan(20000);
-      resetNameIndexCache();
-      await get('/admin/customers?search=Orlan%20damp&suggest=1');
-      expect(await cachedEntries()).toBe(total);
-      await warmLikeTheBar(); // already cached: the Bar reads the picker's index
-      expect(await cachedEntries()).toBe(total);
-    });
-
-    test('either caller warms the same whole-book index: the Bar first, then the picker', async () => {
-      const total = await liveCount();
-      resetNameIndexCache();
-      await warmLikeTheBar();
-      expect(await cachedEntries()).toBe(total);
-      const { body } = await get('/admin/customers?search=Orlan%20damp&suggest=1');
-      expect(names(body.customers)).toEqual(expect.arrayContaining(['Orlan Stompf']));
-      expect(await cachedEntries()).toBe(total);
-    });
-  });
-
-  describe('performance on 20,000 customers', () => {
-    const PERF_TAG = `${tag}-perf`;
+  describe('large-book candidate budget, shared name index, and 20,000-customer performance', () => {
+    const BULK_TAG = `${tag}-bulk`;
     const syllables = ['ba', 'ke', 'ri', 'mon', 'tal', 'dor', 'fen', 'lu', 'sha', 'vin', 'co', 'pe', 'gar', 'hen', 'jo', 'wil', 'nor', 'sti', 'tre', 'qua'];
     const word = (n) => {
       let out = '';
@@ -356,43 +304,97 @@ jest.setTimeout(120000);
       return out[0].toUpperCase() + out.slice(1);
     };
 
+    // Share one 20,100-row realistic dataset across both the whole-book index
+    // tests (>20,000 old picker cap) and the warm/cold performance benchmark so
+    // Postgres does not insert and delete 40,100 synthetic rows back-to-back.
     beforeAll(async () => {
       const rows = [];
-      for (let n = 0; n < 20000; n += 1) {
+      for (let n = 0; n < 20100; n += 1) {
         rows.push({
-          first_name: word(n * 7 + 1), last_name: word(n * 13 + 5), phone: `+1555${String(n).padStart(7, '0')}`.slice(0, 20),
-          company_name: PERF_TAG, active: true,
+          first_name: word(n * 7 + 1), last_name: word(n * 13 + 5), phone: `+1556${String(n).padStart(7, '0')}`.slice(0, 20),
+          company_name: BULK_TAG, active: true,
         });
       }
       for (let at = 0; at < rows.length; at += 2000) await db('customers').insert(rows.slice(at, at + 2000));
     });
-    afterAll(async () => { await db('customers').where({ company_name: PERF_TAG }).del(); });
+    afterAll(async () => { await db('customers').where({ company_name: BULK_TAG }).del(); });
 
-    test('the sound-alike pass adds well under 100 ms once the name index is warm', async () => {
-      const search = encodeURIComponent('Orlan damp');
-      const time = async (suggest) => {
-        const started = process.hrtime.bigint();
-        await get(`/admin/customers?search=${search}${suggest ? '&suggest=1' : ''}`);
-        return Number(process.hrtime.bigint() - started) / 1e6;
+    describe('candidate budget and the shared name index', () => {
+      const BUDGET_TAG = `${tag}-budget`;
+      const lastId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+
+      beforeAll(async () => {
+        // 501 customers with the same sound-alike name; only the last one by id is Platinum.
+        const rows = Array.from({ length: 500 }, (_, n) => ({
+          first_name: 'Zara', last_name: 'Quillfern', phone: `+1555${String(8000000 + n)}`, company_name: BUDGET_TAG, active: true,
+        }));
+        rows.push({ id: lastId, first_name: 'Zara', last_name: 'Quillfern', phone: '+15558009999', company_name: BUDGET_TAG, active: true, waveguard_tier: 'Platinum' });
+        await db('customers').insert(rows);
+      });
+      afterAll(async () => { await db('customers').where({ company_name: BUDGET_TAG }).del(); });
+      test('filters apply before the candidate budget is used up: 501 matching names, a filter allowing only the last', async () => {
+        const { body } = await get('/admin/customers?search=Zara%20Quilfern&tier=Platinum&suggest=1');
+        expect(body.customers.map((row) => row.id)).toEqual([lastId]);
+        expect(body.customers[0].approximate).toBe(true);
+      });
+
+      const liveCount = async () => Number((await db('customers').whereNull('deleted_at').count('* as n').first()).n);
+      const cachedEntries = async () => (await require('../services/intelligence-bar/name-match').cachedNameIndex('customers:live', () => { throw new Error('index should be cached'); })).entries.length;
+      const warmLikeTheBar = () => {
+        const { nameCandidates, NAME_INDEX_BOOK_CAP } = require('../services/intelligence-bar/tools');
+        return require('../services/intelligence-bar/name-match')
+          .cachedNameIndex('customers:live', () => nameCandidates(db('customers').whereNull('customers.deleted_at'), NAME_INDEX_BOOK_CAP));
       };
-      // Warm the route (plans, pools) and the name index.
-      await time(false);
-      resetNameIndexCache();
-      const cold = await time(true);
-      const offRuns = [];
-      const onRuns = [];
-      for (let i = 0; i < 7; i += 1) {
-        offRuns.push(await time(false));
-        onRuns.push(await time(true));
-      }
-      const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
-      const added = median(onRuns) - median(offRuns);
-      console.info(`[fuzzy perf] 20,000 customers: cold ${cold.toFixed(0)} ms (first call after a restart), warm median +${added.toFixed(0)} ms (off ${median(offRuns).toFixed(0)}, on ${median(onRuns).toFixed(0)})`);
-      expect(added).toBeLessThan(100);
-      // The cold build runs once per server start: an expired index keeps answering
-      // while its replacement builds in the background. CI runners measured ~2.8 s,
-      // so the bound only catches a build that got several times slower.
-      expect(cold).toBeLessThan(6000);
+
+      test('either caller warms the same whole-book index: picker first, then the Bar', async () => {
+        const total = await liveCount();
+        expect(total).toBeGreaterThan(20000);
+        resetNameIndexCache();
+        await get('/admin/customers?search=Orlan%20damp&suggest=1');
+        expect(await cachedEntries()).toBe(total);
+        await warmLikeTheBar(); // already cached: the Bar reads the picker's index
+        expect(await cachedEntries()).toBe(total);
+      });
+
+      test('either caller warms the same whole-book index: the Bar first, then the picker', async () => {
+        const total = await liveCount();
+        expect(total).toBeGreaterThan(20000);
+        resetNameIndexCache();
+        await warmLikeTheBar();
+        expect(await cachedEntries()).toBe(total);
+        const { body } = await get('/admin/customers?search=Orlan%20damp&suggest=1');
+        expect(names(body.customers)).toEqual(expect.arrayContaining(['Orlan Stompf']));
+        expect(await cachedEntries()).toBe(total);
+      });
+    });
+
+    describe('performance on 20,000 customers', () => {
+      test('the sound-alike pass adds well under 100 ms once the name index is warm', async () => {
+        const search = encodeURIComponent('Orlan damp');
+        const time = async (suggest) => {
+          const started = process.hrtime.bigint();
+          await get(`/admin/customers?search=${search}${suggest ? '&suggest=1' : ''}`);
+          return Number(process.hrtime.bigint() - started) / 1e6;
+        };
+        // Warm the route (plans, pools) and the name index.
+        await time(false);
+        resetNameIndexCache();
+        const cold = await time(true);
+        const offRuns = [];
+        const onRuns = [];
+        for (let i = 0; i < 7; i += 1) {
+          offRuns.push(await time(false));
+          onRuns.push(await time(true));
+        }
+        const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+        const added = median(onRuns) - median(offRuns);
+        console.info(`[fuzzy perf] 20,100 customers: cold ${cold.toFixed(0)} ms (first call after a restart), warm median +${added.toFixed(0)} ms (off ${median(offRuns).toFixed(0)}, on ${median(onRuns).toFixed(0)})`);
+        expect(added).toBeLessThan(100);
+        // The cold build runs once per server start: an expired index keeps answering
+        // while its replacement builds in the background. CI runners measured ~2.8 s,
+        // so the bound only catches a build that got several times slower.
+        expect(cold).toBeLessThan(6000);
+      });
     });
   });
 });

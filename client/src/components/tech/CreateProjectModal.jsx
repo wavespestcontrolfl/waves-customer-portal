@@ -10,6 +10,11 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import WdoSignaturePad from './WdoSignaturePad';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
+import {
+  isWdoFieldVisible,
+  wdoSectionTwoContradictionClient,
+  wdoSectionTwoIssueClient,
+} from '../../lib/wdoReportFields';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
 import ProjectFindingFieldInput, { hasCatalogBackedProjectFields } from './ProjectFindingFieldInput';
 import DictationButton from './DictationButton';
@@ -678,6 +683,18 @@ export default function CreateProjectModal({
     // non-WDO report. Same purge the customer-change path already does.
     setPhotoQueue(prev => prev.filter(p => p.category !== 'previous_treatment'));
   }, [projectType]);
+
+  // Pre-save WDO property lookup & permit history cache — persisted onto the
+  // newly created draft on POST /admin/projects so reopening the draft does
+  // not re-run paid web-search/AI lookups. Cleared whenever customer or type
+  // changes so cross-property specs can never attach to another customer.
+  const [wdoPropertyProfile, setWdoPropertyProfile] = useState(null);
+  const [wdoHistory, setWdoHistory] = useState(null);
+  const [pdfPreviewBusy, setPdfPreviewBusy] = useState(false);
+  useEffect(() => {
+    setWdoPropertyProfile(null);
+    setWdoHistory(null);
+  }, [customerId, projectType]);
 
   // Photo buffer — queued locally, uploaded after project is created.
   const [photoQueue, setPhotoQueue] = useState([]);
@@ -1593,6 +1610,10 @@ export default function CreateProjectModal({
     if (treatmentExtract.status === 'working') {
       return setError('Photo extraction is still running — it fills the Previous Treatment fields when it finishes.');
     }
+    if (projectType === WDO_PROJECT_TYPE) {
+      const contradiction = wdoSectionTwoContradictionClient(findings);
+      if (contradiction) return setError(contradiction);
+    }
     setSaving(true);
     setError(null);
     try {
@@ -1612,6 +1633,8 @@ export default function CreateProjectModal({
             recommendations: recommendations || null,
             service_record_id: serviceRecordId,
             scheduled_service_id: scheduledServiceId,
+            ...(projectType === WDO_PROJECT_TYPE && wdoPropertyProfile ? { property_profile: wdoPropertyProfile } : {}),
+            ...(projectType === WDO_PROJECT_TYPE && wdoHistory ? { wdo_history: wdoHistory } : {}),
           },
         });
         data = await r.json();
@@ -1740,6 +1763,38 @@ export default function CreateProjectModal({
   // AWAITS this inside its busy window, so exits can't race it either.
   function applySignatureOutcome(meta) {
     setSignStep(prev => (prev ? { ...prev, signature: meta } : prev));
+  }
+
+  // Open the filled FDACS-13645 PDF before signing so the inspector can verify
+  // every section, continuation page, and photo addendum they are attesting to.
+  async function previewSignStepFdacsPdf() {
+    if (!signStep?.project?.id || pdfPreviewBusy) return;
+    setPdfPreviewBusy(true);
+    setError(null);
+    const win = window.open('', '_blank');
+    try {
+      const r = await adminFetch(`/admin/projects/${signStep.project.id}/fdacs-pdf`);
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d?.error || 'Could not generate the filled FDACS-13645 PDF');
+      }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      if (win) win.location = url;
+      else window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      if (win) win.close();
+      setError(e.message || 'Could not open the filled FDACS-13645 PDF');
+    } finally {
+      setPdfPreviewBusy(false);
+    }
+  }
+
+  function editSignStepFindings() {
+    if (signBusy || completionBusy) return;
+    setError(null);
+    setSignStep(null);
   }
 
   async function readProjectAction(response, fallbackMessage) {
@@ -2232,14 +2287,88 @@ export default function CreateProjectModal({
               </div>
             )}
             {signStep.requiresSignature !== false && !signStep.invoiceDelivery && !signStep.reportOnlyDelivery && !signStep.cardCompletion?.charged && (
-              <WdoSignaturePad
-                projectId={signStep.project.id}
-                signature={signStep.signature}
-                defaultSignerName={signStep.applicator?.name || ''}
-                defaultSignerIdCard={signStep.applicator?.idCardNo || ''}
-                onChanged={applySignatureOutcome}
-                onBusyChange={setSignBusy}
-              />
+              <>
+                {(() => {
+                  const sectionTwoIssue = !signStep.signature?.signed ? wdoSectionTwoIssueClient(findings) : null;
+                  const expiredExpiry = !signStep.signature?.signed && signStep.applicator?.licenseExpired
+                    ? signStep.applicator.licenseExpiry
+                    : null;
+                  return (
+                    <>
+                      {sectionTwoIssue && (
+                        <div style={{
+                          padding: '9px 12px',
+                          background: '#FEF3C7',
+                          border: '1px solid #F59E0B',
+                          borderRadius: 8,
+                          color: '#92400E',
+                          fontSize: 13,
+                          lineHeight: 1.4,
+                        }}>
+                          {sectionTwoIssue} Tap <strong>Edit findings</strong> below to finish Section 2 before signing.
+                        </div>
+                      )}
+                      {expiredExpiry && (
+                        <div style={{
+                          padding: '9px 12px',
+                          background: `${P.red}12`,
+                          border: `1px solid ${P.red}`,
+                          borderRadius: 8,
+                          color: P.red,
+                          fontSize: 13,
+                          lineHeight: 1.4,
+                        }}>
+                          Inspector’s FDACS license expired on {expiredExpiry} — renew and update the license expiration date in Staff settings before signing.
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={previewSignStepFdacsPdf}
+                    disabled={pdfPreviewBusy || signBusy || completionBusy}
+                    style={{
+                      minHeight: 40,
+                      padding: '0 14px',
+                      borderRadius: 8,
+                      fontSize: 13,
+                      fontWeight: wMed,
+                      background: P.card,
+                      color: P.text,
+                      border: `1px solid ${P.border}`,
+                      cursor: pdfPreviewBusy || signBusy || completionBusy ? 'default' : 'pointer',
+                      opacity: pdfPreviewBusy || signBusy || completionBusy ? 0.6 : 1,
+                    }}
+                  >{pdfPreviewBusy ? 'Opening PDF…' : 'Preview filled PDF'}</button>
+                  <button
+                    type="button"
+                    onClick={editSignStepFindings}
+                    disabled={signBusy || completionBusy}
+                    style={{
+                      minHeight: 40,
+                      padding: '0 14px',
+                      borderRadius: 8,
+                      fontSize: 13,
+                      fontWeight: wMed,
+                      background: 'transparent',
+                      color: P.text,
+                      border: `1px solid ${P.border}`,
+                      cursor: signBusy || completionBusy ? 'default' : 'pointer',
+                      opacity: signBusy || completionBusy ? 0.6 : 1,
+                    }}
+                  >Edit findings</button>
+                </div>
+                <WdoSignaturePad
+                  projectId={signStep.project.id}
+                  signature={signStep.signature}
+                  defaultSignerName={signStep.applicator?.name || ''}
+                  defaultSignerIdCard={signStep.applicator?.idCardNo || ''}
+                  onChanged={applySignatureOutcome}
+                  onBusyChange={setSignBusy}
+                />
+              </>
             )}
           </div>
           <div style={{
@@ -2661,11 +2790,16 @@ export default function CreateProjectModal({
                    never be applied to the new one (legal FDACS filing). */
                 <WdoIntelligenceBar
                   key={customerId || 'none'}
+                  projectId={createdProject?.id || null}
                   customerId={customerId}
                   serviceRecordId={defaultServiceRecordId}
                   scheduledServiceId={defaultScheduledServiceId}
                   propertyAddress={findings.property_address || formatCustomerAddress(selectedCustomer)}
                   findings={findings}
+                  initialProfile={wdoPropertyProfile}
+                  initialHistory={wdoHistory}
+                  onProfileLoaded={setWdoPropertyProfile}
+                  onHistoryLoaded={setWdoHistory}
                   onApplySuggestions={applyWdoSuggestions}
                   onApplyProfile={applyWdoProfile}
                   onApplyHistory={applyWdoHistory}
@@ -2675,7 +2809,9 @@ export default function CreateProjectModal({
                 />
               )}
 
-              {typeCfg.findingsFields.map((field, fieldIndex) => {
+              {typeCfg.findingsFields
+                .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
+                .map((field, fieldIndex, visibleFields) => {
                 // The applicator must be one of our licensed techs — swap the
                 // free-text field for a dropdown of active technicians once
                 // the list loads (free text remains the offline fallback).
@@ -2685,7 +2821,7 @@ export default function CreateProjectModal({
                   : field;
                 return (
                 <div key={field.key}>
-                  {field.section && field.section !== typeCfg.findingsFields[fieldIndex - 1]?.section && (
+                  {field.section && field.section !== visibleFields[fieldIndex - 1]?.section && (
                     <div style={sectionHeaderStyle}>{field.section}</div>
                   )}
                   <div style={{

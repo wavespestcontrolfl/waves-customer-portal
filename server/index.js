@@ -283,6 +283,7 @@ app.use(['/api/public/pest-forecast', '/api/public/yard-calendar', '/api/public/
   res.set('Access-Control-Allow-Headers', 'Content-Type');
   res.set('Access-Control-Max-Age', '86400');
   res.set('Vary', 'Origin');
+  res.set('X-Robots-Tag', 'noindex, nofollow');
   if (req.method === 'OPTIONS') return res.status(204).end();
   next();
 });
@@ -1274,6 +1275,7 @@ app.use('/api/webhooks/bouncie', require('./routes/webhooks-bouncie'));
 app.use('/api/tech/notifications', require('./routes/tech-notifications'));
 app.use('/api/tech/line', require('./routes/tech-line'));
 app.use('/api/tech/answers', require('./routes/tech-answers'));
+app.use('/api/tech/snap-id', require('./routes/tech-snap-id'));
 app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));

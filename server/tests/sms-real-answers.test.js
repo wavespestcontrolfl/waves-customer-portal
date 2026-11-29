@@ -18,6 +18,14 @@
  *
  * Synthetic customer names only, per repo policy.
  */
+// Wrap etDateString before sms-shadow-drafter destructures it at load time so
+// tests can override the ET clock without calling jest.resetModules() on every case.
+const dtEt = require('../utils/datetime-et');
+const realEtDateString = dtEt.etDateString;
+let etDateOverride = null;
+dtEt.etDateString = (...args) => (etDateOverride ? etDateOverride(...args) : realEtDateString(...args));
+
+const drafterModule = require('../services/sms-shadow-drafter');
 const {
   buildSystemPrompt,
   buildSystemPromptWithProfile,
@@ -28,7 +36,12 @@ const {
   PROMPT_VERSION,
   REAL_ANSWERS_PROMPT_VERSION,
   currentPromptVersion,
-} = require('../services/sms-shadow-drafter');
+} = drafterModule;
+const availabilitySvc = require('../services/availability');
+const reserviceSvc = require('../services/reservice-scheduler');
+const callCatalogSvc = require('../services/call-booking-catalog');
+const llmCallSvc = require('../services/llm/call');
+const smsAmountRecheckSvc = require('../services/sms-amount-recheck');
 
 const GATE = 'GATE_SMS_REAL_ANSWERS';
 // The service identity lane's answer for a text that names no job: the
@@ -41,8 +54,21 @@ function clearGates() {
   for (const g of ALL_GATES) delete process.env[g];
 }
 
+function stubAvailability(getAvailableSlots) {
+  return jest.spyOn(availabilitySvc, 'getAvailableSlots').mockImplementation(getAvailableSlots);
+}
+
+function stubReservice({ selfServe = true, loadReserviceLaneAvailability } = {}) {
+  jest.spyOn(reserviceSvc, 'reserviceSelfServeEnabled').mockImplementation(() => selfServe);
+  if (loadReserviceLaneAvailability) {
+    jest.spyOn(reserviceSvc, 'loadReserviceLaneAvailability').mockImplementation(loadReserviceLaneAvailability);
+  }
+}
+
 afterEach(() => {
   clearGates();
+  etDateOverride = null;
+  jest.restoreAllMocks();
 });
 
 describe('GATE_SMS_REAL_ANSWERS off — byte-identical to v11', () => {
@@ -347,26 +373,32 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
 
   test('generateGroundedDraft stamps the SAME category-aware identity currentPromptVersion() would compute', async () => {
     process.env.GATE_SMS_AGENT_LEGAL = 'true';
-    jest.resetModules();
-    jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: async () => [] }));
-    jest.doMock('../services/llm/call', () => ({
-      dispatchWithFallback: jest.fn(async (policy, payload) => (payload?.laneId === 'sms_service_identity' ? IDENTITY_NONE : {
-        ok: true, text: JSON.stringify({ reply: 'ok', intended_actions: [], missing_info: null }), model: 'fixture',
-      })),
-    }));
-    jest.doMock('@anthropic-ai/sdk', () => jest.fn(() => ({ messages: { create: jest.fn() } })));
     process.env.SHADOW_DRAFT_VERIFY = 'false';
-    const drafter = require('../services/sms-shadow-drafter');
-    const result = await drafter.generateGroundedDraft({
-      client: {}, context: { summary: 'X', upcomingServices: [] }, inboundMessage: 'hi',
-      intent: { intent: 'GENERAL' }, schedulingIntent: false, voiceProfile: null,
-    });
-    expect(result.promptVersion).toBe(drafter.currentPromptVersion());
-    expect(result.promptVersion).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+l`);
-    delete process.env.SHADOW_DRAFT_VERIFY;
-    jest.dontMock('../services/llm/call'); jest.dontMock('../services/call-booking-catalog');
-    jest.dontMock('@anthropic-ai/sdk');
-    jest.resetModules();
+    process.env.SHADOW_FEWSHOT = 'false';
+    try {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: async () => [] }));
+        jest.doMock('../services/llm/call', () => ({
+          dispatchWithFallback: jest.fn(async (policy, payload) => (payload?.laneId === 'sms_service_identity' ? IDENTITY_NONE : {
+            ok: true, text: JSON.stringify({ reply: 'ok', intended_actions: [], missing_info: null }), model: 'fixture',
+          })),
+        }));
+        jest.doMock('@anthropic-ai/sdk', () => jest.fn(() => ({ messages: { create: jest.fn() } })));
+        const drafter = require('../services/sms-shadow-drafter');
+        const result = await drafter.generateGroundedDraft({
+          client: {}, context: { summary: 'X', upcomingServices: [] }, inboundMessage: 'hi',
+          intent: { intent: 'GENERAL' }, schedulingIntent: false, voiceProfile: null,
+        });
+        expect(result.promptVersion).toBe(drafter.currentPromptVersion());
+        expect(result.promptVersion).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+l`);
+      });
+    } finally {
+      delete process.env.SHADOW_DRAFT_VERIFY;
+      delete process.env.SHADOW_FEWSHOT;
+      jest.dontMock('../services/llm/call');
+      jest.dontMock('../services/call-booking-catalog');
+      jest.dontMock('@anthropic-ai/sdk');
+    }
   });
 });
 
@@ -464,22 +496,19 @@ describe('buildFactsBlock — FOLLOW-UP SLA RIGHT NOW (pre-push audit P1: keeps 
 });
 
 describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-safe', () => {
-  function freshDrafter() {
-    jest.resetModules();
-    return require('../services/sms-shadow-drafter');
+  function mockSlots(getAvailableSlots) {
+    stubAvailability(getAvailableSlots);
+    return drafterModule;
   }
 
   afterEach(() => {
-    jest.dontMock('../services/availability');
-    jest.resetModules();
     clearGates();
   });
 
   test('gate off → null, AvailabilityEngine never called', async () => {
     delete process.env[GATE];
     const getAvailableSlots = jest.fn();
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'c1', schedulingIntent: true });
     expect(result).toBeNull();
     expect(getAvailableSlots).not.toHaveBeenCalled();
@@ -488,8 +517,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
   test('gate on but no scheduling intent → null, engine never called', async () => {
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'c1', schedulingIntent: false });
     expect(result).toBeNull();
     expect(getAvailableSlots).not.toHaveBeenCalled();
@@ -498,8 +526,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
   test('gate on, scheduling intent, but no city → null, engine never called', async () => {
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.fetchOpenTimesBlock({ city: null, customerId: 'c1', schedulingIntent: true });
     expect(result).toBeNull();
     expect(getAvailableSlots).not.toHaveBeenCalled();
@@ -526,8 +553,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
         { date: '2026-10-03', fullDate: 'Saturday, October 3', slots: [{ startTime24: '09:00', endTime24: '10:00' }] },
       ],
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'cust-9', schedulingIntent: true });
 
     expect(getAvailableSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-9' });
@@ -546,8 +572,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
       zone: 'Venice Zone',
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     await drafter.fetchOpenTimesBlock({
       city: 'Venice', customerId: 'cust-9', schedulingIntent: true, estimateId: 'estimate-42',
     });
@@ -560,8 +585,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
       zone: 'Venice Zone',
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     await drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'cust-9', schedulingIntent: true });
     expect(getAvailableSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-9' });
   });
@@ -575,8 +599,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
         { date: '2026-09-30', fullDate: 'Wednesday, September 30', slots: [{ startTime24: '09:00' }] },
       ],
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'cust-9', schedulingIntent: true });
     expect(result).toBe('- Wednesday, September 30: 9:00 AM - 11:00 AM');
   });
@@ -584,8 +607,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
   test('an empty days list (no zone match / nothing open) → null', async () => {
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn(async () => ({ zone: null, days: [], message: 'No service zone found for Nowhere' }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.fetchOpenTimesBlock({ city: 'Nowhere', customerId: 'c1', schedulingIntent: true });
     expect(result).toBeNull();
   });
@@ -593,8 +615,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
   test('AvailabilityEngine error → null, never throws, drafting stays unblocked', async () => {
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn(async () => { throw new Error('zone lookup failed'); });
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     await expect(
       drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'c1', schedulingIntent: true })
     ).resolves.toBeNull();
@@ -605,8 +626,7 @@ describe('fetchOpenTimesBlock — read-only AvailabilityEngine call, fully fail-
     jest.useFakeTimers();
     try {
       const getAvailableSlots = jest.fn(() => new Promise(() => {})); // never resolves
-      jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-      const drafter = freshDrafter();
+      const drafter = mockSlots(getAvailableSlots);
       const promise = drafter.fetchOpenTimesBlock({ city: 'Venice', customerId: 'c1', schedulingIntent: true });
       await jest.advanceTimersByTimeAsync(3100);
       await expect(promise).resolves.toBeNull();
@@ -785,28 +805,21 @@ describe('computeOpenTimesSnapshot — the minimum needed to recheck at send tim
 });
 
 describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone slot, a fetch error, or a timeout', () => {
-  function freshDrafter() {
-    jest.resetModules();
-    return require('../services/sms-shadow-drafter');
+  function mockSlots(getAvailableSlots) {
+    stubAvailability(getAvailableSlots);
+    return drafterModule;
   }
-
-  afterEach(() => {
-    jest.dontMock('../services/availability');
-    jest.resetModules();
-  });
 
   test('no quoted windows → ok:true, the availability engine is never called', async () => {
     const getAvailableSlots = jest.fn();
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     await expect(drafter.openTimesStillOffered({ city: 'Venice', quotedWindows: [] })).resolves.toEqual({ ok: true });
     expect(getAvailableSlots).not.toHaveBeenCalled();
   });
 
   test('quoted windows but no city → fails closed without calling the engine', async () => {
     const getAvailableSlots = jest.fn();
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     await expect(drafter.openTimesStillOffered({
       city: null, quotedWindows: [{ date: 'Tuesday, September 29', window: '9:00 AM - 11:00 AM' }],
     })).resolves.toEqual({ ok: false, reason: 'open_times_recheck_no_city' });
@@ -818,8 +831,7 @@ describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone sl
       zone: 'Venice Zone',
       days: [{ fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }, { startTime24: '14:00' }] }],
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.openTimesStillOffered({
       city: 'Venice', customerId: 'cust-9', estimateId: 'estimate-42',
       quotedWindows: [{ date: 'Tuesday, September 29', window: '9:00 AM - 11:00 AM' }],
@@ -833,8 +845,7 @@ describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone sl
       zone: 'Venice Zone',
       days: [{ fullDate: 'Tuesday, September 29', slots: [{ startTime24: '14:00' }] }], // 9-11 no longer offered Tuesday
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.openTimesStillOffered({
       city: 'Venice', quotedWindows: [{ date: 'Tuesday, September 29', window: '9:00 AM - 11:00 AM' }],
     });
@@ -855,8 +866,7 @@ describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone sl
         { fullDate: 'Wednesday, September 30', slots: [{ startTime24: '09:00' }] }, // 9-11 still open Wednesday
       ],
     }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.openTimesStillOffered({
       city: 'Venice', quotedWindows: [{ date: 'Tuesday, September 29', window: '9:00 AM - 11:00 AM' }],
     });
@@ -868,8 +878,7 @@ describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone sl
 
   test('a fetch error → ok:false, fails closed (never assumes a quoted time is still fine)', async () => {
     const getAvailableSlots = jest.fn(async () => { throw new Error('zone lookup failed'); });
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = freshDrafter();
+    const drafter = mockSlots(getAvailableSlots);
     const result = await drafter.openTimesStillOffered({
       city: 'Venice', quotedWindows: [{ date: 'Tuesday, September 29', window: '9:00 AM - 11:00 AM' }],
     });
@@ -880,8 +889,7 @@ describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone sl
     jest.useFakeTimers();
     try {
       const getAvailableSlots = jest.fn(() => new Promise(() => {})); // never resolves
-      jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-      const drafter = freshDrafter();
+      const drafter = mockSlots(getAvailableSlots);
       const promise = drafter.openTimesStillOffered({
         city: 'Venice', quotedWindows: [{ date: 'Tuesday, September 29', window: '9:00 AM - 11:00 AM' }],
       });
@@ -896,6 +904,18 @@ describe('openTimesStillOffered — send-time recheck, fails CLOSED on a gone sl
 describe('generateGroundedDraft — real-answers wiring shares the facts block with the verifier/judge', () => {
   const priorVerify = process.env.SHADOW_DRAFT_VERIFY;
   const priorFewshot = process.env.SHADOW_FEWSHOT;
+  // Load sms-shadow-drafter ONCE with SHADOW_DRAFT_VERIFY/SHADOW_FEWSHOT disabled
+  // (read at module-init time). Its lazy require() calls resolve against the shared
+  // outer modules, which each test stubs via jest.spyOn().
+  let spDrafter;
+
+  beforeAll(() => {
+    process.env.SHADOW_DRAFT_VERIFY = 'false';
+    process.env.SHADOW_FEWSHOT = 'false';
+    jest.isolateModules(() => {
+      spDrafter = require('../services/sms-shadow-drafter');
+    });
+  });
 
   beforeEach(() => {
     process.env.SHADOW_DRAFT_VERIFY = 'false'; // single-pass: no verifier call needed for this test
@@ -907,32 +927,24 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     else process.env.SHADOW_DRAFT_VERIFY = priorVerify;
     if (priorFewshot === undefined) delete process.env.SHADOW_FEWSHOT;
     else process.env.SHADOW_FEWSHOT = priorFewshot;
-    jest.dontMock('../services/availability');
-    jest.dontMock('../services/llm/call'); jest.dontMock('../services/call-booking-catalog');
-    jest.dontMock('@anthropic-ai/sdk');
-    jest.resetModules();
     clearGates();
   });
 
   function mockDraftDeps({ getAvailableSlots }) {
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: async () => [] }));
-    jest.doMock('../services/llm/call', () => ({
-      dispatchWithFallback: jest.fn(async (policy, payload) => (payload?.laneId === 'sms_service_identity' ? IDENTITY_NONE : {
-        ok: true,
-        text: JSON.stringify({ reply: 'Here are a couple of times.', intended_actions: [], missing_info: null }),
-        model: 'fixture-model',
-      })),
+    stubAvailability(getAvailableSlots);
+    jest.spyOn(callCatalogSvc, 'loadBookableCallServices').mockResolvedValue([]);
+    jest.spyOn(llmCallSvc, 'dispatchWithFallback').mockImplementation(async (policy, payload) => (payload?.laneId === 'sms_service_identity' ? IDENTITY_NONE : {
+      ok: true,
+      text: JSON.stringify({ reply: 'Here are a couple of times.', intended_actions: [], missing_info: null }),
+      model: 'fixture-model',
     }));
-    jest.doMock('@anthropic-ai/sdk', () => jest.fn(() => ({ messages: { create: jest.fn() } })));
   }
 
   test('gate off: promptVersion stays v11, no OPEN TIMES fetch, factsBlock has no OPEN TIMES section', async () => {
     delete process.env[GATE];
     const getAvailableSlots = jest.fn();
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -956,8 +968,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -983,8 +994,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     await drafter.generateGroundedDraft({
       client: {},
@@ -1010,8 +1020,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1034,8 +1043,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1055,8 +1063,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1076,8 +1083,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
     const result = await drafter.generateGroundedDraft({
       client: {},
       context: {
@@ -1097,8 +1103,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
     const result = await drafter.generateGroundedDraft({
       client: {},
       context: {
@@ -1116,8 +1121,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1145,8 +1149,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1172,21 +1175,14 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
   // Codex round-28 P2 (PR #5336): the re-service lane is resolved FIRST; a bookable or already-booked reported lane
   // never reaches the normal-slot work (service identity provider call, catalog read, availability build).
   describe('re-service lane decides the reply: normal-slot work is skipped', () => {
-    afterEach(() => {
-      jest.dontMock('../services/reservice-scheduler'); // doMock registrations outlive resetModules
-      jest.resetModules();
-    });
     const run = async ({ availability, inboundMessage = 'the ants are back', context, schedulingIntent = false, intent = 'general_customer_sms_needs_review' }) => {
       process.env[GATE] = 'true';
       const getAvailableSlots = jest.fn(async () => ({ zone: 'Venice Zone', days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }] }));
       mockDraftDeps({ getAvailableSlots });
       const loadBookableCallServices = jest.fn(async () => []);
-      jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices }));
-      const actual = jest.requireActual('../services/reservice-scheduler');
-      jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => availability }));
-      jest.resetModules();
-      const drafter = require('../services/sms-shadow-drafter');
-      const result = await drafter.generateGroundedDraft({
+      jest.spyOn(callCatalogSvc, 'loadBookableCallServices').mockImplementation(loadBookableCallServices);
+      stubReservice({ selfServe: true, loadReserviceLaneAvailability: async () => availability });
+      const result = await spDrafter.generateGroundedDraft({
         client: {}, context: context || { summary: 'Test customer', customer: { id: 'cust-1' }, upcomingServices: [], serviceHistory: [{ type: 'General Pest Control' }] },
         inboundMessage, intent: { intent }, schedulingIntent, city: 'Venice', voiceProfile: null,
       });
@@ -1241,18 +1237,13 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
         process.env[GATE] = 'true';
         const getAvailableSlots = jest.fn();
         mockDraftDeps({ getAvailableSlots });
-        jest.doMock('../services/llm/call', () => ({
-          dispatchWithFallback: jest.fn(async (policy, payload) => {
-            if (payload?.laneId === 'sms_service_identity') return IDENTITY_NONE;
-            prompts.push(String(payload?.text || ''));
-            return { ok: true, text: JSON.stringify({ reply: '', intended_actions: [], missing_info: null }), model: 'fixture-model' };
-          }),
-        }));
-        const actual = jest.requireActual('../services/reservice-scheduler');
-        jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => eligible }));
-        jest.resetModules();
-        const drafter = require('../services/sms-shadow-drafter');
-        await drafter.generateGroundedDraft({
+        jest.spyOn(llmCallSvc, 'dispatchWithFallback').mockImplementation(async (policy, payload) => {
+          if (payload?.laneId === 'sms_service_identity') return IDENTITY_NONE;
+          prompts.push(String(payload?.text || ''));
+          return { ok: true, text: JSON.stringify({ reply: '', intended_actions: [], missing_info: null }), model: 'fixture-model' };
+        });
+        stubReservice({ selfServe: true, loadReserviceLaneAvailability: async () => eligible });
+        await spDrafter.generateGroundedDraft({
           client: {}, context: { summary: 'Test customer', customer: { id: 'cust-1' }, upcomingServices: [], serviceHistory: [{ type: 'General Pest Control' }] },
           inboundMessage, intent: { intent: 'general_customer_sms_needs_review' }, schedulingIntent: false, city: 'Venice', voiceProfile: null,
         });
@@ -1264,7 +1255,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     });
 
     test('the MIXED REQUEST prompt hint (user prompt, gate-on, imperfect detection) tells the model to escalate the other request', () => {
-      const { reserviceMixedRequest, RESERVICE_MIXED_REQUEST_HINT, buildUserPromptFromFacts } = require('../services/sms-shadow-drafter');
+      const { reserviceMixedRequest, RESERVICE_MIXED_REQUEST_HINT, buildUserPromptFromFacts } = drafterModule;
       for (const m of ['The ants are back, cancel my plan', 'The ants are back. Can I move my lawn visit to Friday?', 'ants are back and the lawn has weeds', 'ants are back, please book me a time']) expect(reserviceMixedRequest({ inboundMessage: m })).toBe(true);
       for (const m of ['the ants are back', 'the ants came back', 'The ants are back. Can you book a re-service?', 'The ants are back. Can someone come back out?', 'The ants are back after my appointment', 'the ants are back this morning']) expect(reserviceMixedRequest({ inboundMessage: m })).toBe(false);
       expect(RESERVICE_MIXED_REQUEST_HINT).toContain('"type":"escalate"');
@@ -1281,17 +1272,12 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       const getAvailableSlots = jest.fn();
       mockDraftDeps({ getAvailableSlots });
       const loadBookableCallServices = jest.fn(async () => []);
-      jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices }));
-      const actual = jest.requireActual('../services/reservice-scheduler');
-      jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => false, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: {}, bookable: ['pest'], verified: true }) }));
-      jest.resetModules();
-      const drafter = require('../services/sms-shadow-drafter');
-      const result = await drafter.generateGroundedDraft({
+      jest.spyOn(callCatalogSvc, 'loadBookableCallServices').mockImplementation(loadBookableCallServices);
+      stubReservice({ selfServe: false, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: {}, bookable: ['pest'], verified: true }) });
+      const result = await spDrafter.generateGroundedDraft({
         client: {}, context: { summary: 'Test customer', customer: { id: 'cust-1' }, upcomingServices: [], serviceHistory: [{ type: 'General Pest Control' }] },
         inboundMessage: 'the ants are back', intent: { intent: 'general_customer_sms_needs_review' }, schedulingIntent: false, city: 'Venice', voiceProfile: null,
       });
-      jest.dontMock('../services/reservice-scheduler');
-      jest.resetModules();
       expect(getAvailableSlots).not.toHaveBeenCalled();
       expect(loadBookableCallServices).not.toHaveBeenCalled();
       expect(result.factsBlock).toContain('FREE RE-SERVICE: covered for pest, but the free re-service booking link is unavailable');
@@ -1315,8 +1301,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     process.env[GATE] = 'true';
     const getAvailableSlots = jest.fn();
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1339,8 +1324,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
     mockDraftDeps({ getAvailableSlots });
-    jest.resetModules();
-    const drafter = require('../services/sms-shadow-drafter');
+    const drafter = spDrafter;
 
     const result = await drafter.generateGroundedDraft({
       client: {},
@@ -1359,7 +1343,6 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
 
 describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version stamps per gate', () => {
   async function runDraft({ gateOn, schedulingIntent = true, city = 'Venice' } = {}) {
-    jest.resetModules();
     process.env.SHADOW_DRAFT_VERIFY = 'false';
     process.env.SHADOW_FEWSHOT = 'false';
     if (gateOn) process.env[GATE] = 'true';
@@ -1380,63 +1363,64 @@ describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version
       days: [{ date: '2026-09-29', fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }],
     }));
 
-    jest.doMock('../models/db', () => mockDb);
-    jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    jest.doMock('../services/context-aggregator', () => ({
-      getContextForCustomer: jest.fn(async () => ({
-        summary: 'QA customer',
-        flags: [],
-        smsHistory: [],
-        customer: { id: 'customer-1', billingLane: null },
-        billing: { outstandingBalance: 0, recentPayments: [] },
-      })),
-      authorizedDuesCents: jest.fn(() => []),
-    }));
-    jest.doMock('../services/voice-profile-distiller', () => ({
-      getApprovedVoiceProfile: jest.fn(async () => null),
-    }));
-    jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: async () => [] }));
-    jest.doMock('../services/llm/call', () => ({
-      dispatchWithFallback: jest.fn(async (policy, payload) => (payload?.laneId === 'sms_service_identity' ? IDENTITY_NONE : {
-        ok: true,
-        text: JSON.stringify({ reply: 'Here are some times.', intended_actions: [], missing_info: null }),
-        model: 'fixture-model',
-      })),
-    }));
-    jest.doMock('@anthropic-ai/sdk', () => jest.fn(() => ({ messages: { create: jest.fn() } })));
-    jest.doMock('../services/sms-auto-send', () => ({
-      autoSendActionsSafe: jest.fn(() => true),
-      maybeAutoSend: jest.fn(async () => ({ sent: false, reason: 'ineligible_base' })),
-    }));
-    jest.doMock('../services/sms-suggest-mode', () => ({
-      AUTO_SEND_MODE: 'auto_send',
-      SUGGESTED_STATUS: 'suggested',
-      resolveDeliveryMode: jest.fn(async () => 'shadow'),
-      publishSuggestion: jest.fn(async () => null),
-      supersedeStaleSuggestions: jest.fn(async () => 0),
-      hasRedactionPlaceholder: jest.fn(() => false),
-      hasPriceQuote: jest.fn(() => false),
-    }));
-    jest.doMock('../services/comms-lint', () => ({
-      lintComms: jest.fn(() => ({ pass: true, failures: [] })),
-      toFlags: jest.fn(() => []),
-    }));
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('../models/db', () => mockDb);
+      jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+      jest.doMock('../services/availability', () => ({ getAvailableSlots }));
+      jest.doMock('../services/context-aggregator', () => ({
+        getContextForCustomer: jest.fn(async () => ({
+          summary: 'QA customer',
+          flags: [],
+          smsHistory: [],
+          customer: { id: 'customer-1', billingLane: null },
+          billing: { outstandingBalance: 0, recentPayments: [] },
+        })),
+        authorizedDuesCents: jest.fn(() => []),
+      }));
+      jest.doMock('../services/voice-profile-distiller', () => ({
+        getApprovedVoiceProfile: jest.fn(async () => null),
+      }));
+      jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: async () => [] }));
+      jest.doMock('../services/llm/call', () => ({
+        dispatchWithFallback: jest.fn(async (policy, payload) => (payload?.laneId === 'sms_service_identity' ? IDENTITY_NONE : {
+          ok: true,
+          text: JSON.stringify({ reply: 'Here are some times.', intended_actions: [], missing_info: null }),
+          model: 'fixture-model',
+        })),
+      }));
+      jest.doMock('@anthropic-ai/sdk', () => jest.fn(() => ({ messages: { create: jest.fn() } })));
+      jest.doMock('../services/sms-auto-send', () => ({
+        autoSendActionsSafe: jest.fn(() => true),
+        maybeAutoSend: jest.fn(async () => ({ sent: false, reason: 'ineligible_base' })),
+      }));
+      jest.doMock('../services/sms-suggest-mode', () => ({
+        AUTO_SEND_MODE: 'auto_send',
+        SUGGESTED_STATUS: 'suggested',
+        resolveDeliveryMode: jest.fn(async () => 'shadow'),
+        publishSuggestion: jest.fn(async () => null),
+        supersedeStaleSuggestions: jest.fn(async () => 0),
+        hasRedactionPlaceholder: jest.fn(() => false),
+        hasPriceQuote: jest.fn(() => false),
+      }));
+      jest.doMock('../services/comms-lint', () => ({
+        lintComms: jest.fn(() => ({ pass: true, failures: [] })),
+        toFlags: jest.fn(() => []),
+      }));
 
-    const { draftShadowReply } = require('../services/sms-shadow-drafter');
-    await draftShadowReply({
-      inboundMessage: 'Can I reschedule my visit?',
-      fromPhone: '+19415550100',
-      customer: { id: 'customer-1', city, first_name: 'Pat' },
-      smsLogId: 'sms-1',
-      intent: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
-      schedulingIntent,
+      const { draftShadowReply } = require('../services/sms-shadow-drafter');
+      await draftShadowReply({
+        inboundMessage: 'Can I reschedule my visit?',
+        fromPhone: '+19415550100',
+        customer: { id: 'customer-1', city, first_name: 'Pat' },
+        smsLogId: 'sms-1',
+        intent: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
+        schedulingIntent,
+      });
     });
     return { insertedRows, getAvailableSlots };
   }
 
   afterEach(() => {
-    process.env.SHADOW_DRAFT_VERIFY = 'false'; // reset below clears it properly
     delete process.env.SHADOW_DRAFT_VERIFY;
     delete process.env.SHADOW_FEWSHOT;
     clearGates();
@@ -1450,7 +1434,6 @@ describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version
     jest.dontMock('../services/sms-auto-send');
     jest.dontMock('../services/sms-suggest-mode');
     jest.dontMock('../services/comms-lint');
-    jest.resetModules();
   });
 
   test('gate off: prompt_version stays v11, AvailabilityEngine never called, no OPEN TIMES in facts_block', async () => {
@@ -1841,18 +1824,16 @@ describe('liveServiceType (Codex r3): the service a live scheduling reply is abo
 
 describe('fetchOpenTimesData / openTimesStillOffered forward serviceType to the engine only when known (Codex r3)', () => {
   const priorGate = process.env.GATE_SMS_REAL_ANSWERS;
-  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; jest.resetModules(); });
+  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; });
   afterEach(() => {
     if (priorGate === undefined) delete process.env.GATE_SMS_REAL_ANSWERS;
     else process.env.GATE_SMS_REAL_ANSWERS = priorGate;
-    jest.dontMock('../services/availability');
-    jest.resetModules();
   });
 
   test('a known serviceType rides in the options; the recheck asks with the same one', async () => {
     const getAvailableSlots = jest.fn(async () => ({ days: [{ fullDate: 'Tuesday, September 29', slots: [{ startTime24: '09:00' }] }] }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
-    const drafter = require('../services/sms-shadow-drafter');
+    stubAvailability(getAvailableSlots);
+    const drafter = drafterModule;
     await drafter.fetchOpenTimesData({ city: 'Venice', customerId: 'cust-1', schedulingIntent: true, serviceType: 'Lawn Fertilization' });
     expect(getAvailableSlots).toHaveBeenLastCalledWith('Venice', null, { customerId: 'cust-1', serviceType: 'Lawn Fertilization' });
     await drafter.openTimesStillOffered({
@@ -2021,7 +2002,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
     }
   };
   beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; process.env.GATE_SMS_AGENT_COMPLAINTS = 'true'; });
-  afterEach(() => { restore(); jest.dontMock('../services/reservice-scheduler'); jest.dontMock('../models/db'); jest.resetModules(); });
+  afterEach(() => { restore(); });
 
   const CONTEXT = { summary: 'Dana — Quarterly Pest, Venice', upcomingServices: [] };
 
@@ -2055,7 +2036,6 @@ describe('free re-service is an entitlement resolved through the existing mechan
   // at that loader (server/tests/reservice-eligible-lanes.test.js), not
   // re-tested here against a fake customer row.
   function loadWith({ lanes = ['pest'], selfServe = true, throws = false, booked = [], recurring = false, linkMissing = false } = {}) {
-    jest.resetModules();
     // Codex round-11 P2 (PR #5336): the drafter reads reservice-scheduler's SHARED
     // lane availability (coverage minus open callbacks); `lanes` is the covered
     // set and `booked` the lanes holding an open callback. Named
@@ -2065,17 +2045,8 @@ describe('free re-service is an entitlement resolved through the existing mechan
       const open = Object.fromEntries(booked.map((l) => [l, { date: '2026-10-05' }]));
       return { eligible: lanes, open, bookable: linkMissing ? [] : lanes.filter((l) => !booked.includes(l)), verified: true, hasRecurringPlan: lanes.length > 0 || recurring, ...(linkMissing ? { linkMissing: true } : {}) };
     });
-    // namedReserviceLanesInText (Codex round-6 P1) reads the real module's
-    // RESERVICE_LANE_WORD_PATTERNS — pass the actual export through so this
-    // mock stays byte-identical to the real module on everything this suite
-    // doesn't itself stub out.
-    // Codex round-7 (PR #5336): reserviceExcludedSpecialtyInPromise reads the
-    // real reportedReserviceExcludedSpecialty the same way.
-    const { RESERVICE_LANE_WORD_PATTERNS, RESERVICE_PEST_NOUNS_SOURCE, reportedReserviceExcludedSpecialty, reportedReserviceLane, reportedReserviceLanes, isActivePestReport, mentionsAffirmed, namesOtherService } = jest.requireActual('../services/reservice-scheduler');
-    jest.doMock('../services/reservice-scheduler', () => ({
-      reserviceSelfServeEnabled: () => selfServe, loadReserviceLaneAvailability: loadEligibleReserviceLanes, RESERVICE_LANE_WORD_PATTERNS, RESERVICE_PEST_NOUNS_SOURCE, reportedReserviceExcludedSpecialty, reportedReserviceLane, reportedReserviceLanes, isActivePestReport, mentionsAffirmed, namesOtherService,
-    }));
-    return { drafter: require('../services/sms-shadow-drafter'), loadEligibleReserviceLanes };
+    stubReservice({ selfServe, loadReserviceLaneAvailability: loadEligibleReserviceLanes });
+    return { drafter: drafterModule, loadEligibleReserviceLanes };
   }
 
   test('fetchReserviceFactState: bookable lanes come from the shared availability loader on the customer id', async () => {
@@ -2971,12 +2942,15 @@ describe('free re-service is an entitlement resolved through the existing mechan
       });
 
       test('a scheduler mock that omits RESERVICE_PEST_NOUNS_SOURCE throws instead of quietly narrowing the prescreen', () => {
-        jest.resetModules();
-        jest.doMock('../services/reservice-scheduler', () => ({ reserviceSelfServeEnabled: () => true }));
-        const { PEST_REPORT_TEXT_RE } = require('../services/sms-shadow-drafter'); // module load must not need the list
-        expect(() => PEST_REPORT_TEXT_RE.test('ants are back')).toThrow(/RESERVICE_PEST_NOUNS_SOURCE/);
-        jest.dontMock('../services/reservice-scheduler');
-        jest.resetModules();
+        try {
+          jest.isolateModules(() => {
+            jest.doMock('../services/reservice-scheduler', () => ({ reserviceSelfServeEnabled: () => true }));
+            const { PEST_REPORT_TEXT_RE } = require('../services/sms-shadow-drafter'); // module load must not need the list
+            expect(() => PEST_REPORT_TEXT_RE.test('ants are back')).toThrow(/RESERVICE_PEST_NOUNS_SOURCE/);
+          });
+        } finally {
+          jest.dontMock('../services/reservice-scheduler');
+        }
       });
     });
 
@@ -3373,18 +3347,12 @@ describe('free re-service is an entitlement resolved through the existing mechan
       });
 
       test('callback cancelled or moved → blocked (reservice_booking_changed); unchanged → sends', async () => {
-        const open = (o) => { const d = loadWith({ lanes: ['pest'] }); return d; };
-        // still open, same date/window: the mock reports the booked lane as open with only a date, so use a custom loader
-        jest.resetModules();
         const mk = (openMap) => {
-          jest.resetModules();
-          const { RESERVICE_LANE_WORD_PATTERNS, RESERVICE_PEST_NOUNS_SOURCE, reportedReserviceExcludedSpecialty, reportedReserviceLane, reportedReserviceLanes, isActivePestReport, mentionsAffirmed, namesOtherService } = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({
-            reserviceSelfServeEnabled: () => true,
+          stubReservice({
+            selfServe: true,
             loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: openMap, bookable: openMap.pest ? [] : ['pest'], verified: true }),
-            RESERVICE_LANE_WORD_PATTERNS, RESERVICE_PEST_NOUNS_SOURCE, reportedReserviceExcludedSpecialty, reportedReserviceLane, reportedReserviceLanes, isActivePestReport, mentionsAffirmed, namesOtherService,
-          }));
-          return { drafter: require('../services/sms-shadow-drafter') };
+          });
+          return { drafter: drafterModule };
         };
         await expect(state(mk({}))).resolves.toMatch(/reservice_booking_changed/);
         await expect(state(mk({ pest: { date: '2026-10-09', windowStart: '09:00' } }))).resolves.toMatch(/reservice_booking_changed/);
@@ -3406,20 +3374,16 @@ describe('free re-service is an entitlement resolved through the existing mechan
       // Codex round-22 P2: the recheck needs re-service context (and the matching lane) in the same sentence.
       // Codex round-28 P2: relative days resolve against the CURRENT ET date at send time.
       test('"tomorrow" / "today" references recheck the live callback against the current ET date', async () => {
-        const dt = require('../utils/datetime-et');
-        const realEt = dt.etDateString;
         try {
-          const setToday = (iso) => { dt.etDateString = jest.fn(() => iso); };
+          const setToday = (iso) => { etDateOverride = () => iso; };
           const tomorrowBooked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
           const mkMeta = (bookedCallbacks) => ({ promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks });
           const send = async (open, body) => {
-            jest.resetModules();
-            const actual = jest.requireActual('../services/reservice-scheduler');
-            jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open, bookable: open.pest ? [] : ['pest'], verified: true }) }));
-            const dt2 = require('../utils/datetime-et');
-            dt2.etDateString = dt.etDateString;
-            const drafter = require('../services/sms-shadow-drafter');
-            return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: mkMeta(tomorrowBooked) });
+            stubReservice({
+              selfServe: true,
+              loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open, bookable: open.pest ? [] : ['pest'], verified: true }),
+            });
+            return drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: mkMeta(tomorrowBooked) });
           };
           const body = 'Your pest re-service is tomorrow.';
           setToday('2026-10-07'); // tomorrow = 2026-10-08 = the live callback date → still true
@@ -3431,7 +3395,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
           // no re-service context → an ordinary "tomorrow" is untouched
           await expect(send({}, 'See you tomorrow!')).resolves.toBeNull();
         } finally {
-          dt.etDateString = realEt;
+          etDateOverride = null;
         }
       });
 
@@ -3971,17 +3935,14 @@ describe('free re-service is an entitlement resolved through the existing mechan
 
     // Codex round-34 P2s (PR #5336)
     test('a scheduled Waves Assessment / free inspection appointment is NOT a booked re-service claim (no lane default to pest)', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const send = async (body, { booked = null, open = {} } = {}) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: [], open, bookable: [], verified: true, hasRecurringPlan: false }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'lead-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
+          stubReservice({
+            selfServe: true,
+            loadReserviceLaneAvailability: async () => ({ eligible: [], open, bookable: [], verified: true, hasRecurringPlan: false }),
+          });
+          return drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'lead-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         };
         for (const ok of [
           'Your free inspection appointment is scheduled Thursday.',
@@ -3994,7 +3955,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
         // ...and an assessment sentence does not hide a separate re-service claim in the same reply
         await expect(send('Your Waves Assessment is scheduled Thursday. Your pest re-service is scheduled Friday.')).resolves.toMatch(/reservice_booking_changed/);
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
@@ -4009,18 +3970,15 @@ describe('free re-service is an entitlement resolved through the existing mechan
     });
 
     test('an asserted time against a live callback with NO valid window_start is blocked (cannot be verified)', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const send = async (body, windowStart) => {
           const booked = { pest: { date: '2026-10-08', windowStart } };
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true, hasRecurringPlan: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
+          stubReservice({
+            selfServe: true,
+            loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true, hasRecurringPlan: true }),
+          });
+          return drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         };
         for (const windowStart of [null, undefined, '', 'garbage']) {
           await expect(send('Your pest re-service is scheduled for Thursday, 9-11 AM.', windowStart)).resolves.toMatch(/reservice_booking_changed/);
@@ -4030,24 +3988,19 @@ describe('free re-service is an entitlement resolved through the existing mechan
         }
         await expect(send('Your pest re-service is scheduled for Thursday, 9-11 AM.', '09:00')).resolves.toBeNull();
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     test('an edited body asserting a DIFFERENT time/window than the live callback is blocked (live Thursday 9:00, edited to 1–3 PM)', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        const send = async (body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
-        };
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }),
+        });
+        const send = (body) => drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         // the live arrival window is 9:00 AM – 11:00 AM
         // Codex round-31 P2: an asserted time must state the FULL live window (a lone time reads as an exact arrival);
         // a day-only reference is fine
@@ -4058,22 +4011,20 @@ describe('free re-service is an entitlement resolved through the existing mechan
           await expect(send(bad)).resolves.toMatch(/reservice_booking_changed/);
         }
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     // Codex round-40 P2: "free consultation" is the Waves Assessment product — never a booked re-service claim nor a re-service offer.
     test('"free consultation" (the Waves Assessment) is blanked: not a booked-callback claim, not an offer', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        jest.resetModules();
-        const actual = jest.requireActual('../services/reservice-scheduler');
-        jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }) }));
-        require('../utils/datetime-et').etDateString = dt.etDateString;
-        const drafter = require('../services/sms-shadow-drafter');
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }),
+        });
+        const drafter = drafterModule;
         const send = (body) => drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         for (const ok of ['Your free consultation appointment is scheduled for Thursday at 1 PM.', 'Your free consultation is already scheduled for Friday.', 'Your complimentary consultation visit is tomorrow at 2 PM.']) {
           await expect(send(ok)).resolves.toBeNull();
@@ -4085,25 +4036,20 @@ describe('free re-service is an entitlement resolved through the existing mechan
         }
         expect(drafter.isReserviceOfferPromise('We will send you a free re-service visit.')).toBe(true);
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     // Codex round-43 P2: "tonight / this morning / this afternoon / this evening" are lexical times — unverifiable unless the full window is stated.
     test('lexical day-part words (tonight, this morning / afternoon / evening) are asserted times: blocked unless the full live window is stated', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-08'); // the callback is TODAY
+        etDateOverride = () => '2026-10-08'; // the callback is TODAY
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        const send = async (body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
-        };
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }),
+        });
+        const send = (body) => drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         await expect(send('Your pest re-service is scheduled for today.')).resolves.toBeNull();
         await expect(send('Your pest re-service is scheduled for today, 9-11 AM.')).resolves.toBeNull();
         await expect(send('Your pest re-service is scheduled for this morning, 9-11 AM.')).resolves.toBeNull();
@@ -4111,25 +4057,20 @@ describe('free re-service is an entitlement resolved through the existing mechan
           await expect(send(bad)).resolves.toMatch(/reservice_booking_changed/);
         }
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     // Codex round-39 P2: a MERIDIEM-FREE range is an asserted window — compared modulo 12h on BOTH endpoints.
     test('meridiem-free ranges in a callback claim are asserted times (live Thursday 9:00 - 11:00): a wrong or one-sided range is blocked', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        const send = async (body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
-        };
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }),
+        });
+        const send = (body) => drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         for (const ok of ['Your pest re-service is scheduled for Thursday from 9–11.', 'Your pest re-service is scheduled for Thursday between 9 and 11.', 'Your pest re-service is scheduled for Thursday from 9 to 11.', 'Your pest re-service is scheduled for Thursday, 9:00-11:00.', 'Your pest re-service is scheduled for Thursday; we will confirm within 2-3 days.']) {
           await expect(send(ok)).resolves.toBeNull();
         }
@@ -4137,26 +4078,21 @@ describe('free re-service is an entitlement resolved through the existing mechan
           await expect(send(bad)).resolves.toMatch(/reservice_booking_changed/);
         }
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     // Codex round-44 P2: the FREE RE-SERVICE fact renders the callback date as ISO ("2026-10-08"), so a draft copies that form; a
     // full date (ISO or M/D/YYYY) is compared year-and-all with the live callback, never read as a clock range or dropped.
     test('ISO and M/D/YYYY dates in a callback claim are compared with the live callback (year included)', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        const send = async (body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
-        };
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }),
+        });
+        const send = (body) => drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         for (const ok of ['Your pest re-service is scheduled for 2026-10-08.', 'Your pest re-service is scheduled for 2026-10-08, 9-11 AM.', 'Your pest re-service is scheduled for 10/8/2026.', 'Your pest re-service is scheduled for 10/08/26.',
           // PR #5465 R4: an unpadded full date is still a DAY (not a "10-3" clock range)
           'Your pest re-service is scheduled for 2026-10-8.']) {
@@ -4172,23 +4108,20 @@ describe('free re-service is an entitlement resolved through the existing mechan
           expect(String(await send(hist))).not.toMatch(/reservice_booking_changed/);
         }
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     // Codex round-31 P2: claimed lanes come from the OUTGOING body, not just the snapshot.
     test('a booked reference for a lane with no snapshot / no live callback is blocked (lawn claim with only a pest snapshot; no snapshot at all)', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const send = async ({ booked, open, body }) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest', 'lawn'], open, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
+          stubReservice({
+            selfServe: true,
+            loadReserviceLaneAvailability: async () => ({ eligible: ['pest', 'lawn'], open, bookable: [], verified: true }),
+          });
+          return drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         };
         const pest = { pest: { date: '2026-10-08', windowStart: '09:00' } };
         // pest snapshot + live pest callback: the pest sentence passes, an edited LAWN sentence is blocked
@@ -4205,44 +4138,36 @@ describe('free re-service is an entitlement resolved through the existing mechan
         // ordinary copy with no re-service context is untouched even with no snapshot
         await expect(send({ booked: null, open: {}, body: 'Your regular lawn treatment is scheduled for Thursday.' })).resolves.toBeNull();
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     test('an asserted time must state the FULL live window: a lone endpoint ("9 AM") is rejected, both endpoints or a day-only reference pass', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        const send = async (body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
-        };
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true }),
+        });
+        const send = (body) => drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         for (const ok of ['Your pest re-service is on Thursday.', 'Your pest re-service is on Thursday, October 8.', 'Your pest re-service is on Thursday between 9 and 11 AM.', 'Your pest re-service is on Thursday, 9:00 AM - 11:00 AM.']) await expect(send(ok)).resolves.toBeNull();
         for (const bad of ['Your pest re-service is on Thursday at 9 AM.', 'Your pest re-service is on Thursday at 9:00.', 'Your pest re-service is on Thursday after 11 AM.', 'Your pest re-service is on Thursday from 9 AM to 10 AM.']) await expect(send(bad)).resolves.toMatch(/reservice_booking_changed/);
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
     test('an edited body asserting a DIFFERENT day than the live callback is blocked (Friday vs a Thursday callback)', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } }; // Thursday, October 8 2026
         const send = async (open, body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open, bookable: [], verified: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
+          stubReservice({
+            selfServe: true,
+            loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open, bookable: [], verified: true }),
+          });
+          return drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         };
         const live = { pest: { date: '2026-10-08', windowStart: '09:00' } };
         await expect(send(live, 'Your pest re-service is scheduled for Thursday.')).resolves.toBeNull();
@@ -4251,7 +4176,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
         await expect(send(live, 'Your pest re-service is booked for October 9.')).resolves.toMatch(/reservice_booking_changed/);
         await expect(send(live, 'Your pest re-service is set for 10/9.')).resolves.toMatch(/reservice_booking_changed/);
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
@@ -4417,12 +4342,8 @@ describe('free re-service is an entitlement resolved through the existing mechan
       test('planState: none only for NO plan of any kind; unsupported for a plan without a lane; unknown when unread', async () => {
         process.env.GATE_SMS_REAL_ANSWERS = 'true';
         const stateFor = async (availability) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => availability }));
-          const drafter = require('../services/sms-shadow-drafter');
-          const out = await drafter.fetchReserviceFactState({ customerId: 'cust-1' });
-          jest.dontMock('../services/reservice-scheduler');
+          stubReservice({ selfServe: true, loadReserviceLaneAvailability: async () => availability });
+          const out = await drafterModule.fetchReserviceFactState({ customerId: 'cust-1' });
           return out.planState;
         };
         const base = { eligible: [], open: {}, bookable: [], verified: true };
@@ -4432,11 +4353,10 @@ describe('free re-service is an entitlement resolved through the existing mechan
         expect(await stateFor({ ...base, hasRecurringPlan: null })).toBe('unknown');
         expect(await stateFor({ ...base, verified: false, hasRecurringPlan: false })).toBe('unknown');
         delete process.env.GATE_SMS_REAL_ANSWERS;
-        jest.resetModules();
       });
 
       test('the "unsupported" fact line is NOT the prospect signal: generic free-inspection wording needs the full re-service checks', () => {
-        const { reserviceFactLine, validateReserviceOffer } = require('../services/sms-shadow-drafter');
+        const { reserviceFactLine, validateReserviceOffer } = drafterModule;
         const line = reserviceFactLine([], {}, 'unsupported');
         expect(line).toBe('FREE RE-SERVICE: not eligible (recurring plan on file, no self-serve re-service lane)');
         const args = { reply: 'We can do a free assessment of your home.', intendedActions: [], inboundMessage: 'hi' };
@@ -4457,30 +4377,27 @@ describe('free re-service is an entitlement resolved through the existing mechan
 
     test('a termite / mosquito / tree-and-shrub callback never populates booked.pest in the SMS fact state', async () => {
       process.env.GATE_SMS_REAL_ANSWERS = 'true';
-      const { reserviceLaneAvailability } = require('../services/reservice-scheduler');
-      expect(typeof reserviceLaneAvailability).toBe('function');
-      jest.resetModules();
-      const actual = jest.requireActual('../services/reservice-scheduler');
+      expect(typeof reserviceSvc.reserviceLaneAvailability).toBe('function');
       // the REAL openReserviceCallbacks classification, fed termite / mosquito / tree-and-shrub callback rows
       const rows = [
         { id: 'r1', scheduled_date: '2099-01-05', window_start: '09:00', window_end: '11:00', service_type: 'Termite Bait Re-Service', reschedule_token: 't1', service_key: null },
         { id: 'r2', scheduled_date: '2099-01-06', window_start: '09:00', window_end: '11:00', service_type: 'Mosquito Misting Callback', reschedule_token: 't2', service_key: null },
       ];
       const chain = { leftJoin: () => chain, where: () => chain, whereIn: () => chain, orderBy: () => chain, select: async () => rows };
-      const open = await actual.openReserviceCallbacks('cust-1', () => chain);
-      jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open, bookable: ['pest'], verified: true, hasRecurringPlan: true }) }));
-      const drafter = require('../services/sms-shadow-drafter');
-      const state = await drafter.fetchReserviceFactState({ customerId: 'cust-1' });
+      const open = await reserviceSvc.openReserviceCallbacks('cust-1', () => chain);
+      stubReservice({
+        selfServe: true,
+        loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open, bookable: ['pest'], verified: true, hasRecurringPlan: true }),
+      });
+      const state = await drafterModule.fetchReserviceFactState({ customerId: 'cust-1' });
       delete process.env.GATE_SMS_REAL_ANSWERS;
-      jest.dontMock('../services/reservice-scheduler');
-      jest.resetModules();
       expect(state.booked).toEqual({});
       expect(state.lanes).toEqual(['pest']); // the covered pest offer is NOT suppressed
     });
 
     // Codex round-37 P2s (PR #5336)
     test('bare "back again" / questions about Waves returning are not pest reports, even with pest history', () => {
-      const { pestReportSignal, validateReserviceOffer, reserviceFactLine } = require('../services/sms-shadow-drafter');
+      const { pestReportSignal, validateReserviceOffer, reserviceFactLine } = drafterModule;
       const ctx = { customer: { id: 'c1' }, serviceHistory: [{ type: 'General Pest Control' }] };
       for (const m of ['Will you be back again next Tuesday?', 'Can you come back again tomorrow?', 'are you coming back again?', 'back again', 'you are back again']) expect(pestReportSignal(m, ctx)).toBe(false);
       for (const m of ["they're back again", 'they came back', "it's back", "they've come back", 'they are still there']) expect(pestReportSignal(m, ctx)).toBe(true);
@@ -4490,7 +4407,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
     });
 
     test('the mixed-request hint judges "another service" against the RESOLVED lane (a lawn report is not mixed with itself)', () => {
-      const { reserviceMixedRequest } = require('../services/sms-shadow-drafter');
+      const { reserviceMixedRequest } = drafterModule;
       for (const m of ['Chinch bugs are back', 'the mole crickets are back', 'the white grubs are back on the lawn']) expect(reserviceMixedRequest({ inboundMessage: m })).toBe(false);
       expect(reserviceMixedRequest({ inboundMessage: 'Chinch bugs are back and the ants too' })).toBe(true);
       expect(reserviceMixedRequest({ inboundMessage: 'the ants are back and my lawn needs weed control' })).toBe(true);
@@ -4498,19 +4415,14 @@ describe('free re-service is an entitlement resolved through the existing mechan
     });
 
     test('lexical times of day in a callback claim are asserted times: unverifiable unless the full live window is stated', async () => {
-      const dt = require('../utils/datetime-et');
-      const realEt = dt.etDateString;
       try {
-        dt.etDateString = jest.fn(() => '2026-10-05');
+        etDateOverride = () => '2026-10-05';
         const booked = { pest: { date: '2026-10-08', windowStart: '09:00' } };
-        const send = async (body) => {
-          jest.resetModules();
-          const actual = jest.requireActual('../services/reservice-scheduler');
-          jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true, hasRecurringPlan: true }) }));
-          require('../utils/datetime-et').etDateString = dt.etDateString;
-          const drafter = require('../services/sms-shadow-drafter');
-          return drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
-        };
+        stubReservice({
+          selfServe: true,
+          loadReserviceLaneAvailability: async () => ({ eligible: ['pest'], open: booked, bookable: [], verified: true, hasRecurringPlan: true }),
+        });
+        const send = (body) => drafterModule.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers2', draftId: null, intendedActions: [], bookedCallbacks: booked } });
         for (const bad of [
           'Your pest re-service is scheduled for Thursday at noon.',
           'Your pest re-service is scheduled for Thursday morning.',
@@ -4523,7 +4435,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
         await expect(send('Your pest re-service is scheduled for Thursday morning, 9-11 AM.')).resolves.toBeNull();
         await expect(send('Your pest re-service is scheduled for Thursday.')).resolves.toBeNull();
       } finally {
-        dt.etDateString = realEt;
+        etDateOverride = null;
       }
     });
 
@@ -4536,15 +4448,14 @@ describe('free re-service is an entitlement resolved through the existing mechan
       ['We will send your free pest re-service for your yard.', ['pest']],
       ['Sorry about the ants in the yard. Your free pest re-service is covered.', ['pest']],
     ])('grass / yard: the OBJECT of the re-service is lawn, a LOCATION is not: %s', (text, lanes) => {
-      const { namedReserviceLanesInText } = require('../services/sms-shadow-drafter');
+      const { namedReserviceLanesInText } = drafterModule;
       expect(namedReserviceLanesInText(text)).toEqual(lanes);
     });
 
     // Codex round-38 P2: an inactive customer's live booked callback still renders as ALREADY BOOKED and the slot guard honors it.
     test('inactive customer + open pest callback → "already booked" fact, offered times rejected', async () => {
       process.env.GATE_SMS_REAL_ANSWERS = 'true';
-      jest.resetModules();
-      const actual = jest.requireActual('../services/reservice-scheduler');
+      const origLoad = reserviceSvc.loadReserviceLaneAvailability;
       // the REAL by-id loader over a fake db: an inactive customer row, one open pest callback
       const callback = { id: 'r1', scheduled_date: '2099-01-05', window_start: '09:00', window_end: '11:00', service_type: 'Pest Control Re-Service', reschedule_token: 't1', service_key: 'pest_re_service' };
       const mk = (table) => {
@@ -4555,14 +4466,14 @@ describe('free re-service is an entitlement resolved through the existing mechan
         chain.then = (resolve) => Promise.resolve(chain.mode === 'callbacks' ? [callback] : []).then(resolve);
         return chain;
       };
-      jest.doMock('../services/reservice-scheduler', () => ({ ...actual, reserviceSelfServeEnabled: () => true, loadReserviceLaneAvailability: (id) => actual.loadReserviceLaneAvailability(id, mk) }));
-      const drafter = require('../services/sms-shadow-drafter');
-      const state = await drafter.fetchReserviceFactState({ customerId: 'cust-1' });
-      jest.dontMock('../services/reservice-scheduler');
-      jest.resetModules();
+      stubReservice({
+        selfServe: true,
+        loadReserviceLaneAvailability: (id) => origLoad(id, mk),
+      });
+      const state = await drafterModule.fetchReserviceFactState({ customerId: 'cust-1' });
       expect(Object.keys(state.booked)).toEqual(['pest']);
       expect(state.lanes).toEqual([]);
-      const { reserviceFactLine, validateReserviceOffer } = require('../services/sms-shadow-drafter');
+      const { reserviceFactLine, validateReserviceOffer } = drafterModule;
       const line = reserviceFactLine(state.lanes, state.booked, state.planState, state.linkDownLanes);
       expect(line).toMatch(/pest already booked/);
       const slot = [{ date: 'Friday, October 9', window: '9-11am' }];
@@ -4626,16 +4537,30 @@ describe('free re-service is an entitlement resolved through the existing mechan
       test('grandfathered generic promise: the reported lane recovered from the persisted inbound must stay bookable; unrecoverable → EVERY facts lane must', async () => {
         const facts = (lanes) => `X\n${require('../services/sms-shadow-drafter').reserviceFactLine(lanes)}\nBILLING:`;
         const meta = (extra) => ({ promptVersion: 'house_voice_v12_real_answers', intendedActions: sendLinkAction, factsBlock: facts(['pest', 'lawn']), ...extra });
-        const withInbound = (inbound) => {
-          jest.resetModules();
-          jest.doMock('../models/db', () => () => ({ where: () => ({ first: async () => ({ inbound_message: inbound, facts_block: facts(['pest', 'lawn']), intended_actions: sendLinkAction }) }) }));
-          return loadWith({ lanes: ['lawn'] }).drafter; // pest cancelled since the draft; lawn still eligible
+        const checkWithInbound = async (inbound, args) => {
+          let result;
+          try {
+            await jest.isolateModulesAsync(async () => {
+              jest.doMock('../models/db', () => () => ({ where: () => ({ first: async () => ({ inbound_message: inbound, facts_block: facts(['pest', 'lawn']), intended_actions: sendLinkAction }) }) }));
+              const actual = jest.requireActual('../services/reservice-scheduler');
+              jest.doMock('../services/reservice-scheduler', () => ({
+                ...actual,
+                reserviceSelfServeEnabled: () => true,
+                loadReserviceLaneAvailability: async () => ({ eligible: ['lawn'], open: {}, bookable: ['lawn'], verified: true, hasRecurringPlan: true }),
+              }));
+              const isolatedDrafter = require('../services/sms-shadow-drafter');
+              result = await isolatedDrafter.reservicePromiseStillEligible(args);
+            });
+          } finally {
+            jest.dontMock('../models/db');
+            jest.dontMock('../services/reservice-scheduler');
+          }
+          return result; // pest cancelled since the draft; lawn still eligible
         };
         // reported lane recovered (pest) → pest cancelled → blocked even though lawn is bookable
-        await expect(withInbound('the ants are back').reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers', draftId: 'dr1' } })).resolves.toMatch(/no longer eligible for a free pest re-service/);
+        await expect(checkWithInbound('the ants are back', { outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers', draftId: 'dr1' } })).resolves.toMatch(/no longer eligible for a free pest re-service/);
         // reported lane NOT recoverable ("they're back") → every fact lane required → pest is gone → blocked
-        await expect(withInbound("they're back").reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers', draftId: 'dr1' } })).resolves.toMatch(/no longer eligible for a free pest re-service/);
-        jest.dontMock('../models/db');
+        await expect(checkWithInbound("they're back", { outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: { promptVersion: 'house_voice_v12_real_answers', draftId: 'dr1' } })).resolves.toMatch(/no longer eligible for a free pest re-service/);
         // ...and both lanes bookable → sends
         const both = loadWith({ lanes: ['pest', 'lawn'] });
         await expect(both.drafter.reservicePromiseStillEligible({ outgoingBody: body, customerId: 'cust-1', promisedLanes: null, decisionMeta: meta({}) })).resolves.toBeNull();
@@ -4721,7 +4646,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
       await expect(drafter.reservicePromiseStillEligible({ outgoingBody, customerId: 'cust-1', promisedLanes: ['pest'] })).resolves.toMatch(/no longer eligible/);
       // PR #5331 merge: "won't charge" is a payment-grammar body, so the (DB-backed) amount recheck runs first on this seam — stubbed
       // as not-stale here so the test still exercises the re-service verdict it is about.
-      jest.doMock('../services/sms-amount-recheck', () => ({ ...jest.requireActual('../services/sms-amount-recheck'), outgoingAmountsStale: jest.fn(async () => ({ stale: false })) }));
+      jest.spyOn(smsAmountRecheckSvc, 'outgoingAmountsStale').mockResolvedValue({ stale: false });
       const { agentDecisionSendBlockReason } = require('../services/agent-decision-send-checks');
       await expect(agentDecisionSendBlockReason({
         decision: { id: 'd1', customer_id: 'cust-1', suggested_message: outgoingBody, input_snapshot: JSON.stringify({ reservice_lanes_snapshot: ['pest'] }), prompt_version: 'older' },
@@ -5093,21 +5018,18 @@ describe('service identity: the model picks the job the OPEN TIMES are sized for
   let getAvailableSlots;
   beforeEach(() => {
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
-    jest.resetModules();
     dispatch = jest.fn();
     getAvailableSlots = jest.fn(async () => ({ days: [] }));
-    jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: jest.fn(async () => CATALOG) }));
-    jest.doMock('../services/availability', () => ({ getAvailableSlots }));
+    jest.spyOn(callCatalogSvc, 'loadBookableCallServices').mockResolvedValue(CATALOG);
+    stubAvailability(getAvailableSlots);
     // only the identity lane is stubbed; any other dispatch keeps its real path
-    jest.doMock('../services/llm/call', () => {
-      const actual = jest.requireActual('../services/llm/call');
-      return { ...actual, dispatchWithFallback: (policy, payload, options) => (payload?.laneId === 'sms_service_identity' ? dispatch(policy, payload, options) : actual.dispatchWithFallback(policy, payload, options)) };
-    });
+    const origDispatch = llmCallSvc.dispatchWithFallback;
+    jest.spyOn(llmCallSvc, 'dispatchWithFallback').mockImplementation((policy, payload, options) => (
+      payload?.laneId === 'sms_service_identity' ? dispatch(policy, payload, options) : origDispatch(policy, payload, options)
+    ));
   });
   afterEach(() => {
     if (priorGate === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = priorGate;
-    jest.dontMock('../services/call-booking-catalog'); jest.dontMock('../services/availability'); jest.dontMock('../services/llm/call'); jest.dontMock('../services/call-booking-catalog');
-    jest.resetModules();
   });
   const answer = (json) => dispatch.mockResolvedValueOnce({ ok: true, json });
   const none = () => answer({ about: 'none', visit: null, service: null });
@@ -5321,10 +5243,9 @@ describe('slaDraftedAt: anchors the SLA deadline to facts_generated_at, falling 
 
 describe('#5194 review rounds', () => {
   const priorGate = process.env.GATE_SMS_REAL_ANSWERS;
-  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; jest.resetModules(); });
+  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; });
   afterEach(() => {
     if (priorGate === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = priorGate;
-    jest.resetModules();
   });
 
   test('the deadline for "by 9 AM tomorrow morning" on a row inserted after midnight is that row\'s own 9 AM, not a day later', () => {
