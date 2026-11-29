@@ -1,0 +1,179 @@
+// BudgetManager <-> Route Fill ownership handoff and locked same-mode reconcile tests.
+
+jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+
+const mockGoogle = {
+  isConfigured: jest.fn(() => true),
+  updateBudget: jest.fn(),
+};
+jest.mock('../services/ads/google-ads', () => mockGoogle);
+
+const mockFeatureGates = {
+  isEnabled: jest.fn(() => true),
+  adsRouteFillLive: jest.fn(() => false),
+  adsGapRuleMode: jest.fn(() => 'off'),
+  adsCapacityWorkDaysLive: jest.fn(() => false),
+};
+jest.mock('../config/feature-gates', () => mockFeatureGates);
+
+const mockDbRows = {
+  campaigns: [],
+  updates: [],
+  logs: [],
+};
+
+function makeTable(name) {
+  if (name === 'ad_campaigns') {
+    const filters = {};
+    const q = {
+      where(a, b) {
+        if (typeof a === 'object') Object.assign(filters, a);
+        else filters[a] = b;
+        return q;
+      },
+      forUpdate() { return q; },
+      first() {
+        const found = mockDbRows.campaigns.find((c) => Object.entries(filters).every(([k, v]) => c[k] === v));
+        return Promise.resolve(found ? { ...found } : null);
+      },
+      update(patch) {
+        mockDbRows.updates.push({ filters: { ...filters }, patch });
+        const found = mockDbRows.campaigns.find((c) => Object.entries(filters).every(([k, v]) => c[k] === v));
+        if (found) Object.assign(found, patch);
+        return Promise.resolve(1);
+      },
+      then(resolve, reject) {
+        const list = mockDbRows.campaigns.filter((c) => Object.entries(filters).every(([k, v]) => c[k] === v));
+        return Promise.resolve(list).then(resolve, reject);
+      },
+    };
+    return q;
+  }
+  if (name === 'ad_targets') {
+    return { first: () => Promise.resolve({ capacity_green_max: 70, capacity_yellow_max: 85, capacity_orange_max: 95 }) };
+  }
+  if (name === 'ad_budget_log') {
+    return {
+      insert: (row) => {
+        mockDbRows.logs.push(row);
+        return Promise.resolve([row]);
+      },
+    };
+  }
+  throw new Error(`Unexpected table in test: ${name}`);
+}
+
+const mockDb = jest.fn((name) => makeTable(name));
+mockDb.transaction = async (fn) => fn((name) => makeTable(name));
+jest.mock('../models/db', () => mockDb);
+
+const budgetManager = require('../services/ads/budget-manager');
+
+const makeCampaign = (over = {}) => ({
+  id: 'c-route',
+  campaign_name: 'Waves Fill - Pest (route)',
+  platform: 'google_ads',
+  campaign_type: '2',
+  platform_campaign_id: '24535212382',
+  status: 'active',
+  budget_mode: 'base',
+  daily_budget_base: 50,
+  daily_budget_current: 50,
+  metadata: { route_line: 'pest' },
+  ...over,
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockDbRows.campaigns = [];
+  mockDbRows.updates = [];
+  mockDbRows.logs = [];
+  mockFeatureGates.isEnabled.mockReturnValue(true);
+  mockFeatureGates.adsRouteFillLive.mockReturnValue(false);
+  mockGoogle.isConfigured.mockReturnValue(true);
+  mockGoogle.updateBudget.mockResolvedValue({ success: true, previousDailyBudget: 50 });
+  jest.spyOn(budgetManager, 'getCapacityForArea').mockResolvedValue({ utilizationPct: 99, booked: 8, slots: 8, techs: 1 });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('adjustBudgets route-fill single automated owner', () => {
+  test('when GATE_ADS_ROUTE_FILL_LIVE is ON, adjustBudgets excludes route-marked campaigns and still manages regular Search campaigns', async () => {
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(true);
+    mockDbRows.campaigns = [
+      makeCampaign({ id: 'c-route', campaign_name: 'Waves Fill - Pest (route)', metadata: { route_line: 'pest' } }),
+      makeCampaign({ id: 'c-regular', campaign_name: 'Waves Search - Pest', platform_campaign_id: '999', metadata: null }),
+    ];
+
+    const summary = await budgetManager.adjustBudgets();
+
+    expect(summary).toMatchObject({ evaluated: 1, changed: 1, failed: 0 });
+    expect(mockGoogle.updateBudget).toHaveBeenCalledTimes(1);
+    expect(mockGoogle.updateBudget).toHaveBeenCalledWith('999', 0.5);
+    expect(mockDbRows.updates).toHaveLength(1);
+    expect(mockDbRows.updates[0].filters).toEqual({ id: 'c-regular' });
+  });
+
+  test('when GATE_ADS_ROUTE_FILL_LIVE is OFF, adjustBudgets keeps managing route-marked campaigns byte-identically', async () => {
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(false);
+    mockDbRows.campaigns = [makeCampaign()];
+
+    const summary = await budgetManager.adjustBudgets();
+
+    expect(summary).toMatchObject({ evaluated: 1, changed: 1, failed: 0 });
+    expect(mockGoogle.updateBudget).toHaveBeenCalledWith('24535212382', 0.5);
+  });
+});
+
+describe('setMode allowSameModeReconcile', () => {
+  test('pushes same-mode budget drift under FOR UPDATE lock, updates ad_campaigns, and writes ad_budget_log', async () => {
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 0.5 })];
+    mockGoogle.updateBudget.mockResolvedValue({ success: true, previousDailyBudget: 0.5 });
+
+    const res = await budgetManager.setMode('c-route', 'base', 'Route rule: pest room', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+    });
+
+    expect(res).toMatchObject({
+      previousMode: 'base',
+      newMode: 'base',
+      newBudget: 50,
+      googleAdsUpdated: true,
+    });
+    expect(mockGoogle.updateBudget).toHaveBeenCalledWith('24535212382', 50);
+    expect(mockDbRows.updates).toHaveLength(1);
+    expect(mockDbRows.updates[0].patch).toMatchObject({ budget_mode: 'base', daily_budget_current: 50 });
+    expect(mockDbRows.updates[0].patch.updated_at).toBeInstanceOf(Date);
+    expect(mockDbRows.logs).toHaveLength(1);
+    expect(mockDbRows.logs[0]).toMatchObject({
+      campaign_id: 'c-route',
+      previous_mode: 'base',
+      new_mode: 'base',
+      previous_budget: 0.5,
+      new_budget: 50,
+      trigger: 'auto',
+      google_ads_updated: true,
+    });
+  });
+
+  test('returns noop with zero Google Ads calls when locked row already matches expected budget', async () => {
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })];
+
+    const res = await budgetManager.setMode('c-route', 'base', 'Route rule: pest room', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+    });
+
+    expect(res).toMatchObject({ noop: true, googleAdsUpdated: false, livePushAttempted: false });
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(mockDbRows.updates).toHaveLength(0);
+    expect(mockDbRows.logs).toHaveLength(0);
+  });
+});

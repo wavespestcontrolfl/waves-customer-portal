@@ -11,6 +11,42 @@ const { applyAssignable, absentTechDays } = require('../technician-eligibility')
 const adsCapacityWorkDaysLive = () => typeof featureGates.adsCapacityWorkDaysLive === 'function' && featureGates.adsCapacityWorkDaysLive();
 // GATE_ADS_GAP_RULE: 'off' | 'shadow' | 'live', same missing-reader rule (a partial mock reads as off).
 const adsGapRuleMode = () => (typeof featureGates.adsGapRuleMode === 'function' ? featureGates.adsGapRuleMode() : 'off');
+// GATE_ADS_ROUTE_FILL_LIVE: when on, route-fill.js owns budgets for route-marked campaigns (single automated owner).
+const adsRouteFillLive = () => typeof featureGates.adsRouteFillLive === 'function' && featureGates.adsRouteFillLive();
+const isRouteFillOwned = (c) => adsRouteFillLive() && Boolean(require('./route-fill').routeLineOf(c));
+const canCapacityAdjust = (c) => isCapacityEligibleCampaign(c) && !isRouteFillOwned(c);
+
+function excludeRouteFillCampaigns(campaigns) {
+  if (!adsRouteFillLive()) return campaigns;
+  const routeOwned = campaigns.filter((c) => isRouteFillOwned(c));
+  if (routeOwned.length) {
+    logger.info(`Budget adjust: left ${routeOwned.length} route-fill campaign(s) alone: ${routeOwned.map((c) => c.campaign_name).join(', ')}`);
+  }
+  return campaigns.filter((c) => !isRouteFillOwned(c));
+}
+
+function sameModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile }) {
+  if (mode !== campaign.budget_mode || holdOrClear) return null;
+  if (!allowSameModeReconcile) {
+    const err = new Error(`"${campaign.campaign_name}" is already in ${mode} mode — nothing to apply.`);
+    err.code = 'mode_noop';
+    throw err;
+  }
+  const expectedCents = Math.round(newBudget * 100);
+  const currentCents = Math.round(parseFloat(campaign.daily_budget_current) * 100);
+  if (Number.isFinite(currentCents) && currentCents === expectedCents) {
+    return {
+      campaign: campaign.campaign_name,
+      previousMode: campaign.budget_mode,
+      newMode: mode,
+      newBudget,
+      googleAdsUpdated: false,
+      livePushAttempted: false,
+      noop: true,
+    };
+  }
+  return null;
+}
 
 // Lazy so requiring budget-manager (e.g. from the scheduler at boot) doesn't
 // load the google-ads-api client until a push is actually attempted.
@@ -525,7 +561,7 @@ class BudgetManager {
     // Of the Google ones, only Search campaigns (listCapacityCampaigns).
     this._expiredNonAutomatedHolds = [];
     this._legacyBrandedCandidates = [];
-    const campaigns = await this.listCapacityCampaigns();
+    const campaigns = excludeRouteFillCampaigns(await this.listCapacityCampaigns());
     const expiredNonAutomatedHolds = this._expiredNonAutomatedHolds || [];
     const legacyBrandedCandidates = this._legacyBrandedCandidates || [];
     this._expiredNonAutomatedHolds = [];
@@ -605,7 +641,7 @@ class BudgetManager {
           // held (capacity math above can take a while — a writer committing
           // during it is already reflected in this locked snapshot).
           const lockAcquiredAt = new Date();
-          if (!isCapacityEligibleCampaign(campaign)) return;
+          if (!canCapacityAdjust(campaign)) return;
 
           // Holds and the live gap rule decide from the LOCKED row, so a hold set
           // or cleared (or a mode changed) since the list read is what they see.
@@ -1105,7 +1141,7 @@ class BudgetManager {
    * opts.trigger: ad_budget_log.trigger attribution (default 'manual';
    * the advisor route passes 'advisor').
    */
-  async setMode(campaignId, mode, reason = 'manual', { requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual', hold, clearHold } = {}) {
+  async setMode(campaignId, mode, reason = 'manual', { requireLivePush, requireActive, requireNoChangeSince = null, trigger = 'manual', hold, clearHold, allowSameModeReconcile = false } = {}) {
     reason = boundReason(reason);
     const holdOrClear = Boolean(hold || clearHold);
     const expectedHoldChecks = clearHold?.requireIneligibleRestore
@@ -1207,13 +1243,9 @@ class BudgetManager {
           // A hold always takes the guarded path below, even when the campaign is
           // already in the held mode: a recorded mode or amount never proves what
           // Google runs, so a linked campaign is always pushed the held amount.
-          if (mode === campaign.budget_mode && !holdOrClear) {
-            const err = new Error(`"${campaign.campaign_name}" is already in ${mode} mode — nothing to apply.`);
-            err.code = 'mode_noop';
-            throw err;
-          }
-
           const newBudget = this.calculateBudget(campaign, mode);
+          const sameModeNoop = sameModeGuardResult(campaign, mode, newBudget, { holdOrClear, allowSameModeReconcile });
+          if (sameModeNoop) return sameModeNoop;
           assertBudgetWithinCap(newBudget, campaign.campaign_name);
           const linked = Boolean(campaign.platform_campaign_id);
           let googleAdsUpdated = false;

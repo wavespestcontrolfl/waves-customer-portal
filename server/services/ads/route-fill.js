@@ -239,28 +239,33 @@ function computeBudgetPlan(campaign, mode) {
   return { ok: true, baseBudget, targetBudget, budgetMatches };
 }
 
-/** Applies the live budget change via budgetManager.setMode (mode change) or googleAds.updateBudget (drift). */
+/** Applies the live budget change through budgetManager.setMode (locked writer + audit trail + rollback). */
 async function pushCampaignBudget(campaign, decision, budgetPlan) {
   if (budgetPlan.budgetMatches) {
     return { ok: true, changed: false, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
   }
-  if (campaign.budget_mode !== decision.budget_mode) {
-    await getBudgetManager().setMode(campaign.id, decision.budget_mode, decision.reason, {
-      requireLivePush: true,
-      requireActive: true,
-      trigger: 'auto',
-    });
-    return { ok: true, changed: true, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
-  }
-  const pushed = await getGoogleAds().updateBudget(campaign.platform_campaign_id, budgetPlan.targetBudget);
-  if (!pushed) return { ok: false, error: 'Google Ads budget update failed' };
-  return { ok: true, changed: true, mode: decision.budget_mode, amount: budgetPlan.targetBudget };
+  const result = await getBudgetManager().setMode(campaign.id, decision.budget_mode, decision.reason, {
+    requireLivePush: true,
+    requireActive: true,
+    trigger: 'auto',
+    allowSameModeReconcile: true,
+  });
+  return {
+    ok: true,
+    changed: !result?.noop,
+    mode: decision.budget_mode,
+    amount: budgetPlan.targetBudget,
+  };
 }
 
 /** Pre-flight skip reason for one campaign before any Google Ads write, or null if eligible to push. */
 function livePushSkipReason({ campaign, decision, targets, diff }, { todayEt, lastPushDates, hasProblems, budgetPlan }) {
   if (campaign.status !== 'active') return 'campaign_not_active';
   if (hasProblems || !targets.ok || !decision.budget_mode) return 'preflight_failed';
+  const bm = getBudgetManager();
+  if (typeof bm.activeBudgetHold === 'function' && bm.activeBudgetHold(campaign.metadata, todayEt)) {
+    return 'budget_hold';
+  }
   if (!lastPushDates) return 'daily_lock_unreadable';
   if (lastPushDates[campaign.id] === todayEt) return 'daily_limit_reached';
   if (!budgetPlan.ok) return budgetPlan.skipped;
@@ -384,6 +389,9 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
       const pushResult = await pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now });
       item.entry.push = pushResult;
       if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
+      if (pushResult.attempted && pushResult.ok === false) {
+        problems.push(`${item.campaign.campaign_name}: live push failed (${pushResult.error || 'unknown error'})`);
+      }
     }
   }
 

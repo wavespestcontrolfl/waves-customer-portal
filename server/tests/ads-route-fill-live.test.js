@@ -21,6 +21,13 @@ jest.mock('../services/ads/google-ads', () => mockGoogle);
 const mockBudgetManager = {
   MAX_DAILY_BUDGET: 1000,
   setMode: jest.fn(),
+  activeBudgetHold: jest.fn((metadata, todayEt) => {
+    const m = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
+    const hold = m?.budget_hold;
+    if (!hold || (hold.mode !== 'base' && hold.mode !== 'stop')) return null;
+    if (typeof hold.until !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(hold.until) || hold.until < todayEt) return null;
+    return hold;
+  }),
 };
 jest.mock('../services/ads/budget-manager', () => mockBudgetManager);
 
@@ -186,7 +193,7 @@ describe('route-fill live push guards and flows', () => {
       'c-pest',
       'base',
       expect.stringContaining('Route rule: pest room'),
-      { requireLivePush: true, requireActive: true, trigger: 'auto' },
+      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true },
     );
     expect(out.campaigns[0].push).toEqual({
       attempted: true,
@@ -255,7 +262,7 @@ describe('route-fill live push guards and flows', () => {
       'c-pest',
       'stop',
       expect.stringContaining('no pest technician with room'),
-      { requireLivePush: true, requireActive: true, trigger: 'auto' },
+      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true },
     );
     expect(out.campaigns[0].push).toMatchObject({
       attempted: true,
@@ -343,7 +350,7 @@ describe('route-fill live push guards and flows', () => {
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 
-  test('budgetManager.setMode error is caught cleanly without throwing into the cron', async () => {
+  test('budgetManager.setMode error is caught cleanly without throwing from recordRun and propagates into problems', async () => {
     mockBudgetManager.setMode.mockRejectedValue(new Error('Google Ads refused the budget update'));
     const { conn, store } = fakeConn();
     const out = await routeFill.recordRun({ now: NOW, conn });
@@ -353,7 +360,87 @@ describe('route-fill live push guards and flows', () => {
       ok: false,
       error: 'Google Ads refused the budget update',
     });
+    expect(out.problems).toEqual([
+      'Waves Fill - Pest (route): live push failed (Google Ads refused the budget update)',
+    ]);
     expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('live push error'));
+  });
+
+  test('active owner budget hold skips both geo sync and budget mutation (push_skipped: budget_hold)', async () => {
+    const { conn, store } = fakeConn({
+      campaigns: [campaign({
+        metadata: { route_line: 'pest', budget_hold: { mode: 'stop', until: '2026-11-25' } },
+      })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('budget_hold');
+    expect(out.campaigns[0].push).toEqual({ attempted: false, skipped: 'budget_hold' });
+    expect(out.problems).toEqual([]);
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(store[routeFill.LAST_PUSH_DATE_KEY]).toBeUndefined();
+  });
+
+  test('expired owner budget hold does not block live push', async () => {
+    const { conn } = fakeConn({
+      campaigns: [campaign({
+        metadata: { route_line: 'pest', budget_hold: { mode: 'stop', until: '2026-11-22' } },
+      })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: true });
+    expect(mockGoogle.syncCampaignZipTargets).toHaveBeenCalledTimes(1);
+    expect(mockBudgetManager.setMode).toHaveBeenCalledTimes(1);
+  });
+
+  test('same-mode budget drift routes through locked budgetManager.setMode (never bare updateBudget)', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001), location(9012002)]));
+    const { conn, store } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 0.5 })],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+      'c-pest',
+      'base',
+      expect.stringContaining('Route rule: pest room'),
+      { requireLivePush: true, requireActive: true, trigger: 'auto', allowSameModeReconcile: true },
+    );
+    expect(out.campaigns[0].push).toMatchObject({
+      attempted: true,
+      ok: true,
+      budget: { changed: true, mode: 'base', amount: 50 },
+    });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
+  });
+
+  test('failed live push on one campaign propagates to problems while still processing remaining campaigns', async () => {
+    mockBuild.mockReturnValue(record({ pest: ['34202', '34211'], lawn: ['34211'] }));
+    const lawnCampaign = campaign({
+      id: 'c-lawn',
+      campaign_name: 'Waves Fill - Lawn (route)',
+      platform_campaign_id: '24535212391',
+      metadata: { route_line: 'lawn' },
+    });
+    mockGoogle.syncCampaignZipTargets
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ok: true, added: 1, removed: 0 });
+    mockGoogle.readCampaignGeoTargets
+      .mockResolvedValueOnce(shows([location(9012001), location(9012777)]))
+      .mockResolvedValueOnce(shows([]));
+
+    const { conn, store } = fakeConn({ campaigns: [campaign(), lawnCampaign] });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.problems).toEqual([
+      'Waves Fill - Pest (route): live push failed (Google Ads location update failed)',
+    ]);
+    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: false, step: 'geo_targets' });
+    expect(out.campaigns[1].push).toMatchObject({ attempted: true, ok: true, date_et: '2026-11-23' });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-lawn': '2026-11-23' });
   });
 });
