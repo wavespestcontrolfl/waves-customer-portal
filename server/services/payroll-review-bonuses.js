@@ -145,9 +145,13 @@ async function readPaidCatchupsByPayoutId(trx, payoutIds, excludeRunId = null) {
   const totals = new Map();
   const uniqueIds = [...new Set(payoutIds.map((id) => String(id).toLowerCase()).filter((id) => UUID_RE.test(id)))];
   if (!uniqueIds.length) return totals;
+  // Only credit paid to the payout's CURRENT technician counts: a reopened payout moved to another
+  // technician (manualAttributeGoogleReview) never has the old technician's catch-up taken off the new one's pay.
   const query = trx('payroll_pay_lines as l')
+    .join('review_incentive_payouts as p', trx.raw("p.id::text = lower(split_part(l.source_id, ':', 1))"))
     .where({ 'l.source_type': CATCHUP_SOURCE_TYPE, 'l.status': 'paid' })
     .whereRaw("lower(split_part(l.source_id, ':', 1)) = ANY(?::text[])", [uniqueIds])
+    .whereRaw('l.technician_id = p.technician_id')
     .select('l.source_id', 'l.amount_cents');
   if (excludeRunId) {
     query.whereNotIn('l.check_id', trx('payroll_checks').where({ run_id: excludeRunId }).select('id'));

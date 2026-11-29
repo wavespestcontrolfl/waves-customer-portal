@@ -1026,6 +1026,59 @@ postgres('payroll review bonus import', () => {
       }
     });
 
+    it('never takes the old technician\'s surviving catch-up off a reopened payout moved to another technician', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const alpha = await readyTech('Sample Alpha');
+      const bravo = await readyTech('Sample Bravo');
+      jest.useFakeTimers({
+        now: new Date('2027-01-20T17:00:00Z'),
+        doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      });
+      try {
+        for (const tech of [alpha, bravo]) {
+          await trx('payroll_w4_elections').insert({
+            technician_id: tech, form_year: 2027, filing_status: 'single', signed_on: '2027-01-02', effective_on: '2027-01-02',
+          });
+        }
+        const W_DEC = '2026-12-14';
+        const W_JAN = '2027-01-04';
+        const W_JAN2 = '2027-01-11';
+        await approvedWeek(alpha, W_DEC);
+        await approvedWeek(alpha, W_JAN);
+        await approvedWeek(alpha, W_JAN2);
+        await approvedWeek(bravo, W_JAN2);
+
+        const alphaDec = [];
+        for (const day of ['14', '15', '16', '17', '18', '19', '20']) {
+          alphaDec.push(await payout(alpha, `2026-12-${day}T15:00:00Z`, { amount_cents: 1500 }));
+        }
+        const rDec = await draft(W_DEC);
+        expect((await finalize(rDec.body.run.id)).status).toBe(200);
+        await payout(alpha, '2026-12-28T15:00:00Z', { amount_cents: 1500 });
+        const rJan = await draft(W_JAN);
+        expect(byName(rJan.body.run, 'Sample Alpha').reviewBonusCents).toBe(5500); // $20 + 7 x $5 catch-up
+        expect((await finalize(rJan.body.run.id)).status).toBe(200);
+        expect((await voidRun(rDec.body.run.id)).status).toBe(200);
+
+        // A reopened Dec payout (Alpha already holds its $5 catch-up) moves to Bravo, who has 7 more Dec reviews: 8 -> $20 each.
+        await trx('review_incentive_payouts').where({ id: alphaDec[0] }).update({ technician_id: bravo });
+        for (const day of ['21', '22', '23', '24', '26', '27', '29']) {
+          await payout(bravo, `2026-12-${day}T15:00:00Z`, { amount_cents: 1500 });
+        }
+        const rJan2 = await draft(W_JAN2);
+        expect(rJan2.status).toBe(201);
+        // Bravo was paid none of Alpha's catch-up: all 8 at the full $20 ($160), not $155.
+        expect(byName(rJan2.body.run, 'Sample Bravo').reviewBonusCents).toBe(16000);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('drops open catch-up and reverts open payout lines to $15 if review #8 disappears before finalize, and drops catch-up when gate turns off', async () => {
       await savePolicy({
         amountCents: 1500,
