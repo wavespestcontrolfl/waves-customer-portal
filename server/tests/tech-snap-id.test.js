@@ -191,7 +191,16 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
     expect(pestNames).toEqual(expect.arrayContaining(['LESCO Crosscheck Plus', 'Taurus SC', 'Atticus Antapex WSG']));
     const crosscheck = pest.approvedProducts.find((p) => p.name === 'LESCO Crosscheck Plus');
     expect(crosscheck.rate).toBe('0.625 fl oz/gal');
+    expect(crosscheck.sprayVolume).toMatch(/1,000 sq ft/i);
     expect(crosscheck.epa).toBe('10404-120');
+
+    const taurus = pest.approvedProducts.find((p) => p.name === 'Taurus SC');
+    expect(taurus.sprayVolume).toMatch(/2 qt per 160 linear ft/i);
+
+    const mosquito = lookupWavesProtocol('mosquito');
+    const polyzone = mosquito.approvedProducts.find((p) => p.name === 'Suspend Polyzone');
+    expect(polyzone.rate).toBe('1.1 fl oz/gal');
+    expect(polyzone.sprayVolume).toMatch(/1 gal per 1,500 sq ft/i);
 
     const roach = lookupWavesProtocol('cockroach');
     expect(roach.approvedProducts.map((p) => p.name)).toContain('Advion Evolution Cockroach Gel Bait');
@@ -199,7 +208,19 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
 
     const rodent = lookupWavesProtocol('rodent');
     expect(rodent.approvedProducts.length).toBeGreaterThan(0);
+    const contrac = rodent.approvedProducts.find((p) => p.name === 'Contrac Blox');
+    expect(contrac).toBeDefined();
+    expect(contrac.limit).toMatch(/Commercial sites only/i);
+    expect(contrac.where).toMatch(/Commercial sites only/i);
+    const tomcat = rodent.approvedProducts.find((p) => p.name === 'Tomcat Bait Chunx with Bromethalin');
+    expect(tomcat).toBeDefined();
+    expect(tomcat.where).toMatch(/Outdoors at a home/i);
     expect(rodent.safetyRules.length).toBeGreaterThan(0);
+
+    const treeShrub = lookupWavesProtocol('tree_shrub');
+    expect(treeShrub.approvedProducts.map((p) => p.name)).toEqual(
+      expect.arrayContaining(['Snapshot 2.5TG', 'LESCO 8-0-12 #511542']),
+    );
 
     const lawn = lookupWavesProtocol('lawn', 'st_augustine');
     expect(lawn.subkey).toBe('st_augustine');

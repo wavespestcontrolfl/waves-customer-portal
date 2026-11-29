@@ -34,8 +34,8 @@ const SAMPLE_RESULT = {
     notes: ['Callback with live activity: rotate active ingredient class.'],
     safetyRules: ['Keep bait away from repellent sprays.'],
     approvedProducts: [
-      { name: 'Atticus Antapex WSG', rate: '10 g/gal', where: 'Inside: cracks and crevices', limit: 'Not for Pharaoh ants' },
-      { name: 'Taurus SC', rate: '0.4 fl oz/gal', where: 'Outside: foundation band', limit: 'Max 4 exterior apps/year' },
+      { name: 'Atticus Antapex WSG', rate: '10 g/gal', sprayVolume: '1 gal per 1,000 sq ft', where: 'Inside: cracks and crevices', limit: 'Not for Pharaoh ants' },
+      { name: 'Taurus SC', rate: '0.4 fl oz/gal', sprayVolume: '2 qt per 160 linear ft', where: 'Outside: foundation band', limit: 'Max 4 exterior apps/year' },
     ],
   },
   fieldGuidance: ['Apply non-repellent interior crack & crevice', 'Place gel bait away from repellent'],
@@ -112,6 +112,8 @@ describe('TechSnapId', () => {
     expect(screen.getByText(/Needs Adam's look/i)).toBeInTheDocument();
     expect(screen.getByText(/Waves Approved Protocol: Pest Control Protocol/i)).toBeInTheDocument();
     expect(screen.getByText('Atticus Antapex WSG')).toBeInTheDocument();
+    expect(screen.getByText(/2 qt per 160 linear ft/i)).toBeInTheDocument();
+    expect(screen.getByText(/Callback with live activity: rotate active ingredient class/i)).toBeInTheDocument();
     expect(screen.getByText(/Restriction: Not for Pharaoh ants/i)).toBeInTheDocument();
     expect(screen.getByText(/Restriction: Max 4 exterior apps\/year/i)).toBeInTheDocument();
     expect(screen.getByText(/Keep bait away from repellent sprays/i)).toBeInTheDocument();

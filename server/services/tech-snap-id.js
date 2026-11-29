@@ -172,6 +172,7 @@ function collectMixRateProducts(visits, products, seen) {
       pushUniqueProduct(products, seen, {
         name,
         rate: formatMixRate(item),
+        sprayVolume: typeof item.sprayVolume === 'string' && item.sprayVolume.trim() ? item.sprayVolume.trim() : null,
         where: typeof item.where === 'string' ? item.where.trim() : null,
         epa: typeof item.epa === 'string' ? item.epa.trim() : null,
         limit: typeof item.limit === 'string' ? item.limit.trim() : null,
@@ -180,24 +181,57 @@ function collectMixRateProducts(visits, products, seen) {
   }
 }
 
+function defaultProductName(raw) {
+  if (typeof raw === 'string') return raw.trim();
+  if (raw && typeof raw === 'object' && typeof raw.name === 'string') return raw.name.trim();
+  return '';
+}
+
 function collectDefaultProducts(visits, products, seen) {
   for (const visit of visits) {
     if (!Array.isArray(visit?.completionDefaultProducts)) continue;
     for (const raw of visit.completionDefaultProducts) {
-      const name = typeof raw === 'string' ? raw.trim() : '';
-      if (name) pushUniqueProduct(products, seen, { name, rate: null, where: null, epa: null, limit: null });
+      const name = defaultProductName(raw);
+      if (name) {
+        pushUniqueProduct(products, seen, {
+          name, rate: null, sprayVolume: null, where: null, epa: null, limit: null,
+        });
+      }
     }
   }
+}
+
+function extractLineSiteRestriction(lineText) {
+  const clean = typeof lineText === 'string' ? lineText.trim() : '';
+  if (!clean) return { where: null, limit: null };
+  const colonIdx = clean.indexOf(':');
+  const prefix = colonIdx > 0 && colonIdx <= 60 ? clean.slice(0, colonIdx).trim() : '';
+  const restricted = /\b(only|never|do not|not for|commercial|residential|restricted)\b/i.test(prefix || clean);
+  if (restricted) {
+    return {
+      where: clean.slice(0, 160),
+      limit: (prefix || clean).slice(0, 160),
+    };
+  }
+  return {
+    where: (prefix || clean).slice(0, 160),
+    limit: null,
+  };
 }
 
 function collectLineMetaProducts(visits, products, seen) {
   for (const visit of visits) {
     if (!visit?.lineMeta || typeof visit.lineMeta !== 'object') continue;
-    for (const meta of Object.values(visit.lineMeta)) {
+    for (const [lineText, meta] of Object.entries(visit.lineMeta)) {
       if (!Array.isArray(meta?.catalogProductHints)) continue;
+      const { where, limit } = extractLineSiteRestriction(lineText);
       for (const hint of meta.catalogProductHints) {
         const name = typeof hint === 'string' ? hint.trim() : '';
-        if (name) pushUniqueProduct(products, seen, { name, rate: null, where: null, epa: null, limit: null });
+        if (name) {
+          pushUniqueProduct(products, seen, {
+            name, rate: null, sprayVolume: null, where, epa: null, limit,
+          });
+        }
       }
     }
   }
@@ -223,7 +257,9 @@ function collectLawnVisitProducts(visits, products, seen) {
       if (!costRe.test(line)) continue;
       const cleaned = cleanLawnProductLine(line);
       if (cleaned) {
-        pushUniqueProduct(products, seen, { name: cleaned, rate: null, where: null, epa: null, limit: null });
+        pushUniqueProduct(products, seen, {
+          name: cleaned, rate: null, sprayVolume: null, where: null, epa: null, limit: null,
+        });
       }
     }
   }

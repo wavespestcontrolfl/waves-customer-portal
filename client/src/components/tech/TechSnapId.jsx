@@ -105,10 +105,16 @@ function ExtractedTextBox({ text, copied, onCopy }) {
   );
 }
 
+function formatProductRate(prod) {
+  if (prod.rate && prod.sprayVolume) return `${prod.rate} (${prod.sprayVolume})`;
+  return prod.rate || prod.sprayVolume || null;
+}
+
 function ProtocolCard({ protocol }) {
   if (!protocol) return null;
   const products = Array.isArray(protocol.approvedProducts) ? protocol.approvedProducts : [];
   const safetyRules = Array.isArray(protocol.safetyRules) ? protocol.safetyRules : [];
+  const notes = Array.isArray(protocol.notes) ? protocol.notes : [];
 
   return (
     <div style={{
@@ -125,16 +131,29 @@ function ProtocolCard({ protocol }) {
       {products.length > 0 && (
         <div style={{ marginTop: 6 }}>
           <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, marginBottom: 4 }}>Approved products</div>
-          {products.map((prod, idx) => (
-            <div key={idx} style={{ fontSize: 14, lineHeight: 1.5, color: D.text, marginBottom: 4 }}>
-              <span style={{ fontWeight: 500 }}>{prod.name}</span>
-              {prod.rate ? <span> — {prod.rate}</span> : null}
-              {prod.where ? <span style={{ color: D.muted }}> ({prod.where})</span> : null}
-              {prod.limit ? (
-                <div style={{ fontSize: 14, color: D.amber, paddingLeft: 10 }}>
-                  Restriction: {prod.limit}
-                </div>
-              ) : null}
+          {products.map((prod, idx) => {
+            const rateText = formatProductRate(prod);
+            return (
+              <div key={idx} style={{ fontSize: 14, lineHeight: 1.5, color: D.text, marginBottom: 4 }}>
+                <span style={{ fontWeight: 500 }}>{prod.name}</span>
+                {rateText ? <span> — {rateText}</span> : null}
+                {prod.where ? <span style={{ color: D.muted }}> ({prod.where})</span> : null}
+                {prod.limit ? (
+                  <div style={{ fontSize: 14, color: D.amber, paddingLeft: 10 }}>
+                    Restriction: {prod.limit}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {notes.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, marginBottom: 4 }}>Protocol notes</div>
+          {notes.map((noteItem, idx) => (
+            <div key={idx} style={{ fontSize: 14, lineHeight: 1.5, color: D.text, marginBottom: 2 }}>
+              • {noteItem}
             </div>
           ))}
         </div>
