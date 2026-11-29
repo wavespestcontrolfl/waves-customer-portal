@@ -40,7 +40,8 @@ function dealSuffix(deal) {
     const src = deal.vendorName || 'vendor email';
     return ` — Deal: ${src}${deal.subject ? ` (${deal.subject})` : ''}${ends}`;
   }
-  const price = deal.deliveredPerUnit != null && deal.unit ? ` $${deal.deliveredPerUnit}/${deal.unit} delivered` : ' active promo';
+  const unitSuffix = deal.plusShipping ? ' + shipping/hazmat' : ' delivered';
+  const price = deal.deliveredPerUnit != null && deal.unit ? ` $${deal.deliveredPerUnit}/${deal.unit}${unitSuffix}` : ' active promo';
   return ` — Deal:${deal.vendorName ? ` ${deal.vendorName}` : ''}${price}${ends}`;
 }
 

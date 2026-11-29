@@ -25,7 +25,65 @@ const REPORT_TYPES = [
   { value: "trial-balance", label: "Trial Balance" },
   { value: "cash-flow", label: "Statement of Cash Flows" },
   { value: "sales-tax", label: "FL Sales Tax Liability (DR-15)" },
+  { value: "monthly-packet", label: "Monthly Close Packet" },
 ];
+
+function defaultPacketMonth(today) {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  return `${prevY}-${String(prevM).padStart(2, "0")}`;
+}
+
+function reportQueryString(reportType, { from, to, basis, month }) {
+  if (reportType === "monthly-packet") return `?month=${encodeURIComponent(month)}`;
+  if (reportType === "balance-sheet" || reportType === "trial-balance") return `?asOf=${encodeURIComponent(to)}`;
+  if (reportType === "pnl") return `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&basis=${encodeURIComponent(basis)}`;
+  return `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+}
+
+function MonthlyPacketView({ data }) {
+  if (!data) return null;
+  const exceptions = Array.isArray(data.exceptions) ? data.exceptions : [];
+  return (
+    <Card>
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle>
+          Monthly Close Packet &mdash; {data.month} ({data.from} to {data.to})
+        </CardTitle>
+        <Badge tone={exceptions.length ? "alert" : "strong"}>
+          {exceptions.length ? `${exceptions.length} Exception${exceptions.length === 1 ? "" : "s"}` : "Ready for Close"}
+        </Badge>
+      </CardHeader>
+      <CardBody className="space-y-4">
+        {exceptions.length > 0 ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-14 text-amber-900 space-y-1">
+            <div className="font-medium">Close Exceptions</div>
+            <ul className="list-disc pl-5 space-y-0.5">
+              {exceptions.map((item) => <li key={item}>{item}</li>)}
+            </ul>
+          </div>
+        ) : null}
+        <Table>
+          <THead>
+            <TR><TH>Close Check / Statement</TH><TH align="right">Amount / Status</TH></TR>
+          </THead>
+          <TBody>
+            <MoneyRow label="Accrual P&L Net Income" amount={data.pnlAccrual?.totals?.net_income_cents || 0} strong />
+            <MoneyRow label="Cash P&L Net Income" amount={data.pnlCash?.totals?.net_income_cents || 0} />
+            <MoneyRow label="FL DR-15 Ending Sales Tax Payable (2100)" amount={data.salesTax?.ending_payable_cents || 0} />
+            <MoneyRow label={`Stripe Clearing (${data.stripeClearing?.code || "1050"}) Balance`} amount={data.stripeClearing?.balanceCents || 0} />
+            <TR>
+              <TD className="text-zinc-900">Unreviewed Bank Transactions</TD>
+              <TD className="text-right font-mono text-zinc-900">{data.unreviewedBankCount || 0}</TD>
+            </TR>
+          </TBody>
+        </Table>
+      </CardBody>
+    </Card>
+  );
+}
 
 function MoneyRow({ label, code, amount, strong = false, subtle = false }) {
   return (
@@ -276,10 +334,32 @@ function SalesTaxView({ data }) {
   );
 }
 
-export default function ReportsTab() {
+const REPORT_VIEWS = {
+  pnl: PnlView,
+  "balance-sheet": BalanceSheetView,
+  "trial-balance": TrialBalanceView,
+  "cash-flow": CashFlowView,
+  "sales-tax": SalesTaxView,
+  "monthly-packet": MonthlyPacketView,
+};
+
+function ReportBody({ reportType, activeData, loading }) {
+  if (loading && !activeData) {
+    return (
+      <Card>
+        <CardBody className="text-14 text-zinc-500 py-6">Loading financial statement...</CardBody>
+      </Card>
+    );
+  }
+  const View = REPORT_VIEWS[reportType];
+  return View ? <View data={activeData} /> : null;
+}
+
+export default function ReportsTab({ initialReportType = "pnl", initialMonth = null } = {}) {
   const today = etDateString(new Date());
-  const [reportType, setReportType] = useState("pnl");
+  const [reportType, setReportType] = useState(initialReportType || "pnl");
   const [basis, setBasis] = useState("accrual");
+  const [month, setMonth] = useState(initialMonth || defaultPacketMonth(today));
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today);
   const [result, setResult] = useState({ key: null, reportType: null, data: null });
@@ -287,7 +367,7 @@ export default function ReportsTab() {
   const [error, setError] = useState("");
   const requestSeqRef = useRef(0);
 
-  const requestKey = `${reportType}|${from}|${to}|${basis}`;
+  const requestKey = reportType === "monthly-packet" ? `${reportType}|${month}` : `${reportType}|${from}|${to}|${basis}`;
 
   const loadReport = useCallback(async () => {
     const seq = requestSeqRef.current + 1;
@@ -295,11 +375,7 @@ export default function ReportsTab() {
     setLoading(true);
     setError("");
     try {
-      const qs = reportType === "balance-sheet" || reportType === "trial-balance"
-        ? `?asOf=${encodeURIComponent(to)}`
-        : reportType === "pnl"
-          ? `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&basis=${encodeURIComponent(basis)}`
-          : `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+      const qs = reportQueryString(reportType, { from, to, basis, month });
       const res = await getJson(`/reports/${reportType}${qs}`);
       if (seq !== requestSeqRef.current) return;
       setResult({ key: requestKey, reportType, data: res });
@@ -309,13 +385,14 @@ export default function ReportsTab() {
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
-  }, [reportType, from, to, basis, requestKey]);
+  }, [reportType, from, to, basis, month, requestKey]);
 
   useEffect(() => {
     loadReport();
   }, [loadReport]);
 
   const isPointInTime = reportType === "balance-sheet" || reportType === "trial-balance";
+  const isPacket = reportType === "monthly-packet";
   const activeData = result.reportType === reportType && result.key === requestKey ? result.data : null;
 
   return (
@@ -337,35 +414,32 @@ export default function ReportsTab() {
               </Select>
             </div>
           ) : null}
-          {!isPointInTime ? (
+          {isPacket ? (
+            <div>
+              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-month">Month</label>
+              <Input id="gl-report-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+            </div>
+          ) : null}
+          {!isPointInTime && !isPacket ? (
             <div>
               <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-from">From</label>
               <Input id="gl-report-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
             </div>
           ) : null}
-          <div>
-            <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-to">
-              {isPointInTime ? "As of" : "To"}
-            </label>
-            <Input id="gl-report-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          </div>
+          {!isPacket ? (
+            <div>
+              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="gl-report-to">
+                {isPointInTime ? "As of" : "To"}
+              </label>
+              <Input id="gl-report-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            </div>
+          ) : null}
           <Button variant="secondary" onClick={loadReport} loading={loading}>Refresh</Button>
         </CardBody>
       </Card>
 
       {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
-
-      {loading && !activeData ? (
-        <Card>
-          <CardBody className="text-14 text-zinc-500 py-6">Loading financial statement...</CardBody>
-        </Card>
-      ) : null}
-
-      {reportType === "pnl" ? <PnlView data={activeData} /> : null}
-      {reportType === "balance-sheet" ? <BalanceSheetView data={activeData} /> : null}
-      {reportType === "trial-balance" ? <TrialBalanceView data={activeData} /> : null}
-      {reportType === "cash-flow" ? <CashFlowView data={activeData} /> : null}
-      {reportType === "sales-tax" ? <SalesTaxView data={activeData} /> : null}
+      <ReportBody reportType={reportType} activeData={activeData} loading={loading} />
     </div>
   );
 }

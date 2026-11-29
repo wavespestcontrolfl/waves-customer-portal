@@ -881,10 +881,24 @@ describe('buildWeeklyBuyList read wiring', () => {
     expect(findActiveDeal({ pricing: promoRows, unit: 'fl_oz' })).toMatchObject({
       kind: 'promo_price',
       vendorName: 'SiteOne',
+      plusShipping: false,
       unit: 'fl_oz',
       endsAt: '2026-12-15',
     });
     expect(findActiveDeal({ pricing: promoRows, unit: 'fl_oz' }).deliveredPerUnit).toBeGreaterThan(0);
+
+    const hazmatPromo = {
+      vendor_name: 'Veseris', quantity: '1 gal', price_amount: 128,
+      shipping_cost: 0, tax_rate: 0, hazmat_fee_estimate: 128,
+      source_type: 'promo_flyer', expires_at: '2026-12-15T23:59:59Z',
+    };
+    expect(findActiveDeal({ pricing: [hazmatPromo], unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      vendorName: 'Veseris',
+      plusShipping: true,
+    });
+    // Clean delivered promo ranks ahead of a promo with uncovered hazmat/shipping charges.
+    expect(findActiveDeal({ pricing: [hazmatPromo, promoRows[1]], unit: 'fl_oz' }).vendorName).toBe('SiteOne');
 
     expect(findActiveDeal({
       pricing: normalOnly,
@@ -895,8 +909,36 @@ describe('buildWeeklyBuyList read wiring', () => {
       vendorName: 'SiteOne',
       subject: 'Fall Promo 15% Off',
       deliveredPerUnit: null,
+      plusShipping: false,
       unit: 'fl_oz',
       endsAt: '2026-12-10',
     });
+  });
+
+  test('readRecentDealEmails passes the complete email row object to isDealEmail', async () => {
+    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+    const digest = require('../services/procurement/siteone-deals-digest');
+    const row = {
+      id: 'em-1',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Fall Promo on Synthetic Liquid',
+      body_text: 'Save 15% through Dec 15, 2026',
+      authentication_results: 'mx.google.com; dkim=pass header.i=@siteone.com',
+      received_at: '2026-12-01T12:00:00Z',
+    };
+    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([row]);
+    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
+    const fakeKnex = { schema: { hasTable: async () => true } };
+
+    const out = await readRecentDealEmails(fakeKnex, ['Synthetic Liquid'], new Date('2026-12-07T12:00:00Z'));
+    expect(dealSpy).toHaveBeenCalledWith(row);
+    expect(out.get('Synthetic Liquid')).toEqual({
+      vendorName: 'SiteOne',
+      subject: 'Fall Promo on Synthetic Liquid',
+      endsAt: '2026-12-15',
+    });
+    qSpy.mockRestore();
+    dealSpy.mockRestore();
   });
 });

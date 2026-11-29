@@ -402,7 +402,7 @@ function groupEntry({ key, group, lines, notes, sharing, techs }) {
 // Strictly obeys the deal-only bulk-buy ruling: only an active, unexpired promo
 // price row (rebate_estimate > 0 or promo/rebate/deal/sale/EOP source_type) or
 // an unexpired deal email surfaces here; normal lowest prices never set a deal.
-const PROMO_SOURCE_RE = /\b(promo(?:tion)?s?|rebates?|deals?|sales?|eop|early[_ -]?order|specials?)\b/i;
+const PROMO_SOURCE_RE = /(?:^|[^a-z0-9])(promo(?:tion)?s?|rebates?|deals?|sales?|eop|early[_ -]?order|specials?)(?:$|[^a-z0-9])/i;
 
 function isPromoPricingRow(row) {
   if (!row) return false;
@@ -414,24 +414,26 @@ function deliveredPerUnitOf(row, unit) {
   const packSize = packFor({ row }, unit).pack?.pack;
   if (rawPrice > 0) {
     const cost = packCostCents(row, rawPrice);
-    if (cost.cents > 0 && packSize > 0) return Number((cost.cents / 100 / packSize).toFixed(4));
+    if (cost.cents > 0 && packSize > 0) {
+      return { perUnit: Number((cost.cents / 100 / packSize).toFixed(4)), plusShipping: Boolean(cost.plusShipping) };
+    }
     const landed = Number(row.normalized_unit_price) || Number(row.landed_unit_price);
-    if (landed > 0) return Number(landed.toFixed(4));
+    if (landed > 0) return { perUnit: Number(landed.toFixed(4)), plusShipping: Boolean(extraDelivery(row)) };
     if (packSize > 0) {
       const net = Math.max(0.01, rawPrice + Number(row.shipping_estimate || 0) - Number(row.rebate_estimate || 0));
-      return Number((net / packSize).toFixed(4));
+      return { perUnit: Number((net / packSize).toFixed(4)), plusShipping: Number(row.hazmat_fee_estimate) > 0 };
     }
   }
   const landed = Number(row.normalized_unit_price) || Number(row.landed_unit_price) || null;
-  return landed > 0 ? Number(landed.toFixed(4)) : null;
+  return { perUnit: landed > 0 ? Number(landed.toFixed(4)) : null, plusShipping: Boolean(extraDelivery(row)) };
 }
 
 function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
   const promos = (pricing || []).filter(isPromoPricingRow);
   if (promos.length) {
     const ranked = promos
-      .map((row) => ({ row, perUnit: deliveredPerUnitOf(row, unit) }))
-      .sort((a, b) => (a.perUnit ?? Infinity) - (b.perUnit ?? Infinity));
+      .map((row) => ({ row, ...deliveredPerUnitOf(row, unit) }))
+      .sort((a, b) => (Number(a.plusShipping) - Number(b.plusShipping)) || ((a.perUnit ?? Infinity) - (b.perUnit ?? Infinity)));
     const best = ranked[0];
     const exp = best.row.expires_at ? new Date(best.row.expires_at) : null;
     const endsAt = exp && !Number.isNaN(exp.getTime()) ? etDateString(exp) : null;
@@ -439,6 +441,7 @@ function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
       kind: 'promo_price',
       vendorName: best.row.vendor_name || null,
       deliveredPerUnit: best.perUnit,
+      plusShipping: Boolean(best.plusShipping),
       unit,
       endsAt,
     };
@@ -449,6 +452,7 @@ function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
       vendorName: dealEmail.vendorName || null,
       subject: dealEmail.subject || null,
       deliveredPerUnit: null,
+      plusShipping: false,
       unit,
       endsAt: dealEmail.endsAt || null,
     };
@@ -466,8 +470,9 @@ async function readRecentDealEmails(knex, productNames, now) {
     const today = etDateString(now);
     const byName = new Map();
     for (const row of rows || []) {
-      const text = `${row.subject || ''}\n${row.body_text || ''}`;
-      if (!isDealEmail(row.subject, row.body_text, row.body_html)) continue;
+      if (!isDealEmail(row)) continue;
+      const body = row.body_text || String(row.body_html || '').replace(/<[^>]*>/g, ' ');
+      const text = `${row.subject || ''}\n${body}`;
       const endsAt = extractDeadline(text, row.received_at);
       if (endsAt && endsAt < today) continue;
       for (const name of matchProducts(text, productNames)) {
@@ -729,5 +734,5 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
 }
 
 module.exports = {
-  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };

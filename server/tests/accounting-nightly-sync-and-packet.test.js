@@ -69,7 +69,7 @@ beforeEach(() => {
   mockHasTable.mockResolvedValue(true);
   mockSyncSubledgers.mockResolvedValue({ posted: 12 });
   mockGetProfitAndLoss.mockResolvedValue({ netIncomeCents: 250000 });
-  mockGetSalesTax.mockResolvedValue({ endingPayableCents: 42000 });
+  mockGetSalesTax.mockResolvedValue({ ending_payable_cents: 42000 });
   mockGetTrialBalance.mockResolvedValue({
     rows: [{ code: '1050', debit_balance_cents: 1500, credit_balance_cents: 0 }],
   });
@@ -96,7 +96,7 @@ describe('runNightlyGlSync', () => {
       fromDate: '2026-10-15',
       toDate: '2026-11-29',
       dryRun: false,
-      actorId: 'system:nightly-gl-sync',
+      actorId: null,
       conn: mockDb,
     });
   });
@@ -112,6 +112,7 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
   });
 
   test('builds pure-SQL close packet with accrual/cash P&L, DR-15, Stripe clearing check, and unreviewed bank count', async () => {
+    mockGetSalesTax.mockResolvedValueOnce({ ending_payable_cents: -500 });
     const packet = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
     expect(packet.month).toBe('2026-11');
     expect(packet.from).toBe('2026-11-01');
@@ -121,6 +122,7 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     expect(packet.exceptions).toEqual([
       'Stripe Clearing (1050) has an open balance of $15.00',
       '3 bank transactions still unreviewed in Tax Inbox',
+      'Florida sales tax payable shows a negative ending balance',
     ]);
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'accrual', conn: mockDb });
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'cash', conn: mockDb });
@@ -141,11 +143,12 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
       expect.objectContaining({
         area: 'Accounting',
         action: 'review Nov 2026 close packet',
-        link: '/admin/accounting?tab=reports&month=2026-11',
+        link: '/admin/accounting?tab=reports&report=monthly-packet&month=2026-11',
       }),
       expect.objectContaining({
         dedupeKey: 'monthly-close-packet:2026-11',
         dedupeOpenOnly: false,
+        bellDefault: true,
       }),
     );
   });

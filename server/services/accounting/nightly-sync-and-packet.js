@@ -70,7 +70,7 @@ function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax 
   if (unreviewedBankCount > 0) {
     exceptions.push(`${unreviewedBankCount} bank transaction${unreviewedBankCount === 1 ? '' : 's'} still unreviewed in Tax Inbox`);
   }
-  if (Number(salesTax?.endingPayableCents || 0) < 0) {
+  if (Number(salesTax?.ending_payable_cents ?? 0) < 0) {
     exceptions.push('Florida sales tax payable shows a negative ending balance');
   }
   return exceptions;
@@ -90,7 +90,7 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
     fromDate,
     toDate,
     dryRun: false,
-    actorId: 'system:nightly-gl-sync',
+    actorId: null,
     conn,
   });
   return { skipped: false, fromDate, toDate, sync };
@@ -142,13 +142,14 @@ async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db
     action: `review ${label} close packet`,
     why,
     severity: 'needs-you',
-    link: `/admin/accounting?tab=reports&month=${encodeURIComponent(packet.month)}`,
+    link: `/admin/accounting?tab=reports&report=monthly-packet&month=${encodeURIComponent(packet.month)}`,
     subject: { type: 'check', id: dedupeKey },
     doneWhen: 'monthly_packet_reviewed',
     who: 'person',
   }, {
     dedupeKey,
     dedupeOpenOnly: false,
+    bellDefault: true,
     conn,
     metadata: {
       month: packet.month,

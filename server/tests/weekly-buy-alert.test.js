@@ -70,6 +70,14 @@ describe('alert text', () => {
     expect(text).toContain('2 x 1 gal House Liquid from Synthetic Supply (need 3.1 gal, on hand 1.2 gal, includes one extra pack so one pack of it is left after the week)');
   });
 
+  test('deal callout distinguishes clean delivered prices from + shipping/hazmat promos', () => {
+    const cleanDeal = item({ activeDeal: { kind: 'promo_price', vendorName: 'SiteOne', deliveredPerUnit: 0.75, plusShipping: false, unit: 'fl_oz', endsAt: '2026-12-15' } });
+    const plusShipDeal = item({ productId: 'p2', activeDeal: { kind: 'promo_price', vendorName: 'Veseris', deliveredPerUnit: 1, plusShipping: true, unit: 'fl_oz', endsAt: '2026-12-20' } });
+    const text = detailFor(entry({ items: [cleanDeal, plusShipDeal] }), listOf([entry()]));
+    expect(text).toContain('Deal: SiteOne $0.75/fl_oz delivered, ends 2026-12-15');
+    expect(text).toContain('Deal: Veseris $1/fl_oz + shipping/hazmat, ends 2026-12-20');
+  });
+
   test('the headline fits 60 characters for a long first name and for unassigned visits; the sentence fits 110', () => {
     const long = entry({ technicianName: 'Maximilianoalexandrovich Sample', supplyStore: 'A Synthetic Supply Store With A Very Long Branch Name Nobody Would Type' });
     for (const group of [long, { ...empty, items: [item()], estTotalCents: 5 }]) {
