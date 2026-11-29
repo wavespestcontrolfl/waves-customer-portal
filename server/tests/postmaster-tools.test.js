@@ -533,4 +533,45 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
     expect(summary.alerted).toBe(1);
     expect(raiseAdminAlert.mock.calls[0][2].metadata.failingRequirements).toEqual(['DKIM']);
   });
+
+  test('checks deliverabilityStatusVerdict.state.status, rings on warning->critical escalation, and reports alert write failures', async () => {
+    // 1. deliverabilityStatusVerdict NEEDS_WORK raises an alert
+    const fetchDeliverabilityFail = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
+            deliverabilityStatusVerdict: { state: { status: 'NEEDS_WORK' } },
+          },
+        });
+      }
+      return jsonResponse({
+        domainStats: [{ metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.0001 } }],
+      });
+    });
+    const res1 = await postmaster.runDailyPostmasterCheck({ fetchImpl: fetchDeliverabilityFail, now: NOW });
+    expect(res1.alerted).toBe(1);
+    expect(res1.results[0].compliance.failing).toEqual(['DELIVERABILITY_STATUS']);
+
+    // 2. ringOnRefresh returns true when escalating from warning to critical, false when already critical
+    const fetchCritical = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({ complianceData: { domainId: 'wavespestcontrol.com', rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }] } });
+      }
+      return jsonResponse({
+        domainStats: [{ metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.004 } }],
+      });
+    });
+    await postmaster.runDailyPostmasterCheck({ fetchImpl: fetchCritical, now: NOW });
+    const ringFn = raiseAdminAlert.mock.calls[1][2].ringOnRefresh;
+    expect(ringFn({ metadata: { spamStatus: 'warning' } })).toBe(true);
+    expect(ringFn({ metadata: { spamStatus: 'critical' } })).toBe(false);
+
+    // 3. null return from raiseAdminAlert reports error and alerted: 0
+    raiseAdminAlert.mockResolvedValueOnce(null);
+    const resFail = await postmaster.runDailyPostmasterCheck({ fetchImpl: fetchCritical, now: NOW });
+    expect(resFail.alerted).toBe(0);
+    expect(resFail.results[0]).toMatchObject({ status: 'error', alerted: false, error: 'alert_write_failed' });
+  });
 });

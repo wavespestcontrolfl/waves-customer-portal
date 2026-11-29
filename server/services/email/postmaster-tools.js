@@ -41,6 +41,7 @@ const REQUIREMENT_LABELS = {
   USER_REPORTED_SPAM_RATE: 'spam rate',
   ONE_CLICK_UNSUBSCRIBE: 'one-click unsubscribe',
   HONOR_UNSUBSCRIBE: 'honor unsubscribe',
+  DELIVERABILITY_STATUS: 'deliverability status',
 };
 
 // Track scope-missing notice once per process so daily cron logs stay quiet.
@@ -169,8 +170,10 @@ function selectComplianceSection(data, domain) {
 
 function normalizeComplianceStatus(raw) {
   let val = raw;
-  while (val && typeof val === 'object' && 'status' in val) {
-    val = val.status;
+  while (val && typeof val === 'object') {
+    if ('status' in val) val = val.status;
+    else if ('state' in val) val = val.state;
+    else break;
   }
   return typeof val === 'string' && val.trim() ? val.trim() : 'STATE_UNSPECIFIED';
 }
@@ -186,6 +189,7 @@ function parseComplianceRows(data, domain) {
   const verdictFields = [
     ['ONE_CLICK_UNSUBSCRIBE', section?.oneClickUnsubscribeVerdict],
     ['HONOR_UNSUBSCRIBE', section?.honorUnsubscribeVerdict],
+    ['DELIVERABILITY_STATUS', section?.deliverabilityStatusVerdict],
   ];
   for (const [requirement, verdict] of verdictFields) {
     if (verdict != null) byReq.set(requirement, normalizeComplianceStatus(verdict));
@@ -390,6 +394,7 @@ async function raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing 
   const dedupeKey = alertKey(domain);
   const prevFailing = await loadFailing(db, dedupeKey);
   const failingRequirements = mergeUnresolvedRequirements(prevFailing, compliance);
+  const spamStatus = spam?.ok ? spam.status : null;
   const { action, why, detail } = buildAlertContent(domain, { compliance, spam });
   return raiseAdminAlert('system', {
     area: 'Comms',
@@ -405,11 +410,11 @@ async function raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing 
     dedupeKey,
     dedupeOpenOnly: true,
     refreshOnDedupe: true,
-    ringOnRefresh: () => false,
+    ringOnRefresh: (prev) => spamStatus === 'critical' && prev?.metadata?.spamStatus !== 'critical',
     metadata: {
       source: 'postmaster-tools',
       domain,
-      spamStatus: spam?.ok ? spam.status : null,
+      spamStatus,
       maxSpamRate: spam?.ok ? spam.maxRate : null,
       failingRequirements,
     },
@@ -483,7 +488,11 @@ async function checkSingleDomain(domain, options = {}) {
   const hasSpamIssue = spam.ok && (spam.status === 'warning' || spam.status === 'critical');
 
   if (hasComplianceFail || hasSpamIssue) {
-    await raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing: options.loadFailing });
+    const raised = await raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing: options.loadFailing });
+    if (!raised || raised.suppressed) {
+      logger.warn(`[postmaster-tools] ${domain}: failed to persist deliverability alert`);
+      return { domain, status: 'error', alerted: false, closed: 0, error: 'alert_write_failed', compliance, spam };
+    }
     return { domain, status: 'alerted', alerted: true, closed: 0, compliance, spam };
   }
 
