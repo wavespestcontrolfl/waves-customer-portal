@@ -367,6 +367,24 @@ async function assertLockedPreferencesUnchanged(trx, row, config, refuse) {
   }
 }
 
+// GATE_AUTO_DISPATCH_RAIN_TERM='true': re-verify on the move transaction that
+// the visit is still outdoor work (e.g. a spray add-on was not removed since
+// scoring). Fails closed on an unreadable service list.
+async function assertRainTermOutdoor(trx, row, refuse) {
+  const { rainFitFor, bookingRainPlan } = require('../scheduling/rain-fit');
+  let plan;
+  try {
+    plan = await bookingRainPlan({
+      bestRows: true, serviceType: row.service_type, serviceTypes: [], serviceKeys: [], serviceId: row.id, moveAlone: false, strict: true,
+    }, trx);
+  } catch {
+    throw refuse(row.id, 'service list is unreadable for rain term (no move, fail closed)');
+  }
+  if (rainFitFor(plan.services) !== 'avoid') {
+    throw refuse(row.id, 'is no longer an outdoor visit for rain term');
+  }
+}
+
 function makeMoveGuard({ service, best, config = {} }) {
   const refuse = (rowId, why) => Object.assign(
     new Error(`Cannot auto-move this stop: service ${rowId} ${why}`),
@@ -389,6 +407,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     await fenceCustomerCommsForMove(trx, row, refuse);
     // GATE_AUTO_DISPATCH_PROOFREADER: what the approval stood on still stands.
     await require('./proofreader/nightly').assertStillApproved(trx, service, config, refuse, row);
+    if (config.rainTermOutdoorCheck === true) await assertRainTermOutdoor(trx, row, refuse);
     await assertLockedPreferencesUnchanged(trx, row, config, refuse);
     await checkFlexOwnBounds(trx, row, best, config.guardMode, refuse, destination, true);
     await assertSourceConflictHolds(trx, service, config.sourceConflict, refuse, sourceCheck);
@@ -623,6 +642,9 @@ function makeMemberGuard({ service, best, config = {}, techChanged = false }) {
   return async ({ trx, members, targets }) => {
     // GATE_AUTO_DISPATCH_PROOFREADER: a proofread move never moves a grouped stop.
     require('./proofreader/nightly').assertNotGrouped(members, config.proofread, refuse, service.id);
+    if (config.rejectGrouped === true && (members || []).length >= 2) {
+      throw refuse(service.id, 'is a grouped stop and cannot be moved by rain term');
+    }
     const siblings = (members || []).filter((m) => String(m.id) !== String(service.id));
     if (!siblings.length) return;
     checkMemberStatusAndTiming(siblings, targets, config, refuse);

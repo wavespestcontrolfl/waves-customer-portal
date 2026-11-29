@@ -34,6 +34,7 @@
  * is customer-visible via the public estimate endpoint).
  */
 
+const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 
@@ -65,6 +66,10 @@ function norm(value) {
   return String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+function notesDigest(notes) {
+  return crypto.createHash('sha256').update(norm(notes)).digest('hex').slice(0, 16);
+}
+
 function baselineFieldsFrom(row) {
   return {
     address: row.address || null,
@@ -77,6 +82,9 @@ function baselineFieldsFrom(row) {
     waveguard_tier: row.waveguard_tier || null,
     service_interest: row.service_interest || null,
     category: row.category || null,
+    notes_digest: notesDigest(row.notes),
+    show_one_time_option: Boolean(row.show_one_time_option),
+    bill_by_invoice: Boolean(row.bill_by_invoice),
   };
 }
 
@@ -182,6 +190,73 @@ function builderSetupFee(data) {
   return Number.isFinite(fee) && fee > 0 ? money(fee) : 0;
 }
 
+function quotedSetupFeeOverride(data) {
+  const quote = data?.setupFeeQuote;
+  if (!quote || typeof quote !== 'object') return null;
+  if (quote.waived) return 0;
+  const quoted = parseFloat(quote.amount);
+  return Number.isFinite(quoted) ? (quoted > 0 ? money(quoted) : 0) : null;
+}
+
+function baselineEngineSetupFee(data) {
+  if (!data || typeof data !== 'object') return 0;
+  if (data.membershipSnapshot?.isExistingCustomer === true || data.operatorPriceAdjustment?.waiveSetupFee === true) return 0;
+  const override = quotedSetupFeeOverride(data);
+  if (override !== null) return override;
+  const v1Result = data.engineResult;
+  if (!v1Result || v1Result.membershipSetupFeeWaived === true || !Array.isArray(v1Result.lineItems)) return 0;
+  const recurring = v1Result.lineItems.filter((item) => item && item.type !== 'one_time' && item.recurring !== false && item.quoteRequired !== true);
+  if (!recurring.length || !require('./estimate-converter').recurringMixHasMembershipFeeService(recurring)) return 0;
+  const pestLI = recurring.find((item) => item.service === 'pest' || item.service === 'pest_control');
+  const rawFee = pestLI ? parseFloat(pestLI.initialFee) : Number(require('./pricing-engine/constants').PEST.initialFee);
+  return Number.isFinite(rawFee) && rawFee > 0 ? money(rawFee) : 0;
+}
+
+function effectiveSetupFee(data) {
+  if (Array.isArray(data?.engineRequest?.selectedServices)) return builderSetupFee(data);
+  return baselineEngineSetupFee(data);
+}
+
+// True when the ONLY total that moved is onetime_total increasing by the exact
+// setup fee that the engine baseline already owed (stored separately on engine drafts).
+function isSetupFeeOnlyTotalChange(totals, sentSetupFee, baselineFee) {
+  if (!totals || !sentSetupFee) return false;
+  const keys = Object.keys(totals);
+  if (keys.length !== 1 || keys[0] !== 'onetime_total') return false;
+  const expected = money(sentSetupFee);
+  if (baselineFee !== expected) return false;
+  const { from, to } = totals.onetime_total;
+  return money(to - from) === expected;
+}
+
+function compareDisplayOptions(fields, sentRow, summary) {
+  const comparable = typeof fields.show_one_time_option === 'boolean'
+    && typeof fields.bill_by_invoice === 'boolean';
+  if (comparable && (
+    fields.show_one_time_option !== Boolean(sentRow.show_one_time_option)
+    || fields.bill_by_invoice !== Boolean(sentRow.bill_by_invoice)
+  )) {
+    summary.optionsChanged = true;
+  }
+  return comparable;
+}
+
+function hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange) {
+  return Boolean(
+    hasSubstantiveTotalsChange
+    || summary.addressChanged
+    || summary.contactChanged
+    || summary.tierChanged
+    || summary.serviceInterestChanged
+    || summary.categoryChanged
+    || summary.notesChanged
+    || summary.optionsChanged
+    || summary.setupFeeChanged
+    || summary.servicesAdded
+    || summary.servicesRemoved,
+  );
+}
+
 /**
  * Pure diff between the captured baseline row and the sent estimate row.
  * baseline === null ⇒ never revised ⇒ sent exactly as composed.
@@ -236,15 +311,26 @@ function computeEditSummary({ baseline, sentRow }) {
     summary.serviceInterestChanged = true;
   }
 
-  summary.sentUnedited = summary.reviseCount === 0
-    && !summary.totalsChanged
-    && !summary.addressChanged
-    && !summary.contactChanged
-    && !summary.tierChanged
-    && !summary.serviceInterestChanged
-    && !summary.categoryChanged
-    && !summary.servicesAdded
-    && !summary.servicesRemoved;
+  const notesComparable = typeof fields.notes_digest === 'string' && fields.notes_digest.length > 0;
+  if (notesComparable && fields.notes_digest !== notesDigest(sentRow.notes)) {
+    summary.notesChanged = true;
+  }
+  const optionsComparable = compareDisplayOptions(fields, sentRow, summary);
+
+  const baselineFee = effectiveSetupFee(baselineData);
+  const sentFee = effectiveSetupFee(sentData);
+  const setupFeeOnlyChange = isSetupFeeOnlyTotalChange(summary.totalsChanged, summary.sentSetupFee, baselineFee);
+  if (setupFeeOnlyChange) summary.setupFeeOnlyChange = true;
+  if (baselineFee !== sentFee
+    || Boolean(baselineData?.operatorPriceAdjustment?.waiveSetupFee) !== Boolean(sentData?.operatorPriceAdjustment?.waiveSetupFee)) {
+    summary.setupFeeChanged = { from: baselineFee, to: sentFee };
+  }
+  const hasSubstantiveTotalsChange = Boolean(summary.totalsChanged) && !setupFeeOnlyChange;
+
+  summary.sentUnedited = summary.servicesComparable !== false
+    && notesComparable
+    && optionsComparable
+    && !hasAnyTrackedDiff(summary, hasSubstantiveTotalsChange);
   return summary;
 }
 

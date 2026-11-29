@@ -222,6 +222,7 @@ describe('notOurWork (owner 2026-10-29: we do not mow)', () => {
     'Janitorial Services',
     'Irrigation Repair Annual Contract',
     'Landscape Maintenance Services',
+    'Landscape Management Services to DOS Historic Sites',
   ])('%s is not our work', (title) => {
     expect(notOurWork(title)).toBe(true);
   });
@@ -244,6 +245,7 @@ describe('notOurWork (owner 2026-10-29: we do not mow)', () => {
     'Lawn Maintenance with Mole-Cricket Bait',
     'Lot Clearing and Vegetation-Control',
     'Landscape Maintenance and Turf-Treatment',
+    'Landscape Management and Pest Control',
   ])('%s is kept', (title) => {
     expect(notOurWork(title)).toBe(false);
   });

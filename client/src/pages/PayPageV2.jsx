@@ -711,6 +711,31 @@ function OtherWaysToPay({ options, invoiceNumber, amountDue, token, version, onI
   );
 }
 
+// Passive clearance-timing notice for a WDO inspection report held until this
+// invoice clears (owner 2026-11-28): shown above the bank-first payment form so
+// buyers know card/debit releases the report right away while ACH waits 3-5 days.
+function HeldWdoReportNotice({ heldReport }) {
+  if (!heldReport) return null;
+  return (
+    <div
+      role="note"
+      data-testid="held-wdo-report-notice"
+      style={{
+        marginBottom: SP.md,
+        padding: '12px 14px',
+        borderRadius: RADIUS.input,
+        background: '#F4F4F5',
+        border: `1px solid ${DOC.border}`,
+        color: DOC.ink,
+        fontSize: FS.body,
+        lineHeight: LH.body,
+      }}
+    >
+      Your WDO inspection report is ready and emails automatically once payment clears. Card or debit unlocks it in about a minute; bank transfer takes 3–5 business days.
+    </div>
+  );
+}
+
 // ── Pay-page FAQ (GATE_PAY_PAGE_FAQ, 2026-09-03) ───────────────────
 // The payment questions at the end of the pay card, below the invoice
 // details and above "Other ways to pay" (the card form moved above the
@@ -2790,7 +2815,9 @@ function PayPageV2Inner({ token }) {
                 <p style={{ margin: 0, fontSize: FS.lead, color: DOC.ink, lineHeight: LH.body }}>
                   We’ve got a bank (ACH) payment in progress for invoice {invoiceLabel}. Bank transfers
                   take a few business days to clear — there’s nothing more you need to do, and we’ll
-                  email your receipt once it settles. Questions? Give us a call — <HelpPhoneLink tone="dark" inline />.
+                  email your receipt once it settles.
+                  {data.invoice?.heldReport ? ' Your WDO inspection report will email automatically as soon as your bank transfer clears.' : ''}
+                  {' '}Questions? Give us a call — <HelpPhoneLink tone="dark" inline />.
                 </p>
               </>
             )}
@@ -2910,6 +2937,7 @@ function PayPageV2Inner({ token }) {
                 and "Other ways to pay" stay below the details, in the second panel.
                 waves-no-print: the payment inputs, consent and Pay button stay off the invoice printout. */}
             <div className="waves-pay-payment-panel waves-no-print" style={{ marginBottom: SP.xl }}>
+            <HeldWdoReportNotice heldReport={invoice.heldReport} />
             {/* "Pay securely / amount / status" header removed (owner
                 2026-08-31: the Pay button already states the charge); the
                 Secure badge went with every other status chip (owner

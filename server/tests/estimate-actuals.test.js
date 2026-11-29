@@ -110,13 +110,36 @@ describe('actualDurationMinutes', () => {
     )).toBe(45);
   });
 
-  it('rejects nonsense spans (negative, multi-day) instead of poisoning deltas', () => {
+  it('rejects nonsense spans and multi-day tracked clock-outs instead of poisoning deltas', () => {
     expect(actualDurationMinutes(
       { arrived_at: '2026-06-10T15:00:00Z', completed_at: '2026-06-10T14:00:00Z' }, {},
     )).toBeNull();
     expect(actualDurationMinutes(
       { arrived_at: '2026-06-01T14:00:00Z', completed_at: '2026-06-10T14:00:00Z' }, {},
     )).toBeNull();
+    // Forgotten clock-out (>12 hours) in actual_duration_minutes returns null
+    // and does not fall back to the same stale span.
+    expect(actualDurationMinutes(
+      {
+        actual_duration_minutes: 35758,
+        arrived_at: '2026-06-10T14:00:00Z',
+        completed_at: '2026-06-10T14:45:00Z',
+      },
+      {},
+    )).toBeNull();
+    // Legitimate long visit at the 12-hour boundary is kept.
+    expect(actualDurationMinutes({ actual_duration_minutes: 720 }, {})).toBe(720);
+    // Grouped closeout from a stale 16-hour timer split into two 8-hour shares
+    // must be rejected even when mirrored in actual_duration_minutes.
+    expect(actualDurationMinutes(
+      { actual_duration_minutes: 480 },
+      { structured_notes: { visitDurationAllocation: { version: 1, allocatedMinutes: 480, visitTotalMinutes: 960 } } },
+    )).toBeNull();
+    // A later manual correction replacing that mirrored share still wins.
+    expect(actualDurationMinutes(
+      { actual_duration_minutes: 45 },
+      { structured_notes: { visitDurationAllocation: { version: 1, allocatedMinutes: 480, visitTotalMinutes: 960 } } },
+    )).toBe(45);
   });
 
   it('backfilled records (structured_notes.backfill) skip the span fallbacks — the noon-of-service-day completed_at must not fabricate a duration (PR #2897 fix round 9)', () => {
@@ -497,19 +520,22 @@ describe('reconcileEstimateActuals', () => {
 });
 
 describe('varianceSummary', () => {
-  it('shapes per-service-line bias aggregates with rounded averages', async () => {
+  it('shapes per-service-line bias aggregates with rounded averages and filters multi-day duration outliers', async () => {
+    const selectArgs = [];
+    let joinedTable = null;
     mockDbHandler = (table) => {
       expect(table).toBe('estimate_actuals');
       const builder = {
+        leftJoin(t) { joinedTable = t; return builder; },
         where() { return builder; },
-        select() { return builder; },
+        select(...args) { selectArgs.push(...args); return builder; },
         count() { return builder; },
         avg() { return builder; },
         groupBy() { return builder; },
         orderBy: async () => [{
           service_line: 'lawn_care', services: '14',
-          avg_turf_delta_pct: '12.3456', avg_duration_delta_pct: null,
-          turf_samples: '11', duration_samples: '0',
+          avg_turf_delta_pct: '12.3456', avg_duration_delta_pct: '-11.724',
+          turf_samples: '11', duration_samples: '9',
         }],
       };
       return builder;
@@ -519,7 +545,25 @@ describe('varianceSummary', () => {
       serviceLine: 'lawn_care',
       services: 14,
       turf: { samples: 11, avgDeltaPct: 12.35 },
-      duration: { samples: 0, avgDeltaPct: null },
+      duration: { samples: 9, avgDeltaPct: -11.72 },
     }]);
+    expect(joinedTable).toBe('service_records');
+    expect(selectArgs).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        __raw: expect.stringContaining("(estimate_actuals.actual->>'durationMinutes')::numeric <= ?"),
+        __bindings: [720, 720],
+      }),
+    ]));
+    // Verify real Knex compiles every raw fragment cleanly with exact placeholder/binding parity.
+    const knex = require('knex')({ client: 'pg' });
+    for (const arg of selectArgs) {
+      if (arg && arg.__raw) {
+        const compiled = knex.raw(arg.__raw, arg.__bindings).toSQL();
+        expect(compiled.bindings).toEqual([720, 720]);
+        expect(compiled.sql).toContain('IS NOT TRUE');
+        expect(compiled.sql).not.toContain('AND AND');
+      }
+    }
+    await knex.destroy();
   });
 });
