@@ -30,6 +30,15 @@ function firstDefined(...values) {
   return null;
 }
 
+function selectRecentReviewsToStore(reviews, reviewResourceName) {
+  const trimmed = String(reviewResourceName || '').trim();
+  if (!trimmed) return reviews;
+  const targetId = trimmed.split('/').pop();
+  const matched = reviews.find((r) => r?.name === trimmed || (targetId && r?.reviewId === targetId));
+  if (!matched) return [];
+  return [matched.name ? matched : { ...matched, name: trimmed }];
+}
+
 function normalizePlacesNewReviews(rawReviews) {
   return (rawReviews || []).map((raw) => {
     const publishMs = raw?.publishTime ? Date.parse(raw.publishTime) : NaN;
@@ -519,26 +528,17 @@ class GoogleBusinessService {
     return readJsonOrThrow(res, 'GBP getReview');
   }
 
-  // Targeted single-review sync for Pub/Sub review pushes: fetches and stores
-  // only the affected review via GBP v4 GET without calling billable Places APIs
-  // or scanning unrelated locations. Hourly syncAllReviews retains full removal
-  // reconciliation.
-  async syncSingleReview(reviewResourceName) {
-    const match = String(reviewResourceName || '').trim().match(/^accounts\/(\d+)\/locations\/(\d+)\/reviews\/([A-Za-z0-9_-]+)$/);
-    if (!match) {
-      return { synced: 0, new: 0, skipped: 'invalid_review_resource' };
-    }
-    const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
-    const loc = WAVES_LOCATIONS.find((l) => l.googleLocationResourceName === locationResource);
-    if (!loc) {
-      return { synced: 0, new: 0, skipped: 'unknown_location' };
-    }
+  async _runTargetedLocationReviewSync(loc, fetchReviewsFn) {
     await require('./review-low-rating-alert').recordActivation();
     const pendingUnlinked = [];
     const cycle = await runExclusive(`gbp-review-sync:${loc.id}`, async () => {
-      const review = await this.getReview(reviewResourceName, loc.id);
+      const locSyncStart = new Date();
+      const reviews = await fetchReviewsFn();
+      if (!Array.isArray(reviews) || reviews.length === 0) {
+        return { synced: 0, new: 0, errors: [] };
+      }
       const locRestored = [];
-      const feed = await this._storeGbpFeed(loc, [review], new Date(), pendingUnlinked, locRestored);
+      const feed = await this._storeGbpFeed(loc, reviews, locSyncStart, pendingUnlinked, locRestored);
       await this._notifyRestoredReviews(locRestored);
       return { synced: feed.stored, new: feed.inserted, errors: feed.errors };
     }, { recordHealth: false });
@@ -553,6 +553,43 @@ class GoogleBusinessService {
       await require('./review-low-rating-alert').syncLowRatingReviewAlerts();
     }
     return cycle;
+  }
+
+  // Targeted single-review sync for Pub/Sub review pushes: fetches and stores
+  // only the affected review via GBP v4 GET without calling billable Places APIs
+  // or scanning unrelated locations. Hourly syncAllReviews retains full removal
+  // reconciliation.
+  async syncSingleReview(reviewResourceName) {
+    const match = String(reviewResourceName || '').trim().match(/^accounts\/(\d+)\/locations\/(\d+)\/reviews\/([A-Za-z0-9_-]+)$/);
+    if (!match) {
+      return { synced: 0, new: 0, skipped: 'invalid_review_resource' };
+    }
+    const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
+    const loc = WAVES_LOCATIONS.find((l) => l.googleLocationResourceName === locationResource);
+    if (!loc) {
+      return { synced: 0, new: 0, skipped: 'unknown_location' };
+    }
+    return this._runTargetedLocationReviewSync(loc, async () => {
+      const review = await this.getReview(reviewResourceName, loc.id);
+      return review ? [review] : [];
+    });
+  }
+
+  // Bounded single-location recent-review list sync for Pub/Sub 404 fallbacks:
+  // brand-new reviews can 404 on single-review GET while reviews.list already
+  // returns them. Fetches page 1 only (no billable Places calls, no removal
+  // reconciliation across other pages, no scanning unrelated offices).
+  async syncLocationRecentReviews(locationIdOrResource, { pageSize = 50, reviewResourceName = null, signal } = {}) {
+    const key = String(locationIdOrResource || '').trim();
+    const loc = WAVES_LOCATIONS.find((l) => l.id === key || l.googleLocationResourceName === key);
+    if (!loc || !loc.googleLocationResourceName) {
+      return { synced: 0, new: 0, skipped: 'unknown_location' };
+    }
+    return this._runTargetedLocationReviewSync(loc, async () => {
+      const page = await this.getReviews(loc.googleLocationResourceName, loc.id, pageSize, null, { signal });
+      const reviews = Array.isArray(page?.reviews) ? page.reviews : [];
+      return selectRecentReviewsToStore(reviews, reviewResourceName);
+    });
   }
 
   async deleteReply(reviewResourceName, locationId, { signal } = {}) {

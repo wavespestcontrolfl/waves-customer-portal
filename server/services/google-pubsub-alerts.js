@@ -22,6 +22,7 @@
 const crypto = require('crypto');
 const logger = require('./logger');
 const { isGooglePubsubAlertsLive } = require('../config/feature-gates');
+const { WAVES_LOCATIONS } = require('../config/locations');
 
 const DEFAULT_COOLDOWN_MS = 5000;
 const DEFAULT_ACK_TIMEOUT_MS = 8000;
@@ -33,6 +34,7 @@ const NUMERIC_ID_RE = /^\d+$/;
 const NON_RETRYABLE_GBP_SKIPS = new Set(['unknown_location', 'invalid_review_resource']);
 
 const lastTriggerAt = new Map();
+const inFlightSyncs = new Set();
 let gbpFallbackInFlight = null;
 
 let _oidcClient = null;
@@ -46,7 +48,14 @@ function getOidcClient() {
 
 function resetCooldowns() {
   lastTriggerAt.clear();
+  inFlightSyncs.clear();
   gbpFallbackInFlight = null;
+}
+
+function resolveClock(nowOption) {
+  if (typeof nowOption === 'function') return nowOption;
+  if (Number.isFinite(nowOption)) return () => nowOption;
+  return () => Date.now();
 }
 
 function getCooldownMs(overrideMs) {
@@ -153,20 +162,39 @@ function decodePubSubMessageData(body) {
   }
 }
 
-function awaitBounded(promise, timeoutMs, label) {
+function awaitBounded(fnOrPromise, timeoutMs, label) {
   let timer;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const tracked = typeof fnOrPromise === 'function'
+    ? Promise.resolve().then(() => fnOrPromise(controller ? controller.signal : undefined))
+    : Promise.resolve(fnOrPromise);
+  // Prevent late rejections after timeout from becoming unhandled rejections.
+  tracked.catch(() => {});
   const timeoutPromise = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+    timer = setTimeout(() => {
+      if (controller) controller.abort();
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
     if (typeof timer.unref === 'function') timer.unref();
   });
-  return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
+  return Promise.race([tracked, timeoutPromise]).finally(() => {
     clearTimeout(timer);
   });
 }
 
 function checkCooldown(kind, now, cooldownMs) {
+  if (inFlightSyncs.has(kind)) {
+    const retryAfterSec = Math.max(1, Math.ceil(cooldownMs / 1000));
+    return {
+      ok: false,
+      status: 429,
+      error: 'Sync already in progress — retry',
+      retryAfterSec,
+      inFlight: true,
+    };
+  }
   const prev = lastTriggerAt.get(kind);
-  if (prev !== undefined && now - prev < cooldownMs) {
+  if (prev !== undefined && now >= prev && now - prev < cooldownMs) {
     const retryAfterSec = Math.max(1, Math.ceil((cooldownMs - (now - prev)) / 1000));
     return { ok: false, status: 429, error: 'Sync cooldown active — retry', retryAfterSec };
   }
@@ -202,14 +230,15 @@ function isGmailSyncIncomplete(result, pushedHistoryId) {
   return false;
 }
 
-async function handleGmailPush(pushedHistoryId, now, cooldownMs, ackTimeoutMs, options) {
-  const cooldownHit = checkCooldown('gmail', now, cooldownMs);
+async function handleGmailPush(pushedHistoryId, getNow, cooldownMs, ackTimeoutMs, options) {
+  const cooldownHit = checkCooldown('gmail', getNow(), cooldownMs);
   if (cooldownHit) return cooldownHit;
 
-  const emailSync = options.emailSync || require('./email/email-sync');
+  inFlightSyncs.add('gmail');
   try {
+    const emailSync = options.emailSync || require('./email/email-sync');
     const syncResult = await awaitBounded(
-      emailSync.syncEmails({ includeCursorMeta: true }),
+      () => emailSync.syncEmails({ includeCursorMeta: true }),
       ackTimeoutMs,
       'Gmail incremental sync'
     );
@@ -217,11 +246,13 @@ async function handleGmailPush(pushedHistoryId, now, cooldownMs, ackTimeoutMs, o
       logger.warn(`[google-pubsub] Gmail sync incomplete: ${syncResult.error || syncResult.skipped || 'cursor_behind_or_held'}`);
       return { ok: false, status: 500, error: 'Gmail incremental sync incomplete' };
     }
-    lastTriggerAt.set('gmail', now);
+    lastTriggerAt.set('gmail', getNow());
     return { ok: true, kind: 'gmail', triggered: true };
   } catch (err) {
     logger.error(`[google-pubsub] Gmail incremental sync failed: ${err?.message || err}`);
     return { ok: false, status: 500, error: 'Gmail incremental sync failed' };
+  } finally {
+    inFlightSyncs.delete('gmail');
   }
 }
 
@@ -230,7 +261,30 @@ function hasConcurrentSkipSource(sources) {
   return Object.values(sources).some((s) => s === 'concurrent_skip');
 }
 
-function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType) {
+function resolveGbpLocationForReview(reviewResourceName) {
+  const match = String(reviewResourceName || '').trim().match(
+    /^accounts\/(\d+)\/locations\/(\d+)\/reviews\/[A-Za-z0-9_-]+$/
+  );
+  if (!match) return null;
+  const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
+  return WAVES_LOCATIONS.find((loc) => loc.googleLocationResourceName === locationResource) || null;
+}
+
+function isGbpNotFoundError(err) {
+  if (!err || typeof err !== 'object') return false;
+  if (
+    Number(err.googleStatus) === 404
+    || Number(err.status) === 404
+    || Number(err.statusCode) === 404
+    || Number(err.code) === 404
+  ) {
+    return true;
+  }
+  const msg = String(err.message || '');
+  return /(?:^|\s)(?:HTTP\s+|status\s+)?404(?:\s|$)|\bNOT_FOUND\b/.test(msg);
+}
+
+function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType, fallback = null) {
   if (syncResult?.skipped && NON_RETRYABLE_GBP_SKIPS.has(syncResult.skipped)) {
     return {
       ok: true,
@@ -258,6 +312,7 @@ function evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType)
     eventType: reviewEventType,
     review: reviewResourceName,
     triggered: true,
+    ...(fallback ? { fallback } : {}),
   };
 }
 
@@ -270,33 +325,65 @@ function runDeduplicatedGbpFallback(googleBusiness) {
   return gbpFallbackInFlight;
 }
 
-async function handleGbpReviewPush(payload, reviewEventType, now, cooldownMs, ackTimeoutMs, options) {
+async function runGbpNotFoundFallback(googleBusiness, loc, reviewResourceName, reviewEventType, signal) {
+  logger.warn(
+    `[google-pubsub] GBP getReview 404 for ${loc.id} (${reviewEventType}); falling back to location recent review sync`
+  );
+  if (typeof googleBusiness.syncLocationRecentReviews === 'function') {
+    const syncResult = await googleBusiness.syncLocationRecentReviews(loc.id, { reviewResourceName, signal });
+    return { syncResult, fallback: 'location_list' };
+  }
+  const syncResult = await runDeduplicatedGbpFallback(googleBusiness);
+  return { syncResult, fallback: 'all_locations' };
+}
+
+async function runGbpReviewSync(googleBusiness, reviewResourceName, reviewEventType, signal) {
+  if (!reviewResourceName || typeof googleBusiness.syncSingleReview !== 'function') {
+    return { syncResult: await runDeduplicatedGbpFallback(googleBusiness), fallback: null };
+  }
+  try {
+    const syncResult = await googleBusiness.syncSingleReview(reviewResourceName);
+    if (!signal?.aborted && isGbpNotFoundError(syncResult)) {
+      const loc = resolveGbpLocationForReview(reviewResourceName);
+      if (loc) return runGbpNotFoundFallback(googleBusiness, loc, reviewResourceName, reviewEventType, signal);
+    }
+    return { syncResult, fallback: null };
+  } catch (err) {
+    if (signal?.aborted || !isGbpNotFoundError(err)) throw err;
+    const loc = resolveGbpLocationForReview(reviewResourceName);
+    if (!loc) throw err;
+    return runGbpNotFoundFallback(googleBusiness, loc, reviewResourceName, reviewEventType, signal);
+  }
+}
+
+async function handleGbpReviewPush(payload, reviewEventType, getNow, cooldownMs, ackTimeoutMs, options) {
   const reviewField = inspectReviewResourceField(payload);
   if (!reviewField.valid) {
     return { ok: false, status: 400, error: 'Invalid GBP review resource name' };
   }
 
-  const cooldownHit = checkCooldown('gbp_review', now, cooldownMs);
+  const cooldownHit = checkCooldown('gbp_review', getNow(), cooldownMs);
   if (cooldownHit) return cooldownHit;
 
-  const googleBusiness = options.googleBusiness || require('./google-business');
   const reviewResourceName = reviewField.resourceName;
-  const runSync = () => (
-    reviewResourceName && typeof googleBusiness.syncSingleReview === 'function'
-      ? googleBusiness.syncSingleReview(reviewResourceName)
-      : runDeduplicatedGbpFallback(googleBusiness)
-  );
-
+  inFlightSyncs.add('gbp_review');
   try {
-    const syncResult = await awaitBounded(runSync(), ackTimeoutMs, `GBP review sync (${reviewEventType})`);
-    const outcome = evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType);
+    const googleBusiness = options.googleBusiness || require('./google-business');
+    const { syncResult, fallback } = await awaitBounded(
+      (signal) => runGbpReviewSync(googleBusiness, reviewResourceName, reviewEventType, signal),
+      ackTimeoutMs,
+      `GBP review sync (${reviewEventType})`
+    );
+    const outcome = evaluateGbpSyncOutcome(syncResult, reviewResourceName, reviewEventType, fallback);
     if (outcome.ok && outcome.triggered) {
-      lastTriggerAt.set('gbp_review', now);
+      lastTriggerAt.set('gbp_review', getNow());
     }
     return outcome;
   } catch (err) {
     logger.error(`[google-pubsub] GBP review sync (${reviewEventType}) failed: ${err?.message || err}`);
     return { ok: false, status: 500, error: 'GBP review sync failed' };
+  } finally {
+    inFlightSyncs.delete('gbp_review');
   }
 }
 
@@ -305,17 +392,17 @@ async function handlePubSubPush(body, options = {}) {
   if (!decoded.ok) return decoded;
 
   const payload = decoded.payload;
-  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const getNow = resolveClock(options.now);
   const cooldownMs = getCooldownMs(options.cooldownMs);
   const ackTimeoutMs = Number.isFinite(options.ackTimeoutMs) ? options.ackTimeoutMs : DEFAULT_ACK_TIMEOUT_MS;
 
   if (payload.emailAddress && payload.historyId !== undefined && payload.historyId !== null) {
-    return handleGmailPush(payload.historyId, now, cooldownMs, ackTimeoutMs, options);
+    return handleGmailPush(payload.historyId, getNow, cooldownMs, ackTimeoutMs, options);
   }
 
   const reviewEventType = String(payload.type || payload.notificationType || '').toUpperCase();
   if (GBP_REVIEW_EVENTS.has(reviewEventType)) {
-    return handleGbpReviewPush(payload, reviewEventType, now, cooldownMs, ackTimeoutMs, options);
+    return handleGbpReviewPush(payload, reviewEventType, getNow, cooldownMs, ackTimeoutMs, options);
   }
 
   return { ok: true, kind: 'unknown', triggered: false };
@@ -408,10 +495,49 @@ async function patchGbpSetting(baseUrl, settingName, topic, notificationTypes, t
   return { ok: true, setting: data };
 }
 
+function resolveGbpLocationIdForAccount(normalizedAccount) {
+  const accountId = normalizedAccount.replace(/^accounts\//, '');
+  const matched = WAVES_LOCATIONS.find((loc) => (
+    loc.googleAccountId === accountId
+    || (typeof loc.googleLocationResourceName === 'string'
+      && loc.googleLocationResourceName.startsWith(`${normalizedAccount}/`))
+  ));
+  return matched ? matched.id : null;
+}
+
+function validateGbpNotificationConfig({ accountName, topicName, locationId }) {
+  const normalizedAccount = String(accountName || '').trim().replace(/^\/+/, '');
+  const resolvedTopic = String(topicName || process.env.GOOGLE_PUBSUB_GBP_TOPIC || '').trim();
+  if (!ACCOUNT_NAME_RE.test(normalizedAccount) || !resolvedTopic) {
+    return { ok: false, skipped: 'missing_or_invalid_config' };
+  }
+
+  const matchedLocationId = resolveGbpLocationIdForAccount(normalizedAccount);
+  if (!matchedLocationId) {
+    logger.warn(`[google-pubsub] Refusing to configure GBP notifications for unknown account ${normalizedAccount}`);
+    return { ok: false, error: `Unknown GBP account: ${normalizedAccount}` };
+  }
+
+  const explicitLocationId = locationId === undefined || locationId === null
+    ? ''
+    : String(locationId).trim();
+  if (explicitLocationId && explicitLocationId !== matchedLocationId) {
+    logger.warn(
+      `[google-pubsub] Refusing to configure GBP notifications: ${normalizedAccount} belongs to ${matchedLocationId}, not ${explicitLocationId}`
+    );
+    return {
+      ok: false,
+      error: `GBP account ${normalizedAccount} does not match location ${explicitLocationId}`,
+    };
+  }
+
+  return { ok: true, normalizedAccount, resolvedTopic, matchedLocationId };
+}
+
 async function configureGbpNotifications({
   accountName,
   topicName,
-  locationId = 'bradenton',
+  locationId,
   accessToken,
   forceOverwriteTopic = false,
   googleBusiness,
@@ -421,13 +547,11 @@ async function configureGbpNotifications({
     return { ok: false, skipped: 'gate_off' };
   }
 
-  const normalizedAccount = String(accountName || '').trim().replace(/^\/+/, '');
-  const resolvedTopic = String(topicName || process.env.GOOGLE_PUBSUB_GBP_TOPIC || '').trim();
-  if (!ACCOUNT_NAME_RE.test(normalizedAccount) || !resolvedTopic) {
-    return { ok: false, skipped: 'missing_or_invalid_config' };
-  }
+  const validated = validateGbpNotificationConfig({ accountName, topicName, locationId });
+  if (!validated.ok) return validated;
+  const { normalizedAccount, resolvedTopic, matchedLocationId } = validated;
 
-  const token = accessToken || await resolveGbpAccessToken(locationId, googleBusiness);
+  const token = accessToken || await resolveGbpAccessToken(matchedLocationId, googleBusiness);
   if (!token) {
     return { ok: false, error: 'GBP OAuth client not configured' };
   }
@@ -454,8 +578,8 @@ async function configureGbpNotifications({
     return patched;
   }
 
-  logger.info(`[google-pubsub] GBP notifications configured for ${normalizedAccount}`);
-  return patched;
+  logger.info(`[google-pubsub] GBP notifications configured for ${normalizedAccount} (${matchedLocationId})`);
+  return { ...patched, locationId: matchedLocationId };
 }
 
 module.exports = {
@@ -464,5 +588,6 @@ module.exports = {
   handlePubSubPush,
   renewGmailWatch,
   configureGbpNotifications,
+  resolveGbpLocationIdForAccount,
   resetCooldowns,
 };
