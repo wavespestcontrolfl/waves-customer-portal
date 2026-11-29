@@ -1766,6 +1766,14 @@ async function checkLeadOpenForFirstTouch(effectiveLeadId, email) {
     if (!leadEmail || !fromEmail || leadEmail !== fromEmail) {
       return { ok: false, reason: 'lead_email_mismatch' };
     }
+    // Mirror markLeadContactedFromEvidence (lead-estimate-link.js): a lead staff
+    // manually returned to 'new' stays in drafts instead of sending an auto-reply
+    // whose status transition would later be rejected as reopened_by_person.
+    const reopened = await db('lead_activities')
+      .where({ lead_id: effectiveLeadId, activity_type: 'status_change' })
+      .whereRaw("description LIKE '%\u2192 new'")
+      .first('id');
+    if (reopened) return { ok: false, reason: 'lead_reopened_by_person' };
     return { ok: true, customerId: leadRow.customer_id ?? null };
   } catch (err) {
     logger.warn(`[email-actions] lead check failed for email ${email?.id} — downgrading to draft: ${err.message}`);

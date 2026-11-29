@@ -29,6 +29,7 @@ jest.mock('../services/lead-estimate-link', () => ({
 let mockDbOps = [];
 let mockLeadRow = null;
 let mockEmailRow = null;
+let mockLeadReopened = false;
 let mockLeadWhereNullCols = [];
 const mockDb = Object.assign(
   jest.fn((table) => {
@@ -51,6 +52,7 @@ const mockDb = Object.assign(
           return mockLeadRow;
         }
         if (t === 'emails') return mockEmailRow;
+        if (t === 'lead_activities') return mockLeadReopened ? { id: 'act-reopen-1' } : null;
         return null;
       }),
       update: jest.fn(async (patch) => {
@@ -113,6 +115,7 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     mockLeadWhereNullCols = [];
     mockLeadRow = { status: 'new', service_interest: 'General pest control', customer_id: null, deleted_at: null, email: 'alex@example.com' };
     mockEmailRow = null;
+    mockLeadReopened = false;
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -404,6 +407,16 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     });
     expect(clearedEmailRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Lead manually reopened back to 'new' by staff → downgraded to draft (mirrors reopened_by_person)
+    mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, email: 'alex@example.com' };
+    mockLeadReopened = true;
+    const reopenedRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(reopenedRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+    mockLeadReopened = false;
 
     // Standalone booking confirmation ("Your appointment is confirmed.") → downgraded to draft
     mockLeadRow = { status: 'new', service_interest: 'Ants', customer_id: null, deleted_at: null, email: 'alex@example.com' };
