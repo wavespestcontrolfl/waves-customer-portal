@@ -49,6 +49,18 @@ function catchupSourceId(payoutId, priorPaidCatchupCents, targetRateCents) {
   return `${String(payoutId).toLowerCase()}:${Number(priorPaidCatchupCents || 0)}:${Number(targetRateCents)}`;
 }
 
+/**
+ * A catch-up key no paid line already holds. A partial void can leave the same prior-paid total and
+ * rate as a surviving paid installment; the unique (source_type, source_id) index would then drop the
+ * new line silently, so a taken key gets the first free ':<n>' suffix. Stable while the paid set holds.
+ */
+function uniqueCatchupSourceId(baseKey, takenKeys) {
+  if (!takenKeys.has(baseKey)) return baseKey;
+  let n = 1;
+  while (takenKeys.has(`${baseKey}:${n}`)) n += 1;
+  return `${baseKey}:${n}`;
+}
+
 function payoutIdFromCatchupSourceId(sourceId) {
   const match = CATCHUP_SOURCE_ID_RE.exec(String(sourceId || ''));
   return match ? match[1].toLowerCase() : null;
@@ -164,6 +176,20 @@ async function readPaidCatchupsByPayoutId(trx, payoutIds, excludeRunId = null) {
   return totals;
 }
 
+/** Every paid catch-up source_id of these payouts (any technician: the unique index is global), excluding `excludeRunId`. */
+async function readPaidCatchupKeys(trx, payoutIds, excludeRunId = null) {
+  const uniqueIds = [...new Set(payoutIds.map((id) => String(id).toLowerCase()).filter((id) => UUID_RE.test(id)))];
+  if (!uniqueIds.length) return new Set();
+  const query = trx('payroll_pay_lines as l')
+    .where({ 'l.source_type': CATCHUP_SOURCE_TYPE, 'l.status': 'paid' })
+    .whereRaw("lower(split_part(l.source_id, ':', 1)) = ANY(?::text[])", [uniqueIds])
+    .select('l.source_id');
+  if (excludeRunId) {
+    query.whereNotIn('l.check_id', trx('payroll_checks').where({ run_id: excludeRunId }).select('id'));
+  }
+  return new Set((await query).map((row) => String(row.source_id).toLowerCase()));
+}
+
 function groupPayoutsByTechMonth(payouts) {
   const grouped = new Map();
   for (const payout of payouts) {
@@ -183,6 +209,7 @@ async function computeStepState(trx, { policy, monthPayouts, excludeRunId = null
   const allIds = monthPayouts.map((p) => p.id);
   const paidLineAmounts = await readPaidLinesBySource(trx, SOURCE_TYPE, paidIds, excludeRunId);
   const paidCatchupAmounts = await readPaidCatchupsByPayoutId(trx, allIds, excludeRunId);
+  const takenCatchupKeys = await readPaidCatchupKeys(trx, allIds, excludeRunId);
 
   const effectiveAmounts = new Map();
   const desiredCatchups = new Map();
@@ -199,7 +226,8 @@ async function computeStepState(trx, { policy, monthPayouts, excludeRunId = null
     for (const [payoutId, item] of plan.catchupByPayoutId) {
       if (!item.earnedOn) continue;
       const priorPaid = paidCatchupAmounts.get(String(payoutId).toLowerCase()) || 0;
-      desiredCatchups.set(catchupSourceId(payoutId, priorPaid, plan.stepAmountCents), {
+      const key = uniqueCatchupSourceId(catchupSourceId(payoutId, priorPaid, plan.stepAmountCents), takenCatchupKeys);
+      desiredCatchups.set(key, {
         technicianId: group.technicianId,
         amountCents: item.amountCents,
         earnedWeekStart: staffWeekStartForWorkDate(item.earnedOn),

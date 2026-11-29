@@ -971,6 +971,24 @@ postgres('payroll review bonus import', () => {
         { source_id: `${w0Ids[0]}:0:2000`, amount_cents: 500 },
         { source_id: `${w0Ids[0]}:500:2500`, amount_cents: 500 },
       ]);
+
+      // Partial void of the $20 installment (a run voided across tax years puts its lines back to open): the
+      // surviving paid credit is $5 again, so $5 is owed again at '<id>:500:2500', which a paid line already
+      // holds. The new installment takes a free key instead of being dropped by the unique index.
+      await trx('payroll_pay_lines')
+        .where({ source_type: 'review_incentive_step_catchup', status: 'paid' })
+        .whereRaw("source_id like '%:0:2000'")
+        .update({ status: 'open', check_id: null });
+      await approvedWeek(id, W3);
+      const r4 = await draft(W3);
+      expect(r4.status).toBe(201);
+      expect(byName(r4.body.run, 'Sample Alpha').reviewBonusCents).toBe(3500); // 7 x $5 owed again
+      const reissued = await trx('payroll_pay_lines')
+        .where({ source_type: 'review_incentive_step_catchup', status: 'open' })
+        .whereRaw("split_part(source_id, ':', 1) = ?", [w0Ids[0]])
+        .select('source_id', 'amount_cents');
+      expect(reissued).toEqual([{ source_id: `${w0Ids[0]}:500:2500:1`, amount_cents: 500 }]);
+      expect((await finalize(r4.body.run.id)).status).toBe(200);
     });
 
     it('preserves surviving finalized catch-up credit when an earlier year base run is voided (no $25 overpayment)', async () => {
