@@ -267,4 +267,28 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(row.isCommercial).toBe(true);
     expect(row.commercialPricingMode).toBe('auto_estimate');
   });
+
+  describe('hasActiveMonthlyCommercialPestPlan cadence', () => {
+    const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');
+    function fakeDb(rows) {
+      const builder = {
+        columnInfo: async () => ({ service_type: {}, status: {}, scheduled_date: {}, recurring_pattern: {}, is_recurring: {} }),
+        where() { return builder; },
+        whereNotIn() { return builder; },
+        select: async () => rows,
+      };
+      return () => builder;
+    }
+    const row = (recurring_pattern) => ({
+      service_type: 'Commercial Pest Control', status: 'in_progress', scheduled_date: '2026-12-01', recurring_pattern,
+    });
+
+    test.each(['monthly', 'monthly_nth_weekday'])('%s commercial pest plan counts as monthly', async (pattern) => {
+      await expect(hasActiveMonthlyCommercialPestPlan(fakeDb([row(pattern)]), 'cust-1')).resolves.toBe(true);
+    });
+
+    test('quarterly commercial pest plan does not count', async () => {
+      await expect(hasActiveMonthlyCommercialPestPlan(fakeDb([row('quarterly')]), 'cust-1')).resolves.toBe(false);
+    });
+  });
 });

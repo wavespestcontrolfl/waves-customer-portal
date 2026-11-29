@@ -740,6 +740,9 @@ function isLiveObligationRow(row, today) {
   return !isCallbackRow(row) && !isOneTimeBookingSource(row.source);
 }
 
+// monthly_nth_weekday (e.g. 2nd Tuesday) advances one month per visit in
+// recurring-appointment-seeder nextRecurringDate(), so it is a monthly plan too.
+const MONTHLY_PLAN_PATTERNS = new Set(['monthly', 'every_month', '12', 'monthly_nth_weekday']);
 async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
   if (!database || !customerId) return false;
   try {
@@ -762,7 +765,7 @@ async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
       if (!isLiveObligationRow(r, today)) return false;
       const svc = String(r.service_type || '').toLowerCase();
       const freq = String(r[freqCol] || '').toLowerCase();
-      return svc.includes('commercial') && svc.includes('pest') && (freq === 'monthly' || freq === 'every_month' || freq === '12');
+      return svc.includes('commercial') && svc.includes('pest') && MONTHLY_PLAN_PATTERNS.has(freq);
     });
   } catch {
     return false;
