@@ -10,11 +10,11 @@
  *   `failed_retryable` delivery recoveries (`retryDelivery: true`).
  * - approveAndSendSecondLook(): hard-blocked (409) while gate is off. When on,
  *   acquires an email advisory lock + row locks inside a transaction, re-verifies
- *   every eligibility, live customer email, staff-loss, grouped, dual-group
+ *   every eligibility, live customer email, staff DNC, staff-loss, grouped, dual-group
  *   suppression, mailbox opt-out, conversion, and 90-day cooldown rule fail-closed,
  *   atomically claims in estimate_second_look_sends, silently extends 14 days via
- *   extendEstimate({ silent: true, preserveExpiringSent: true, refusePriceIncrease: true })
- *   (skipping re-extension when recovering a retryable row with >= 7d left), and
+ *   extendEstimate({ silent: true, preserveExpiringSent: true, refusePriceIncrease: true, refuseStaffLoss: true })
+ *   (refreshing any retryable row with < 13.5d remaining back to a full 14-day window), and
  *   sends estimate.second_look under marketing_nurture via EmailTemplateLibrary.
  */
 
@@ -27,7 +27,6 @@ const {
   extendEstimate,
   fixedBidBlocksExtension,
   extensionDeliverableUnderGate,
-  didExtensionIncreasePrice,
 } = require('./estimate-extension');
 const { estimateOptedOutOfEngagement } = require('./estimate-comms-eligibility');
 const {
@@ -37,9 +36,13 @@ const {
 } = require('./estimate-disposition');
 const {
   inferEstimateServiceLines,
+  oneTimeServicesFromData,
   parseEstimateData,
+  serviceKeysFromText,
   SERVICE_LINE_LABELS,
 } = require('./estimate-service-lines');
+const { checkStaffDnc, REASONS: EMAIL_ELIGIBILITY_REASONS } = require('./email-division/eligibility');
+const { toE164 } = require('../utils/phone');
 const { followupEmailVars } = require('./estimate-followup-copy');
 const EmailTemplateLibrary = require('./email-template-library');
 const {
@@ -61,13 +64,26 @@ const TECH2_PEST_KEYS = new Set(['pest', 'mosquito', 'rodent']);
 const CURRENT_NON_LAWN_VERSIONS = new Set(['v4.2', 'RODENT_EXCLUSION_V2_MESH_BIRD_BOX']);
 const PRICE_REVIEW_AGE_DAYS = 60;
 const EXTENSION_DAYS = 14;
-const REUSE_EXTENSION_MIN_DAYS = 7;
+const REUSE_EXTENSION_MIN_DAYS = 13.5;
 const MAX_BATCH_SIZE = 25;
 const DEFAULT_LIMIT = 20;
 const DEFAULT_LOOKBACK_DAYS = 180;
 const DEFAULT_COOLDOWN_DAYS = 90;
 const SECOND_LOOK_TEMPLATE_KEY = 'estimate.second_look';
 const RETRYABLE_LIVE_STATUSES = new Set(['sent', 'viewed']);
+
+const INPUT_TERMITE_KEYS = [
+  'svcTermiteBait', 'svcTrenching', 'svcBoracare', 'svcPreslab',
+  'svcFoam', 'svcFoamRecurring', 'svcWdo', 'svcWdoInspection',
+];
+const ENGINE_TERMITE_KEYS = [
+  'termite', 'termite_bait', 'termiteBait', 'termite_foam', 'termiteFoam',
+  'trenching', 'boracare', 'bora_care', 'boraCare',
+  'preslab', 'pre_slab', 'preSlabTermiticide', 'pre_slab_termiticide',
+  'foam_drill', 'foam_recurring', 'wdo', 'wdo_inspection', 'wdoInspection',
+];
+const TERMITE_TOKEN_RE = /termite|trench(?:ing)?|bora[\s_-]*care|pre[\s_-]*slab|foam|sentricon|termidor|trelona|\bwdo\b/i;
+const COMMERCIAL_TOKEN_RE = /(?:^|[\s_-])commercial(?:$|[\s_-])/i;
 
 const SERVICE_SUPPRESSION_STUB = Object.freeze({
   template_key: SECOND_LOOK_TEMPLATE_KEY,
@@ -107,6 +123,9 @@ const ESTIMATE_COLUMNS = [
   'archived_at',
   'disposition',
   'disposition_source',
+  'decline_reason',
+  'competitor_name',
+  'competitor_price',
   'followup_expiring_sent',
   'pricing_drift',
   'pricing_version',
@@ -218,9 +237,173 @@ function uiServiceLabel(lines) {
   return labels.length ? labels.join(' + ') : 'Service';
 }
 
-function hasCommercialSignals(est, lines) {
+function isTruthyServiceFlag(value) {
+  if (value === true) return true;
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    return Boolean(norm) && !['0', 'false', 'no', 'none', 'off'].includes(norm);
+  }
+  return Boolean(value && typeof value === 'object');
+}
+
+function arrayOrEmpty(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function collectContainerLineItems(container) {
+  if (!container || typeof container !== 'object') return [];
+  return [
+    ...arrayOrEmpty(container.oneTime?.items),
+    ...arrayOrEmpty(container.oneTime?.specItems),
+    ...arrayOrEmpty(container.specItems),
+    ...arrayOrEmpty(container.lineItems),
+    ...arrayOrEmpty(container.recurring?.services),
+  ];
+}
+
+function collectPayloadLineItems(data) {
+  if (!data || typeof data !== 'object') return [];
+  return [
+    ...collectContainerLineItems(data.result),
+    ...collectContainerLineItems(data.result?.results),
+    ...collectContainerLineItems(data.engineResult),
+    ...collectContainerLineItems(data.engineResult?.results),
+    ...collectContainerLineItems(data),
+    ...arrayOrEmpty(data.manualQuoteLines),
+    ...arrayOrEmpty(data.commercialManualQuoteLines),
+    ...arrayOrEmpty(data.proposal?.items),
+    ...arrayOrEmpty(data.proposal?.lineItems),
+  ];
+}
+
+function collectQuoteRequiredLists(data) {
+  if (!data || typeof data !== 'object') return [];
+  return [
+    ...arrayOrEmpty(data.quote_required_services),
+    ...arrayOrEmpty(data.quoteRequiredServices),
+    ...arrayOrEmpty(data.result?.quote_required_services),
+    ...arrayOrEmpty(data.result?.quoteRequiredServices),
+    ...arrayOrEmpty(data.engineResult?.quote_required_services),
+    ...arrayOrEmpty(data.engineResult?.quoteRequiredServices),
+  ];
+}
+
+function collectServiceTokens(data) {
+  if (!data || typeof data !== 'object') return [];
+  return [
+    ...arrayOrEmpty(data.selectedServices),
+    ...arrayOrEmpty(data.inputs?.selectedServices),
+    ...arrayOrEmpty(data.engineRequest?.selectedServices),
+    ...arrayOrEmpty(data.engineInputs?.selectedServices),
+    ...collectQuoteRequiredLists(data),
+  ];
+}
+
+function entryDescriptorText(entry) {
+  if (typeof entry === 'string') return entry;
+  if (!entry || typeof entry !== 'object') return '';
+  return [
+    entry.service, entry.serviceKey, entry.service_key, entry.key,
+    entry.name, entry.label, entry.title, entry.detail, entry.det, entry.description,
+  ].filter(Boolean).join(' ');
+}
+
+function estimateDescriptorTexts(est, data) {
+  return [
+    est?.service_interest,
+    est?.service_type,
+    est?.title,
+    data?.service_type,
+    data?.serviceType,
+    data?.title,
+    data?.inputs?.leadServiceInterest,
+    data?.engineInputs?.serviceInterest,
+  ].filter(Boolean);
+}
+
+function hasCommercialPropertyFlags(est, data) {
   if (String(est?.category || '').trim().toLowerCase() === 'commercial') return true;
-  return (lines || []).some((line) => String(line?.key || '').startsWith('commercial'));
+  if (data?.proposal?.enabled === true || data?.isCommercial === true) return true;
+  if (isTruthyServiceFlag(data?.inputs?.isCommercial) || isTruthyServiceFlag(data?.engineInputs?.isCommercial)) {
+    return true;
+  }
+  const propTypes = [data?.engineInputs?.propertyType, data?.engineRequest?.profile?.propertyType];
+  return propTypes.some((p) => String(p || '').trim().toLowerCase() === 'commercial');
+}
+
+function hasCommercialEntry(entries) {
+  return entries.some((entry) => {
+    if (entry && typeof entry === 'object' && entry.isCommercial === true) return true;
+    const text = entryDescriptorText(entry);
+    if (!text) return false;
+    return COMMERCIAL_TOKEN_RE.test(text)
+      || serviceKeysFromText(text).some((key) => key.startsWith('commercial'));
+  });
+}
+
+function hasCommercialSignals(est, lines, parsedData, oneTimeLines, payloadItems, serviceTokens) {
+  if (hasCommercialPropertyFlags(est, parsedData)) return true;
+  const allLines = [...(lines || []), ...(oneTimeLines || [])];
+  if (allLines.some((line) => String(line?.key || '').startsWith('commercial'))) return true;
+  if (hasCommercialEntry(payloadItems) || hasCommercialEntry(serviceTokens)) return true;
+  const texts = estimateDescriptorTexts(est, parsedData);
+  return texts.some((t) => COMMERCIAL_TOKEN_RE.test(String(t))
+    || serviceKeysFromText(t).some((key) => key.startsWith('commercial')));
+}
+
+function hasTermiteFlagInObject(obj, keys) {
+  if (!obj || typeof obj !== 'object') return false;
+  return keys.some((key) => isTruthyServiceFlag(obj[key]));
+}
+
+function hasActiveTermiteBlock(data) {
+  const blocks = [
+    data?.result?.termite,
+    data?.result?.results?.termite,
+    data?.engineResult?.termite,
+    data?.engineResult?.results?.termite,
+    data?.result?.wdo,
+    data?.result?.results?.wdo,
+  ];
+  return blocks.some((block) => {
+    if (!block || typeof block !== 'object') return false;
+    if (block.enabled === true) return true;
+    return [block.price, block.total, block.mo, block.monthly, block.annual, block.amount]
+      .some((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+  });
+}
+
+function hasTermiteEntry(entries) {
+  return entries.some((entry) => {
+    const text = entryDescriptorText(entry);
+    if (!text) return false;
+    if (TERMITE_TOKEN_RE.test(text)) return true;
+    return serviceKeysFromText(text).some((key) => key === 'termite' || key === 'commercial_termite_bait');
+  });
+}
+
+function hasTermiteSignals(est, lines, parsedData, oneTimeLines, payloadItems, serviceTokens) {
+  const allLines = [...(lines || []), ...(oneTimeLines || [])];
+  if (allLines.some((line) => line?.key === 'termite' || line?.key === 'commercial_termite_bait')) return true;
+  if (hasTermiteFlagInObject(parsedData?.inputs, INPUT_TERMITE_KEYS)
+    || hasTermiteFlagInObject(parsedData?.engineInputs, INPUT_TERMITE_KEYS)
+    || hasTermiteFlagInObject(parsedData?.inputs, ENGINE_TERMITE_KEYS)
+    || hasTermiteFlagInObject(parsedData?.engineInputs?.services, ENGINE_TERMITE_KEYS)
+    || hasTermiteFlagInObject(parsedData?.services, ENGINE_TERMITE_KEYS)) {
+    return true;
+  }
+  if (hasActiveTermiteBlock(parsedData)) return true;
+  if (hasTermiteEntry(payloadItems) || hasTermiteEntry(serviceTokens)) return true;
+  return estimateDescriptorTexts(est, parsedData)
+    .some((t) => serviceKeysFromText(t).some((key) => key === 'termite' || key === 'commercial_termite_bait'));
+}
+
+function hasManualReviewSignals(lines, parsedData, payloadItems) {
+  const hasFlag = (item) => item?.requiresManualReview === true || item?.quoteRequired === true;
+  if ((lines || []).some(hasFlag) || (payloadItems || []).some(hasFlag)) return true;
+  if (parsedData?.requiresManualReview === true || parsedData?.quoteRequired === true) return true;
+  return collectQuoteRequiredLists(parsedData).length > 0;
 }
 
 function checkEmailEligibility(est) {
@@ -237,7 +420,13 @@ function checkDispositionEligibility(est) {
   if (disposition === 'converted_other_path') return { ok: false, reason: 'converted_other_path' };
   if (disposition === 'expired_unsent') return { ok: false, reason: 'never_sent' };
   if (disposition === 'declined_by_customer') return { ok: false, reason: 'customer_declined' };
-  if (isStaffLossRow(est) || isStaffDispositionCode(est?.disposition)) {
+  const source = String(est?.disposition_source || '').trim().toLowerCase();
+  if (source === 'staff'
+    || isStaffLossRow(est)
+    || isStaffDispositionCode(est?.disposition)
+    || String(est?.decline_reason || '').trim()
+    || String(est?.competitor_name || '').trim()
+    || est?.competitor_price != null) {
     return { ok: false, reason: 'staff_loss_disposition' };
   }
   return { ok: true };
@@ -272,12 +461,18 @@ function checkRowMetadataEligibility(est, lookbackCutoff, { allowRetryLive = fal
 function checkServiceLinesEligibility(est) {
   const lines = inferEstimateServiceLines(est);
   if (!Array.isArray(lines) || lines.length === 0) return { ok: false, reason: 'empty_service_lines' };
-  if (hasCommercialSignals(est, lines)) return { ok: false, reason: 'commercial_excluded' };
-  if (lines.some((line) => line?.key === 'termite')) return { ok: false, reason: 'termite_held' };
-  if (lines.some((line) => !line?.key || line.key === 'unknown')) return { ok: false, reason: 'unknown_service_line' };
   const parsedData = parseEstimateData(est.estimate_data);
-  const manualLine = lines.some((line) => line?.requiresManualReview === true || line?.quoteRequired === true);
-  if (manualLine || parsedData?.requiresManualReview === true || parsedData?.quoteRequired === true) {
+  const oneTimeLines = oneTimeServicesFromData(parsedData);
+  const payloadItems = collectPayloadLineItems(parsedData);
+  const serviceTokens = collectServiceTokens(parsedData);
+  if (hasCommercialSignals(est, lines, parsedData, oneTimeLines, payloadItems, serviceTokens)) {
+    return { ok: false, reason: 'commercial_excluded' };
+  }
+  if (hasTermiteSignals(est, lines, parsedData, oneTimeLines, payloadItems, serviceTokens)) {
+    return { ok: false, reason: 'termite_held' };
+  }
+  if (lines.some((line) => !line?.key || line.key === 'unknown')) return { ok: false, reason: 'unknown_service_line' };
+  if (hasManualReviewSignals(lines, parsedData, payloadItems)) {
     return { ok: false, reason: 'manual_review_required' };
   }
   return { ok: true, lines };
@@ -305,12 +500,22 @@ function matchCustomerRowEmail(customer, email) {
 function readCachedRecipientVerdict(customerCache, cacheKey, email) {
   if (!customerCache?.has(cacheKey)) return null;
   const cached = customerCache.get(cacheKey);
-  if (cached.ok && cached.email === email) return { ok: true };
+  if (cached.ok && cached.email === email) return { ok: true, customerPhone: cached.phone || null };
   return { ok: false, reason: cached.reason || 'recipient_email_mismatch' };
 }
 
+function cacheRecipientVerdict(customerCache, cacheKey, customer, verdict) {
+  if (!customerCache) return;
+  customerCache.set(cacheKey, {
+    ok: Boolean(verdict.liveEmail) && !customer?.deleted_at,
+    email: verdict.liveEmail,
+    phone: customer?.phone || null,
+    reason: verdict.reason,
+  });
+}
+
 async function verifyRecipientCustomer(est, email, { conn = db, forUpdate = false, customerCache = null } = {}) {
-  if (!est?.customer_id) return { ok: true };
+  if (!est?.customer_id) return { ok: true, customerPhone: null };
   const cacheKey = String(est.customer_id);
   if (!forUpdate) {
     const cachedVerdict = readCachedRecipientVerdict(customerCache, cacheKey, email);
@@ -319,19 +524,66 @@ async function verifyRecipientCustomer(est, email, { conn = db, forUpdate = fals
   try {
     let query = conn('customers').where({ id: est.customer_id });
     if (forUpdate && typeof query.forUpdate === 'function') query = query.forUpdate();
-    const customer = await query.first('id', 'email', 'deleted_at');
+    const customer = await query.first('id', 'email', 'phone', 'deleted_at');
     const verdict = matchCustomerRowEmail(customer, email);
-    if (customerCache) {
-      customerCache.set(cacheKey, {
-        ok: Boolean(verdict.liveEmail) && !customer?.deleted_at,
-        email: verdict.liveEmail,
-        reason: verdict.reason,
-      });
-    }
-    return verdict.ok ? { ok: true } : { ok: false, reason: verdict.reason };
+    cacheRecipientVerdict(customerCache, cacheKey, customer, verdict);
+    return verdict.ok
+      ? { ok: true, customerPhone: customer.phone || null }
+      : { ok: false, reason: verdict.reason };
   } catch (err) {
     logger.warn(`[estimate-second-look] customer email verify failed (fail-closed): ${err?.code || err?.name || 'error'}`);
     return { ok: false, reason: 'recipient_check_failed' };
+  }
+}
+
+function uniqueNormalizedPhones(rawPhones) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of rawPhones || []) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    const normalized = toE164(trimmed) || trimmed;
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+  return result;
+}
+
+async function phonesForEmailCustomers(email, conn) {
+  if (!email) return [];
+  const rows = await conn('customers')
+    .whereRaw("LOWER(BTRIM(COALESCE(email, ''))) = ?", [email])
+    .whereNotNull('phone')
+    .select('phone');
+  return (Array.isArray(rows) ? rows : []).map((row) => row?.phone).filter(Boolean);
+}
+
+async function anyPhoneOnStaffDnc(phones, conn) {
+  for (const phone of phones) {
+    const verdict = await checkStaffDnc({ customer: { phone }, database: conn });
+    if (verdict === EMAIL_ELIGIBILITY_REASONS.STAFF_DNC) return true;
+  }
+  return false;
+}
+
+async function isStaffDncBlocked(est, email, customerPhone, dncCache, conn = db) {
+  const directPhones = uniqueNormalizedPhones([customerPhone, est?.customer_phone]);
+  const cacheKey = `${directPhones.join(',')}|${email}`;
+  if (dncCache?.has(cacheKey)) return dncCache.get(cacheKey);
+  try {
+    if (await anyPhoneOnStaffDnc(directPhones, conn)) {
+      if (dncCache) dncCache.set(cacheKey, true);
+      return true;
+    }
+    const extraPhones = uniqueNormalizedPhones(await phonesForEmailCustomers(email, conn))
+      .filter((phone) => !directPhones.includes(phone));
+    const blocked = await anyPhoneOnStaffDnc(extraPhones, conn);
+    if (dncCache) dncCache.set(cacheKey, blocked);
+    return blocked;
+  } catch (err) {
+    logger.warn(`[estimate-second-look] staff DNC lookup failed (fail-closed): ${err?.code || err?.name || 'error'}`);
+    return true;
   }
 }
 
@@ -466,6 +718,9 @@ async function evaluateAsyncEligibility(est, syncResult, ctx, { conn = db, forUp
     return { ok: false, reason: 'cooldown_active' };
   }
 
+  if (await isStaffDncBlocked(est, email, recipientCheck.customerPhone, forUpdate ? null : ctx.dncCache, conn)) {
+    return { ok: false, reason: 'staff_dnc' };
+  }
   if (await isEmailSuppressed(email, forUpdate ? null : ctx.suppressionCache, conn)) {
     return { ok: false, reason: 'email_suppressed' };
   }
@@ -532,7 +787,8 @@ function applySharedCandidateFilters(query, lookbackCutoff) {
     .whereRaw("BTRIM(customer_email) <> ''")
     .whereRaw("LOWER(BTRIM(customer_email)) NOT LIKE '%@wavespestcontrol.com'")
     .whereRaw("COALESCE(disposition, '') NOT IN ('converted_other_path', 'expired_unsent', 'declined_by_customer')")
-    .whereRaw(`NOT COALESCE((${STAFF_LOSS_ROW_SQL}), false)`);
+    .whereRaw(`NOT COALESCE((${STAFF_LOSS_ROW_SQL}), false)`)
+    .whereRaw("BTRIM(COALESCE(decline_reason, '')) = ''");
 }
 
 async function fetchCandidatePoolRows(lookbackCutoff, retryableIds) {
@@ -598,6 +854,7 @@ async function listSecondLookCandidates({
     suppressionCache: new Map(),
     prefCache: new Map(),
     customerCache: new Map(),
+    dncCache: new Map(),
   };
 
   const eligible = [];
@@ -771,7 +1028,15 @@ async function acquireLockedClaim(estimateId, initialEmail, ctx) {
         })
         .returning('*');
 
-      return { claimed: true, claim, est, email: syncRes.email, reuseExtension, extendedAt: priorExtendedAt };
+      return {
+        claimed: true,
+        claim,
+        est,
+        email: syncRes.email,
+        allowRetryLive,
+        reuseExtension,
+        extendedAt: priorExtendedAt,
+      };
     });
   } catch (err) {
     if (isUniqueViolation(err)) return { claimed: false, reason: 'already_claimed' };
@@ -779,30 +1044,7 @@ async function acquireLockedClaim(estimateId, initialEmail, ctx) {
   }
 }
 
-async function rollbackPriceIncreasedEstimate(beforeEst) {
-  try {
-    await db('estimates')
-      .where({ id: beforeEst.id })
-      .update({
-        status: beforeEst.status,
-        expires_at: beforeEst.expires_at,
-        annual_total: beforeEst.annual_total,
-        monthly_total: beforeEst.monthly_total,
-        onetime_total: beforeEst.onetime_total,
-        estimate_data: typeof beforeEst.estimate_data === 'string'
-          ? beforeEst.estimate_data
-          : JSON.stringify(beforeEst.estimate_data || null),
-        disposition: beforeEst.disposition ?? null,
-        disposition_source: beforeEst.disposition_source ?? null,
-        followup_expiring_sent: beforeEst.followup_expiring_sent ?? false,
-        updated_at: new Date(),
-      });
-  } catch (err) {
-    logger.error(`[estimate-second-look] rollback after unexpected price hike failed for ${beforeEst.id}: ${err?.code || err?.name || 'error'}`);
-  }
-}
-
-async function extendForSecondLook(est, claim) {
+async function extendForSecondLook(est, claim, { anchorFromNow = false, now = null } = {}) {
   try {
     await extendEstimate({
       estimate: est,
@@ -812,23 +1054,22 @@ async function extendForSecondLook(est, claim) {
       workflow: 'estimate_second_look',
       preserveExpiringSent: true,
       refusePriceIncrease: true,
+      refuseStaffLoss: true,
+      anchorFromNow,
+      now,
     });
   } catch (err) {
     if (err?.code === 'PRICE_INCREASED_ON_EXTEND') {
       await updateClaimSafely(claim.id, { status: 'released', error_message: 'price_increased_on_extend' });
       return { ok: false, status: 'skipped', reason: 'price_increased_on_extend' };
     }
+    if (err?.code === 'ESTIMATE_STAFF_LOSS') {
+      await updateClaimSafely(claim.id, { status: 'released', error_message: 'staff_loss_disposition' });
+      return { ok: false, status: 'skipped', reason: 'staff_loss_disposition', statusCode: 409 };
+    }
     const errMsg = sanitizeErrorMessage(err);
     await updateClaimSafely(claim.id, { status: 'released', error_message: errMsg });
     return { ok: false, status: 'failed', reason: 'extend_failed', error: errMsg };
-  }
-
-  // Belt-and-suspenders post-extend price check in case any path raised totals.
-  const afterRow = await db('estimates').where({ id: est.id }).first();
-  if (afterRow && didExtensionIncreasePrice(est, afterRow)) {
-    await rollbackPriceIncreasedEstimate(est);
-    await updateClaimSafely(claim.id, { status: 'released', error_message: 'price_increased_on_extend' });
-    return { ok: false, status: 'skipped', reason: 'price_increased_on_extend' };
   }
 
   const extendedAt = new Date();
@@ -925,12 +1166,16 @@ async function processSingleApprove(estimateId, ctx) {
 
   let extendedAt = claimRes.extendedAt;
   if (!claimRes.reuseExtension) {
-    const extRes = await extendForSecondLook(claimRes.est, claimRes.claim);
+    const extRes = await extendForSecondLook(claimRes.est, claimRes.claim, {
+      anchorFromNow: claimRes.allowRetryLive,
+      now: ctx.clock,
+    });
     if (!extRes.ok) {
       return {
         estimateId,
         status: extRes.status,
         reason: extRes.reason,
+        ...(extRes.statusCode ? { statusCode: extRes.statusCode } : {}),
         ...(extRes.error ? { error: extRes.error } : {}),
       };
     }
@@ -984,6 +1229,7 @@ async function approveAndSendSecondLook({
     suppressionCache: new Map(),
     prefCache: new Map(),
     customerCache: new Map(),
+    dncCache: new Map(),
   };
 
   const results = [];

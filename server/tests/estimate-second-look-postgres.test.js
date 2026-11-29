@@ -17,6 +17,13 @@ const migration = require('../models/migrations/20261129030000_estimate_second_l
 
 const CLONED_TABLES = [
   'estimates',
+  'customers',
+  'messaging_suppression',
+  'notification_prefs',
+  'email_suppressions',
+  'invoices',
+  'scheduled_services',
+  'leads',
   'email_preference_groups',
   'email_templates',
   'email_template_versions',
@@ -218,5 +225,221 @@ postgres('estimate second-look migration, partial unique indexes, and marketing_
       .where({ template_key: 'estimate.second_look' })
       .first();
     expect(restoredTemplate.status).toBe('active');
+  });
+
+  test('enforces staff DNC (messaging_suppression manual_dnc), refuseStaffLoss under FOR UPDATE, and 14-day retry refresh against PostgreSQL', async () => {
+    const savedGate = process.env.GATE_ESTIMATE_SECOND_LOOK;
+    process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+
+    const now = new Date('2026-11-29T12:00:00Z');
+    const sentAt = new Date('2026-10-25T12:00:00Z');
+    const pastExpiry = new Date('2026-11-05T12:00:00Z');
+    const eightDaysOut = new Date(now.getTime() + 8 * 86400000);
+    const pestData = JSON.stringify({
+      result: {
+        recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+        oneTime: { membershipFee: 0, total: 0 },
+        totals: { year1: 660 },
+      },
+    });
+
+    const dncCustId = randomUUID();
+    const okCustId = randomUUID();
+    const dncEstId = randomUUID();
+    const lossEstId = randomUUID();
+    const retryEstId = randomUUID();
+
+    await scoped('customers').insert([
+      {
+        id: dncCustId,
+        first_name: 'Synthetic',
+        last_name: 'Dnc',
+        email: 'dnc-pg@example.invalid',
+        phone: '(941) 555-0188',
+        pipeline_stage: 'estimate_sent',
+      },
+      {
+        id: okCustId,
+        first_name: 'Synthetic',
+        last_name: 'Eligible',
+        email: 'eligible-pg@example.invalid',
+        phone: '(941) 555-0189',
+        pipeline_stage: 'estimate_sent',
+      },
+    ]);
+
+    await scoped('messaging_suppression').insert({
+      phone: '+19415550188',
+      reason: 'manual_dnc',
+      active: true,
+      source: 'admin_manual',
+    });
+
+    await scoped('estimates').insert([
+      {
+        id: dncEstId,
+        customer_id: dncCustId,
+        status: 'expired',
+        category: 'RESIDENTIAL',
+        customer_name: 'Synthetic Dnc',
+        customer_email: 'dnc-pg@example.invalid',
+        customer_phone: null,
+        address: '100 Palm Ave, Sarasota, FL 34236',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-dnc-${dncEstId.slice(0, 10)}`,
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 1,
+        expires_at: pastExpiry,
+        disposition: 'expired_viewed',
+        disposition_source: 'system',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+      {
+        id: lossEstId,
+        customer_id: okCustId,
+        status: 'expired',
+        category: 'RESIDENTIAL',
+        customer_name: 'Synthetic Eligible',
+        customer_email: 'eligible-pg@example.invalid',
+        customer_phone: '(941) 555-0189',
+        address: '101 Palm Ave, Sarasota, FL 34236',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-loss-${lossEstId.slice(0, 10)}`,
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 2,
+        expires_at: pastExpiry,
+        disposition: 'declined_competitor',
+        disposition_source: 'staff',
+        decline_reason: 'Went with competitor',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+      {
+        id: retryEstId,
+        customer_id: okCustId,
+        status: 'viewed',
+        category: 'RESIDENTIAL',
+        customer_name: 'Synthetic Eligible',
+        customer_email: 'eligible-pg@example.invalid',
+        customer_phone: '(941) 555-0189',
+        address: '102 Palm Ave, Sarasota, FL 34236',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-retry-${retryEstId.slice(0, 10)}`,
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 3,
+        expires_at: eightDaysOut,
+        disposition: null,
+        disposition_source: null,
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+    ]);
+
+    await scoped('estimate_second_look_sends').insert({
+      estimate_id: retryEstId,
+      customer_email: 'eligible-pg@example.invalid',
+      batch_key: 'batch-pg-prior-fail',
+      status: 'failed_retryable',
+      extended_at: new Date(now.getTime() - 6 * 86400000),
+      created_at: new Date(now.getTime() - 6 * 86400000),
+      error_message: 'synthetic provider error',
+    });
+
+    const mockSendTemplate = jest.fn(async () => ({
+      sent: true,
+      providerAttempted: true,
+      providerAccepted: true,
+      message: { id: 'pg-synthetic-msg-1' },
+    }));
+
+    let secondLookService;
+    let estimateExtension;
+    jest.isolateModules(() => {
+      jest.doMock('../models/db', () => scoped);
+      jest.doMock('../services/short-url', () => ({ shortenOrPassthrough: async (url) => url }));
+      jest.doMock('../services/email-template-library', () => {
+        const actual = jest.requireActual('../services/email-template-library');
+        return { ...actual, sendTemplate: mockSendTemplate };
+      });
+      secondLookService = require('../services/estimate-second-look');
+      estimateExtension = require('../services/estimate-extension');
+    });
+
+    try {
+      // 1. Preview excludes DNC customer and staff-loss row, admits eligible failed_retryable row
+      const preview = await secondLookService.listSecondLookCandidates({ now });
+      expect(preview.candidates.map((c) => c.estimateId)).toEqual([retryEstId]);
+
+      // 2. Approve refuses DNC customer under lock without extending or sending
+      const dncRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [dncEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        now,
+      });
+      expect(dncRes.sent).toBe(0);
+      expect(dncRes.skipped).toBe(1);
+      expect(dncRes.results[0]).toEqual({ estimateId: dncEstId, status: 'skipped', reason: 'staff_dnc' });
+      const dncAfter = await scoped('estimates').where({ id: dncEstId }).first('status', 'expires_at');
+      expect(dncAfter.status).toBe('expired');
+      expect(mockSendTemplate).not.toHaveBeenCalled();
+
+      // 3. Real PG extendEstimate({ refuseStaffLoss: true }) aborts 409 without clearing staff loss
+      await expect(estimateExtension.extendEstimate({
+        estimate: {
+          id: lossEstId,
+          status: 'expired',
+          sent_at: sentAt,
+          viewed_at: sentAt,
+          expires_at: pastExpiry,
+          disposition: 'expired_viewed',
+          disposition_source: 'system',
+          estimate_data: JSON.parse(pestData),
+        },
+        days: 14,
+        silent: true,
+        preserveExpiringSent: true,
+        refusePriceIncrease: true,
+        refuseStaffLoss: true,
+        now,
+      })).rejects.toMatchObject({ statusCode: 409, code: 'ESTIMATE_STAFF_LOSS' });
+      const lossAfter = await scoped('estimates').where({ id: lossEstId }).first('status', 'disposition', 'decline_reason');
+      expect(lossAfter).toMatchObject({
+        status: 'expired',
+        disposition: 'declined_competitor',
+        decline_reason: 'Went with competitor',
+      });
+
+      // 4. Retry of failed_retryable live quote with 8 days left refreshes expires_at to now + 14d in PG
+      const retryRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [retryEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        now,
+      });
+      expect(retryRes.sent).toBe(1);
+      expect(retryRes.results[0].reusedExtension).toBeUndefined();
+      const refreshed = await scoped('estimates').where({ id: retryEstId }).first('status', 'expires_at');
+      expect(refreshed.status).toBe('viewed');
+      expect(new Date(refreshed.expires_at).getTime()).toBe(now.getTime() + 14 * 86400000);
+      expect(mockSendTemplate).toHaveBeenCalledTimes(1);
+    } finally {
+      if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;
+      else process.env.GATE_ESTIMATE_SECOND_LOOK = savedGate;
+    }
   });
 });

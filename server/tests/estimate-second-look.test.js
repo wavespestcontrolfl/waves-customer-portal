@@ -231,12 +231,22 @@ describe('estimate-second-look service', () => {
       ));
 
       const customersById = {
-        'cust-ok': { id: 'cust-ok', email: 'ELIGIBLE@example.invalid', deleted_at: null },
-        'cust-conv': { id: 'cust-conv', email: 'converted@example.invalid', deleted_at: null },
-        'cust-off': { id: 'cust-off', email: 'emailoff@example.invalid', deleted_at: null },
-        'cust-mismatch': { id: 'cust-mismatch', email: 'new-addr@example.invalid', deleted_at: null },
-        'cust-deleted': { id: 'cust-deleted', email: 'deleted@example.invalid', deleted_at: '2026-11-10T00:00:00Z' },
+        'cust-ok': { id: 'cust-ok', email: 'ELIGIBLE@example.invalid', phone: '941-555-0190', deleted_at: null },
+        'cust-conv': { id: 'cust-conv', email: 'converted@example.invalid', phone: '941-555-0191', deleted_at: null },
+        'cust-off': { id: 'cust-off', email: 'emailoff@example.invalid', phone: '941-555-0192', deleted_at: null },
+        'cust-mismatch': { id: 'cust-mismatch', email: 'new-addr@example.invalid', phone: '941-555-0193', deleted_at: null },
+        'cust-deleted': { id: 'cust-deleted', email: 'deleted@example.invalid', phone: '941-555-0194', deleted_at: '2026-11-10T00:00:00Z' },
+        'cust-dnc': { id: 'cust-dnc', email: 'dnc-home@example.invalid', phone: '(941) 555-0199', deleted_at: null },
       };
+
+      candidatesPool.push(
+        makeEstimate({
+          id: 'a0000000-0000-4000-8000-000000000019',
+          customer_id: 'cust-dnc',
+          customer_email: 'dnc-home@example.invalid',
+          customer_phone: null,
+        }),
+      );
 
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: candidatesPool });
@@ -246,11 +256,26 @@ describe('estimate-second-look service', () => {
           });
         }
         if (table === 'customers') {
-          return {
-            where: jest.fn((cond) => ({
-              first: jest.fn(async () => customersById[cond.id] || null),
-            })),
-          };
+          let lookupId = null;
+          const q = makeChain({ rows: [] });
+          q.where = jest.fn((cond) => {
+            if (cond && cond.id) lookupId = cond.id;
+            return q;
+          });
+          q.first = jest.fn(async () => customersById[lookupId] || null);
+          return q;
+        }
+        if (table === 'messaging_suppression') {
+          let matchedPhone = null;
+          const q = makeChain({ firstRow: null });
+          q.where = jest.fn((cond) => {
+            if (cond?.phone === '+19415550199' && cond?.reason === 'manual_dnc' && cond?.active === true) {
+              matchedPhone = cond.phone;
+            }
+            return q;
+          });
+          q.first = jest.fn(async () => (matchedPhone ? { phone: matchedPhone } : null));
+          return q;
         }
         if (table === 'notification_prefs as np') {
           let sawCustOff = false;
@@ -308,6 +333,8 @@ describe('estimate-second-look service', () => {
           estQueryCount += 1;
           return makeChain({ rows: estQueryCount === 1 ? [] : [retryEst] });
         }
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ firstRow: null });
         if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         throw new Error(`Unexpected ${table}`);
       });
@@ -320,19 +347,134 @@ describe('estimate-second-look service', () => {
       });
     });
 
-    test('fails closed when suppression, mailbox prefs, customer verify, conversion guard, or history query errors', async () => {
+    test('excludes mixed recurring pest quotes carrying one-time termite or commercial lines/flags (Codex R1 Finding 5)', async () => {
+      const cleanPestWithFootprintFlag = makeEstimate({
+        id: UUID_1,
+        customer_email: 'pure-pest@example.invalid',
+        estimate_data: {
+          inputs: { svcPest: true, svcTrenching: false, trenchingEstimateFromFootprint: true },
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+        },
+      });
+      const mixedInputsTrenching = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000001',
+        customer_email: 'mix-input@example.invalid',
+        estimate_data: {
+          inputs: { svcPest: true, svcTrenching: true },
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+        },
+      });
+      const mixedSpecItems = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000002',
+        customer_email: 'mix-spec@example.invalid',
+        estimate_data: {
+          result: {
+            recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+            oneTime: { specItems: [{ name: 'Liquid Termite Trenching', price: 1400 }] },
+          },
+        },
+      });
+      const mixedResultsOneTime = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000003',
+        customer_email: 'mix-results-ot@example.invalid',
+        estimate_data: {
+          result: {
+            recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+            results: { oneTime: { items: [{ label: 'BoraCare Wood Treatment', price: 950 }] } },
+          },
+        },
+      });
+      const mixedEngineLineItems = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000004',
+        customer_email: 'mix-engine@example.invalid',
+        estimate_data: {
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+          engineResult: { lineItems: [{ serviceKey: 'termite_bait', amount: 1100 }] },
+        },
+      });
+      const mixedSelectedServices = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000005',
+        customer_email: 'mix-selected@example.invalid',
+        estimate_data: {
+          selectedServices: ['PEST', 'WDO_INSPECTION'],
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+        },
+      });
+      const mixedQuoteRequired = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000006',
+        customer_email: 'mix-qreq@example.invalid',
+        estimate_data: {
+          quote_required_services: ['termite_trenching'],
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+        },
+      });
+      const mixedCommercialEngineLine = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000007',
+        customer_email: 'mix-comm@example.invalid',
+        estimate_data: {
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+          engineResult: { lineItems: [{ service: 'pest_commercial_addon', isCommercial: true, amount: 250 }] },
+        },
+      });
+      const mixedTitleTermite = makeEstimate({
+        id: 'b0000000-0000-4000-8000-000000000008',
+        customer_email: 'mix-title@example.invalid',
+        estimate_data: {
+          title: 'Pest + Termite Protection Package',
+          result: { recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 } },
+        },
+      });
+
+      const pool = [
+        cleanPestWithFootprintFlag,
+        mixedInputsTrenching,
+        mixedSpecItems,
+        mixedResultsOneTime,
+        mixedEngineLineItems,
+        mixedSelectedServices,
+        mixedQuoteRequired,
+        mixedCommercialEngineLine,
+        mixedTitleTermite,
+      ];
+
+      db.mockImplementation((table) => {
+        if (table === 'estimates') return makeChain({ rows: pool });
+        if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ firstRow: null });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
+        throw new Error(`Unexpected ${table}`);
+      });
+
+      const res = await listSecondLookCandidates({ now: NOW });
+      expect(res.candidates.map((c) => c.estimateId)).toEqual([UUID_1]);
+
+      const cutoff = new Date(NOW.getTime() - 180 * 86400000);
+      expect(_private.checkSyncEligibility(mixedInputsTrenching, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+      expect(_private.checkSyncEligibility(mixedSpecItems, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+      expect(_private.checkSyncEligibility(mixedResultsOneTime, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+      expect(_private.checkSyncEligibility(mixedEngineLineItems, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+      expect(_private.checkSyncEligibility(mixedSelectedServices, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+      expect(_private.checkSyncEligibility(mixedQuoteRequired, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+      expect(_private.checkSyncEligibility(mixedCommercialEngineLine, cutoff)).toEqual({ ok: false, reason: 'commercial_excluded' });
+      expect(_private.checkSyncEligibility(mixedTitleTermite, cutoff)).toEqual({ ok: false, reason: 'termite_held' });
+    });
+
+    test('fails closed when suppression, staff DNC, mailbox prefs, customer verify, conversion guard, or history query errors', async () => {
       const est = makeEstimate({ id: UUID_1, customer_id: 'cust-1' });
 
-      const setupBase = ({ custErr = null, prefErr = null } = {}) => {
+      const setupBase = ({ custErr = null, dncErr = null, prefErr = null } = {}) => {
         db.mockImplementation((table) => {
           if (table === 'estimates') return makeChain({ rows: [est] });
           if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
           if (table === 'customers') {
             return makeChain({
-              firstRow: { id: 'cust-1', email: est.customer_email, deleted_at: null },
+              firstRow: { id: 'cust-1', email: est.customer_email, phone: est.customer_phone, deleted_at: null },
+              rows: [],
               selectError: custErr,
             });
           }
+          if (table === 'messaging_suppression') return makeChain({ firstRow: null, selectError: dncErr });
           if (table === 'notification_prefs as np') return makeChain({ firstRow: null, selectError: prefErr });
           throw new Error(`Unexpected ${table}`);
         });
@@ -342,22 +484,26 @@ describe('estimate-second-look service', () => {
       setupBase({ custErr: new Error('cust table down') });
       expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
 
-      // 2. Suppression error -> excluded
+      // 2. Staff DNC lookup fails -> excluded fail-closed
+      setupBase({ dncErr: new Error('dnc table down') });
+      expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
+
+      // 3. Suppression error -> excluded
       setupBase();
       EmailTemplateLibrary.activeSuppressionFor.mockRejectedValueOnce(new Error('db down'));
       expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
 
-      // 3. Mailbox notification_prefs error -> excluded
+      // 4. Mailbox notification_prefs error -> excluded
       EmailTemplateLibrary.activeSuppressionFor.mockResolvedValue(null);
       setupBase({ prefErr: new Error('prefs down') });
       expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
 
-      // 4. Conversion guard throws -> excluded
+      // 5. Conversion guard throws -> excluded
       setupBase();
       customerConvertedSince.mockRejectedValueOnce(new Error('pg timeout'));
       expect((await listSecondLookCandidates({ now: NOW })).candidates).toEqual([]);
 
-      // 5. History table read fails -> returns empty fail-closed
+      // 6. History table read fails -> returns empty fail-closed
       customerConvertedSince.mockResolvedValue({ converted: false });
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: [est] });
@@ -411,6 +557,8 @@ describe('estimate-second-look service', () => {
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: [lawnHighValue, pestViewedLow, pestViewedHigh, rodentUnviewed] });
         if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ firstRow: null });
         if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         throw new Error(`Unexpected ${table}`);
       });
@@ -452,6 +600,8 @@ describe('estimate-second-look service', () => {
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ rows: [oldQuote, driftQuote, oldVersionQuote, oldLawnVersion, freshClean] });
         if (table === 'estimate_second_look_sends') return makeChain({ rows: [] });
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ firstRow: null });
         if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         throw new Error(`Unexpected ${table}`);
       });
@@ -472,8 +622,10 @@ describe('estimate-second-look service', () => {
   describe('approveAndSendSecondLook', () => {
     function setupApproveDb({
       est,
-      postExtendEst = null,
       customerRow = null,
+      emailCustomerPhones = [],
+      dncPhones = [],
+      dncError = null,
       cooldownHit = null,
       retryRow = null,
       claimInsertErr = null,
@@ -481,18 +633,35 @@ describe('estimate-second-look service', () => {
       updates = [],
       estimateUpdates = [],
     }) {
-      let estReads = 0;
+      const dncSet = new Set(dncPhones);
       let sendsOps = 0;
       db.mockImplementation((table) => {
         if (table === 'estimates') {
-          estReads += 1;
-          const row = estReads >= 3 && postExtendEst ? postExtendEst : est;
           return makeChain({
-            firstRow: row,
+            firstRow: est,
             onUpdate: (patch) => estimateUpdates.push(patch),
           });
         }
-        if (table === 'customers') return makeChain({ firstRow: customerRow });
+        if (table === 'customers') {
+          return makeChain({
+            firstRow: customerRow,
+            rows: emailCustomerPhones.map((phone) => ({ phone })),
+          });
+        }
+        if (table === 'messaging_suppression') {
+          let hitPhone = null;
+          const q = makeChain({ firstRow: null, selectError: dncError });
+          q.where = jest.fn((cond) => {
+            if (cond?.reason === 'manual_dnc' && cond?.active === true && dncSet.has(cond?.phone)) {
+              hitPhone = cond.phone;
+            }
+            return q;
+          });
+          q.first = jest.fn(() => (
+            dncError ? Promise.reject(dncError) : Promise.resolve(hitPhone ? { phone: hitPhone } : null)
+          ));
+          return q;
+        }
         if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         if (table === 'estimate_second_look_sends') {
           sendsOps += 1;
@@ -570,6 +739,9 @@ describe('estimate-second-look service', () => {
         silent: true,
         preserveExpiringSent: true,
         refusePriceIncrease: true,
+        refuseStaffLoss: true,
+        anchorFromNow: false,
+        now: NOW,
         entryPoint: 'estimate_second_look',
         workflow: 'estimate_second_look',
       }));
@@ -626,45 +798,72 @@ describe('estimate-second-look service', () => {
       expect(extendEstimate).not.toHaveBeenCalled();
     });
 
-    test('refuses and skips with price_increased_on_extend when extendEstimate throws PRICE_INCREASED_ON_EXTEND or totals rise (Fix 2)', async () => {
+    test('refuses and skips with price_increased_on_extend without performing any unsafe post-commit rollback write (Codex R1 Finding 1)', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
       const est = makeEstimate({ id: UUID_1 });
 
-      // Case A: extendEstimate refuses inside its own transaction
+      // Case A: extendEstimate refuses atomically inside its own FOR UPDATE tx
       const priceErr = Object.assign(new Error('price rose'), { code: 'PRICE_INCREASED_ON_EXTEND', statusCode: 409 });
       extendEstimate.mockRejectedValueOnce(priceErr);
       const updatesA = [];
-      setupApproveDb({ est, updates: updatesA });
+      const estimateUpdatesA = [];
+      setupApproveDb({ est, updates: updatesA, estimateUpdates: estimateUpdatesA });
 
       const resA = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
       expect(resA.skipped).toBe(1);
       expect(resA.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'price_increased_on_extend' });
       expect(updatesA[0]).toMatchObject({ status: 'released', error_message: 'price_increased_on_extend' });
+      expect(estimateUpdatesA).toHaveLength(0);
       expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
 
-      // Case B: belt-and-suspenders post-extend check catches setup fee restored (+$99) and rolls back estimate row
-      const estWithHigherFee = makeEstimate({
-        id: UUID_1,
-        status: 'viewed',
-        onetime_total: 99,
-        estimate_data: {
-          result: {
-            recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
-            oneTime: { membershipFee: 99, total: 99 },
-            totals: { year1: 759 },
-          },
-        },
-      });
+      // Case B: after extendEstimate commits, estimate-second-look NEVER issues a post-commit UPDATE on estimates
       const updatesB = [];
-      const estimateUpdates = [];
-      setupApproveDb({ est, postExtendEst: estWithHigherFee, updates: updatesB, estimateUpdates });
+      const estimateUpdatesB = [];
+      setupApproveDb({ est, updates: updatesB, estimateUpdates: estimateUpdatesB });
 
       const resB = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
-      expect(resB.skipped).toBe(1);
-      expect(resB.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'price_increased_on_extend' });
-      expect(estimateUpdates).toHaveLength(1);
-      expect(estimateUpdates[0]).toMatchObject({ status: 'expired', onetime_total: 0 });
-      expect(updatesB[0]).toMatchObject({ status: 'released', error_message: 'price_increased_on_extend' });
+      expect(resB.sent).toBe(1);
+      expect(estimateUpdatesB).toHaveLength(0);
+    });
+
+    test('handles ESTIMATE_STAFF_LOSS (409) from extendEstimate when staff recorded a loss after claim commit (Codex R1 Finding 2)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+      const est = makeEstimate({ id: UUID_1 });
+      const staffLossErr = Object.assign(
+        new Error('Estimate has a staff-recorded loss or terminal disposition.'),
+        { code: 'ESTIMATE_STAFF_LOSS', statusCode: 409 },
+      );
+      extendEstimate.mockRejectedValueOnce(staffLossErr);
+      const updates = [];
+      setupApproveDb({ est, updates });
+
+      const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res.sent).toBe(0);
+      expect(res.skipped).toBe(1);
+      expect(res.results[0]).toEqual({
+        estimateId: UUID_1,
+        status: 'skipped',
+        reason: 'staff_loss_disposition',
+        statusCode: 409,
+      });
+      expect(updates[0]).toMatchObject({ status: 'released', error_message: 'staff_loss_disposition' });
+      expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
+    });
+
+    test('skips staff_dnc under lock when customer phone has an active manual_dnc suppression (Codex R1 Finding 3)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+      const est = makeEstimate({ id: UUID_1, customer_id: 'cust-dnc', customer_phone: null });
+      setupApproveDb({
+        est,
+        customerRow: { id: 'cust-dnc', email: est.customer_email, phone: '(941) 555-0199', deleted_at: null },
+        dncPhones: ['+19415550199'],
+      });
+
+      const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res.sent).toBe(0);
+      expect(res.skipped).toBe(1);
+      expect(res.results[0]).toEqual({ estimateId: UUID_1, status: 'skipped', reason: 'staff_dnc' });
+      expect(extendEstimate).not.toHaveBeenCalled();
       expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
     });
 
@@ -685,7 +884,7 @@ describe('estimate-second-look service', () => {
       expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
     });
 
-    test('marks definite delivery failure after extension as failed_retryable with extended_at, and re-approve reuses extension without re-extending (Fix 8)', async () => {
+    test('refreshes a failed_retryable quote back to ~14 days on a retry 6 days later, and reuses when >= 13.5d remain (Codex R1 Finding 4)', async () => {
       process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
       const est = makeEstimate({ id: UUID_1 });
 
@@ -702,25 +901,55 @@ describe('estimate-second-look service', () => {
       expect(finalUpdate1.extended_at).toBeInstanceOf(Date);
       expect(finalUpdate1.error_message).not.toContain('jordan.home@example.invalid');
 
-      // Attempt 2: estimate is now 'viewed' with 12 days left -> re-approve skips extendEstimate and sends email
+      // Attempt 2: retried 6 days later -> only 8 days left (< 13.5d) -> refreshes expiry to full 14d from NOW
       extendEstimate.mockClear();
-      const reopenedEst = makeEstimate({
+      const retrySixDaysLater = new Date(NOW.getTime() + 6 * 86400000);
+      const partiallyElapsedEst = makeEstimate({
         id: UUID_1,
         status: 'viewed',
-        expires_at: new Date('2026-12-11T12:00:00Z').toISOString(), // 12 days out (>= 7d)
+        expires_at: new Date(NOW.getTime() + 14 * 86400000).toISOString(), // 8 days left at retrySixDaysLater
       });
       const updates2 = [];
       setupApproveDb({
-        est: reopenedEst,
-        retryRow: { id: 'prior-1', extended_at: '2026-11-28T12:00:00Z', created_at: '2026-11-28T12:00:00Z' },
+        est: partiallyElapsedEst,
+        retryRow: { id: 'prior-1', extended_at: NOW.toISOString(), created_at: NOW.toISOString() },
         updates: updates2,
       });
 
-      const res2 = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      const res2 = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: retrySixDaysLater });
       expect(res2.sent).toBe(1);
-      expect(res2.results[0]).toMatchObject({ estimateId: UUID_1, status: 'sent', reusedExtension: true });
-      expect(extendEstimate).not.toHaveBeenCalled();
+      expect(res2.results[0]).toMatchObject({ estimateId: UUID_1, status: 'sent' });
+      expect(res2.results[0].reusedExtension).toBeUndefined();
+      expect(extendEstimate).toHaveBeenCalledWith(expect.objectContaining({
+        estimate: partiallyElapsedEst,
+        days: 14,
+        silent: true,
+        preserveExpiringSent: true,
+        refusePriceIncrease: true,
+        refuseStaffLoss: true,
+        anchorFromNow: true,
+        now: retrySixDaysLater,
+      }));
       expect(EmailTemplateLibrary.sendTemplate).toHaveBeenCalledTimes(2);
+
+      // Attempt 3: retried 4 hours later -> 13.83 days left (>= 13.5d) -> reuses extension without calling extendEstimate
+      extendEstimate.mockClear();
+      const freshReopenedEst = makeEstimate({
+        id: UUID_1,
+        status: 'viewed',
+        expires_at: new Date(NOW.getTime() + (13.8 * 86400000)).toISOString(),
+      });
+      const updates3 = [];
+      setupApproveDb({
+        est: freshReopenedEst,
+        retryRow: { id: 'prior-2', extended_at: NOW.toISOString(), created_at: NOW.toISOString() },
+        updates: updates3,
+      });
+
+      const res3 = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(res3.sent).toBe(1);
+      expect(res3.results[0]).toMatchObject({ estimateId: UUID_1, status: 'sent', reusedExtension: true });
+      expect(extendEstimate).not.toHaveBeenCalled();
     });
 
     test('NEVER releases a sent claim if post-send bookkeeping fails, and keeps claim active on uncertain provider handoff', async () => {
@@ -733,6 +962,8 @@ describe('estimate-second-look service', () => {
       let sendsOps = 0;
       db.mockImplementation((table) => {
         if (table === 'estimates') return makeChain({ firstRow: est });
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ firstRow: null });
         if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
         if (table === 'estimate_second_look_sends') {
           sendsOps += 1;
