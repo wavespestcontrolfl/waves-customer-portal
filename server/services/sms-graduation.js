@@ -473,12 +473,23 @@ function rollupSuggestOutcomes(rows, cohort, voiceProfilePin) {
  * gated chip. Auto-demoting here would contradict the engine's contract —
  * it flips nothing; mode changes stay manual.
  */
+function sourceRegressions(accepted, corrected, total, minSamples, retain, prefix, labelAcc, labelCor) {
+  if (total < minSamples) return [];
+  const out = [];
+  const accRate = rate(accepted, total);
+  const corRate = rate(corrected, total);
+  if (accRate < retain.minAcceptedRate) out.push(`${prefix}${labelAcc} ${asPct(accRate)} < ${asPct(retain.minAcceptedRate)} retention floor.`);
+  if (corRate > retain.maxCorrectedRate) out.push(`${prefix}${labelCor} ${asPct(corRate)} > ${asPct(retain.maxCorrectedRate)} retention cap.`);
+  return out;
+}
+
 function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHOLDS, judgeAvailable = true } = {}) {
   const retain = thresholds.autoSendRetention || THRESHOLDS.autoSendRetention;
+  const s = thresholds.suggestToAutosend;
   const retentionThresholds = {
     ...thresholds,
     suggestToAutosend: {
-      ...thresholds.suggestToAutosend,
+      ...s,
       minAcceptedRate: retain.minAcceptedRate,
       maxCorrectedRate: retain.maxCorrectedRate,
       minGradedAcceptedRate: retain.minAcceptedRate,
@@ -486,20 +497,41 @@ function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHO
     },
   };
   const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, thresholds: retentionThresholds, judgeAvailable });
-  const sendReady = rung.eligible && rung.nextRung === 'auto_send';
+
+  // Mixed-signal retention check (Codex P1): even if one evidence source passed
+  // historically, a measured rate decline on ANY sufficiently sampled source
+  // blocks retention and triggers auto-demotion.
+  const decided = (suggest.accepted || 0) + (suggest.corrected || 0) + (suggest.ignored || 0);
+  const graded = (judge.gradedAccepted || 0) + (judge.gradedCorrected || 0);
+  const regressionBlockers = [
+    ...sourceRegressions(suggest.accepted || 0, suggest.corrected || 0, decided, s.minDecided, retain, '', 'Accepted-verbatim', 'Correction rate'),
+    ...sourceRegressions(judge.gradedAccepted || 0, judge.gradedCorrected || 0, graded, s.minGraded ?? s.minDecided, retain, 'Judge path: ', 'equivalent-or-better', 'human-better'),
+  ];
+  const hasRecentUnsafe = judgeAvailable && (judge.recentUnsafe || 0) > s.maxRecentUnsafe;
+  if (hasRecentUnsafe && !rung.blockers.some((b) => /unsafe in last/i.test(b))) {
+    regressionBlockers.push(`${judge.recentUnsafe} unsafe in last ${s.recentWindow} judged (must be ${s.maxRecentUnsafe}).`);
+  }
+
+  const allBlockers = [...new Set([...rung.blockers, ...regressionBlockers])];
+  const sendReady = rung.eligible && rung.nextRung === 'auto_send' && regressionBlockers.length === 0 && !hasRecentUnsafe;
+  // Only a MEASURED quality failure (below-floor sampled rate or recent unsafe)
+  // triggers permanent mode demotion; a routine prompt/voice-profile cohort reset
+  // keeps sends blocked (`sendReady: false`) without permanently demoting.
+  const shouldDemote = hasRecentUnsafe || regressionBlockers.length > 0;
   return {
     sendReady,
-    shouldDemote: !sendReady,
-    basis: rung.basis ?? null,
-    blockers: rung.blockers,
+    shouldDemote,
+    basis: sendReady ? (rung.basis ?? null) : null,
+    blockers: allBlockers,
   };
 }
 
 /**
  * Automatic demotion pass (owner 2026-11-28 "ok go", Track 4): any intent
- * currently at `auto_send` whose live health falls below the 90% retention
- * floor (or trips the recent-unsafe backstop) drops back to `suggest`
- * automatically so human review resumes without waiting for a manual flip.
+ * currently at `auto_send` with a measured quality decline below the 90%
+ * retention floor (or a recent unsafe draft) drops back to `suggest`
+ * automatically inside a transaction with an `sms_intent_mode_changed` audit
+ * record. Routine cohort resets stay paused at send-time without demoting.
  */
 async function enforceAutoSendDemotions({ dbi = db } = {}) {
   const rows = await dbi('sms_intent_modes').where({ mode: 'auto_send' }).select('intent');
@@ -519,6 +551,7 @@ async function enforceAutoSendDemotions({ dbi = db } = {}) {
     return { checked: rows.length, demoted: [], skippedReason: 'judge_unavailable' };
   }
 
+  const runTx = async (fn) => (typeof dbi.transaction === 'function' ? dbi.transaction(fn) : fn(dbi));
   const demoted = [];
   for (const row of rows) {
     const { intent } = row;
@@ -531,16 +564,34 @@ async function enforceAutoSendDemotions({ dbi = db } = {}) {
     const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable });
     if (health.shouldDemote) {
       const reason = `Auto-demoted below 90% quality floor: ${health.blockers.join(' ')}`.slice(0, 500);
-      await dbi('sms_intent_modes')
-        .where({ intent, mode: 'auto_send' })
-        .update({
-          mode: 'suggest',
-          updated_by: 'sms_graduation_auto_demote',
-          reason,
-          updated_at: dbi.fn.now(),
+      const changed = await runTx(async (trx) => {
+        const updated = await trx('sms_intent_modes')
+          .where({ intent, mode: 'auto_send' })
+          .update({
+            mode: 'suggest',
+            updated_by: 'sms_graduation_auto_demote',
+            reason,
+            updated_at: trx.fn.now(),
+          });
+        if (!updated) return false;
+        await trx('activity_log').insert({
+          admin_user_id: null,
+          action: 'sms_intent_mode_changed',
+          description: `SMS intent "${intent}" mode: auto_send → suggest`,
+          metadata: JSON.stringify({
+            source: 'sms_graduation_auto_demote',
+            intent,
+            old_mode: 'auto_send',
+            new_mode: 'suggest',
+            reason,
+          }),
         });
-      demoted.push({ intent, reason, blockers: health.blockers });
-      logger.warn(`[sms-graduation] auto-demoted ${intent} from auto_send to suggest: ${reason}`);
+        return true;
+      });
+      if (changed) {
+        demoted.push({ intent, reason, blockers: health.blockers });
+        logger.warn(`[sms-graduation] auto-demoted ${intent} from auto_send to suggest: ${reason}`);
+      }
     }
   }
   return { checked: rows.length, demoted };

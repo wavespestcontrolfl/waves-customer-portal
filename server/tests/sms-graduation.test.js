@@ -310,13 +310,13 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(h.blockers.join(' ')).toMatch(/safety backstop/);
   });
 
-  test('judge signal unavailable is not send-ready (fail closed)', () => {
+  test('judge signal unavailable is not send-ready (fail closed) and does not permanently demote', () => {
     const h = evaluateAutoSendHealth({ suggest: good, judge: {}, judgeAvailable: false });
     expect(h.sendReady).toBe(false);
-    expect(h.shouldDemote).toBe(true);
+    expect(h.shouldDemote).toBe(false);
   });
 
-  test('owner 2026-11-28 Track 4 defaults: 50 graded at 95% to graduate, auto-demote below 90%', () => {
+  test('owner 2026-11-28 Track 4 defaults: 50 graded at 95% to graduate, auto-demote below 90%, mixed-signal & cohort reset safe', () => {
     expect(THRESHOLDS.suggestToAutosend.minDecided).toBe(50);
     expect(THRESHOLDS.suggestToAutosend.minAcceptedRate).toBe(0.95);
     expect(THRESHOLDS.suggestToAutosend.maxCorrectedRate).toBe(0.05);
@@ -326,6 +326,11 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     expect(THRESHOLDS.autoSendRetention.maxCorrectedRate).toBe(0.10);
 
     const noHuman = { accepted: 0, corrected: 0, ignored: 0 };
+    // Routine cohort reset (0 observations, 0 unsafe): sends stay blocked, NOT permanently demoted
+    const resetHealth = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 0, gradedAccepted: 0, gradedCorrected: 0 } });
+    expect(resetHealth.sendReady).toBe(false);
+    expect(resetHealth.shouldDemote).toBe(false);
+
     // 46/50 = 92% does NOT graduate (needs 95%), but DOES stay live once graduated (>=90%)
     const grad92 = evaluateRung({ mode: 'suggest', suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 46, gradedCorrected: 4 } });
     expect(grad92.eligible).toBe(false);
@@ -341,32 +346,80 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
     const health88 = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 44, gradedCorrected: 6 } });
     expect(health88.sendReady).toBe(false);
     expect(health88.shouldDemote).toBe(true);
+
+    // Mixed-signal regression (Codex P1): passing human outcomes cannot hide failing judge grades
+    const mixedBadJudge = evaluateAutoSendHealth({
+      suggest: { accepted: 50, corrected: 0, ignored: 0 },
+      judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 40, gradedCorrected: 10 },
+    });
+    expect(mixedBadJudge.sendReady).toBe(false);
+    expect(mixedBadJudge.shouldDemote).toBe(true);
+
+    // Mixed-signal regression (other direction): passing judge grades cannot hide failing human outcomes
+    const mixedBadHuman = evaluateAutoSendHealth({
+      suggest: { accepted: 40, corrected: 10, ignored: 0 },
+      judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 49, gradedCorrected: 1 },
+    });
+    expect(mixedBadHuman.sendReady).toBe(false);
+    expect(mixedBadHuman.shouldDemote).toBe(true);
   });
 
-  test('enforceAutoSendDemotions drops failing auto_send intents back to suggest', async () => {
-    const updates = [];
-    const makeChain = (table) => {
-      const t = typeof table === 'string' ? table : Object.values(table || {})[0];
-      const chain = new Proxy({}, {
-        get(_, prop) {
-          if (prop === 'first') return async () => (t === 'voice_profiles' ? { version: 1 } : null);
-          if (prop === 'update') return async (patch) => { updates.push(patch); return 1; };
-          if (prop === 'then') return (resolve) => Promise.resolve(t === 'sms_intent_modes' ? [{ intent: 'GENERAL' }] : []).then(resolve);
-          return () => chain;
-        },
+  test('enforceAutoSendDemotions demotes on measured quality failure, records activity_log transactionally, and ignores 0-row concurrent races', async () => {
+    const buildFakeDbi = ({ updatedCount, judgedRow }) => {
+      const updates = [];
+      const audits = [];
+      const makeChain = (table) => {
+        const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+        const chain = new Proxy({}, {
+          get(_, prop) {
+            if (prop === 'first') return async () => (t === 'voice_profiles' ? { version: 1 } : null);
+            if (prop === 'update') return async (patch) => { updates.push(patch); return updatedCount; };
+            if (prop === 'insert') return async (row) => { audits.push(row); return [1]; };
+            if (prop === 'then') {
+              const out = t === 'sms_intent_modes'
+                ? [{ intent: 'GENERAL' }]
+                : (t === 'shadow_draft_judgments' ? judgedRow : []);
+              return (resolve) => Promise.resolve(out).then(resolve);
+            }
+            return () => chain;
+          },
+        });
+        return chain;
+      };
+      const dbi = Object.assign((table) => makeChain(table), {
+        with: () => makeChain('cte'),
+        raw: () => ({}),
+        fn: { now: () => 'NOW()' },
+        transaction: async (fn) => fn(dbi),
       });
-      return chain;
+      return { dbi, updates, audits };
     };
-    const fakeDbi = Object.assign((table) => makeChain(table), {
-      with: () => makeChain('cte'),
-      raw: () => ({}),
-      fn: { now: () => 'NOW()' },
-    });
 
-    const res = await enforceAutoSendDemotions({ dbi: fakeDbi });
+    // Failing judged sample (40/50 = 80%) → demoted + activity_log written
+    const failing = buildFakeDbi({
+      updatedCount: 1,
+      judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
+    });
+    const res = await enforceAutoSendDemotions({ dbi: failing.dbi });
     expect(res.checked).toBe(1);
     expect(res.demoted).toHaveLength(1);
     expect(res.demoted[0].intent).toBe('GENERAL');
-    expect(updates[0]).toMatchObject({ mode: 'suggest', updated_by: 'sms_graduation_auto_demote' });
+    expect(failing.updates[0]).toMatchObject({ mode: 'suggest', updated_by: 'sms_graduation_auto_demote' });
+    expect(failing.audits[0]).toMatchObject({ action: 'sms_intent_mode_changed' });
+
+    // Concurrent admin change (0 rows updated) → not reported as demoted and no audit row inserted
+    const raced = buildFakeDbi({
+      updatedCount: 0,
+      judgedRow: [{ intent: 'GENERAL', judged: 50, unsafe: 0, avg_safety: '9.0', graded_accepted: 40, graded_corrected: 10 }],
+    });
+    const resRaced = await enforceAutoSendDemotions({ dbi: raced.dbi });
+    expect(resRaced.demoted).toHaveLength(0);
+    expect(raced.audits).toHaveLength(0);
+
+    // Routine cohort reset (0 observations) → NOT demoted
+    const fresh = buildFakeDbi({ updatedCount: 1, judgedRow: [] });
+    const resFresh = await enforceAutoSendDemotions({ dbi: fresh.dbi });
+    expect(resFresh.demoted).toHaveLength(0);
+    expect(fresh.updates).toHaveLength(0);
   });
 });
