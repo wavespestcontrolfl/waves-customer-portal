@@ -52,11 +52,12 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       churnProbability: 5,
       churnSignals: [],
       signalsVerified: true,
-      serviceDetails: { daysSinceLastService: 14 },
+      serviceDetails: { daysSinceLastService: 14, verified: true },
       paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
-      engagementDetails: { daysSinceLastContact: 3 },
+      engagementDetails: { daysSinceLastContact: 3, verified: true },
       satisfactionDetails: { complaintCount: 0, verified: true },
       loyaltyDetails: { tenureMonths: 18, verified: true },
+      growthDetails: { verified: true },
     };
 
     const created = await generateAlerts('cust-healthy', healthyScore);
@@ -89,14 +90,23 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       churnRisk: 'low',
       churnSignals: [],
       signalsVerified: false,
-      serviceDetails: { daysSinceLastService: 14 },
+      serviceDetails: { daysSinceLastService: 14, verified: true },
       paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
-      engagementDetails: { daysSinceLastContact: 3 },
+      engagementDetails: { daysSinceLastContact: 3, verified: true },
       satisfactionDetails: { complaintCount: 0, verified: true },
       loyaltyDetails: { tenureMonths: 18, verified: true },
+      growthDetails: { verified: true },
     };
 
     await generateAlerts('cust-signal-err', signalFailureScore);
+    expect(mockUpdateFilters.map((f) => f.filters[0].alert_type)).not.toContain('critical_risk');
+
+    mockUpdateFilters.length = 0;
+    await generateAlerts('cust-svc-err', {
+      ...signalFailureScore,
+      signalsVerified: true,
+      serviceDetails: { daysSinceLastService: null, verified: false },
+    });
     expect(mockUpdateFilters.map((f) => f.filters[0].alert_type)).not.toContain('critical_risk');
   });
 

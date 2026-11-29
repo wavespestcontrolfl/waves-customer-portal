@@ -141,7 +141,7 @@ async function computePaymentScore(customerId) {
 // 2. Service Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeServiceScore(customerId) {
-  const details = { completedCount: 0, cancelledCount: 0, skippedCount: 0, daysSinceLastService: null, adherenceRate: null };
+  const details = { completedCount: 0, cancelledCount: 0, skippedCount: 0, daysSinceLastService: null, adherenceRate: null, verified: false };
   let score = 50;
 
   try {
@@ -223,6 +223,7 @@ async function computeServiceScore(customerId) {
       score -= details.callbackCount * 5;
       if (details.callbackRatio > 0.2) score -= 10;
     }
+    details.verified = true;
   } catch (err) {
     logger.debug(`[health] service score error for ${customerId}: ${err.message}`);
   }
@@ -234,7 +235,7 @@ async function computeServiceScore(customerId) {
 // 3. Engagement Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeEngagementScore(customerId) {
-  const details = { smsInbound: 0, smsOutbound: 0, interactions: 0, daysSinceLastContact: null };
+  const details = { smsInbound: 0, smsOutbound: 0, interactions: 0, daysSinceLastContact: null, verified: false };
   let score = 50;
 
   try {
@@ -280,6 +281,7 @@ async function computeEngagementScore(customerId) {
       else if (details.daysSinceLastContact <= 30) score += 5;
       else if (details.daysSinceLastContact > 90) score -= 10;
     }
+    details.verified = true;
   } catch (err) {
     logger.debug(`[health] engagement score error for ${customerId}: ${err.message}`);
   }
@@ -397,8 +399,9 @@ async function computeLoyaltyScore(customerId) {
 // 6. Growth Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeGrowthScore(customerId) {
-  const details = { distinctServices: 0, monthlyRate: null, rateChange: null };
+  const details = { distinctServices: 0, monthlyRate: null, rateChange: null, verified: false };
   let score = 50;
+  let hadError = false;
 
   try {
     // Distinct service types
@@ -413,7 +416,7 @@ async function computeGrowthScore(customerId) {
         else if (types.length >= 3) score += 15;
         else if (types.length >= 2) score += 10;
         else if (types.length === 1) score += 3;
-      } catch { /* service_type column may not exist */ }
+      } catch { hadError = true; /* service_records query failed */ }
     }
 
     // Monthly rate
@@ -435,6 +438,7 @@ async function computeGrowthScore(customerId) {
         else if (curr < prev) score -= 10;
       }
     }
+    details.verified = Boolean(customer) && !hadError;
   } catch (err) {
     logger.debug(`[health] growth score error for ${customerId}: ${err.message}`);
   }
