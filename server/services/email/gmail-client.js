@@ -110,25 +110,23 @@ async function getMessage(messageId) {
 }
 
 function parseReplyToHeaders(headers) {
-  const values = headers
+  const rawHeaders = headers
     .filter((h) => h.name.toLowerCase() === 'reply-to')
-    .map((h) => (h.value || '').trim())
-    .filter(Boolean);
-  if (values.length === 0) return { replyTo: null, replyToInvalid: false };
-  if (values.length > 1) return { replyTo: null, replyToInvalid: true };
-  const raw = values[0];
+    .map((h) => String(h.value ?? ''));
+  if (rawHeaders.length === 0) return { replyTo: null, replyToInvalid: false };
+  if (rawHeaders.length > 1) return { replyTo: null, replyToInvalid: true };
+  const raw = rawHeaders[0].trim();
+  if (!raw) return { replyTo: null, replyToInvalid: true };
   // Commas inside quoted display names ("Doe, Jane" <j@x>) are legal;
   // any comma OUTSIDE quotes means more than one mailbox — reject the
   // whole header before extracting anything.
-  const unquoted = raw.replace(/"[^"]*"/g, '');
-  if (unquoted.includes(',')) return { replyTo: null, replyToInvalid: true };
-  const angleMatches = unquoted.match(/<([^<>]+)>/g) || [];
-  if (angleMatches.length > 1 || (/[<>]/.test(unquoted) && angleMatches.length !== 1)) {
-    return { replyTo: null, replyToInvalid: true };
-  }
-  const addr = (angleMatches.length === 1 ? angleMatches[0].slice(1, -1) : raw).trim();
-  if (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(addr)) {
-    return { replyTo: addr, replyToInvalid: false };
+  const unquoted = raw.replace(/"(?:\\.|[^"\\])*"/g, '');
+  if (unquoted.includes(',') || unquoted.includes('"')) return { replyTo: null, replyToInvalid: true };
+  const plainRe = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+  if (plainRe.test(raw)) return { replyTo: raw, replyToInvalid: false };
+  const bracketMatch = unquoted.match(/^([^<>@;]*)<([^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+)>$/);
+  if (bracketMatch && plainRe.test(bracketMatch[2])) {
+    return { replyTo: bracketMatch[2], replyToInvalid: false };
   }
   return { replyTo: null, replyToInvalid: true };
 }

@@ -30,7 +30,7 @@ suite('email reply context PostgreSQL contract', () => {
       phone: '+15555550123', email: `fixture-${randomUUID()}@example.test`,
       active: true, pipeline_stage: 'active_customer' }).returning('*');
     [inbound] = await mockDb('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(),
-      from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', customer_id: customer.id,
+      from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', reply_to_invalid: false, customer_id: customer.id,
       authentication_results: 'mx.google.com; dkim=pass header.d=example.test',
       received_at: now, body_text: 'When is our next service?', label_ids: JSON.stringify(['INBOX']) }).returning('*');
     aggregator = { getContextForCustomer: jest.fn(async () => ({ known: true })) };
@@ -62,8 +62,8 @@ suite('email reply context PostgreSQL contract', () => {
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
   });
 
-  test('withholds facts when reply_to_invalid is stored true on emails', async () => {
-    await mockDb('emails').where('id', inbound.id).update({ reply_to: null, reply_to_invalid: true });
+  test.each([true, null])('withholds facts when reply_to_invalid is %p on emails', async (replyToInvalid) => {
+    await mockDb('emails').where('id', inbound.id).update({ reply_to: null, reply_to_invalid: replyToInvalid });
     const row = await mockDb('emails').where('id', inbound.id).first('*');
     expect(await assemble(row)).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
@@ -91,7 +91,7 @@ suite('email reply context PostgreSQL contract', () => {
 
   test('thread selection excludes other participants, drafts, and future replies before limiting', async () => {
     const base = { gmail_thread_id: inbound.gmail_thread_id, received_at: new Date(now - 60000),
-      from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', customer_id: customer.id,
+      from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', reply_to_invalid: false, customer_id: customer.id,
       authentication_results: inbound.authentication_results };
     await mockDb('emails').insert([
       { ...base, gmail_id: randomUUID(), body_text: 'Valid earlier question', label_ids: JSON.stringify(['INBOX']) },

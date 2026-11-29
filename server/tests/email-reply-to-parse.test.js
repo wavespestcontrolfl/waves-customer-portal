@@ -58,26 +58,42 @@ describe('parseMessage Reply-To validation', () => {
       'a@x.example, b@y.example',
       'Customer <customer@x.example>, Ticketing <support@y.example>',
       '<a@x.example> <b@y.example>',
+      '<a@x.example> trailing-garbage',
+      'evil@x.example <a@x.example>',
+      '"unclosed <a@x.example>',
       'not an address',
+      '   ',
     ]) {
       const parsed = parseMessage(msgWith(bad));
       expect(parsed.reply_to).toBeNull();
       expect(parsed.reply_to_invalid).toBe(true);
     }
 
-    const dupMsg = {
-      ...msgWith(null),
-      payload: {
-        headers: [
-          { name: 'From', value: 'customer@x.example' },
-          { name: 'Reply-To', value: 'customer@x.example' },
-          { name: 'Reply-To', value: 'attacker@evil.example' },
-        ],
-      },
-    };
-    const dupParsed = parseMessage(dupMsg);
-    expect(dupParsed.reply_to).toBeNull();
-    expect(dupParsed.reply_to_invalid).toBe(true);
+    // Blank header and duplicate headers (including blank + valid) must also mark reply_to_invalid=true.
+    for (const extraHeaders of [
+      [{ name: 'Reply-To', value: '' }],
+      [{ name: 'Reply-To', value: '' }, { name: 'Reply-To', value: 'customer@x.example' }],
+      [{ name: 'Reply-To', value: 'customer@x.example' }, { name: 'Reply-To', value: 'attacker@evil.example' }],
+    ]) {
+      const dupMsg = {
+        ...msgWith(null),
+        payload: { headers: [{ name: 'From', value: 'customer@x.example' }, ...extraHeaders] },
+      };
+      const dupParsed = parseMessage(dupMsg);
+      expect(dupParsed.reply_to).toBeNull();
+      expect(dupParsed.reply_to_invalid).toBe(true);
+    }
+
+    // Resync clearing: when older sync saved a stale reply_to from duplicate headers, resync clears reply_to to null.
+    const { resolveReplyToFields } = require('../services/email/email-sync');
+    expect(resolveReplyToFields(
+      { reply_to: 'stale@attacker.example', reply_to_invalid: null },
+      { reply_to: null, reply_to_invalid: true },
+    )).toEqual({ reply_to: null, reply_to_invalid: true });
+    expect(resolveReplyToFields(
+      { reply_to: null, reply_to_invalid: null },
+      { reply_to: 'customer@x.example', reply_to_invalid: false },
+    )).toEqual({ reply_to: 'customer@x.example', reply_to_invalid: false });
   });
 });
 

@@ -7,7 +7,8 @@ const CUSTOMER = {
 };
 const EMAIL = {
   id: 'email-current', gmail_thread_id: 'thread-1', from_address: CUSTOMER.email,
-  to_address: `Waves <${MAILBOX}>`, cc_address: '', bcc_address: '', subject: 'Service question', body_text: 'Can you confirm my visit?',
+  to_address: `Waves <${MAILBOX}>`, cc_address: '', bcc_address: '', reply_to_invalid: false,
+  subject: 'Service question', body_text: 'Can you confirm my visit?',
   label_ids: ['INBOX'], received_at: '2026-09-10T16:00:00Z', customer_id: CUSTOMER.id,
   authentication_results: 'mx.google.com; dkim=pass header.d=example.test',
 };
@@ -535,6 +536,17 @@ describe('assembleEmailReplyContext', () => {
         expect(dbParsed).not.toHaveBeenCalled();
         expect(aggParsed.getContextForCustomer).not.toHaveBeenCalled();
       }
+
+      // Legacy pre-migration row (reply_to_invalid: null) must also fail closed until resync verifies Reply-To.
+      const dbLegacy = fakeDatabase();
+      const aggLegacy = { getContextForCustomer: jest.fn() };
+      const resLegacy = await assembleEmailReplyContext(
+        { ...EMAIL, reply_to: null, reply_to_invalid: null },
+        { database: dbLegacy, aggregator: aggLegacy, mailboxAddress: MAILBOX },
+      );
+      expect(resLegacy).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+      expect(dbLegacy).not.toHaveBeenCalled();
+      expect(aggLegacy.getContextForCustomer).not.toHaveBeenCalled();
     } finally {
       if (savedStrict !== undefined) process.env.GATE_EMAIL_AUTH_STRICT = savedStrict;
     }

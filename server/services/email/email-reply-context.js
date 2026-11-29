@@ -103,7 +103,7 @@ function hasVerifiedSingleRecipientHeaders(row) {
 }
 
 function hasMatchingReplyTo(row, sender) {
-  if (row?.reply_to_invalid === true) return false;
+  if (row?.reply_to_invalid !== false) return false;
   if (row?.reply_to == null || String(row.reply_to).trim() === '') return true;
   const replyAddresses = addressesOf(row.reply_to);
   return replyAddresses.length === 1 && replyAddresses[0] === sender;

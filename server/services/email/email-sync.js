@@ -373,9 +373,17 @@ async function addMissingAttachmentRows(emailId, attachments) {
   });
 }
 
-function resolveReplyToInvalid(existing, parsed) {
-  if (existing.reply_to_invalid != null) return existing.reply_to_invalid;
-  return parsed.reply_to_invalid != null ? Boolean(parsed.reply_to_invalid) : null;
+function resolveReplyToFields(existing, parsed) {
+  if (parsed.reply_to_invalid === true) {
+    return { reply_to: null, reply_to_invalid: true };
+  }
+  if (parsed.reply_to_invalid === false) {
+    return { reply_to: parsed.reply_to || null, reply_to_invalid: false };
+  }
+  return {
+    reply_to: parsed.reply_to || existing.reply_to || null,
+    reply_to_invalid: existing.reply_to_invalid ?? null,
+  };
 }
 
 async function upsertEmail(parsed, { backfill = false } = {}) {
@@ -485,8 +493,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       // happened (NULL): a captured value is never overwritten.
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,
       bcc_address: existing.bcc_address ?? parsed.bcc_address ?? null,
-      reply_to: parsed.reply_to || existing.reply_to || null,
-      reply_to_invalid: resolveReplyToInvalid(existing, parsed),
+      ...resolveReplyToFields(existing, parsed),
       authentication_results: parsed.authentication_results || existing.authentication_results || null,
       updated_at: new Date(),
     };
@@ -907,4 +914,4 @@ function customerEmailBellEligible({ customerId, classification, listUnsubscribe
   return hasAlignedAuth(authenticationResults, domainFromAddress(fromAddress));
 }
 
-module.exports = { syncEmails, upsertEmail, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
+module.exports = { syncEmails, upsertEmail, resolveReplyToFields, customerEmailBellEligible, sweepUnclaimedCustomerEmailBells, NEVER_RING_CLASSES };
