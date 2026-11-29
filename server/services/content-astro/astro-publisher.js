@@ -1299,8 +1299,9 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     // (build_failed / publish_failed with markers) records the close it now
     // owes for that PR in the same write — cleanupStaleAstroPr below is
     // never reached, and an open rejected PR must not stay human-mergeable.
+    const preserveLive = post.astro_status === 'live' || post.astro_status === 'merged';
     const stampTopicFailure = (message, { retire = false } = {}) => db('blog_posts').where({ id: postId, astro_status: post.astro_status ?? null }).update({
-      astro_status: 'publish_failed',
+      astro_status: (preserveLive && !retire) ? post.astro_status : 'publish_failed',
       astro_publish_error: String(message).slice(0, 1000),
       ...(retire && post.astro_pr_number ? { astro_retire_pr_number: post.astro_pr_number } : {}),
     });
@@ -1585,6 +1586,22 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     // it must not ship a hero-only post either. Their alts get the same
     // narrow compliance pass as the hero alt.
     const filePath = `${ASTRO_BLOG_DIR}/${slug}.md`;
+    // Guard interactive MDX posts: this flat `.md` publisher must never create
+    // a sibling `.md` beside a live `.mdx` post (would duplicate the route or
+    // strip MDX components like ComparisonTable / BlogFactGraphic). Check both
+    // the exact slug path and the category-prefixed path for leaf-only slugs.
+    const mdxCandidates = [`${ASTRO_BLOG_DIR}/${slug}.mdx`];
+    if (!slug.includes('/') && data.category) {
+      mdxCandidates.push(`${ASTRO_BLOG_DIR}/${data.category}/${slug}.mdx`);
+    }
+    for (const mdxPath of mdxCandidates) {
+      const liveMdxFile = await gh.getFile(mdxPath);
+      if (liveMdxFile) {
+        const mdxErr = new Error(`Live post ${slug} uses interactive MDX (${mdxPath}) — update it in a site PR instead of the plain-text portal editor.`);
+        mdxErr.code = 'BLOG_MDX_UNSUPPORTED';
+        throw mdxErr;
+      }
+    }
     // A republish of a merged post finds its pictures only in the LIVE
     // Markdown (blog_posts.content never receives the inserted references),
     // so the live file is what lets the resolver REUSE body-N instead of
@@ -1741,20 +1758,20 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
         survivingBranch = branch;
       }
     }
+    const preserveLiveStatus = (post.astro_status === 'live' || post.astro_status === 'merged')
+      && !openedPr && !survivingBranch;
     await db('blog_posts').where({ id: postId }).update({
-      astro_status: 'publish_failed',
+      astro_status: preserveLiveStatus ? post.astro_status : 'publish_failed',
       astro_publish_error: err.message.slice(0, 1000),
-      // Markers record THIS attempt's true external state. A known or
-      // recovered PR persists number+branch (the scheduler treats the row
-      // as PR-backed; the stale-PR path cleans it up on republish). A
-      // surviving branch persists alone — same parking, same reclaim. A
-      // provably-clean failure NULLs both: a retried publish_failed row
-      // must not keep the PREVIOUS attempt's marker after
-      // cleanupStaleAstroPr closed that PR, or the fixed post stays
-      // parked as PR-backed forever.
-      ...(openedPr
-        ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
-        : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+      // Markers record THIS attempt's true external state. When a pre-PR
+      // validation fails on an already-live/merged post, keep its live state
+      // intact while surfacing the error message. Otherwise record any opened
+      // PR / surviving branch, or NULL both on a provably-clean failure.
+      ...(preserveLiveStatus
+        ? {}
+        : openedPr
+          ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
+          : { astro_pr_number: null, astro_branch_name: survivingBranch }),
       updated_at: new Date(),
     });
     throw err;

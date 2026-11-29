@@ -91,33 +91,6 @@ afterEach(() => {
 });
 
 describe("Blog editor keeps unsaved edits (BLOG-06)", () => {
-  it("a new hero image does not undo an unsaved title, and the request names the selected post type", async () => {
-    let sentBody = null;
-    routes["POST /api/admin/content/blog/post-17/regenerate-image"] = (_url, options) => {
-      sentBody = JSON.parse(options.body);
-      return json({
-        success: true,
-        post: { ...basePost, featured_image_url: "https://example.invalid/new.jpg" },
-      });
-    };
-    const title = await openEditor(basePost);
-    fireEvent.change(title, { target: { value: "Corrected title" } });
-    // The server refuses an unsaved type change that changes the picture
-    // rules, so the editor sends the type it has selected.
-    const typeSelect = screen.getByRole("option", { name: "Diagnostic" }).closest("select");
-    fireEvent.change(typeSelect, { target: { value: "diagnostic" } });
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate image" }));
-
-    await waitFor(() =>
-      expect(screen.getByAltText("Featured")).toHaveAttribute(
-        "src",
-        "https://example.invalid/new.jpg",
-      ),
-    );
-    expect(screen.getByDisplayValue("Corrected title")).toBeInTheDocument();
-    expect(sentBody).toEqual({ post_type: "diagnostic" });
-  });
-
   it("a status refresh takes the Astro state but not the saved title", async () => {
     const open = { ...basePost, astro_status: "pr_open", astro_branch_name: "b-1", astro_pr_number: 7 };
     routes["POST /api/admin/content/blog/post-17/refresh-astro"] = () =>
@@ -131,6 +104,12 @@ describe("Blog editor keeps unsaved edits (BLOG-06)", () => {
 
     await screen.findByRole("link", { name: /open preview/i });
     expect(screen.getByDisplayValue("Corrected title")).toBeInTheDocument();
+  });
+
+  it("hides removed paid AI Optimize and Regenerate image buttons", async () => {
+    await openEditor(basePost);
+    expect(screen.queryByRole("button", { name: /Optimize/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Regenerate image/i })).not.toBeInTheDocument();
   });
 });
 
@@ -146,19 +125,48 @@ describe("Blog editor failures are visible (BLOG-11)", () => {
     );
   });
 
-  it("a failed image retry shows even when a hero is already there", async () => {
-    routes["POST /api/admin/content/blog/post-17/regenerate-image"] = () =>
-      json({ error: "Image screen flagged text" }, 400);
-    await openEditor(basePost);
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate image" }));
+  it("shows an update error on a live post while keeping Publish Update available", async () => {
+    await openEditor({
+      ...basePost,
+      status: "published",
+      astro_status: "live",
+      astro_live_url: "https://www.wavespestcontrol.invalid/pest-control/synthetic/",
+      astro_publish_error: "Live post uses interactive MDX",
+    });
+    expect(screen.getByText(/Live post uses interactive MDX/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish Update (preview)" })).toBeInTheDocument();
+  });
+});
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Image not changed. Last attempt: Image screen flagged text",
-    );
-    expect(screen.getByAltText("Featured")).toHaveAttribute(
-      "src",
-      "https://example.invalid/old.jpg",
-    );
+describe("Live posts publish in-place update PRs without unpublishing", () => {
+  it("saves edits and calls publish-astro directly from Publish Update (preview)", async () => {
+    const live = {
+      ...basePost,
+      status: "published",
+      astro_status: "live",
+      astro_live_url: "https://www.wavespestcontrol.invalid/pest-control/synthetic/",
+    };
+    let saved = false;
+    let published = false;
+    routes["PUT /api/admin/content/blog/post-17"] = () => {
+      saved = true;
+      return json({ post: { ...live, title: "Updated live title" } });
+    };
+    routes["POST /api/admin/content/blog/post-17/publish-astro"] = () => {
+      published = true;
+      return json({
+        pr_number: 42,
+        branch: "content/blog-update",
+        preview_url: "https://preview.invalid/update",
+      });
+    };
+    const title = await openEditor(live);
+    fireEvent.change(title, { target: { value: "Updated live title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish Update (preview)" }));
+
+    await screen.findByRole("link", { name: /open preview/i });
+    expect(saved).toBe(true);
+    expect(published).toBe(true);
   });
 });
 
@@ -227,7 +235,7 @@ describe("Save Draft says where an edit stops (BLOG-01)", () => {
 
     await openEditor({ ...basePost, status: "published", astro_status: "live" });
     expect(
-      screen.getByText(/Saved edits do not update the live page/),
+      screen.getByText(/Saved edits stay in the portal until you click Publish Update/),
     ).toBeInTheDocument();
   });
 

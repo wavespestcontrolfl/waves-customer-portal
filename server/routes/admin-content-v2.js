@@ -850,13 +850,12 @@ router.post('/blog/:id/publish-astro', async (req, res, next) => {
     // late can't release a NEWER publisher's lease. The scheduler lane is
     // excluded symmetrically (its CAS also refuses a live claim).
     const stamp = new Date();
-    // Claim-specific predicate: retryable failed states (build_failed and
-    // publish_failed, markers or not) MAY claim — publishAstro itself
-    // reconciles the stale PR/branch on republish, and that path is the
-    // admin Retry button. Healthy open PRs and merged/live/unpublish states
-    // go through their own lifecycle endpoints; the scheduler marker and a
-    // live manual claim exclude concurrent publishers.
-    const CLAIM_BLOCKING_ASTRO = ['pr_open', 'merged', 'live', 'unpublish_pending'];
+    // Claim-specific predicate: draft, live, merged, and retryable failed states
+    // (build_failed and publish_failed) MAY claim — publishAstro handles in-place
+    // updates for live/merged posts via the existing file SHA (no unpublish needed)
+    // and reconciles stale PR/branches on retry. Only active in-flight PRs
+    // (pr_open / unpublish_pending), scheduler markers, and live claims block.
+    const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
     const got = await whereNoLivePublishClaim(
       db('blog_posts')
         .where('id', req.params.id)
@@ -928,6 +927,7 @@ router.post('/blog/:id/publish-astro', async (req, res, next) => {
       || err.code === 'BLOG_GUARDRAILS_FAILED'
       || err.code === 'BLOG_COMPARISON_GATE_FAILED'
       || err.code === 'BLOG_TOPIC_TARGETING_BLOCKED'
+      || err.code === 'BLOG_MDX_UNSUPPORTED'
       // The final-text comparison scan (hero / body-image alts included).
       || err.code === 'BLOG_OWNER_LIST_BLOCKED';
     // An earlier topic-blocked PR still awaiting its close: try again once

@@ -5622,6 +5622,30 @@ describe('autonomous body images (owner rule 2026-08-27: ≥3 images per post)',
     void update;
   });
 
+  test('publishAstro republish: interactive .mdx live post (exact or category path) throws BLOG_MDX_UNSUPPORTED and preserves live status', async () => {
+    const post = {
+      id: 'post-mdx', title: 'Ant Trails in Bradenton', slug: 'ant-trails-bradenton',
+      status: 'published', astro_status: 'live', astro_live_url: 'https://www.wavespestcontrol.com/pest-control/ant-trails-bradenton/',
+      meta_description: 'Bradenton homeowners can use this guide to identify ant trails, reduce entry points, and spot trouble early. Learn more on the Waves blog.',
+      keyword: 'ant control Bradenton', category: 'pest-control', post_type: 'location', service_areas_tag: ['Bradenton'], related_services: [], target_sites: ['wavespestcontrol.com'],
+      author_slug: 'adam', reviewer_slug: 'reviewer', technically_reviewed_at: '2026-05-08', fact_checked_by: 'Virginia Gelser', fact_checked_at: '2026-05-08',
+      featured_image_url: '/images/blog/ant-trails-bradenton/hero.webp', hero_image_alt: 'Ant trail near a Bradenton patio',
+      content: '## What you are seeing\n\nAnt trails follow scent lines along patio edges.\n\n## What to do first\n\nWipe the trail and seal the entry point.',
+    };
+    const read = chain({ first: jest.fn().mockResolvedValue(post) });
+    db.mockImplementation(() => read);
+    gh.getFile.mockImplementation(async (path) => (
+      path === 'src/content/blog/pest-control/ant-trails-bradenton.mdx' ? { content: '---\ntitle: Ant Trails\n---\n<ComparisonTable />', sha: 'mdx-live' } : null
+    ));
+    await expect(AstroPublisher.publishAstro('post-mdx', { humanApproved: true })).rejects.toMatchObject({ code: 'BLOG_MDX_UNSUPPORTED' });
+    expect(gh.createBranch).not.toHaveBeenCalled();
+    expect(gh.createPr).not.toHaveBeenCalled();
+    expect(read.update).toHaveBeenCalledWith(expect.objectContaining({
+      astro_status: 'live',
+      astro_publish_error: expect.stringMatching(/interactive MDX/),
+    }));
+  });
+
   test('unpublishAstro removes the generated body-N.webp assets with the hero (GH r19)', async () => {
     const read = chain({ first: jest.fn().mockResolvedValue({ id: 'post-un', astro_status: 'live', slug: 'ant-trails-bradenton', title: 'Ant Trails' }) });
     db.mockImplementation(() => read);
