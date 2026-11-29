@@ -1332,6 +1332,7 @@ class RelayConversation {
     this._inFlightWrites = new Map();
     this._ownerAlerted = false;
     this._reserviceFiled = false;
+    this._contactRestricted = false;
     // Office hours for the CLOCK block: read ONCE per session (booking_config,
     // the same source the availability tools quote from), then re-rendered on
     // every turn so the time stays live without a per-turn DB read.
@@ -2896,6 +2897,7 @@ class RelayConversation {
       getPromise: (kind) => { const p = this._promises.get(String(kind || '')); return p ? { ...p } : null; },
       notePromise: (kind, verdict = true, extra = {}) => { this._promises.set(String(kind || ''), { verdict: verdict === true, expectation: extra?.expectation || null, at: new Date() }); },
       markReserviceFiled: () => { this._reserviceFiled = true; },
+      noteContactRestricted: () => { this._contactRestricted = true; },
       // ── PR 2A transfer ─────────────────────────────────────────────────
       transferRequested: () => this._transferRequested,
       markTransferRequested: () => { this._transferRequested = true; },
@@ -4399,6 +4401,7 @@ class RelayConversation {
             estimateFields: this._estimateFields || null,
             fence: fenceOwner,
           });
+          await this._maybeSendPostCallWrapup(db, priorCallerTurns, detachedWrites, fenceOwner);
         }
     } catch (err) {
       logger.warn(`[voice-relay] outcome reconcile failed callSid=${this.callSid}: ${err.message}`);
@@ -4434,6 +4437,45 @@ class RelayConversation {
       }
     }
 
+  }
+
+  /**
+   * Gated post-call wrap-up SMS (GATE_VOICE_POST_CALL_SMS_WRAPUP, dark by default).
+   * Called strictly from end() after a production ai_handled reconcile. Never throws.
+   */
+  async _maybeSendPostCallWrapup(dbConn, priorCallerTurns, detachedWrites, fenceOwner) {
+    const callerCtx = this._callerContext || null;
+    const customerId = (callerCtx && callerCtx.customer && callerCtx.customer.id) || null;
+    const isSecondaryContact = Boolean(
+      (customerId && callerCtx.tier !== 'full')
+      || (this._contactFollowUp && Object.keys(this._contactFollowUp).length > 0),
+    );
+    const contactRestricted = this._contactRestricted === true
+      || Boolean(this._contactFollowUp && this._contactFollowUp.restricted === true);
+    const estimatePromise = this._promises.get('send_estimate');
+    await require('./relay-post-call-sms').sendPostCallWrapupSms({
+      db: dbConn,
+      callSid: this.callSid,
+      from: this.from,
+      to: this.to,
+      sandbox: this.sandbox === true,
+      practiceLine: this._practiceLine === true,
+      callerVerified: this._callerVerified === true,
+      customerId,
+      isSecondaryContact,
+      contactRestricted,
+      callerTurnCount: this._userTurns.length + priorCallerTurns.length,
+      callerTurns: [...priorCallerTurns, ...this._userTurns],
+      callSummary: this._modelSummary || null,
+      bookingRequested: this._bookingRequested === true,
+      reserviceFiled: this._reserviceFiled === true,
+      estimateQueued: Boolean(estimatePromise && estimatePromise.verdict === true),
+      transferRequested: this._transferRequested === true,
+      pendingWrites: this._inFlightWrites.size > 0 || detachedWrites.length > 0 || Boolean(this._captureFloorWrite),
+      leadCaptured: this.leadCaptured === true && this._floorNoLead !== true && this._noLeadCreated !== true,
+      leadId: this._leadId || null,
+      fence: fenceOwner,
+    });
   }
 
   /** Shared repair for a superseded close and an append confirmed after end's deadline. */

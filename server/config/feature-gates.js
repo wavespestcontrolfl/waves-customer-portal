@@ -210,6 +210,7 @@
  *   GATE_SERVICE_REPORT_COMPLETION_CHOICES=true (searchable completion choices plus prior same-line recommendations; dark by default)
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
+ *   GATE_VOICE_POST_CALL_SMS_WRAPUP=true (owner 2026-11-28, human-like AI comms PR 3: after a verified production AI voice call ends cleanly as ai_handled with a completed outcome — booking request, re-service request, queued estimate, or captured lead — sends ONE deterministic Waves wrap-up SMS through sendCustomerMessage so the caller immediately has a text thread for photos or extra notes. Respects all 4 SMS hold switches, verbal/persisted opt-outs, cached landline skips, comms-lint, and atomic per-call claiming. Never runs on sandbox, practice line, transferred, unverified, secondary-contact, or no-outcome calls. Strict 'true', read at call time via voicePostCallSmsWrapupLive(), ships DARK; owner flips separately after live voice cutover and explicit Twilio SMS spend approval (~$0.0083/text, est. ~$0.50-$1.50/mo at 2-6 calls/day). Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -9355,3 +9356,14 @@ function zelleBankReconcileLive(env = process.env) {
   return ['true', '1', 'on'].includes(String(val || '').trim().toLowerCase());
 }
 module.exports.zelleBankReconcileLive = zelleBankReconcileLive;
+
+// GATE_VOICE_POST_CALL_SMS_WRAPUP read at CALL time (owner 2026-11-28, human-like AI comms PR 3): strict 'true', dark by default.
+// Gates one deterministic post-call wrap-up SMS after a verified production AI voice call closes as ai_handled with a
+// completed outcome (booking request, re-service filed, estimate queued, or lead captured). Has a gate because it sends
+// customer SMS and incurs Twilio SMS spend (~$0.0083/text) when flipped. Owner flips separately after live voice cutover.
+// Off = zero DB queries, zero claims, zero sends. Kill = unset.
+function voicePostCallSmsWrapupLive() {
+  return process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP === 'true';
+}
+// GATE_VOICE_POST_CALL_SMS_WRAPUP reader, on its own line so gate PRs never conflict.
+module.exports.voicePostCallSmsWrapupLive = voicePostCallSmsWrapupLive;
