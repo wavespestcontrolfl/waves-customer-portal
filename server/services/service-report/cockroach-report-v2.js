@@ -409,6 +409,7 @@ function buildCockroachReportV2({
   upcomingRoachVisits = null,
   laterCompleted = 0,
   positionReason = null,
+  techCareCard,
 } = {}) {
   if (typedReportType !== COCKROACH_TYPED_TYPE) return null;
   const values = typedSnapshotValues && typeof typedSnapshotValues === 'object' ? typedSnapshotValues : {};
@@ -435,7 +436,7 @@ function buildCockroachReportV2({
   const treatments = shortTreatments(work);
   if (treatments) metrics.push({ label: 'Treatments applied', value: treatments });
 
-  return {
+  return require('./living-visuals-meta').attachLivingVisualsFields({
     status,
     // The activity gauge (score / trend) is computed from the frozen select;
     // when the status was reconciled away from it, that trend describes a
@@ -457,7 +458,7 @@ function buildCockroachReportV2({
     nextVisit: nextVisit || null,
     nextStep: nextStepFits({ nextStep, program, nextVisit, laterCompleted: program.laterCompleted }),
     visitSequence: Math.max(1, Number(visitSequence) || 1),
-  };
+  }, { techCareCard });
 }
 
 /**
@@ -516,7 +517,7 @@ function frozenCockroachServiceKey(service = {}) {
  * fields (the customer surface carries them as cockroachReportV2.nextVisit
  * and the program position only). Best-effort: never throws.
  */
-function attachCockroachReportV2(data, service = {}) {
+function attachCockroachReportV2(data, service = {}, options) {
   if (!data || typeof data !== 'object') return data;
   // The DATE is live-only (report-data sets the field only in live mode;
   // pdf/static strip it) — its presence means "the calendar was resolved
@@ -572,6 +573,7 @@ function attachCockroachReportV2(data, service = {}) {
       upcomingRoachVisits,
       laterCompleted,
       positionReason,
+      techCareCard: require('./living-visuals-meta').extractTechCareCard(options),
     });
     if (built) {
       data.cockroachReportV2 = { ...built, source: 'primary' };

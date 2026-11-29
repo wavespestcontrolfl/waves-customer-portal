@@ -28,6 +28,7 @@
 const logger = require('./logger');
 const db = require('../models/db');
 const { publicPortalUrl } = require('../utils/portal-url');
+const { isTrustedWavesUrl, resolveTrustedWavesUrl } = require('../utils/trusted-waves-url');
 const { linkedinArticleCard } = require('./linkedin-article');
 
 const TOKEN_KEY = 'linkedin.oauth_tokens';
@@ -382,20 +383,7 @@ class LinkedInService {
   // point the fetch at localhost/private-network/metadata endpoints (SSRF)
   // and have the response uploaded to LinkedIn.
   _isTrustedImageUrl(imageUrl) {
-    try {
-      const u = new URL(String(imageUrl));
-      if (u.protocol !== 'https:') return false;
-      // userinfo never belongs on our image hosts, and Node's fetch rejects it
-      // with an error that quotes the whole URL (credentials included).
-      if (u.username || u.password) return false;
-      const host = u.hostname.toLowerCase();
-      const cdn = String(process.env.SOCIAL_MEDIA_CDN_DOMAIN || '').toLowerCase();
-      return (!!cdn && host === cdn)
-        || host === 'wavespestcontrol.com'
-        || host.endsWith('.wavespestcontrol.com');
-    } catch {
-      return false;
-    }
+    return isTrustedWavesUrl(imageUrl);
   }
 
   // ── Images API: rehost a public image as a LinkedIn image URN ─────────────
@@ -407,7 +395,8 @@ class LinkedInService {
   // Errors name the failure and status, never the caller-supplied URL: the
   // callers log err.message, and an admin-supplied URL can carry a token.
   async _uploadImageFromUrl(imageUrl, token) {
-    if (!this._isTrustedImageUrl(imageUrl)) {
+    const safeImageUrl = resolveTrustedWavesUrl(imageUrl);
+    if (!safeImageUrl) {
       throw new Error('untrusted thumbnail URL host');
     }
     const owner = `urn:li:organization:${this.companyId}`;
@@ -440,7 +429,7 @@ class LinkedInService {
     const timeout = setTimeout(() => controller.abort(), 15000);
     let bytes;
     try {
-      const imgRes = await fetch(imageUrl, { signal: controller.signal, redirect: 'error' });
+      const imgRes = await fetch(safeImageUrl, { signal: controller.signal, redirect: 'error' });
       if (!imgRes.ok) throw new Error(`thumbnail image fetch ${imgRes.status}`);
       const declared = Number(imgRes.headers?.get?.('content-length') || 0);
       if (declared > MAX_THUMBNAIL_BYTES) {

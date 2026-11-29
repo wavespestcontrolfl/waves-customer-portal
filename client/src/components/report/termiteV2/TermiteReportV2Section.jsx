@@ -57,6 +57,9 @@ export default function TermiteReportV2Section({
            reconciled away from it, the trend is stale (codex P2 r22 / r25) */
         activityTrend={data.statusReconciled ? null : activityTrend}
         visitSequence={data.visitSequence}
+        mode={mode}
+        protectionStreak={data.protectionStreak}
+        techCareCard={data.techCareCard}
       />
       {/* Live web only — pdf/static have no satellite basemap to pin against
           (provider ToS), same rule as the standalone StationMapCard mount.

@@ -108,8 +108,10 @@ async function takenHourHandoff(conn, row, { date = row?.scheduled_date, now = n
   if (!row || !row.window_start) return false;
   const day = toDateStr(date);
   if (!day || day < firstHandoffDate(now)) return false;
-  if (await outsideShift(conn, row, day, { now, shiftOf })) return true;
-  return hourTaken(conn, row, day);
+  const resolvedShiftOf = shiftOf || await shiftsFor(conn, row.technician_id ? [row.technician_id] : [], now);
+  if (await outsideShift(conn, row, day, { now, shiftOf: resolvedShiftOf })) return true;
+  const shift = resolvedShiftOf.unread === true ? 'unread' : (row.technician_id ? resolvedShiftOf(row.technician_id, day) : null);
+  return hourTaken(conn, row, day, { shift });
 }
 
 // The shifts of `technicianIds`, read in a savepoint scope of its own (utils/savepoint-read.js), so a failed read
@@ -122,7 +124,9 @@ async function shiftsFor(conn, technicianIds, now) {
     return await savepointScope(conn, (c) => loadTechShifts(c, { technicianIds, now }));
   } catch (err) {
     require('../logger').warn(`[plan-taken-hour] shift hours unread (${err.message}); only the taken rule decides`);
-    return none;
+    const unread = () => null;
+    unread.unread = true;
+    return unread;
   }
 }
 
@@ -136,8 +140,51 @@ async function outsideShift(conn, row, day, { now = new Date(), shiftOf = null }
   return startMin < shift.startMin || endMin > shift.endMin;
 }
 
+async function hydrateCandidateForSharedCheck(conn, row) {
+  const { hasUsableCoords } = require('./shared-arrival-windows');
+  const createdAt = row.created_at || new Date();
+  if (hasUsableCoords(row)) return { ...row, id: row.id || '__plan_candidate__', route_order: null, created_at: createdAt };
+  if (!row.customer_id) return null;
+  const cust = await conn('customers').where({ id: row.customer_id }).first(
+    'latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip',
+  );
+  if (!cust) return null;
+  const { premiseStampConflicts } = require('../stamped-address');
+  if (row.service_address_line1 && premiseStampConflicts(row, {
+    service_address_line1: cust.address_line1,
+    service_address_line2: cust.address_line2,
+    service_address_city: cust.city,
+    service_address_zip: cust.zip,
+  })) return null;
+  const hydrated = {
+    ...row, id: row.id || '__plan_candidate__', lat: cust.latitude, lng: cust.longitude, route_order: null, created_at: createdAt,
+  };
+  return hasUsableCoords(hydrated) ? hydrated : null;
+}
+
+async function sharedHourClearsTaken(conn, row, remaining, day, { shift = undefined } = {}) {
+  const { sharedArrivalWindowsLive, isHardConflictRow, canShareHour, verifyTechDaySharedHours } = require('./shared-arrival-windows');
+  if (!sharedArrivalWindowsLive() || !row.technician_id || row.visit_id != null || shift === 'unread') return false;
+  if (!canShareHour(row)) return false;
+  if (remaining.some((r) => isHardConflictRow(r, row.technician_id))) return false;
+  const candidate = await hydrateCandidateForSharedCheck(conn, row);
+  if (!candidate) return false;
+  // Probe-only writers (seeder, extensions, call follow-up) do NOT persist a new route_order,
+  // so certify the EXACT currentOrder the inserted row will actually retain (no permutations,
+  // no artificial insertion ahead of numbered later stops).
+  const verdict = await verifyTechDaySharedHours(conn, {
+    dateStr: day,
+    techId: row.technician_id,
+    candidateStop: candidate,
+    enforceReturnBySix: true,
+    allowEqualHourPermutations: false,
+    shift,
+  });
+  return verdict.fits === true;
+}
+
 // Whether another stop holds `row`'s hour on `day`: the rule in the header.
-async function hourTaken(conn, row, day) {
+async function hourTaken(conn, row, day, { shift = undefined } = {}) {
   const rows = await seriesCandidateDateClashRows(conn, row, day, {
     excludeStatuses: TAKEN_EXCLUDE_STATUSES,
     includeInterviews: true,
@@ -152,7 +199,9 @@ async function hourTaken(conn, row, day) {
   const samePlace = row.customer_id
     ? await samePlaceIdsAt(conn, { ...row, ...recurringServiceAddress(row) }, clash)
     : new Set();
-  return clash.some((r) => !samePlace.has(String(r.id)));
+  const remaining = clash.filter((r) => !samePlace.has(String(r.id)));
+  if (!remaining.length) return false;
+  return !(await sharedHourClearsTaken(conn, row, remaining, day, { shift }));
 }
 
 // The whole-hour starts (minutes) at which a visit `spanMin` long fits the
@@ -211,7 +260,7 @@ async function callFollowUpWindow(conn, { visit1 = {}, customerId, technicianId 
         const held = shiftBounds(shift, startMin, startMin + spanMin);
         if (held.openMin > startMin || held.closeMin < startMin + spanMin) continue;
         const moved = { ...span(startMin), window_display: formatSmsTime(minutesToHHMM(startMin)) };
-        if (!await hourTaken(sp, { ...visit2, ...moved }, day)) {
+        if (!await hourTaken(sp, { ...visit2, ...moved }, day, { shift })) {
           logger.info(`[plan-taken-hour] call follow-up on ${day}: ${planned.window_start} is taken — ${moved.window_start} instead`);
           return moved;
         }

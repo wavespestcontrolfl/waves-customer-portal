@@ -305,6 +305,19 @@ router.get('/reports/sales-tax', async (req, res) => {
   }
 });
 
+router.get('/reports/monthly-packet', async (req, res) => {
+  try {
+    const month = req.query.month ? String(req.query.month).trim() : null;
+    if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return res.status(400).json({ error: 'month must be YYYY-MM' });
+    }
+    const { buildMonthlyClosePacket } = require('../services/accounting/nightly-sync-and-packet');
+    return res.json(await buildMonthlyClosePacket({ month }));
+  } catch (err) {
+    return fail(res, 'monthlyPacket', err);
+  }
+});
+
 router.get('/reports/1099', async (req, res) => {
   try {
     res.json(await statements.get1099VendorSummary({ year: req.query.year || null }));

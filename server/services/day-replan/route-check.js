@@ -48,7 +48,7 @@ const { coVisitGroups } = require('./app-sim');
 const RouteOptimizer = require('../route-optimizer');
 const { pickerRoadCheckLive, _internals: { groupRouteStops, storedOrderStale, clockOrder } } = require('../scheduling/arrival-route');
 const {
-  promisedWindowOrder, currentOrder, effectiveWindowRange, simulateArrivalRoute, workDuration,
+  promisedWindowOrder, currentOrder, effectiveWindowRange, simulateArrivalRoute, baseWorkDuration,
 } = require('../route-reorder-window-fit');
 const { SHIFT, capacityEnabled } = require('../scheduling/policy');
 const { allocationKey } = require('../scheduling/visit-capacity');
@@ -187,7 +187,7 @@ function simulateBookedDay(rows, { origin, departureMin, blocks, date }) {
     order.map((stop) => ({ ...stop,
       raw_estimate_minutes: stop.memberIds ? stop.estimated_duration_minutes
         : ('raw_estimate_minutes' in stop ? stop.raw_estimate_minutes : stop.estimated_duration_minutes),
-      estimated_duration_minutes: stop.memberIds ? stop.estimated_duration_minutes : workDuration(stop) })), {
+      estimated_duration_minutes: stop.memberIds ? stop.estimated_duration_minutes : baseWorkDuration(stop) })), {
       startMin: departureMin, origin, end: origin, reportLate: true,
       // Every block, unfiltered, as dispatch passes them: one with no valid span makes the simulation refuse the day.
       blockedIntervals: blocks.map(({ startMin, endMin }) => ({ startMin, endMin })),
