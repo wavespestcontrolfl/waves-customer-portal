@@ -2139,6 +2139,54 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Sure, what works for you?\nCaller said: Stop right there. Friday afternoon.');
   });
 
+  test('separates back-to-back audio replies in agentRecent even when transcript gap < UTTERANCE_GAP_MS', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // Reply 1 finishes cleanly with mark ack.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    const mark1 = t.twilio.sent.find((m) => m.event === 'mark');
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: mark1.mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Got your address.', start_ms: 1000, end_ms: 1400 });
+    // Reply 2 starts after arrival gap >= 250 ms, but its transcript start_ms is only 400 ms after Reply 1 end_ms (< 1200 ms).
+    t.advance(400);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'That quote is two hundred.', start_ms: 1800, end_ms: 2400 });
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      'Got your address.',
+      'That quote is two hundred.',
+    ]);
+    // Interrupting Reply 2 before its mark must drop ONLY Reply 2, never Reply 1.
+    t.advance(300);
+    t.openai.receive(said('Wait.', 1450, 1700));
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual(['Got your address.']);
+  });
+
+  test('preserves a fast new reply transcript arriving right before its audio inside the barge-in tail window', async () => {
+    const { t, brain } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'One two three four five six.', start_ms: 1000, end_ms: 2000 });
+    t.advance(500);
+    t.openai.receive(said('Hold on.', 1200, 1500)); // barge-in at t = 1500 -> dropUntilWall = 3000
+    // Model answers within 1500 ms and its transcript arrives 200 ms BEFORE its first audio chunk.
+    t.advance(700);
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Sure, Wednesday', start_ms: 2200, end_ms: 2600 });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: ' works too.', start_ms: 2600, end_ms: 2900 });
+    t.advance(200);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      'One two three [interrupted]',
+      'Sure, Wednesday works too.',
+    ]);
+    t.advance(600);
+    t.openai.receive(said('Book it.', 3000, 3400));
+    t.openai.receive(created('d1'));
+    await waitFor(() => answers(t).length === 1);
+    expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Sure, Wednesday works too.\nCaller said: Hold on. Book it.');
+  });
+
   test('the summary counts asks, soft and hard timeouts and each ask\'s timing parts, and holds no words', async () => {
     const { t, brain } = toolsSetup({
       reply: async () => { t.advance(700); return 'Your next visit is Tuesday, the secret-gate-code reply.'; },

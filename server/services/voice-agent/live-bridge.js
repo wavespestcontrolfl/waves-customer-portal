@@ -449,6 +449,7 @@ class LiveBridge {
     this.pendingMarks = new Map(); // markName -> { replyId, voicedMs }
     this.markSeq = 0;
     this.bargeInCut = null; // { replyId, dropUntilWall } while dropping late cut-off transcript deltas
+    this.bargeInDropBuffer = []; // [{ msg, t }] stashed during bargeInCut in case a fast new reply's transcript precedes its audio
     this.callerFragments = 0;
     this.callerFragmentEndMs = null;
     this.usageConfirmed = false; // session.closed carried the final usage
@@ -863,8 +864,16 @@ class LiveBridge {
     this.replyVoicedPlayedMs = 0;
     this.bargeInCut = null;
     this.pendingMarks.clear();
+    // Separate transcript entries across audio replies even when gaps < UTTERANCE_GAP_MS.
+    this.agentFragmentEndMs = null;
+    const pendingPreAudio = this.bargeInDropBuffer.splice(0).filter((entry) => entry.t >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS);
+    if (this.agentRecent.length && this.agentRecent[this.agentRecent.length - 1].replyId === 0) {
+      const last = this.agentRecent[this.agentRecent.length - 1];
+      if (!last.interrupted && last.updatedWall >= t - PRE_AUDIO_TRANSCRIPT_LEAD_MS) last.replyId = this.replySeq;
+    }
     this.replyStartWall = t;
     this.replyVoiceWall = voiceAt;
+    for (const entry of pendingPreAudio) this.appendAgentTranscriptDelta(entry.msg, entry.t, true);
     this.replyDelayIn = null;
     this.callerSpokeSinceReply = false;
     if (!spoke) return; // no caller speech since the reply before this one began
@@ -936,10 +945,11 @@ class LiveBridge {
     else if (this.replyVoicedStartPlayWall !== null) playedMs = Math.max(0, t - this.replyVoicedStartPlayWall);
     const ratio = totalMs > 0 ? Math.max(0, Math.min(1, playedMs / totalMs)) : 0;
     this.bargeInCut = { replyId: this.replySeq, dropUntilWall: t + TAIL_DROP_MAX_MS };
+    this.bargeInDropBuffer = [];
     if (!this.agentRecent.length) return;
     const last = this.agentRecent[this.agentRecent.length - 1];
     const belongsToReply = last.replyId === this.replySeq
-      || (!last.interrupted && this.replyStartWall !== null && last.updatedWall >= this.replyStartWall - PRE_AUDIO_TRANSCRIPT_LEAD_MS);
+      || (last.replyId === 0 && !last.interrupted && this.replyStartWall !== null && last.updatedWall >= this.replyStartWall - PRE_AUDIO_TRANSCRIPT_LEAD_MS);
     if (!belongsToReply || last.interrupted) return;
     const trimmed = LiveBridge.trimTextByRatio(last.text, ratio);
     if (!trimmed) this.agentRecent.pop();
@@ -1055,16 +1065,16 @@ class LiveBridge {
     return start !== null && endMs !== null && endMs !== undefined && start - endMs >= UTTERANCE_GAP_MS;
   }
 
-  static addFragment(list, endMs, msg, keep) {
+  static addFragment(list, endMs, msg, keep, forceNew = false) {
     const text = typeof msg.delta === 'string' ? msg.delta : '';
     const lastInterrupted = list.length > 0 && list[list.length - 1].interrupted === true;
     if (!text.trim()) {
       // a whitespace-only delta is the space between two words of the utterance in progress: kept, never a fragment of its own
-      if (list.length && !lastInterrupted) list[list.length - 1].text = (list[list.length - 1].text + text).slice(-CALLER_TEXT_MAX_CHARS);
+      if (list.length && !lastInterrupted && !forceNew) list[list.length - 1].text = (list[list.length - 1].text + text).slice(-CALLER_TEXT_MAX_CHARS);
       return endMs;
     }
     const start = Number.isFinite(msg.start_ms) ? msg.start_ms : null;
-    const fresh = lastInterrupted || LiveBridge.startsUtterance(list.length > 0, endMs, msg);
+    const fresh = forceNew || lastInterrupted || LiveBridge.startsUtterance(list.length > 0, endMs, msg);
     if (fresh) list.push({ text: text.slice(-CALLER_TEXT_MAX_CHARS), startMs: start });
     else list[list.length - 1].text = (list[list.length - 1].text + text).slice(-CALLER_TEXT_MAX_CHARS);
     if (list.length > keep) list.shift();
@@ -1104,18 +1114,30 @@ class LiveBridge {
     range.latestStartMs = this.callerRecent[this.callerRecent.length - 1].startMs;
   }
 
-  noteAgentText(msg) {
-    const t = this.deps.now();
-    if (this.bargeInCut && this.bargeInCut.replyId === this.replySeq && t < this.bargeInCut.dropUntilWall) {
-      return;
-    }
+  appendAgentTranscriptDelta(msg, t) {
     const prevLast = this.agentRecent.length ? this.agentRecent[this.agentRecent.length - 1] : null;
-    this.agentFragmentEndMs = LiveBridge.addFragment(this.agentRecent, this.agentFragmentEndMs, msg, AGENT_UTTERANCES_KEPT);
+    const forceNew = Boolean(
+      prevLast
+      && prevLast.replyId !== 0
+      && prevLast.replyId !== this.replySeq,
+    );
+    if ((!prevLast || forceNew) && typeof msg.delta === 'string' && !msg.delta.trim()) return;
+    this.agentFragmentEndMs = LiveBridge.addFragment(this.agentRecent, this.agentFragmentEndMs, msg, AGENT_UTTERANCES_KEPT, forceNew);
     if (this.agentRecent.length) {
       const last = this.agentRecent[this.agentRecent.length - 1];
       if (last !== prevLast || last.replyId === undefined) last.replyId = this.replySeq;
       last.updatedWall = t;
     }
+  }
+
+  noteAgentText(msg) {
+    const t = this.deps.now();
+    if (this.bargeInCut && this.bargeInCut.replyId === this.replySeq && t < this.bargeInCut.dropUntilWall) {
+      if (this.bargeInDropBuffer.length < 32) this.bargeInDropBuffer.push({ msg, t });
+      return;
+    }
+    this.bargeInDropBuffer.length = 0;
+    this.appendAgentTranscriptDelta(msg, t);
   }
 
   // A delegation's own words, bound when it ARRIVES: everything not yet bound to
