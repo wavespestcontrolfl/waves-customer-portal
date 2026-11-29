@@ -145,7 +145,7 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
       `)).toEqual(['no-blind-anthropic-content-zero']);
     });
 
-    test('allows createDeepMessage, stripThinkingBlocks, and non-Anthropic content[0]', () => {
+    test('allows createDeepMessage, stripThinkingBlocks, and non-Anthropic content[0] even when @anthropic-ai/sdk is imported', () => {
       expect(ruleIds('server/services/safe-deep.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         const { createDeepMessage } = require('./llm/deep');
@@ -166,10 +166,26 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         module.exports = run;
       `)).toEqual([]);
 
-      expect(ruleIds('server/services/non-anthropic.js', `
-        function pick(context) { return context.content[0]?.text || ''; }
-        module.exports = pick;
+      expect(ruleIds('server/services/mixed-payload.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        function readAppPayload(request) { return request.content[0]?.text || ''; }
+        async function run(client, request) {
+          const raw = await client.messages.create({ messages: [] });
+          return readAppPayload(request) + String(raw.id);
+        }
+        module.exports = run;
       `)).toEqual([]);
+    });
+
+    test('flags ledgerCall-wrapped raw Anthropic calls reading content[0].text', () => {
+      expect(ruleIds('server/services/ledger-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client, ledgerCall) {
+          const response = await ledgerCall('anthropic', 'routine', () => client.messages.create({ messages: [] }));
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -197,6 +213,19 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', ...extra });
         }
         module.exports = reg;
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-scoped-shadow.js', `
+        const cron = require('../utils/scheduled-cron');
+        function badJob() {
+          const opts = { timezone: 'UTC' };
+          cron.schedule('0 8 * * *', () => {}, opts);
+        }
+        function goodJob() {
+          const opts = { timezone: 'America/New_York' };
+          cron.schedule('0 9 * * *', () => {}, opts);
+        }
+        module.exports = { badJob, goodJob };
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
@@ -229,9 +258,10 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
       expect(hits.map((h) => h.spec)).toEqual(['@anthropic-ai/sdk', '../utils/date-only']);
     });
 
-    test('allows { virtual: true } on genuinely nonexistent modules and regular mocks on real modules', () => {
+    test('allows { virtual: true } on genuinely nonexistent relative modules even when server/ shares the basename', () => {
       const hits = checkVirtualMocksInSource(sampleTestPath, `
         jest.mock('./nonexistent-virtual-helper-xyz', () => ({}), { virtual: true });
+        jest.mock('./index.js', () => ({}), { virtual: true });
         jest.mock('@anthropic-ai/sdk', () => jest.fn());
       `);
       expect(hits).toEqual([]);

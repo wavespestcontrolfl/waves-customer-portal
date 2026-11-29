@@ -343,6 +343,39 @@ function isSafeAnthropicCall(node) {
   return false;
 }
 
+function isDirectMessagesCreate(node) {
+  const expr = unwrapAwait(node);
+  if (!expr || expr.type !== 'CallExpression') return false;
+  const callee = expr.callee;
+  if (!isNamedProp(callee, 'create')) return false;
+  return isNamedProp(callee.object, 'messages');
+}
+
+function containsDirectMessagesCreate(node) {
+  let found = false;
+  walkAst(node, (n) => {
+    if (found) return false;
+    if (isSafeAnthropicCall(n)) return false;
+    if (isDirectMessagesCreate(n)) { found = true; return false; }
+    return undefined;
+  });
+  return found;
+}
+
+function isRawAnthropicExpr(node, lookupState) {
+  const expr = unwrapAwait(node);
+  if (!expr) return false;
+  if (isSafeAnthropicCall(expr)) return false;
+  if (isDirectMessagesCreate(expr)) return true;
+  if (expr.type === 'Identifier') return lookupState(expr.name) === 'raw';
+  if (expr.type === 'CallExpression' && expr.arguments.some((arg) => (
+    (arg.type === 'ArrowFunctionExpression' || arg.type === 'FunctionExpression') && containsDirectMessagesCreate(arg.body)
+  ))) {
+    return true;
+  }
+  return false;
+}
+
 function isMemberLike(node) {
   return Boolean(node && (node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression'));
 }
@@ -364,6 +397,10 @@ function isContentZeroTextMember(node) {
 
 const FUNCTION_TYPES = new Set([
   'Program', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod',
+]);
+
+const SCOPE_TYPES = new Set([
+  ...FUNCTION_TYPES, 'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'CatchClause',
 ]);
 
 function patternIdentifiers(node, out = []) {
@@ -388,59 +425,104 @@ function bindingUpdateFromNode(node) {
   return null;
 }
 
-function isSafeReceiver(receiver, isBoundExclusivelySafe) {
-  if (isSafeAnthropicCall(receiver)) return true;
-  return receiver.type === 'Identifier' && isBoundExclusivelySafe(receiver.name);
+function collectParamContentReads(fnNode) {
+  const paramIndex = new Map();
+  (fnNode.params || []).forEach((p, idx) => {
+    if (p?.type === 'Identifier') paramIndex.set(p.name, idx);
+  });
+  if (!paramIndex.size) return [];
+  const reads = [];
+  walkAst(fnNode.body, (child) => {
+    if (FUNCTION_TYPES.has(child.type)) return false;
+    const recv = isContentZeroTextMember(child);
+    if (recv?.type === 'Identifier' && paramIndex.has(recv.name)) {
+      reads.push({ index: paramIndex.get(recv.name), line: child.loc?.start?.line || 1 });
+    }
+    return undefined;
+  });
+  return reads;
 }
 
 function checkBlindAnthropicContentZero(file, src, ast) {
-  if (!CONTENT_ZERO_PRECHECK_RX.test(src) || (!src.includes('@anthropic-ai/sdk') && !src.includes('.messages.create'))) return [];
+  if (!CONTENT_ZERO_PRECHECK_RX.test(src) || !src.includes('.messages.create')) return [];
   const lines = src.split('\n');
   if (!ast) return matchLines(src, /\.content\??\.?\[0\]\??\.text\b/);
 
   const scopeStack = [];
+  const fnParamReads = new Map();
+  const seenLines = new Set();
   const hits = [];
 
-  const markBinding = (name, kind) => {
-    const top = scopeStack[scopeStack.length - 1];
-    if (!top) return;
-    if (!top.has(name)) top.set(name, new Set());
-    top.get(name).add(kind);
+  const recordHit = (line) => {
+    if (seenLines.has(line)) return;
+    seenLines.add(line);
+    hits.push({ line, excerpt: lineExcerpt(lines, line) });
   };
 
-  const isBoundExclusivelySafe = (name) => {
+  const setBinding = (name, state, declare = false) => {
+    const scope = declare
+      ? scopeStack[scopeStack.length - 1]
+      : (scopeStack.slice().reverse().find((s) => s.has(name)) || scopeStack[scopeStack.length - 1]);
+    if (!scope) return;
+    const prev = scope.get(name);
+    if (prev === 'raw' && state !== 'safe') return;
+    scope.set(name, prev === 'raw' && state === 'safe' ? 'raw' : state);
+  };
+
+  const lookupState = (name) => {
     for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
-      if (scopeStack[i].has(name)) {
-        const kinds = scopeStack[i].get(name);
-        return kinds.has('safe') && !kinds.has('raw');
-      }
+      if (scopeStack[i].has(name)) return scopeStack[i].get(name);
     }
-    return false;
+    return 'other';
+  };
+
+  const registerHelper = (name, fnNode) => {
+    const reads = collectParamContentReads(fnNode);
+    if (reads.length) fnParamReads.set(name, reads);
+  };
+
+  const registerFunctionNode = (node) => {
+    if (node.id?.type === 'Identifier') registerHelper(node.id.name, node);
+    for (const p of node.params || []) {
+      for (const name of patternIdentifiers(p)) setBinding(name, 'other', true);
+    }
+  };
+
+  const checkHelperCalls = (node) => {
+    if (node.type !== 'CallExpression' || node.callee?.type !== 'Identifier') return;
+    const reads = fnParamReads.get(node.callee.name);
+    if (!reads) return;
+    for (const read of reads) {
+      if (isRawAnthropicExpr(node.arguments[read.index], lookupState)) recordHit(read.line);
+    }
+  };
+
+  const inspectNode = (node) => {
+    if (FUNCTION_TYPES.has(node.type)) registerFunctionNode(node);
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init && FUNCTION_TYPES.has(node.init.type)) {
+      registerHelper(node.id.name, node.init);
+    }
+    const update = bindingUpdateFromNode(node);
+    if (update) {
+      const state = isSafeAnthropicCall(update.expr)
+        ? 'safe'
+        : isRawAnthropicExpr(update.expr, lookupState) ? 'raw' : 'other';
+      setBinding(update.name, state, node.type === 'VariableDeclarator');
+    }
+    const receiver = isContentZeroTextMember(node);
+    if (receiver && isRawAnthropicExpr(receiver, lookupState)) recordHit(node.loc?.start?.line || 1);
+    checkHelperCalls(node);
   };
 
   function visitNode(node) {
-    const isFn = FUNCTION_TYPES.has(node.type);
-    if (isFn) {
-      scopeStack.push(new Map());
-      for (const param of node.params || []) {
-        for (const name of patternIdentifiers(param)) markBinding(name, 'raw');
-      }
-    }
-
-    const update = bindingUpdateFromNode(node);
-    if (update) markBinding(update.name, isSafeAnthropicCall(update.expr) ? 'safe' : 'raw');
-
-    const receiver = isContentZeroTextMember(node);
-    if (receiver && !isSafeReceiver(receiver, isBoundExclusivelySafe)) {
-      const line = node.loc?.start?.line || 1;
-      hits.push({ line, excerpt: lineExcerpt(lines, line) });
-    }
-
+    const opensScope = SCOPE_TYPES.has(node.type);
+    if (opensScope) scopeStack.push(new Map());
+    inspectNode(node);
     for (const key of Object.keys(node)) {
       if (SKIP_AST_KEYS.has(key)) continue;
       visitScoped(node[key]);
     }
-    if (isFn) scopeStack.pop();
+    if (opensScope) scopeStack.pop();
   }
 
   function visitScoped(node) {
@@ -458,36 +540,40 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
 const UNKNOWN_TZ = Symbol('unknown-tz');
 
-function resolveTimezoneValue(valNode, stringConsts) {
+function lookupScoped(stack, name) {
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    if (stack[i].has(name)) return stack[i].get(name);
+  }
+  return undefined;
+}
+
+function resolveTimezoneValue(valNode, stringStack) {
   const sVal = staticStringValue(valNode);
   if (sVal !== null) return sVal;
-  if (valNode?.type === 'Identifier' && stringConsts.has(valNode.name)) {
-    return stringConsts.get(valNode.name);
+  if (valNode?.type === 'Identifier') {
+    const found = lookupScoped(stringStack, valNode.name);
+    if (typeof found === 'string') return found;
   }
   return UNKNOWN_TZ;
 }
 
-function resolveObjectTimezone(objNode, stringConsts, objectConsts, seen = new Set()) {
+function resolveObjectTimezone(objNode, stringStack, objectStack, seen = new Set()) {
   if (!objNode || objNode.type !== 'ObjectExpression' || seen.has(objNode)) return UNKNOWN_TZ;
   seen.add(objNode);
   let tz;
   for (const prop of objNode.properties) {
     if (prop.type === 'SpreadElement') {
-      const spreadObj = prop.argument?.type === 'Identifier' ? objectConsts.get(prop.argument.name) : prop.argument;
-      const spreadTz = resolveObjectTimezone(spreadObj, stringConsts, objectConsts, seen);
+      const spreadObj = prop.argument?.type === 'Identifier' ? lookupScoped(objectStack, prop.argument.name) : prop.argument;
+      const spreadTz = resolveObjectTimezone(spreadObj, stringStack, objectStack, seen);
       if (spreadTz !== undefined) tz = spreadTz;
       continue;
     }
     if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'timezone') {
-      tz = resolveTimezoneValue(prop.value, stringConsts);
+      tz = resolveTimezoneValue(prop.value, stringStack);
     }
   }
   seen.delete(objNode);
   return tz;
-}
-
-function objectHasEtTimezone(objNode, stringConsts, objectConsts) {
-  return resolveObjectTimezone(objNode, stringConsts, objectConsts) === ET_TIMEZONE;
 }
 
 function checkCronTimezone(file, src, ast) {
@@ -496,24 +582,47 @@ function checkCronTimezone(file, src, ast) {
   if (!ast) return matchLines(src, /\bcron\.schedule\s*\(/);
 
   const cronNames = new Set(['cron']);
-  const stringConsts = new Map();
-  const objectConsts = new Map();
+  const stringStack = [];
+  const objectStack = [];
+  const hits = [];
 
-  walkAst(ast, (node) => {
+  const bindInCurrentScope = (name, initNode, isConst) => {
+    const sTop = stringStack[stringStack.length - 1];
+    const oTop = objectStack[objectStack.length - 1];
+    const sVal = isConst ? staticStringValue(initNode) : null;
+    sTop.set(name, sVal !== null ? sVal : UNKNOWN_TZ);
+    oTop.set(name, isConst && initNode?.type === 'ObjectExpression' ? initNode : null);
+  };
+
+  const invalidateBinding = (name) => {
+    for (let i = stringStack.length - 1; i >= 0; i -= 1) {
+      if (stringStack[i].has(name)) { stringStack[i].set(name, UNKNOWN_TZ); break; }
+    }
+    for (let i = objectStack.length - 1; i >= 0; i -= 1) {
+      if (objectStack[i].has(name)) { objectStack[i].set(name, null); break; }
+    }
+  };
+
+  function recordDeclarations(node) {
     if (node.type === 'ImportDeclaration' && CRON_MODULE_SPEC_RX.test(node.source?.value || '')) {
       for (const s of node.specifiers) {
         if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') cronNames.add(s.local.name);
       }
     }
-    if (node.type !== 'VariableDeclarator' || node.id?.type !== 'Identifier' || !node.init) return;
-    if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(node.init) || '')) cronNames.add(node.id.name);
-    const sVal = staticStringValue(node.init);
-    if (sVal !== null) stringConsts.set(node.id.name, sVal);
-    if (node.init.type === 'ObjectExpression') objectConsts.set(node.id.name, node.init);
-  });
+    if (node.type === 'VariableDeclaration') {
+      const isConst = node.kind === 'const';
+      for (const decl of node.declarations) {
+        if (decl.id?.type !== 'Identifier') continue;
+        if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(decl.init) || '')) cronNames.add(decl.id.name);
+        bindInCurrentScope(decl.id.name, decl.init, isConst);
+      }
+    }
+    if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier') {
+      invalidateBinding(node.left.name);
+    }
+  }
 
-  const hits = [];
-  walkAst(ast, (node) => {
+  function checkCall(node) {
     if (node.type !== 'CallExpression') return;
     const callee = node.callee;
     if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'schedule') return;
@@ -522,12 +631,46 @@ function checkCronTimezone(file, src, ast) {
     if (!isCronObj) return;
 
     const opts = node.arguments[2];
-    const resolvedOpts = opts?.type === 'Identifier' ? objectConsts.get(opts.name) : opts;
-    if (!objectHasEtTimezone(resolvedOpts, stringConsts, objectConsts)) {
+    const resolvedOpts = opts?.type === 'Identifier' ? lookupScoped(objectStack, opts.name) : opts;
+    if (resolveObjectTimezone(resolvedOpts, stringStack, objectStack) !== ET_TIMEZONE) {
       const line = node.loc?.start?.line || 1;
       hits.push({ line, excerpt: lineExcerpt(lines, line) });
     }
-  });
+  }
+
+  function visitNode(node) {
+    const opensScope = SCOPE_TYPES.has(node.type);
+    if (opensScope) {
+      stringStack.push(new Map());
+      objectStack.push(new Map());
+    }
+    if (FUNCTION_TYPES.has(node.type)) {
+      for (const p of node.params || []) {
+        for (const name of patternIdentifiers(p)) bindInCurrentScope(name, null, false);
+      }
+    }
+    recordDeclarations(node);
+    checkCall(node);
+    for (const key of Object.keys(node)) {
+      if (SKIP_AST_KEYS.has(key)) continue;
+      visitScoped(node[key]);
+    }
+    if (opensScope) {
+      stringStack.pop();
+      objectStack.pop();
+    }
+  }
+
+  function visitScoped(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const child of node) visitScoped(child);
+      return;
+    }
+    visitNode(node);
+  }
+
+  visitScoped(ast.program);
   return hits;
 }
 
@@ -544,7 +687,10 @@ function hasTruthyVirtualOption(optsNode) {
 }
 
 function moduleExistsOnDisk(spec, fromFile) {
-  const searchPaths = [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT];
+  const isRelative = spec.startsWith('./') || spec.startsWith('../') || spec === '.' || spec === '..';
+  const searchPaths = isRelative
+    ? [path.dirname(fromFile)]
+    : [path.dirname(fromFile), path.join(ROOT, 'server'), ROOT];
   try {
     require.resolve(spec, { paths: searchPaths });
     return true;
