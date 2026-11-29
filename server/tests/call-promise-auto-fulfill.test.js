@@ -463,6 +463,71 @@ describe('processCallPromiseAutoFulfillBatch', () => {
     expect(r2).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
     expect(sendConf).not.toHaveBeenCalled();
     expect(expiredMock.inserts).toHaveLength(0);
+
+    // Same-day visit whose window_start (08:00 ET = 13:00Z) has already passed at now = 19:00Z
+    const afternoonNow = new Date('2026-11-29T19:00:00Z');
+    const pastStartMock = makeMockDb({
+      candidates: [baseRow()],
+      upcomingVisits: [{
+        id: 'visit-morning-missed', scheduled_date: '2026-11-29', window_start: '08:00:00', service_type: 'Pest',
+      }],
+    });
+    const r3 = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: pastStartMock.dbFn, now: afternoonNow, sendConfirmationEmail: sendConf,
+    }));
+    expect(r3).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0 });
+    expect(sendConf).not.toHaveBeenCalled();
+    expect(pastStartMock.inserts).toHaveLength(0);
+  });
+
+  test('passes direction and bridged_at into callEndedAt so mid-call email is NOT miscounted as alreadyFulfilled', async () => {
+    const endSpy = jest.spyOn(callCommitments, 'callEndedAt');
+    try {
+      const { dbFn, wherePredicates } = makeMockDb({
+        candidates: [baseRow({
+          call_direction: 'inbound',
+          call_created_at: '2026-11-28T19:50:00Z',
+          call_bridged_at: '2026-11-28T19:51:00Z',
+          call_duration_seconds: 300,
+        })],
+        emailProofSequence: [null],
+      });
+      await withGate('true', () => processCallPromiseAutoFulfillBatch({ database: dbFn, now: NOW }));
+      expect(endSpy).toHaveBeenCalledWith(expect.objectContaining({
+        direction: 'inbound',
+        bridged_at: '2026-11-28T19:51:00Z',
+        duration_seconds: 300,
+      }));
+      const afterPred = wherePredicates.find((p) => p.table === 'email_messages' && p.col === 'sent_at' && p.op === '>');
+      expect(afterPred.val.toISOString()).toBe('2026-11-28T19:56:00.000Z');
+    } finally {
+      endSpy.mockRestore();
+    }
+  });
+
+  test('honors appointment_confirmation / email_enabled opt-out before claiming or sending confirmation', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const spy = jest.spyOn(reminders, 'getReminderPrefs').mockResolvedValue({
+      unavailable: false,
+      emailEnabled: true,
+      appointmentConfirmation: false,
+    });
+    try {
+      const { dbFn, inserts } = makeMockDb({
+        candidates: [baseRow()],
+        emailProofSequence: [null],
+        upcomingVisits: [{ id: 'visit-optout', scheduled_date: '2026-12-03', window_start: '10:00:00', service_type: 'Pest' }],
+      });
+      const sendConf = jest.fn();
+      const res = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+        database: dbFn, now: NOW, sendConfirmationEmail: sendConf,
+      }));
+      expect(res).toMatchObject({ scanned: 1, skipped: 1, fulfilled: 0, failed: 0 });
+      expect(sendConf).not.toHaveBeenCalled();
+      expect(inserts).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('fulfills unique non-WDO non-lawn service report via email with fresh PDF & call-scoped key suffix', async () => {

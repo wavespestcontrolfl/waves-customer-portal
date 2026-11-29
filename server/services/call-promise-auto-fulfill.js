@@ -182,6 +182,8 @@ function callEvidenceBounds(row) {
   const baseAfter = (typeof callCommitments.callEndedAt === 'function'
     ? callCommitments.callEndedAt({
       created_at: row.call_created_at || row.created_at,
+      bridged_at: row.call_bridged_at,
+      direction: row.call_direction,
       duration_seconds: row.call_duration_seconds,
     })
     : null) || fallback;
@@ -220,7 +222,9 @@ async function resolveUnambiguousAppointmentVisit(database, customerId, now) {
   const visit = upcoming[0];
   const { composeScheduledApptTime } = require('./appointment-reminders');
   const appointmentTime = composeScheduledApptTime(visit);
-  return appointmentTime ? { visit, appointmentTime } : null;
+  if (!appointmentTime || Number.isNaN(appointmentTime.getTime())) return null;
+  if (!(now instanceof Date) || appointmentTime.getTime() <= now.getTime()) return null;
+  return { visit, appointmentTime };
 }
 
 async function resolveUnambiguousCompletedReport(database, customerId, now) {
@@ -289,6 +293,14 @@ async function defaultResolveAppointmentDayOnly({ database, customerId, schedule
       .catch(() => null),
   ]);
   if (prefs?.unavailable) return { dayOnly: false, held: true, reason: 'preferences_unavailable' };
+  if (prefs?.emailEnabled === false || prefs?.appointmentConfirmation === false) {
+    return {
+      dayOnly: false,
+      held: false,
+      optedOut: true,
+      reason: prefs?.emailEnabled === false ? 'email_disabled' : 'appointment_confirmation_disabled',
+    };
+  }
   const dayOnly = await reminders.confirmationDayOnly(reminderRow, { scheduledServiceId, apptTime: appointmentTime, prefs });
   return { dayOnly: Boolean(dayOnly), held: false };
 }
@@ -326,7 +338,8 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
       'cc.channel', 'cc.evidence', 'cc.due_at', 'cc.due_type', 'cc.created_at',
       database.raw('cc.created_at::text AS created_at_exact'),
       'cl.customer_id', 'cl.direction as call_direction', 'cl.from_phone', 'cl.to_phone',
-      'cl.created_at as call_created_at', 'cl.duration_seconds as call_duration_seconds',
+      'cl.created_at as call_created_at', 'cl.bridged_at as call_bridged_at',
+      'cl.duration_seconds as call_duration_seconds',
       'cu.email as customer_email', 'cu.phone as customer_phone',
       'cu.active as customer_active', 'cu.pipeline_stage as customer_pipeline_stage',
     );
@@ -432,9 +445,9 @@ async function fulfillSingleCallPromise({
   if (!target) { results.skipped += 1; return false; }
 
   const dayDecision = await resolveDeliveryDayOnly({ row, target, database, resolveDayOnly });
-  if (dayDecision?.held) {
+  if (dayDecision?.held || dayDecision?.optedOut) {
     results.skipped += 1;
-    logger.info(`[call-promise-auto-fulfill] ${row.kind} held (${dayDecision.reason || 'day_only_hold'}) for commitment ${row.id} — left eligible for retry`);
+    logger.info(`[call-promise-auto-fulfill] ${row.kind} skipped (${dayDecision.reason || 'preference_or_hold'}) for commitment ${row.id}`);
     return false;
   }
 
