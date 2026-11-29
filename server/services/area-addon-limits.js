@@ -441,12 +441,18 @@ function soldAddOnKeys(estimateData, options = {}) {
   if (require('./pricing-engine/v1-legacy-mapper').estimateDataCarriesAreaAddOns(estimateData, options)) {
     keys.push(...storedAreaAddOnRows(estimateData, options).filter(isSoldAddOnRow).map((row) => row.addOnKey));
   }
-  const oneTimeRows = [
-    ...(estimateData?.result?.oneTime?.items || []),
-    ...(estimateData?.result?.oneTime?.specItems || []),
-    ...(estimateData?.engineResult?.lineItems || []),
-  ];
-  if (oneTimeRows.some((r) => r && r.service === 'area_addon_fire_ant_yard' && !r.quoteRequired && !r.requiresCustomQuote && Number(r.price) > 0)) {
+  const container = require('./estimate-result-container');
+  const authRows = container.proposalIsAuthoritative(estimateData)
+    ? (Array.isArray(estimateData?.proposal?.lineItems) ? estimateData.proposal.lineItems : [])
+    : (() => {
+      const auth = container.authoritativeEstimateResult(estimateData, options) || {};
+      return [
+        ...(auth?.oneTime?.items || []),
+        ...(auth?.oneTime?.specItems || []),
+        ...(auth?.lineItems || []),
+      ];
+    })();
+  if (authRows.some((r) => r && (r.service === 'area_addon_fire_ant_yard' || r.serviceKey === 'area_addon_fire_ant_yard') && !r.quoteRequired && !r.requiresCustomQuote && Number(r.price ?? r.amount) > 0)) {
     keys.push('fire_ant_yard');
   }
   return [...new Set(keys)];
