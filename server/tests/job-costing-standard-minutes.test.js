@@ -204,7 +204,9 @@ describe('standard job costing', () => {
 
     test('unstandardized variable-duration jobs keep their measured time', async () => {
       for (const name of [
-        'Rodent Control Service', 'Rodent Pest Control', 'Termite Inspection', 'Termite Bait Station Inspection', 'Pest Control Inspection',
+        'Rodent Control Service', 'Rodent Pest Control', 'Rodent Trapping & Sanitation Service',
+        'Rodent Sanitation', 'Attic Sanitation', 'Rodent Trapping & Attic Cleanup',
+        'Termite Inspection', 'Termite Bait Station Inspection', 'Pest Control Inspection',
         'WDO Renewal', 'Bed Bug Treatment', 'Wildlife Exclusion', 'Rodent Exclusion',
         'Termite Bait System Installation', 'Mosquito Misting System Installation',
         'Termite Liquid Trenching', 'Bora-Care Treatment', 'Pre-Slab Termiticide',

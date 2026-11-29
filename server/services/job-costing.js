@@ -108,7 +108,7 @@ const JOB_COST_STANDARD = Object.freeze({
     Object.freeze({ pattern: /lawn care/i, minutes: 20 }),
     Object.freeze({ pattern: /pest control/i, minutes: 25 }),
   ]),
-  excluded: /bed ?bug|\bexclusion\b|\binstall(?:ation)?\b|trench|bora[- ]?care|pre[- ]?slab/i,
+  excluded: /bed ?bug|\bexclusion\b|\bsanitation\b|\battic\b|\bcleanup\b|rodent.*cleanout|\binstall(?:ation)?\b|trench|bora[- ]?care|pre[- ]?slab/i,
   coreExcluded: /cockroach|roach|rodent|termite|mosquito|bed ?bug|flea|wasp|bee|wildlife|exclusion|inspection/i,
   staleSpanMinutes: 480,
   defaultDriveMinutes: 20,

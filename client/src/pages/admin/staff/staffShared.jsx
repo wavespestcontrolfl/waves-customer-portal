@@ -22,7 +22,6 @@ export const D = {
 export const MONO = "'JetBrains Mono', monospace";
 // Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
 export const DEFAULT_LABOR_RATE = 35;
-export const LABOR_RATE = DEFAULT_LABOR_RATE;
 
 // Paid minutes are shift minutes less the day's stored unpaid meal. Waves takes
 // no unpaid lunch (owner 2026-11-22), so the stored meal is 0 and every figure
