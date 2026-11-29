@@ -6,6 +6,7 @@ const ORIGINAL_ENV = {
   OPENAI_API_KEY: process.env.OPENAI_API_KEY,
   GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY,
   OPENAI_MODEL: process.env.OPENAI_MODEL,
+  GATE_PROPERTY_SOLAR_STREETVIEW: process.env.GATE_PROPERTY_SOLAR_STREETVIEW,
 };
 process.env.GEMINI_API_KEY = 'test-gemini-key';
 process.env.OPENAI_API_KEY = 'test-openai-key';
@@ -24,6 +25,7 @@ jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({
 
 const satelliteAnalyzer = require('../services/satellite-analyzer');
 const { isValidSatelliteAnalysis, normalizeSatelliteAnalysis } = satelliteAnalyzer;
+const { _resetMonthlyCounters } = require('../services/solar-streetview');
 
 const FULL_ANALYSIS = {
   lot_sqft: 8000, lawn_sqft: 4000, house_footprint_sqft: 2000, bed_area_sqft: 400, driveway_sqft: 600,
@@ -88,6 +90,8 @@ function providerCalls(fragment) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  delete process.env.GATE_PROPERTY_SOLAR_STREETVIEW;
+  _resetMonthlyCounters();
 });
 
 afterAll(() => {
@@ -201,5 +205,112 @@ describe('analyze() — Gemini → OpenAI Sol ladder', () => {
     expect(providerCalls('generativelanguage.googleapis.com')).toHaveLength(1);
     expect(providerCalls('api.openai.com')).toHaveLength(1);
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('analyze() — GATE_PROPERTY_SOLAR_STREETVIEW enrichment', () => {
+  it('stays 100% satellite-only when GATE_PROPERTY_SOLAR_STREETVIEW is off', async () => {
+    mockFetchRouting({ gemini: FULL_ANALYSIS });
+
+    const result = await satelliteAnalyzer.analyze('123 Test St', 27.0, -82.5);
+
+    expect(result.source).toBe('gemini');
+    expect(result).not.toHaveProperty('solar_roof_sqft');
+    expect(result).not.toHaveProperty('street_view_available');
+    expect(providerCalls('solar.googleapis.com')).toHaveLength(0);
+    expect(providerCalls('/streetview')).toHaveLength(0);
+  });
+
+  it('fetches Solar + Street View in parallel and passes the front-of-house photo to vision when gate is live', async () => {
+    process.env.GATE_PROPERTY_SOLAR_STREETVIEW = 'true';
+    const fakeStreetView = Buffer.from('street-view-jpeg');
+    global.fetch = jest.fn((url) => {
+      const target = String(url);
+      if (target.includes('staticmap')) return Promise.resolve(imageResponse());
+      if (target.includes('solar.googleapis.com')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            imageryDate: { year: 2025, month: 6, day: 12 },
+            solarPotential: {
+              wholeRoofStats: { areaMeters2: 200 },
+              roofSegmentStats: [{}, {}, {}],
+              maxSunshineHoursPerYear: 1810,
+            },
+          }),
+        });
+      }
+      if (target.includes('/streetview/metadata')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'OK', pano_id: 'pano-1', date: '2025-05' }),
+        });
+      }
+      if (target.includes('/maps/api/streetview?')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'image/jpeg' },
+          arrayBuffer: async () => fakeStreetView.buffer.slice(fakeStreetView.byteOffset, fakeStreetView.byteOffset + fakeStreetView.byteLength),
+        });
+      }
+      if (target.includes('generativelanguage.googleapis.com')) {
+        return Promise.resolve(geminiResponse(FULL_ANALYSIS));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const result = await satelliteAnalyzer.analyze('123 Test St', 27.0, -82.5);
+
+    expect(result.source).toBe('gemini');
+    expect(result.solar_roof_sqft).toBe(2153);
+    expect(result.solar_roof_segment_count).toBe(3);
+    expect(result.solar_sunshine_hours).toBe(1810);
+    expect(result.solar_imagery_date).toBe('2025-06-12');
+    expect(result.street_view_available).toBe(true);
+
+    const geminiCalls = providerCalls('generativelanguage.googleapis.com');
+    expect(geminiCalls).toHaveLength(1);
+    const body = JSON.parse(geminiCalls[0][1].body);
+    const inlineImages = body.contents[0].parts.filter((part) => part.inline_data);
+    expect(inlineImages).toEqual([
+      { inline_data: { mime_type: 'image/png', data: expect.any(String) } },
+      { inline_data: { mime_type: 'image/png', data: expect.any(String) } },
+      { inline_data: { mime_type: 'image/jpeg', data: fakeStreetView.toString('base64') } },
+    ]);
+    const textPart = body.contents[0].parts.find((part) => typeof part.text === 'string');
+    expect(textPart.text).toContain('Street View');
+    expect(textPart.text).toContain('2153 sqft');
+    expect(body.generationConfig.response_json_schema).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      required: expect.arrayContaining(['lot_sqft', 'notes']),
+    });
+  });
+
+  it('degrades cleanly when gate is live but Solar 404s and Street View has no coverage', async () => {
+    process.env.GATE_PROPERTY_SOLAR_STREETVIEW = 'true';
+    global.fetch = jest.fn((url) => {
+      const target = String(url);
+      if (target.includes('staticmap')) return Promise.resolve(imageResponse());
+      if (target.includes('solar.googleapis.com')) return Promise.resolve({ ok: false, status: 404 });
+      if (target.includes('/streetview/metadata')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ status: 'ZERO_RESULTS' }) });
+      }
+      if (target.includes('generativelanguage.googleapis.com')) {
+        return Promise.resolve(geminiResponse(FULL_ANALYSIS));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const result = await satelliteAnalyzer.analyze('123 Test St', 27.0, -82.5);
+
+    expect(result.source).toBe('gemini');
+    expect(result.solar_roof_sqft).toBeNull();
+    expect(result.solar_sunshine_hours).toBeNull();
+    expect(result.street_view_available).toBe(false);
+    expect(providerCalls('/maps/api/streetview?')).toHaveLength(0);
   });
 });

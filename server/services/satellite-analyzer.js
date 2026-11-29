@@ -12,7 +12,9 @@
 
 const logger = require('./logger');
 const MODELS = require('../config/models');
+const featureGates = require('../config/feature-gates');
 const { dispatchWithFallback } = require('./llm/call');
+const { fetchSolarBuildingInsights, fetchStreetViewContext } = require('./solar-streetview');
 
 const GOOGLE_KEY = process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY || '';
 
@@ -132,6 +134,72 @@ function isValidSatelliteAnalysis(parsed) {
   return true;
 }
 
+function buildVisionPrompt(solar, hasStreetView) {
+  const extras = [];
+  if (hasStreetView) {
+    extras.push('An additional front-of-house Street View photo is provided alongside the aerial images. Use it to observe 1-story vs 2-story eaves, front hedges, fence gates, and curb access, and include those observations in "notes".');
+  }
+  if (solar?.buildingFootprintSqft) {
+    extras.push(`Google Solar API measured the building roof footprint at approximately ${solar.buildingFootprintSqft} sqft (use as a deterministic reference for "house_footprint_sqft" when consistent with the aerial view).`);
+  }
+  return extras.length ? `${VISION_PROMPT}\n\n${extras.join('\n')}` : VISION_PROMPT;
+}
+
+async function fetchSolarStreetviewEnrichment(lat, lng) {
+  const [solar, streetView] = await Promise.all([
+    fetchSolarBuildingInsights(lat, lng).catch(() => null),
+    fetchStreetViewContext(lat, lng).catch(() => null),
+  ]);
+  return { solar, streetView };
+}
+
+function buildVisionInputs(imageBase64s, enrichment) {
+  const hasStreetView = Boolean(enrichment?.streetView?.imageBase64);
+  const images = imageBase64s.map((data) => ({ data, mimeType: 'image/png' }));
+  if (hasStreetView) {
+    images.push({
+      data: enrichment.streetView.imageBase64,
+      mimeType: enrichment.streetView.mimeType || 'image/jpeg',
+    });
+  }
+  const promptText = enrichment ? buildVisionPrompt(enrichment.solar, hasStreetView) : VISION_PROMPT;
+  return { images, promptText, hasStreetView };
+}
+
+function buildEnrichmentMetadata(solarStreetviewLive, enrichment, hasStreetView) {
+  if (!solarStreetviewLive) return {};
+  return {
+    solar_roof_sqft: enrichment?.solar?.buildingFootprintSqft ?? null,
+    solar_roof_segment_count: enrichment?.solar?.roofSegmentCount ?? null,
+    solar_sunshine_hours: enrichment?.solar?.maxSunshineHoursPerYear ?? null,
+    solar_imagery_date: enrichment?.solar?.imageryDate ?? null,
+    street_view_available: hasStreetView,
+  };
+}
+
+function buildProviderStatus(outcome) {
+  const providerStatus = {};
+  const configured = {
+    gemini: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
+    openai: !!process.env.OPENAI_API_KEY,
+  };
+  for (const failure of outcome.failures || []) {
+    if (failure.provider !== 'gemini' && failure.provider !== 'openai') continue;
+    if (failure.reason === 'timeout_budget_exhausted') continue;
+    providerStatus[failure.provider] = {
+      configured: configured[failure.provider],
+      available: false,
+    };
+  }
+  if (outcome.ok) {
+    providerStatus[outcome.provider] = {
+      configured: configured[outcome.provider],
+      available: true,
+    };
+  }
+  return providerStatus;
+}
+
 class SatelliteAnalyzer {
 
   /** Analyze a property with Gemini, falling back to OpenAI Sol on a miss. */
@@ -159,9 +227,13 @@ class SatelliteAnalyzer {
       return { error: 'Could not fetch satellite image', imageUrl, microCloseUrl };
     }
 
+    const solarStreetviewLive = featureGates.isPropertySolarStreetviewLive?.() === true;
+    const enrichment = solarStreetviewLive ? await fetchSolarStreetviewEnrichment(lat, lng) : null;
+    const { images, promptText, hasStreetView } = buildVisionInputs(imageBase64s, enrichment);
+
     const outcome = await dispatchWithFallback(MODELS.TEXT_POLICIES.estimateVision, {
-      text: VISION_PROMPT,
-      images: imageBase64s.map((data) => ({ data, mimeType: 'image/png' })),
+      text: promptText,
+      images,
       jsonMode: true,
       jsonSchema: SATELLITE_ANALYSIS_SCHEMA,
       maxTokens: 2048,
@@ -175,32 +247,14 @@ class SatelliteAnalyzer {
       },
     });
 
-    const providerStatus = {};
-    const configured = {
-      gemini: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
-      openai: !!process.env.OPENAI_API_KEY,
-    };
-    for (const failure of outcome.failures || []) {
-      if (failure.provider !== 'gemini' && failure.provider !== 'openai') continue;
-      if (failure.reason === 'timeout_budget_exhausted') continue;
-      providerStatus[failure.provider] = {
-        configured: configured[failure.provider],
-        available: false,
-      };
-    }
-    if (outcome.ok) {
-      providerStatus[outcome.provider] = {
-        configured: configured[outcome.provider],
-        available: true,
-      };
-    }
-
+    const providerStatus = buildProviderStatus(outcome);
     if (!outcome.ok) {
       return { error: 'All vision models failed', imageUrl, microCloseUrl, providerStatus };
     }
 
     const analysis = outcome.json;
     const merged = this.mergeResults([{ provider: outcome.provider, analysis }]);
+    const enrichmentMeta = buildEnrichmentMetadata(solarStreetviewLive, enrichment, hasStreetView);
 
     // A rung the ladder never reached gets no providerStatus entry at all:
     // the estimate pages warn on `configured === false` OR `available === false`
@@ -208,6 +262,7 @@ class SatelliteAnalyzer {
     // a real miss.
     return {
       ...merged,
+      ...enrichmentMeta,
       imageUrl,
       microCloseUrl,
       lat, lng,

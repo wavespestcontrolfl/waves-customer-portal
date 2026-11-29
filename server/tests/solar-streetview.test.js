@@ -1,0 +1,235 @@
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+  debug: jest.fn(),
+}));
+
+const {
+  SQFT_PER_SQM,
+  DEFAULT_SOLAR_MONTHLY_CAP,
+  DEFAULT_STREETVIEW_MONTHLY_CAP,
+  fetchSolarBuildingInsights,
+  fetchStreetViewContext,
+  getMonthlyUsage,
+  _resetMonthlyCounters,
+} = require('../services/solar-streetview');
+
+const ORIGINAL_ENV = {
+  GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY,
+  GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  _resetMonthlyCounters();
+  process.env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
+  delete process.env.GOOGLE_API_KEY;
+});
+
+afterAll(() => {
+  for (const [key, value] of Object.entries(ORIGINAL_ENV)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+describe('fetchSolarBuildingInsights', () => {
+  it('extracts deterministic roof footprint (m2 -> sqft), segments, sunshine hours, and imagery date', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        imageryDate: { year: 2025, month: 4, day: 9 },
+        solarPotential: {
+          wholeRoofStats: { areaMeters2: 200 },
+          buildingStats: { areaMeters2: 180 },
+          roofSegmentStats: [{}, {}, {}, {}],
+          maxSunshineHoursPerYear: 1742.6,
+        },
+      }),
+    });
+
+    const result = await fetchSolarBuildingInsights(27.3364, -82.5307);
+
+    expect(result).toEqual({
+      buildingFootprintSqft: Math.round(200 * SQFT_PER_SQM),
+      roofSegmentCount: 4,
+      maxSunshineHoursPerYear: 1743,
+      imageryDate: '2025-04-09',
+    });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const calledUrl = String(global.fetch.mock.calls[0][0]);
+    expect(calledUrl).toContain('https://solar.googleapis.com/v1/buildingInsights:findClosest');
+    expect(calledUrl).toContain('location.latitude=27.3364');
+    expect(calledUrl).toContain('location.longitude=-82.5307');
+    expect(calledUrl).toContain('requiredQuality=MEDIUM');
+    expect(getMonthlyUsage().solar).toBe(1);
+  });
+
+  it('falls back to buildingStats.areaMeters2 when wholeRoofStats.areaMeters2 is absent', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        solarPotential: {
+          buildingStats: { areaMeters2: 150 },
+          roofSegmentStats: [{}, {}],
+          maxSunshineHoursPerYear: 1600,
+        },
+      }),
+    });
+
+    const result = await fetchSolarBuildingInsights(27.3364, -82.5307);
+
+    expect(result).toEqual({
+      buildingFootprintSqft: Math.round(150 * SQFT_PER_SQM),
+      roofSegmentCount: 2,
+      maxSunshineHoursPerYear: 1600,
+      imageryDate: null,
+    });
+  });
+
+  it('returns null gracefully on 404, 403, or network errors without throwing', async () => {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce({ ok: false, status: 403 })
+      .mockRejectedValueOnce(new Error('network timeout'));
+
+    expect(await fetchSolarBuildingInsights(27.3, -82.5)).toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5)).toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5)).toBeNull();
+  });
+
+  it('enforces the free-tier monthly safety cap and resets on a new month', async () => {
+    expect(DEFAULT_SOLAR_MONTHLY_CAP).toBeLessThan(10000);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        solarPotential: { wholeRoofStats: { areaMeters2: 100 } },
+      }),
+    });
+
+    const nov = new Date('2026-11-15T12:00:00Z');
+    const dec = new Date('2026-12-01T00:05:00Z');
+
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: nov })).not.toBeNull();
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: nov })).not.toBeNull();
+    // 3rd call in November is blocked before fetch
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: nov })).toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+
+    // Month rollover resets the counter
+    expect(await fetchSolarBuildingInsights(27.3, -82.5, { monthlyCap: 2, now: dec })).not.toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    expect(getMonthlyUsage(dec).solar).toBe(1);
+  });
+
+  it('returns null without calling fetch when coordinates or API key are missing', async () => {
+    global.fetch = jest.fn();
+    expect(await fetchSolarBuildingInsights(null, -82.5)).toBeNull();
+    expect(await fetchSolarBuildingInsights(95, -82.5)).toBeNull();
+
+    delete process.env.GOOGLE_MAPS_API_KEY;
+    expect(await fetchSolarBuildingInsights(27.3, -82.5)).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('fetchStreetViewContext', () => {
+  it('calls free metadata first and fetches front-of-house image only when status is OK', async () => {
+    const fakeJpeg = Buffer.from('fake-jpeg-bytes');
+    global.fetch = jest.fn((url) => {
+      const target = String(url);
+      if (target.includes('/streetview/metadata')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'OK', pano_id: 'pano-123', date: '2025-02' }),
+        });
+      }
+      if (target.includes('/maps/api/streetview?')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'image/jpeg' },
+          arrayBuffer: async () => fakeJpeg.buffer.slice(fakeJpeg.byteOffset, fakeJpeg.byteOffset + fakeJpeg.byteLength),
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${target}`));
+    });
+
+    const result = await fetchStreetViewContext(27.3364, -82.5307);
+
+    expect(result).toEqual({
+      imageBase64: fakeJpeg.toString('base64'),
+      mimeType: 'image/jpeg',
+      panoId: 'pano-123',
+      captureDate: '2025-02',
+    });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(String(global.fetch.mock.calls[0][0])).toContain('/maps/api/streetview/metadata?');
+    const imgUrl = String(global.fetch.mock.calls[1][0]);
+    expect(imgUrl).toContain('/maps/api/streetview?');
+    expect(imgUrl).toContain('size=640x480');
+    expect(imgUrl).toContain('fov=80');
+    expect(imgUrl).toContain('pitch=5');
+    expect(getMonthlyUsage().streetView).toBe(1);
+  });
+
+  it('skips the paid image fetch and does not burn monthly quota when metadata is not OK', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'ZERO_RESULTS' }),
+    });
+
+    const result = await fetchStreetViewContext(27.3364, -82.5307);
+
+    expect(result).toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(String(global.fetch.mock.calls[0][0])).toContain('/maps/api/streetview/metadata?');
+    expect(getMonthlyUsage().streetView).toBe(0);
+  });
+
+  it('returns null gracefully on 403/404 metadata or image failures', async () => {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({ ok: false, status: 403 })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'OK', pano_id: 'p1' }),
+      })
+      .mockResolvedValueOnce({ ok: false, status: 404 });
+
+    expect(await fetchStreetViewContext(27.3, -82.5)).toBeNull();
+    expect(await fetchStreetViewContext(27.3, -82.5)).toBeNull();
+  });
+
+  it('enforces the Street View Static monthly safety cap before fetching the paid image', async () => {
+    expect(DEFAULT_STREETVIEW_MONTHLY_CAP).toBeLessThan(10000);
+    const fakeJpeg = Buffer.from('img');
+    global.fetch = jest.fn((url) => {
+      if (String(url).includes('/streetview/metadata')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'OK', pano_id: 'p1' }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => fakeJpeg.buffer.slice(fakeJpeg.byteOffset, fakeJpeg.byteOffset + fakeJpeg.byteLength),
+      });
+    });
+
+    expect(await fetchStreetViewContext(27.3, -82.5, { monthlyCap: 1 })).not.toBeNull();
+    // Second call runs free metadata, then stops before paid image fetch
+    expect(await fetchStreetViewContext(27.3, -82.5, { monthlyCap: 1 })).toBeNull();
+    const imageCalls = global.fetch.mock.calls.filter(([u]) => String(u).includes('/maps/api/streetview?'));
+    expect(imageCalls).toHaveLength(1);
+  });
+});
