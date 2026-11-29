@@ -207,9 +207,7 @@ function evaluateAutoSendRung({ judge = {}, suggest = {}, thresholds = THRESHOLD
   // Mixed-signal guard (Codex P1): never allow one passing source to promote
   // when the OTHER sufficiently sampled source is already below the 90%
   // retention floor (which would immediately block send-time retention).
-  const retain = thresholds.autoSendRetention || THRESHOLDS.autoSendRetention;
-  const mixedRegressions = collectRetentionRegressions({ judge, suggest, retain, s: t });
-  if (mixedRegressions.length) blockers.push(...mixedRegressions);
+  blockers.push(...collectRetentionRegressions({ judge, suggest, retain: thresholds.autoSendRetention, s: t }));
 
   const pathBasis = humanPathClear ? 'human_outcomes' : (judgePathClear ? 'judge_graded' : null);
   if (!pathBasis) blockers.push(...humanBlockers, ...judgeBlockers);
@@ -499,8 +497,7 @@ function collectRetentionRegressions({ judge = {}, suggest = {}, retain = THRESH
   ];
 }
 
-function currentCohortKey() {
-  const versions = resolveCohortVersions();
+function cohortKeyFrom(versions) {
   return Array.isArray(versions) ? versions.join(',') : 'all_live';
 }
 
@@ -520,20 +517,42 @@ async function cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin, dbi = 
   }
 }
 
-function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHOLDS, judgeAvailable = true } = {}) {
+async function recordCohortQualification({ intent, cohortKey, voiceProfilePin, dbi = db } = {}) {
+  try {
+    await dbi('activity_log').insert({
+      admin_user_id: null,
+      action: 'sms_intent_mode_changed',
+      description: `SMS intent "${intent}" cohort qualified at 95%: ${cohortKey}`,
+      metadata: JSON.stringify({
+        source: 'sms_graduation_cohort_qualified',
+        intent,
+        old_mode: 'auto_send',
+        new_mode: 'auto_send',
+        qualified_cohort: cohortKey,
+        qualified_voice_profile: voiceProfilePin == null ? '__none__' : String(voiceProfilePin),
+      }),
+    });
+  } catch (err) {
+    logger.warn(`[sms-graduation] could not record cohort qualification (${intent}): ${err.message}`);
+  }
+}
+
+function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHOLDS, judgeAvailable = true, cohortQualified = true } = {}) {
   const retain = thresholds.autoSendRetention || THRESHOLDS.autoSendRetention;
   const s = thresholds.suggestToAutosend;
-  const retentionThresholds = {
-    ...thresholds,
-    suggestToAutosend: {
-      ...s,
-      minAcceptedRate: retain.minAcceptedRate,
-      maxCorrectedRate: retain.maxCorrectedRate,
-      minGradedAcceptedRate: retain.minAcceptedRate,
-      maxGradedCorrectedRate: retain.maxCorrectedRate,
-    },
-  };
-  const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, thresholds: retentionThresholds, judgeAvailable });
+  const effectiveThresholds = cohortQualified
+    ? {
+        ...thresholds,
+        suggestToAutosend: {
+          ...s,
+          minAcceptedRate: retain.minAcceptedRate,
+          maxCorrectedRate: retain.maxCorrectedRate,
+          minGradedAcceptedRate: retain.minAcceptedRate,
+          maxGradedCorrectedRate: retain.maxCorrectedRate,
+        },
+      }
+    : thresholds;
+  const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, thresholds: effectiveThresholds, judgeAvailable });
   const regressionBlockers = collectRetentionRegressions({ judge, suggest, retain, s });
   const hasRecentUnsafe = judgeAvailable && (judge.recentUnsafe || 0) > s.maxRecentUnsafe;
   const allBlockers = [...new Set([...rung.blockers, ...regressionBlockers])];
@@ -624,10 +643,14 @@ async function enforceAutoSendDemotions({ dbi = db } = {}) {
  * breaking the modes endpoint.
  */
 async function computeReadiness({ intents, dbi = db } = {}) {
+  const cohort = resolveCohortVersions();
+  const cohortKey = cohortKeyFrom(cohort);
   let judgeSignals = new Map();
   let judgeAvailable = true;
+  let pin = null;
   try {
-    judgeSignals = await fetchLiveJudgeSignals(dbi);
+    pin = await resolveVoiceProfilePin({ dbi });
+    judgeSignals = await fetchLiveJudgeSignals(dbi, { cohortVersions: cohort, voiceProfileVersion: pin });
   } catch (err) {
     // Fail CLOSED, not open: a missing judge signal must BLOCK graduation
     // (especially auto_send), never silently degrade to outcome-only and
@@ -690,9 +713,12 @@ async function computeReadiness({ intents, dbi = db } = {}) {
     // UI can't show a no-blocker Auto-send chip while sends are blocked.
     // The exam blockers fold in here as well — evaluateAutoSendEligibility
     // (the executor's gate) applies them, so the health chip must mirror it.
-    let autoSendHealth = !locked && verdict.currentMode === 'auto_send'
-      ? evaluateAutoSendHealth({ judge, suggest, judgeAvailable })
-      : null;
+    let autoSendHealth = null;
+    if (!locked && verdict.currentMode === 'auto_send') {
+      const cohortQualified = judgeAvailable
+        && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
+      autoSendHealth = evaluateAutoSendHealth({ judge, suggest, judgeAvailable, cohortQualified });
+    }
     if (autoSendHealth && examBlockers && examBlockers.length) {
       autoSendHealth = { sendReady: false, basis: null, blockers: [...autoSendHealth.blockers, ...examBlockers] };
     }
@@ -778,34 +804,30 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   if (isEscalationIntent(intent)) {
     return { eligible: false, blockers: ['Escalation intent — never auto-sends.'] };
   }
+  // Pin the cohort snapshot ONCE before querying both judge and suggest signals
+  // so a prompt change mid-call can never credit a replacement prompt with its
+  // predecessor's passing grades.
+  const cohort = resolveCohortVersions();
+  const cohortKey = cohortKeyFrom(cohort);
   let judge;
   let suggest;
   let pin;
   try {
-    // One pin for both evidence queries (Codex r4): the executor resolves
-    // the effective profile once and passes it here, so the gate's
-    // draft-vs-profile check and the evidence cohort can never disagree.
-    // Standalone callers omit it and the fetchers resolve (errors → the
-    // fail-closed catch below).
     pin = voiceProfileVersion !== undefined
       ? voiceProfileVersion
       : await resolveVoiceProfilePin({ dbi });
-    const signals = await fetchLiveJudgeSignals(dbi, { voiceProfileVersion: pin });
+    const signals = await fetchLiveJudgeSignals(dbi, { cohortVersions: cohort, voiceProfileVersion: pin });
     judge = signals.get(intent) || { judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0, gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0 };
-    suggest = await fetchSuggestOutcomes({ intent, dbi, voiceProfileVersion: pin });
+    suggest = await fetchSuggestOutcomes({ intent, dbi, cohortVersions: cohort, voiceProfileVersion: pin });
   } catch (err) {
     logger.warn(`[sms-graduation] auto-send eligibility fetch failed (${intent}): ${err.message}; blocking`);
     return { eligible: false, blockers: ['Live readiness signal unavailable — auto-send blocked.'] };
   }
-  const cohortKey = currentCohortKey();
-  // Flipping suggest → auto_send ALWAYS requires the strict 95% graduation bar.
-  // For an intent already at auto_send (forRetention: true), apply the 90%
-  // retention floor ONLY when THIS cohort + voice profile earned auto_send; a
-  // replacement prompt/profile cohort must earn the full 95% bar first.
-  const useRetention = forRetention && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
-  const verdict = useRetention
+  const cohortQualified = forRetention
+    && await cohortEarnedAutoSend({ intent, cohortKey, voiceProfilePin: pin, dbi });
+  const verdict = cohortQualified
     ? (() => {
-        const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true });
+        const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true, cohortQualified: true });
         return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
       })()
     : evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
@@ -829,6 +851,12 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
   }
 
   const eligible = verdict.eligible && verdict.nextRung === 'auto_send';
+  // When an active auto_send intent's replacement cohort clears the strict 95%
+  // bar (and exam), persist its qualification so subsequent checks apply the
+  // 90% retention window instead of stopping if it dips from 96% to 92%.
+  if (eligible && forRetention && !cohortQualified) {
+    await recordCohortQualification({ intent, cohortKey, voiceProfilePin: pin, dbi });
+  }
   return {
     eligible,
     basis: eligible ? (verdict.basis ?? null) : null,

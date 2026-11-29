@@ -1878,6 +1878,31 @@ router.get('/intent-modes', async (req, res, next) => {
 // rejects), auto_send must be EARNED (eligibility below) and is written only
 // over a stored suggest mode (setIntentMode enforces the ladder); every flip
 // writes an activity_log audit row.
+async function commitIntentModeChange({ suggestMode, intent, mode, actor, adminUserId, reason, promotedElig }) {
+  return db.transaction(async (trx) => {
+    const prior = await trx('sms_intent_modes').where({ intent }).first();
+    const row = await suggestMode.setIntentMode({ intent, mode, actor, reason, dbi: trx });
+    const meta = {
+      source: 'agents_hub',
+      intent,
+      old_mode: prior?.mode || null,
+      new_mode: mode,
+      reason: reason || null,
+    };
+    if (promotedElig) {
+      meta.qualified_cohort = promotedElig.cohortKey || null;
+      meta.qualified_voice_profile = promotedElig.voiceProfilePin ?? '__none__';
+    }
+    await trx('activity_log').insert({
+      admin_user_id: adminUserId || null,
+      action: 'sms_intent_mode_changed',
+      description: `SMS intent "${intent}" mode: ${prior?.mode || 'shadow'} → ${mode}`,
+      metadata: JSON.stringify(meta),
+    });
+    return row;
+  });
+}
+
 router.put('/intent-modes/:intent', async (req, res, next) => {
   try {
     const suggestMode = require('../services/sms-suggest-mode');
@@ -1902,33 +1927,17 @@ router.put('/intent-modes/:intent', async (req, res, next) => {
       promotedElig = elig;
     }
 
-    const prior = await db('sms_intent_modes').where({ intent }).first();
     let row;
     try {
-      row = await suggestMode.setIntentMode({ intent, mode, actor: actorName(req), reason });
+      row = await commitIntentModeChange({
+        suggestMode, intent, mode, actor: actorName(req), adminUserId: req.technicianId, reason, promotedElig,
+      });
     } catch (err) {
       // 400 = invalid flip; 409 = the ladder refused it (auto_send is written
       // only over a stored suggest mode — see setIntentMode).
       if (err.statusCode === 400 || err.statusCode === 409) return res.status(err.statusCode).json({ error: err.message });
       throw err;
     }
-
-    await db('activity_log').insert({
-      admin_user_id: req.technicianId || null,
-      action: 'sms_intent_mode_changed',
-      description: `SMS intent "${intent}" mode: ${prior?.mode || 'shadow'} → ${mode}`,
-      metadata: JSON.stringify({
-        source: 'agents_hub',
-        intent,
-        old_mode: prior?.mode || null,
-        new_mode: mode,
-        reason: reason || null,
-        ...(promotedElig ? {
-          qualified_cohort: promotedElig.cohortKey || null,
-          qualified_voice_profile: promotedElig.voiceProfilePin ?? '__none__',
-        } : {}),
-      }),
-    });
 
     res.json({
       intent: row.intent,
