@@ -11325,6 +11325,30 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 6:20 AM ET — Google Ads offline conversion adjustments (retractions
+  // for void/refunded invoices or disqualified leads; restatements for
+  // invoice value changes >= $0.50). Gated behind
+  // GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS (dark by default).
+  // =========================================================================
+  cron.schedule('20 6 * * *', async () => {
+    const { isGoogleAdsConversionAdjustmentsLive } = require('../config/feature-gates');
+    if (typeof isGoogleAdsConversionAdjustmentsLive !== 'function' || !isGoogleAdsConversionAdjustmentsLive()) {
+      return;
+    }
+    try {
+      const result = await runExclusive(
+        'google-ads-conversion-adjustments-daily',
+        () => require('./ads/conversion-adjustments-sync').runDailyConversionAdjustmentsSync(),
+      );
+      if (result && !result.skipped && result.count > 0) {
+        logger.info(`[google-conversion-adjustments] daily sync: count=${result.count} applied=${result.appliedCount} failed=${result.failedCount} stamped=${result.stampedCount}`);
+      }
+    } catch (err) {
+      logger.error(`[google-conversion-adjustments] daily sync tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 2:35 AM ET — Nightly GL subledger sync (45-day rolling window).
   // Self-gated on accountingGlLive(). Never modifies unreviewed bank rows.
   // =========================================================================

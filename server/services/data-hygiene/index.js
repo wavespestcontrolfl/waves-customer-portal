@@ -347,11 +347,13 @@ async function scanScheduledServices({ runId, counts, dryRun }) {
     const query = db('scheduled_services as ss')
       .leftJoin('services as svc', 'svc.id', 'ss.service_id')
       .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+      .leftJoin('estimates as est', 'est.id', 'ss.source_estimate_id')
       .select(
         'ss.id',
         'ss.customer_id',
         'ss.property_id',
         'ss.source_estimate_id',
+        'est.address as quote_address',
         'ss.service_address_line1',
         'ss.service_address_line2',
         'ss.service_address_city',

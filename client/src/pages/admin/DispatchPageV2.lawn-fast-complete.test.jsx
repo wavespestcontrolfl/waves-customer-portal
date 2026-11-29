@@ -127,13 +127,19 @@ describe('Dispatch completion routing for lawn', () => {
 
   it.each([
     ['a pest visit', { serviceType: 'Pest Control', completionProfile: { category: 'pest_control', findingsType: null } }],
-    ['the lawn re-service (its own sheet)', { completionProfile: { category: 'lawn_care', serviceKey: 'lawn_re_service', findingsType: 'one_time_lawn_treatment' } }],
     ['the Waves Assessment visit', { completionProfile: { category: 'lawn_care', serviceKey: 'lawn_inspection', findingsType: null } }],
     ['a terminal visit that still owes its completion', { status: 'completed', has_service_record: false }],
   ])('keeps CompletionPanel for %s even with the flag on', async (_label, overrides) => {
     mount([visit('svc-other', overrides)]);
     fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-other' }));
     expect(await screen.findByText('Completion panel for svc-other')).toBeInTheDocument();
+    expect(screen.queryByText(/Lawn sheet/)).not.toBeInTheDocument();
+  });
+
+  it('gives a lawn re-service visit to its own sheet, not this one, even though it carries the lawn category', async () => {
+    mount([visit('svc-lawn-reservice', { completionProfile: { category: 'lawn_care', serviceKey: 'lawn_re_service', findingsType: 'one_time_lawn_treatment' } })]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-lawn-reservice' }));
+    expect(await screen.findByText('Lawn re-service sheet for svc-lawn-reservice')).toBeInTheDocument();
     expect(screen.queryByText(/Lawn sheet/)).not.toBeInTheDocument();
   });
 
