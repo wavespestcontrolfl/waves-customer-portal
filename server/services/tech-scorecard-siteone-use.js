@@ -24,6 +24,7 @@ const { PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-cre
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
 const { convertInventoryQuantity, baseQuantityUnit } = require('./inventory-units');
 const {
+  convertToOz,
   countUnitsCompatible,
   normalizeUnit,
   parsePackCount,
@@ -158,6 +159,8 @@ function convertCompatibleQuantity(amount, fromUnit, toUnit) {
   if (measured != null) return measured;
   const n = Number(amount);
   if (!Number.isFinite(n) || n <= 0) return null;
+  // Never equate a measured unit (gal, fl_oz, g, lb) with an item-count unit ('each')
+  if (convertToOz(1, baseFrom) != null || convertToOz(1, baseTo) != null) return null;
   return countUnitsCompatible(countNoun(baseFrom), countNoun(baseTo)) ? n : null;
 }
 
@@ -410,9 +413,6 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
             ss.followup_source_service_id,
             ss.recurring_parent_id,
             ss.recurring_ongoing,
-            -- customer_properties.property_sqft is the treated lawn mirror (lawn-size-sync.js),
-            -- never building square footage; keep home_sqft at 0 so structural/pest usage falls
-            -- back safely to usage_amount rather than scaling by lawn area.
             0 AS home_sqft,
             COALESCE(cp.lot_sqft, cp_prim.lot_sqft, 0) AS lot_sqft,
             COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft
