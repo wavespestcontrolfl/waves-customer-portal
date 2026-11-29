@@ -9628,8 +9628,21 @@ The ring claim stamps a server-generated `relay_transfer_ring_claim` id;
 compensation matches that id plus the generation and owner fences, so its
 own late claim can fall back to voicemail without changing another ring; a predicate that loses
 to a newer reconnect returns a bare response instead of stale fallback TwiML.
+**Post-call wrap-up SMS (`GATE_VOICE_POST_CALL_SMS_WRAPUP`, strict `'true'`,
+read at call time, ships DARK):** on a non-failed, non-transfer, non-sandbox
+`/relay-complete` callback, stamps `metadata.relay_complete_confirmed_at` bound
+to the callback's reconnect generation (`gen`, default `0`) and attempts one
+atomic per-CallSid claim (`metadata.post_call_sms_wrapup_claimed_at IS NULL`,
+`call_outcome = 'ai_handled'`, non-sandbox, no staff transfer ring, and
+`ready.generation === confirmed.generation`) against the wrap-up payload staged
+at `RelayConversation.end()` (verified caller, completed account lookup, non-secondary
+number, completed outcome — booking/reservice/estimate/lead, bilingual opt-out and
+4 SMS hold-switch checks clean, deterministic GSM-7 1-segment Waves copy verified by
+`lintComms`, cache-only line-type check via `skipPaidLineTypeLookup: true`). Sends
+at most ONE SMS through `sendCustomerMessage` (`purpose: 'missed_call_followup'`,
+`customerInitiated: true`); off ⇒ zero DB queries and zero sends.
 Any change to the claim, the owner fence, the reconnect fence, the sandbox
-branch or what the whisper may speak is security-critical).
+branch, the wrap-up generation/eligibility fence, or what the whisper may speak is security-critical).
 `/api/public/secure-card/:token` (+ `/:token/complete`, `/:token/select-plan`, `/:token/replace-intent`) (GET + POST;
 "secure your appointment" card-on-file capture page for the
 appointment-card-request funnel — ALSO serves the standalone "set up

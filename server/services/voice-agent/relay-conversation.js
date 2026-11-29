@@ -4467,6 +4467,7 @@ class RelayConversation {
       practiceLine: this._practiceLine === true,
       callerVerified: this._callerVerified === true,
       accountLookupCompleted: this._contextLookupDone === true,
+      sessionGeneration: Number(this.sessionGeneration) || 0,
       customerId,
       isSecondaryContact,
       contactRestricted,
