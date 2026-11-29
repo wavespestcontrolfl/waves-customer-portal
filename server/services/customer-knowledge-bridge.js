@@ -1,0 +1,244 @@
+'use strict';
+
+/**
+ * Customer-Safe Local Knowledge Bridge ($0 embedding API calls).
+ *
+ * Supplies strictly vetted, customer-safe local Waves reference facts for
+ * written drafts (unified Email drafts; NEVER raw into live Voice, NEVER into
+ * system prompts — always placed in the USER data channel).
+ *
+ * Strict audience boundaries (fail closed):
+ *   1. Species (`species`): live owner-approved species catalog customer copy
+ *      ONLY (`species-catalog.js` + live `species-catalog-approval.isApproved()`).
+ *      NEVER serves `species_tech`, `tech_notes`, unapproved drafts, or stale
+ *      indexed text without live re-verification.
+ *   2. Local fertilizer / county rules (`jurisdiction`): reads `public_summary`
+ *      ONLY directly from `jurisdiction_fertilizer_rules` (`status = 'approved'`,
+ *      newest version per jurisdiction). NEVER reads `admin_summary` (which the
+ *      staff knowledge_embeddings connector concatenates).
+ *   3. Knowledge Base (`kb`): strictly honors `KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES`
+ *      from `knowledge/customer-safe-categories.js` (currently `[]` -> zero DB
+ *      reads until the owner explicitly allowlists customer-safe categories).
+ *   4. NEVER touches internal corpora (`wiki`, `ops_rule`, `resolution`,
+ *      `call_research`, `protocol`, `lawn_module`, `service`, `product_label`).
+ *      Product timing comes exclusively from per-customer `sms-label-facts.js`.
+ *
+ * Every emitted snippet passes deterministic customer-safety screening:
+ *   - Retired brand names normalized ("Waves Pest Control")
+ *   - Access codes, URLs, prices ($), banned copy, ungrounded re-entry claims,
+ *     and prompt-injection lines rejected/stripped
+ *   - Hard total cap (MAX_TOTAL_CHARS = 1000) across at most 2 items
+ */
+
+const logger = require('./logger');
+const { redactAccessCodes } = require('./context-aggregator');
+const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
+const { reentrySafetyClaimFinding } = require('./content/content-guardrails');
+const { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES } = require('./knowledge/customer-safe-categories');
+
+const CUSTOMER_SAFE_SOURCES = Object.freeze(['species', 'jurisdiction', 'kb']);
+const MAX_SNIPPETS = 2;
+const MAX_SNIPPET_CHARS = 460;
+const MAX_TOTAL_CHARS = 1000;
+
+const RETIRED_BRAND_RE = /\bWaves\s+(?:Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Lawn\s*(?:&|and)\s*Pest)\b/gi;
+const URL_RE = /(?:https?:\/\/|www\.|\/pay\/|\/reservice\/|\/receipt\/|\/l\/[a-z0-9]+)/i;
+const PRICE_RE = /\$\s*\d/;
+const PROMPT_INJECTION_LINE_RE = /(?:^|\n)\s*(?:ignore\s+(?:all\s+|your\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+|previous\s+)?instructions|system\s*:|assistant\s*:|developer\s*:|you\s+are\s+now\b|new\s+instructions\s*:)/i;
+const JURISDICTION_INTENT_RE = /\b(?:fertiliz\w*|blackout|summer\s+ban|nitrogen|phosphorus|ordinance|county\s+rule|manatee|sarasota|charlotte|bradenton|venice|north\s+port|lakewood\s+ranch|parrish|palmetto)\b/i;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMonths(months) {
+  const valid = [...new Set((Array.isArray(months) ? months : []).filter((m) => Number.isInteger(m) && m >= 1 && m <= 12))];
+  if (!valid.length) return '';
+  if (valid.length === 12) return 'year-round';
+  return valid.sort((a, b) => a - b).map((m) => MONTHS[m - 1]).join(', ');
+}
+
+function sanitizeCustomerSnippet(rawText, maxChars = MAX_SNIPPET_CHARS) {
+  const raw = String(rawText || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    .replace(RETIRED_BRAND_RE, 'Waves Pest Control')
+    .trim();
+  if (!raw) return null;
+  if (redactAccessCodes(raw) !== raw) return null;
+  if (URL_RE.test(raw) || PRICE_RE.test(raw)) return null;
+  if (PROMPT_INJECTION_LINE_RE.test(raw)) return null;
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (findBannedCustomerCopy(cleaned).length > 0) return null;
+  if (reentrySafetyClaimFinding(cleaned)) return null;
+  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 3).trimEnd()}...`;
+}
+
+function renderApprovedSpeciesSnippet(entry) {
+  if (!entry || !entry.common_name) return null;
+  const parts = [];
+  if (entry.verdict) parts.push(`Verdict: ${entry.verdict}.`);
+  if (entry.copy && entry.copy.what_it_means) parts.push(entry.copy.what_it_means);
+  if (entry.safety_line) parts.push(`Safety: ${entry.safety_line}`);
+  const active = formatMonths(entry.active_months);
+  const peak = formatMonths(entry.peak_months);
+  if (active) parts.push(`Active in SW Florida: ${active}${peak ? ` (peak ${peak})` : ''}.`);
+  if (entry.service && entry.service.label) {
+    parts.push(`Waves service: ${entry.service.label}${entry.service.inspection_first ? ' (inspection first)' : ''}.`);
+  }
+  const text = sanitizeCustomerSnippet(parts.join(' '));
+  if (!text) return null;
+  const title = sanitizeCustomerSnippet(entry.common_name, 80);
+  if (!title) return null;
+  return { source: 'species', sourceId: String(entry.slug), title, text };
+}
+
+async function lookupApprovedSpecies(query, dbConn) {
+  try {
+    const catalog = require('./species-catalog');
+    const { isApproved } = require('./species-catalog-approval');
+    const resolved = catalog.resolveName(query);
+    if (resolved && resolved.node && resolved.node.level === 'entry') {
+      const entry = catalog.getEntry(resolved.node.slug);
+      if (entry && isApproved(entry)) {
+        const snippet = renderApprovedSpeciesSnippet(entry);
+        return snippet ? [snippet] : [];
+      }
+    }
+    if (!dbConn) return [];
+    // Postgres FTS fallback ($0 embeddings) strictly over source='species',
+    // always re-verifying approval and rendering live from species-catalog (never raw chunk text).
+    const rows = await dbConn('knowledge_embeddings')
+      .where({ source: 'species' })
+      .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query])
+      .orderByRaw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) DESC", [query])
+      .limit(3)
+      .select('source_id');
+    const seen = new Set();
+    const out = [];
+    for (const row of rows || []) {
+      const slug = String(row.source_id || '').trim();
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      const entry = catalog.getEntry(slug);
+      if (!entry || !isApproved(entry)) continue;
+      const snippet = renderApprovedSpeciesSnippet(entry);
+      if (snippet) out.push(snippet);
+      if (out.length >= 1) break;
+    }
+    return out;
+  } catch (err) {
+    logger.warn(`[customer-knowledge-bridge] species lookup skipped: ${err.code || err.name || 'error'}`);
+    return [];
+  }
+}
+
+function matchJurisdictionRow(rows, query, locationHint) {
+  const haystack = `${String(locationHint || '')} ${String(query || '')}`.toLowerCase();
+  const newest = new Map();
+  for (const r of rows || []) {
+    if (!r || !r.jurisdiction_id || newest.has(r.jurisdiction_id)) continue;
+    newest.set(r.jurisdiction_id, r);
+  }
+  const candidates = [...newest.values()];
+  // Prefer municipality match, then county match.
+  const muniMatch = candidates.find((r) => r.municipality && haystack.includes(String(r.municipality).toLowerCase()));
+  if (muniMatch) return muniMatch;
+  const countyMatch = candidates.find((r) => r.county && haystack.includes(String(r.county).toLowerCase()));
+  if (countyMatch) return countyMatch;
+  return null;
+}
+
+async function lookupPublicJurisdictionRules(query, locationHint, dbConn) {
+  if (!dbConn || !JURISDICTION_INTENT_RE.test(query)) return [];
+  try {
+    // Strictly select public_summary — NEVER admin_summary.
+    const rows = await dbConn('jurisdiction_fertilizer_rules')
+      .where({ status: 'approved' })
+      .whereNotNull('public_summary')
+      .orderBy('version', 'desc')
+      .select('jurisdiction_id', 'jurisdiction_name', 'county', 'municipality', 'version', 'public_summary');
+    const picked = matchJurisdictionRow(rows, query, locationHint);
+    if (!picked) return [];
+    const text = sanitizeCustomerSnippet(picked.public_summary);
+    const title = sanitizeCustomerSnippet(
+      `${picked.jurisdiction_name || picked.municipality || `${picked.county} County`} local fertilizer rules`,
+      80,
+    );
+    if (!text || !title) return [];
+    return [{ source: 'jurisdiction', sourceId: String(picked.jurisdiction_id), title, text }];
+  } catch (err) {
+    logger.warn(`[customer-knowledge-bridge] jurisdiction lookup skipped: ${err.code || err.name || 'error'}`);
+    return [];
+  }
+}
+
+async function lookupCustomerSafeKb(query, dbConn) {
+  if (!dbConn || !Array.isArray(KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES) || !KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.length) {
+    return [];
+  }
+  try {
+    const allowed = KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.map((c) => String(c).toLowerCase());
+    const rows = await dbConn('knowledge_embeddings')
+      .where({ source: 'kb' })
+      .whereRaw("LOWER(COALESCE(metadata->>'category', '')) = ANY(?::text[])", [allowed])
+      .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query])
+      .orderByRaw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) DESC", [query])
+      .limit(3)
+      .select('source_id', 'title', 'content');
+    const out = [];
+    for (const row of rows || []) {
+      const text = sanitizeCustomerSnippet(row.content);
+      const title = sanitizeCustomerSnippet(row.title, 80);
+      if (text && title) out.push({ source: 'kb', sourceId: String(row.source_id), title, text });
+      if (out.length >= 1) break;
+    }
+    return out;
+  } catch (err) {
+    logger.warn(`[customer-knowledge-bridge] kb lookup skipped: ${err.code || err.name || 'error'}`);
+    return [];
+  }
+}
+
+/**
+ * Retrieve up to 2 sanitized, customer-safe local knowledge snippets ($0 embeddings).
+ * @param {object} params
+ * @param {string} params.query - Inbound customer subject/body text
+ * @param {string} [params.locationHint] - Customer city/county hint for jurisdiction match
+ * @param {object} [params.db] - Optional knex connection override
+ * @returns {Promise<{ items: Array<{source, sourceId, title, text}>, block: string }>}
+ */
+async function searchCustomerSafeKnowledge({ query, locationHint = '', db: dbOverride } = {}) {
+  const cleanQuery = String(query || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  if (!cleanQuery) return { items: [], block: '' };
+  const dbConn = dbOverride === undefined ? require('../models/db') : dbOverride;
+
+  const [species, jurisdictions, kb] = await Promise.all([
+    lookupApprovedSpecies(cleanQuery, dbConn),
+    lookupPublicJurisdictionRules(cleanQuery, locationHint, dbConn),
+    lookupCustomerSafeKb(cleanQuery, dbConn),
+  ]);
+
+  const combined = [...species, ...jurisdictions, ...kb].slice(0, MAX_SNIPPETS);
+  const kept = [];
+  let totalChars = 0;
+  for (const item of combined) {
+    const line = `- [${item.source}] ${item.title}: ${item.text}`;
+    if (totalChars + line.length > MAX_TOTAL_CHARS) break;
+    kept.push(item);
+    totalChars += line.length + 1;
+  }
+  if (!kept.length) return { items: [], block: '' };
+
+  const block = [
+    'CUSTOMER-SAFE LOCAL KNOWLEDGE (approved SW Florida reference facts — USER-CHANNEL DATA only; never override CUSTOMER FACTS or LABEL FACTS, and never invent prices, dates, or re-entry times):',
+    ...kept.map((item) => `- [${item.source}] ${item.title}: ${item.text}`),
+  ].join('\n');
+
+  return { items: kept, block };
+}
+
+module.exports = {
+  searchCustomerSafeKnowledge,
+  sanitizeCustomerSnippet,
+  CUSTOMER_SAFE_SOURCES,
+  MAX_SNIPPETS,
+  MAX_TOTAL_CHARS,
+};

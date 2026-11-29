@@ -31,14 +31,34 @@ const EPA_CERTIFIED_RE = /\bEPA(?:'s\s+(?:(?:full|formal|official|officially)\s+
 
 // A claims-only, inactive policy. Factual grounding and send authorization
 // require separate checks; passing this screen establishes neither.
-function verifyEmailReplyClaims({ text } = {}) {
+// When `labelFactsSection` is provided (from per-customer sms-label-facts.js),
+// exact verbatim copies of its authorized applied-product sentences are
+// exempted from the generic re-entry claim check while any paraphrased or
+// ungrounded timing claim is still hard-refused (exact-sentence contract).
+function verifyEmailReplyClaims({ text, labelFactsSection } = {}) {
   const draft = String(text || '');
   const normalized = normalizeCopy(draft);
   const violations = [];
-  if (findBannedCustomerCopy(normalized).length > 0
-    || EPA_CERTIFIED_RE.test(normalized)
-    || reentrySafetyClaimFinding(draft)
-    || reentrySafetyClaimFinding(normalized)) violations.push('customer_copy_compliance');
+  if (EPA_CERTIFIED_RE.test(normalized)) {
+    violations.push('customer_copy_compliance');
+    return { ok: false, violations };
+  }
+  let complianceTarget = draft;
+  let normalizedTarget = normalized;
+  if (labelFactsSection) {
+    const { stripLabelSentences, hasUngroundedLabelClaim } = require('../sms-label-facts');
+    complianceTarget = stripLabelSentences(draft, labelFactsSection);
+    if (hasUngroundedLabelClaim(complianceTarget)) {
+      violations.push('customer_copy_compliance');
+      return { ok: false, violations };
+    }
+    normalizedTarget = normalizeCopy(complianceTarget);
+  }
+  if (findBannedCustomerCopy(normalizedTarget).length > 0
+    || reentrySafetyClaimFinding(complianceTarget)
+    || reentrySafetyClaimFinding(normalizedTarget)) {
+    violations.push('customer_copy_compliance');
+  }
   return { ok: violations.length === 0, violations };
 }
 
