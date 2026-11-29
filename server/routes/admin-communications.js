@@ -3672,12 +3672,12 @@ async function emailReviewAskNow(primaryId) {
     const error = EMAIL_LEG_REASONS[copy?.reason] || 'Review request email could not be sent';
     return { status: 409, body: { error, outcome: 'blocked', reason: copy?.reason || null } };
   }
-  const ask = await ReviewService.sendGatedAsk({ customerId: primaryId, channel: 'email', triggeredBy: 'admin', strictChannel: true });
+  const ask = await ReviewService.sendGatedAsk({ customerId: primaryId, channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true });
   if (ask.outcome === 'sent') {
     const firstName = await emailContactFirstName(primaryId);
     return { status: 200, body: { kind: 'review_request', channel: 'email', sent: true, requestId: ask.requestId, firstName } };
   }
-  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY'].includes(ask.code)) {
+  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY', 'REVIEW_SEND_UNRESOLVED'].includes(ask.code)) {
     return { status: ask.httpStatus || 409, body: { error: ask.reason, outcome: 'blocked', code: ask.code, nextAllowedAt: ask.nextAllowedAt } };
   }
   const outcomeReasons = {

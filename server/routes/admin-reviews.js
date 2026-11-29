@@ -1388,6 +1388,12 @@ router.get('/gbp-locations', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 // GET /api/admin/reviews/export — export reviews as CSV
 router.get('/export', async (req, res, next) => {
   try {
@@ -1398,7 +1404,15 @@ router.get('/export', async (req, res, next) => {
     const header = 'Location,Reviewer,Rating,Review Text,Reply,Review Date,Synced At\n';
     const rows = reviews.map(r => {
       const reply = isDraftReply(r.review_reply) ? '' : (r.review_reply || '');
-      return `"${r.location_id}","${(r.reviewer_name || '').replace(/"/g, '""')}",${r.star_rating},"${(r.review_text || '').replace(/"/g, '""')}","${reply.replace(/"/g, '""')}","${r.review_created_at || ''}","${r.synced_at || ''}"`;
+      return [
+        escapeCsvCell(r.location_id || ''),
+        escapeCsvCell(r.reviewer_name || ''),
+        r.star_rating ?? '',
+        escapeCsvCell(r.review_text || ''),
+        escapeCsvCell(reply),
+        escapeCsvCell(r.review_created_at || ''),
+        escapeCsvCell(r.synced_at || ''),
+      ].join(',');
     }).join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
@@ -1451,10 +1465,13 @@ router.get('/stats', async (req, res, next) => {
     const avgResponseHours = responseTimes?.avg_hours ? Math.round(parseFloat(responseTimes.avg_hours)) : null;
 
     // --- Unanswered > 24h ---
+    const activeLocationIds = WAVES_LOCATIONS.map(l => l.id);
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 3600000).toISOString();
     const unansweredRow = await db('google_reviews')
       .where('reviewer_name', '!=', '_stats')
+      .whereIn('location_id', activeLocationIds)
       .modify(whereNeedsRealReply)
+      .modify(whereNotDismissed)
       // Removed reviews can't be answered — they'd sit in this metric forever.
       .whereNull('missing_since')
       .where('review_created_at', '<', twentyFourHoursAgo)
@@ -1462,7 +1479,7 @@ router.get('/stats', async (req, res, next) => {
       .first();
     const unansweredOver24h = parseInt(unansweredRow?.count || 0);
 
-    // --- Monthly review counts (last 6 months) ---
+    // --- Monthly review counts (last 6 months, grouped in Eastern time) ---
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
     const monthlyCounts = await db('google_reviews')
@@ -1470,11 +1487,11 @@ router.get('/stats', async (req, res, next) => {
       .whereNull('missing_since')
       .where('review_created_at', '>=', sixMonthsAgo.toISOString())
       .select(
-        db.raw("TO_CHAR(review_created_at, 'YYYY-MM') as month"),
+        db.raw("TO_CHAR(review_created_at AT TIME ZONE 'America/New_York', 'YYYY-MM') as month"),
         db.raw('COUNT(*) as count'),
         db.raw('ROUND(AVG(star_rating)::numeric, 1) as avg_rating')
       )
-      .groupByRaw("TO_CHAR(review_created_at, 'YYYY-MM')")
+      .groupByRaw("TO_CHAR(review_created_at AT TIME ZONE 'America/New_York', 'YYYY-MM')")
       .orderBy('month', 'asc');
 
     // --- Conversion rate (review requests sent vs submitted) ---
