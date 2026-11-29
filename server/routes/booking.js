@@ -2913,6 +2913,19 @@ const ADDRESS_UNVERIFIED_REFUSAL = () => ({
   error: 'County records could not confirm this house number. Our office will verify the address with you before scheduling.',
 });
 
+// Every self-booked visit anchors to the customer's saved property when it has
+// exactly one active property (never guessed on multi-property accounts, and
+// never overriding a stamp that already carries a property or its own street).
+// Without this the visit lands with a blank property_id and stays invisible to
+// property-keyed routing/hygiene until a human links it.
+async function selfBookingPropertyId(trx, { customerId, sourceEstimateId, stamp }) {
+  if (!(await trx.schema.hasColumn('scheduled_services', 'property_id'))) return null;
+  const target = { customer_id: customerId, source_estimate_id: sourceEstimateId || null, ...(stamp || {}) };
+  const cols = { property_id: true, source_estimate_id: true, service_address_line1: true };
+  await require('../services/customer-properties').anchorSoleProperty(target, cols, trx);
+  return target.property_id || null;
+}
+
 async function createSelfBooking(payload = {}) {
     const {
       estimate_id, estimate_share_token, pricing_estimate_id, estimate_token, customer_id, lead_id,
@@ -4869,10 +4882,14 @@ async function createSelfBooking(payload = {}) {
         err.code = 'SLOT_TAKEN';
         throw err;
       }
+      const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
+        customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
+      });
       const [scheduledRow] = await trx('scheduled_services').insert({
         // A geocoded fallback has no customer pin to inherit. Persist the
         // exact checked pair and its address on THIS visit, not the profile.
         ...(bookingLocationStamp || {}),
+        ...(selfBookingPropertyAnchor ? { property_id: selfBookingPropertyAnchor } : {}),
         ...(pestDuplicateKeptAtBooking ? { wizard_recovery_reconciled_at: trx.fn.now() } : {}),
         ...(hasGenerationColumn && paymentPref === 'pay_at_visit' && sourceEstimateGeneration
           ? { source_estimate_generation: sourceEstimateGeneration }

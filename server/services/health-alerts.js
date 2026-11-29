@@ -307,8 +307,12 @@ async function executeAction(alertId, actionIndex) {
         // Visit groups: deliberately NOT stamped — windowless
         // complimentary visit, refused by policy (office places, then
         // groups).
+        // Anchor to the customer's sole active property (null on multi-property
+        // accounts — never guessed) so the visit is not born unlinked.
+        const compPropertyId = await require('./customer-properties').soleActivePropertyId(customer.id, trx);
         return trx('scheduled_services').insert({
         customer_id: customer.id,
+        ...(compPropertyId ? { property_id: compPropertyId } : {}),
         service_type: compServiceType,
         status: 'pending',
         estimated_price: 0,
