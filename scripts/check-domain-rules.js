@@ -833,9 +833,23 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const walkStaticBlock = (node) => {
-    const isolated = cloneScopes(scopes);
-    isolated.push(newAnthropicScope(true));
-    runIsolatedFnBody(isolated, null, { type: 'BlockStatement', body: node.body || [] });
+    const savedBreaks = breakTargets;
+    const savedLabel = pendingLabel;
+    breakTargets = [];
+    pendingLabel = null;
+    const scope = newAnthropicScope(true);
+    scopes.push(scope);
+    try {
+      hoistBlockFunctions(node.body, scope);
+      for (const stmt of node.body || []) {
+        walk(stmt);
+        if (terminated) break;
+      }
+    } finally {
+      scopes.pop();
+      breakTargets = savedBreaks;
+      pendingLabel = savedLabel;
+    }
   };
 
   const walkScopeBlock = (node) => {
@@ -1040,7 +1054,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   const runLoopPasses = (node, hasZeroIterExit, label) => {
     let loopHead = cloneScopes(scopes);
     let exitState = hasZeroIterExit ? cloneScopes(scopes) : null;
-    for (let pass = 0; pass < 4; pass += 1) {
+    let converged = false;
+    while (!converged) {
       const target = { kind: 'loop', label, baseLen: loopHead.length, breaks: null, continues: null };
       breakTargets.push(target);
       let bodyRes;
@@ -1056,8 +1071,8 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       if (node.test) stepState = walkInScopes(node.test, stepState);
       exitState = joinOptionalScopes(exitState, stepState);
       const nextHead = joinScopes(loopHead, stepState);
-      if (scopesEqual(loopHead, nextHead)) break;
-      loopHead = nextHead;
+      if (scopesEqual(loopHead, nextHead)) converged = true;
+      else loopHead = nextHead;
     }
     return exitState;
   };
@@ -1170,78 +1185,79 @@ function inlineObjectHasEtTimezone(objNode) {
   return finalTz === ET_TIMEZONE;
 }
 
-function recordCronImport(node, cronObjects, scheduleFns) {
+function newCronScope(isFnScope = false) {
+  return { bindings: new Map(), isFnScope };
+}
+
+function lookupCronBinding(scopes, name) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].bindings.has(name)) return scopes[i].bindings.get(name);
+  }
+  return null;
+}
+
+function findCronFnScope(scopes) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].isFnScope) return scopes[i];
+  }
+  return scopes[0];
+}
+
+function findCronOwnerScope(scopes, name) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].bindings.has(name)) return scopes[i];
+  }
+  return scopes[scopes.length - 1];
+}
+
+function bindCronPatternClean(pattern, scope) {
+  for (const name of collectPatternIdentifiers(pattern)) scope.bindings.set(name, null);
+}
+
+function bindCronPatternIfMissing(pattern, scope) {
+  for (const name of collectPatternIdentifiers(pattern)) {
+    if (!scope.bindings.has(name)) scope.bindings.set(name, null);
+  }
+}
+
+function hoistCronBlockFunctions(stmts, scope) {
+  for (const stmt of stmts || []) {
+    if (stmt?.type === 'FunctionDeclaration' && stmt.id?.name) scope.bindings.set(stmt.id.name, null);
+  }
+}
+
+function recordCronImport(node, scope) {
   if (!CRON_MODULE_SPEC_RX.test(node.source?.value || '')) return;
   for (const s of node.specifiers) {
-    if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') cronObjects.add(s.local.name);
+    if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') scope.bindings.set(s.local.name, 'object');
     else if (s.type === 'ImportSpecifier' && (s.imported?.name === 'schedule' || s.imported?.value === 'schedule')) {
-      scheduleFns.add(s.local.name);
+      scope.bindings.set(s.local.name, 'schedule');
     }
   }
 }
 
-function isCronObjectExpr(node, cronObjects) {
-  if (!node) return false;
-  return CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(node) || '')
-    || (node.type === 'Identifier' && cronObjects.has(node.name));
+function evalCronKind(expr, scopes) {
+  if (!expr) return null;
+  if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(expr) || '')) return 'object';
+  if (expr.type === 'Identifier') return lookupCronBinding(scopes, expr.name);
+  if (isNamedProp(expr, 'schedule') && evalCronKind(expr.object, scopes) === 'object') return 'schedule';
+  return null;
 }
 
-function isCronScheduleFnExpr(node, cronObjects, scheduleFns) {
-  if (!node) return false;
-  if (node.type === 'Identifier') return scheduleFns.has(node.name);
-  return isNamedProp(node, 'schedule') && isCronObjectExpr(node.object, cronObjects);
-}
-
-function recordCronDeclarator(node, cronObjects, scheduleFns) {
-  if (!node.init) return false;
-  if (isCronScheduleFnExpr(node.init, cronObjects, scheduleFns)) {
-    if (node.id?.type === 'Identifier' && !scheduleFns.has(node.id.name)) {
-      scheduleFns.add(node.id.name);
-      return true;
-    }
-    return false;
+function recordCronBinding(id, kind, scopeOrScopes, useOwners) {
+  const ownerFor = (name) => (useOwners ? findCronOwnerScope(scopeOrScopes, name) : scopeOrScopes);
+  for (const name of collectPatternIdentifiers(id)) ownerFor(name).bindings.set(name, null);
+  if (!kind) return;
+  if (id?.type === 'Identifier') {
+    ownerFor(id.name).bindings.set(id.name, kind);
+    return;
   }
-  if (!isCronObjectExpr(node.init, cronObjects)) return false;
-  if (node.id?.type === 'Identifier') {
-    if (cronObjects.has(node.id.name)) return false;
-    cronObjects.add(node.id.name);
-    return true;
+  if (id?.type !== 'ObjectPattern' || kind !== 'object') return;
+  for (const prop of id.properties || []) {
+    if (prop.type !== 'ObjectProperty' || propKeyName(prop) !== 'schedule') continue;
+    const target = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+    if (target?.type === 'Identifier') ownerFor(target.name).bindings.set(target.name, 'schedule');
   }
-  if (node.id?.type !== 'ObjectPattern') return false;
-  let changed = false;
-  for (const prop of node.id.properties) {
-    if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'schedule' && prop.value?.type === 'Identifier') {
-      if (!scheduleFns.has(prop.value.name)) { scheduleFns.add(prop.value.name); changed = true; }
-    }
-  }
-  return changed;
-}
-
-function collectCronBindings(ast) {
-  const cronObjects = new Set(['cron']);
-  const scheduleFns = new Set();
-  const declarators = [];
-  walkAst(ast.program, (node) => {
-    if (node.type === 'ImportDeclaration') recordCronImport(node, cronObjects, scheduleFns);
-    else if (node.type === 'VariableDeclarator') declarators.push(node);
-  });
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const decl of declarators) {
-      if (recordCronDeclarator(decl, cronObjects, scheduleFns)) changed = true;
-    }
-  }
-  return { cronObjects, scheduleFns };
-}
-
-function isCronScheduleCall(node, cronObjects, scheduleFns) {
-  if (node.type !== 'CallExpression') return false;
-  const callee = node.callee;
-  if (callee?.type === 'Identifier' && scheduleFns.has(callee.name)) return true;
-  if (callee?.type !== 'MemberExpression' || callee.computed || callee.property?.name !== 'schedule') return false;
-  return (callee.object?.type === 'Identifier' && cronObjects.has(callee.object.name))
-    || CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(callee.object) || '');
 }
 
 function checkCronTimezone(file, src, ast) {
@@ -1249,15 +1265,100 @@ function checkCronTimezone(file, src, ast) {
   const lines = src.split('\n');
   if (!ast) return matchLines(src, /\b(?:cron\.)?schedule\s*\(/);
 
-  const { cronObjects, scheduleFns } = collectCronBindings(ast);
+  const root = newCronScope(true);
+  root.bindings.set('cron', 'object');
+  const scopes = [root];
   const hits = [];
-  walkAst(ast.program, (node) => {
-    if (!isCronScheduleCall(node, cronObjects, scheduleFns)) return;
-    if (!inlineObjectHasEtTimezone(node.arguments[2])) {
-      const line = node.loc?.start?.line || 1;
-      hits.push({ line, excerpt: lineExcerpt(lines, line) });
+
+  for (const stmt of ast.program.body || []) {
+    if (stmt?.type === 'ImportDeclaration') recordCronImport(stmt, root);
+  }
+  hoistCronBlockFunctions(ast.program.body, root);
+
+  const visitChildren = (node) => {
+    for (const key of Object.keys(node)) {
+      if (SKIP_AST_KEYS.has(key)) continue;
+      const val = node[key];
+      if (!val || typeof val !== 'object') continue;
+      if (Array.isArray(val)) val.forEach((child) => walk(child));
+      else if (val.type) walk(val);
     }
-  });
+  };
+
+  const walkCronFunction = (node) => {
+    if (node.computed && node.key) walk(node.key);
+    if (node.type === 'FunctionDeclaration' && node.id?.name) {
+      scopes[scopes.length - 1].bindings.set(node.id.name, null);
+    }
+    const fnScope = newCronScope(true);
+    scopes.push(fnScope);
+    try {
+      for (const param of (node.params || [])) {
+        bindCronPatternClean(param, fnScope);
+        walk(param);
+      }
+      walk(node.body);
+    } finally {
+      scopes.pop();
+    }
+  };
+
+  const walkCronBlock = (node) => {
+    const scope = newCronScope(node.type === 'StaticBlock');
+    scopes.push(scope);
+    try {
+      if (node.type === 'CatchClause') {
+        if (node.param) bindCronPatternClean(node.param, scope);
+        walk(node.body);
+        return;
+      }
+      hoistCronBlockFunctions(node.body, scope);
+      visitChildren(node);
+    } finally {
+      scopes.pop();
+    }
+  };
+
+  const walkCronVarDecl = (node) => {
+    const isVar = node.kind === 'var';
+    for (const decl of node.declarations) {
+      if (decl.init) walk(decl.init);
+      const targetScope = isVar ? findCronFnScope(scopes) : scopes[scopes.length - 1];
+      if (isVar && !decl.init) bindCronPatternIfMissing(decl.id, targetScope);
+      else recordCronBinding(decl.id, evalCronKind(decl.init, scopes), targetScope, false);
+      walk(decl.id);
+    }
+  };
+
+  const walkCronAssignment = (node) => {
+    walk(node.right);
+    if (node.operator === '=') {
+      recordCronBinding(node.left, evalCronKind(node.right, scopes), scopes, true);
+    }
+    walk(node.left);
+  };
+
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || !node.type || node.type === 'ImportDeclaration') return;
+    if (FUNC_NODE_TYPES.has(node.type)) { walkCronFunction(node); return; }
+    if (SCOPE_BLOCK_TYPES.has(node.type) || node.type === 'StaticBlock') { walkCronBlock(node); return; }
+    if (LOOP_NODE_TYPES.has(node.type) && node.type !== 'WhileStatement') {
+      scopes.push(newCronScope(false));
+      try { visitChildren(node); } finally { scopes.pop(); }
+      return;
+    }
+    if (node.type === 'VariableDeclaration') { walkCronVarDecl(node); return; }
+    if (node.type === 'AssignmentExpression') { walkCronAssignment(node); return; }
+    if (node.type === 'CallExpression' && evalCronKind(node.callee, scopes) === 'schedule') {
+      if (!inlineObjectHasEtTimezone(node.arguments[2])) {
+        const line = node.loc?.start?.line || 1;
+        hits.push({ line, excerpt: lineExcerpt(lines, line) });
+      }
+    }
+    visitChildren(node);
+  };
+
+  walk(ast.program);
   return hits;
 }
 

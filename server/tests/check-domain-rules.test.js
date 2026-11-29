@@ -920,6 +920,58 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      // Class static initialization blocks propagate enclosing raw assignment and normalization.
+      expect(ruleIds('server/services/static-block-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          let response = stripThinkingBlocks(raw);
+          class Helper {
+            static {
+              response = raw;
+            }
+          }
+          return [Helper, response.content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/static-block-normalized.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          let response = await client.messages.create({ model: 'x', messages: [] });
+          class Helper {
+            static {
+              response = stripThinkingBlocks(response);
+            }
+          }
+          return [Helper, response.content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      // Multi-iteration loop shift chains converge to a fixed point rather than stopping at 4 passes.
+      expect(ruleIds('server/services/loop-five-step-shift.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          let a = await createDeepMessage(client, {});
+          let b = await createDeepMessage(client, {});
+          let c = await createDeepMessage(client, {});
+          let d = await createDeepMessage(client, {});
+          for (let i = 0; i < 10; i += 1) {
+            console.log(a.content[0].text);
+            a = b;
+            b = c;
+            c = d;
+            d = await client.messages.create({ model: 'x', messages: [] });
+          }
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -964,14 +1016,42 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const { schedule } = cron;
         schedule('0 8 * * *', () => {});
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-scoped-bad.js', `
+        function bad() {
+          const { schedule } = require('node-cron');
+          schedule('0 8 * * *', () => {});
+        }
+        module.exports = bad;
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
-    test('allows inline { timezone: "America/New_York" } on member or destructured calls and the scheduled-cron wrapper', () => {
+    test('allows inline { timezone: "America/New_York" } on member or destructured calls, shadowed locals, and the scheduled-cron wrapper', () => {
       expect(ruleIds('server/services/jobs-ok.js', `
         const cron = require('../utils/scheduled-cron');
         const { schedule } = require('node-cron');
         cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
         schedule('0 9 * * *', () => {}, { timezone: 'America/New_York', scheduled: true });
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/jobs-unrelated-fn.js', `
+        function setup() {
+          const { schedule } = require('node-cron');
+          schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
+        }
+        function render(schedule) {
+          return schedule(() => {});
+        }
+        module.exports = { setup, render };
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/jobs-shadowed-param.js', `
+        const { schedule } = require('node-cron');
+        schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
+        function render(schedule) {
+          return schedule(() => {});
+        }
+        module.exports = render;
       `)).toEqual([]);
 
       expect(ruleIds('server/utils/scheduled-cron.js', `
