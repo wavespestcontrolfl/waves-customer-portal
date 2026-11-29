@@ -1,5 +1,6 @@
 const http = require('http');
 const express = require('express');
+const jwt = require('jsonwebtoken');
 
 let mockCurrentUserId = 'tech-uuid-1';
 
@@ -24,6 +25,7 @@ jest.mock('../services/logger', () => ({
   debug: jest.fn(),
 }));
 
+const config = require('../config');
 const MODELS = require('../config/models');
 const featureGates = require('../config/feature-gates');
 const { dispatchWithFallback } = require('../services/llm/call');
@@ -57,14 +59,18 @@ function buildApp() {
   return app;
 }
 
-async function requestJson(app, method, urlPath, body) {
+async function requestJson(app, method, urlPath, body, extraHeaders = {}) {
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   try {
+    const headers = {
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...extraHeaders,
+    };
     const res = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
       method,
-      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     return {
@@ -75,6 +81,13 @@ async function requestJson(app, method, urlPath, body) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+function bearerForTech(technicianId) {
+  const secret = config.jwt.secret || 'test-snap-id-jwt-secret';
+  config.jwt.secret = secret;
+  const token = jwt.sign({ technicianId, type: 'access', tokenVersion: 1 }, secret, { expiresIn: '1h' });
+  return { authorization: `Bearer ${token}` };
 }
 
 describe('tech-snap-id — model policy & gate export', () => {
@@ -155,9 +168,9 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
     }
   });
 
-  test('lookupWavesProtocol loads real protocol entries deterministically across all 10 keys', () => {
+  test('lookupWavesProtocol loads real protocol entries deterministically and requires identified grass type for lawn', () => {
     for (const key of PROTOCOL_KEYS) {
-      const proto = lookupWavesProtocol(key);
+      const proto = key === 'lawn' ? lookupWavesProtocol(key, 'st_augustine') : lookupWavesProtocol(key);
       expect(proto).not.toBeNull();
       expect(proto.key).toBe(key);
       expect(proto.title).toBeTruthy();
@@ -166,6 +179,12 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
       expect(Array.isArray(proto.approvedProducts)).toBe(true);
       expect(proto.labelReminder).toMatch(/physical product label/i);
     }
+
+    // Lawn MUST NOT silently default to St. Augustine when grass type is missing or unsupported.
+    expect(lookupWavesProtocol('lawn')).toBeNull();
+    expect(lookupWavesProtocol('lawn', null)).toBeNull();
+    expect(lookupWavesProtocol('lawn', '')).toBeNull();
+    expect(lookupWavesProtocol('lawn', 'tall_fescue')).toBeNull();
 
     const pest = lookupWavesProtocol('pest');
     const pestNames = pest.approvedProducts.map((p) => p.name);
@@ -189,6 +208,8 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
     expect(lawn.approvedProducts.every((p) => !/\$\d/.test(p.name))).toBe(true);
 
     expect(lookupWavesProtocol('lawn', 'bermuda').subkey).toBe('bermuda');
+    expect(lookupWavesProtocol('lawn', 'zoysia').subkey).toBe('zoysia');
+    expect(lookupWavesProtocol('lawn', 'bahia').subkey).toBe('bahia');
     expect(lookupWavesProtocol('hallucinated_protocol')).toBeNull();
   });
 });
@@ -319,7 +340,12 @@ describe('tech-snap-id — analyzeSnapId service', () => {
     const [policy, payload, opts] = dispatchWithFallback.mock.calls[0];
     expect(policy).toBe(MODELS.TEXT_POLICIES.techSnapId);
     expect(payload.laneId).toBe('tech_snap_id');
-    expect(payload.json).toBe(true);
+    expect(payload.jsonMode).toBe(true);
+    expect(payload.json).toBeUndefined();
+    expect(payload.user).toBeUndefined();
+    expect(typeof payload.text).toBe('string');
+    expect(payload.text).toContain('Mode: auto');
+    expect(payload.text).toContain('Technician note: Field check');
     expect(payload.maxTokens).toBe(2048);
     expect(payload.timeoutMs).toBe(25000);
     expect(payload.images).toEqual([{ data: JPEG_B64, mimeType: 'image/jpeg' }]);
@@ -327,6 +353,47 @@ describe('tech-snap-id — analyzeSnapId service', () => {
     expect(opts.validate({ json: null })).toBe('missing_json');
     expect(opts.validate({ json: { name: '' } })).toBe('missing_name');
     expect(opts.validate({ json: { name: 'Ghost Ants' } })).toBeNull();
+
+    // Verify label and gate_code mode prompts reach the dispatcher via `text`.
+    const labelPayload = dispatchWithFallback.mock.calls[3][1];
+    expect(labelPayload.text).toContain('Mode: label');
+    expect(labelPayload.text).toMatch(/EPA Registration Number/i);
+    const gatePayload = dispatchWithFallback.mock.calls[4][1];
+    expect(gatePayload.text).toContain('Mode: gate_code');
+    expect(gatePayload.text).toMatch(/keypad/i);
+  });
+
+  test('withholds grass-specific lawn protocol and requires confirmation when turfgrass type is unidentified', async () => {
+    dispatchWithFallback.mockResolvedValueOnce({
+      ok: true,
+      provider: 'gemini',
+      fallbackUsed: false,
+      json: {
+        category: 'weed_lawn',
+        name: 'Sedge',
+        scientificName: 'Cyperus spp.',
+        confidence: 'high',
+        summary: 'Triangular stems rising above lawn blades; surrounding turfgrass cannot be confirmed.',
+        protocolKey: 'lawn',
+        protocolSubkey: null,
+        fieldGuidance: ['Confirm grass species before selecting sedge control'],
+        safetyNotes: [],
+        extractedText: null,
+        needsConfirmation: false,
+      },
+    });
+
+    const out = await analyzeSnapId({
+      image: { data: JPEG_B64, mediaType: 'image/jpeg' },
+      mode: 'weed_lawn',
+    });
+
+    expect(out.ok).toBe(true);
+    expect(out.result.protocolKey).toBe('lawn');
+    expect(out.result.protocolSubkey).toBeNull();
+    expect(out.result.protocol).toBeNull();
+    expect(out.result.needsConfirmation).toBe(true);
+    expect(out.result.safetyNotes.some((n) => /turfgrass/i.test(n))).toBe(true);
   });
 
   test('propagates fallback provider metadata and forces needsConfirmation when confidence is low', async () => {
@@ -429,7 +496,7 @@ describe('/api/tech/snap-id routes', () => {
     expect(dispatchWithFallback).not.toHaveBeenCalled();
   });
 
-  test('POST /analyze succeeds with 200 and enforces 20/hour per-user sliding-window rate limit', async () => {
+  test('POST /analyze succeeds with 200 and enforces 20/hour per-user express-rate-limit via rateLimitKey', async () => {
     process.env.GATE_TECH_SNAP_ID = 'true';
     dispatchWithFallback.mockResolvedValue({
       ok: true,
@@ -451,11 +518,12 @@ describe('/api/tech/snap-id routes', () => {
     });
 
     const app = buildApp();
+    const tech1Headers = bearerForTech('tech-uuid-1');
     for (let i = 0; i < 20; i += 1) {
       const res = await requestJson(app, 'POST', '/api/tech/snap-id/analyze', {
         mode: 'pest',
         image: { data: JPEG_B64, mediaType: 'image/jpeg' },
-      });
+      }, tech1Headers);
       expect(res.status).toBe(200);
       expect(res.body.ok).toBe(true);
       expect(res.body.result.protocol.key).toBe('pest');
@@ -465,16 +533,16 @@ describe('/api/tech/snap-id routes', () => {
     const limited = await requestJson(app, 'POST', '/api/tech/snap-id/analyze', {
       mode: 'pest',
       image: { data: JPEG_B64, mediaType: 'image/jpeg' },
-    });
+    }, tech1Headers);
     expect(limited.status).toBe(429);
-    expect(limited.headers.get('retry-after')).toBeTruthy();
+    expect(limited.headers.get('ratelimit-reset') || limited.headers.get('retry-after')).toBeTruthy();
 
-    // A different technician still has their own window.
+    // A different technician still has their own rate-limit bucket via rateLimitKey.
     mockCurrentUserId = 'tech-uuid-2';
     const otherUser = await requestJson(app, 'POST', '/api/tech/snap-id/analyze', {
       mode: 'pest',
       image: { data: JPEG_B64, mediaType: 'image/jpeg' },
-    });
+    }, bearerForTech('tech-uuid-2'));
     expect(otherUser.status).toBe(200);
   });
 

@@ -7,54 +7,38 @@
  * never reads/writes customer records, and never sends customer messages.
  */
 const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { MemoryStore } = rateLimit;
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { rateLimitKey } = require('../middleware/rate-limit-key');
 const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 
+// Shared express-rate-limit + rateLimitKey identity bucket (matches
+// server/services/dictation-upload.js) so a stuck client cannot bill unbounded
+// vision calls. 20 photos/hour per staff identity.
 const RATE_LIMIT_MAX = 20;
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
-const MAX_TRACKED_USERS = 500;
+const snapIdStore = new MemoryStore();
+const snapIdLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MAX,
+  store: snapIdStore,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  message: {
+    error: 'Hourly Snap-to-ID limit reached (20/hour). Check the protocol card or try again later.',
+  },
+});
 
-const userRequestWindows = new Map();
-
-function pruneUserWindows(now) {
-  const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  for (const [key, stamps] of userRequestWindows.entries()) {
-    const active = stamps.filter((ts) => ts > cutoff);
-    if (active.length === 0) userRequestWindows.delete(key);
-    else userRequestWindows.set(key, active);
+function requireSnapIdGate(_req, res, next) {
+  if (!featureGates.techSnapIdLive()) {
+    return res.status(404).json({ error: 'Not found' });
   }
-  while (userRequestWindows.size >= MAX_TRACKED_USERS) {
-    const oldestKey = userRequestWindows.keys().next().value;
-    if (oldestKey === undefined) break;
-    userRequestWindows.delete(oldestKey);
-  }
-}
-
-function consumeRateLimitSlot(userId, now = Date.now()) {
-  const key = String(userId || 'unknown');
-  const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const existing = userRequestWindows.get(key) || [];
-  const active = existing.filter((ts) => ts > cutoff);
-
-  if (active.length >= RATE_LIMIT_MAX) {
-    const retryAfterSec = Math.max(1, Math.ceil((active[0] + RATE_LIMIT_WINDOW_MS - now) / 1000));
-    userRequestWindows.set(key, active);
-    return { allowed: false, retryAfterSec };
-  }
-
-  if (!userRequestWindows.has(key) && userRequestWindows.size >= MAX_TRACKED_USERS) {
-    pruneUserWindows(now);
-  }
-  active.push(now);
-  userRequestWindows.set(key, active);
-  return { allowed: true, remaining: RATE_LIMIT_MAX - active.length };
-}
-
-function resetRateLimiter() {
-  userRequestWindows.clear();
+  return next();
 }
 
 function safeErrorCode(err) {
@@ -65,7 +49,7 @@ function safeErrorCode(err) {
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 // GET /api/tech/snap-id
-router.get('/', (req, res) => {
+router.get('/', (_req, res) => {
   const enabled = Boolean(featureGates.techSnapIdLive());
   return res.json({
     enabled,
@@ -74,20 +58,7 @@ router.get('/', (req, res) => {
 });
 
 // POST /api/tech/snap-id/analyze
-router.post('/analyze', async (req, res) => {
-  if (!featureGates.techSnapIdLive()) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-
-  const userId = req.technicianId || req.technician?.id || 'unknown';
-  const limit = consumeRateLimitSlot(userId);
-  if (!limit.allowed) {
-    res.set('Retry-After', String(limit.retryAfterSec));
-    return res.status(429).json({
-      error: 'Hourly Snap-to-ID limit reached (20/hour). Check the protocol card or try again later.',
-    });
-  }
-
+router.post('/analyze', requireSnapIdGate, snapIdLimiter, async (req, res) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const outcome = await analyzeSnapId({
@@ -111,6 +82,6 @@ router.post('/analyze', async (req, res) => {
   }
 });
 
-router._resetRateLimiter = resetRateLimiter;
+router._resetRateLimiter = () => snapIdStore.resetAll();
 
 module.exports = router;

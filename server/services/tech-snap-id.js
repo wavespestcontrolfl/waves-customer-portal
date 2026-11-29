@@ -264,14 +264,14 @@ function extractSafetyRules(entry, key) {
 }
 
 function normalizeLawnSubkey(subkey) {
-  if (typeof subkey !== 'string' || !subkey.trim()) return 'st_augustine';
+  if (typeof subkey !== 'string' || !subkey.trim()) return null;
   const slug = subkey.trim().toLowerCase().replace(/[\s.-]+/g, '_');
   if (LAWN_GRASS_SET.has(slug)) return slug;
   if (slug.includes('augustine')) return 'st_augustine';
   if (slug.includes('bermuda')) return 'bermuda';
   if (slug.includes('zoysia')) return 'zoysia';
   if (slug.includes('bahia')) return 'bahia';
-  return 'st_augustine';
+  return null;
 }
 
 function lookupWavesProtocol(protocolKey, protocolSubkey = null) {
@@ -283,7 +283,11 @@ function lookupWavesProtocol(protocolKey, protocolSubkey = null) {
   const rootEntry = protocols?.[key];
   if (!rootEntry || typeof rootEntry !== 'object') return null;
 
-  const subkey = key === 'lawn' ? normalizeLawnSubkey(protocolSubkey) : null;
+  let subkey = null;
+  if (key === 'lawn') {
+    subkey = normalizeLawnSubkey(protocolSubkey);
+    if (!subkey) return null;
+  }
   const entry = subkey ? rootEntry[subkey] : rootEntry;
   if (!entry || typeof entry !== 'object') return null;
 
@@ -332,6 +336,7 @@ function buildPrompts(mode, note) {
     '- Never write "pet-safe" or "EPA-approved". Keep safetyNotes warning-only.',
     '- For termites or WDO signs, set needsConfirmation: true and note in fieldGuidance that inspection confirms and never quote or promise termite treatment from a photo alone.',
     '- If the photo is blurry, dark, partial, or a look-alike species needs Adam\'s eye, set needsConfirmation: true and confidence to "low" or "medium".',
+    '- For lawn photos, set protocolSubkey ONLY when the grass type (st_augustine, bermuda, zoysia, or bahia) is clearly visible; otherwise set protocolSubkey to null.',
     '- Choose protocolKey ONLY from this exact list (or null if none / gate_code / unrelated label):',
     digest,
     'JSON schema:',
@@ -404,7 +409,13 @@ function normalizeSnapResult(raw, mode) {
     : null;
   const rawSubkey = protocolKey ? cleanText(raw.protocolSubkey, 60) : null;
   const protocol = protocolKey ? lookupWavesProtocol(protocolKey, rawSubkey) : null;
-  const protocolSubkey = protocol ? protocol.subkey || rawSubkey : null;
+  const lawnGrassUnconfirmed = protocolKey === 'lawn' && !protocol;
+  const protocolSubkey = protocol ? protocol.subkey : null;
+  const safetyNotes = cleanStringList(raw.safetyNotes, 3, 240);
+  if (lawnGrassUnconfirmed && !safetyNotes.some((n) => /turfgrass|grass type/i.test(n))) {
+    safetyNotes.unshift('Confirm the turfgrass type (St. Augustine, Bermuda, Zoysia, or Bahia) on site before choosing any lawn treatment.');
+    if (safetyNotes.length > 3) safetyNotes.length = 3;
+  }
 
   return {
     mode,
@@ -417,9 +428,9 @@ function normalizeSnapResult(raw, mode) {
     protocolSubkey,
     protocol,
     fieldGuidance: cleanStringList(raw.fieldGuidance, 4, 240),
-    safetyNotes: cleanStringList(raw.safetyNotes, 3, 240),
+    safetyNotes,
     extractedText: cleanText(raw.extractedText, 600),
-    needsConfirmation: Boolean(raw.needsConfirmation) || confidence === 'low',
+    needsConfirmation: Boolean(raw.needsConfirmation) || confidence === 'low' || lawnGrassUnconfirmed,
   };
 }
 
@@ -442,9 +453,9 @@ async function analyzeSnapId({ image, mode: rawMode = 'auto', note: rawNote = ''
     MODELS.TEXT_POLICIES.techSnapId,
     {
       system,
-      user,
+      text: user,
       images: [{ data: imgCheck.image.data, mimeType: imgCheck.image.mediaType }],
-      json: true,
+      jsonMode: true,
       maxTokens: 2048,
       timeoutMs: 25000,
       laneId: 'tech_snap_id',
