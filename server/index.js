@@ -138,7 +138,6 @@ const twilioWebhookRoutes = require('./routes/twilio-webhook');
 const reportsPublicRoutes = require('./routes/reports-public');
 const adminInventoryRoutes = require('./routes/admin-inventory');
 const adminPriceMatchRoutes = require('./routes/admin-price-match');
-const adminComplianceRoutes = require('./routes/admin-compliance');
 const adminWorkflowRoutes = require('./routes/admin-workflows');
 const adminAdsRoutes = require('./routes/admin-ads');
 const adminSeoRoutes = require('./routes/admin-seo-v2');
@@ -610,6 +609,9 @@ app.use('/api/public/reservice', require('./routes/reservice-public').reserviceP
 app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
 app.use('/api/public/estimates', require('./middleware/no-store').noStore);
 app.use('/api/visit-summary', require('./middleware/no-store').noStore);
+// Google Cloud Pub/Sub push webhook: stamp privacy headers before the global
+// /api limiter (429) and body parser (400/413) per docs/public-route-contracts.md.
+app.use('/api/webhooks/google-pubsub', require('./middleware/no-store').noStore);
 // Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
 // SetupIntent client secret, a terminal bearer token, a customer name or the
 // saved card's details. Privacy headers land BEFORE the mint's dark-gate 404,
@@ -1094,12 +1096,17 @@ app.use('/api/leads', leadIntakeLimiter, require('./routes/lead-webhook'));
 // Bilingual AI voice agent posts captured leads here (fail-closed shared-secret
 // auth inside the route). JSON body — mounted after express.json above.
 app.use('/api/webhooks/voice-agent', require('./routes/webhooks-voice-agent'));
+// Google Cloud Pub/Sub push webhook for Gmail & GBP instant alerts (fail-closed
+// token/OIDC auth inside the route, gated by GATE_GOOGLE_PUBSUB_ALERTS).
+app.use('/api/webhooks/google-pubsub', require('./routes/webhooks-google-pubsub'));
+app.use('/api/webhooks/google-pubsub', (err, req, res, next) => (
+  require('./routes/webhooks-google-pubsub').pubsubJsonErrorHandler(err, req, res, next)
+));
 app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);
 app.use('/api/admin/price-match', adminPriceMatchRoutes);
 app.use('/api/admin/price-change', require('./routes/admin-price-change'));
-app.use('/api/admin/compliance', adminComplianceRoutes);
 app.use('/api/admin/workflows', adminWorkflowRoutes);
 app.use('/api/admin/ads', adminAdsRoutes);
 app.use('/api/admin/seo/actions', require('./routes/admin-seo-actions'));
@@ -1266,6 +1273,7 @@ app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
+app.use('/api/tech/sos', require('./routes/tech-sos'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
 app.use('/api/admin', require('./routes/admin-billing-health'));

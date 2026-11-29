@@ -1,4 +1,4 @@
-// POST /api/admin/compliance/check-limits passes the treated property to the checker when the
+// POST /api/admin/compliance-v2/check-limits passes the treated property to the checker when the
 // request names one, so a yearly count is that lawn's; with none it is left to the checker's own
 // per-lawn evaluation.
 const mockOwned = { value: true };
@@ -7,7 +7,7 @@ jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: (req, res, nex
 jest.mock('../services/application-limits', () => ({ checkLimits: jest.fn(async () => ({ allowed: true, warnings: [], blocks: [] })) }));
 
 const LimitChecker = require('../services/application-limits');
-const router = require('../routes/admin-compliance');
+const router = require('../routes/admin-compliance-v2');
 
 const C1 = '00000000-0000-4000-8000-0000000000c1';
 const P1 = '00000000-0000-4000-8000-0000000000a1';

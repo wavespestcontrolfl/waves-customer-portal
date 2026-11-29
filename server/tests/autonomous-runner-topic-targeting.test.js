@@ -186,7 +186,7 @@ describe('step 2d — pre-draft topic-targeting gate', () => {
     const dispatcher = { runWithBrief: jest.fn() };
     const { runner } = loadRunner({
       queue, dispatcher,
-      briefBuilder: blogBrief({ operator_brief: { working_title: 'Your New Lakewood Ranch Home Came With Taexx: What It Misses', slug: '/pest-control/taexx-system-new-home-lakewood-ranch/' } }),
+      briefBuilder: blogBrief({ operator_brief: { working_title: 'Your New Parrish Home Came With Taexx: What It Misses', slug: '/pest-control/taexx-system-new-home-parrish/' } }),
     });
 
     const result = await runner.runNext();
