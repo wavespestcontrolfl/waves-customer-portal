@@ -75,6 +75,23 @@ function FindingList({ heading, items, toneClass }) {
 
 export default function BidReadinessCard({ readiness }) {
   if (!readiness || typeof readiness !== "object") return null;
+  if (readiness.unavailable) {
+    return (
+      <section
+        aria-label="Packet readiness"
+        data-bid-readiness
+        className="mb-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5"
+      >
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          <h3 className="text-ui-body font-medium text-zinc-900">Packet readiness</h3>
+          <Badge tone="warn">Unavailable</Badge>
+        </div>
+        <div className="text-ui-body text-warn-fg">
+          Packet readiness could not be refreshed after your last save. Reload this bid to check current blockers.
+        </div>
+      </section>
+    );
+  }
   const badge = STATUS_BADGE[readiness.status] || { tone: "neutral", label: String(readiness.status || "Unknown") };
   return (
     <section

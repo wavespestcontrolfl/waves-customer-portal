@@ -557,7 +557,7 @@ export default function BidChecklistPanel({ bidId, bid, extras, save, busy: pare
       setState({ checklist: body.checklist, progress: body.checklist_progress, missing: body.checklist_missing ?? 0, estimate: body.estimate, documents: body.documents });
       // The list row's chip follows at once, not on the next list load.
       if (onProgress) onProgress(bidId, body.checklist_progress);
-      if (onReadiness && body.readiness !== undefined) onReadiness(body.readiness, seq);
+      if (onReadiness && body.readiness !== undefined) onReadiness(body.readiness, body.bid?.updated_at);
       setRefreshError("");
     } catch {
       if (seq !== seqRef.current) return;

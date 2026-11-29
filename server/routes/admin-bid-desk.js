@@ -383,6 +383,8 @@ router.patch('/:id', async (req, res, next) => {
         outcome.body.readiness = readiness;
       } catch (err) {
         logger.warn(`[bid-desk] readiness reload after PATCH for ${req.params.id} failed: ${err?.name || 'Error'}`);
+        outcome.body.readiness = null;
+        outcome.body.readiness_unavailable = true;
       }
     }
     res.status(outcome.status).json(outcome.body);

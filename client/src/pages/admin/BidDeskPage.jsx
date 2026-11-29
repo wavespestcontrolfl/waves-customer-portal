@@ -315,11 +315,26 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   // while an older parent load still cannot overwrite newer checklist extras.
   const bidLoadSeqRef = useRef(0);
   const reloadSeqRef = useRef(0);
-  const readinessSeqRef = useRef(0);
+  const readinessVersionRef = useRef({ updatedAtMs: -1, order: 0 });
+  const readinessOrderRef = useRef(0);
 
-  const applyReadiness = useCallback((nextReadiness, seq) => {
-    if (seq < readinessSeqRef.current) return;
-    readinessSeqRef.current = seq;
+  const shouldApplyReadiness = (bidUpdatedAt, order) => {
+    const parsed = bidUpdatedAt ? Date.parse(bidUpdatedAt) : NaN;
+    const updatedAtMs = Number.isFinite(parsed) ? parsed : -1;
+    const prev = readinessVersionRef.current;
+    if (updatedAtMs >= 0 && prev.updatedAtMs >= 0 && updatedAtMs !== prev.updatedAtMs) {
+      if (updatedAtMs < prev.updatedAtMs) return false;
+      readinessVersionRef.current = { updatedAtMs, order };
+      return true;
+    }
+    if (order < prev.order) return false;
+    readinessVersionRef.current = { updatedAtMs: Math.max(updatedAtMs, prev.updatedAtMs), order };
+    return true;
+  };
+
+  const applyReadiness = useCallback((nextReadiness, bidUpdatedAt) => {
+    const order = ++readinessOrderRef.current;
+    if (!shouldApplyReadiness(bidUpdatedAt, order)) return;
     setState((s) => ({ ...s, readiness: nextReadiness || null }));
   }, []);
 
@@ -328,13 +343,13 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   const load = useCallback(async ({ keepDrafts = false, resetDueDraft = false, preserveDueOnConflict = false } = {}) => {
     const bidSeq = ++bidLoadSeqRef.current;
     const extrasSeq = ++reloadSeqRef.current;
+    const loadReadinessOrder = ++readinessOrderRef.current;
     setState((s) => ({ ...s, loading: true, error: "" }));
     try {
       const data = await api(`/${bidId}`);
       if (bidSeq !== bidLoadSeqRef.current) return "";
       const nextExtras = buildLoadedExtras(data, extrasSeq);
-      const readinessFresh = extrasSeq >= readinessSeqRef.current;
-      if (readinessFresh) readinessSeqRef.current = extrasSeq;
+      const readinessFresh = shouldApplyReadiness(data.bid?.updated_at, loadReadinessOrder);
       setState((s) => ({
         loading: false,
         error: "",
@@ -399,15 +414,16 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     const payload = !("expected_updated_at" in body) && state.bid?.updated_at
       ? { ...body, expected_updated_at: state.bid.updated_at }
       : body;
-    const saveSeq = ++reloadSeqRef.current;
+    const saveOrder = ++readinessOrderRef.current;
     try {
       const data = await api(`/${bidId}`, { method: "PATCH", body: payload });
-      const applyPatchReadiness = data.readiness !== undefined && saveSeq >= readinessSeqRef.current;
-      if (applyPatchReadiness) readinessSeqRef.current = saveSeq;
+      const nextReadiness = data.readiness_unavailable ? { unavailable: true } : data.readiness;
+      const applyPatchReadiness = (data.readiness !== undefined || data.readiness_unavailable)
+        && shouldApplyReadiness(data.bid?.updated_at, saveOrder);
       setState((s) => ({
         ...s,
         bid: data.bid,
-        readiness: applyPatchReadiness ? (data.readiness || null) : s.readiness,
+        readiness: applyPatchReadiness ? (nextReadiness || null) : s.readiness,
       }));
       // Only a date save resets the date field: a decision saved first keeps a date the operator typed but has
       // not saved yet.
