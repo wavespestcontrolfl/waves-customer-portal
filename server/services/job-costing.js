@@ -227,6 +227,7 @@ function techCostRatesOn() {
 function standardLaborMinutesFor(serviceType) {
   const name = String(serviceType || '');
   if (JOB_COST_STANDARD.excluded.test(name)) return null;
+  if (/\binspection\b/i.test(name) && !/\bwdo\b|wood[- ]destroying/i.test(name)) return null;
   const specialty = JOB_COST_STANDARD.specialtyRules.find((r) => r.pattern.test(name));
   if (specialty) return specialty.minutes;
   if (JOB_COST_STANDARD.coreExcluded.test(name)) return null;
