@@ -145,6 +145,19 @@ describe('tech-scorecard-arrival', () => {
       const withdrawnRes = evaluateArrivalStops([withdrawnStop]);
       expect(withdrawnRes.status).toBe('low_volume');
       expect(withdrawnRes.excluded.missing_told_window).toBe(1);
+
+      // Day 1: stop 1 excluded (GPS gap), stop 2 late; Day 2: stop 1 on time -> stop 2 is NOT promoted to first stop
+      const gapFirstStop = [
+        makeStop({ day: '2027-03-04', routeOrder: 1, arrivedIso: null, extra: { arrived_at: null } }),
+        makeStop({ day: '2027-03-04', routeOrder: 2, toldIso: '2027-03-04T13:00:00.000Z', arrivedIso: '2027-03-04T16:30:00.000Z' }),
+        makeStop({ day: '2027-03-05', routeOrder: 1, toldIso: '2027-03-05T13:00:00.000Z', arrivedIso: '2027-03-05T13:20:00.000Z' }),
+      ];
+      const gapRes = evaluateArrivalStops(gapFirstStop);
+      expect(gapRes.workedDays).toBe(1);
+      expect(gapRes.firstStopOnTimeDays).toBe(1);
+      expect(gapRes.firstStopScore).toBe(100);
+      expect(gapRes.measuredStops).toBe(2);
+      expect(gapRes.onTimeStops).toBe(1);
     });
 
     test('returns low_volume when no measurable stops exist', () => {

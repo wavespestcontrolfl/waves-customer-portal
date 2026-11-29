@@ -108,11 +108,15 @@ function exclusionReason(stop, rainDaysSet) {
   return null;
 }
 
-function isEarlierInDay(candidate, current) {
+function isEarlierRawStop(candidate, current) {
   if (!current) return true;
   if (candidate.routeOrder !== current.routeOrder) return candidate.routeOrder < current.routeOrder;
-  if (candidate.toldStartMs !== current.toldStartMs) return candidate.toldStartMs < current.toldStartMs;
-  return candidate.arrivalMs < current.arrivalMs;
+  const cTold = candidate.toldStartMs ?? Number.MAX_SAFE_INTEGER;
+  const curTold = current.toldStartMs ?? Number.MAX_SAFE_INTEGER;
+  if (cTold !== curTold) return cTold < curTold;
+  const cArr = candidate.arrivalMs ?? Number.MAX_SAFE_INTEGER;
+  const curArr = current.arrivalMs ?? Number.MAX_SAFE_INTEGER;
+  return cArr < curArr;
 }
 
 function isShortStop(stop, shortStopMin) {
@@ -122,7 +126,8 @@ function isShortStop(stop, shortStopMin) {
 
 /**
  * Pure scorer: evaluates completed stops for arrival on time (0..100, 2 decimals).
- * First stop on time (<= toldStart + 2h) = 50% of score;
+ * First stop on time (<= toldStart + 2h) = 50% of score (selected BEFORE exclusions so
+ * an excluded first stop never promotes stop 2);
  * all stops inside [toldStart, toldStart + 2h] (full at >= 95%) = 50%.
  */
 function evaluateArrivalStops(stops, opts = {}) {
@@ -133,26 +138,32 @@ function evaluateArrivalStops(stops, opts = {}) {
 
   const excluded = { rain_day: 0, office_moved: 0, gps_gap: 0, missing_told_window: 0 };
   const measured = [];
+  const firstStopByDay = new Map();
   let shortStopCount = 0;
 
   for (const stop of stops) {
     if (isShortStop(stop, shortStopMin)) shortStopCount += 1;
+    const day = dateOnlyString(stop.scheduled_date);
     const reason = exclusionReason(stop, rainDaysSet);
-    if (reason) {
-      excluded[reason] += 1;
-      continue;
-    }
     const toldStartMs = toldStartMsForStop(stop);
     const arrivalMs = toTimestampMs(stop.gps_arrived_at) ?? toTimestampMs(stop.arrived_at);
-    const windowEndMs = toldStartMs + TOLD_WINDOW_MS;
-    measured.push({
-      day: dateOnlyString(stop.scheduled_date),
+    const entry = {
+      day,
       routeOrder: stop.route_order == null ? Number.MAX_SAFE_INTEGER : Number(stop.route_order),
       toldStartMs,
       arrivalMs,
-      firstStopOnTime: arrivalMs <= windowEndMs,
-      insideWindow: arrivalMs >= toldStartMs && arrivalMs <= windowEndMs,
-    });
+      excluded: Boolean(reason),
+      firstStopOnTime: !reason && arrivalMs <= toldStartMs + TOLD_WINDOW_MS,
+      insideWindow: !reason && arrivalMs >= toldStartMs && arrivalMs <= toldStartMs + TOLD_WINDOW_MS,
+    };
+    if (day && isEarlierRawStop(entry, firstStopByDay.get(day))) {
+      firstStopByDay.set(day, entry);
+    }
+    if (reason) {
+      excluded[reason] += 1;
+    } else {
+      measured.push(entry);
+    }
   }
 
   if (!measured.length) {
@@ -170,26 +181,28 @@ function evaluateArrivalStops(stops, opts = {}) {
     };
   }
 
-  const byDay = new Map();
-  for (const m of measured) {
-    if (isEarlierInDay(m, byDay.get(m.day))) byDay.set(m.day, m);
-  }
-
-  const workedDays = byDay.size;
-  const firstStopOnTimeDays = Array.from(byDay.values()).filter((f) => f.firstStopOnTime).length;
+  const measurableFirstStops = Array.from(firstStopByDay.values()).filter((f) => !f.excluded);
+  const workedDays = measurableFirstStops.length;
+  const firstStopOnTimeDays = measurableFirstStops.filter((f) => f.firstStopOnTime).length;
   const onTimeStops = measured.filter((m) => m.insideWindow).length;
 
-  const firstHundredths = divideRoundHalfUp(5000n * BigInt(firstStopOnTimeDays), BigInt(workedDays));
   const totalStopsBig = BigInt(measured.length);
   const onTimeBig = BigInt(onTimeStops);
   const allHundredths = onTimeBig * 100n >= BigInt(ALL_STOPS_FULL_PCT) * totalStopsBig
     ? 5000n
     : divideRoundHalfUp(5000n * 100n * onTimeBig, BigInt(ALL_STOPS_FULL_PCT) * totalStopsBig);
 
+  const firstHundredths = workedDays > 0
+    ? divideRoundHalfUp(5000n * BigInt(firstStopOnTimeDays), BigInt(workedDays))
+    : null;
+  const totalScore = firstHundredths != null
+    ? Number(firstHundredths + allHundredths) / 100
+    : Number(allHundredths * 2n) / 100;
+
   return {
     status: 'scored',
-    score: Number(firstHundredths + allHundredths) / 100,
-    firstStopScore: Number(firstHundredths * 2n) / 100,
+    score: totalScore,
+    firstStopScore: firstHundredths != null ? Number(firstHundredths * 2n) / 100 : null,
     allStopsScore: Number(allHundredths * 2n) / 100,
     measuredStops: measured.length,
     onTimeStops,
@@ -217,15 +230,14 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
         WHERE gps_arrived_at IS NOT NULL
         GROUP BY scheduled_service_id
      ),
-     told AS (
-       SELECT DISTINCT ON (a.appointment_id)
-              a.appointment_id,
+     told_notices AS (
+       SELECT COALESCE(a.appointment_id::text, a.metadata->>'scheduled_service_id') AS appointment_id_txt,
               a.metadata->>'rendered_slot_ms' AS rendered_slot_ms,
               (COALESCE(a.metadata->>'window_unknown', '') = 'true') AS told_window_unknown,
               a.sent_at AS told_sent_at
          FROM messaging_audit_log a
          LEFT JOIN sms_log s ON s.twilio_sid = a.provider_message_id
-        WHERE a.appointment_id IS NOT NULL
+        WHERE COALESCE(a.appointment_id::text, a.metadata->>'scheduled_service_id') IS NOT NULL
           AND (
             a.metadata->>'rendered_slot_ms' IS NOT NULL
             OR COALESCE(a.metadata->>'window_unknown', '') = 'true'
@@ -238,7 +250,34 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
             OR s.status IN ('sent', 'delivered', 'read')
             OR (s.id IS NULL AND a.provider_message_id ~* '^(SM|MM)[a-f0-9]{32}$')
           )
-        ORDER BY a.appointment_id, a.sent_at DESC
+       UNION ALL
+       SELECT ci.metadata->>'scheduled_service_id' AS appointment_id_txt,
+              ci.metadata->>'rendered_slot_ms' AS rendered_slot_ms,
+              (COALESCE(ci.metadata->>'window_unknown', '') = 'true') AS told_window_unknown,
+              ci.created_at AS told_sent_at
+         FROM customer_interactions ci
+         LEFT JOIN email_messages em
+           ON em.id::text = ci.metadata->>'email_message_id'
+           OR (ci.metadata->>'email_message_id' IS NULL AND em.provider_message_id = ci.metadata->>'provider_message_id')
+        WHERE ci.channel = 'email'
+          AND ci.metadata->>'scheduled_service_id' IS NOT NULL
+          AND (
+            ci.metadata->>'rendered_slot_ms' IS NOT NULL
+            OR COALESCE(ci.metadata->>'window_unknown', '') = 'true'
+          )
+          AND (
+            em.status IN ('sent', 'processed', 'delivered', 'complained', 'spam_report', 'unsubscribed')
+            OR (em.id IS NULL AND ci.metadata->>'delivery_status' IN ('sent', 'delivered'))
+          )
+     ),
+     told AS (
+       SELECT DISTINCT ON (appointment_id_txt)
+              appointment_id_txt,
+              rendered_slot_ms,
+              told_window_unknown,
+              told_sent_at
+         FROM told_notices
+        ORDER BY appointment_id_txt, told_sent_at DESC
      )
      SELECT ss.id,
             ss.scheduled_date,
@@ -255,7 +294,7 @@ async function readArrivalOnTime(rawTechnicianId, window, opts = {}, conn = db) 
             t.told_sent_at
        FROM scheduled_services ss
        LEFT JOIN gps g ON g.scheduled_service_id = ss.id
-       LEFT JOIN told t ON t.appointment_id::text = ss.id::text
+       LEFT JOIN told t ON t.appointment_id_txt = ss.id::text
       WHERE ss.technician_id = ?
         AND ss.status = 'completed'
         AND ss.scheduled_date >= ?::date
