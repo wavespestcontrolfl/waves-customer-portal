@@ -24,12 +24,21 @@ const CLOSEOUT_FULL_PCT = 97;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CLOSEOUT_COHORT_SQL = `
+  WITH canonical_records AS (
+    SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
+           sr.id,
+           sr.created_at,
+           sr.technician_id,
+           sr.service_date
+      FROM service_records sr
+     WHERE sr.status = 'completed'
+       AND sr.report_template_version = 'service_report_v1'
+     ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC, sr.id DESC
+  )
   SELECT id, created_at
-    FROM service_records
+    FROM canonical_records
    WHERE technician_id = ?
-     AND status = 'completed'
-     AND service_date >= ?::date AND service_date <= ?::date
-     AND report_template_version = 'service_report_v1'`;
+     AND service_date >= ?::date AND service_date <= ?::date`;
 
 class TechCloseoutScoreError extends Error {
   constructor(code, message) {

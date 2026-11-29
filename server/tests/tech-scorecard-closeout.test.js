@@ -61,6 +61,10 @@ describe('tech-scorecard-closeout', () => {
       expect(res.onTime).toBe(1);
       // 1/2 = 50% -> 50 / 97 * 100 = 51.55
       expect(res.score).toBe(51.55);
+      // Verify SQL deduplicates sibling records per scheduled visit before filtering technician/date
+      const sql = mockConn.raw.mock.calls[0][0];
+      expect(sql).toContain('WITH canonical_records AS');
+      expect(sql).toContain('DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))');
     });
 
     test('returns owner_missing on ambiguous delivery timing instead of marking late', async () => {
