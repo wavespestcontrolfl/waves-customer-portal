@@ -243,9 +243,9 @@ function isObjectOrFrozenObject(init) {
   if (init.type === 'ObjectExpression') return true;
   if (
     init.type === 'CallExpression'
-    && init.callee.type === 'MemberExpression'
-    && init.callee.object.type === 'Identifier' && init.callee.object.name === 'Object'
-    && propKeyName(init.callee) === 'freeze'
+    && init.callee?.type === 'MemberExpression'
+    && init.callee.object?.type === 'Identifier' && init.callee.object.name === 'Object'
+    && isNamedProp(init.callee, 'freeze')
     && init.arguments[0]?.type === 'ObjectExpression'
   ) {
     return true;
@@ -305,16 +305,19 @@ function checkRetiredCompanyName(file, src, ast) {
   if (!ast) return matchLines(src, RETIRED_COMPANY_NAME_RX);
   const hits = [];
   const seenLines = new Set();
+  const globalRx = new RegExp(RETIRED_COMPANY_NAME_RX.source, 'gi');
   const record = (text, startLine) => {
     if (!text || !RETIRED_COMPANY_NAME_RX.test(text)) return;
-    const parts = text.split('\n');
-    parts.forEach((part, offset) => {
-      if (!RETIRED_COMPANY_NAME_RX.test(part)) return;
-      const line = (startLine || 1) + offset;
-      if (seenLines.has(line)) return;
-      seenLines.add(line);
-      hits.push({ line, excerpt: lineExcerpt(lines, line) });
-    });
+    globalRx.lastIndex = 0;
+    let m;
+    while ((m = globalRx.exec(text)) !== null) {
+      const lineOffset = text.slice(0, m.index).split('\n').length - 1;
+      const line = (startLine || 1) + lineOffset;
+      if (!seenLines.has(line)) {
+        seenLines.add(line);
+        hits.push({ line, excerpt: lineExcerpt(lines, line) });
+      }
+    }
   };
   walkAst(ast, (node) => {
     if (node.type === 'StringLiteral') record(node.value, node.loc?.start?.line);
@@ -363,6 +366,18 @@ const FUNCTION_TYPES = new Set([
   'Program', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod',
 ]);
 
+function patternIdentifiers(node, out = []) {
+  if (!node) return out;
+  if (node.type === 'Identifier') out.push(node.name);
+  else if (node.type === 'AssignmentPattern') patternIdentifiers(node.left, out);
+  else if (node.type === 'RestElement') patternIdentifiers(node.argument, out);
+  else if (node.type === 'ArrayPattern') node.elements.forEach((el) => patternIdentifiers(el, out));
+  else if (node.type === 'ObjectPattern') {
+    node.properties.forEach((p) => patternIdentifiers(p.type === 'RestElement' ? p.argument : p.value, out));
+  }
+  return out;
+}
+
 function bindingUpdateFromNode(node) {
   if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
     return { name: node.id.name, expr: node.init };
@@ -405,7 +420,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   function visitNode(node) {
     const isFn = FUNCTION_TYPES.has(node.type);
-    if (isFn) scopeStack.push(new Map());
+    if (isFn) {
+      scopeStack.push(new Map());
+      for (const param of node.params || []) {
+        for (const name of patternIdentifiers(param)) markBinding(name, 'raw');
+      }
+    }
 
     const update = bindingUpdateFromNode(node);
     if (update) markBinding(update.name, isSafeAnthropicCall(update.expr) ? 'safe' : 'raw');
@@ -436,16 +456,38 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   return hits;
 }
 
-function objectHasEtTimezone(objNode, stringConsts) {
-  if (!objNode || objNode.type !== 'ObjectExpression') return false;
-  for (const prop of objNode.properties) {
-    if (prop.type !== 'ObjectProperty') continue;
-    if (propKeyName(prop) !== 'timezone') continue;
-    const val = staticStringValue(prop.value);
-    if (val === ET_TIMEZONE) return true;
-    if (prop.value?.type === 'Identifier' && stringConsts.get(prop.value.name) === ET_TIMEZONE) return true;
+const UNKNOWN_TZ = Symbol('unknown-tz');
+
+function resolveTimezoneValue(valNode, stringConsts) {
+  const sVal = staticStringValue(valNode);
+  if (sVal !== null) return sVal;
+  if (valNode?.type === 'Identifier' && stringConsts.has(valNode.name)) {
+    return stringConsts.get(valNode.name);
   }
-  return false;
+  return UNKNOWN_TZ;
+}
+
+function resolveObjectTimezone(objNode, stringConsts, objectConsts, seen = new Set()) {
+  if (!objNode || objNode.type !== 'ObjectExpression' || seen.has(objNode)) return UNKNOWN_TZ;
+  seen.add(objNode);
+  let tz;
+  for (const prop of objNode.properties) {
+    if (prop.type === 'SpreadElement') {
+      const spreadObj = prop.argument?.type === 'Identifier' ? objectConsts.get(prop.argument.name) : prop.argument;
+      const spreadTz = resolveObjectTimezone(spreadObj, stringConsts, objectConsts, seen);
+      if (spreadTz !== undefined) tz = spreadTz;
+      continue;
+    }
+    if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'timezone') {
+      tz = resolveTimezoneValue(prop.value, stringConsts);
+    }
+  }
+  seen.delete(objNode);
+  return tz;
+}
+
+function objectHasEtTimezone(objNode, stringConsts, objectConsts) {
+  return resolveObjectTimezone(objNode, stringConsts, objectConsts) === ET_TIMEZONE;
 }
 
 function checkCronTimezone(file, src, ast) {
@@ -481,7 +523,7 @@ function checkCronTimezone(file, src, ast) {
 
     const opts = node.arguments[2];
     const resolvedOpts = opts?.type === 'Identifier' ? objectConsts.get(opts.name) : opts;
-    if (!objectHasEtTimezone(resolvedOpts, stringConsts)) {
+    if (!objectHasEtTimezone(resolvedOpts, stringConsts, objectConsts)) {
       const line = node.loc?.start?.line || 1;
       hits.push({ line, excerpt: lineExcerpt(lines, line) });
     }

@@ -47,6 +47,12 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         import { D } from './legacy-theme';
         export default function MixedImport() { return <Card style={{ color: D.text }} />; }
       `)).toEqual(['no-style-system-mixing']);
+
+      expect(ruleIds('client/src/pages/admin/MixedFrozen.jsx', `
+        import { Button } from '../../components/ui/button';
+        const D = Object.freeze({ bg: '#0b0c0e' });
+        export default function MixedFrozen() { return <Button style={{ background: D.bg }}>Go</Button>; }
+      `)).toEqual(['no-style-system-mixing']);
     });
 
     test('allows pure V2 components/ui files and pure legacy D files', () => {
@@ -71,6 +77,17 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
 
       expect(ruleIds('client/src/pages/Sample.jsx', `
         export default function Sample() { return <h1>Waves Lawn &amp; Pest</h1>; }
+      `)).toEqual(['retired-company-name']);
+
+      expect(ruleIds('client/src/pages/WrappedHeading.jsx', `
+        export default function WrappedHeading() {
+          return (
+            <h1>
+              Waves Pest Control &amp;
+              Lawn Care
+            </h1>
+          );
+        }
       `)).toEqual(['retired-company-name']);
 
       expect(ruleIds('server/services/sample2.js', `
@@ -105,13 +122,24 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
       `)).toEqual(['no-blind-anthropic-content-zero']);
     });
 
-    test('flags content[0].text when a variable is reassigned from a raw call', () => {
+    test('flags content[0].text when a variable is reassigned or shadowed by a function parameter', () => {
       expect(ruleIds('server/services/reassigned-llm.js', `
         const Anthropic = require('@anthropic-ai/sdk');
         async function run(client, fallback) {
           let resp = await createDeepMessage(client, {});
           if (fallback) resp = await client.messages.create({});
           return resp.content?.[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/shadowed-param.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const response = await createDeepMessage(client, {});
+          const readText = (response) => response.content[0]?.text || '';
+          const raw = await client.messages.create({});
+          return readText(raw) || response.content[0]?.text;
         }
         module.exports = run;
       `)).toEqual(['no-blind-anthropic-content-zero']);
@@ -156,14 +184,30 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const nodeCron = require('node-cron');
         nodeCron.schedule('0 8 * * *', () => {}, { timezone: 'UTC' });
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-override-spread.js', `
+        const cron = require('../utils/scheduled-cron');
+        const utcOpts = { timezone: 'UTC' };
+        cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', ...utcOpts });
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-unknown-spread.js', `
+        const cron = require('../utils/scheduled-cron');
+        function reg(extra) {
+          cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', ...extra });
+        }
+        module.exports = reg;
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
 
-    test('allows explicit America/New_York timezone and the scheduled-cron wrapper', () => {
+    test('allows explicit America/New_York timezone even after safe spreads and the scheduled-cron wrapper', () => {
       expect(ruleIds('server/services/jobs-ok.js', `
         const cron = require('../utils/scheduled-cron');
         const ET = 'America/New_York';
+        const base = { scheduled: true };
         cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York' });
-        cron.schedule('0 9 * * *', () => {}, { timezone: ET });
+        cron.schedule('0 9 * * *', () => {}, { ...base, timezone: ET });
+        cron.schedule('0 10 * * *', () => {}, { timezone: 'America/New_York', ...base });
       `)).toEqual([]);
 
       expect(ruleIds('server/utils/scheduled-cron.js', `
