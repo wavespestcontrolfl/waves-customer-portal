@@ -19,10 +19,10 @@
  * shared helpers are imported via that module's _private surface — one
  * implementation of send/claim/gate mechanics across the whole lane.
  *
- * V1 CATEGORY SCOPE (owner 2026-07-14): pest + lawn only. Estimates whose
- * service lines resolve to anything else (termite, commercial, mosquito,
- * unknown, ...) are skipped — per-rule params.eligibleCategories widens
- * this later without a deploy.
+ * CATEGORY SCOPE (owner 2026-11-29): non-termite residential categories
+ * (pest, lawn, mosquito, tree_shrub, palm_injection, rodent). Termite,
+ * commercial, and unknown estimates are strictly excluded — per-rule
+ * params.eligibleCategories still lets the office tune scope without a deploy.
  *
  * Dark ship: GATE_ESTIMATE_ENGAGEMENT_FOLLOWUP off = shadow mode — jobs
  * are scheduled and consumed (marked 'shadow') and the would-send is
@@ -43,7 +43,8 @@ const { estimateDeliverableUnderGate } = require('./pricing-authority-gate');
 // re-evaluation would never come).
 const PRICING_AUTHORITY_RECHECK_MS = 6 * 60 * 60 * 1000;
 const { sessionsForEstimate, SESSION_GAP_MINUTES } = require('./estimate-engagement-sessions');
-const { inferEstimateServiceLines } = require('./estimate-service-lines');
+const serviceLines = require('./estimate-service-lines');
+const { isCommercialEstimateData } = require('./estimate-delivery-options');
 const { customerConvertedSince } = require('./estimate-conversion-guard');
 const { followupEmailVars } = require('./estimate-followup-copy');
 // gone_quiet's own "Rather have us come look first?" link (owner ruling
@@ -57,6 +58,13 @@ const {
 const followupShared = require('./estimate-follow-up')._private;
 
 const GONE_QUIET_RULE_KEY = 'viewed_gone_quiet_72h';
+// Templates whose body carries an optional {{estimate_not_ready_url}} link
+// opening the "Not ready yet?" soft-exit sheet (owner 2026-11-29). Other rules
+// never mint a short code or include the variable.
+const NOT_READY_LINK_TEMPLATES = new Set([
+  'estimate.engage_gone_quiet',
+  'estimate.engage_expiring',
+]);
 // The one estimate column the last read before an offer-carrying send
 // ignores: updated_at moves with any write, and a real change shows in its
 // own column. The follow-up counters are NOT ignored — the job's own heal
@@ -89,10 +97,23 @@ const ENGINE_LIMITS = {
   offerProbeBatchBudgetMs: 10000,
 };
 
+// Non-termite residential service lines eligible for engagement follow-ups
+// (owner 2026-11-29). Termite, commercial, and unknown stay excluded even if
+// a DB rule row widens params.eligibleCategories.
+const NON_TERMITE_RESIDENTIAL_CATEGORIES = Object.freeze([
+  'pest',
+  'lawn',
+  'mosquito',
+  'tree_shrub',
+  'palm_injection',
+  'rodent',
+]);
+const ALLOWED_RESIDENTIAL_CATEGORIES = new Set(NON_TERMITE_RESIDENTIAL_CATEGORIES);
+
 // Code defaults per rule — the DB row's params override key-by-key, so an
 // admin edit can never leave a rule missing a knob.
 const DEFAULT_RULE_PARAMS = {
-  delivery_unopened_24h: { minAgeHours: 24, maxAgeHours: 48, eligibleCategories: ['pest', 'lawn'] },
+  delivery_unopened_24h: { minAgeHours: 24, maxAgeHours: 48, eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] },
   // Engaged-moment rules fire ~1 minute after the triggering click and are
   // EXEMPT from the mid-read hold (owner 2026-07-21: "send them 1 minute
   // after they click, for someone that is engaged") — the email lands
@@ -108,13 +129,13 @@ const DEFAULT_RULE_PARAMS = {
     // never lets two emails land close together (the spacing defer just
     // reschedules the hot job to the 12h boundary).
     spacingExempt: false,
-    eligibleCategories: ['pest', 'lawn'],
+    eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES],
   },
-  multi_view_high_intent: { minSessions: 3, windowHours: 72, fireDelayMinutes: 1, activeViewHoldExempt: true, eligibleCategories: ['pest', 'lawn'] },
-  dark_then_return: { minDarkDays: 3, fireDelayMinutes: 1, activeViewHoldExempt: true, eligibleCategories: ['pest', 'lawn'] },
-  viewed_gone_quiet_72h: { minQuietHours: 72, maxQuietHours: 96, eligibleCategories: ['pest', 'lawn'] },
-  expiring_engaged: { expiresWithinDays: 2, eligibleCategories: ['pest', 'lawn'] },
-  expiring_never_viewed: { expiresWithinDays: 2, eligibleCategories: ['pest', 'lawn'] },
+  multi_view_high_intent: { minSessions: 3, windowHours: 72, fireDelayMinutes: 1, activeViewHoldExempt: true, eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] },
+  dark_then_return: { minDarkDays: 3, fireDelayMinutes: 1, activeViewHoldExempt: true, eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] },
+  viewed_gone_quiet_72h: { minQuietHours: 72, maxQuietHours: 96, eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] },
+  expiring_engaged: { expiresWithinDays: 2, eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] },
+  expiring_never_viewed: { expiresWithinDays: 2, eligibleCategories: [...NON_TERMITE_RESIDENTIAL_CATEGORIES] },
 };
 
 function parseParams(row) {
@@ -134,21 +155,80 @@ async function loadRules(triggerType = null) {
   return rows.map((row) => ({ ...row, params: parseParams(row) }));
 }
 
-// V1 category filter: EVERY resolved service line must be in the rule's
-// eligibleCategories. 'unknown' (no resolvable lines) and any commercial_*
-// or out-of-scope key fails — shadow-visible in job outcome_reason, never
-// generic copy to a category without a truth-scoped pack.
+function parseEstimateDataSafe(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  return typeof raw === 'object' ? raw : null;
+}
+
+function isCommercialEstimate(est, data) {
+  if (String(est?.category || '').trim().toLowerCase() === 'commercial') return true;
+  if (est?.commercial_flag === true) return true;
+  return !!(data && isCommercialEstimateData(data));
+}
+
+function extraOneTimeLines(data) {
+  if (!data) return [];
+  const oneTime = typeof serviceLines.oneTimeServicesFromData === 'function'
+    ? (serviceLines.oneTimeServicesFromData(data) || [])
+    : [];
+  const quoteItems = [
+    ...(Array.isArray(data?.result?.quoteRequiredItems) ? data.result.quoteRequiredItems : []),
+    ...(Array.isArray(data?.engineResult?.quoteRequiredItems) ? data.engineResult.quoteRequiredItems : []),
+  ];
+  if (!quoteItems.length || typeof serviceLines.serviceKeysFromText !== 'function') return oneTime;
+  const quoteLines = quoteItems.map((item) => {
+    const keys = serviceLines.serviceKeysFromText(item?.service, item?.name, item?.label, item?.detail);
+    return { key: keys[0] || 'unknown' };
+  });
+  return [...oneTime, ...quoteLines];
+}
+
+function isAllowedResidentialKey(key, ruleAllowed) {
+  return typeof key === 'string'
+    && key !== 'unknown'
+    && !key.startsWith('commercial_')
+    && ALLOWED_RESIDENTIAL_CATEGORIES.has(key)
+    && ruleAllowed.has(key);
+}
+
+// Category filter (owner 2026-11-29): fails closed on row-level and nested
+// commercial markers, inspects BOTH inferred lines AND one-time/quote-required
+// items (so a recurring residential quote paired with one-time termite/WDO or
+// an unclassifiable item is never admitted), and caps every key to BOTH
+// NON_TERMITE_RESIDENTIAL_CATEGORIES and rule.params.eligibleCategories.
 function categoryEligible(est, rule) {
-  const allowed = new Set(rule.params.eligibleCategories || []);
-  if (!allowed.size) return false;
+  if (!est) return false;
+  const data = parseEstimateDataSafe(est.estimate_data ?? est.estimateData);
+  if (isCommercialEstimate(est, data)) return false;
+  const ruleAllowed = new Set(rule?.params?.eligibleCategories || []);
+  if (!ruleAllowed.size) return false;
   let lines = [];
+  let oneTimeLines = [];
   try {
-    lines = inferEstimateServiceLines(est) || [];
+    lines = serviceLines.inferEstimateServiceLines(est) || [];
+    oneTimeLines = extraOneTimeLines(data);
   } catch {
     return false;
   }
   if (!lines.length) return false;
-  return lines.every((line) => allowed.has(line.key));
+  return [...lines, ...oneTimeLines].every((line) => isAllowedResidentialKey(line?.key, ruleAllowed));
+}
+
+// Soft-exit ("Not ready yet?") link variant (owner 2026-11-29): minted and
+// passed ONLY when GATE_ESTIMATE_SOFT_EXIT is live AND the rule's template
+// carries the optional {{estimate_not_ready_url}} link block. When off or on
+// other rules, omit the variable so no unused short code is minted and the
+// optional link block drops cleanly.
+async function notReadyLinkPayloadOverride(est, rule) {
+  if (!NOT_READY_LINK_TEMPLATES.has(rule?.template_key)) return {};
+  if (typeof isEnabled !== 'function' || !isEnabled('estimateSoftExit')) return {};
+  const { emailUrl } = await followupShared.mintStageLinks(
+    est, `estimate_engage_${rule.rule_key}_not_ready`, { query: 'action=not-ready', emailOnly: true },
+  );
+  return { estimate_not_ready_url: emailUrl };
 }
 
 // Durable per-estimate opt-out from ALL engagement automation. Set at mint
@@ -824,6 +904,7 @@ async function processDueBatch(now = new Date()) {
       const { emailUrl: acceptUrl } = await followupShared.mintStageLinks(
         est, `estimate_engage_${rule.rule_key}_accept`, { query: 'intent=accept', emailOnly: true },
       );
+      const notReadyOverride = await notReadyLinkPayloadOverride(est, rule);
       // After the claim: mint the link (the one write this offer adds), then
       // judge everything the send depends on as the last step before sending
       // — the estimate row, the customer's email opt-out, and the offer's
@@ -890,6 +971,7 @@ async function processDueBatch(now = new Date()) {
             ...followupEmailVars(est),
             ...(typeof emailedName === 'string' ? { service_label: emailedName } : {}),
             estimate_accept_url: acceptUrl,
+            ...notReadyOverride,
             ...(isGoneQuiet ? { consultation_url: consultationUrl } : {}),
             ...(expiringLifecycle ? {
               expires_date: expiringLifecycle.toLocaleDateString('en-US', {
@@ -983,4 +1065,5 @@ module.exports._private = {
   legacyFlagsFor,
   ENGINE_LIMITS,
   DEFAULT_RULE_PARAMS,
+  NON_TERMITE_RESIDENTIAL_CATEGORIES,
 };
