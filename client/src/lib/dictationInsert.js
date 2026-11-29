@@ -33,6 +33,9 @@ export function isSingleLineInput(el) {
 export function isBoxOpen(el) {
   if (!el || !el.isConnected) return false;
   if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    if (cur.tagName === "DETAILS" && !cur.open && !el.closest("summary")) return false;
+  }
   if (typeof getComputedStyle === "function") {
     for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
       const style = getComputedStyle(cur);

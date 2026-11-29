@@ -156,7 +156,7 @@ function SearchableProductInput({
   };
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative' }} data-own-mic="true">
       <input
         id={id}
         name={name}
@@ -550,7 +550,7 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, inputStyl
   }, [focused, query]);
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative' }} data-own-mic="true">
       <input
         id={id}
         name={name}
@@ -996,7 +996,7 @@ export default function ProjectFindingFieldInput({
     ? { WebkitAppearance: 'none', appearance: 'none', minWidth: 0, maxWidth: '100%' }
     : {};
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative' }} data-own-mic="true">
       <input
         id={id}
         name={name}

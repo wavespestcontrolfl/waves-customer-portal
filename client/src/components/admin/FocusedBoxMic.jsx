@@ -387,6 +387,14 @@ function useAbandonOnGone(recording, uploading, abandon, setNotice) {
   }, [abandon, setNotice]);
 }
 
+function useAutoClearNotice(notice, setNotice) {
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice, setNotice]);
+}
+
 function FocusedBoxMicInner() {
   const pageData = useIntelligenceBarPageData();
   // appointment_id is a scheduled_services id (Dispatch publishes the open visit's row id).
@@ -421,17 +429,12 @@ function FocusedBoxMicInner() {
 
   // The tap's box is let go once nothing is recording or in flight.
   useEffect(() => {
-    if (!busy) {
-      sessionRef.current = null;
-      setPinned(null);
-    }
+    if (busy) return;
+    sessionRef.current = null;
+    setPinned(null);
   }, [busy]);
 
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [notice]);
+  useAutoClearNotice(notice, setNotice);
 
   const holdNotice = useCallback(() => setNotice(NOTICES.wait), []);
   useHoldActions(pinned, busy, holdNotice);
