@@ -147,10 +147,14 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // estimate_stuck: a customer stuck booking from an estimate, back on an expired one, or still deciding with a reason
 // (services/estimate-stuck-alert.js,
 // owner 2026-11-05 "1, 2 and 3"). No gate: it must reach the office, who can still silence the category here.
+// truck_photo_check (owner 2026-11-27, Scorecard PR 4, services/tech-truck-photo-check.js):
+// rings only on a reused payday truck photo or a technician "I disagree" appeal. Dark
+// behind GATE_TECH_TRUCK_PHOTO_CHECK; once on, it must reach the owner, who can still
+// silence the category here.
 // schedule_conflict (owner ruling 2026-11-27): dispatch slot clashes and
 // recurring scheduling conflicts ring by default while staying owner-silenceable
 // via Push Settings (category:schedule_conflict).
-const DEFAULT_ON_CATEGORIES = new Set(['estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict']);
+const DEFAULT_ON_CATEGORIES = new Set(['estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check']);
 
 const OVERRIDABLE_CATEGORIES = [
   // Owner ruling 2026-08-28: customer communication only. These no longer
@@ -201,6 +205,7 @@ const OVERRIDABLE_CATEGORIES = [
   'llm_cost',
   'review_low_rating',
   'truck_kit',
+  'truck_photo_check',
   'access_codes',
   'payroll',
 ];

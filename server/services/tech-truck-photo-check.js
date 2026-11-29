@@ -30,6 +30,7 @@ const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-com
 const { tidyName } = require('./admin-alert-names');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
 const { etDateString, validCalendarDate, dateOnlyString } = require('../utils/datetime-et');
+const { addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 
 const PROMPT_VERSION = 'truck-photo-v1';
 const PHOTO_SLOTS = Object.freeze([
@@ -183,13 +184,26 @@ function divideRoundHalfUp(num, den) {
   return (num * 2n + den) / (den * 2n);
 }
 
-function normalizePaydayDate(rawDate, now) {
+// Payroll pays the Friday after each Mon-Sun week (payroll-runs.js defaultPayDate).
+// The server owns the payday: the most recent Friday on or before today (ET). Its
+// submission window runs Friday through the next Thursday, so each tech gets one
+// check per payday and can never target an older or non-payday date (Codex P1 #8917).
+function resolveEligiblePayday(now) {
   const today = etDateString(now);
-  if (rawDate == null || rawDate === '') return today;
+  const weekStart = staffWeekStartForWorkDate(today);
+  const thisFriday = addStaffWorkDays(weekStart, 4);
+  return thisFriday <= today ? thisFriday : addStaffWorkDays(weekStart, -3);
+}
+
+function normalizePaydayDate(rawDate, now) {
+  const payday = resolveEligiblePayday(now);
+  if (rawDate == null || rawDate === '') return payday;
   const candidate = typeof rawDate === 'string' ? validCalendarDate(rawDate.trim()) : null;
   if (!candidate) fail(400, 'INVALID_PAYDAY_DATE', 'paydayDate must be a valid YYYY-MM-DD date.');
-  if (candidate > today) fail(400, 'FUTURE_PAYDAY_DATE', 'paydayDate cannot be in the future.');
-  return candidate;
+  if (candidate !== payday) {
+    fail(409, 'PAYDAY_NOT_OPEN', `Truck photos are only open for the current payday (${payday}).`);
+  }
+  return payday;
 }
 
 function validateLocation(raw) {
@@ -325,7 +339,10 @@ async function uploadCheckPhotos(rowId, normalizedPhotos) {
       mimeType: photo.mimeType,
       base64: photo.data,
     });
-    keysByLabel.set(photo.label, s3Key || null);
+    // A pay-related verdict needs its evidence: never finalize a check without stored
+    // photos. Retryable, and the check row is not written yet (Codex P2 #8917).
+    if (!s3Key) fail(503, 'PHOTO_STORAGE_FAILED', 'Could not save the truck photos. Please try again.');
+    keysByLabel.set(photo.label, s3Key);
   }
   return keysByLabel;
 }
@@ -640,8 +657,9 @@ async function submitPaydayTruckPhotos(rawTechnicianId, body = {}, opts = {}, co
     modelName = 'deterministic-hash';
   } else {
     const openDefects = await loadOpenVehicleDefects(vehicle.id, conn);
-    const llm = await runVisionCheck({ tech, vehicle, paydayDate, openDefects, normalizedPhotos: normalized, previousCheck });
+    // Store photos first so a storage failure never spends a vision call.
     const keysByLabel = await uploadCheckPhotos(checkId, normalized);
+    const llm = await runVisionCheck({ tech, vehicle, paydayDate, openDefects, normalizedPhotos: normalized, previousCheck });
     const byLabel = new Map(llm.json.photos.map((p) => [p.label, p]));
     storedPhotos = normalized.map((p) => buildStoredSlot(p, keysByLabel.get(p.label), byLabel.get(p.label)));
     otherObservations = (llm.json.other_observations || []).map((s) => String(s || '').trim()).filter(Boolean);
@@ -759,6 +777,7 @@ async function submitTruckPhotoRetake(rawTechnicianId, rawCheckId, body = {}, op
     modelName = 'deterministic-hash';
   } else {
     const openDefects = await loadOpenVehicleDefects(vehicle.id, conn);
+    const keysByLabel = await uploadCheckPhotos(`${checkId}_retake`, normalized);
     const llm = await runVisionCheck({
       tech,
       vehicle,
@@ -768,7 +787,6 @@ async function submitTruckPhotoRetake(rawTechnicianId, rawCheckId, body = {}, op
       previousCheck,
       retakeSlots: neededSlots,
     });
-    const keysByLabel = await uploadCheckPhotos(`${checkId}_retake`, normalized);
     const verdictByLabel = new Map(llm.json.photos.map((p) => [p.label, p]));
     retakenByLabel = new Map(normalized.map((p) => [
       p.label,
@@ -1077,6 +1095,7 @@ module.exports = {
   listTruckPhotoReviewQueue,
   resolveTruckPhotoReview,
   evaluateTruckPhotoChecks,
+  resolveEligiblePayday,
   readTruckPhotoMonthlyScore,
   _private: {
     validatePhotoList,

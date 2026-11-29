@@ -325,6 +325,39 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
     expect(mockDispatchWithFallback).not.toHaveBeenCalled();
   });
 
+  test('server owns the payday: most recent Friday (ET), rejects any other paydayDate with zero vision calls', async () => {
+    expect(svc.resolveEligiblePayday(new Date('2027-02-12T22:00:00Z'))).toBe('2027-02-12'); // Fri
+    expect(svc.resolveEligiblePayday(new Date('2027-02-13T15:00:00Z'))).toBe('2027-02-12'); // Sat
+    expect(svc.resolveEligiblePayday(new Date('2027-02-15T15:00:00Z'))).toBe('2027-02-12'); // Mon
+    expect(svc.resolveEligiblePayday(new Date('2027-02-18T15:00:00Z'))).toBe('2027-02-12'); // Thu
+    expect(svc.resolveEligiblePayday(new Date('2027-02-19T15:00:00Z'))).toBe('2027-02-19'); // next Fri
+
+    const conn = makeFakeDb();
+    const photos = await buildSevenPhotos(1, NOW);
+    for (const paydayDate of ['2027-02-05', '2027-02-10', '2027-01-15']) {
+      await expect(svc.submitPaydayTruckPhotos(TECH_ID, { paydayDate, photos }, { now: NOW }, conn))
+        .rejects.toMatchObject({ statusCode: 409, code: 'PAYDAY_NOT_OPEN' });
+    }
+    expect(mockDispatchWithFallback).not.toHaveBeenCalled();
+    expect(conn.state.checks).toHaveLength(0);
+  });
+
+  test('photo storage failure is retryable (503), writes no check row, and spends no vision call', async () => {
+    const conn = makeFakeDb();
+    mockUploadFunnelPhotoToS3.mockResolvedValueOnce(null);
+    const photos = await buildSevenPhotos(1, NOW);
+    await expect(svc.submitPaydayTruckPhotos(TECH_ID, { photos }, { now: NOW }, conn))
+      .rejects.toMatchObject({ statusCode: 503, code: 'PHOTO_STORAGE_FAILED' });
+    expect(mockDispatchWithFallback).not.toHaveBeenCalled();
+    expect(conn.state.checks).toHaveLength(0);
+  });
+
+  test('truck_photo_check bell category rings by default and stays owner-silenceable', () => {
+    const policy = jest.requireActual('../services/notification-bell-policy');
+    expect(policy.DEFAULT_ON_CATEGORIES.has('truck_photo_check')).toBe(true);
+    expect(policy.OVERRIDABLE_CATEGORY_SET.has('truck_photo_check')).toBe(true);
+  });
+
   test('passing payday check uses Gemini 4 Carbon policy with previous photos + open_defects and never rings owner', async () => {
     const conn = makeFakeDb({
       defects: [{ title: 'Cracked passenger mirror', description: 'Waiting on part', equipment_name: 'Ford Transit', status: 'new' }],
