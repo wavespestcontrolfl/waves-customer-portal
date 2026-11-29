@@ -3654,6 +3654,146 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/method-this-receiver-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const box = {
+            response: raw,
+            read() {
+              return this.response.content[0].text;
+            },
+          };
+          return box.read();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/method-this-receiver-arrow-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const box = {
+            response: raw,
+            read() {
+              const fn = () => this.response.content[0].text;
+              return fn();
+            },
+          };
+          return box.read();
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/method-this-call-and-bind-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          function read() {
+            return this.response.content[0].text;
+          }
+          const bound = read.bind({ response: raw });
+          return [read.call({ response: raw }), bound()];
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/method-this-receiver-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const box = {
+            response: stripThinkingBlocks(raw),
+            read() {
+              return this.response.content[0].text;
+            },
+          };
+          return box.read();
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/method-this-mutation-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const box = {
+            set(r) {
+              this.response = r;
+            },
+          };
+          box.set(raw);
+          return box.response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-pop-return-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          const response = responses.pop();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-shift-return-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const responses = [raw];
+          const response = responses.shift();
+          return response.content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-pop-shift-receiver-clean-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const poppedList = [safe, raw];
+          poppedList.pop();
+          const shiftedList = [raw, safe];
+          shiftedList.shift();
+          return [poppedList[0].content[0].text, shiftedList[0].content[0].text];
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/array-shift-exposes-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const responses = [safe, raw];
+          responses.shift();
+          return responses[0].content[0].text;
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/array-while-shift-drain-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          const safe = await createDeepMessage(client, {});
+          const responses = [safe, raw];
+          while (responses.length) {
+            const r = responses.shift();
+            if (r) console.log(r.content[0].text);
+          }
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -4738,6 +4878,56 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           s('0 8 * * *', () => {});
         }
         register(() => {}, cron.schedule);
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-method-this-receiver.js', `
+        const cron = require('node-cron');
+        const box = {
+          schedule: cron.schedule,
+          run() {
+            this.schedule('0 8 * * *', () => {});
+          },
+        };
+        box.run();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-method-this-bind-call.js', `
+        const cron = require('node-cron');
+        function run() {
+          this.schedule('0 8 * * *', () => {});
+        }
+        run.bind({ schedule: cron.schedule })();
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-method-this-receiver-safe.js', `
+        const box = {
+          schedule: () => {},
+          run() {
+            this.schedule('0 8 * * *', () => {});
+          },
+        };
+        box.run();
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/cron-array-shift-return.js', `
+        const cron = require('node-cron');
+        const schedules = [cron.schedule];
+        const schedule = schedules.shift();
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-pop-return.js', `
+        const cron = require('node-cron');
+        const schedules = [() => {}, cron.schedule];
+        const schedule = schedules.pop();
+        schedule('0 8 * * *', () => {});
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-array-pop-removes-cron-safe.js', `
+        const cron = require('node-cron');
+        const schedules = [() => {}, cron.schedule];
+        schedules.pop();
+        schedules[0]('0 8 * * *', () => {});
       `)).toEqual([]);
     });
   });
