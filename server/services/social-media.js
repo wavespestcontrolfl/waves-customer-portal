@@ -2081,6 +2081,142 @@ async function watermarkGbpImage(imageUrl) {
   }
 }
 
+const GBP_HUB_ORIGIN = 'https://www.wavespestcontrol.com';
+const GBP_HUB_HOSTS = new Set(['wavespestcontrol.com', 'www.wavespestcontrol.com']);
+
+// Verified canonical hub city + service pages per GBP office.
+// Every path corresponds to a live wavespestcontrol.com service page (never a spoke).
+const GBP_SERVICE_PAGES_BY_LOCATION = {
+  bradenton: {
+    pest: '/pest-control-bradenton-fl/',
+    rodent: '/rodent-control-lakewood-ranch-fl/',
+    termite: '/termite-control-lakewood-ranch-fl/',
+    chinch_bug: '/chinch-bug-control-bradenton-fl/',
+    mosquito: '/mosquito-control-bradenton-fl/',
+    lawn_care: '/lawn-care-lakewood-ranch-fl/',
+    lawn_fungus: '/lawn-fungus-control-bradenton-fl/',
+    tree_shrub: '/tree-and-shrub-care-lakewood-ranch-fl/',
+  },
+  parrish: {
+    pest: '/pest-control-parrish-fl/',
+    rodent: '/rodent-control-parrish-fl/',
+    termite: '/termite-control-parrish-fl/',
+    chinch_bug: '/chinch-bug-control-parrish-fl/',
+    mosquito: '/mosquito-control-parrish-fl/',
+    lawn_care: '/lawn-care-parrish-fl/',
+    lawn_fungus: '/lawn-fungus-control-parrish-fl/',
+    tree_shrub: '/tree-and-shrub-care-parrish-fl/',
+  },
+  sarasota: {
+    pest: '/pest-control-sarasota-fl/',
+    rodent: '/rodent-control-sarasota-fl/',
+    termite: '/termite-control-sarasota-fl/',
+    chinch_bug: '/chinch-bug-control-sarasota-fl/',
+    lawn_care: '/lawn-care-sarasota-fl/',
+    lawn_fungus: '/lawn-fungus-control-sarasota-fl/',
+    tree_shrub: '/tree-and-shrub-care-sarasota-fl/',
+  },
+  venice: {
+    pest: '/pest-control-venice-fl/',
+    rodent: '/rodent-control-venice-fl/',
+    termite: '/termite-control-venice-fl/',
+    chinch_bug: '/chinch-bug-control-venice-fl/',
+    lawn_care: '/lawn-care-venice-fl/',
+    lawn_fungus: '/lawn-fungus-control-venice-fl/',
+    tree_shrub: '/tree-and-shrub-care-venice-fl/',
+  },
+};
+
+const GBP_ROTATION_KEYS = ['pest', 'rodent', 'termite', 'chinch_bug', 'mosquito', 'lawn_care'];
+
+const GBP_TOPIC_PATTERNS = [
+  ['rodent', /\b(rodents?|rats?|mice|mouse|attic\s+scratching)\b/i],
+  ['termite', /\b(termites?|swarmers?|wdo|mud\s+tubes?)\b/i],
+  ['chinch_bug', /\bchinch\s*bugs?\b/i],
+  ['mosquito', /\bmosquito(?:es)?\b/i],
+  ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i],
+  ['tree_shrub', /\b(tree|shrub|crape\s+myrtle|ficus|whitefly|scale\s+insect|palm\s+fronds?)\b/i],
+  ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz|mow(?:ing)?|irrigat|sprinkler|topsoil|ryegrass)\b/i],
+];
+
+const GBP_URL_CITY_LOCATION_RULES = [
+  ['bradenton', /(?:^|[-/])(bradenton|lakewood-ranch|anna-maria|holmes-beach|bradenton-beach)(?:-fl)?(?:\/|$)/i],
+  ['parrish', /(?:^|[-/])(parrish|palmetto|ellenton|terra-ceia)(?:-fl)?(?:\/|$)/i],
+  ['sarasota', /(?:^|[-/])(sarasota|siesta-key|longboat-key|palmer-ranch|university-park|fruitville|desoto-lakes)(?:-fl)?(?:\/|$)/i],
+  ['venice', /(?:^|[-/])(venice|north-port|englewood|nokomis|osprey|wellen-park)(?:-fl)?(?:\/|$)/i],
+];
+
+function gbpLocationIdFromUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  const pathname = parsed.pathname || '/';
+  for (const [locId, pattern] of GBP_URL_CITY_LOCATION_RULES) {
+    if (pattern.test(pathname)) return locId;
+  }
+  return null;
+}
+
+function pickGbpServicePath(locationId, summary, now = new Date()) {
+  const catalog = GBP_SERVICE_PAGES_BY_LOCATION[locationId];
+  const loc = WAVES_LOCATIONS.find((l) => l.id === locationId);
+  if (!catalog) return loc?.gbpWebsitePath || '/pest-control-bradenton-fl/';
+
+  const text = String(summary || '');
+  for (const [topicKey, pattern] of GBP_TOPIC_PATTERNS) {
+    if (pattern.test(text) && catalog[topicKey]) return catalog[topicKey];
+  }
+
+  const rotation = GBP_ROTATION_KEYS.map((key) => catalog[key]).filter(Boolean);
+  const { year, month, day } = etParts(now);
+  const etDayIndex = Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+  return rotation[etDayIndex % rotation.length] || catalog.pest;
+}
+
+function appendGbpPostUtm(rawUrl, locationId) {
+  const loc = WAVES_LOCATIONS.find((l) => l.id === locationId);
+  const parsed = new URL(rawUrl);
+  parsed.searchParams.set('utm_source', 'gbp');
+  parsed.searchParams.set('utm_medium', 'post');
+  parsed.searchParams.set('utm_campaign', locationId || 'gbp');
+  if (loc?.gbpUtmContent) {
+    parsed.searchParams.set('utm_content', loc.gbpUtmContent);
+  }
+  return parsed.toString();
+}
+
+// Resolve a GBP post's "Learn more" CTA URL:
+// 1. Never fall back to the bare homepage (/) or link to non-hub domains.
+// 2. Never link a profile to another city's URL (e.g. Venice post on Lakewood Ranch).
+// 3. When replacing missing/homepage/cross-city links, route to a topic-matched or
+//    rotating city + service page for this office.
+// 4. Always attach GBP post UTM parameters for clean attribution.
+function resolveGbpCtaUrl(locationId, link, summary, now = new Date()) {
+  let candidate = null;
+  if (typeof link === 'string' && link.trim()) {
+    try {
+      const parsed = new URL(link.trim());
+      const host = parsed.hostname.toLowerCase();
+      const isHub = parsed.protocol === 'https:' && GBP_HUB_HOSTS.has(host);
+      const isHomepage = !parsed.pathname || parsed.pathname === '/';
+      const urlLocationId = gbpLocationIdFromUrl(parsed.toString());
+      const isCrossCity = Boolean(urlLocationId && locationId && urlLocationId !== locationId);
+      if (isHub && !isHomepage && !isCrossCity) {
+        parsed.hostname = 'www.wavespestcontrol.com';
+        candidate = parsed.toString();
+      }
+    } catch {
+      candidate = null;
+    }
+  }
+  const target = candidate || `${GBP_HUB_ORIGIN}${pickGbpServicePath(locationId, summary, now)}`;
+  return appendGbpPostUtm(target, locationId);
+}
+
 async function postToGBP(locationId, summary, link, imageUrl, opts = {}) {
   const loc = WAVES_LOCATIONS.find(l => l.id === locationId);
   if (!loc?.googleLocationResourceName) throw new Error(`No GBP resource for ${locationId}`);
@@ -2088,9 +2224,9 @@ async function postToGBP(locationId, summary, link, imageUrl, opts = {}) {
   try {
     // GBP posts link out via a CTA button (URLs in the body aren't clickable),
     // and the copy is generated WITHOUT a URL on purpose — so always attach a
-    // "Learn more" button. Prefer the post's own link (blog URL / suggested
-    // page); fall back to the site so a GBP post is never published linkless.
-    const ctaUrl = (typeof link === 'string' && link.trim()) ? link.trim() : 'https://www.wavespestcontrol.com';
+    // "Learn more" button pointing to a city-matched page (never bare homepage
+    // or another office's city URL) with GBP post UTM tags.
+    const ctaUrl = resolveGbpCtaUrl(locationId, link, summary, opts.now);
     let mediaUrl = imageUrl || undefined;
     if (mediaUrl && !opts.alreadyBranded) {
       mediaUrl = await watermarkGbpImage(mediaUrl);
@@ -3012,8 +3148,15 @@ const SocialMediaService = {
         // not stop the GBP post; postToGBP still reports a real failure.
         logger.warn(`[social] GBP configured-location lookup failed, rotating over all: ${err.message}`);
       }
-      gbpLocations = rotateGbpLocation(candidates);
-      logger.info(`[social] auto-share GBP narrowed to ${gbpLocations[0].name} (rotation)`);
+      const urlLocId = gbpLocationIdFromUrl(link);
+      const cityMatch = urlLocId ? candidates.find((loc) => loc.id === urlLocId) : null;
+      if (cityMatch) {
+        gbpLocations = [cityMatch];
+        logger.info(`[social] auto-share GBP matched ${cityMatch.name} from link city`);
+      } else {
+        gbpLocations = rotateGbpLocation(candidates);
+        logger.info(`[social] auto-share GBP narrowed to ${gbpLocations[0].name} (rotation)`);
+      }
     }
     for (const loc of gbpLocations) {
       if (!(await markSitePosting(progress, platformResults, { platform: 'gbp', location: loc.id }))) continue;
@@ -3333,3 +3476,7 @@ module.exports.AUTOSHARE_SOURCES = AUTOSHARE_SOURCES;
 module.exports.autoshareDailyCap = autoshareDailyCap;
 module.exports.autoshareGbpSingleLocation = autoshareGbpSingleLocation;
 module.exports.rotateGbpLocation = rotateGbpLocation;
+module.exports.gbpLocationIdFromUrl = gbpLocationIdFromUrl;
+module.exports.pickGbpServicePath = pickGbpServicePath;
+module.exports.resolveGbpCtaUrl = resolveGbpCtaUrl;
+module.exports.GBP_SERVICE_PAGES_BY_LOCATION = GBP_SERVICE_PAGES_BY_LOCATION;
