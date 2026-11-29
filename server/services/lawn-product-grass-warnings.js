@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Non-blocking product + grass-type EPA label warnings for field technicians
+ * Non-blocking product + grass-type label & Waves-policy warnings for field technicians
  * (owner rulings 2026-10-01 & 2026-11-28: one universal quote/program lane,
- * keep label limits as warnings only — never block product selection or
+ * keep label/policy limits as warnings only — never block product selection or
  * visit completion).
  *
  * Consumers:
@@ -22,6 +22,7 @@ const KNOWN_GRASS_TYPES = new Set(['st_augustine', 'bermuda', 'zoysia', 'bahia']
 const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'celsius_wg',
+    shortName: 'Celsius WG',
     pattern: '\\bcelsius\\b',
     restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
@@ -31,15 +32,17 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'certainty',
+    shortName: 'Certainty',
     pattern: '\\bcertainty\\b|sulfosulfuron',
-    restrictOn: Object.freeze(['bahia']),
-    cautionOn: Object.freeze([]),
-    restrictedMessage: 'Certainty: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.',
-    cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: Certainty is NOT labeled for Bahiagrass.',
+    restrictOn: Object.freeze([]),
+    cautionOn: Object.freeze(['bahia']),
+    restrictedMessage: '',
+    cautionMessage: 'Certainty on Bahiagrass (Waves policy): labeled for warm-season turf, but Bahia has no v13 weed program — never tank-mix with Celsius WG on Bahia and verify spot label rate.',
+    unknownGrassMessage: 'Check grass first: on Bahiagrass, Certainty must NOT be tank-mixed with Celsius WG (Waves policy).',
   }),
   Object.freeze({
     key: 'blindside',
+    shortName: 'Blindside',
     pattern: '\\bblindside\\b',
     restrictOn: Object.freeze(['bahia']),
     cautionOn: Object.freeze([]),
@@ -49,51 +52,72 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'atrazine',
+    shortName: 'Atrazine',
     pattern: '\\batrazine\\b',
     restrictOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Atrazine: do NOT use on Bermuda, Zoysia, or Bahiagrass (not labeled; severe turf injury).',
+    restrictedMessage: 'Atrazine (Waves policy — St. Augustine only): do NOT use on Bermuda, Zoysia, or Bahiagrass.',
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: do NOT use Atrazine on Bermuda, Zoysia, or Bahiagrass.',
+    unknownGrassMessage: 'Check grass first (Waves policy): Atrazine is for St. Augustine only — do NOT use on Bermuda, Zoysia, or Bahiagrass.',
   }),
   Object.freeze({
     key: 'speedzone_southern',
+    shortName: 'SpeedZone Southern',
     pattern: 'speed\\s*zone',
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
     restrictedMessage: '',
-    cautionMessage: 'SpeedZone Southern: verify grass cultivar, apply only 50–85°F, and avoid spring green-up or fall transition on St. Augustine.',
-    unknownGrassMessage: 'Check grass first: SpeedZone Southern requires cultivar check, 50–85°F only, and no spring green-up/fall transition on St. Augustine.',
+    cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify grass cultivar, apply only 50–85°F, and avoid spring green-up or fall transition.',
+    cautionByGrass: Object.freeze({
+      st_augustine: 'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine — verify cultivar, apply only 50–85°F, and avoid spring green-up or fall transition.',
+      bermuda: 'SpeedZone Southern / EW: apply only 50–85°F and avoid heat-stressed turf.',
+      zoysia: 'SpeedZone Southern / EW: verify cultivar, apply only 50–85°F, and avoid heat-stressed turf.',
+      bahia: 'SpeedZone Southern / EW: apply only 50–85°F per label.',
+    }),
+    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam or Bitterblue St. Augustine, requires 50–85°F only, and no green-up/fall transition sprays.',
   }),
   Object.freeze({
     key: 'recognition',
+    shortName: 'Recognition',
     pattern: '\\brecognition\\b',
-    restrictOn: Object.freeze(['bermuda', 'bahia']),
-    cautionOn: Object.freeze(['st_augustine', 'zoysia']),
-    restrictedMessage: 'Recognition: NOT for Bermudagrass or Bahiagrass (kills Bermuda).',
-    cautionMessage: 'Recognition: St. Augustine / Zoysia only — do NOT use on ProVista, Captiva, or Seville St. Augustine cultivars; pair with Fusilade II for bermuda suppression.',
-    unknownGrassMessage: 'Check grass first: Recognition is for eligible St. Augustine/Zoysia only (kills Bermuda; do NOT use on ProVista, Captiva, or Seville).',
+    restrictOn: Object.freeze(['bahia']),
+    cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia']),
+    restrictedMessage: 'Recognition: not in Waves Bahia program — verify turf label before using on Bahiagrass.',
+    cautionByGrass: Object.freeze({
+      st_augustine: 'Recognition: do NOT use on ProVista, Captiva, or Seville St. Augustine cultivars; pair with Fusilade II only for eligible bermuda-suppression accounts.',
+      bermuda: 'Recognition: safe alone per label, EXCEPT do NOT tank-mix with Fusilade II on Bermudagrass (the tank mix suppresses/kills Bermuda).',
+      zoysia: 'Recognition: follow Syngenta 2(ee) rules when tank-mixing with Fusilade II on Zoysiagrass (keep 2(ee) on hand).',
+    }),
+    cautionMessage: 'Recognition: check turf cultivar and never tank-mix with Fusilade II on Bermudagrass.',
+    unknownGrassMessage: 'Check grass first: do NOT tank-mix Recognition with Fusilade II on Bermudagrass (tank mix kills Bermuda) or use on ProVista, Captiva, Seville, or Bahia.',
   }),
   Object.freeze({
     key: 'fusilade_ii',
+    shortName: 'Fusilade II',
     pattern: '\\bfusilade\\b|fluazifop',
     restrictOn: Object.freeze(['bermuda', 'bahia']),
     cautionOn: Object.freeze(['st_augustine', 'zoysia']),
     restrictedMessage: 'Fusilade II: kills Bermudagrass and injures Bahiagrass. Do not apply to Bermuda or Bahia lawns.',
-    cautionMessage: 'Fusilade II: on St. Augustine, use ONLY tank-mixed with Recognition on eligible cultivars (never alone on St. Augustine; never on ProVista, Captiva, or Seville).',
-    unknownGrassMessage: 'Check grass first: Fusilade II kills Bermuda and injures St. Augustine unless paired with Recognition on eligible cultivars.',
+    cautionByGrass: Object.freeze({
+      st_augustine: 'Fusilade II: on St. Augustine, use ONLY tank-mixed with Recognition on eligible cultivars (never alone on St. Augustine; never on ProVista, Captiva, or Seville).',
+      zoysia: 'Fusilade II on Zoysiagrass: can injure Zoysia if used alone — use only per Syngenta FIFRA 2(ee) Recognition + Fusilade II bermuda-suppression rules (keep 2(ee) on hand).',
+    }),
+    cautionMessage: 'Fusilade II: follow cultivar and Recognition tank-mix rules carefully.',
+    unknownGrassMessage: 'Check grass first: Fusilade II kills Bermuda, injures Bahia and un-safened St. Augustine, and requires Syngenta 2(ee) rules on Zoysia.',
   }),
   Object.freeze({
     key: 'drive_xlr8',
+    shortName: 'Drive XLR8',
     pattern: 'drive\\s*xlr8|quinclorac',
-    restrictOn: Object.freeze(['st_augustine', 'bahia']),
+    restrictOn: Object.freeze(['st_augustine', 'bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Drive XLR8 (quinclorac): NOT labeled for St. Augustine or Bahiagrass (severe turf injury).',
+    restrictedMessage: 'Drive XLR8 (quinclorac): NOT labeled for St. Augustine, Bahiagrass, or carpetgrass (severe turf injury).',
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: Drive XLR8 (quinclorac) injures St. Augustine and Bahiagrass.',
+    unknownGrassMessage: 'Check grass first: Drive XLR8 (quinclorac) injures St. Augustine, Bahiagrass, and carpetgrass.',
   }),
   Object.freeze({
     key: 'monument',
+    shortName: 'Monument',
     pattern: '\\bmonument\\b|trifloxysulfuron',
     restrictOn: Object.freeze(['st_augustine', 'bahia']),
     cautionOn: Object.freeze([]),
@@ -103,6 +127,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'tribute_total',
+    shortName: 'Tribute Total',
     pattern: 'tribute\\s*total',
     restrictOn: Object.freeze(['st_augustine', 'bahia']),
     cautionOn: Object.freeze([]),
@@ -112,6 +137,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'msm_manor',
+    shortName: 'MSM / Manor',
     pattern: '\\b(msm|manor|metsulfuron)\\b',
     restrictOn: Object.freeze(['bahia']),
     cautionOn: Object.freeze(['st_augustine']),
@@ -121,6 +147,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'segment_ii',
+    shortName: 'Segment II',
     pattern: '\\bsegment\\s*ii\\b|sethoxydim',
     restrictOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
     cautionOn: Object.freeze([]),
@@ -130,6 +157,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'headway',
+    shortName: 'Headway (liquid)',
     pattern: '\\bheadway\\b(?!\\s*(?:g\\b|granular\\b))',
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['bermuda']),
@@ -139,6 +167,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   }),
   Object.freeze({
     key: 'dismiss',
+    shortName: 'Dismiss',
     pattern: '\\bdismiss\\b|sulfentrazone',
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
@@ -152,46 +181,54 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
   bahia: Object.freeze({
     heading: 'Bahia on file',
     lines: Object.freeze([
-      'Do not spray Celsius WG, Certainty, Blindside, Atrazine, MSM / Manor, Recognition, Fusilade II, Drive XLR8, Monument, Tribute Total, or Segment II on Bahiagrass.',
+      'Do not spray Celsius WG, Blindside, Atrazine (Waves policy), MSM / Manor, Recognition, Fusilade II, Drive XLR8, Monument, Tribute Total, or Segment II on Bahiagrass. Certainty: never mix with Celsius on Bahia.',
     ]),
   }),
   bermuda: Object.freeze({
     heading: 'Bermuda on file',
     lines: Object.freeze([
-      'Do not spray Atrazine, Recognition, Fusilade II, or Segment II on Bermudagrass.',
+      'Do not spray Atrazine (Waves policy), Fusilade II, or Segment II on Bermudagrass (Recognition + Fusilade II tank mix kills Bermuda).',
       'Headway (liquid) on Bermudagrass: max 3 fl oz per 1,000 sq ft every 30 days (avoid >90°F on stressed turf). SpeedZone Southern: 50–85°F only.',
     ]),
   }),
   zoysia: Object.freeze({
     heading: 'Zoysia on file',
     lines: Object.freeze([
-      'Do not spray Atrazine or Segment II on Zoysiagrass. SpeedZone Southern: verify cultivar and apply 50–85°F only.',
-      'Recognition / Fusilade II: follow bermuda-suppression pair rules and avoid sensitive turf.',
+      'Do not spray Atrazine (Waves policy) or Segment II on Zoysiagrass. SpeedZone Southern: verify cultivar and apply 50–85°F only.',
+      'Fusilade II / Recognition: can injure Zoysia if Fusilade II is used alone — follow Syngenta 2(ee) Recognition + Fusilade II rules only.',
     ]),
   }),
   st_augustine: Object.freeze({
     heading: 'St. Augustine on file',
     lines: Object.freeze([
       'Do not spray Drive XLR8, Monument, Tribute Total, or Segment II on St. Augustine.',
-      'SpeedZone Southern: verify cultivar, apply 50–85°F only, never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
+      'SpeedZone Southern / EW: NOT on Floratam or Bitterblue St. Augustine; apply 50–85°F only, never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
     ]),
   }),
   unknown: Object.freeze({
     heading: 'Grass type not confirmed on file',
     lines: Object.freeze([
-      'Confirm grass species on site before spraying herbicides: Celsius WG / Certainty / Blindside are NOT for Bahia; Atrazine is NOT for Bermuda or Zoysia; Drive XLR8 / Monument / Tribute Total are NOT for St. Augustine; Celsius kills carpetgrass.',
+      'Confirm grass species on site before spraying herbicides: Celsius WG / Blindside are NOT for Bahia; Atrazine is St. Augustine only (Waves policy); Drive XLR8 is NOT for St. Augustine, Bahia, or carpetgrass; Monument / Tribute Total are NOT for St. Augustine; Celsius kills carpetgrass.',
     ]),
   }),
 });
+
+function restrictedProductsForPatch(patchKey) {
+  return PRODUCT_GRASS_RULES
+    .filter((rule) => rule.restrictOn.includes(patchKey))
+    .map((rule) => rule.shortName);
+}
 
 function extraMixedGrassLines(otherGrasses = []) {
   const list = Array.isArray(otherGrasses) ? otherGrasses : [];
   const lines = [];
   if (list.includes('carpetgrass')) {
-    lines.push('Carpetgrass also noted on lawn: Celsius WG kills carpetgrass — spot off carpetgrass patches.');
+    const names = restrictedProductsForPatch('carpetgrass').join(', ');
+    lines.push(`Carpetgrass also noted on lawn: keep ${names} off carpetgrass patches (injures or kills carpetgrass).`);
   }
   if (list.includes('bahiagrass')) {
-    lines.push('Bahiagrass patches also noted: keep Celsius WG, Certainty, Blindside, Atrazine, and MSM off Bahia.');
+    const names = restrictedProductsForPatch('bahia').join(', ');
+    lines.push(`Bahiagrass patches also noted: keep ${names} off Bahia.`);
   }
   return lines;
 }
@@ -227,8 +264,9 @@ function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {})
   if (effectiveRestrict && rule.restrictedMessage) {
     return { key: rule.key, pattern: rule.pattern, message: rule.restrictedMessage, severity: 'warning' };
   }
-  if (rule.cautionOn.includes(known) && rule.cautionMessage) {
-    return { key: rule.key, pattern: rule.pattern, message: rule.cautionMessage, severity: 'warning' };
+  const caution = rule.cautionByGrass?.[known] || rule.cautionMessage;
+  if (rule.cautionOn.includes(known) && caution) {
+    return { key: rule.key, pattern: rule.pattern, message: caution, severity: 'warning' };
   }
   return null;
 }
