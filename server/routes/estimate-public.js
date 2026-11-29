@@ -158,6 +158,8 @@ const {
   lawnRowsShowFloorEnforcement,
   savedFloorReplaySignals,
   savedLegacyTermiteBaitPercentDiscountSignal,
+  savedLegacyLawnMinRaiseListSignal,
+  savedLawnMinimumAfterDiscountSignal,
   savedOneTimePestRuleLegacy,
 } = require('../services/estimate-floor-signal-replay');
 const featureGates = require('../config/feature-gates');
@@ -21021,6 +21023,7 @@ function shapeFrequencyEntry(ladder, engineResult, engineInputs) {
         cadence: li.cadence || null,
         frequencyKey: li.cadence || li.frequencyKey || null,
         waveGuardDiscountEligible: recurringServiceReceivesTierDiscount(li),
+        ...lawnNetMinimumRowStamp(li),
         // Bedroom-band unit quote: the interior-only scope line is customer
         // copy (owner ruling 2026-08-11 #5) — the React card renders it
         // under the treatment row, same as renderPage's card note.
@@ -25466,12 +25469,70 @@ function estimateManualDiscountFloorBreached(estData = {}) {
 
 
 
+// Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): the minimum caps the DISCOUNTED price per
+// application and the crossed-out list stays the real list. A quote saved Nov 6-28 (stamp true, or the saved minimum with no
+// stamp) keeps its inflated list and needs no clamp here (0 = none). Customer copy says "application", never "visit".
+function lawnNetMinimumPerVisitFor(estData) {
+  if (savedLegacyLawnMinRaiseListSignal(estData).legacyLawnMinRaiseList === true) return 0;
+  const n = Number(savedLawnMinimumAfterDiscountSignal(estData).lawnMinimumPerVisitAfterDiscount);
+  return n > 0 ? n : 0;
+}
+// Monthly price at which a lawn cadence nets the per-application minimum (CEILED to the cent like every lawn floor); 0 = none.
+function lawnNetMinimumMonthly(minPerVisit, visits) {
+  const m = Number(minPerVisit);
+  const v = Number(visits);
+  return m > 0 && v > 0 ? Math.ceil(((m * v) / 12) * 100) / 100 : 0;
+}
+// Annual price that nets the minimum on a cadence (0 = none).
+function lawnNetMinimumAnnual(netMinMonthly) {
+  return netMinMonthly > 0 ? roundMonthly(netMinMonthly * 12) : 0;
+}
+// A cadence the per-application minimum bound: the clamp moved a number and the minimum is the highest floor in play.
+function lawnNetMinimumBound(netMinMonthly, minMonthly, monthlyClamped, annualClamped) {
+  return netMinMonthly > 0 && (monthlyClamped || annualClamped) && minMonthly === netMinMonthly;
+}
+// A breach-authorized row bypasses every clamp, the net minimum included.
+function lawnNetMinimumUnlessBreached(breachAuthorized, netMinPerVisit) {
+  return breachAuthorized ? 0 : netMinPerVisit;
+}
+// The stamp a ladder row carries when the minimum set its price (new quotes only; the engine may have lifted the row itself).
+function lawnNetMinimumTierStamp(bound, row, netMinPerVisit) {
+  return netMinPerVisit > 0 && (bound || row?.minimumAfterDiscountApplied === true)
+    ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: netMinPerVisit }
+    : {};
+}
+// Bundle section ladder: the same stamp when the discounted cadence fell under the minimum.
+function lawnSectionNetMinimumStamp(entryNetFloor, discounted, netMinPerVisit) {
+  return entryNetFloor > 0 && discounted < entryNetFloor
+    ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: netMinPerVisit }
+    : {};
+}
+// shapeFromV1 treatment row: the lawn's displayed per-application price sits on the minimum (new quotes only).
+function lawnTreatmentNetMinimumStamp(svc, displayPrice, visits, netMinPerVisit) {
+  const floorMonthly = recurringServiceKey(svc) === 'lawn_care' ? lawnNetMinimumMonthly(netMinPerVisit, visits) : 0;
+  return floorMonthly > 0 && displayPrice <= roundMonthly((floorMonthly * 12) / visits)
+    ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: Number(netMinPerVisit) }
+    : {};
+}
+// The selected lawn line was capped by a floor (program minimum, margin floor, or the per-application minimum on a new quote).
+function lawnLineFloorCapped(lawnLine) {
+  return lawnLine?.programMinimumGuardApplied === true
+    || lawnLine?.marginFloorGuardApplied === true
+    || (lawnLine?.minimumAfterDiscountApplied === true && lawnLine?.legacyLawnMinRaiseList === false);
+}
+// What a priced lawn row carries so the customer card can say the minimum applies (new quotes only).
+function lawnNetMinimumRowStamp(row) {
+  return row?.minimumAfterDiscountApplied === true && row.legacyLawnMinRaiseList === false && Number(row.minimumAfterDiscountPerVisit) > 0
+    ? { minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: Number(row.minimumAfterDiscountPerVisit) }
+    : {};
+}
+
 // Clamp a customer-facing lawn ladder entry to the program minimum AFTER
 // discounts. Annual re-derives from the clamped monthly so monthly/annual/
 // per-app never disagree, the pre-discount anchor never drops below the net
 // price, and the reported manual discount shrinks to what the floor actually
 // let through (never display savings the price doesn't reflect).
-function clampLawnLadderEntry({ monthlyBase, monthly, annual, perTreatment, visits, manualDiscount, marginFloorAnnual, marginFloorArmed, programMinMonthly: programMinMonthlyIn }) {
+function clampLawnLadderEntry({ monthlyBase, monthly, annual, perTreatment, visits, manualDiscount, marginFloorAnnual, marginFloorArmed, programMinMonthly: programMinMonthlyIn, netMinPerVisit }) {
   const programMinMonthly = threadedProgramMinMonthly(programMinMonthlyIn);
   // Margin-floor leg armed only with the cost-floor machinery (owner ruling
   // 2026-07-17: floors report, never enforce). Stored and engine rows carry
@@ -25496,10 +25557,12 @@ function clampLawnLadderEntry({ monthlyBase, monthly, annual, perTreatment, visi
   const marginFloorMonthly = Number.isFinite(armedMarginFloorAnnual) && armedMarginFloorAnnual > 0
     ? Math.ceil((armedMarginFloorAnnual / 12) * 100) / 100
     : 0;
-  const minMonthly = Math.max(programMinMonthly > 0 ? programMinMonthly : 0, marginFloorMonthly);
+  const netMinMonthly = lawnNetMinimumMonthly(netMinPerVisit, visits);
+  const minMonthly = Math.max(programMinMonthly > 0 ? programMinMonthly : 0, marginFloorMonthly, netMinMonthly);
   const minAnnual = Math.max(
     programMinMonthly > 0 ? roundMonthly(programMinMonthly * 12) : 0,
     Number.isFinite(armedMarginFloorAnnual) ? armedMarginFloorAnnual : 0,
+    lawnNetMinimumAnnual(netMinMonthly),
   );
   if (!(minMonthly > 0)) return { monthlyBase, monthly, annual, perTreatment, manualDiscount };
   const clampedMonthlyBase = monthlyBase != null ? Math.max(monthlyBase, minMonthly) : monthlyBase;
@@ -25552,6 +25615,8 @@ function clampLawnLadderEntry({ monthlyBase, monthly, annual, perTreatment, visi
     perTreatment: clampedPerTreatment,
     manualDiscount: clampedManualDiscount,
     manualDiscountSuppressed,
+    // The per-application net minimum bound this cadence (new quotes only): the card says so beside the price.
+    netMinimumApplied: lawnNetMinimumBound(netMinMonthly, minMonthly, monthlyWasClamped, annualWasClamped),
     // Decoy-hiding (owner ask 2026-07-10) applies to PROGRAM-MINIMUM pins,
     // where every floored tier lands on the same $/mo and higher-app tiers
     // dominate. A margin-floor clamp lands each cadence on its OWN cost-based
@@ -25736,6 +25801,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
   // estimate deliberately use the UNBREACHED resolution.
   const programMinMonthly = require('../services/estimate-converter')
     .resolveLawnProgramMinimumMonthlyIgnoringBreach(estData);
+  const netMinPerVisit = lawnNetMinimumPerVisitFor(estData);
   const shaped = (Array.isArray(rows) ? rows : [])
     .map((row) => {
       const tierKey = lawnTierKey(row);
@@ -25775,7 +25841,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
       const rowBreachAuthorized = breachAuthorizedTierKey != null && tierKey === breachAuthorizedTierKey;
       const rowMarginFloorArmed = rowBreachAuthorized ? false : marginFloorArmedBase;
       const {
-        monthlyBase, monthly, annual, perTreatment, manualDiscount, manualDiscountSuppressed, flooredAtMinimum,
+        monthlyBase, monthly, annual, perTreatment, manualDiscount, manualDiscountSuppressed, flooredAtMinimum, netMinimumApplied,
       } = clampLawnLadderEntry({
         monthlyBase: rawMonthlyBase,
         monthly: rawMonthly,
@@ -25786,7 +25852,9 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
         marginFloorAnnual: rowMarginFloorAnnual,
         marginFloorArmed: rowMarginFloorArmed,
         programMinMonthly: rowBreachAuthorized ? 0 : programMinMonthly,
+        netMinPerVisit: lawnNetMinimumUnlessBreached(rowBreachAuthorized, netMinPerVisit),
       });
+      const netMinimumStamp = lawnNetMinimumTierStamp(netMinimumApplied, row, netMinPerVisit);
       // The engine itself may have already lifted the tier to the program
       // minimum before it was stored (pricingSource PROGRAM_MINIMUM) — that
       // tier is floor-pinned even when the clamp above didn't move a number.
@@ -25820,6 +25888,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
           ? { marginFloorMonthly: Math.ceil((rowMarginFloorAnnual / 12) * 100) / 100 }
           : {}),
         flooredAtMinimum: flooredAtMinimum === true || enginePinnedAtMinimum,
+        ...netMinimumStamp,
         recommended: row.recommended === true || row.isRecommended === true,
         selected: row.selected === true || row.isSelected === true,
         included: [
@@ -25845,6 +25914,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
           perTreatment,
           displayPrice: perTreatment,
           visitsPerYear: visits,
+          ...netMinimumStamp,
         }] : [],
         addOns: [],
       };
@@ -25924,8 +25994,7 @@ function lawnFrequenciesFromEngineResult(engineResult = {}, estData = {}) {
   // the selected line: the after/before ratio is the CAPPED ratio, and reusing
   // it would strip discount headroom the alternate cadences actually have.
   // Each tier re-clamps at its own floor below.
-  const selectedLineFloorCapped = lawnLine?.programMinimumGuardApplied === true
-    || lawnLine?.marginFloorGuardApplied === true;
+  const selectedLineFloorCapped = lawnLineFloorCapped(lawnLine);
   const discountFactor = selectedLineFloorCapped && requestedLawnDiscountPct != null
     ? Math.min(1, Math.max(0, 1 - requestedLawnDiscountPct))
     : ((beforeAnnual && beforeAnnual > 0 && afterAnnual != null)
@@ -27402,7 +27471,7 @@ function serviceCadenceComboKey(selection = {}) {
 // covers it. Per-service combos require a pest axis: the billing cadence /
 // interval is driven by the pest cadence, so a no-pest bundle must NOT inherit a
 // placeholder pest cadence (it would mis-resolve billing to quarterly/per-app).
-function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, programMinMonthly, lawnCostFloorArmed, lawnFloorMonthly } = {}) {
+function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, programMinMonthly, lawnCostFloorArmed, lawnFloorMonthly, lawnNetMinPerVisit } = {}) {
   if (!v1 || !Array.isArray(v1.services)) return null;
   const hasPest = Array.isArray(v1.pestTiers) && v1.pestTiers.length > 0;
   if (!hasPest) return null;
@@ -27437,6 +27506,7 @@ function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, p
       pestOnly,
       programMinMonthly,
       lawnCostFloorArmed,
+      lawnNetMinPerVisit,
       ...(lawnFloorMonthly != null ? { lawnFloorMonthly } : {}),
     });
     return {
@@ -27478,6 +27548,7 @@ function bundleSectionLadderForService(serviceKey, estData, recurringService, re
   // Lawn program minimum re-clamps AFTER the WaveGuard % — a Platinum 20% on
   // a floor-priced lawn section must not sell below the floor.
   const sectionMinMonthly = serviceKey === 'lawn_care' ? lawnProgramMinimumMonthlyFor(estData) : 0;
+  const sectionNetMinPerVisit = serviceKey === 'lawn_care' ? lawnNetMinimumPerVisitFor(estData) : 0;
   const repriced = entries.map((e) => {
     const base = Number(e.monthlyBase);
     if (!Number.isFinite(base) || base <= 0) return { ...e, manualDiscount: null };
@@ -27491,11 +27562,13 @@ function bundleSectionLadderForService(serviceKey, estData, recurringService, re
       sectionMinMonthly,
       entryMarginFloor > 0 ? Math.min(base, entryMarginFloor) : 0,
     );
-    const monthly = Math.max(discounted, entryFloor);
     const visits = Number(e.visitsPerYear) || null;
+    const entryNetFloor = lawnNetMinimumMonthly(sectionNetMinPerVisit, visits);
+    const monthly = Math.max(discounted, entryFloor, entryNetFloor);
     const perTreatment = visits ? roundMonthly((monthly * 12) / visits) : (e.perTreatment ?? null);
     return {
       ...e,
+      ...lawnSectionNetMinimumStamp(entryNetFloor, discounted, sectionNetMinPerVisit),
       monthly,
       annual: roundMonthly(monthly * 12),
       perTreatment,
@@ -29484,6 +29557,7 @@ function shapeFromV1(v1, ladder, pestTier, prefs, options = {}) {
   // first-application invoice — codex P2 round 10 on #2827).
   const lawnFloorMonthlyFor = (svc) => {
     const baseMonthly = Number(svc?.mo ?? svc?.monthly) || 0;
+    const netMinMonthly = lawnNetMinimumMonthly(options.lawnNetMinPerVisit, svc?.visitsPerYear ?? svc?.visits ?? svc?.frequency);
     let marginFloorMonthly = 0;
     if (lawnCostFloorArmed) {
       marginFloorMonthly = Number(svc?.lawnFloorMonthly ?? lawnRowFloorMonthly(svc) ?? options.lawnFloorMonthly) || 0;
@@ -29491,7 +29565,7 @@ function shapeFromV1(v1, ladder, pestTier, prefs, options = {}) {
         marginFloorMonthly = Math.min(baseMonthly, marginFloorMonthly);
       }
     }
-    return Math.max(programMinMonthly > 0 ? programMinMonthly : 0, marginFloorMonthly);
+    return Math.max(programMinMonthly > 0 ? programMinMonthly : 0, marginFloorMonthly, netMinMonthly);
   };
   // pestTier may be null if pest isn't in this estimate. In that case
   // the frequency entry shows the recurring total regardless of freq key
@@ -29686,6 +29760,7 @@ function shapeFromV1(v1, ladder, pestTier, prefs, options = {}) {
         label: svc?.displayName || recurringServiceDisplayName(recurringServiceKey(svc)) || svc?.name || 'Service',
         perTreatment: Number.isFinite(pa) && pa > 0 ? pa : null,
         displayPrice,
+        ...lawnTreatmentNetMinimumStamp(svc, displayPrice, visits, options.lawnNetMinPerVisit),
         visitsPerYear: Number.isFinite(visits) && visits > 0 ? visits : null,
         monthlyBase: hasMonthly ? rawMonthly : null,
         monthly: hasMonthly ? roundMonthly(discountMonthly(rawMonthly, svc)) : null,
@@ -30711,6 +30786,7 @@ async function buildPricingBundleInner(estimate) {
     const lawnFloorMonthly = selectedLawnRow ? lawnRowFloorMonthly(selectedLawnRow) : null;
     const v1FloorOptions = {
       programMinMonthly,
+      lawnNetMinPerVisit: lawnNetMinimumPerVisitFor(estData),
       lawnCostFloorArmed,
       ...(lawnFloorMonthly != null ? { lawnFloorMonthly } : {}),
     };

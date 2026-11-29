@@ -2406,9 +2406,11 @@ function guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData
   if (!isPlainRecord(estimateData)) return;
   const legacy = !!storedEstimateData
     && require('./estimate-floor-signal-replay').savedLegacyLawnOneLaneSignal(storedEstimateData).legacyLawnOneLane === true;
+  const legacyMinRaise = !!storedEstimateData
+    && require('./estimate-floor-signal-replay').savedLegacyLawnMinRaiseListSignal(storedEstimateData).legacyLawnMinRaiseList === true;
   const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
   for (const container of containers.length ? containers : [estimateData]) {
-    container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), legacyLawnOneLane: legacy };
+    container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), legacyLawnOneLane: legacy, legacyLawnMinRaiseList: legacyMinRaise };
   }
 }
 

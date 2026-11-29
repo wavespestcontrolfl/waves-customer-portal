@@ -273,6 +273,25 @@ export function perApplicationNetForFrequency(frequency) {
 // "$X/mo" it showed instead was a plan total the estimate surface must not
 // carry. With the flag the headline names the billing unit and the itemized
 // rows below carry the actual per-application prices.
+function MinimumPerApplicationNote({ amount }) {
+  if (!(amount > 0)) return null;
+  const shown = Number.isInteger(amount) ? `$${amount}` : fmtMoney(amount);
+  return (
+    <div data-testid="minimum-after-discount-note" style={{ fontSize: 13, color: CUSTOMER_SURFACE.muted, marginTop: 6 }}>
+      {`${shown}/application minimum applies`}
+    </div>
+  );
+}
+
+// The per-application minimum that set this price (new quotes only; the server stamps it). Customer copy says "application".
+function lawnMinimumPerApplication(frequency, treatmentRows, perAppNet, quoteRequired, suppressCombinedTotal) {
+  if (perAppNet == null || quoteRequired || suppressCombinedTotal) return 0;
+  const row = treatmentRows.length === 1 ? treatmentRows[0] : null;
+  const source = frequency?.minimumAfterDiscountApplied ? frequency : (row?.minimumAfterDiscountApplied ? row : null);
+  const amount = Number(source?.minimumAfterDiscountPerVisit);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
 export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountPct = null, memberPerApplicationSavings = null, wording = DEFAULT_WORDING, showSavings = true, glassSetupBullet = false, preferPerApplicationPrice = false, perApplicationNoun = 'application', showTierBadge = true, suppressCombinedTotal = false, measuredBasis = null, onMeasurementChallenge = null, commercialInteriorSelected = null, noGuarantee = false, guaranteeScope: guaranteeScopeProp = null, monthlyAverageLine = null, monthlyAverageContext = null, refill = null }) {
   // The estimate's guarantee scope; older callers pass the noGuarantee boolean.
   const inclusionScope = guaranteeScopeProp || (noGuarantee ? 'none' : 'all');
@@ -437,6 +456,8 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
   const showCadenceLine = perAppNet != null
     && Number.isFinite(visitsPerYear) && visitsPerYear > 0
     && (isRowless || (glass && treatmentRows.length === 1));
+  // Lawn minimum (owner 2026-11-28): when the per-application minimum is what set this price, say so beside it.
+  const minimumPerApplication = lawnMinimumPerApplication(frequency, treatmentRows, perAppNet, quoteRequired, suppressCombinedTotal);
 
   // Savings stack (owner 2026-08-01): every discount that shapes this price,
   // itemized in the same unit as the price, directly beneath it — rather than
@@ -576,6 +597,8 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
           {monthlyAverageContext}
         </div>
       ) : null}
+
+      <MinimumPerApplicationNote amount={minimumPerApplication} />
 
       {showCadenceLine ? (
         <div style={{ fontSize: 14, color: CUSTOMER_SURFACE.muted, marginTop: 8 }}>
