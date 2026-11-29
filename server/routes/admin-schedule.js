@@ -2263,6 +2263,9 @@ const {
   restackOccurrenceDiscounts,
   stampPricingRegimeMarker,
   stampFrozenCapsOnly,
+  termiteBaitPctExcludedOnStoredRow,
+  stampTermiteBaitPctExclusion,
+  copyTermiteBaitPctExclusion,
   hasPricingRegimeMarker,
   clearPricingRegimeMarker,
   frozenCapsFromRow,
@@ -4278,6 +4281,7 @@ const PERCENT_EXCLUSION_KEY_ALIASES = Object.freeze({
 // (built by buildPercentExclusionCatalog). A row present here is judged by
 // its engine identity alone — no alias or map lookup can override it.
 let percentExclusionCatalog = new Map();
+let termiteBaitOnlyExclusionKeys = new Set();
 let percentExcludedCatalogLoadedAt = 0;
 // FAIL CLOSED (pre-push Codex P0): until the catalog has loaded once,
 // variant keys (rodent_bait_quarterly, bed_bug_treatment, …) would resolve
@@ -4313,6 +4317,21 @@ function buildPercentExclusionCatalog(rows) {
   }
   return catalog;
 }
+function buildTermiteBaitOnlyExclusionKeys(rows) {
+  const onlyBait = new Set();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    let keys = row?.engine_keys;
+    if (typeof keys === 'string') { try { keys = JSON.parse(keys); } catch { keys = null; } }
+    if (!Array.isArray(keys) || keys.length === 0) continue;
+    const serviceKey = String(row.service_key || '').trim().toLowerCase();
+    if (!serviceKey) continue;
+    const norm = keys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean);
+    const hasBait = norm.includes('termite_bait');
+    const hasOtherExcluded = norm.some((k) => k !== 'termite_bait' && serviceExcludedFromPercentDiscount(k));
+    if (hasBait && !hasOtherExcluded) onlyBait.add(serviceKey);
+  }
+  return onlyBait;
+}
 async function primePercentDiscountExclusions() {
   if (Date.now() - percentExcludedCatalogLoadedAt < PERCENT_EXCLUSION_CATALOG_TTL_MS) return;
   if (percentExcludedCatalogInflight) return percentExcludedCatalogInflight;
@@ -4321,7 +4340,9 @@ async function primePercentDiscountExclusions() {
   percentExcludedCatalogInflight = (async () => {
     try {
       const result = await db.raw('select service_key, engine_keys from services where engine_keys is not null');
-      percentExclusionCatalog = buildPercentExclusionCatalog(Array.isArray(result?.rows) ? result.rows : []);
+      const rows = Array.isArray(result?.rows) ? result.rows : [];
+      percentExclusionCatalog = buildPercentExclusionCatalog(rows);
+      termiteBaitOnlyExclusionKeys = buildTermiteBaitOnlyExclusionKeys(rows);
       percentExcludedCatalogLoadedAt = Date.now();
       percentExclusionCatalogReady = true;
     } catch (e) {
@@ -4343,6 +4364,27 @@ function lineExcludedFromPercentDiscount(serviceKey, catalog = percentExclusionC
   if (serviceExcludedFromPercentDiscount(key)) return true;
   const alias = PERCENT_EXCLUSION_KEY_ALIASES[key];
   return alias ? serviceExcludedFromPercentDiscount(alias) : false;
+}
+
+function isTermiteBaitOnlyExclusionKey(serviceKey, catalog = percentExclusionCatalog, baitOnlyKeys = termiteBaitOnlyExclusionKeys) {
+  const key = String(serviceKey || '').trim().toLowerCase();
+  if (!key) return false;
+  if (catalog?.has(key)) return baitOnlyKeys.has(key);
+  if (key === 'termite_bait') return true;
+  return PERCENT_EXCLUSION_KEY_ALIASES[key] === 'termite_bait';
+}
+
+// Stored appointment replays & recurring series extensions (owner 2026-11-28):
+// Termite Bait % exclusion applies only to NEW quotes/bookings carrying the
+// termite_bait_pct_excluded provenance stamp. Pre-2026-11-28 unstamped stored
+// rows preserve their sold % discount while older exclusions (termite_bond_*,
+// mosquito_misting, palm_injection, etc.) stay excluded on every stored replay.
+function storedLineExcludedFromPercentDiscount(serviceKey, parent, catalog = percentExclusionCatalog, baitOnlyKeys = termiteBaitOnlyExclusionKeys) {
+  if (!lineExcludedFromPercentDiscount(serviceKey, catalog)) return false;
+  if (isTermiteBaitOnlyExclusionKey(serviceKey, catalog, baitOnlyKeys)) {
+    return termiteBaitPctExcludedOnStoredRow(parent);
+  }
+  return true;
 }
 
 function calculateVisitFinancialsForAddons(pricing, addonLines) {
@@ -5033,8 +5075,8 @@ function calculateStoredVisitFinancials(parent, addonRows, allParentAddonRows, d
   // snapshots the rows already carry — no catalog read.
   const pctType = isPercentDiscountType(parent?.discount_type);
   if (pctType) assertPercentExclusionCatalogReady();
-  const parentPctExcluded = pctType && lineExcludedFromPercentDiscount(parent?.service_key_snapshot);
-  const addonPctExcluded = (addon) => pctType && lineExcludedFromPercentDiscount(addon?.service_key_snapshot);
+  const parentPctExcluded = pctType && storedLineExcludedFromPercentDiscount(parent?.service_key_snapshot, parent);
+  const addonPctExcluded = (addon) => pctType && storedLineExcludedFromPercentDiscount(addon?.service_key_snapshot, parent);
   if (discountScope?.isScoped || parentPctExcluded || addons.some(addonPctExcluded)) {
     const servicesById = discountScope?.servicesById || new Map();
     const matchesScope = (serviceId) => {
@@ -5233,8 +5275,8 @@ function restackStoredVisitFinancials(parent, addonRows, discountScope, discount
 
   const pctType = isPercentDiscountType(parent?.discount_type);
   if (pctType) assertPercentExclusionCatalogReady();
-  const parentPctExcluded = pctType && lineExcludedFromPercentDiscount(parent?.service_key_snapshot);
-  const addonPctExcluded = (addon) => pctType && lineExcludedFromPercentDiscount(addon?.service_key_snapshot);
+  const parentPctExcluded = pctType && storedLineExcludedFromPercentDiscount(parent?.service_key_snapshot, parent);
+  const addonPctExcluded = (addon) => pctType && storedLineExcludedFromPercentDiscount(addon?.service_key_snapshot, parent);
   const servicesById = discountScope?.servicesById || new Map();
   const matchesScope = (serviceId) => {
     if (!discountScope?.isScoped) return true;
@@ -5481,6 +5523,7 @@ async function freezeLegacySeriesRootCaps(trx, parent, cols, parentAddons) {
   }
   const rootStamp = {};
   stampFrozenCapsOnly(rootStamp, cols, rootSnapshot);
+  copyTermiteBaitPctExclusion(rootStamp, parent, cols);
   await trx('scheduled_services').where({ id: parent.id }).update({ pricing_provenance: rootStamp.pricing_provenance });
   parent.pricing_provenance = rootStamp.pricing_provenance;
 }
@@ -10712,6 +10755,7 @@ async function scheduleCreateHandler(req, res, next) {
       // means "no primary" apart from a legacy/unstructured row (see
       // restackStoredVisitFinancials's own comment).
       if (discountStackingLive()) stampPricingRegimeMarker(insertData, cols, capsSnapshotFromPricing(pricing));
+      stampTermiteBaitPctExclusion(insertData, cols, true);
       if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = createInvoiceStamp;
 
       // Global occupancy probe under rung 1 (the contract's second half):
@@ -10900,6 +10944,7 @@ async function scheduleCreateHandler(req, res, next) {
         }
         // Pricing-regime provenance — see the parent insertData's identical stamp.
         if (discountStackingLive()) stampPricingRegimeMarker(childData, cols, capsSnapshotFromPricing(pricing));
+        stampTermiteBaitPctExclusion(childData, cols, true);
         if (cols.create_invoice_on_complete) childData.create_invoice_on_complete = createInvoiceStamp;
         // Same global probe as the parent, under this child's own date lock.
         if (childData.window_start && childData.window_end) {
@@ -10989,6 +11034,7 @@ async function scheduleCreateHandler(req, res, next) {
           }
           // Pricing-regime provenance — see the parent insertData's identical stamp.
           if (discountStackingLive()) stampPricingRegimeMarker(boosterData, cols, capsSnapshotFromPricing(pricing));
+          stampTermiteBaitPctExclusion(boosterData, cols, true);
           // Same reasoning: boosters keep the modal's invoice intent even on
           // a covered member series (identical to createInvoiceStamp for
           // every non-member booking).
@@ -14890,6 +14936,7 @@ async function computeUpdateDetailsFinancialPlan({
         // canonical branch, so those saves stay unmarked exactly as before.
         if (capsSnapshotToPersist && cols.pricing_provenance) {
           stampPricingRegimeMarker(updates, cols, capsSnapshotToPersist);
+          copyTermiteBaitPctExclusion(updates, existing, cols);
         }
       }
     } else if (estimatedPrice !== undefined && estimatedPrice !== '' && !isNaN(Number(estimatedPrice))) {
@@ -22030,6 +22077,7 @@ async function reconcileRecurringSeriesVisitCount(trx, {
     // comment for why this lets a LATER extension of this same row tell a
     // null primary apart from a legacy/unstructured one.
     if (discountStackingLive()) stampPricingRegimeMarker(data, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
+    copyTermiteBaitPctExclusion(data, extensionPriceParent, cols);
     if (occupancyGuard) {
       await guardRecurrenceDestination(trx, {
         lockedDates: occupancyGuard.lockedDates,
@@ -22478,6 +22526,7 @@ async function extendSeriesOnceLocked(conn, parent, parentId, cols, svcLike, opt
       // Pricing-regime provenance — see restackStoredVisitFinancials's
       // own comment.
       if (discountStackingLive()) stampPricingRegimeMarker(nextData, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
+      copyTermiteBaitPctExclusion(nextData, extensionPriceParent, cols);
       // Extension rows keep invoice-on-complete stamping — sibling-
       // resolved so the freshest office billing intent wins (see
       // resolveSeriesCreateInvoiceOnComplete). Without it a
@@ -30801,6 +30850,7 @@ async function runRecurringAlertAction(conn, { idParam, action, count, adminUser
         // Pricing-regime provenance — see restackStoredVisitFinancials's
         // own comment.
         if (discountStackingLive()) stampPricingRegimeMarker(data, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
+    copyTermiteBaitPctExclusion(data, extensionPriceParent, cols);
         if (cols.appointment_type) data.appointment_type = classifyAppointmentTag(childIdentity.service_type);
         if (cols.create_invoice_on_complete && seriesCioc !== undefined) data.create_invoice_on_complete = seriesCioc;
         if (cols.skip_weekends) data.skip_weekends = skipParentStamp;
@@ -30899,6 +30949,7 @@ async function runRecurringAlertAction(conn, { idParam, action, count, adminUser
         // Pricing-regime provenance — see restackStoredVisitFinancials's
         // own comment.
         if (discountStackingLive()) stampPricingRegimeMarker(data, cols, resolveStoredDiscountCaps(extensionPriceParent, discountCaps).snapshot);
+    copyTermiteBaitPctExclusion(data, extensionPriceParent, cols);
         if (cols.appointment_type) data.appointment_type = classifyAppointmentTag(childIdentity.service_type);
         if (cols.create_invoice_on_complete && seriesCioc !== undefined) data.create_invoice_on_complete = seriesCioc;
         if (cols.skip_weekends) data.skip_weekends = skipParentStamp;
@@ -31555,6 +31606,9 @@ router._test = {
   assertDueAddonsWithinDiscountCapUniverse,
   stampPricingRegimeMarker,
   stampFrozenCapsOnly,
+  termiteBaitPctExcludedOnStoredRow,
+  stampTermiteBaitPctExclusion,
+  copyTermiteBaitPctExclusion,
   hasPricingRegimeMarker,
   clearPricingRegimeMarker,
   frozenCapsFromRow,
