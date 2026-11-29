@@ -917,13 +917,14 @@ function snapshotArrayPushReceiver(callee, scopes, findOwnerFn, callIndexedSourc
   const name = identOrThisName(obj);
   if (!refs?.size && !name) return null;
   return {
+    obj,
     refs,
     fallbackOwner: name ? findOwnerFn(scopes, name) : null,
     fallbackName: name,
   };
 }
 
-function snapshotArrayPopShiftReceiver(callee, scopes, findOwnerFn, callIndexedSource) {
+function snapshotArrayPopShiftReceiver(callee, scopes, findOwnerFn, callIndexedSource, makeSnap, lookupList) {
   const method = isNamedProp(callee, 'pop') ? 'pop' : (isNamedProp(callee, 'shift') ? 'shift' : null);
   if (!method) return null;
   const obj = callee.object;
@@ -933,6 +934,7 @@ function snapshotArrayPopShiftReceiver(callee, scopes, findOwnerFn, callIndexedS
     method,
     obj,
     refs,
+    preElems: collectArrayElementSnaps(obj, makeSnap, lookupList, callIndexedSource, scopes),
     fallbackOwner: name ? findOwnerFn(scopes, name) : null,
     fallbackName: name,
   };
@@ -940,7 +942,7 @@ function snapshotArrayPopShiftReceiver(callee, scopes, findOwnerFn, callIndexedS
 
 const ARRAY_TRANSFORM_METHODS = new Set(['reverse', 'sort', 'unshift', 'splice', 'fill']);
 
-function snapshotArrayTransformReceiver(callee, scopes, findOwnerFn, callIndexedSource) {
+function snapshotArrayTransformReceiver(callee, scopes, findOwnerFn, callIndexedSource, makeSnap, lookupList) {
   if (!isMemberLike(callee)) return null;
   const method = memberPropName(callee);
   if (!ARRAY_TRANSFORM_METHODS.has(method)) return null;
@@ -951,9 +953,20 @@ function snapshotArrayTransformReceiver(callee, scopes, findOwnerFn, callIndexed
     method,
     obj,
     refs,
+    preElems: collectArrayElementSnaps(obj, makeSnap, lookupList, callIndexedSource, scopes),
     fallbackOwner: name ? findOwnerFn(scopes, name) : null,
     fallbackName: name,
   };
+}
+
+function resolveReceiverPostArgElems(recv, scopes, makeSnap, lookupList, callIndexedSource) {
+  const sameRecv = Boolean(
+    recv.refs?.size && setsIntersect(recv.refs, resolveExprArrayRefs(scopes, recv.obj, callIndexedSource)),
+  );
+  const elems = sameRecv
+    ? collectArrayElementSnaps(recv.obj, makeSnap, lookupList, callIndexedSource, scopes)
+    : (recv.preElems || []);
+  return { elems, allowFallback: !recv.refs?.size || sameRecv };
 }
 
 function computePopShiftOutcome(list, method) {
@@ -1543,10 +1556,15 @@ function mutateNestedArrayRefsInScopes(scopes, targetRefs, updateSnap) {
   return mutateNestedRefsInScopes(scopes, 'arrayRefs', targetRefs, updateSnap);
 }
 
-function mutateIndexedTargets(scopes, recv, nextListFn) {
+function mutateIndexedTargets(scopes, recv, nextListFn, allowFallback = true) {
   if (!recv) return false;
   const { refs, fallbackOwner, fallbackName } = recv;
-  const targets = collectAliasedTargets(scopes, refs, fallbackOwner, fallbackName);
+  const targets = collectAliasedTargets(
+    scopes,
+    refs,
+    allowFallback ? fallbackOwner : null,
+    allowFallback ? fallbackName : null,
+  );
   for (const target of targets) {
     const prev = target.scope.indexedOrigins.get(target.name) || [];
     const next = nextListFn(prev);
@@ -1568,13 +1586,18 @@ function mutateIndexedTargets(scopes, recv, nextListFn) {
   return Boolean(targets.length || nested);
 }
 
-function applyPopShiftToIndexedTargets(scopes, popShiftRecv) {
+function applyPopShiftToIndexedTargets(scopes, popShiftRecv, allowFallback = true) {
   if (!popShiftRecv) return false;
-  return mutateIndexedTargets(scopes, popShiftRecv, (prev) => computePopShiftOutcome(prev, popShiftRecv.method).remaining);
+  return mutateIndexedTargets(
+    scopes,
+    popShiftRecv,
+    (prev) => computePopShiftOutcome(prev, popShiftRecv.method).remaining,
+    allowFallback,
+  );
 }
 
-function applyArrayTransformToTargets(scopes, recv, nextListFn) {
-  return mutateIndexedTargets(scopes, recv, nextListFn);
+function applyArrayTransformToTargets(scopes, recv, nextListFn, allowFallback = true) {
+  return mutateIndexedTargets(scopes, recv, nextListFn, allowFallback);
 }
 
 function walkObjectExprIn(node, walkFn, makeSnap, scopes, callIndexedSource) {
@@ -2575,6 +2598,9 @@ function clampSpliceStart(startVal, len) {
 
 function computeSpliceOutcome(list, rawArgSnaps, callArgs) {
   const elems = list || [];
+  if (!rawArgSnaps.length) {
+    return { removed: [], remaining: elems.map(preserveIndexedSnap) };
+  }
   const insertSnaps = rawArgSnaps.slice(2).map((s) => toCleanIndexedSnap(s));
   const hasSpread = (callArgs || []).some((a) => a?.type === 'SpreadElement');
   const startVal = parseSliceBound(rawArgSnaps[0], 0);
@@ -4979,7 +5005,17 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const applyArrayPushMutation = (pushReceiver, argSnaps) => {
     if (!pushReceiver || !argSnaps.length) return;
-    const targets = collectAliasedTargets(scopes, pushReceiver.refs, pushReceiver.fallbackOwner, pushReceiver.fallbackName);
+    const sameRecv = Boolean(
+      pushReceiver.refs?.size
+      && setsIntersect(pushReceiver.refs, resolveExprArrayRefs(scopes, pushReceiver.obj, callReturnOrigins)),
+    );
+    const allowFallback = !pushReceiver.refs?.size || sameRecv;
+    const targets = collectAliasedTargets(
+      scopes,
+      pushReceiver.refs,
+      allowFallback ? pushReceiver.fallbackOwner : null,
+      allowFallback ? pushReceiver.fallbackName : null,
+    );
     for (const target of targets) {
       appendIndexedOrigins(
         target.scope,
@@ -5200,24 +5236,25 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const walkAnthropicPopShiftCall = (callNode, popShiftRecv) => {
     if (!popShiftRecv) return;
-    const elems = collectArrayElementSnaps(
-      popShiftRecv.obj, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins, scopes,
+    const { elems, allowFallback } = resolveReceiverPostArgElems(
+      popShiftRecv, scopes, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins,
     );
     const { popped } = computePopShiftOutcome(elems, popShiftRecv.method);
     recordAnthropicSnapReturn(callNode, popped);
-    if (applyPopShiftToIndexedTargets(scopes, popShiftRecv)) recordPossibleThrow();
+    if (applyPopShiftToIndexedTargets(scopes, popShiftRecv, allowFallback)) recordPossibleThrow();
   };
 
   const walkAnthropicArrayTransformCall = (callNode, transformRecv, rawArgSnaps) => {
     if (!transformRecv) return;
-    const elems = collectArrayElementSnaps(
-      transformRecv.obj, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins, scopes,
+    const { elems, allowFallback } = resolveReceiverPostArgElems(
+      transformRecv, scopes, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins,
     );
     if (transformRecv.method === 'sort') invokeAnthropicSortComparator(rawArgSnaps[0]?.fns, elems);
     if (applyArrayTransformToTargets(
       scopes,
       transformRecv,
       (prev) => computeArrayTransformNext(transformRecv.method, prev, rawArgSnaps, callNode.arguments),
+      allowFallback,
     )) {
       recordPossibleThrow();
     }
@@ -5241,8 +5278,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       ? resolveFnNodes(node.callee.object, scopes, callReturnFns, callReturnOrigins)
       : [];
     const pushReceiver = snapshotArrayPushReceiver(node.callee, scopes, findBindingScope, callReturnOrigins);
-    const popShiftRecv = snapshotArrayPopShiftReceiver(node.callee, scopes, findBindingScope, callReturnOrigins);
-    const transformRecv = snapshotArrayTransformReceiver(node.callee, scopes, findBindingScope, callReturnOrigins);
+    const popShiftRecv = snapshotArrayPopShiftReceiver(
+      node.callee, scopes, findBindingScope, callReturnOrigins, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n),
+    );
+    const transformRecv = snapshotArrayTransformReceiver(
+      node.callee, scopes, findBindingScope, callReturnOrigins, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n),
+    );
     const copyRecvElems = snapshotArrayCopyElems(
       node.callee, makeAnthropicSnap, (n) => lookupIndexedList(scopes, n), callReturnOrigins, scopes,
     );
@@ -5346,10 +5387,12 @@ function inlineObjectHasEtTimezone(objNode) {
   let finalTz = null;
   for (const prop of objNode.properties) {
     if (prop.type === 'SpreadElement') return false;
-    if (prop.type !== 'ObjectProperty') continue;
+    if (prop.type !== 'ObjectProperty' && prop.type !== 'ObjectMethod') return false;
     const key = propKeyName(prop);
     if (prop.computed && key === null) return false;
-    if (key === 'timezone') finalTz = staticStringValue(prop.value);
+    if (key === 'timezone') {
+      finalTz = prop.type === 'ObjectProperty' ? staticStringValue(prop.value) : null;
+    }
   }
   return finalTz === ET_TIMEZONE;
 }
@@ -7042,7 +7085,17 @@ function checkCronTimezone(file, src, ast) {
 
   const applyCronArrayPush = (pushReceiver, argSnaps) => {
     if (!pushReceiver || !argSnaps.length) return;
-    const targets = collectAliasedTargets(scopes, pushReceiver.refs, pushReceiver.fallbackOwner, pushReceiver.fallbackName);
+    const sameRecv = Boolean(
+      pushReceiver.refs?.size
+      && setsIntersect(pushReceiver.refs, resolveExprArrayRefs(scopes, pushReceiver.obj, callReturnIndexed)),
+    );
+    const allowFallback = !pushReceiver.refs?.size || sameRecv;
+    const targets = collectAliasedTargets(
+      scopes,
+      pushReceiver.refs,
+      allowFallback ? pushReceiver.fallbackOwner : null,
+      allowFallback ? pushReceiver.fallbackName : null,
+    );
     for (const target of targets) {
       appendIndexedOrigins(
         target.scope,
@@ -7204,24 +7257,25 @@ function checkCronTimezone(file, src, ast) {
 
   const walkCronPopShiftCall = (callNode, popShiftRecv) => {
     if (!popShiftRecv) return;
-    const elems = collectArrayElementSnaps(
-      popShiftRecv.obj, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed, scopes,
+    const { elems, allowFallback } = resolveReceiverPostArgElems(
+      popShiftRecv, scopes, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed,
     );
     const { popped } = computePopShiftOutcome(elems, popShiftRecv.method);
     recordCronSnapReturn(callNode, popped);
-    if (applyPopShiftToIndexedTargets(scopes, popShiftRecv)) recordPossibleThrow();
+    if (applyPopShiftToIndexedTargets(scopes, popShiftRecv, allowFallback)) recordPossibleThrow();
   };
 
   const walkCronArrayTransformCall = (callNode, transformRecv, rawArgSnaps) => {
     if (!transformRecv) return;
-    const elems = collectArrayElementSnaps(
-      transformRecv.obj, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed, scopes,
+    const { elems, allowFallback } = resolveReceiverPostArgElems(
+      transformRecv, scopes, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed,
     );
     if (transformRecv.method === 'sort') invokeCronSortComparator(rawArgSnaps[0]?.fns, elems);
     if (applyArrayTransformToTargets(
       scopes,
       transformRecv,
       (prev) => computeArrayTransformNext(transformRecv.method, prev, rawArgSnaps, callNode.arguments),
+      allowFallback,
     )) {
       recordPossibleThrow();
     }
@@ -7248,8 +7302,12 @@ function checkCronTimezone(file, src, ast) {
       : [];
     const bindBaseKind = isBindCall ? evalCronKind(node.callee.object, scopes, callReturnKinds) : CRON_NONE;
     const pushReceiver = snapshotArrayPushReceiver(node.callee, scopes, findCronOwnerScope, callReturnIndexed);
-    const popShiftRecv = snapshotArrayPopShiftReceiver(node.callee, scopes, findCronOwnerScope, callReturnIndexed);
-    const transformRecv = snapshotArrayTransformReceiver(node.callee, scopes, findCronOwnerScope, callReturnIndexed);
+    const popShiftRecv = snapshotArrayPopShiftReceiver(
+      node.callee, scopes, findCronOwnerScope, callReturnIndexed, makeCronSnap, (n) => lookupIndexedList(scopes, n),
+    );
+    const transformRecv = snapshotArrayTransformReceiver(
+      node.callee, scopes, findCronOwnerScope, callReturnIndexed, makeCronSnap, (n) => lookupIndexedList(scopes, n),
+    );
     const copyRecvElems = snapshotArrayCopyElems(
       node.callee, makeCronSnap, (n) => lookupIndexedList(scopes, n), callReturnIndexed, scopes,
     );
