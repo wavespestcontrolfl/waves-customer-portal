@@ -183,6 +183,9 @@ function buildConversionAdjustment(input, { customerId } = {}) {
 
   const cid = resolveCustomerId(customerId || input?.customerId);
   const conversionAction = resolveConversionAction(input?.conversionAction, input?.conversionActionId, cid);
+  if (adjustmentType === ADJUSTMENT_TYPES.RESTATEMENT && !input?.adjustmentDateTime) {
+    throw validationError('RESTATEMENT adjustments require an explicit adjustmentDateTime so retries cannot overwrite newer values');
+  }
   const adjustmentDateTime = formatGoogleAdsDateTime(input?.adjustmentDateTime || new Date());
   const identifierFields = buildIdentifierFields(input);
   const restatementValue = buildRestatementValue(adjustmentType, input);
@@ -229,13 +232,32 @@ function getCustomerHandle(injectedCustomer, targetCustomerId) {
 
 function isAppliedResultRow(row) {
   if (!row || typeof row !== 'object') return false;
+  // An SDK-decoded empty result row carries default adjustment_type='UNSPECIFIED';
+  // require a populated conversion identifier or conversion_action.
   return Boolean(
-    row.conversion_action
-      || row.order_id
-      || row.gclid_date_time_pair
-      || row.adjustment_date_time
-      || row.adjustment_type
+    row.order_id
+      || row.gclid_date_time_pair?.gclid
+      || row.conversion_action
   );
+}
+
+function countFailedIndexesFromPartialError(partialFailureError, total) {
+  if (!partialFailureError) return 0;
+  const errors = Array.isArray(partialFailureError.errors)
+    ? partialFailureError.errors
+    : (Array.isArray(partialFailureError.details)
+      ? partialFailureError.details.flatMap((d) => (Array.isArray(d?.errors) ? d.errors : []))
+      : []);
+  const failedIndexes = new Set();
+  for (const err of errors) {
+    const elements = err?.location?.field_path_elements || err?.location?.fieldPathElements || [];
+    for (const el of elements) {
+      if ((el?.field_name === 'conversion_adjustments' || el?.fieldName === 'conversion_adjustments') && el?.index != null) {
+        failedIndexes.add(Number(el.index));
+      }
+    }
+  }
+  return failedIndexes.size > 0 ? Math.min(failedIndexes.size, total) : total;
 }
 
 function validateAdjustmentBatch(adjustments) {
@@ -283,14 +305,15 @@ async function sendAdjustmentRequest(customer, requestPayload) {
       logger.warn(`[google-conversion-adjustments] Partial failure reported: ${partialFailureError.message || JSON.stringify(partialFailureError)}`);
     }
     const results = Array.isArray(response?.results) ? response.results : [];
-    const validated = Boolean(requestPayload.validate_only);
-    const appliedCount = validated ? 0 : results.filter(isAppliedResultRow).length;
-    const failedCount = validated
-      ? (partialFailureError ? total : 0)
+    const isValidateOnly = Boolean(requestPayload.validate_only);
+    const appliedCount = isValidateOnly ? 0 : results.filter(isAppliedResultRow).length;
+    const failedCount = isValidateOnly
+      ? countFailedIndexesFromPartialError(partialFailureError, total)
       : Math.max(total - appliedCount, 0);
+    const validated = isValidateOnly && !partialFailureError;
 
     return {
-      uploaded: !validated && appliedCount > 0,
+      uploaded: !isValidateOnly && appliedCount > 0,
       validated,
       dryRun: false,
       gateLive: true,
@@ -323,7 +346,7 @@ async function uploadConversionAdjustments(adjustments, options = {}) {
   validateAdjustmentBatch(adjustments);
   const requestPayload = buildUploadRequestPayload(adjustments, options);
   const gateLive = isLive();
-  const configured = Boolean(options.customer) || isConfigured();
+  const configured = Boolean(options.customer) || (hasCredentials() && Boolean(requestPayload.customer_id));
 
   if (!gateLive || options.dryRun) {
     const reason = !gateLive ? 'gate_off' : 'dry_run_requested';

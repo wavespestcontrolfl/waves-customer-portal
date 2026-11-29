@@ -203,7 +203,22 @@ describe('google-conversion-adjustments', () => {
     const uploadMock = jest.fn()
       .mockResolvedValueOnce({ results: [], partial_failure_error: null })
       .mockResolvedValueOnce({
-        results: [{}],
+        results: [],
+        partial_failure_error: {
+          code: 3,
+          message: 'One row invalid',
+          details: [
+            {
+              errors: [
+                { location: { field_path_elements: [{ field_name: 'conversion_adjustments', index: 1 }] } },
+              ],
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        // SDK decodes an empty protobuf result row with default adjustment_type='UNSPECIFIED'.
+        results: [{ adjustment_type: 'UNSPECIFIED' }],
         partial_failure_error: { code: 3, message: 'CONVERSION_NOT_FOUND' },
       });
     mockGetCustomer.mockReturnValue({
@@ -220,6 +235,18 @@ describe('google-conversion-adjustments', () => {
     expect(validatedOut.validated).toBe(true);
     expect(validatedOut.appliedCount).toBe(0);
     expect(validatedOut.failedCount).toBe(0);
+
+    const partialValidateOut = await adjustments.uploadConversionAdjustments(
+      [
+        { adjustmentType: 'RETRACTION', orderId: 'waves_completed_job:ok', adjustmentDateTime: '2026-11-28T19:15:00Z' },
+        { adjustmentType: 'RETRACTION', orderId: 'waves_completed_job:bad', adjustmentDateTime: '2026-11-28T19:15:00Z' },
+      ],
+      { validateOnly: true },
+    );
+    expect(partialValidateOut.uploaded).toBe(false);
+    expect(partialValidateOut.validated).toBe(false);
+    expect(partialValidateOut.count).toBe(2);
+    expect(partialValidateOut.failedCount).toBe(1);
 
     const allFailedOut = await adjustments.restateConversion({
       orderId: 'waves_completed_job:sr-405',
@@ -249,6 +276,27 @@ describe('google-conversion-adjustments', () => {
     );
   });
 
+  test('treats explicit customerId with OAuth credentials as configured even when default env IDs are unset', async () => {
+    process.env.GOOGLE_ADS_DEVELOPER_TOKEN = 'dev-tok';
+    process.env.GOOGLE_ADS_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_ADS_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_ADS_REFRESH_TOKEN = 'refresh-tok';
+
+    const out = await adjustments.retractConversion({
+      orderId: 'waves_completed_job:sr-explicit',
+      customerId: '999-888-7777',
+      conversionActionId: '123456',
+      adjustmentDateTime: '2026-11-28T19:15:00Z',
+    });
+
+    expect(out.dryRun).toBe(true);
+    expect(out.configured).toBe(true);
+    expect(out.payload.customer_id).toBe('9998887777');
+    expect(out.payload.conversion_adjustments[0].conversion_action).toBe(
+      'customers/9998887777/conversionActions/123456',
+    );
+  });
+
   test('returns not_configured when gate is ON but credentials are missing', async () => {
     process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
 
@@ -273,7 +321,8 @@ describe('google-conversion-adjustments', () => {
       { adjustmentType: 'ENHANCEMENT', orderId: 'x' },
     ])).rejects.toMatchObject({ statusCode: 400 });
     await expect(adjustments.retractConversion({})).rejects.toMatchObject({ statusCode: 400 });
-    await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: 0 })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: 0, adjustmentDateTime: '2026-11-28T15:30:00Z' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(adjustments.restateConversion({ orderId: 'x', adjustedValue: 500 })).rejects.toMatchObject({ statusCode: 400 });
     await expect(adjustments.uploadConversionAdjustments([
       { adjustmentType: 'RETRACTION', orderId: 'x', adjustedValue: 100 },
     ])).rejects.toMatchObject({ statusCode: 400 });
