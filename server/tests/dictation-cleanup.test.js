@@ -40,16 +40,26 @@ describe('dictation-cleanup', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  test('cleans fillers and self-corrections on happy path', async () => {
+  test('cleans fillers and self-corrections on happy path with store: false', async () => {
     const fetchImpl = jest.fn(async () => ({
       ok: true,
-      json: async () => ({ output_text: 'Move the visit to Wednesday morning.' }),
+      json: async () => ({ status: 'completed', output_text: 'Move the visit to Wednesday morning.' }),
     }));
     const res = await cleanupDictationTranscript('Um move the visit to Tuesday, no wait Wednesday morning', { fetchImpl });
     expect(res).toEqual({ text: 'Move the visit to Wednesday morning.', cleaned: true });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const body = JSON.parse(fetchImpl.mock.calls[0][1].body);
     expect(body.model).toBe('gpt-5-mini');
+    expect(body.store).toBe(false);
+  });
+
+  test('rejects incomplete responses with partial text and returns the full original transcript', async () => {
+    const raw = 'Treated the kitchen, garage, and perimeter for ghost ants and swept all eaves.';
+    const incompleteFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output_text: 'Treated the kitchen,' }),
+    }));
+    expect(await cleanupDictationTranscript(raw, { fetchImpl: incompleteFetch })).toEqual({ text: raw, cleaned: false });
   });
 
   test('fails open to raw text on HTTP error or network failure', async () => {

@@ -132,21 +132,26 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         return res.status(502).json({ error: 'Transcription looked unreliable. Try again or type.' });
       }
       // Optional smart cleanup (GATE_DICTATION_CLEANUP): strips fillers, fixes punctuation, applies self-corrections.
-      let working = heard;
-      let cleaned = false;
-      if (working && featureGates.dictationCleanupLive?.() === true) {
-        const resCleanup = await cleanupDictationTranscript(working);
-        working = resCleanup.text;
-        cleaned = resCleanup.cleaned;
-      }
+      // Skip when the raw transcript carries a spoken dollar amount so the parser's suggestions/flags stay intact.
+      const working = await maybeCleanupTranscript(heard);
       // The on-screen customer's first name in the record's spelling: "Hi Sarah." becomes "Hi Sara." for
       // a customer the record calls Sara (owner 2026-11-06). The log carries the count, never the words.
       const { text, fixes } = respellRecordName(working, recordName || {});
-      if (cleaned) logger.info(`[server-dictation] smart cleanup applied rawChars=${heard.length} outChars=${working.length}`);
       if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
       return res.json(dictationAnswer(text));
     } catch (err) { return next(err); }
   });
+
+async function maybeCleanupTranscript(heard) {
+  if (!heard || featureGates.dictationCleanupLive?.() !== true) return heard;
+  const rawMoney = normalizeSpokenMoney(heard);
+  if (rawMoney.changes.length || rawMoney.ambiguous.length) return heard;
+  const resCleanup = await cleanupDictationTranscript(heard);
+  if (resCleanup.cleaned) {
+    logger.info(`[server-dictation] smart cleanup applied rawChars=${heard.length} outChars=${resCleanup.text.length}`);
+  }
+  return resCleanup.text;
+}
 
 // Suggests "$61.33" for "sixty-one thirty-three" where a money cue is next to it, and flags an amount
 // that could be $61.33 or $6,133. The heard text is never rewritten.

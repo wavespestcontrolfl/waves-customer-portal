@@ -71,6 +71,7 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
       },
       body: JSON.stringify({
         model: cleanupModel(),
+        store: false,
         instructions: CLEANUP_INSTRUCTIONS,
         input: raw,
         max_output_tokens: Math.min(1000, Math.max(120, Math.ceil(raw.length / 2) + 80)),
@@ -82,6 +83,10 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch } = {}) {
       return { text: raw, cleaned: false };
     }
     const data = await resp.json();
+    if ((data?.status && data.status !== 'completed') || data?.incomplete_details) {
+      logger.warn(`[dictation-cleanup] incomplete output status=${String(data?.status || 'unknown').slice(0, 30)} rawChars=${raw.length}`);
+      return { text: raw, cleaned: false };
+    }
     const candidate = extractOutputText(data);
     if (!isPlausibleCleanup(raw, candidate)) {
       logger.warn(`[dictation-cleanup] rejected output rawChars=${raw.length} outChars=${candidate.length}`);
