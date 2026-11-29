@@ -1575,3 +1575,41 @@ describe('lawn $55/application minimum, honest display on the public ladder (own
     }
   });
 });
+
+describe('lawn $55/application minimum on inputs-only ladders and split cards (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, frequencyFromTreatmentRow } = require('../routes/estimate-public');
+  const silverEngine = (extra = {}) => generateEstimate(baseInput({
+    homeSqFt: 2720,
+    lotSqFt: 7200,
+    measuredTurfSf: 1450,
+    features: { complexity: 'simple' },
+    services: { pest: { frequency: 'quarterly' }, lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    ...extra,
+  }));
+
+  test('an inputs-only estimate (no stored lawn rows) re-clamps every cadence at $55/application', () => {
+    const result = silverEngine();
+    const pestFree = generateEstimate(baseInput({ measuredTurfSf: 1450, existingWaveGuardTier: 'silver', services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+    for (const engineResult of [pestFree]) {
+      const ladder = lawnFrequenciesFromEngineResult(engineResult, { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+      expect(ladder.length).toBeGreaterThan(0);
+      for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+    }
+    expect(result.pricingMetadata.legacyLawnMinRaiseList).toBe(false);
+  });
+
+  test('an inputs-only estimate generated under a legacy stamp keeps the old (unclamped) ladder', () => {
+    const legacy = generateEstimate(baseInput({ legacyLawnMinRaiseList: true, measuredTurfSf: 1450, existingWaveGuardTier: 'silver', services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+    const ladder = lawnFrequenciesFromEngineResult(legacy, { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+    for (const entry of ladder) expect(entry.minimumAfterDiscountApplied).toBeUndefined();
+  });
+
+  test('a split lawn card keeps the minimum markers from its treatment row', () => {
+    const row = { service: 'lawn_care', label: 'Lawn Care', perTreatment: 57.33, displayPrice: 55, visitsPerYear: 9, minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: 55 };
+    const freq = frequencyFromTreatmentRow({ key: 'quarterly', label: 'Quarterly' }, 'lawn_care', row, { service: 'lawn_care' });
+    expect(freq.minimumAfterDiscountApplied).toBe(true);
+    expect(freq.minimumAfterDiscountPerVisit).toBe(55);
+    const plain = frequencyFromTreatmentRow({ key: 'quarterly', label: 'Quarterly' }, 'lawn_care', { ...row, minimumAfterDiscountApplied: undefined }, { service: 'lawn_care' });
+    expect(plain.minimumAfterDiscountApplied).toBeUndefined();
+  });
+});

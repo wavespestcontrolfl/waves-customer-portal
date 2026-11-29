@@ -25472,7 +25472,14 @@ function estimateManualDiscountFloorBreached(estData = {}) {
 // Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): the minimum caps the DISCOUNTED price per
 // application and the crossed-out list stays the real list. A quote saved Nov 6-28 (stamp true, or the saved minimum with no
 // stamp) keeps its inflated list and needs no clamp here (0 = none). Customer copy says "application", never "visit".
-function lawnNetMinimumPerVisitFor(estData) {
+// An estimate holding only engineInputs has no stored priced rows to read, so the just-generated engine result (replayed with the
+// saved stamps, authoritative) supplies the stamp and minimum; a stored quote's own evidence is used otherwise.
+function lawnNetMinimumPerVisitFor(estData, generatedResult) {
+  const meta = generatedResult?.pricingMetadata;
+  if (meta && typeof meta.legacyLawnMinRaiseList === 'boolean') {
+    const generated = Number(meta.lawnMinimumPerVisitAfterDiscount);
+    return !meta.legacyLawnMinRaiseList && generated > 0 ? generated : 0;
+  }
   if (savedLegacyLawnMinRaiseListSignal(estData).legacyLawnMinRaiseList === true) return 0;
   const n = Number(savedLawnMinimumAfterDiscountSignal(estData).lawnMinimumPerVisitAfterDiscount);
   return n > 0 ? n : 0;
@@ -25763,7 +25770,7 @@ function lawnFrequenciesFromResultStats(estData = {}) {
 // same 4/6/9/12 application options instead of one collapsed entry. Callers may
 // pass an explicit manual discount (e.g. one read off a just-generated engine
 // summary that the stored blob doesn't carry); otherwise it's read from estData.
-function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride) {
+function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride, generatedResult) {
   const seen = new Set();
   const rawManualDiscount = manualDiscountOverride !== undefined
     ? manualDiscountOverride
@@ -25801,7 +25808,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
   // estimate deliberately use the UNBREACHED resolution.
   const programMinMonthly = require('../services/estimate-converter')
     .resolveLawnProgramMinimumMonthlyIgnoringBreach(estData);
-  const netMinPerVisit = lawnNetMinimumPerVisitFor(estData);
+  const netMinPerVisit = lawnNetMinimumPerVisitFor(estData, generatedResult);
   const shaped = (Array.isArray(rows) ? rows : [])
     .map((row) => {
       const tierKey = lawnTierKey(row);
@@ -26047,7 +26054,7 @@ function lawnFrequenciesFromEngineResult(engineResult = {}, estData = {}) {
   // shapeFrequencyEntry path).
   const manualDiscount = normalizeManualDiscountSummary({ summary: engineResult?.summary })
     || normalizeManualDiscountSummary(estData);
-  return lawnFrequenciesFromRows(rows, estData, manualDiscount);
+  return lawnFrequenciesFromRows(rows, estData, manualDiscount, engineResult);
 }
 
 function mosquitoTierKey(row = {}) {
@@ -27192,6 +27199,7 @@ function frequencyFromTreatmentRow(baseFrequency = {}, key, row = {}, recurringS
     included: includedRowsForServiceFrequency(baseFrequency, key, recurringService),
     addOns: allowAddOns && Array.isArray(baseFrequency.addOns) ? baseFrequency.addOns : [],
     quoteRequired: false,
+    ...lawnNetMinimumRowStamp({ ...row, legacyLawnMinRaiseList: false }),
   };
 }
 
@@ -27225,6 +27233,7 @@ function frequencyFromRecurringService(recurringService = {}, key, recurringDisc
     included: includedRowsForServiceFrequency({}, key, recurringService),
     addOns: [],
     quoteRequired: false,
+    ...lawnNetMinimumRowStamp(recurringService),
   };
 }
 
