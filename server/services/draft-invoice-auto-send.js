@@ -50,6 +50,7 @@ const {
   invoiceHeldForChemicalReview,
 } = require('./invoice-helpers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
+const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const payerService = require('./payer');
 const { assertScheduledInvoiceNotPacketOwned } = require('./scheduled-invoice-mint');
 const { annualPrepayCoversVisit } = require('./annual-prepay-renewals');
@@ -116,7 +117,7 @@ function checkInvoiceRowBasics(row, config, now, { allowSendingStatus = false } 
   const validStatus = row.status === 'draft' || (allowSendingStatus && row.status === 'sending');
   const checks = [
     [!validStatus, 'not_draft'],
-    [Boolean(row.sent_at || row.paid_at || row.archived_at || row.scheduled_send_at), 'already_sent_paid_or_archived'],
+    [Boolean(row.sent_at || row.sms_sent_at || row.email_sent_at || row.paid_at || row.archived_at || row.scheduled_send_at), 'already_sent_paid_or_archived'],
     [Boolean(row.payer_id || row.payer_statement_id || invoiceWithdrawnFromCustomer(row)), 'payer_billed_invoice'],
     [Boolean(row.visit_completion_packet_id), 'packet_invoice_requires_review'],
     [Boolean(row.annual_prepay_term_id || row.visit_annual_prepay_term_id), 'annual_prepay_linked_invoice'],
@@ -148,7 +149,7 @@ function checkVisitAndRecordEligibility(row) {
   if (notes.backfill || notes.invoiceAlreadySent || notes.oneTimeRecapOnly || notes.payLinkOmitted) {
     return 'special_completion_billing';
   }
-  if (['inspection_only', 'customer_declined'].includes(notes.visitOutcome)) return 'non_billable_visit_outcome';
+  if (NON_CHARGEABLE_CLOSEOUT_OUTCOMES.includes(notes.visitOutcome)) return 'non_billable_visit_outcome';
   if (memberHasUnrecordedChemicalAddOn({ record_notes: notes })) return 'unrecorded_chemical_addon';
   return null;
 }
@@ -233,8 +234,9 @@ async function computeDailyInvoiceCapState(database, now, multiplier = DEFAULT_D
       .first(),
     todayQuery.sum('total as sum_total').first(),
   ]);
-  const trailing30dDailyAvgCents = Math.round((Number(avgRow?.sum_total || 0) / 30) * 100);
-  const capCents = trailing30dDailyAvgCents > 0 ? Math.round(trailing30dDailyAvgCents * multiplier) : 0;
+  const baselineTotalCents = Math.round(Number(avgRow?.sum_total || 0) * 100);
+  const trailing30dDailyAvgCents = Math.floor(baselineTotalCents / 30);
+  const capCents = baselineTotalCents > 0 ? Math.floor((baselineTotalCents * multiplier) / 30) : 0;
   const todaySentCents = Math.round(Number(todayRow?.sum_total || 0) * 100);
   return { trailing30dDailyAvgCents, capCents, todaySentCents, baselineStart, todayStart };
 }
@@ -280,6 +282,8 @@ async function candidateDraftInvoices({
     .join('customers as cu', 'cu.id', 'i.customer_id')
     .where('i.status', 'draft')
     .whereNull('i.sent_at')
+    .whereNull('i.sms_sent_at')
+    .whereNull('i.email_sent_at')
     .whereNull('i.paid_at')
     .whereNull('i.archived_at')
     .whereNull('i.scheduled_send_at')
@@ -504,6 +508,21 @@ function checkPreSendDailyCap(liveCap, invoiceCents, results) {
   return 'ok';
 }
 
+function tallyDraftInvoiceSendOutcome(outcome, { row, elig, capTrippedInClaim, results }) {
+  if (capTrippedInClaim) { results.pausedByDailyCap = true; return; }
+  if (outcome?.code === 'INVOICE_DELIVERY_RECORD_FAILED' || (outcome?.ok === false && outcome?.email?.ok)) {
+    results.failed += 1;
+    results.todaySentCents += elig.invoiceCents;
+    logger.error(`[draft-invoice-auto-send] invoice ${row.id} delivered but finalization failed (${outcome?.code || 'unknown'}) — reconcile manually`);
+    return;
+  }
+  const deferred = outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER';
+  if (deferred || !outcome?.email?.ok) { results.skipped += 1; return; }
+  results.sent += 1;
+  results.todaySentCents += elig.invoiceCents;
+  logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
+}
+
 async function processSingleDraftInvoice({ row, database, now, config, sender, results }) {
   // Check non-email eligibility first so customers with a billing_email override
   // (and blank customers.email) are validated via freshInvoiceEmailAddress below.
@@ -542,12 +561,7 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
       expectedVersion,
       refusalOnly: true,
     });
-    if (capTrippedInClaim) { results.pausedByDailyCap = true; return; }
-    const deferred = outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER';
-    if (deferred || !outcome?.email?.ok) { results.skipped += 1; return; }
-    results.sent += 1;
-    results.todaySentCents += elig.invoiceCents;
-    logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
+    tallyDraftInvoiceSendOutcome(outcome, { row, elig, capTrippedInClaim, results });
   } catch (err) {
     results.failed += 1;
     logger.warn(`[draft-invoice-auto-send] invoice ${row.id} send failed (left as draft): ${err.message}`);
