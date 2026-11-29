@@ -47,6 +47,8 @@ export default function WdoIntelligenceBar({
   onApplySuggestions,
   onApplyProfile,
   onApplyHistory,
+  onProfileLoaded,
+  onHistoryLoaded,
   initialProfile = null,
   initialHistory = null,
   onEvidencePhotoSelected,
@@ -166,6 +168,7 @@ export default function WdoIntelligenceBar({
       if (!mountedRef.current || contextRef.current !== startedFor) return;
       if (!res.ok) throw new Error(data?.error || 'WDO history lookup failed');
       setHistory(data.history || null);
+      if (data.history) onHistoryLoaded?.(data.history);
       if (!data.history) setHistoryMsg(data.message || 'No prior treatment or permit history found — verify on site.');
     } catch (e) {
       if (!mountedRef.current || contextRef.current !== startedFor) return;
@@ -239,6 +242,7 @@ export default function WdoIntelligenceBar({
       if (!mountedRef.current || contextRef.current !== startedFor) return;
       if (!res.ok) throw new Error(data?.error || 'WDO intelligence failed');
       setResult(data);
+      if (data?.propertyProfile) onProfileLoaded?.(data.propertyProfile);
       if (data?.suggestedFindings) applySuggestions(false, data);
     } catch (e) {
       if (!mountedRef.current || contextRef.current !== startedFor) return;
