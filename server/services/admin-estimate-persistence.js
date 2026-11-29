@@ -1077,6 +1077,12 @@ function applyResolvedTotalsToEstimateData(estimateData, totals, quoteRequired) 
     const year1 = roundMoney(fallbackMoney(totals.annualTotal) + fallbackMoney(totals.onetimeTotal));
     if (year1 > 0) result.totals.year1 = year1;
   }
+  const FirstVisitDiscount = require('./estimate-first-visit-discount');
+  if (estimateData.firstVisitDiscount) {
+    FirstVisitDiscount.applyFirstVisitDiscountToMappedResult(result, estimateData.firstVisitDiscount);
+  } else {
+    delete result.firstVisitDiscount;
+  }
 }
 
 // Decision #2 — the server is authoritative on the persisted/billed price.
@@ -1465,6 +1471,10 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     const { mapped: serverResult, waiver: returningSetupFeeWaiver } = Returning.mapWithReturningWaiver(v1, mapResult, {
       history: ruleDecides ? deps.returningVisitHistory : null, stored: storedReturning,
     });
+    require('./estimate-first-visit-discount').applyFirstVisitDiscountToMappedResult(
+      serverResult,
+      estimateData.firstVisitDiscount,
+    );
     const serverTotals = deriveTotalsFromEstimateData({ result: serverResult });
     // The curve the recompute actually priced pest with — persisted into the
     // replayable engineInputs by the caller so a later stored-inputs replay
@@ -2685,6 +2695,9 @@ async function resolveEstimateWritePayload({
   sanitizeClientSetupFeeWaivers(trustedEstimateData, {
     storedEstimateData, storedEstimateRow, body, technician, moveAllowed, waiveSetupFeeAllowed,
   });
+  require('./estimate-first-visit-discount').sanitizeClientFirstVisitDiscount(trustedEstimateData, {
+    storedEstimateData, technician, allowFirstVisitDiscount: waiveSetupFeeAllowed,
+  });
   // Moving PR B1 (GATE_MOVING_ESTIMATE): estimate_data.move and its setup-fee
   // waiver are server-owned. A create naming a move (body.moveId) takes them
   // from the verified move; a revise carries the stored row's; a browser copy
@@ -2841,6 +2854,10 @@ async function resolveEstimateWritePayload({
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
   Returning.storeReturningSetupWaiver(trustedEstimateData, pricing.returningSetupFeeWaiver);
+  // First-Visit-Only discounts apply to recurring quotes only — strip on one-time-only saves.
+  if (trustedEstimateData?.firstVisitDiscount && !(trustedEstimateData?.result?.recurring?.services?.length > 0)) {
+    delete trustedEstimateData.firstVisitDiscount;
+  }
   const totals = pricing.totals;
   applyResolvedTotalsToEstimateData(trustedEstimateData, totals, quoteRequired);
   // The combined-tier reprice only landed in the persisted/charged totals when

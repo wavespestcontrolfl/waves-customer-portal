@@ -3408,16 +3408,18 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "-VvqTlI-K6mR6XjdZa0RnUqP5AX2tPURvh-MGG79W6Q",
+      "reviewedFingerprint": "Yh16yB7NPl9G_Dk05r3Mdlvyb_XF06dGs2lbEqIWxmo",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
         "client/src/pages/admin/EstimateToolViewV2.setup-fee-waiver.test.jsx",
-        "server/tests/calculate-estimate-move-waiver.test.js"
+        "server/tests/calculate-estimate-move-waiver.test.js",
+        "client/src/pages/admin/EstimateToolViewV2.first-visit-discount.test.jsx",
+        "server/tests/estimate-first-visit-discount.test.js"
       ],
       "exception": {
-        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level operatorSetupFeeWaiver ({ waiveSetupFee, internalReason }, admin-only with non-empty reason) alongside lead so the builder previews the $99 setup-fee waiver identically to save; IB already exposes waiveSetupFee via operatorPriceAdjustment.",
-        "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds one optional admin-only preview waiver field and no new domain operation or permission."
+        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save.",
+        "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds optional admin-only preview fields and no new domain operation or permission."
       }
     },
     {

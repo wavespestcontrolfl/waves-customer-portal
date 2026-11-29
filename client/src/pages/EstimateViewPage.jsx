@@ -9916,6 +9916,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     || !!data?.promoCode?.applied
     || codeAppliedHere
     || serviceTurnedOff
+    || !!(pricing?.firstVisitDiscount && Number(pricing.firstVisitDiscount.amount) > 0)
     || selectedPlanCreditDeclared({ services, selected, selectedCombo, combinedFrequency, pricing });
   const firstVisitLine = invoiceOnlyAccept ? null : firstVisitTotalPreview({
     serviceMode,
@@ -10710,6 +10711,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 prepayCardCapture={!!data?.recurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
+                firstVisitDiscount={pricing?.firstVisitDiscount || null}
               />
             </>
           ) : null}
@@ -11129,6 +11131,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 prepayCardCapture={!!data?.recurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
+                firstVisitDiscount={pricing?.firstVisitDiscount || null}
               />
             </div>
           ) : null

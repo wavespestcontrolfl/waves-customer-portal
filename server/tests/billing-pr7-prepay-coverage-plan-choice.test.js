@@ -79,6 +79,9 @@ describe('B-12: negative _kind: discount lines on first-application invoices', (
       _kind: 'deposit_credit', description: 'Deposit', quantity: 1, unit_price: -50, amount: -50,
     })).toBe(false);
     expect(isRecognizedAcceptDiscountLine({
+      _kind: 'discount', category: 'first_visit_discount', description: '$50 off first visit', quantity: 1, unit_price: -50, amount: -50,
+    })).toBe(false);
+    expect(isRecognizedAcceptDiscountLine({
       _kind: 'discount', discount_id: 'disc-1', description: 'Catalog discount', quantity: 1, unit_price: -15, amount: -15,
     })).toBe(false);
     expect(isRecognizedAcceptDiscountLine({
