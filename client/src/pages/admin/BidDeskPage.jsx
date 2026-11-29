@@ -12,6 +12,7 @@ import { normalizeTableColumns } from "../../lib/adminTableViewStorage";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
+import BidReadinessCard from "./BidReadinessCard";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
 // records the operator's decisions; nothing here sends a message to a buyer or a contractor.
@@ -270,6 +271,17 @@ function reconcileDecisionAfterReload(prevBid, nextBid, draftStatus, draftNote) 
   };
 }
 
+function buildLoadedExtras(data, seq) {
+  return {
+    _seq: seq,
+    checklist: data.checklist || [],
+    progress: data.checklist_progress || { checked: 0, required: 0, total: 0 },
+    missing: data.checklist_missing ?? 0,
+    estimate: data.estimate || null,
+    documents: data.documents || [],
+  };
+}
+
 function decisionPatch(bid, status, note) {
   const patch = {};
   if (status !== bid.status) patch.status = status;
@@ -279,7 +291,7 @@ function decisionPatch(bid, status, note) {
 }
 
 function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
-  const [state, setState] = useState({ loading: true, error: "", bid: null, emails: [], extras: null });
+  const [state, setState] = useState({ loading: true, error: "", bid: null, emails: [], extras: null, readiness: null });
   const [dueInput, setDueInput] = useState("");
   // The bid version the date field was typed against: a date save is fenced on it, so a decision saved in between
   // (which moves the version) cannot carry a date typed against the older bid.
@@ -313,13 +325,14 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     try {
       const data = await api(`/${bidId}`);
       if (bidSeq !== bidLoadSeqRef.current) return "";
-      const nextExtras = { _seq: extrasSeq, checklist: data.checklist || [], progress: data.checklist_progress || { checked: 0, required: 0, total: 0 }, missing: data.checklist_missing ?? 0, estimate: data.estimate || null, documents: data.documents || [] };
+      const nextExtras = buildLoadedExtras(data, extrasSeq);
       setState((s) => ({
         loading: false,
         error: "",
         bid: data.bid,
         emails: data.emails,
         extras: extrasSeq === reloadSeqRef.current ? nextExtras : (s.extras || nextExtras),
+        readiness: data.readiness || null,
       }));
       let dueConflictNote = "";
       if (preserveDueOnConflict && dueEditedAtNow.current) {
@@ -349,11 +362,11 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
       // A recovery read that fails too keeps the bid and every field on screen as they are, unsaved typing included,
       // instead of replacing the detail with an error (whose Retry would reload without the drafts).
       if (keepDrafts) {
-        setState((s) => (s.bid ? { ...s, loading: false } : { loading: false, error: err.message, bid: null, emails: [], extras: null }));
+        setState((s) => (s.bid ? { ...s, loading: false } : { loading: false, error: err.message, bid: null, emails: [], extras: null, readiness: null }));
         setMessage(RELOAD_FAILED_MESSAGE);
         return "";
       }
-      setState({ loading: false, error: err.message, bid: null, emails: [], extras: null });
+      setState({ loading: false, error: err.message, bid: null, emails: [], extras: null, readiness: null });
       return "";
     }
   }, [bidId]);
@@ -417,7 +430,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     }
   };
 
-  const { bid, emails, extras } = state;
+  const { bid, emails, extras, readiness } = state;
   const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty);
   useUnsavedLeaveGuard(dirty, "Leave this bid with unsaved changes?");
   useEffect(() => {
@@ -486,6 +499,8 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         </div>
 
         {message && <ActionFeedback error={isFailure(message)} className="mb-3">{message}</ActionFeedback>}
+
+        <BidReadinessCard readiness={readiness} />
 
         {extras && (
           <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
