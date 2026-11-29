@@ -295,6 +295,77 @@ describe('tech-scorecard-siteone-use', () => {
       expect(buySql).toContain('undoOfMovementId');
     });
 
+    test('preserves Precision Barrier mosquito program instead of substituting Essential Barrier', async () => {
+      const mockConn = {
+        raw: jest.fn()
+          .mockResolvedValueOnce({
+            rows: [
+              {
+                visit_key: 'visit-precision',
+                service_type: 'Mosquito Treatment - Precision Barrier',
+                service_key_snapshot: 'mosquito',
+                home_sqft: 0,
+                lot_sqft: 10000,
+                bed_sqft: 0,
+              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            rows: [
+              {
+                service_type: 'Mosquito Treatment - Essential Barrier',
+                product_id: 'prod-bif',
+                product_name: 'Talak 7.9 F',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '2.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '1',
+                usage_unit: 'fl_oz',
+                usage_per_1000sf: '0.5',
+                notes: null,
+              },
+              {
+                service_type: 'Mosquito Treatment - Precision Barrier',
+                product_id: 'prod-scion',
+                product_name: 'Scion',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '4.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '0.5',
+                usage_unit: 'fl_oz',
+                usage_per_1000sf: '0.3', // 3 fl_oz on 10,000 sq ft lot
+                notes: null,
+              },
+              {
+                service_type: 'Mosquito Treatment - IGR',
+                product_id: 'prod-igr',
+                product_name: 'Tekko Pro',
+                inventory_unit: 'fl_oz',
+                cost_per_unit: '3.00',
+                cost_unit: 'fl_oz',
+                usage_amount: '1',
+                usage_unit: 'fl_oz',
+                usage_per_1000sf: '0.2', // 2 fl_oz on 10,000 sq ft lot
+                notes: null,
+              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            rows: [
+              { product_id: 'prod-scion', unit: 'fl_oz', bought_qty: '3', buy_count: 1 },
+              { product_id: 'prod-igr', unit: 'fl_oz', bought_qty: '2', buy_count: 1 },
+            ],
+          }),
+      };
+
+      const res = await readSiteOneProductUse(TECH_ID, { from: '2027-01-01', to: '2027-03-31' }, {}, mockConn);
+      expect(res.status).toBe('scored');
+      expect(res.score).toBe(100);
+      expect(res.products.find((p) => p.productId === 'prod-bif')).toBeUndefined();
+      expect(res.products.find((p) => p.productId === 'prod-scion').expectedQty).toBe(3);
+      expect(res.products.find((p) => p.productId === 'prod-igr').expectedQty).toBe(2);
+    });
+
     test('rejects invalid technicianId or inverted window', async () => {
       await expect(readSiteOneProductUse('not-a-uuid', { from: '2027-01-01', to: '2027-03-31' }))
         .rejects.toThrow(SiteOneProductUseError);

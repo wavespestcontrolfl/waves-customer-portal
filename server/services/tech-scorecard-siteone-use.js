@@ -324,6 +324,7 @@ function areaForVisit(visit, serviceKey) {
 }
 
 const COMPOSITE_SERVICE_KEYS = new Set(['mosquito', 'one_time_mosquito']);
+const MOSQUITO_IGR_LABEL = 'Mosquito Treatment - IGR';
 
 function resolveCompositeMappings(labels, usageByLabel) {
   const combined = [];
@@ -343,7 +344,8 @@ function resolveCompositeMappings(labels, usageByLabel) {
 /**
  * Resolve a non-lawn (pest/structural/mosquito/tree-shrub) visit's catalog service name / key
  * to its service_product_usage rows:
- * 1) composite mosquito programs combine all component labels (barrier + IGR),
+ * 1) composite mosquito programs keep an exact barrier label (e.g. Precision Barrier) + IGR,
+ *    or fall back to SERVICE_MAP[key].serviceTypes (Essential Barrier + IGR),
  * 2) exact lowercase match, 3) trailing " Service" stripped, 4) SERVICE_MAP[key].serviceTypes.
  * Lawn visits are excluded here because W-2 techs are pest-only under the service-line split
  * and lawn dosing depends on waveguard-plan-engine.js (nutrient targets, shade gates, blackouts).
@@ -352,22 +354,23 @@ function resolveUsageRowsForVisit(visit, usageByLabel) {
   const serviceKey = resolveServiceKey(visit);
   if (isLawnServiceKey(serviceKey)) return [];
 
+  const rawName = String(visit.service_type || '').trim();
+  const rawLower = rawName.toLowerCase();
+  const stripped = rawName.replace(/\s+service$/i, '').trim().toLowerCase();
+  const exactLabel = usageByLabel.has(rawLower)
+    ? rawLower
+    : (stripped && stripped !== rawLower && usageByLabel.has(stripped) ? stripped : null);
+
   const mapEntry = serviceKey ? SERVICE_MAP[serviceKey] : null;
   if (mapEntry && COMPOSITE_SERVICE_KEYS.has(serviceKey)) {
-    const composite = resolveCompositeMappings(mapEntry.serviceTypes, usageByLabel);
+    const labels = exactLabel
+      ? [exactLabel, MOSQUITO_IGR_LABEL]
+      : mapEntry.serviceTypes;
+    const composite = resolveCompositeMappings(labels, usageByLabel);
     if (composite.length) return composite;
   }
 
-  const rawName = String(visit.service_type || '').trim();
-  const exact = usageByLabel.get(rawName.toLowerCase());
-  if (exact) return exact;
-
-  const stripped = rawName.replace(/\s+service$/i, '').trim().toLowerCase();
-  if (stripped && stripped !== rawName.toLowerCase()) {
-    const strippedMatch = usageByLabel.get(stripped);
-    if (strippedMatch) return strippedMatch;
-  }
-
+  if (exactLabel) return usageByLabel.get(exactLabel);
   if (!mapEntry) return [];
   for (const label of mapEntry.serviceTypes) {
     const found = usageByLabel.get(String(label).toLowerCase());
