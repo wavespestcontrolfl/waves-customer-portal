@@ -1,7 +1,8 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
+import { usePrintRequested } from '../usePrintRequested';
 import './livingVisuals.css';
 
 const TONE_ACCENT = {
@@ -197,6 +198,8 @@ const EYEBROW_STYLE = {
  */
 export function FourteenDayTimeline({ stages = [], title = 'What to expect over the next 14 days', print = false }) {
   const baseId = useId();
+  const printRequested = usePrintRequested();
+  const tabRefs = useRef([]);
   const validStages = Array.isArray(stages)
     ? stages.filter((s) => s && s.label && s.body)
     : [];
@@ -205,27 +208,33 @@ export function FourteenDayTimeline({ stages = [], title = 'What to expect over 
   if (!validStages.length) return null;
   const safeIndex = activeIndex < validStages.length ? activeIndex : 0;
   const current = validStages[safeIndex];
+  const showPrintStack = print || printRequested;
+
+  const selectStage = (nextIndex) => {
+    setActiveIndex(nextIndex);
+    tabRefs.current[nextIndex]?.focus();
+  };
 
   const onTabKeyDown = (event, index) => {
     if (event.key === 'ArrowRight') {
       event.preventDefault();
-      setActiveIndex((index + 1) % validStages.length);
+      selectStage((index + 1) % validStages.length);
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      setActiveIndex((index - 1 + validStages.length) % validStages.length);
+      selectStage((index - 1 + validStages.length) % validStages.length);
     } else if (event.key === 'Home') {
       event.preventDefault();
-      setActiveIndex(0);
+      selectStage(0);
     } else if (event.key === 'End') {
       event.preventDefault();
-      setActiveIndex(validStages.length - 1);
+      selectStage(validStages.length - 1);
     }
   };
 
   return (
     <section data-glass="card" style={CARD_STYLE} data-section="fourteen-day-timeline">
       <div data-gt="eyebrow" style={EYEBROW_STYLE}>{title}</div>
-      {print ? (
+      {showPrintStack ? (
         <div className="wv-timeline-print-list">
           {validStages.map((stage) => (
             <div key={stage.key || stage.label} className="wv-timeline-panel" style={{ marginTop: 0 }}>
@@ -242,6 +251,7 @@ export function FourteenDayTimeline({ stages = [], title = 'What to expect over 
               return (
                 <button
                   key={stage.key || stage.label}
+                  ref={(el) => { tabRefs.current[index] = el; }}
                   id={`${baseId}-tab-${index}`}
                   type="button"
                   role="tab"

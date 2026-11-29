@@ -90,7 +90,7 @@ describe('Wave 2 Living Visuals kit', () => {
     expect(container.querySelector('.wv-tech-avatar')).toHaveTextContent('B');
   });
 
-  it('switches stages interactively in live mode and prints all stages stacked in print mode', () => {
+  it('switches stages interactively with roving keyboard focus and prints all stages on print prop or beforeprint', () => {
     const { rerender } = render(<FourteenDayTimeline stages={STAGES} print={false} />);
     const tab1 = screen.getByRole('tab', { name: 'Today (Dry)' });
     const tab2 = screen.getByRole('tab', { name: 'Days 3–7' });
@@ -98,19 +98,35 @@ describe('Wave 2 Living Visuals kit', () => {
     expect(tab1).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Exterior barrier locks in');
 
-    fireEvent.click(tab2);
+    tab1.focus();
+    fireEvent.keyDown(tab1, { key: 'ArrowRight' });
     expect(tab2).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(tab2);
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Brief sightings are normal');
 
-    fireEvent.keyDown(tab2, { key: 'ArrowRight' });
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowRight' });
     expect(tab3).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(tab3);
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Outdoor pressure drops steadily');
 
-    rerender(<FourteenDayTimeline stages={STAGES} print />);
+    fireEvent.keyDown(document.activeElement, { key: 'Home' });
+    expect(tab1).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(tab1);
+
+    fireEvent.keyDown(document.activeElement, { key: 'End' });
+    expect(tab3).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(tab3);
+
+    // Live browser printing (Cmd+P / window.print()) expands every stage via beforeprint.
+    fireEvent(window, new Event('beforeprint'));
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByText(/Exterior barrier locks in/)).toBeInTheDocument();
     expect(screen.getByText(/Brief sightings are normal/)).toBeInTheDocument();
     expect(screen.getByText(/Outdoor pressure drops steadily/)).toBeInTheDocument();
+
+    rerender(<FourteenDayTimeline stages={STAGES} print />);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByText(/Exterior barrier locks in/)).toBeInTheDocument();
   });
 
   it('integrates PestReportV2Section and CockroachReportV2Section with living visuals', () => {

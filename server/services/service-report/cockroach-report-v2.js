@@ -409,6 +409,7 @@ function buildCockroachReportV2({
   upcomingRoachVisits = null,
   laterCompleted = 0,
   positionReason = null,
+  techCareCard = null,
 } = {}) {
   if (typedReportType !== COCKROACH_TYPED_TYPE) return null;
   const values = typedSnapshotValues && typeof typedSnapshotValues === 'object' ? typedSnapshotValues : {};
@@ -457,6 +458,7 @@ function buildCockroachReportV2({
     nextVisit: nextVisit || null,
     nextStep: nextStepFits({ nextStep, program, nextVisit, laterCompleted: program.laterCompleted }),
     visitSequence: Math.max(1, Number(visitSequence) || 1),
+    ...(techCareCard ? { techCareCard } : {}),
   };
 }
 
@@ -572,6 +574,12 @@ function attachCockroachReportV2(data, service = {}) {
       upcomingRoachVisits,
       laterCompleted,
       positionReason,
+      techCareCard: require('./living-visuals-meta').buildTechCareCard({
+        technician: data.technician,
+        applicatorFdacsId: data.applicatorFdacsId,
+        waveGuardTier: data.waveGuardTier,
+        techVisitCard: data.techVisitCard === true,
+      }),
     });
     if (built) {
       data.cockroachReportV2 = { ...built, source: 'primary' };

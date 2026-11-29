@@ -309,6 +309,9 @@ function buildMosquitoReportV2({
   applications = [],
   forecast = null,
   technicianReport = null,
+  techCareCard = null,
+  protectionStreak = null,
+  fourteenDayTimeline = null,
 } = {}) {
   if (!premiumExperience) return null;
 
@@ -350,6 +353,9 @@ function buildMosquitoReportV2({
     primaryMove,
     outlook,
     aiSummary,
+    ...(techCareCard ? { techCareCard } : {}),
+    ...(protectionStreak ? { protectionStreak } : {}),
+    ...(habitat.treatedToday && Array.isArray(fourteenDayTimeline) && fourteenDayTimeline.length ? { fourteenDayTimeline } : {}),
   };
 }
 

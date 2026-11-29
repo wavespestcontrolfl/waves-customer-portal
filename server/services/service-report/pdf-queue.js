@@ -23,6 +23,7 @@ const { mosquitoReportV2PdfSignature } = require('./mosquito-report-v2');
 const { pestReportV2PdfSignature } = require('./pest-report-v2');
 const { termiteReportV2PdfSignature, attachTermiteReportV2 } = require('./termite-report-v2');
 const { cockroachReportV2PdfSignature, cockroachReportV2RenderedSignature, attachCockroachReportV2 } = require('./cockroach-report-v2');
+const { resolveTermiteProtectionStreak } = require('./living-visuals-meta');
 const { reserviceReportPdfSignature, reserviceReportRenderedSignature, reserviceTrendsPdfSignature } = require('./reservice-report');
 const { reserviceCardRenderFence } = require('./reservice-report-card');
 const { reportPhotoSetPdfSignature } = require('./photo-set-signature');
@@ -302,7 +303,8 @@ async function renderAndStoreServiceReportPdf(recordId, {
     // carries termiteReportV2PdfSignature, so the render must carry the
     // dashboard or the direct route would serve a legacy PDF as current
     // (codex P1 #3600 r11).
-    attachTermiteReportV2(data, service);
+    const protectionStreak = await resolveTermiteProtectionStreak({ data, service, knex });
+    attachTermiteReportV2(data, service, { protectionStreak });
     attachCockroachReportV2(data, service);
     const rendered = await renderServiceReportV1Pdf(data, {
       token: reportToken,

@@ -238,6 +238,9 @@ function buildPestReportV2({
   applications = [],
   actionLabels = [],
   actionEntries = [],
+  techCareCard = null,
+  protectionStreak = null,
+  fourteenDayTimeline = null,
 } = {}) {
   if (!premiumExperience) return null;
   const defenseStatus = premiumExperience.propertyDefenseStatus;
@@ -333,6 +336,9 @@ function buildPestReportV2({
     // contract promises the gate-off payload has no `expectations` key at
     // all — unlike the always-present-but-nullable siblings above.
     ...(expectations ? { expectations } : {}),
+    ...(techCareCard ? { techCareCard } : {}),
+    ...(protectionStreak ? { protectionStreak } : {}),
+    ...(Array.isArray(fourteenDayTimeline) && fourteenDayTimeline.length ? { fourteenDayTimeline } : {}),
   };
 }
 
