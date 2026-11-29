@@ -4,6 +4,9 @@ const {
   properCaseName,
   collapseWhitespace,
 } = require('../../utils/contact-normalize');
+const { addressKey, streetKey, normalizeZip } = require('../customer-properties');
+const { effectiveServiceAddress } = require('../stamped-address');
+const { TWO_TREATMENT_PACKAGE_KEYS } = require('../typed-followup-obligation');
 
 const RULE_VERSION = '1';
 
@@ -387,6 +390,160 @@ function normalizationCandidatesForCustomerAccount(row) {
   });
 }
 
+function normalizationCandidatesForReminderContact(row) {
+  if (!row || !row.id || !row.customer_id) return [];
+  const raw = row.phone_e164;
+  if (raw === null || raw === undefined) return [];
+  const rawStr = String(raw);
+  const trimmed = rawStr.trim();
+  if (!trimmed) return [];
+  const normalized = normalizePhoneToE164(trimmed);
+  if (!normalized || normalized === rawStr) return [];
+  if (!nanpPhoneGuard(trimmed, normalized)) return [];
+  const normalizedKey = normalized.replace(/\D/g, '').slice(-10);
+  // Never mutate phone_key: opt-out lookups (declinedByRecipient) key by phone_key,
+  // so only format rows whose existing phone_key already matches the normalized digits.
+  if (!row.phone_key || String(row.phone_key) !== normalizedKey) return [];
+  const candidate = {
+    field: 'phone_e164',
+    current_value: rawStr,
+    proposed_value: normalized,
+    source: 'normalization',
+    rule_id: 'phone.e164',
+    rule_version: RULE_VERSION,
+    confidence: 0.99,
+    tier: 'high',
+    is_sensitive: false,
+    evidence: {
+      reason: 'standardize_e164',
+      auto_apply_eligible: true,
+    },
+  };
+  return attachTarget([candidate], {
+    resource_type: 'customer_reminder_contact',
+    resource_id: row.id,
+    scope_type: 'customer',
+    scope_id: row.customer_id,
+  });
+}
+
+function visitMatchesPropertyExact(visit, prop) {
+  const eff = effectiveServiceAddress(visit, {
+    address_line1: visit.customer_address_line1,
+    address_line2: visit.customer_address_line2,
+    city: visit.customer_city,
+    zip: visit.customer_zip,
+  });
+  const vStreet = streetKey(eff.line1);
+  const pStreet = streetKey(prop.address_line1);
+  if (!vStreet || !pStreet) return false;
+  const vZip = normalizeZip(eff.zip);
+  const pZip = normalizeZip(prop.zip);
+  if (!vZip || !pZip || vZip !== pZip) return false;
+  const vKey = addressKey({
+    address_line1: eff.line1,
+    address_line2: eff.line2,
+    city: eff.city,
+    zip: vZip,
+  });
+  const pKey = addressKey({
+    address_line1: prop.address_line1,
+    address_line2: prop.address_line2,
+    city: prop.city,
+    zip: pZip,
+  });
+  return Boolean(vKey) && vKey === pKey;
+}
+
+function findExactPropertyMatch({ visit, properties = [], hasSecondAddressHold = false }) {
+  if (!visit || visit.property_id || hasSecondAddressHold || !properties.length) return null;
+  const hasVisitAddr = Boolean(String(visit.service_address_line1 || '').trim());
+  if (!hasVisitAddr) {
+    // Mirror anchorSoleProperty: never link estimate-created unstamped visits
+    // or partial stamps (line2/zip without street) to a sole property.
+    if (visit.source_estimate_id
+      || String(visit.service_address_line2 || '').trim()
+      || String(visit.service_address_zip || '').trim()) {
+      return null;
+    }
+    return properties.length === 1
+      ? { property: properties[0], match_kind: 'single_property_blank_visit_addr' }
+      : null;
+  }
+  const matches = properties.filter((p) => visitMatchesPropertyExact(visit, p));
+  return matches.length === 1
+    ? { property: matches[0], match_kind: 'exact_address' }
+    : null;
+}
+
+function buildPropertyLinkCandidate({ visit, properties, hasSecondAddressHold }) {
+  const matched = findExactPropertyMatch({ visit, properties, hasSecondAddressHold });
+  if (!matched) return null;
+  return {
+    rule_id: 'visit_property_link_exact',
+    rule_version: RULE_VERSION,
+    source: 'normalization',
+    field: 'property_id',
+    current_value: null,
+    proposed_value: String(matched.property.id),
+    confidence: 0.99,
+    tier: 'high',
+    is_sensitive: false,
+    evidence: {
+      auto_apply_eligible: true,
+      match_kind: matched.match_kind,
+    },
+  };
+}
+
+function buildFollowupZeroCandidate({
+  visit,
+  serviceKey,
+  hasActiveInvoice = false,
+  hasAddons = false,
+}) {
+  if (!visit || visit.followup_included !== true) return null;
+  const price = Number(visit.estimated_price);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  if (!serviceKey || !TWO_TREATMENT_PACKAGE_KEYS.has(serviceKey)) return null;
+  if (hasActiveInvoice || hasAddons || Number(visit.prepaid_amount) > 0 || visit.annual_prepay_term_id) return null;
+  return {
+    rule_id: 'included_followup_zero_price',
+    rule_version: RULE_VERSION,
+    source: 'normalization',
+    field: 'estimated_price',
+    current_value: String(visit.estimated_price),
+    proposed_value: '0.00',
+    confidence: 0.99,
+    tier: 'high',
+    is_sensitive: false,
+    evidence: {
+      auto_apply_eligible: true,
+      service_key: serviceKey,
+    },
+  };
+}
+
+function normalizationCandidatesForScheduledService({
+  visit,
+  properties = [],
+  hasSecondAddressHold = false,
+  hasActiveInvoice = false,
+  hasAddons = false,
+  serviceKey = null,
+}) {
+  if (!visit || !visit.id || !visit.customer_id) return [];
+  const candidates = [];
+  add(candidates, buildPropertyLinkCandidate({ visit, properties, hasSecondAddressHold }));
+  add(candidates, buildFollowupZeroCandidate({ visit, serviceKey, hasActiveInvoice, hasAddons }));
+  return attachTarget(candidates, {
+    resource_type: 'scheduled_service',
+    resource_id: visit.id,
+    scope_type: 'customer',
+    scope_id: visit.customer_id,
+  });
+}
+
 function attachTarget(candidates, target) {
   return candidates.map((candidate) => ({ ...target, ...candidate }));
 }
@@ -400,8 +557,11 @@ module.exports = {
   normalizeUsState,
   zipMatchesState,
   stateForZip,
+  findExactPropertyMatch,
   normalizationCandidatesForCustomer,
   normalizationCandidatesForCustomerAccount,
+  normalizationCandidatesForReminderContact,
+  normalizationCandidatesForScheduledService,
   _private: {
     emailAutoApplyExclusions,
     nanpPhoneGuard,

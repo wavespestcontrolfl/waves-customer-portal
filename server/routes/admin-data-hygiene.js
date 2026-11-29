@@ -525,10 +525,98 @@ function canApplyNormalization(proposal) {
     && NORMALIZATION_FIELDS[proposal.resource_type].has(proposal.field);
 }
 
+const TERMINAL_VISIT_STATUSES = ['cancelled', 'skipped', 'no_show', 'rescheduled', 'completed'];
+
+async function revertScheduledServiceTarget({ trx, proposal }) {
+  if (proposal.field === 'estimated_price') {
+    // Serialize price revert with invoice creation via FOR UPDATE NOWAIT so
+    // an in-flight invoice mint cannot race with restoring the price.
+    let locked;
+    try {
+      locked = await trx('scheduled_services')
+        .where({ id: proposal.resource_id })
+        .forUpdate()
+        .noWait()
+        .first('id', 'customer_id', 'status');
+    } catch (lockErr) {
+      if (lockErr && lockErr.code === '55P03') {
+        const err = new Error('Visit is currently busy with billing; retry revert in a moment');
+        err.status = 409;
+        throw err;
+      }
+      throw lockErr;
+    }
+    if (!locked) {
+      const err = new Error('Applied row not found');
+      err.status = 404;
+      throw err;
+    }
+  }
+
+  const query = trx('scheduled_services')
+    .where({ id: proposal.resource_id, customer_id: proposal.scope_id })
+    .where(proposal.field, proposal.proposed_value)
+    .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES));
+
+  if (proposal.field === 'estimated_price') {
+    query
+      .whereNull('annual_prepay_term_id')
+      .whereRaw('(prepaid_amount IS NULL OR prepaid_amount <= 0)')
+      .whereRaw(
+        `NOT EXISTS (
+          SELECT 1 FROM invoices inv
+           WHERE inv.scheduled_service_id = scheduled_services.id
+             AND inv.status <> 'void'
+             AND inv.archived_at IS NULL
+        )`
+      );
+  }
+
+  const updated = await query.update({
+    [proposal.field]: proposal.current_value,
+    updated_at: db.fn.now(),
+  });
+  if (!updated) {
+    const exists = await trx('scheduled_services').where({ id: proposal.resource_id }).first('id');
+    const err = new Error(exists
+      ? 'Cannot revert; visit changed, completed, gained prepayment, or was invoiced after apply'
+      : 'Applied row not found');
+    err.status = exists ? 409 : 404;
+    throw err;
+  }
+}
+
+async function revertReminderContactTarget({ trx, proposal, target }) {
+  if (target.stopped_at || target.texts_stopped_at) {
+    const err = new Error('Cannot revert; reminder contact has opted out since apply');
+    err.status = 409;
+    throw err;
+  }
+  const duplicate = await trx('customer_reminder_contacts')
+    .where({ customer_id: target.customer_id })
+    .whereNot({ id: target.id })
+    .where('phone_e164', proposal.current_value)
+    .first('id');
+  if (duplicate) {
+    const err = new Error('Cannot revert; another reminder contact already uses the original phone');
+    err.status = 409;
+    throw err;
+  }
+  // Never mutate phone_key so opt-out lookups remain intact.
+  await trx('customer_reminder_contacts')
+    .where({ id: proposal.resource_id })
+    .update({ phone_e164: proposal.current_value });
+}
+
 // Revert for a non-sensitive normalization apply: restore current_value,
 // guarded on the live value still equaling proposed_value. Runs inside the
 // route's transaction; proposal row already locked forUpdate.
-async function revertNormalizationProposal({ trx, proposal, revertedBy }) {
+async function revertNormalizationTarget({ trx, proposal }) {
+  if (proposal.resource_type === 'scheduled_service') {
+    await revertScheduledServiceTarget({ trx, proposal });
+    return;
+  }
+
   const table = NORMALIZATION_TABLES[proposal.resource_type];
   const target = await trx(table)
     .where({ id: proposal.resource_id })
@@ -546,12 +634,21 @@ async function revertNormalizationProposal({ trx, proposal, revertedBy }) {
     throw err;
   }
 
+  if (proposal.resource_type === 'customer_reminder_contact') {
+    await revertReminderContactTarget({ trx, proposal, target });
+    return;
+  }
+
   await trx(table)
     .where({ id: proposal.resource_id })
     .update({
       [proposal.field]: proposal.current_value,
       updated_at: db.fn.now(),
     });
+}
+
+async function revertNormalizationProposal({ trx, proposal, revertedBy }) {
+  await revertNormalizationTarget({ trx, proposal });
 
   await auditHygieneProposalRevert({
     trx,
