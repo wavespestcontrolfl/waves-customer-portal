@@ -135,7 +135,7 @@ function sqlWritesScheduledServiceHold(sql) {
   // UPDATE scheduled_services ... SET <assignments up to WHERE/RETURNING/FROM/;>
   for (const m of sql.matchAll(/\bUPDATE\s+([a-zA-Z0-9_."]+)(?:\s+(?:AS\s+)?[a-zA-Z0-9_]+)?\s+SET\s+([\s\S]*?)(?=\b(?:WHERE|RETURNING|FROM)\b|;|$)/gi)) {
     const table = m[1].replace(/"/g, '').split('.').pop().toLowerCase();
-    if (table === SCHEDULED_SERVICES_TABLE && /(?:^|[^a-zA-Z0-9_])(?:held_at|hold_released_at)\s*=/i.test(m[2])) {
+    if (table === SCHEDULED_SERVICES_TABLE && /(?:^|[^a-zA-Z0-9_])"?(?:held_at|hold_released_at)"?\s*=/i.test(m[2])) {
       return true;
     }
   }
@@ -241,10 +241,11 @@ function hasScheduledServiceHoldWrite(source) {
       return;
     }
 
-    if (method !== 'update' && method !== 'insert') return;
+    if (method !== 'update' && method !== 'insert' && method !== 'merge') return;
     const targetTable = resolvedTargetTable(node.callee.object, stringConsts, tableVars);
     // Skip proven non-scheduled_services tables (e.g., estimate_card_holds); fail closed on unknown.
     if (targetTable && targetTable !== SCHEDULED_SERVICES_TABLE) return;
+    if (method === 'merge' && !node.arguments.length) return;
     if (isHoldMutationArgs(node.arguments, patchIdents)) writesHold = true;
   });
 
@@ -261,9 +262,10 @@ function extractBacktickKeysFromLine(doc, prefix) {
 function parseBaseServiceLineTable(doc) {
   const lines = doc.split('\n');
   const start = lines.findIndex((l) => l.trim().startsWith('### Base Service Lines'));
-  if (start === -1) return { rows: [], catalogMap: {} };
+  if (start === -1) return { rows: [], catalogMap: {}, homeTechByLine: {} };
   const rows = [];
   const catalogMap = {};
+  const homeTechByLine = {};
   for (let i = start + 1; i < lines.length; i += 1) {
     const line = lines[i].trim();
     if (line.startsWith('### ')) break;
@@ -273,12 +275,13 @@ function parseBaseServiceLineTable(doc) {
     if (!lineMatch) continue;
     const lineKey = lineMatch[1];
     rows.push(lineKey);
+    homeTechByLine[lineKey] = cells[1] || '';
     const catalogCell = cells[3] || '';
     for (const m of catalogCell.matchAll(/`([a-z0-9_]+)`/g)) {
       catalogMap[m[1]] = lineKey;
     }
   }
-  return { rows, catalogMap };
+  return { rows, catalogMap, homeTechByLine };
 }
 
 function extractSectionBackticks(doc, headingPrefix) {
@@ -318,7 +321,9 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
     expect(hasScheduledServiceHoldWrite("const extra = { held_at: null }; db('scheduled_services').where({ id }).update({ ...extra, updated_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db('scheduled_services').where({ id }).update(visitHold.releasePatchFor(row));")).toBe(true);
     expect(hasScheduledServiceHoldWrite("const p = releasePatchFor(row); db('scheduled_services').where({ id }).update({ ...p, status: 'confirmed' });")).toBe(true);
+    expect(hasScheduledServiceHoldWrite("db('scheduled_services').insert({ id }).onConflict('id').merge({ held_at: now });")).toBe(true);
     expect(hasScheduledServiceHoldWrite("db.raw('UPDATE scheduled_services SET held_at = now() WHERE id = $1', [id]);")).toBe(true);
+    expect(hasScheduledServiceHoldWrite('db.raw(\'UPDATE scheduled_services SET "held_at" = now() WHERE id = $1\', [id]);')).toBe(true);
   });
 
   test('every production server file writing scheduled_services hold columns is documented', () => {
@@ -369,9 +374,17 @@ describe('Visit hold & Tech #2 split state-machine lockstep guard', () => {
       wdo: 'termite',
     });
 
-    const { rows: docTableLines, catalogMap: docCatalogMap } = parseBaseServiceLineTable(doc);
+    const { rows: docTableLines, catalogMap: docCatalogMap, homeTechByLine } = parseBaseServiceLineTable(doc);
     expect([...docTableLines].sort()).toEqual([...serviceCategory.CAPABILITY_CATEGORIES].sort());
     expect(docCatalogMap).toEqual(serviceCategory.CATALOG_CATEGORY_LINES);
+    expect(homeTechByLine).toEqual({
+      general: 'Tech #2',
+      mosquito: 'Tech #2',
+      rodent: 'Tech #2',
+      termite: 'Tech #2',
+      lawn: 'Adam',
+      exclusion: 'Adam',
+    });
 
     const territoryLine = doc.split('\n').find((l) => l.includes('`TERRITORY_LINES`'));
     expect(territoryLine).toBeTruthy();
