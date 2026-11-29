@@ -1690,7 +1690,8 @@ function screenLeadSenderForAutoReply({ email, automatedSender, env }) {
   }
   const { hasAlignedAuth } = require('./inbox-hygiene');
   const fromNorm = normalizeAddress(email.from_address);
-  if (!fromNorm || normalizeAddress(email.reply_to || email.from_address) !== fromNorm
+  if (!fromNorm || email.reply_to_invalid === true
+    || normalizeAddress(email.reply_to || email.from_address) !== fromNorm
     || !hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address), { strict: true, exact: true })) {
     return { eligible: false, reason: 'sender_unauthenticated_or_reply_to_mismatch' };
   }
@@ -1800,27 +1801,18 @@ async function resolveLeadAutoSendPermission({ email, tone, extracted, classific
     : { eligible: false, reason: leadCheck.reason };
 }
 
-function rawHeaderValue(msg, headerName) {
-  const headers = msg?.payload?.headers;
-  if (!Array.isArray(headers)) return '';
-  const target = String(headerName || '').toLowerCase();
-  return String(headers.find((h) => String(h?.name || '').toLowerCase() === target)?.value || '').trim();
-}
-
 function threadDowngradesAutoSend(recheckMsgs, email, inboundAt) {
+  const { parseReplyToHeaders } = require('./reply-to-parser');
   const fromNorm = normalizeAddress(email?.from_address);
   for (const m of recheckMsgs || []) {
     const labels = m.labelIds || [];
     if (!labels.includes('SENT') && !labels.includes('DRAFT') && m.id !== email?.gmail_id && Number(m.internalDate || 0) > inboundAt) {
       return 'newer_inbound_in_thread';
     }
-    if (m.id === email?.gmail_id) {
-      const rawReplyTo = rawHeaderValue(m, 'Reply-To');
-      if (rawReplyTo) {
-        const stripped = rawReplyTo.includes('<') ? (rawReplyTo.match(/<([^<>]+)>/)?.[1] || '') : rawReplyTo;
-        if (rawReplyTo.includes(',') || rawReplyTo.includes(';') || !SINGLE_PLAIN_MAILBOX_RE.test(stripped.trim()) || normalizeAddress(stripped) !== fromNorm) {
-          return 'raw_reply_to_mismatch_or_multi';
-        }
+    if (m.id === email?.gmail_id && Array.isArray(m?.payload?.headers)) {
+      const { replyTo, replyToInvalid } = parseReplyToHeaders(m.payload.headers);
+      if (replyToInvalid || (replyTo && normalizeAddress(replyTo) !== fromNorm)) {
+        return 'raw_reply_to_mismatch_or_multi';
       }
     }
   }

@@ -462,5 +462,36 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     });
     expect(multiRtRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Stored reply_to_invalid flag (e.g. duplicate Reply-To headers parsed at ingest) → refused
+    const invalidRtRes = await draftReplyForEmail(makeLeadEmail({ reply_to: null, reply_to_invalid: true }), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(invalidRtRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    // Duplicate live Reply-To headers where the first matches From and second conflicts → downgraded to draft
+    mockGmail.getThread
+      .mockResolvedValueOnce({ messages: [] })
+      .mockResolvedValueOnce({
+        messages: [
+          {
+            id: 'gm-1',
+            labelIds: ['INBOX'],
+            internalDate: String(Date.parse('2026-12-01T15:00:00Z')),
+            payload: {
+              headers: [
+                { name: 'Reply-To', value: 'alex@example.com' },
+                { name: 'Reply-To', value: 'other@example.com' },
+              ],
+            },
+          },
+        ],
+      });
+    const dupRtRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(dupRtRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 });
