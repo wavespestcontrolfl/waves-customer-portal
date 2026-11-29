@@ -60,7 +60,7 @@
  * PUT    /technicians/:id/pto-allowance          { hoursPerYear | null } the yearly allowance.
  * PUT    /technicians/:id/week-minimum           { hours | null } the minimum paid hours of a full workweek (owner account).
  * GET    /production-share/preview?technicianId=&weekStart=   the week's production share credit, stop by stop (owner account; pays nothing).
- * PUT    /production-share/settings              { technicianId | null, fromWeek?, rateBps, barType, barCents, callbackStopValueCents } (owner account).
+ * PUT    /production-share/settings              { technicianId | null, fromWeek?, rateBps, barType, barCents, callbackStopValueCents, tier1CapCents?, tier2RateBps?, tier2CapCents?, tier3RateBps?, singleStopCapCents?, singleStopExcessRateBps? } (owner account).
  * PUT    /production-share/stop-override         { technicianId, visitId, weekStart, creditCents, reason } the owner's credit for a stop (owner account; 409 once the week is paid).
  * DELETE /production-share/stop-override         { technicianId, visitId, weekStart } (body or query) the stop goes back to the rules.
  *                                    The allowance only warns; it never blocks an entry.
