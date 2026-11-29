@@ -205,6 +205,20 @@ export default function DictationButton({
     if (disabled && listening) cancel();
   }, [disabled, listening, cancel]);
 
+  // Escape cancels an active server-mode recording without uploading, matching the Cancel pill hint.
+  const canEscapeCancel = listening && mode === "upload" && typeof abandon === "function";
+  useEffect(() => {
+    if (!canEscapeCancel) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      abandon();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [canEscapeCancel, abandon]);
+
   if (!supported) return null;
 
   const label = micLabel({ uploading, listening, title });

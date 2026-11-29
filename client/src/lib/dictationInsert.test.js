@@ -72,17 +72,21 @@ describe("isEligibleBox", () => {
     expect(seen).toHaveBeenCalledWith("Follow up tomorrow");
   });
 
-  it("canAcceptDictatedText checks connected, unlocked, and remaining capacity", () => {
-    const el = box('<textarea maxlength="5">Hi</textarea>');
-    expect(canAcceptDictatedText(el)).toBe(true);
-    el.value = "Hello";
-    expect(canAcceptDictatedText(el)).toBe(false);
-    el.value = "Hi";
+  it("canAcceptDictatedText matches insertion capacity with selection replacement and leading space", () => {
+    const el = box('<textarea maxlength="6">Hello</textarea>');
+    // 1 char left after "Hello", which only fits the leading space — cannot accept a word.
+    expect(canAcceptDictatedText(el, { start: 5, end: 5, value: "Hello" })).toBe(false);
+    // Selecting "llo" frees 3 chars, so replacement fits.
+    expect(canAcceptDictatedText(el, { start: 2, end: 5, value: "Hello" })).toBe(true);
+    // At start of a full box with selection, fits.
+    el.value = "Hello!";
+    expect(canAcceptDictatedText(el, { start: 0, end: 6, value: "Hello!" })).toBe(true);
+    expect(canAcceptDictatedText(el, { start: 6, end: 6, value: "Hello!" })).toBe(false);
     el.disabled = true;
-    expect(canAcceptDictatedText(el)).toBe(false);
+    expect(canAcceptDictatedText(el, { start: 0, end: 6, value: "Hello!" })).toBe(false);
     el.disabled = false;
     el.remove();
-    expect(canAcceptDictatedText(el)).toBe(false);
+    expect(canAcceptDictatedText(el, { start: 0, end: 6, value: "Hello!" })).toBe(false);
   });
 });
 

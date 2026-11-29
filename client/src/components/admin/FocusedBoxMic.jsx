@@ -245,25 +245,26 @@ function Notice({ message, host }) {
   );
 }
 
-function useDictationShortcuts({ focused, listening, busy, onTap, onCancel }) {
+function useDictationShortcuts({ canStart, canStop, onTap, onCancel }) {
   useEffect(() => {
     const onKeyDown = (event) => {
       if (event.isComposing) return;
-      if (event.key === "Escape" && listening) {
+      if (event.key === "Escape" && canStop) {
         event.preventDefault();
         event.stopImmediatePropagation();
         onCancel();
         return;
       }
+      if (event.repeat) return;
       if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.code === "KeyD") {
-        if (!listening && (busy || !focused)) return;
+        if (!canStop && !canStart) return;
         event.preventDefault();
         onTap();
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [focused, listening, busy, onTap, onCancel]);
+  }, [canStart, canStop, onTap, onCancel]);
 }
 
 function MicButton({ micRef, host, place, listening, uploading, liveText, audioLevel, elapsedSeconds, onTap, onCancel }) {
@@ -384,7 +385,7 @@ function FocusedBoxMicInner() {
     const result = insertDictatedText(session.el, text, session.selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
   }, []);
-  const resendWanted = useCallback(() => canAcceptDictatedText(sessionRef.current?.el), []);
+  const resendWanted = useCallback(() => canAcceptDictatedText(sessionRef.current?.el, sessionRef.current?.selection), []);
   const { listening, starting, uploading, toggle, abandon, mode, supported, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onTranscript, { dictationContext, resendWanted });
   const busy = mode === "upload" && (starting || listening || uploading);
 
@@ -439,7 +440,13 @@ function FocusedBoxMicInner() {
     toggle();
   }, [focused, toggle]);
 
-  useDictationShortcuts({ focused, listening, busy, onTap, onCancel: abandon });
+  const uploadMode = supported && mode === "upload";
+  useDictationShortcuts({
+    canStart: Boolean(uploadMode && !busy && focused && place),
+    canStop: Boolean(uploadMode && listening),
+    onTap,
+    onCancel: abandon,
+  });
 
   if (!supported || mode !== "upload") return <Notice message={notice} host={host} />;
   return (

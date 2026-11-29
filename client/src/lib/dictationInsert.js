@@ -34,10 +34,13 @@ export function isEligibleBox(el) {
   return !style || (style.display !== "none" && style.visibility !== "hidden");
 }
 
-/** True when the box is still mounted, unlocked, and has room for more text (used by resendWanted). */
-export function canAcceptDictatedText(el) {
+/** True when the box is still mounted, unlocked, and has room for at least one dictated character (used by resendWanted). */
+export function canAcceptDictatedText(el, selection) {
   if (!el || !el.isConnected || locked(el)) return false;
-  return el.maxLength < 0 || el.value.length < el.maxLength;
+  const before = el.value;
+  const { start, end } = clampSelection(before, currentSelection(el, selection));
+  const lead = start > 0 && !/\s/.test(before[start - 1]) ? " " : "";
+  return roomFor(el, end - start) > lead.length;
 }
 
 /** True when a box's rectangle is big enough to carry the mic without covering its text. */
