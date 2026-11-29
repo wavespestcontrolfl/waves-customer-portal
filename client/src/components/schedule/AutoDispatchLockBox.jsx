@@ -26,6 +26,13 @@ export function isCoveredByAskedTime(service, { moveNotifyOffered = false, custo
   return moveNotifyOffered ? customerAskedTime === true : service?.customerAskedTime === true;
 }
 
+// Value to send as autoDispatchLocked on save: while the requested-time note
+// hides the manual checkbox, echo the opening seed so a hidden toggle cannot
+// write a lock and an existing staff lock is never cleared.
+export function autoDispatchLockSaveValue(checked, seed, coveredByAskedTime) {
+  return coveredByAskedTime ? seed : checked;
+}
+
 export default function AutoDispatchLockBox({
   service,
   checked,

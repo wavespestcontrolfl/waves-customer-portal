@@ -562,6 +562,20 @@ it('clearing both time fields on an unlocked visit with customerAskedTime restor
   expect(screen.getByLabelText(/Keep auto-dispatch off this visit/)).not.toBeChecked();
 });
 
+it('toggling the manual lock before hiding it via "Customer asked for this time" does not write the hidden manual lock on save', async () => {
+  fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).endsWith('/admin/discounts') ? [] : {}) }));
+  const dialog = openModal({ ...service, isRecurring: true, recurringParentId: 'fixture-parent', autoDispatchLocked: false });
+  fireEvent.click(screen.getByLabelText(/Keep auto-dispatch off this visit/));
+  expect(screen.getByLabelText(/Keep auto-dispatch off this visit/)).toBeChecked();
+  setDate(dialog, '2035-01-03');
+  fireEvent.click(screen.getByLabelText('Customer asked for this time'));
+  expect(screen.getByTestId('auto-dispatch-covered-note')).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Keep auto-dispatch off this visit/)).not.toBeInTheDocument();
+  await clickSave();
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(savedBody()).toMatchObject({ autoDispatchLocked: false, autoDispatchLockedWas: false, customerAskedTime: true });
+});
+
 // ---- the open-times box (GATE_OPEN_TIMES_BOX, owner 2026-10-25) ----
 
 const openTimesRow = (date, start, detourMinutes, technicianId, technicianName) => ({
