@@ -2615,8 +2615,11 @@ async function resolveAppointmentConfirmation({ conn, commitment, phone, custome
   // CLOSES the promise (PROMISE_EVIDENCE_CLOSE), it must also have reached
   // the provider — a quiet-hours row is still `scheduled` — and, for a linked
   // call, belong to the same customer (shared household numbers). Both SMS
-  // confirmations and provider-accepted appointment.confirmation% emails count.
+  // confirmations and provider-accepted appointment.confirmation% emails count,
+  // unless the promised channel explicitly requires non-email (e.g. 'sms').
   const closing = associationCloses(commitment);
+  const promisedChannel = String(commitment?.channel || '').trim().toLowerCase();
+  const emailPermitted = !promisedChannel || promisedChannel === 'email' || promisedChannel === 'unknown';
   const [sms, email] = await Promise.all([
     phone ? conn("sms_log")
       .where({ direction: "outbound", message_type: "confirmation" })
@@ -2629,7 +2632,7 @@ async function resolveAppointmentConfirmation({ conn, commitment, phone, custome
       .modify((b) => phoneWhere(b, "to_phone", phone))
       .orderBy("created_at", "asc")
       .first("id", "created_at", "status") : null,
-    confirmationEmailTo(conn, { after, until, customerId }),
+    emailPermitted ? confirmationEmailTo(conn, { after, until, customerId }) : null,
   ]);
   const smsProof = sms ? { kind: "sms_sent", record_type: "sms_log", record_id: sms.id, matched_at: sms.created_at, strength: "association", basis: `confirmation_text_to_caller_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
   const emailProof = email ? { kind: "email_sent", record_type: "email_message", record_id: email.id, matched_at: email.at, strength: "association", basis: `confirmation_email_to_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;

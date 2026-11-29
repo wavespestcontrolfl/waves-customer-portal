@@ -22,10 +22,11 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { callPromiseAutoFulfillLive } = require('../config/feature-gates');
 const { parseCreatedAfter } = require('./lead-estimate-auto-send');
-const { staleAiRowSql, refreshFulfillment } = require('./call-commitments');
+const callCommitments = require('./call-commitments');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { whereCallDoNotContact } = require('../utils/call-dnc');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 
 const SAFE_PROMISE_KINDS = Object.freeze(['send_appointment_confirmation', 'send_report']);
 const EMAIL_ALLOWED_CHANNELS = new Set(['', 'email', 'unknown']);
@@ -89,6 +90,15 @@ function isWdoOrTermiteRecord(record = {}) {
   return WDO_OR_TERMITE_RE.test(combined);
 }
 
+// Exclude lawn reports here because delivery-queue.js enforces recommendation
+// grounding seals, assessment pinning, and render-window fencing for lawn copy.
+function isLawnServiceRecord(record = {}) {
+  if (String(record.service_line || '').trim().toLowerCase() === 'lawn') return true;
+  if (record.service_type && detectServiceLine(record.service_type) === 'lawn') return true;
+  if (record.visit_service_type && detectServiceLine(record.visit_service_type) === 'lawn') return true;
+  return false;
+}
+
 function hasGroundedEvidence(evidence) {
   let items = evidence;
   if (typeof items === 'string') {
@@ -102,7 +112,14 @@ function hasGroundedEvidence(evidence) {
   });
 }
 
-function commitmentRowEligible(row, createdAfter) {
+function isDeferredByFloor(row, now) {
+  const dueType = String(row?.due_type || '').trim().toLowerCase();
+  if (!row?.due_at || dueType === 'deadline') return false;
+  const floorMs = new Date(row.due_at).getTime();
+  return Number.isFinite(floorMs) && now instanceof Date && floorMs > now.getTime();
+}
+
+function commitmentRowEligible(row, createdAfter, now = new Date()) {
   if (!row || row.party !== 'waves' || row.status !== 'open' || row.human_state != null) {
     return { eligible: false, reason: 'not_open_waves_commitment' };
   }
@@ -120,8 +137,15 @@ function commitmentRowEligible(row, createdAfter) {
   if (!Number.isFinite(createdMs) || !(createdAfter instanceof Date) || createdMs <= createdAfter.getTime()) {
     return { eligible: false, reason: 'predates_cutoff' };
   }
+  if (isDeferredByFloor(row, now)) {
+    return { eligible: false, reason: 'before_promised_floor' };
+  }
   if (!hasGroundedEvidence(row.evidence)) return { eligible: false, reason: 'ungrounded_commitment' };
   return { eligible: true, reason: null };
+}
+
+function customerCallPhone(row) {
+  return String(row?.call_direction || '').startsWith('outbound') ? row?.to_phone : row?.from_phone;
 }
 
 async function customerHasCollectionsEmailBlock(database, customerId) {
@@ -142,8 +166,10 @@ async function customerHasCallDoNotContact(database, { customerId, callId, phone
       if (customerId) scope.orWhere({ customer_id: customerId });
       if (callId) scope.orWhere({ id: callId });
       for (const d of digits) {
-        scope.orWhereRaw("RIGHT(regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [d])
-          .orWhereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [d]);
+        scope.orWhereRaw(
+          "RIGHT(regexp_replace(COALESCE(CASE WHEN COALESCE(direction, '') LIKE 'outbound%' THEN to_phone ELSE from_phone END, ''), '[^0-9]', '', 'g'), 10) = ?",
+          [d],
+        );
       }
     })
     .modify((q) => whereCallDoNotContact(q))
@@ -207,7 +233,9 @@ async function resolveUnambiguousCompletedReport(database, customerId, now) {
     );
   if (!records || records.length !== 1) return null;
   const record = records[0];
-  if (isWdoOrTermiteRecord(record)) return null;
+  if (isWdoOrTermiteRecord(record) || isLawnServiceRecord(record)) return null;
+  const linkedAssessment = await database('lawn_assessments').where({ service_record_id: record.id }).first('id');
+  if (linkedAssessment) return null;
   return record;
 }
 
@@ -240,7 +268,7 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
     .where({ 'cc.party': 'waves', 'cc.status': 'open' })
     .whereNull('cc.human_state')
     .whereIn('cc.kind', SAFE_PROMISE_KINDS)
-    .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+    .whereRaw(`NOT ${callCommitments.staleAiRowSql('cc')}`)
     .where('cc.created_at', '>', createdAfter)
     .whereNull('cu.deleted_at')
     .where('cu.active', true)
@@ -263,9 +291,10 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
     .limit(limit)
     .select(
       'cc.id', 'cc.call_log_id', 'cc.party', 'cc.kind', 'cc.status', 'cc.human_state',
-      'cc.channel', 'cc.evidence', 'cc.created_at',
+      'cc.channel', 'cc.evidence', 'cc.due_at', 'cc.due_type', 'cc.created_at',
       database.raw('cc.created_at::text AS created_at_exact'),
-      'cl.customer_id', 'cl.from_phone', 'cl.to_phone', 'cl.created_at as call_created_at',
+      'cl.customer_id', 'cl.direction as call_direction', 'cl.from_phone', 'cl.to_phone',
+      'cl.created_at as call_created_at',
       'cu.email as customer_email', 'cu.phone as customer_phone',
       'cu.active as customer_active', 'cu.pipeline_stage as customer_pipeline_stage',
     );
@@ -289,6 +318,7 @@ async function sendPromiseEmail({ row, target, sendConfirmation, sendReport }) {
   }
   return sendReport(target.id, {
     token: target.report_view_token,
+    forceFreshPdf: true,
     idempotencyKeySuffix: `call_promise_${row.id}`,
   });
 }
@@ -296,7 +326,7 @@ async function sendPromiseEmail({ row, target, sendConfirmation, sendReport }) {
 async function fulfillSingleCallPromise({
   row, database, now, createdAfter, sendConfirmation, sendReport, refreshCall, results,
 }) {
-  if (!commitmentRowEligible(row, createdAfter).eligible || !SIMPLE_EMAIL_RE.test(String(row.customer_email || '').trim())) {
+  if (!commitmentRowEligible(row, createdAfter, now).eligible || !SIMPLE_EMAIL_RE.test(String(row.customer_email || '').trim())) {
     results.skipped += 1;
     return false;
   }
@@ -305,7 +335,7 @@ async function fulfillSingleCallPromise({
     customerHasCallDoNotContact(database, {
       customerId: row.customer_id,
       callId: row.call_log_id,
-      phones: [row.from_phone, row.to_phone, row.customer_phone],
+      phones: [customerCallPhone(row), row.customer_phone],
     }),
     customerHasCollectionsEmailBlock(database, row.customer_id),
   ]);
@@ -314,7 +344,7 @@ async function fulfillSingleCallPromise({
   const callAt = new Date(row.call_created_at || row.created_at);
   const templatePrefix = row.kind === 'send_appointment_confirmation' ? 'appointment.confirmation' : 'service.report';
   if (await findAcceptedEmailProof(database, { customerId: row.customer_id, templatePrefix, after: callAt })) {
-    await refreshCall(row.call_log_id, database);
+    await refreshCall(database, row.call_log_id);
     results.alreadyFulfilled += 1;
     return false;
   }
@@ -339,7 +369,7 @@ async function fulfillSingleCallPromise({
     return false;
   }
 
-  await refreshCall(row.call_log_id, database);
+  await refreshCall(database, row.call_log_id);
   results.fulfilled += 1;
   logger.info(`[call-promise-auto-fulfill] fulfilled ${row.kind} commitment ${row.id} via email_messages ${loggedProof.id}`);
   return true;
@@ -392,7 +422,7 @@ async function processCallPromiseAutoFulfillBatch({
 
   const sendConfirmation = sendConfirmationEmail || ((args) => require('./appointment-email').sendAppointmentConfirmationEmail(args));
   const sendReport = sendServiceReportEmail || ((id, opts) => require('./service-report/email-delivery').sendServiceReportV1Email(id, opts));
-  const refreshCall = refreshCallCommitments || ((callId, conn) => refreshFulfillment(callId, conn));
+  const refreshCall = refreshCallCommitments || ((conn, callId) => callCommitments.refreshFulfillment(conn, callId));
   const maxActions = Math.max(1, Number(config.limit || DEFAULT_LIMIT));
   const pageSize = Math.max(maxActions * 2, PAGE_SIZE_FLOOR);
   const state = { actions: 0, maxActions, cursor: null };
@@ -422,6 +452,8 @@ module.exports = {
   EMAIL_SUPPRESSING_FLAGS,
   callPromiseAutoFulfillConfigFromEnv,
   isWdoOrTermiteRecord,
+  isLawnServiceRecord,
+  customerCallPhone,
   hasGroundedEvidence,
   commitmentRowEligible,
   processCallPromiseAutoFulfillBatch,
