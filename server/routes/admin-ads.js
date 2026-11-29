@@ -851,6 +851,46 @@ router.get('/results', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// GET /api/admin/ads/keyword-ideas?keywords=pest+control+bradenton,termite+inspection&geo=bradenton,sarasota&limit=50
+// Read-only Google Ads Keyword Planner lookup scoped to SWFL (English) by default.
+let _keywordPlanner;
+function getKeywordPlanner() {
+  return _keywordPlanner || (_keywordPlanner = require('../services/ads/google-keyword-planner'));
+}
+function parseCsvQueryParam(raw) {
+  if (raw == null || raw === '') return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list
+    .flatMap((item) => String(item).split(','))
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+router.get('/keyword-ideas', async (req, res, next) => {
+  try {
+    const keywords = parseCsvQueryParam(req.query.keywords);
+    const geoTargets = parseCsvQueryParam(req.query.geo);
+    const url = req.query.url ? String(req.query.url).trim() : null;
+    if (!keywords.length && !url) {
+      return res.status(400).json({ error: 'Provide keywords (comma-separated) or url' });
+    }
+    const rawLimit = req.query.limit ?? req.query.pageSize;
+    const pageSize = rawLimit !== undefined ? Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 200) : 50;
+    const result = await getKeywordPlanner().generateKeywordIdeas({
+      keywords,
+      url,
+      geoTargets: geoTargets.length ? geoTargets : null,
+      pageSize,
+      pageToken: req.query.pageToken ? String(req.query.pageToken) : null,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err?.statusCode === 400 || err?.statusCode === 502) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    return next(err);
+  }
+});
+
 // =========================================================================
 // GOOGLE ADS CALL REPORTING BRIDGE
 // =========================================================================
