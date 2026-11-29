@@ -133,7 +133,7 @@ router.post('/field-flag', async (req, res, next) => {
     const alertRes = await recordOwnerAlert('tech-field-tip', {
       action: `Schedule: ${techName} flagged ${label.toLowerCase()}`,
       why: note,
-      link: serviceId ? `/admin/schedule?appointment=${encodeURIComponent(serviceId)}` : '/admin/services',
+      link: serviceId ? `/admin/schedule?appointment=${encodeURIComponent(serviceId)}` : '/admin/schedule',
       subject: { type: 'tech_field_tip', id: flagId },
       text: `${label} from ${techName}: ${note}`,
       dedupeKey: `owner-alert:tech-field-tip:${flagId}`,
