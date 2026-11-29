@@ -720,6 +720,13 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
       reason_description: `Best move returns to ${ranked.best && ranked.best.date}, which auto-dispatch moved this visit off within the last ${config.bounceCooldownDays} days`,
     };
   }
+  if (ranked.tightArrivalBlocked) {
+    const margin = ranked.best && ranked.best.arrival_margin_minutes;
+    return {
+      reason_code: 'TIGHT_ARRIVAL_MARGIN',
+      reason_description: `Best move leaves only ${margin} min before window close (< 15 min optional buffer required)`,
+    };
+  }
   if (ranked.pairProtected) {
     return {
       reason_code: 'SAME_TECH_CO_VISIT_KEPT',

@@ -180,6 +180,7 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, c
     score: fit.detourMinutes + daysOut * 0.5,
     waiting_minutes: fit.waitingMinutes, arrival_delay_minutes: fit.arrivalDelayMinutes,
     estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
+    ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
     route_mode: 'arrival_windows', stops_that_day: stopsThatDay,
     latest_start_min: timeToMinutes(windowStart),
     ...(fit.travelSource ? { drive_source: GOOGLE_SOURCES.has(fit.travelSource) ? 'google' : 'estimate' } : {}),
@@ -375,7 +376,7 @@ function travelAllowance(opts) {
 function insertionOptionsFor(opts, context) {
   if (opts.capacityPlacement === true) return { allowInsertion: true };
   if (opts.arrivalSearch === true && opts.arrivalInsert === true && !hasInsertionIncompatibleRow(context)) {
-    return { allowInsertion: true, insertionMargin: true, preserveExistingOrder: true };
+    return { allowInsertion: true, insertionMargin: true, preserveExistingOrder: true, preserveClockOrder: true };
   }
   return { allowInsertion: false };
 }
@@ -607,6 +608,7 @@ async function findCapacitySlots(opts) {
       score: fit.detourMinutes + daysOut * 0.5 - familyScore, service_family_score: familyScore,
       occupied_minutes: fit.occupiedMinutes, waiting_minutes: fit.waitingMinutes,
       estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
+      ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
       ...candidateRouteOrderIds(opts, fit, context.target.id, options, context),
       // The simulation's own arrival delay past THIS slot's start (same field
       // findArrivalWindowSlots already exposes) — packCapacityEnds' self-serve
