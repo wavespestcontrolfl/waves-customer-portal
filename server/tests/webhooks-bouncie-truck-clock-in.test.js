@@ -366,4 +366,176 @@ describe('Bouncie tracking webhook, engine-off arrival', () => {
     expect(point).toEqual(expect.objectContaining({ lat: 27.3, lng: -82.5 }));
     expect(point.engine_off).toBeUndefined();
   });
+
+  describe('out-of-order trip-end reconciliation and per-IMEI serialization', () => {
+    function logTableMock({ recentTripEnds = [] } = {}) {
+      const chain = {
+        where: jest.fn().mockReturnThis(),
+        whereIn: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        select: jest.fn().mockResolvedValue(recentTripEnds),
+        update: jest.fn().mockResolvedValue(1),
+      };
+      return chain;
+    }
+
+    function installReconcileDb(recentTripEnds) {
+      const logTable = logTableMock({ recentTripEnds });
+      tables = {
+        technicians: tableMock({ first: TECH }),
+        vehicle_locations: tableMock({ first: null }),
+        bouncie_webhook_log: logTable,
+      };
+      db.mockReset();
+      db.mockImplementation((table) => tables[table]);
+      db.raw = jest.fn().mockResolvedValue({});
+      return logTable;
+    }
+
+    test('reconciles a delayed trip-data awaiting_engine_off against an already-logged same-trip trip-end', async () => {
+      const sampleAt = msBefore(4 * 1000);
+      const logTable = installReconcileDb([
+        { id: 90, payload: JSON.stringify(TRIP_END_NO_GPS) },
+      ]);
+      const syncedStatus = { ...TECH_STATUS, lat: 27.4387, lng: -82.3719, location_updated_at: sampleAt };
+      pingTechLocation.mockResolvedValue(syncedStatus);
+      gpsArrivalDetector.maybeMarkArrivedFromGps
+        .mockResolvedValueOnce({ ok: false, reason: 'awaiting_engine_off', distanceMeters: 95 })
+        .mockResolvedValueOnce({ ok: true, arrivalMarked: true, serviceId: 'svc-1' });
+
+      const lateTripData = {
+        eventType: 'tripData',
+        imei: 'imei-1',
+        transactionId: 't-1',
+        data: [
+          { timestamp: msBefore(9 * 1000), speed: 4, gps: { lat: 27.43871, lon: -82.3719 } },
+          { timestamp: sampleAt, gps: { lat: 27.4387, lon: -82.3719 } },
+        ],
+      };
+
+      await router._test.processTrackingEvent({ logId: 91, eventType: 'tripData', payload: lateTripData, verified: true });
+
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenCalledTimes(2);
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenNthCalledWith(2, {
+        techStatus: syncedStatus,
+        point: expect.objectContaining({
+          lat: 27.4387,
+          lng: -82.3719,
+          ignition: false,
+          speed_mph: 0,
+          reported_at: ENDED_AT,
+          engine_off: true,
+          position_source: 'last_location',
+          last_location_gap_s: 4,
+        }),
+      });
+      // Clock-in receives the arrival result with the verified trip-data point timestamp.
+      expect(truckClockIn.maybeClockInFromTruck).toHaveBeenCalledWith(expect.objectContaining({
+        eventType: 'trip-data',
+        point: expect.objectContaining({ reported_at: sampleAt }),
+        arrival: { ok: true, arrivalMarked: true, serviceId: 'svc-1' },
+        verified: true,
+      }));
+      expect(logTable.update).toHaveBeenCalledWith({ processed: true });
+    });
+
+    test('reconciles a 1-point blank-speed trip-data arriving within 60s before its logged trip-end', async () => {
+      const sampleAt = msBefore(10 * 1000);
+      installReconcileDb([{ id: 92, payload: JSON.stringify(TRIP_END_NO_GPS) }]);
+      const syncedStatus = { ...TECH_STATUS, lat: 27.4387, lng: -82.3719, location_updated_at: sampleAt };
+      pingTechLocation.mockResolvedValue(syncedStatus);
+      gpsArrivalDetector.maybeMarkArrivedFromGps
+        .mockResolvedValueOnce({ ok: false, reason: 'inside_radius_moving_too_fast', distanceMeters: 26 })
+        .mockResolvedValueOnce({ ok: true, arrivalMarked: true, serviceId: 'svc-1' });
+
+      const singlePoint = {
+        eventType: 'tripData',
+        imei: 'imei-1',
+        transactionId: 't-1',
+        data: [{ timestamp: sampleAt, gps: { lat: 27.4387, lon: -82.3719 } }],
+      };
+
+      await router._test.processTrackingEvent({ logId: 93, eventType: 'tripData', payload: singlePoint });
+
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenCalledTimes(2);
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps.mock.calls[1][0].point).toMatchObject({
+        reported_at: ENDED_AT,
+        engine_off: true,
+        last_location_gap_s: 10,
+      });
+    });
+
+    test('does not reconcile fast explicit-speed trip-data, mismatched tripId, own-GPS trip-end, or superseded samples', async () => {
+      const sampleAt = msBefore(4 * 1000);
+      const syncedStatus = { ...TECH_STATUS, lat: 27.4387, lng: -82.3719, location_updated_at: sampleAt };
+      pingTechLocation.mockResolvedValue(syncedStatus);
+
+      // 1. Explicit fast speed (>20 mph) never triggers delayed engine-off
+      installReconcileDb([{ id: 94, payload: JSON.stringify(TRIP_END_NO_GPS) }]);
+      gpsArrivalDetector.maybeMarkArrivedFromGps.mockResolvedValue({ ok: false, reason: 'inside_radius_moving_too_fast', distanceMeters: 35 });
+      await router._test.processTrackingEvent({
+        logId: 95,
+        eventType: 'tripData',
+        payload: { eventType: 'tripData', imei: 'imei-1', transactionId: 't-1', data: [{ timestamp: sampleAt, speed: 35, gps: { lat: 27.4387, lon: -82.3719 } }] },
+      });
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenCalledTimes(1);
+
+      // 2. Different transactionId does not match
+      gpsArrivalDetector.maybeMarkArrivedFromGps.mockClear().mockResolvedValue({ ok: false, reason: 'awaiting_engine_off', distanceMeters: 80 });
+      installReconcileDb([{ id: 96, payload: JSON.stringify({ ...TRIP_END_NO_GPS, transactionId: 'other-trip' }) }]);
+      await router._test.processTrackingEvent({
+        logId: 97,
+        eventType: 'tripData',
+        payload: { eventType: 'tripData', imei: 'imei-1', transactionId: 't-1', data: [{ timestamp: sampleAt, speed: 3, gps: { lat: 27.4387, lon: -82.3719 } }] },
+      });
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenCalledTimes(1);
+
+      // 3. Trip-end that carried its own GPS is never overridden
+      gpsArrivalDetector.maybeMarkArrivedFromGps.mockClear();
+      installReconcileDb([{ id: 98, payload: JSON.stringify(TRIP_END_WITH_GPS) }]);
+      await router._test.processTrackingEvent({
+        logId: 99,
+        eventType: 'tripData',
+        payload: { eventType: 'tripData', imei: 'imei-1', transactionId: 't-1', data: [{ timestamp: sampleAt, speed: 3, gps: { lat: 27.4387, lon: -82.3719 } }] },
+      });
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenCalledTimes(1);
+
+      // 4. Superseded trip-data (tech_status already holds a newer point) does not reconcile
+      gpsArrivalDetector.maybeMarkArrivedFromGps.mockClear();
+      pingTechLocation.mockResolvedValue({ ...syncedStatus, location_updated_at: new Date(Date.parse(sampleAt) + 30000).toISOString() });
+      installReconcileDb([{ id: 100, payload: JSON.stringify(TRIP_END_NO_GPS) }]);
+      await router._test.processTrackingEvent({
+        logId: 101,
+        eventType: 'tripData',
+        payload: { eventType: 'tripData', imei: 'imei-1', transactionId: 't-1', data: [{ timestamp: sampleAt, speed: 3, gps: { lat: 27.4387, lon: -82.3719 } }] },
+      });
+      expect(gpsArrivalDetector.maybeMarkArrivedFromGps).toHaveBeenCalledTimes(1);
+    });
+
+    test('serializes concurrent webhook processing per IMEI without blocking other IMEIs', async () => {
+      const order = [];
+      let releaseFirst;
+      const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+
+      const p1 = router._test.enqueueTrackingEvent('imei-serial-1', async () => {
+        order.push('a1-start');
+        await firstGate;
+        order.push('a1-end');
+      });
+      const p2 = router._test.enqueueTrackingEvent('imei-serial-1', async () => {
+        order.push('a2-start');
+      });
+      const pOther = router._test.enqueueTrackingEvent('imei-serial-2', async () => {
+        order.push('b1-start');
+      });
+
+      await pOther;
+      expect(order).toEqual(['a1-start', 'b1-start']);
+
+      releaseFirst();
+      await Promise.all([p1, p2]);
+      expect(order).toEqual(['a1-start', 'b1-start', 'a1-end', 'a2-start']);
+    });
+  });
 });

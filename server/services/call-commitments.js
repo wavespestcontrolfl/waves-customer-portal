@@ -2595,27 +2595,51 @@ async function resolveSendEstimate(ctx) {
   ]);
 }
 
+async function confirmationEmailTo(conn, { after, until, customerId }) {
+  if (!customerId) return null;
+  const row = await conn("email_messages")
+    .where({ recipient_type: "customer", recipient_id: String(customerId) })
+    .where("template_key", "like", "appointment.confirmation%")
+    .whereIn("status", PROVIDER_ACCEPTED)
+    .where("sent_at", ">", after)
+    .where("sent_at", "<=", until)
+    .orderBy("sent_at", "asc")
+    .first("id", "sent_at");
+  return row ? { id: row.id, at: row.sent_at } : null;
+}
+
 async function resolveAppointmentConfirmation({ conn, commitment, phone, customerId, associated: { after, until } }) {
-  if (!phone) return null;
   // A confirmation that failed or was never delivered is not a kept
   // promise; the earliest surviving row is the hint so a later delivery
   // is not hidden behind an earlier failure (Codex r16 P2). Once the proof
   // CLOSES the promise (PROMISE_EVIDENCE_CLOSE), it must also have reached
   // the provider — a quiet-hours row is still `scheduled` — and, for a linked
-  // call, belong to the same customer (shared household numbers).
+  // call, belong to the same customer (shared household numbers). Both SMS
+  // confirmations and provider-accepted appointment.confirmation% emails count,
+  // unless the promised channel explicitly requires non-email (e.g. 'sms').
   const closing = associationCloses(commitment);
-  const sms = await conn("sms_log")
-    .where({ direction: "outbound", message_type: "confirmation" })
-    .modify((b) => {
-      if (!closing) return b.whereNotIn("status", ["failed", "undelivered", "canceled", "error"]);
-      return b.whereIn("status", PROVIDER_ACCEPTED).modify((q) => sameCustomerWhere(q, "customer_id", customerId));
-    })
-    .where("created_at", ">", after)
-    .where("created_at", "<=", until)
-    .modify((b) => phoneWhere(b, "to_phone", phone))
-    .orderBy("created_at", "asc")
-    .first("id", "created_at", "status");
-  return sms ? { kind: "sms_sent", record_type: "sms_log", record_id: sms.id, matched_at: sms.created_at, strength: "association", basis: `confirmation_text_to_caller_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+  const promisedChannel = String(commitment?.channel || '').trim().toLowerCase();
+  const emailPermitted = !promisedChannel || promisedChannel === 'email' || promisedChannel === 'unknown';
+  const [sms, email] = await Promise.all([
+    phone ? conn("sms_log")
+      .where({ direction: "outbound", message_type: "confirmation" })
+      .modify((b) => {
+        if (!closing) return b.whereNotIn("status", ["failed", "undelivered", "canceled", "error"]);
+        return b.whereIn("status", PROVIDER_ACCEPTED).modify((q) => sameCustomerWhere(q, "customer_id", customerId));
+      })
+      .where("created_at", ">", after)
+      .where("created_at", "<=", until)
+      .modify((b) => phoneWhere(b, "to_phone", phone))
+      .orderBy("created_at", "asc")
+      .first("id", "created_at", "status") : null,
+    emailPermitted ? confirmationEmailTo(conn, { after, until, customerId }) : null,
+  ]);
+  const smsProof = sms ? { kind: "sms_sent", record_type: "sms_log", record_id: sms.id, matched_at: sms.created_at, strength: "association", basis: `confirmation_text_to_caller_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+  const emailProof = email ? { kind: "email_sent", record_type: "email_message", record_id: email.id, matched_at: email.at, strength: "association", basis: `confirmation_email_to_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+  if (smsProof && emailProof) {
+    return new Date(smsProof.matched_at).getTime() <= new Date(emailProof.matched_at).getTime() ? smsProof : emailProof;
+  }
+  return smsProof || emailProof;
 }
 
 // A card-policy attempt (the callback card, or the Call Log action's

@@ -17,6 +17,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const db = require('../../models/db');
 const { HQ, driveMin } = require('../auto-dispatch/geo');
 const { techColumns, techStartPoint } = require('./tech-start-point');
+const { normalizeRampMinutes, capExpectedMinutesWithRamp, withRampField } = require('./tech-ramp');
 const { etParts, etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { stampedDivergesSql } = require('../stamped-address');
@@ -184,6 +185,7 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, c
     ...(fit.travelSource ? { drive_source: GOOGLE_SOURCES.has(fit.travelSource) ? 'google' : 'estimate' } : {}),
     // This day's existing stops already arrive late; the hour adds no new late stop.
     ...(fit.dayAlreadyLate ? { day_already_late: true } : {}),
+    ...withRampField(context.rampExtraMinutes),
     ...arrivalBlockFields(fit, day, context, floorMin),
   };
 }
@@ -264,7 +266,7 @@ async function findArrivalWindowSlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 60, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
   if (technicianId) query = query.where('technicians.id', technicianId);
-  const techs = await query.select('id', 'name');
+  const techs = await query.select('id', 'name', 'ramp_extra_minutes');
   const now = new Date();
   // Loaded once per request, right where the techs are (technician-
   // eligibility.js) — an absent tech-day is never offered here, matching
@@ -319,6 +321,7 @@ async function findArrivalWindowSlots(opts) {
         // the tech's current stop. `fromActiveStop` asks for that alone, on
         // the model (the tech Quick Move).
         fromActiveStop: roadCheck || opts.fromActiveStop === true,
+        rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
       });
       if (!context) continue;
       // A whole visit: the technician must be able to do every service on it
@@ -437,7 +440,7 @@ async function findCapacitySlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 30, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
   if (technicianId) query = query.where('technicians.id', technicianId);
-  const techs = await query.select('id', 'name');
+  const techs = await query.select('id', 'name', 'ramp_extra_minutes');
   const now = new Date();
   // Loaded once per request, right where the techs are — see
   // findArrivalWindowSlots above.
@@ -505,6 +508,7 @@ async function findCapacitySlots(opts) {
         // The tech Quick Move: today's route
         // continues from the current stop, as on the non-capacity path above.
         fromActiveStop: opts.fromActiveStop === true,
+        rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
         ...(opts.arrivalWindow?.serviceId ? {
           serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
           // Same as the non-capacity path above.
@@ -612,6 +616,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
+      ...withRampField(context.rampExtraMinutes),
       ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
@@ -679,15 +684,21 @@ async function findCapacitySlots(opts) {
 // hold check — can build the exact same neighbour shape instead of
 // hand-rolling the expansion. Requires the sync expected-minutes catalog to
 // already be warm (ensureCatalogLoaded) exactly like every other caller.
-function expandRowsWithCredit(rows) {
+function expandRowsWithCredit(rows, rampOpts = null) {
   const creditResolver = stopCreditResolver(rows);
-  return occupiedRows(rows).map((row) => ({
-    ...row, expectedMinutes: creditResolver(row, row.endMin - row.startMin),
-  }));
+  const techId = rampOpts && rampOpts.technicianId;
+  const ramp = normalizeRampMinutes(rampOpts && rampOpts.rampExtraMinutes);
+  return occupiedRows(rows).map((row) => {
+    const sameTech = ramp > 0 && row.technician_id != null && techId != null && String(row.technician_id) === String(techId);
+    return { ...row, expectedMinutes: creditResolver(row, row.endMin - row.startMin) + (sameTech ? ramp : 0) };
+  });
 }
 
 function capacityGapNeighbours(context, fit, startMin) {
-  const expanded = expandRowsWithCredit(context.rows);
+  const expanded = expandRowsWithCredit(context.rows, {
+    technicianId: context.target.technician_id,
+    rampExtraMinutes: context.rampExtraMinutes,
+  });
   const expandedById = new Map(expanded.map((row) => [row.id, row]));
   const anchors = [
     ...fit.routeOrder
@@ -836,7 +847,7 @@ function capacityCandidateEntity(slot, caller) {
   const ownWindow = Number.isFinite(caller.durationMinutes) ? caller.durationMinutes : (endMin - startMin);
   return {
     startMin, endMin, lat: caller.lat ?? null, lng: caller.lng ?? null, windowMinutes: ownWindow,
-    expectedMinutes: Number.isFinite(caller.expectedMinutes) ? Math.min(caller.expectedMinutes, ownWindow) : ownWindow,
+    expectedMinutes: capExpectedMinutesWithRamp(caller.expectedMinutes, slot?.ramp_extra_minutes, ownWindow),
   };
 }
 
@@ -1030,12 +1041,14 @@ function buildDayStops(services, {
   // are computed from each member's own raw span, same as the resolver's
   // own commit-side callers.
   const creditResolver = wantsExpectedMinutesCredit ? stopCreditResolver(filtered) : null;
+  const techRamp = normalizeRampMinutes(tech.ramp_extra_minutes);
   return occupiedRows(filtered)
     .map((s) => {
       // s.startMin/s.endMin are occupiedRows' own (allocation-expanded for
       // a version-2 combined member, else identical to the plain
       // window_start/window_end-or-duration fallback this file always used).
       const { startMin, endMin } = s;
+      const rowRamp = s.technician_id === tech.id ? techRamp : 0;
       return {
         id: s.id,
         lat: s.svc_lat || s.cust_lat,
@@ -1050,7 +1063,7 @@ function buildDayStops(services, {
         // window with no catalog match degrades to the legacy endMin/zero
         // padding (see packedBounds).
         ...(creditResolver ? {
-          expectedMinutes: creditResolver(s, endMin - startMin),
+          expectedMinutes: creditResolver(s, endMin - startMin) + rowRamp,
         } : {}),
       };
     })
@@ -1100,6 +1113,10 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
     newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
     durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
   } = geo;
+  const techRamp = normalizeRampMinutes(tech?.ramp_extra_minutes);
+  const techCandidateExpectedMinutes = techRamp > 0 && Number.isFinite(candidateExpectedMinutes)
+    ? Math.min(durationMinutes, candidateExpectedMinutes + techRamp)
+    : candidateExpectedMinutes;
   const baselineDrive = driveMin(prev, next);
   const driveIn = driveMin(prev, newStop);
   const driveOut = driveMin(newStop, next);
@@ -1119,7 +1136,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   const { earliestStart: earliestFromPrevStop, latestStart: latestFromNextStop } = packedBounds({
     prev: prevIsStop ? toPackingBoundAnchor(prev) : null,
     next: nextIsStop ? toPackingBoundAnchor(next) : null,
-    durationMinutes, expectedMinutes: candidateExpectedMinutes,
+    durationMinutes, expectedMinutes: techCandidateExpectedMinutes,
     driveIn, driveOut, buffer: stopBuffer,
   });
 
@@ -1213,6 +1230,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
         before_stop_id: next.id === 'HQ_START' || next.id === 'HQ_END' ? null : next.id,
       },
       stops_that_day: dayStops.length,
+      ...withRampField(tech.ramp_extra_minutes),
       ...legacyBlockFields(dayStops, candidateStartMin, candidateEndMin, effectiveOpenMin, dayClose, newStop),
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,
@@ -1565,7 +1583,7 @@ async function loadFindTimeContext({ dateFrom, dateTo, technicianId, includeWeek
   // placeholder or an office-only account never contributes a day.
   let techQuery = applyAssignable(db('technicians'));
   if (technicianId) techQuery = techQuery.where('technicians.id', technicianId);
-  const techs = await techQuery.select(techColumns(['id', 'name'], techStartPoints));
+  const techs = await techQuery.select(techColumns(['id', 'name', 'ramp_extra_minutes'], techStartPoints));
   if (!techs.length) return { techs, services: [], dates: [], absentDays: new Set(), shiftOf: () => null };
 
   // Loaded once per request, right where the techs are — see

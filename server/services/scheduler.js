@@ -4626,12 +4626,13 @@ function initScheduledJobs() {
     logger.info('Running: SMS suggestion recovery + expiry sweep');
     try {
       const { runExclusive } = require('../utils/cron-lock');
-      const { recoverSuggestionHoldingStates, expireStaleSuggestions } = require('./sms-suggest-mode');
+      const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
       const { reconcileAutoSendClaims } = require('./sms-auto-send');
       const { enforceAutoSendDemotions } = require('./sms-graduation');
       await runExclusive('sms-suggest-expiry', async () => {
         await recoverSuggestionHoldingStates();
         if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
+        await expireLegacyShadowDecisions();
         // UNGATED like the suggestion recovery: an auto-send claim left in
         // 'sending' by a crash must be reconciled even if the gate was since
         // turned off (a turned-off gate just stops NEW claims).
@@ -7888,6 +7889,28 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Lead estimate auto-send cron failed: ${err.message}`);
     }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // HOURLY AT :18 — Email-only ($0) fulfillment of safe non-quote caller
+  // promises (owner 2026-11-28 "ok go", Wave 1C: appointment confirmation &
+  // non-WDO service report). Dark behind GATE_CALL_PROMISE_AUTO_FULFILL;
+  // off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('18 * * * *', async () => {
+    if (!require('../config/feature-gates').callPromiseAutoFulfillLive()) return;
+    await runExclusive('call_promise_auto_fulfill', async () => {
+      const {
+        callPromiseAutoFulfillConfigFromEnv,
+        processCallPromiseAutoFulfillBatch,
+      } = require('./call-promise-auto-fulfill');
+      const result = await processCallPromiseAutoFulfillBatch({
+        config: callPromiseAutoFulfillConfigFromEnv(),
+      });
+      if (result.scanned || result.fulfilled || result.alreadyFulfilled || result.failed) {
+        logger.info(`[call-promise-auto-fulfill] scanned=${result.scanned} fulfilled=${result.fulfilled} alreadyFulfilled=${result.alreadyFulfilled} skipped=${result.skipped} failed=${result.failed}`);
+      }
+    });
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -11363,6 +11386,29 @@ function initScheduledJobs() {
       logger.error(`[google-conversion-adjustments] daily sync tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 2:35 AM ET — Nightly GL subledger sync (45-day rolling window).
+  // Self-gated on accountingGlLive(). Never modifies unreviewed bank rows.
+  // =========================================================================
+  const runAccountingNightlyGlSyncTick = () => runExclusive('accounting-nightly-gl-sync', async () => {
+    const res = await require('./accounting/nightly-sync-and-packet').runNightlyGlSync();
+    if (!res?.skipped) logger.info(`[accounting-nightly-gl-sync] ${JSON.stringify({ fromDate: res.fromDate, toDate: res.toDate })}`);
+  }).catch((err) => logger.error(`[accounting-nightly-gl-sync] failed: ${err.message}`));
+  cron.schedule('35 2 * * *', runAccountingNightlyGlSyncTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('accounting-nightly-gl-sync', runAccountingNightlyGlSyncTick);
+
+  // =========================================================================
+  // MONTHLY, 1st at 7:22 AM ET — Prior-month close packet bell (P&L accrual &
+  // cash, FL DR-15 sales tax, Stripe clearing 1050 check, unreviewed bank count).
+  // Self-gated on accountingGlLive(); minute 22 unused elsewhere at 7 AM.
+  // =========================================================================
+  const runMonthlyClosePacketTick = () => runExclusive('accounting-monthly-close-packet', async () => {
+    const res = await require('./accounting/nightly-sync-and-packet').runMonthlyClosePacket();
+    if (!res?.skipped) logger.info(`[accounting-monthly-close-packet] ${res.packet.month} exceptions=${res.packet.exceptions.length}`);
+  }).catch((err) => logger.error(`[accounting-monthly-close-packet] failed: ${err.message}`));
+  cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
 
   logger.info('Scheduled jobs initialized');
 }

@@ -35,6 +35,7 @@ const { chooseWindowSafeOrder, inProgressStartMin, loadTechDayOrigins, assertTec
   resolveWindowSafeOrderByTechDay, windowSafeFigures,
   ROUTE_WRITE_GUARD_COLUMNS, CUSTOMER_PREMISE_ALIASES, routeWriteGuardSignature } = require('../services/route-reorder');
 const { loadTechStartPoints, homeFromMap, assertStartPointUnchanged } = require('../services/scheduling/tech-start-point');
+const { withRampField } = require('../services/scheduling/tech-ramp');
 const {
   assertAdminAppointmentWindow, probeSlotOverlap, slotOverlapWarning, ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
   parseHHMM, minutesToHHMM, occupancyBlockFor, seriesCandidateDateClashRows,
@@ -7408,6 +7409,7 @@ router.get('/', async (req, res, next) => {
         'customers.billing_mode', 'customers.per_application_fee',
         'customers.service_paused_at',
         'technicians.name as tech_name',
+        'technicians.ramp_extra_minutes as tech_ramp_extra_minutes',
         // Whether the visit has a completion record. A status-only
         // 'completed' row (historical PUT /status completions) has none and
         // is what Billing Recovery deep-links here to finish through
@@ -7913,6 +7915,7 @@ router.get('/', async (req, res, next) => {
         // The stored estimate before the 60 fill: the drive-line late check
         // sums real estimates only (stop-drive-legs.js).
         rawEstimateMinutes: s.estimated_duration_minutes ?? null,
+        ...withRampField(s.tech_ramp_extra_minutes),
         // The effective service premise, for the late check's co-visit
         // rule (premiseStampConflicts reads these canonically).
         premise: { line1: s.address_line1 || null, line2: s.address_line2 || null, city: s.city || null, zip: s.zip || null },
@@ -25029,6 +25032,7 @@ async function assertGuardInputsFresh(trx, dateStr, technicianId, snapshot) {
     dateStr,
     technicianId: technicianId || null,
     excludeStatuses: ['cancelled', 'completed'],
+    includeTechRamp: true,
     select: ['scheduled_services.id', ...ROUTE_WRITE_GUARD_COLUMNS.map((c) => `scheduled_services.${c}`),
       ...CUSTOMER_PREMISE_ALIASES, ...guardedCoordSelects(trx)],
   }).forUpdate('scheduled_services');
@@ -25057,6 +25061,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
       dateStr,
       technicianId: technicianId || null,
       excludeStatuses: ['cancelled', 'completed'],
+      includeTechRamp: true,
       select: [
         'scheduled_services.id', 'scheduled_services.time_window',
         'scheduled_services.zone', 'scheduled_services.service_type',
@@ -25270,6 +25275,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
       dateStr,
       technicianId,
       excludeStatuses: ['cancelled', 'completed'],
+      includeTechRamp: true,
       select: [
         'scheduled_services.id', 'scheduled_services.time_window',
         'scheduled_services.zone', 'scheduled_services.service_type',

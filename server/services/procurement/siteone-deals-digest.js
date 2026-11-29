@@ -173,16 +173,18 @@ const dayNumber = (iso) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86400000)
  * history is ignored. A date with no year takes receivedAt's year, or the next
  * year when that date has already passed. Weekday-only phrases give null.
  */
-function extractDeadline(text, receivedAt) {
+const END_MARKER_BEFORE = /(?:through|thru|ends?(?:\s+on)?|ending|expires?(?:\s+on)?|until|before|valid\s+(?:through|thru|until)|[-–—])\s*$/i;
+
+function collectDeadlineCandidates(text, receivedAt, { includePastExplicit = false } = {}) {
   const received = receivedAt instanceof Date ? receivedAt : new Date(receivedAt);
-  if (!text || Number.isNaN(received.getTime())) return null;
+  if (!text || Number.isNaN(received.getTime())) return [];
   const today = etDateString(received);
   const todayNum = dayNumber(today);
   const todayYear = Number(today.slice(0, 4));
   const body = stripQuotedHistory(String(text));
 
   const candidates = [];
-  const consider = (month, day, yearText) => {
+  const consider = (month, day, yearText, index) => {
     let year;
     if (yearText) {
       year = yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText);
@@ -197,12 +199,33 @@ function extractDeadline(text, receivedAt) {
     }
     const iso = isoOf(year, month, day);
     const away = dayNumber(iso) - todayNum;
-    if (away >= 0 && away <= DEADLINE_MAX_DAYS) candidates.push(iso);
+    const minAway = includePastExplicit && yearText ? -DEADLINE_MAX_DAYS : 0;
+    if (away >= minAway && away <= DEADLINE_MAX_DAYS) {
+      const prefix = body.slice(Math.max(0, index - 24), index);
+      candidates.push({ iso, isEnd: END_MARKER_BEFORE.test(prefix) });
+    }
   };
 
-  for (const m of body.matchAll(MONTH_DAY)) consider(MONTHS[m[1].slice(0, 3).toLowerCase()], Number(m[2]), m[3]);
-  for (const m of body.matchAll(NUMERIC_DATE)) consider(Number(m[1]), Number(m[2]), m[3]);
-  return candidates.length ? candidates.sort()[0] : null;
+  for (const m of body.matchAll(MONTH_DAY)) consider(MONTHS[m[1].slice(0, 3).toLowerCase()], Number(m[2]), m[3], m.index);
+  for (const m of body.matchAll(NUMERIC_DATE)) consider(Number(m[1]), Number(m[2]), m[3], m.index);
+  return candidates;
+}
+
+function extractDeadline(text, receivedAt) {
+  const dates = collectDeadlineCandidates(text, receivedAt).map((c) => c.iso).sort();
+  return dates.length ? dates[0] : null;
+}
+
+/**
+ * Promotion end date for expiration filtering: prefers explicit end-marker
+ * dates (including explicit past years before receipt), else latest offer date.
+ */
+function extractOfferEndDate(text, receivedAt) {
+  const candidates = collectDeadlineCandidates(text, receivedAt, { includePastExplicit: true });
+  if (!candidates.length) return null;
+  const ended = candidates.filter((c) => c.isEnd).map((c) => c.iso).sort();
+  if (ended.length) return ended.at(-1);
+  return candidates.map((c) => c.iso).sort().at(-1);
 }
 
 // ---- products --------------------------------------------------------------
@@ -218,7 +241,7 @@ function wholeWord(phrase) {
  * name (4+ chars) or by its first two words (6+ chars together, "Taurus SC 1 gal"
  * -> "Taurus SC"). Unique original names, at most six.
  */
-function matchProducts(text, productNames) {
+function matchProducts(text, productNames, { limit = MAX_PRODUCTS } = {}) {
   const haystack = String(text || '');
   const found = [];
   for (const raw of productNames || []) {
@@ -230,7 +253,7 @@ function matchProducts(text, productNames) {
     if (words.length > 2 && firstTwo.length >= 6) phrases.push(firstTwo);
     if (phrases.some((p) => wholeWord(p).test(haystack))) {
       found.push(name);
-      if (found.length >= MAX_PRODUCTS) break;
+      if (limit && found.length >= limit) break;
     }
   }
   return found;
@@ -465,6 +488,6 @@ async function runSiteOneDealsCatchUp({ now = new Date(), db, notify } = {}) {
 
 module.exports = {
   weekIsMissing, runSiteOneDealsCatchUp, scheduledTickFor,
-  runSiteOneDealsDigest, isDealEmail, extractDeadline, matchProducts, isDealSenderDomain,
+  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain,
   candidateEmailQuery, MAX_CANDIDATE_ROWS, BODY_CHARS, HTML_CHARS, claimAiPass, AI_PASS_KEY,
 };

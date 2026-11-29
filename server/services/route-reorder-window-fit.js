@@ -48,6 +48,7 @@
 const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 const { premiseStampConflicts, effectiveServiceAddress } = require('./stamped-address');
 const { plannedWorkMinutes } = require('./scheduling/planning-minutes');
+const { normalizeRampMinutes } = require('./scheduling/tech-ramp');
 const hhmmToMin = (hhmm) => {
   const [h, m] = String(hhmm).split(':').map(Number);
   return h * 60 + m;
@@ -133,7 +134,7 @@ function sequenceCount(total, timed, groupSizes) {
   return count;
 }
 
-function workDuration(stop, fallback = 60) {
+function baseWorkDuration(stop, fallback = 60) {
   // Owner planning minutes replace the window span (a promise, not work)
   // for the services they name, under GATE_SCHEDULING_CAPACITY.
   const planned = plannedWorkMinutes(stop);
@@ -142,6 +143,27 @@ function workDuration(stop, fallback = 60) {
   const end = stop.window_end ? hhmmToMin(String(stop.window_end).slice(0, 5)) : null;
   const span = Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0;
   return Math.max(span, Number(stop.estimated_duration_minutes) || 0) || fallback;
+}
+
+function workDuration(stop, fallback = 60) {
+  return baseWorkDuration(stop, fallback) + normalizeRampMinutes(stop?.ramp_extra_minutes);
+}
+
+/**
+ * Duration for a stop when simulating consecutive raw rows: if `stop` continues
+ * the previous row's non-null `visit_id` (raw visit-group rows not pre-collapsed
+ * via `groupRouteStops`), the stop's physical Month-1 ramp buffer was already
+ * charged on the preceding member(s), so charge base work (plus any higher ramp).
+ */
+function visitStepTiming(prevStop, stop, prevVisitRamp = 0, fallback = 60) {
+  const sameVisit = prevStop?.visit_id != null && stop?.visit_id != null
+    && String(prevStop.visit_id) === String(stop.visit_id);
+  const stopRamp = normalizeRampMinutes(stop?.ramp_extra_minutes);
+  const prevRamp = sameVisit ? normalizeRampMinutes(prevVisitRamp) : 0;
+  return {
+    duration: baseWorkDuration(stop, fallback) + Math.max(0, stopRamp - prevRamp),
+    visitRamp: sameVisit ? Math.max(prevRamp, stopRamp) : stopRamp,
+  };
 }
 
 /**
@@ -277,9 +299,10 @@ function effectivePremise(stop) {
  * window-derived duration.
  */
 function coVisitWork(chain, stop) {
-  const floor = Math.max(chain.coFloor || 0, workDuration(stop));
+  const floor = Math.max(chain.coFloor || 0, baseWorkDuration(stop));
   const estimates = (chain.coEstimates || 0) + rawEstimateMinutes(stop);
-  return { floor, estimates, minutes: Math.max(floor, estimates) };
+  const ramp = Math.max(chain.coRamp || 0, normalizeRampMinutes(stop?.ramp_extra_minutes));
+  return { floor, estimates, ramp, minutes: Math.max(floor, estimates) + ramp };
 }
 
 /**
@@ -305,9 +328,10 @@ function rawEstimateMinutes(stop) {
  *  so the initialization cannot drift from advanceCoVisit's own arithmetic
  *  (round-0 fallback audit P1). */
 function startCoVisitChain(stop) {
-  const floor = workDuration(stop);
+  const floor = baseWorkDuration(stop);
   const estimates = rawEstimateMinutes(stop);
-  return { coFloor: floor, coEstimates: estimates, coMerged: Math.max(floor, estimates) };
+  const ramp = normalizeRampMinutes(stop?.ramp_extra_minutes);
+  return { coFloor: floor, coEstimates: estimates, coRamp: ramp, coMerged: Math.max(floor, estimates) + ramp };
 }
 
 /**
@@ -343,6 +367,7 @@ function advanceCoVisit(chain, stop, blockedIntervals = []) {
     arrivalMin: chain.arrivalMin,
     coFloor: merged.floor,
     coEstimates: merged.estimates,
+    coRamp: merged.ramp,
     coMerged: merged.minutes,
     // A block that postpones the extra work holds the truck on site with
     // nothing to do — the same thing waiting for a window to open is, and
@@ -393,11 +418,17 @@ function advanceSim(RouteOptimizer, effectiveWindowRange, state, stop, {
   let startMin = departMin + travel;
   const range = effectiveWindowRange(stop);
   if (range) startMin = Math.max(startMin, range.startMin);
+  const { duration: stopDur, visitRamp } = visitStepTiming(state.prevStop, stop, state.visitRamp);
   for (const block of blockedIntervals) {
-    if (startMin < block.endMin && startMin + workDuration(stop) > block.startMin) startMin = block.endMin;
+    if (startMin < block.endMin && startMin + stopDur > block.startMin) startMin = block.endMin;
   }
   if (range && startMin > range.endMin && !reportLate) return null;
-  return { clock: startMin + workDuration(stop), prev, prevStop: stop, visited: true, travelMin: state.travelMin + travel, arrivalMin: startMin, waitingMin: (state.waitingMin || 0) + Math.max(0, startMin - state.clock - travel), ...startCoVisitChain(stop) };
+  return {
+    clock: startMin + stopDur, prev, prevStop: stop, visited: true, visitRamp,
+    travelMin: state.travelMin + travel, arrivalMin: startMin,
+    waitingMin: (state.waitingMin || 0) + Math.max(0, startMin - state.clock - travel),
+    ...startCoVisitChain(stop),
+  };
 }
 
 /**
@@ -811,7 +842,9 @@ module.exports = {
   currentOrder,
   simulateArrivalRoute,
   computeChronologicalRepair,
+  baseWorkDuration,
   workDuration,
+  visitStepTiming,
   isCoVisitPair,
   effectivePremise,
   advanceCoVisit,

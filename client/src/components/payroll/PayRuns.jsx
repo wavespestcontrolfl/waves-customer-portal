@@ -65,6 +65,19 @@ function StubBank({ bank }) {
   </>;
 }
 
+function excessLineLabel(figures) {
+  const cap = centsToDollars(figures.singleStopCapCents);
+  const rate = figures.singleStopExcessRateBps / 100;
+  const total = Number(figures.singleStopExcessCents || 0);
+  const eligible = figures.singleStopExcessAboveBarCents == null
+    ? total
+    : Number(figures.singleStopExcessAboveBarCents);
+  const towardBar = Math.max(0, total - eligible);
+  if (towardBar <= 0) return `Over ${cap}/stop (${rate}% of ${centsToDollars(eligible)})`;
+  if (eligible <= 0) return `Over ${cap}/stop ($0.00 above bar; ${centsToDollars(towardBar)} toward bar)`;
+  return `Over ${cap}/stop (${rate}% of ${centsToDollars(eligible)} above bar; ${centsToDollars(towardBar)} toward bar)`;
+}
+
 // How the production share of the pay week was worked out: credited production, the bar, what is above it, the rate(s), the share.
 function StubProductionShare({ figures }) {
   if (!figures) return null;
@@ -93,7 +106,7 @@ function StubProductionShare({ figures }) {
       </> : <StubLine label="Rate" value={`${figures.rateBps / 100}%`} />}
       {hasExcess && (
         <StubLine
-          label={`Over ${centsToDollars(figures.singleStopCapCents)}/stop (${figures.singleStopExcessRateBps / 100}% of ${centsToDollars(figures.singleStopExcessCents)})`}
+          label={excessLineLabel(figures)}
           value={centsToDollars(figures.singleStopExcessShareCents)}
         />
       )}
