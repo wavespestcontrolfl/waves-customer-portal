@@ -82,15 +82,7 @@ function draftInvoiceAutoSendConfigFromEnv(env = process.env) {
   };
 }
 
-function checkInvoiceRowBasics(row, config, now) {
-  if (row.status !== 'draft') return 'not_draft';
-  if (row.sent_at || row.paid_at || row.archived_at || row.scheduled_send_at) return 'already_sent_paid_or_archived';
-  if (row.payer_id || row.payer_statement_id || invoiceWithdrawnFromCustomer(row)) return 'payer_billed_invoice';
-  if (row.visit_completion_packet_id) return 'packet_invoice_requires_review';
-  if (row.annual_prepay_term_id || row.visit_annual_prepay_term_id) return 'annual_prepay_linked_invoice';
-  if (invoiceHeldForChemicalReview(row)) return 'chemical_review_hold';
-  if (Number(row.tax_amount || 0) !== 0 || Number(row.tax_rate || 0) !== 0) return 'taxed_invoice_requires_review';
-  if (Number(row.credit_applied || 0) !== 0 || Number(row.amount_paid || 0) !== 0) return 'partial_or_credit_invoice';
+function checkInvoiceTiming(row, config, now) {
   const createdMs = row.created_at ? new Date(row.created_at).getTime() : NaN;
   if (!Number.isFinite(createdMs)) return 'missing_created_at';
   if (!(config.createdAfter instanceof Date) || !Number.isFinite(config.createdAfter.getTime())) {
@@ -100,8 +92,22 @@ function checkInvoiceRowBasics(row, config, now) {
   const updatedMs = row.updated_at ? new Date(row.updated_at).getTime() : NaN;
   const lastTouchedMs = Number.isFinite(updatedMs) ? Math.max(createdMs, updatedMs) : createdMs;
   const minAgeMs = Number(config.minAgeHours || DEFAULT_MIN_AGE_HOURS) * 3600 * 1000;
-  if (now.getTime() - lastTouchedMs < minAgeMs) return 'min_age_not_elapsed';
-  return null;
+  return now.getTime() - lastTouchedMs < minAgeMs ? 'min_age_not_elapsed' : null;
+}
+
+function checkInvoiceRowBasics(row, config, now) {
+  const checks = [
+    [row.status !== 'draft', 'not_draft'],
+    [Boolean(row.sent_at || row.paid_at || row.archived_at || row.scheduled_send_at), 'already_sent_paid_or_archived'],
+    [Boolean(row.payer_id || row.payer_statement_id || invoiceWithdrawnFromCustomer(row)), 'payer_billed_invoice'],
+    [Boolean(row.visit_completion_packet_id), 'packet_invoice_requires_review'],
+    [Boolean(row.annual_prepay_term_id || row.visit_annual_prepay_term_id), 'annual_prepay_linked_invoice'],
+    [invoiceHeldForChemicalReview(row), 'chemical_review_hold'],
+    [Number(row.tax_amount || 0) !== 0 || Number(row.tax_rate || 0) !== 0, 'taxed_invoice_requires_review'],
+    [Number(row.credit_applied || 0) !== 0 || Number(row.amount_paid || 0) !== 0, 'partial_or_credit_invoice'],
+  ];
+  const hit = checks.find(([failed]) => failed);
+  return hit ? hit[1] : checkInvoiceTiming(row, config, now);
 }
 
 function checkVisitAndRecordEligibility(row) {
