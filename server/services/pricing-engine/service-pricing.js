@@ -10219,8 +10219,8 @@ function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
   const totalPlugs = Math.ceil(lawnSqFt * ppsf);
   const trays = Math.ceil(totalPlugs / cfg.plugsPerTray);
   const cost = totalPlugs * cfg.costPerPlug + (totalPlugs / cfg.laborPerPlugs) * GLOBAL.LABOR_RATE;
-  // v2 parity: raw floor 250 (not r'd), raw margin 1 - 0.45 = 0.55
-  let price = Math.max(250, Math.round(cost / 0.55));
+  // Uses DB-backed floor & marginDivisor (defaults: 250 floor, 0.55 marginDivisor)
+  let price = Math.max(cfg.floor, Math.round(cost / cfg.marginDivisor));
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const perSf = Math.round(price / Math.max(1, lawnSqFt) * 100) / 100;
   return {
