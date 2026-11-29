@@ -33,16 +33,18 @@ const AREA_ADDON_KEY_PREFIX = 'area_addon_';
 // outranks an add-on (a lawn treatment sold with a web sweep keeps its own
 // completion profile, protocol and closeout requirements; the sweep becomes
 // its add-on row). Within each group: the pest control row, else the first.
+const isAreaAddOnEngineKey = (key) => key === AREA_ADDON_ENGINE_KEY || key === 'area_addon_fire_ant_yard';
+
 function primaryProfileService(serviceProfile = {}) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
   const pestFirst = (rows) => rows.find((svc) => svc?.service === 'pest_control') || rows[0] || null;
-  const hosts = services.filter((svc) => svc && svc.engineKey !== AREA_ADDON_ENGINE_KEY);
+  const hosts = services.filter((svc) => svc && !isAreaAddOnEngineKey(svc.engineKey));
   return pestFirst(hosts) || pestFirst(services);
 }
 
 function areaAddOnProfileRows(serviceProfile = {}) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
-  return services.filter((svc) => svc?.engineKey === AREA_ADDON_ENGINE_KEY);
+  return services.filter((svc) => isAreaAddOnEngineKey(svc?.engineKey));
 }
 
 // The add-ons that need their own row: every sold area add-on except the one

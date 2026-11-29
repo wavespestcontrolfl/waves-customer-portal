@@ -312,7 +312,8 @@ const {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor, normalizePreSlabTermiticideProduct,
-  priceGermanRoach, priceGermanRoachInitial, priceBedBugTreatment, priceWDO, priceFlea,
+  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceStandaloneFireAnt, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
   priceTopDressing, priceDethatching, priceAreaAddOnList, assertAreaAddOnHostVisit,
   pricePlugging, pluggingAreaRequiredLine, priceFoamDrill, priceRecurringFoam, priceStingingInsect, priceExclusion, priceRodentExclusionV2, priceRodentGuarantee, barrelMeasurementHold,
   calculatePluggingPrice, calculateFoamPrice, calculateStingingPrice,
@@ -2458,7 +2459,22 @@ function generateEstimate(input) {
     const result = priceTrenching(property, serviceOptions(services.trenching), input.trenchingTermiticidePricingKnobs);
     lineItems.push(result);
   }
-  if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
+  const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
+  if (services.germanRoach && property.isCommercial && newServicesV1Live) {
+    const grOpts = serviceOptions(services.germanRoach);
+    const hasBundledMonthlyCommercialPest = lineItems.some((line) => line
+      && (line.service === 'pest_control' || line.service === 'commercial_pest')
+      && !line.quoteRequired
+      && !line.requiresCustomQuote
+      && Number(line.visitsPerYear || line.visits || 0) >= 12);
+    const hasMonthlyCommercialPest = hasBundledMonthlyCommercialPest
+      || input.verifiedActiveMonthlyCommercialPestPlan === true;
+    lineItems.push(priceCommercialGermanRoach(property, {
+      ...grOpts,
+      buildingSizeMeasured: input.buildingSizeMeasured,
+      hasActiveCommercialPestPlan: hasMonthlyCommercialPest,
+    }));
+  } else if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
     const result = priceGermanRoach(property, {
       ...serviceOptions(services.germanRoach),
       source: 'german_roach_cleanout_selected',
@@ -2520,6 +2536,48 @@ function generateEstimate(input) {
       // in-cart-recurring customer still earns it; a one-time-only lead cannot.
       isRecurringCustomer,
     });
+    lineItems.push(result);
+  }
+  if ((services.fireAnt || services.tickControl) && !newServicesV1Live) {
+    throw buildPricingError(
+      'Standalone Fire Ant and Tick Control pricing is currently disabled on the server.',
+      400,
+      'ESTIMATOR_NEW_SERVICES_DISABLED',
+    );
+  }
+  if (services.fireAnt && Array.isArray(services.areaAddOns) && services.areaAddOns.some((entry) => entry && entry.key === 'fire_ant_yard')) {
+    throw buildPricingError(
+      'Select either standalone Fire Ant Yard Treatment or the Fire Ant Yard add-on, not both.',
+      400,
+      'DUPLICATE_FIRE_ANT_SELECTION',
+    );
+  }
+  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
+    const faOpts = serviceOptions(services.fireAnt);
+    const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
+    const result = priceStandaloneFireAnt(property, { ...faOpts, history: services.areaAddOnHistory });
+    if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
+      result.price = null;
+      result.quoteRequired = true;
+      result.requiresManualReview = true;
+      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
+      result.requiresCustomQuote = true;
+      if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
+    }
+    lineItems.push(result);
+  }
+  if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
+    const tkOpts = serviceOptions(services.tickControl);
+    const explicitArea = Math.max(0, Number(tkOpts.areaSqFt) || 0);
+    const result = priceTickControl(property, tkOpts);
+    if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
+      result.price = null;
+      result.quoteRequired = true;
+      result.requiresManualReview = true;
+      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
+      result.requiresCustomQuote = true;
+      if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
+    }
     lineItems.push(result);
   }
   const boraCareService = services.boraCare || services.bora_care;

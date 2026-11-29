@@ -3057,7 +3057,7 @@ function isGeneralPestOneTimeItem(it = {}) {
   const service = String(it.service || '').toLowerCase();
   // An area add-on is never the general pest visit, whatever its name says
   // ("Fire Ant Yard Treatment" reads as a pest job to the name test below).
-  if (isAreaAddOnItem(it)) return false;
+  if (isAreaAddOnItem(it) || service === 'area_addon_fire_ant_yard') return false;
   // Commercial pest is flat (no interior/exterior opt-out) — never a general
   // residential pest item, even though its name contains "Pest".
   if (service.startsWith('commercial_')) return false;
@@ -5741,7 +5741,9 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const boraCareCopy = hasBoraCareOneTime ? boraCareCustomerCopy() : null;
   const germanRoachCleanoutItem = oneTimeItems.find(isGermanRoachCleanoutOneTimeItem);
   const germanRoachOneTimeCopy = germanRoachCleanoutItem
-    ? `${germanRoachVisitPhrase(germanRoachCleanoutItem.visits)} to break the breeding cycle. Pay on service day, no recurring schedule.`
+    ? (germanRoachCleanoutItem.isCommercial || germanRoachCleanoutItem.commercialPricingMode === 'auto_estimate'
+      ? 'Four-visit commercial kitchen cleanout to break the breeding cycle. Requires an active monthly commercial pest plan.'
+      : `${germanRoachVisitPhrase(germanRoachCleanoutItem.visits)} to break the breeding cycle. Pay on service day, no recurring schedule.`)
     : '';
   // Service copy pack (estimate-one-time-copy.js) — the hero note takes the
   // pack only when EVERY billable row resolves to the same key (a mixed
@@ -21144,6 +21146,8 @@ function oneTimeItemsForRender(estResult, estData) {
     // purchased scope (exterior flea, wasp removal, guarantees).
     offerKey: row.offerKey || null,
     visits: row.visits || null,
+    ...(row.isCommercial === true ? { isCommercial: true } : {}),
+    ...(row.commercialPricingMode ? { commercialPricingMode: row.commercialPricingMode } : {}),
     warrantyType: row.warrantyType || null,
     guaranteeWindowDaysAfterFollowUp: Number(row.guaranteeWindowDaysAfterFollowUp) > 0 ? Number(row.guaranteeWindowDaysAfterFollowUp) : null,
     maxIncludedRetreats: Number(row.maxIncludedRetreats) > 0 ? Number(row.maxIncludedRetreats) : null,
@@ -21771,6 +21775,10 @@ function normalizeOneTimeBreakdown(estData) {
         // Only the dedicated field — the engine's own `serviceKey` is a
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
         catalogServiceKey: item.catalogServiceKey || null,
+        ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
+        ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
+        ...(item.isCommercial === true ? { isCommercial: true } : {}),
+        ...(item.commercialPricingMode ? { commercialPricingMode: item.commercialPricingMode } : {}),
         treatments: Number.isInteger(item.treatments) && item.treatments > 0 ? item.treatments : null,
         warrantyType: item.warrantyType || null,
         warrantyLabel: item.warrantyLabel || null,

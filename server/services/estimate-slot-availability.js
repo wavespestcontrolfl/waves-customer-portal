@@ -551,7 +551,7 @@ function formatServiceProfileLabel(services) {
 // An area add-on row's profile fields: its engine on-site minutes and its price
 // (only the positive ones). Any other service has none.
 function areaAddOnProfileFields(service, item, amount) {
-  if (service !== AREA_ADDON_ENGINE_KEY) return {};
+  if (service !== AREA_ADDON_ENGINE_KEY && service !== 'area_addon_fire_ant_yard') return {};
   const minutes = Math.ceil(Number(item.onSiteMinutes));
   const area = Number(item.areaSqFt);
   const tier = Number(item.tierSqFt);
@@ -857,7 +857,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // change. The result is not capped at MAX_ESTIMATE_SLOT_DURATION_MINUTES: a floor
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
-const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'rodent_dead_animal_removal']);
+const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
 function oneTimeVisitDurationMinutes(base, services, serviceMode) {
   if (serviceMode !== 'one_time') return base;
   const addOns = services.filter((row) => ON_SITE_MINUTE_ENGINE_KEYS.has(row.engineKey));

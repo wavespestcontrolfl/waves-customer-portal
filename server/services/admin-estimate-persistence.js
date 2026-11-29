@@ -1266,6 +1266,10 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // below): a browser-posted copy of either field is never honored.
   delete v1Input.savedEstimateReplay;
   delete v1Input.addedServiceKeys;
+  delete v1Input.verifiedActiveMonthlyCommercialPestPlan;
+  if (deps.verifiedActiveMonthlyCommercialPestPlan === true) {
+    v1Input.verifiedActiveMonthlyCommercialPestPlan = true;
+  }
   v1Input.priorQualifyingServices = priorQualifyingServices;
   // Account-wide rodent setup-waiver evidence, server-derived by the caller
   // alongside the property-scoped tier list (codex #3591 r34 P1); set
@@ -1492,7 +1496,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
 // client preview (so a broken engine never blocks Virginia's save) but LOUDLY:
 // every non-authoritative save is stamped CLIENT_FALLBACK (queryable column) and
 // an engine error is logged at error level.
-async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
+async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
   const recomputeFn = recompute || serverRecomputeFromEstimateData;
   const audit = {
     pricing_authority: null,
@@ -1512,7 +1516,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
 
   let result;
   try {
-    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
+    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
   } catch (error) {
     // Fail-open is for BROKEN engines only. A failClosed policy rejection
     // (gated/invalid add-on in the replay) must block the save outright —
@@ -2824,6 +2828,9 @@ async function resolveEstimateWritePayload({
     fleaRecord,
     // The add-ons' yearly-limit history, read here from the verified customer (never from the posted data).
     areaAddOnHistory: await require('./area-addon-limits').quoteAreaAddOnHistoryForSave(database, trustedEstimateData, body, { technicianId }),
+    verifiedActiveMonthlyCommercialPestPlan: body?.customerId
+      ? await require('./waveguard-existing-services').hasActiveMonthlyCommercialPestPlan(database, body.customerId)
+      : false,
     returningVisitHistory,
     returningAnswerHeld,
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty

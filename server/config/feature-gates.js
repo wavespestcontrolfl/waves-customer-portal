@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATOR_NEW_SERVICES_V1=true (owner 2026-11-28 "ok do all": enables standalone Fire Ant Yard Treatment, priced Tick Control yard spray, Commercial/Restaurant German Roach auto-pricing, and the Pre-Drywall 2-ft Borate preset in the Admin Estimator. Has a gate because it introduces new priced services in the estimator. Off = services hidden and commercial German Roach stays manual quote. Read at call time via estimatorNewServicesV1Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_ADS_ROUTE_FILL_LIVE=true (owner 2026-11-29: enables once-daily deterministic Google Ads Route Fill ZIP target and budget pushes from server/services/ads/route-fill.js for active route-marked Google Search campaigns; Meta Ads stays strictly read-only. Requires GATE_ADS_BUDGET_LIVE_PUSH=true too so disabling live ad pushes kills this as well. Enforces active-only, max 1 push per ET calendar day per campaign via system_settings ads.route_fill.last_push_date, Search + PRESENCE pre-flight checks, no-op suppression, fail-closed ZIP sync before raising budget, and 1% stop floor without emptying locations. Has a gate because it mutates live Google Ads spend and geo targets. Read at call time via adsRouteFillLive(), strict 'true', dark by default. Off = 100% byte-identical shadow record-only with zero Google Ads writes. Kill = unset.)
  *   GATE_ESTIMATE_SECOND_LOOK=true (owner 2026-11-29 "do these 4", Decision 4: enables approve-first sending of weekly "Second-Look" check-in emails for eligible expired residential non-termite estimates — silently extends each approved quote by 14 days [zero SMS] and sends the estimate.second_look email via EmailTemplateLibrary. Has a gate because it emails prospective customers and reopens expired quotes. Read at call time via estimateSecondLookLive(), strict 'true', dark by default. Off = preview-only GET /api/admin/estimates/second-look works, POST /api/admin/estimates/second-look/approve refuses 409 with zero emails sent and zero extensions. Kill = unset.)
  *   GATE_GA4_MEASUREMENT_PROTOCOL=true (gates the server-side GA4 Measurement Protocol offline conversion helper in server/services/analytics/ga4-measurement-protocol.js — phone_booking, estimate_accepted, job_completed_revenue — using GA4_MEASUREMENT_ID and GA4_API_SECRET with strict client_id and allowlisted non-PII params. Helper-only foundation: no booking/estimate/job producer is wired yet. Has a gate as a named instant kill switch for outbound third-party analytics calls. Read at call time via isGa4MeasurementProtocolLive(), strict 'true', dark by default. Off = returns {sent:false, skipped:'gate_off', payload} with zero network calls. Kill = unset.)
@@ -9278,6 +9279,15 @@ function isYouTubeAutoPostLive() {
 }
 // GATE_YOUTUBE_AUTO_POST reader, on its own line so gate PRs never conflict.
 module.exports.isYouTubeAutoPostLive = isYouTubeAutoPostLive;
+
+// GATE_ESTIMATOR_NEW_SERVICES_V1 read at CALL time (owner 2026-11-28): strict 'true', dark by default.
+// Gates standalone Fire Ant Yard Treatment, priced Tick Control, Commercial/Restaurant German Roach
+// auto-pricing, and the Pre-Drywall 2-ft Borate preset in the Admin Estimator. Kill = unset.
+function estimatorNewServicesV1Live() {
+  return process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 === 'true';
+}
+// GATE_ESTIMATOR_NEW_SERVICES_V1 reader, on its own line so gate PRs never conflict.
+module.exports.estimatorNewServicesV1Live = estimatorNewServicesV1Live;
 
 // GATE_TECH_TRUCK_PHOTO_CHECK read at CALL time (owner 2026-11-27, Scorecard PR 4): strict 'true', dark by default.
 // Gates payday 7-photo truck cleanliness & safety checks on Gemini 4 Carbon (~$1-2/mo).
