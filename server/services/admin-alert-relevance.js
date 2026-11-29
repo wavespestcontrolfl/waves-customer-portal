@@ -1169,6 +1169,12 @@ function resolveRequestOf(bell, note) {
   return require('./portal-inbox').resolveRequestQuietly(uuidOrNull(meta.requestId), uuidOrNull(meta.customerId), note, { notAfter: askedAtOf(bell, meta) });
 }
 
+function resolveChatOf(bell, note) {
+  const meta = parseMeta(bell.metadata);
+  if (['complaint', 'cancellation'].includes(String(meta.topic || '').toLowerCase())) return Promise.resolve(0);
+  return require('./portal-inbox').resolveChatQuietly(uuidOrNull(meta.escalationId), uuidOrNull(meta.customerId), note, { notAfter: askedAtOf(bell, meta) });
+}
+
 // A lead_contacted Leads bell: the emitters promise "done when
 // the lead is contacted" and nothing closed it. Judged only by what came AFTER the bell
 // (its latest event, bellEventAt: created_at or the last ringing refresh's rungAt): a person's text or call back reached the lead (the
@@ -1257,10 +1263,12 @@ const CLASSES = [
     key: 'portal_chat_add_service', categories: ['alert'], prefix: PORTAL_CHAT_PREFIX, match: isAddServiceChat, rule: addServiceQuoted,
     // Also closed by a person's contact after the bell.
     contact: 'customer', contactRule: portalItemAnswered,
+    onRetired: (bell, reason) => resolveChatOf(bell, reason),
   },
   { // the same hand-off for every other topic: closed only by a person's contact (add_service matched above)
     key: 'portal_chat_answered', categories: ['alert'], prefix: PORTAL_CHAT_PREFIX, match: isAnswerableChat,
     contact: 'customer', contactRule: portalItemAnswered,
+    onRetired: (bell, reason) => resolveChatOf(bell, reason),
   },
   { // requests.js POST /api/requests — a customer's request from the app. Closed by a
     // person's contact with that customer after the bell, like a chat hand-off; its request row is resolved quietly.

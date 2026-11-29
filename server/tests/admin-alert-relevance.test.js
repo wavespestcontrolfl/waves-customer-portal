@@ -24,9 +24,13 @@ jest.mock('../services/admin-alert-contact-witnesses', () => ({
   loadContactBundles: (...args) => mockLoadContactBundles(...args),
   visitsCompletedAfterBell: (...args) => mockVisitsCompletedAfterBell(...args),
 }));
-// The quiet request resolve the portal item classes run after a close (its SQL runs in the Postgres suite).
+// The quiet request & chat resolves the portal item classes run after a close (their SQL runs in the Postgres suite).
 const mockResolveRequest = jest.fn(async () => 1);
-jest.mock('../services/portal-inbox', () => ({ resolveRequestQuietly: (...args) => mockResolveRequest(...args) }));
+const mockResolveChat = jest.fn(async () => 1);
+jest.mock('../services/portal-inbox', () => ({
+  resolveRequestQuietly: (...args) => mockResolveRequest(...args),
+  resolveChatQuietly: (...args) => mockResolveChat(...args),
+}));
 // The unfinished-booking pass's SQL runs in portal-unfinished-bookings-postgres.test.js; here it is a stub.
 const mockRunUnfinished = jest.fn(async () => ({ skipped: false, found: 0, raised: 0 }));
 jest.mock('../services/portal-unfinished-bookings', () => ({ runPortalUnfinishedBookings: (...args) => mockRunUnfinished(...args) }));
@@ -1930,14 +1934,41 @@ describe('customer-contact classes', () => {
         expect(await judged(addService(), { backAt: at(-20) })).toMatchObject({ reason: null });
       });
 
-      test('the sweep closes a portal chat bell a person answered; the email-change bell is never touched', async () => {
-        const row = chatBell();
+      test('the sweep closes a portal chat bell a person answered and resolves normal escalations quietly; the email-change bell is never touched', async () => {
+        const ESC = uid(56);
+        const row = chatBell({ escalationId: ESC });
         const other = emailChangeBell();
         mockTables.notifications = [row, other];
         mockBundles = new Map([[String(row.id), bundle({ textAt: at(20) })], [String(other.id), bundle({ textAt: at(20) })]]);
         expect(await runAdminAlertRelevanceSweep({ now: NOW_AFTER })).toMatchObject({ retired: 1, byClass: { portal_chat_answered: 1 } });
         expect(row).toMatchObject({ done_by: 'relevance', resolution: 'Answered by text' });
         expect(other.done_at ?? null).toBeNull();
+        expect(mockResolveChat).toHaveBeenCalledTimes(1);
+        expect(mockResolveChat).toHaveBeenCalledWith(ESC, CUST, 'Answered by text', { notAfter: row.created_at });
+      });
+
+      test('complaint and cancellation chat bells never auto-resolve their escalation quietly; add_service chat bells do; a resolve error warns without undoing the bell close', async () => {
+        const ESC_COMP = uid(57);
+        const ESC_CANC = uid(58);
+        const ESC_ADD = uid(59);
+        const complaint = chatBell({ escalationId: ESC_COMP, topic: 'complaint', dedupeKey: `portal-chat-escalation:${ESC_COMP}` });
+        const cancellation = chatBell({ escalationId: ESC_CANC, topic: 'cancellation', dedupeKey: `portal-chat-escalation:${ESC_CANC}` });
+        const addService = chatBell({ escalationId: ESC_ADD, topic: 'add_service', dedupeKey: `portal-chat-escalation:${ESC_ADD}` });
+        mockTables.notifications = [complaint, cancellation, addService];
+        mockTables.estimates = [{ id: uid(534), customer_id: CUST }];
+        mockBundles = new Map([
+          [String(complaint.id), bundle({ textAt: at(20) })],
+          [String(cancellation.id), bundle({ textAt: at(20) })],
+          [String(addService.id), bundle()],
+        ]);
+        mockResolveChat.mockRejectedValueOnce(new Error('chat resolve boom'));
+        expect(await runAdminAlertRelevanceSweep({ now: NOW_AFTER })).toMatchObject({
+          retired: 3,
+          byClass: { portal_chat_answered: 2, portal_chat_add_service: 1 },
+        });
+        expect(mockResolveChat).toHaveBeenCalledTimes(1);
+        expect(mockResolveChat).toHaveBeenCalledWith(ESC_ADD, CUST, 'Estimate was sent', { notAfter: addService.created_at });
+        expect(require('../services/logger').warn).toHaveBeenCalledWith(expect.stringContaining('the request behind it was not resolved'));
       });
 
       test('re-arm: a close holds only while a fact after the bell does', async () => {
