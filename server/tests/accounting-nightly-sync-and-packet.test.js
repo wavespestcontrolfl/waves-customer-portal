@@ -10,11 +10,13 @@ const mockGetTrialBalance = jest.fn();
 const mockRaiseAdminAlert = jest.fn();
 const mockHasTable = jest.fn().mockResolvedValue(true);
 let mockUnreviewedCount = 3;
+let bankWhereRawCalls = [];
 
 const mockDb = jest.fn((table) => {
   if (table === 'bank_transactions') {
     const chain = {
       where: jest.fn(() => chain),
+      whereRaw: jest.fn((sql) => { bankWhereRawCalls.push(sql); return chain; }),
       count: jest.fn(() => chain),
       first: jest.fn(async () => ({ n: String(mockUnreviewedCount) })),
     };
@@ -66,6 +68,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   delete process.env.GATE_ACCOUNTING_GL;
   mockUnreviewedCount = 3;
+  bankWhereRawCalls = [];
   mockHasTable.mockResolvedValue(true);
   mockSyncSubledgers.mockResolvedValue({ posted: 12 });
   mockGetProfitAndLoss.mockResolvedValue({ netIncomeCents: 250000 });
@@ -128,6 +131,8 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'cash', conn: mockDb });
     expect(mockGetSalesTax).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', conn: mockDb });
     expect(mockGetTrialBalance).toHaveBeenCalledWith({ asOf: '2026-11-30', conn: mockDb });
+    expect(bankWhereRawCalls.some((sql) => sql.includes('later'))).toBe(true);
+    expect(bankWhereRawCalls.some((sql) => sql.includes('income'))).toBe(true);
   });
 
   test('runMonthlyClosePacket raises one idempotent monthly-close-packet bell when live', async () => {

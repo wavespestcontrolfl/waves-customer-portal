@@ -941,4 +941,44 @@ describe('buildWeeklyBuyList read wiring', () => {
     qSpy.mockRestore();
     dealSpy.mockRestore();
   });
+
+  test('stored promo unit prices convert from unit_normalized to inventory unit, and deal email matching covers 7+ products', async () => {
+    const { findActiveDeal, readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+    const digest = require('../services/procurement/siteone-deals-digest');
+    const lbPromo = {
+      vendor_name: 'SiteOne', quantity: 'bulk tote', source_type: 'promo_flyer',
+      landed_unit_price: 16, unit_normalized: 'lb', expires_at: '2026-12-15T23:59:59Z',
+    };
+    expect(findActiveDeal({ pricing: [lbPromo], unit: 'oz' })).toMatchObject({
+      kind: 'promo_price',
+      deliveredPerUnit: 1,
+      unit: 'oz',
+    });
+    const unconvertiblePromo = {
+      vendor_name: 'SiteOne', quantity: 'bulk', source_type: 'promo_flyer',
+      landed_unit_price: 25, unit_normalized: 'lot', expires_at: '2026-12-15T23:59:59Z',
+    };
+    expect(findActiveDeal({ pricing: [unconvertiblePromo], unit: 'fl_oz' })).toMatchObject({
+      kind: 'promo_price',
+      deliveredPerUnit: null,
+      unit: 'fl_oz',
+    });
+
+    const eightProducts = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
+    const bigRow = {
+      id: 'em-8',
+      from_address: 'deals@siteone.com',
+      from_name: 'SiteOne',
+      subject: 'Big Fall Promo',
+      body_text: `${eightProducts.join(', ')} on sale through Dec 15, 2026`,
+      received_at: '2026-12-01T12:00:00Z',
+    };
+    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([bigRow]);
+    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
+    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, eightProducts, new Date('2026-12-07T12:00:00Z'));
+    expect(out.size).toBe(8);
+    expect(out.has('Product8')).toBe(true);
+    qSpy.mockRestore();
+    dealSpy.mockRestore();
+  });
 });

@@ -409,6 +409,17 @@ function isPromoPricingRow(row) {
   return Number(row.rebate_estimate) > 0 || PROMO_SOURCE_RE.test(String(row.source_type || ''));
 }
 
+function storedLandedPerUnit(row, inventoryUnit) {
+  const rawLanded = Number(row.normalized_unit_price) || Number(row.landed_unit_price);
+  if (!(rawLanded > 0)) return null;
+  const fromUnit = normalizeInventoryUnit(row.unit_normalized || '');
+  const toUnit = normalizeInventoryUnit(inventoryUnit || '');
+  if (!fromUnit || !toUnit) return null;
+  if (fromUnit === toUnit) return Number(rawLanded.toFixed(4));
+  const factor = convertInventoryQuantity(1, toUnit, fromUnit);
+  return factor != null && factor > 0 ? Number((rawLanded * factor).toFixed(4)) : null;
+}
+
 function deliveredPerUnitOf(row, unit) {
   const rawPrice = Number(row.price_amount ?? row.price);
   const packSize = packFor({ row }, unit).pack?.pack;
@@ -417,15 +428,15 @@ function deliveredPerUnitOf(row, unit) {
     if (cost.cents > 0 && packSize > 0) {
       return { perUnit: Number((cost.cents / 100 / packSize).toFixed(4)), plusShipping: Boolean(cost.plusShipping) };
     }
-    const landed = Number(row.normalized_unit_price) || Number(row.landed_unit_price);
-    if (landed > 0) return { perUnit: Number(landed.toFixed(4)), plusShipping: Boolean(extraDelivery(row)) };
+    const landed = storedLandedPerUnit(row, unit);
+    if (landed > 0) return { perUnit: landed, plusShipping: Boolean(extraDelivery(row)) };
     if (packSize > 0) {
       const net = Math.max(0.01, rawPrice + Number(row.shipping_estimate || 0) - Number(row.rebate_estimate || 0));
       return { perUnit: Number((net / packSize).toFixed(4)), plusShipping: Number(row.hazmat_fee_estimate) > 0 };
     }
   }
-  const landed = Number(row.normalized_unit_price) || Number(row.landed_unit_price) || null;
-  return { perUnit: landed > 0 ? Number(landed.toFixed(4)) : null, plusShipping: Boolean(extraDelivery(row)) };
+  const landed = storedLandedPerUnit(row, unit);
+  return { perUnit: landed, plusShipping: Boolean(extraDelivery(row)) };
 }
 
 function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
@@ -475,7 +486,7 @@ async function readRecentDealEmails(knex, productNames, now) {
       const text = `${row.subject || ''}\n${body}`;
       const endsAt = extractDeadline(text, row.received_at);
       if (endsAt && endsAt < today) continue;
-      for (const name of matchProducts(text, productNames)) {
+      for (const name of matchProducts(text, productNames, { limit: null })) {
         if (!byName.has(name)) {
           byName.set(name, {
             vendorName: row.from_name || 'Vendor email',

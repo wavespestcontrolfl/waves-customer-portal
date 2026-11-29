@@ -47,6 +47,9 @@ async function countUnreviewedBankTxns(conn, { from, to }) {
   if (!hasTable) return 0;
   const row = await conn('bank_transactions')
     .where('status', 'unmatched')
+    .whereRaw("coalesce(suggestion->>'later','') <> 'true'")
+    .whereRaw("coalesce(suggestion->>'income','') <> 'true'")
+    .whereRaw("coalesce(suggestion->>'decision','') NOT IN ('later', 'income')")
     .where('txn_date', '>=', from)
     .where('txn_date', '<=', to)
     .count('* as n')

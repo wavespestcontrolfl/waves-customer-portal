@@ -1000,5 +1000,10 @@ describe('views', () => {
     expect(carWash).toMatchObject({ kind: 'expense', category: 'Vehicle Expenses' });
     expect(truckWash).toMatchObject({ kind: 'expense', category: 'Vehicle Expenses' });
     expect(zellePerson).toBeNull();
+    // Separate seed rule so disabling the broader vehicle maintenance seed never breaks.
+    const maverickSeed = seeds.SEED_RULES.find((r) => r.pattern === 'maverick');
+    const maintenanceSeed = seeds.SEED_RULES.find((r) => r.pattern.startsWith('carfax|autozone'));
+    expect(maverickSeed).toMatchObject({ kind: 'expense', category: 'Vehicle Expenses' });
+    expect(maintenanceSeed.pattern).not.toContain('maverick');
   });
 });

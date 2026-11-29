@@ -218,7 +218,7 @@ function wholeWord(phrase) {
  * name (4+ chars) or by its first two words (6+ chars together, "Taurus SC 1 gal"
  * -> "Taurus SC"). Unique original names, at most six.
  */
-function matchProducts(text, productNames) {
+function matchProducts(text, productNames, { limit = MAX_PRODUCTS } = {}) {
   const haystack = String(text || '');
   const found = [];
   for (const raw of productNames || []) {
@@ -230,7 +230,7 @@ function matchProducts(text, productNames) {
     if (words.length > 2 && firstTwo.length >= 6) phrases.push(firstTwo);
     if (phrases.some((p) => wholeWord(p).test(haystack))) {
       found.push(name);
-      if (found.length >= MAX_PRODUCTS) break;
+      if (limit && found.length >= limit) break;
     }
   }
   return found;
