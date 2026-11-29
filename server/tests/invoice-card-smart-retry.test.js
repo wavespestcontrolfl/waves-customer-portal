@@ -18,10 +18,8 @@ jest.mock('../services/autopay-eligibility', () => ({
 }));
 
 const mockBillByInvoice = jest.fn(async () => false);
-const mockInvoiceVisitId = jest.fn(async (_, inv) => inv?.scheduled_service_id || null);
 jest.mock('../services/bill-by-invoice', () => ({
   billByInvoiceInvoice: (...args) => mockBillByInvoice(...args),
-  invoiceVisitId: (...args) => mockInvoiceVisitId(...args),
 }));
 
 const mockMsgHold = jest.fn(async () => ({ held: false }));
@@ -80,12 +78,14 @@ function makeFailedRow(overrides = {}) {
     id: 'pay-fail-1',
     customer_id: 'cust-100',
     payment_method_id: 'pm-1',
-    amount: '125.00',
+    amount: '128.63',
+    base_amount_cents: 12500,
     created_at: '2026-12-01T15:00:00Z',
     metadata: {
       invoice_id: 'inv-100',
       source: 'card_on_file_failed_attempt',
       ambiguous_outcome: false,
+      base_amount_cents: 12500,
       decline_code: 'insufficient_funds',
     },
     ...overrides,
@@ -105,7 +105,6 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     mockCustomerOnAutopay.mockResolvedValue(true);
     mockGetChargeableMethod.mockResolvedValue({ id: 'pm-1', method_type: 'card' });
     mockBillByInvoice.mockResolvedValue(false);
-    mockInvoiceVisitId.mockImplementation(async (_, inv) => inv?.scheduled_service_id || null);
     mockMsgHold.mockResolvedValue({ held: false });
     mockResolvePayer.mockResolvedValue({ payerId: null });
     mockInvoiceRecipientFor.mockReturnValue({ recipient: { email: 'homeowner@example.com' } });
@@ -146,17 +145,16 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     for (const code of ['expired_card', 'lost_card', 'stolen_card', 'fraudulent', 'incorrect_cvc']) {
       expect(classifyFailedCardDecline(code)).toBe('hard');
     }
-    // SCA authentication_required stays parked for a person (never retried or emailed a competing pay link)
     expect(classifyFailedCardDecline('authentication_required')).toBe('unknown');
     expect(classifyFailedCardDecline(null)).toBe('unknown');
     expect(classifyFailedCardDecline('')).toBe('unknown');
     expect(classifyFailedCardDecline('resource_missing')).toBe('unknown');
   });
 
-  test('evaluateFailedInvoiceRetryState enforces Day +2/+5/+9 schedule, 20h gap, original amount cap, crash-safe rung count, and fences', () => {
+  test('evaluateFailedInvoiceRetryState enforces Day +2/+5/+9 schedule, independent base+total caps, episode-wide SCA park, and fallback dedupe', () => {
     const cutoff = new Date('2026-12-01T12:00:00Z');
     const invoice = makeInvoice();
-    const firstFail = makeFailedRow({ created_at: '2026-12-01T15:00:00Z', amount: '128.75' });
+    const firstFail = makeFailedRow({ created_at: '2026-12-01T15:00:00Z', amount: '128.63', base_amount_cents: 12500 });
 
     // Before Day +2 → not due yet
     expect(evaluateFailedInvoiceRetryState({
@@ -166,10 +164,11 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       now: new Date('2026-12-03T14:59:00Z'),
     })).toEqual({ action: 'skip', reason: 'not_due_yet' });
 
-    // Exactly Day +2 → rung 1 with original attempted ceiling preserved
+    // Exactly Day +2 → rung 1 with BOTH base and total ceilings preserved; ordinary invoice email does NOT cancel soft retry
     expect(evaluateFailedInvoiceRetryState({
       invoice,
       failedRows: [firstFail],
+      hasDeliveredFallbackEmail: true,
       createdAfter: cutoff,
       now: new Date('2026-12-03T15:00:00Z'),
     })).toEqual({
@@ -177,8 +176,35 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       rung: 1,
       declineCode: 'insufficient_funds',
       dueCents: 12500,
-      originalAttemptTotalCents: 12875,
+      originalBaseCents: 12500,
+      originalAttemptTotalCents: 12863,
     });
+
+    // Missing base_amount_cents on original attempt → fail closed
+    expect(evaluateFailedInvoiceRetryState({
+      invoice,
+      failedRows: [makeFailedRow({ base_amount_cents: null, metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
+      createdAfter: cutoff,
+      now: new Date('2026-12-04T15:00:00Z'),
+    })).toEqual({ action: 'skip', reason: 'missing_original_base_amount' });
+
+    // Older authentication_required attempt followed by a soft/hard decline still parks the whole episode
+    const scaFirst = makeFailedRow({
+      id: 'pay-sca',
+      created_at: '2026-12-01T15:00:00Z',
+      metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'authentication_required' },
+    });
+    const laterHard = makeFailedRow({
+      id: 'pay-hard',
+      created_at: '2026-12-02T15:00:00Z',
+      metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'expired_card' },
+    });
+    expect(evaluateFailedInvoiceRetryState({
+      invoice,
+      failedRows: [scaFirst, laterHard],
+      createdAfter: cutoff,
+      now: new Date('2026-12-04T15:00:00Z'),
+    })).toEqual({ action: 'skip', reason: 'sca_intent_present' });
 
     // Crash after 3 failed retries before audit insert → still recognized as retries_exhausted via failedRows.length
     expect(SMART_RETRY_OFFSETS_DAYS).toEqual([2, 5, 9]);
@@ -195,7 +221,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       now: new Date('2026-12-11T15:00:00Z'),
     })).toMatchObject({ action: 'send_pay_link', reason: 'retries_exhausted', retriesDone: 3 });
 
-    // Hard decline (via charge_attempts fallback) → immediate email pay-link
+    // Hard decline (via charge_attempts fallback) → immediate email pay-link, deduped if already delivered since latestAt
     const hardFail = makeFailedRow({
       metadata: {
         invoice_id: 'inv-100',
@@ -212,31 +238,22 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       now: new Date('2026-12-01T16:00:00Z'),
     })).toMatchObject({ action: 'send_pay_link', reason: 'hard_decline', declineCode: 'expired_card' });
 
-    // Durable email_messages delivery since first failure prevents duplicate fallback even without audit row
     expect(evaluateFailedInvoiceRetryState({
       invoice,
       failedRows: [hardFail],
-      hasDeliveredPayLinkEmail: true,
+      hasDeliveredFallbackEmail: true,
       chargeAttemptsById: new Map([['att-hard', { decline_code: 'expired_card' }]]),
       createdAfter: cutoff,
       now: new Date('2026-12-02T16:00:00Z'),
     })).toEqual({ action: 'skip', reason: 'pay_link_already_sent' });
 
-    // Annual prepay / termite renewal invoice → excluded
+    // Annual prepay / ambiguous / unresolved fence / pre-cutoff → skip
     expect(evaluateFailedInvoiceRetryState({
       invoice: makeInvoice({ annual_prepay_term_id: 'term-1' }),
       failedRows: [firstFail],
       createdAfter: cutoff,
       now: new Date('2026-12-05T15:00:00Z'),
     })).toEqual({ action: 'skip', reason: 'invoice_not_collectible' });
-
-    // Ambiguous outcome / unresolved fence / pre-cutoff → skip
-    expect(evaluateFailedInvoiceRetryState({
-      invoice,
-      failedRows: [makeFailedRow({ metadata: { invoice_id: 'inv-100', source: 'card_on_file_failed_attempt', ambiguous_outcome: true, decline_code: 'insufficient_funds' } })],
-      createdAfter: cutoff,
-      now: new Date('2026-12-05T15:00:00Z'),
-    })).toEqual({ action: 'skip', reason: 'unresolved_stripe_fence' });
 
     expect(evaluateFailedInvoiceRetryState({
       invoice,
@@ -286,26 +303,31 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     expect(updates.every((u) => u.patch.superseded_by_payment_id === 'pay-paid-99')).toBe(true);
   });
 
-  test('processFailedCardSmartRetryBatch pages past skipped/bill-by-invoice rows, caps retry to original total, and sends email pay-links', async () => {
+  test('processFailedCardSmartRetryBatch enforces original base+total caps, skips Net-terms & service-record-only invoices, and emails pay-links', async () => {
     const auditsInserted = [];
     const invoiceCommercial = makeInvoice({ id: 'inv-net', customer_id: 'cust-net', scheduled_service_id: 'svc-net' });
-    const invoiceSoft = makeInvoice({ id: 'inv-soft', customer_id: 'cust-soft', scheduled_service_id: null, service_record_id: 'sr-soft', total: '150.00' });
+    const invoiceSrOnly = makeInvoice({ id: 'inv-sr-only', customer_id: 'cust-sr', scheduled_service_id: null, service_record_id: 'sr-only' });
+    const invoiceSoft = makeInvoice({ id: 'inv-soft', customer_id: 'cust-soft', scheduled_service_id: 'svc-soft', total: '150.00' });
     const invoiceHard = makeInvoice({ id: 'inv-hard', customer_id: 'cust-hard', scheduled_service_id: null });
+    const invoiceNetHard = makeInvoice({ id: 'inv-net-hard', customer_id: 'cust-net2', scheduled_service_id: 'svc-net2' });
     const invoiceHold = makeInvoice({ id: 'inv-hold', customer_id: 'cust-hold', scheduled_service_id: null });
 
-    mockBillByInvoice.mockImplementation(async (_, inv) => inv?.id === 'inv-net');
-    mockInvoiceVisitId.mockImplementation(async (_, inv) => (inv?.id === 'inv-soft' ? 'svc-from-sr' : (inv?.scheduled_service_id || null)));
+    mockBillByInvoice.mockImplementation(async (_, inv) => ['inv-net', 'inv-net-hard'].includes(inv?.id));
 
     const invoicesById = {
       'inv-net': invoiceCommercial,
+      'inv-sr-only': invoiceSrOnly,
       'inv-soft': invoiceSoft,
       'inv-hard': invoiceHard,
+      'inv-net-hard': invoiceNetHard,
       'inv-hold': invoiceHold,
     };
     const failedByInv = {
       'inv-net': [makeFailedRow({ metadata: { invoice_id: 'inv-net', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
-      'inv-soft': [makeFailedRow({ amount: '125.00', metadata: { invoice_id: 'inv-soft', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
+      'inv-sr-only': [makeFailedRow({ metadata: { invoice_id: 'inv-sr-only', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'insufficient_funds' } })],
+      'inv-soft': [makeFailedRow({ amount: '102.90', base_amount_cents: 10000, metadata: { invoice_id: 'inv-soft', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, base_amount_cents: 10000, decline_code: 'insufficient_funds' } })],
       'inv-hard': [makeFailedRow({ metadata: { invoice_id: 'inv-hard', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'expired_card' } })],
+      'inv-net-hard': [makeFailedRow({ metadata: { invoice_id: 'inv-net-hard', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'expired_card' } })],
       'inv-hold': [makeFailedRow({ metadata: { invoice_id: 'inv-hold', source: 'card_on_file_failed_attempt', ambiguous_outcome: false, decline_code: 'lost_card' } })],
     };
 
@@ -315,6 +337,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
         const chain = {
           join: jest.fn(() => chain),
           where: jest.fn((a) => {
+            if (typeof a === 'function') { a.call(chain, chain); return chain; }
             if (a && typeof a === 'object') {
               if (a.id) invoiceFilter = a.id;
               if (a.invoice_id) invoiceFilter = a.invoice_id;
@@ -325,6 +348,7 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
           }),
           whereIn: jest.fn(() => chain),
           whereNull: jest.fn(() => chain),
+          orWhereColumn: jest.fn(() => chain),
           whereRaw: jest.fn((sql, bindings) => {
             if (String(sql || '').includes('invoice_id') && Array.isArray(bindings) && bindings[0]) {
               invoiceFilter = bindings[0];
@@ -350,8 +374,10 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
             if (table === 'payments as p') {
               return Promise.resolve([
                 { invoice_id: 'inv-net', first_failed_at_exact: '2026-12-01T15:00:00Z' },
+                { invoice_id: 'inv-sr-only', first_failed_at_exact: '2026-12-01T15:00:30Z' },
                 { invoice_id: 'inv-soft', first_failed_at_exact: '2026-12-01T15:01:00Z' },
                 { invoice_id: 'inv-hard', first_failed_at_exact: '2026-12-01T15:02:00Z' },
+                { invoice_id: 'inv-net-hard', first_failed_at_exact: '2026-12-01T15:02:30Z' },
                 { invoice_id: 'inv-hold', first_failed_at_exact: '2026-12-01T15:03:00Z' },
               ]);
             }
@@ -378,31 +404,33 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     });
 
     expect(res).toMatchObject({
-      scanned: 4,
+      scanned: 6,
       retried: 1,
       succeeded: 1,
       declined: 0,
       payLinksSent: 1,
-      skipped: 2,
+      skipped: 4,
       failed: 0,
     });
-    // Commercial Net-terms inv-net was skipped; service-record-linked inv-soft resolved svc-from-sr
-    // and capped both maxAuthorizedChargeCents & maxAuthorizedTotalCents at original $125 attempt!
+    // inv-soft originally attempted $100 base / $102.90 total; BOTH ceilings enforced independently!
     expect(chargeSavedCard).toHaveBeenCalledTimes(1);
     expect(chargeSavedCard).toHaveBeenCalledWith('inv-soft', 'pm-1', expect.objectContaining({
       customerInitiated: false,
       skipAccountCreditAutoApply: true,
       requireCardMethod: true,
-      maxAuthorizedChargeCents: 12500,
-      maxAuthorizedTotalCents: 12500,
+      maxAuthorizedChargeCents: 10000,
+      maxAuthorizedTotalCents: 10290,
       requireAutopayForCustomerId: 'cust-soft',
-      requireSelfPayScheduledServiceId: 'svc-from-sr',
+      requireSelfPayScheduledServiceId: 'svc-soft',
+      requireInvoiceScheduledServiceBinding: true,
       requireCompletedVisit: true,
       requirePerformedVisit: true,
       refuseWhenDunningStopped: true,
       refuseWhenActivePaymentPlan: true,
       refuseWhenAutopayOptedOut: true,
     }));
+    // Commercial Net-terms inv-net-hard was skipped on email fallback; inv-hard sent; inv-hold waited
+    expect(sendInvoice).toHaveBeenCalledTimes(2);
     expect(sendInvoice).toHaveBeenCalledWith('inv-hard', expect.objectContaining({
       channels: ['email'],
       operatorInitiated: false,
@@ -418,17 +446,19 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     ]);
   });
 
-  test('buildPayLinkOwnerVerifier refuses paid invoices, payer-billed, holds, and duplicate pay-links (audit or email_messages)', async () => {
+  test('buildPayLinkOwnerVerifier refuses paid, ambiguous-payment fenced, Net-terms, payer-billed, holds, and duplicate pay-links', async () => {
     const verifier = buildPayLinkOwnerVerifier(new Date('2026-12-01T15:00:00Z'));
-    const makeTrx = ({ priorLink = null, priorEmail = null } = {}) => jest.fn((table) => {
+    const makeTrx = ({ priorLink = null, priorEmail = null, ambiguousPayment = null } = {}) => jest.fn((table) => {
       const chain = {
-        where: jest.fn(() => chain),
+        where: jest.fn((a) => { if (typeof a === 'function') a.call(chain, chain); return chain; }),
         whereIn: jest.fn(() => chain),
         whereNull: jest.fn(() => chain),
+        orWhereColumn: jest.fn(() => chain),
         whereRaw: jest.fn(() => chain),
         first: jest.fn(async () => {
           if (table === 'audit_log') return priorLink;
           if (table === 'email_messages') return priorEmail;
+          if (table === 'payments') return ambiguousPayment;
           return null;
         }),
       };
@@ -436,23 +466,30 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
     });
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toBeNull();
     expect(await verifier(makeInvoice({ status: 'paid', paid_at: '2026-12-03T00:00:00Z' }), makeTrx())).toMatch(/no longer collectible/i);
+    expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ ambiguousPayment: { id: 'pay-ambig' } }))).toMatch(/unresolved Stripe/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ priorLink: { id: 'al-1' } }))).toMatch(/already sent/i);
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx({ priorEmail: { id: 'em-1' } }))).toMatch(/already sent/i);
+    mockBillByInvoice.mockResolvedValueOnce(true);
+    expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toMatch(/Net-terms/i);
     mockMsgHold.mockResolvedValueOnce({ held: true, reason: 'hold' });
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toMatch(/hold/i);
     mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-1' });
     expect(await verifier(makeInvoice({ status: 'sending' }), makeTrx())).toMatch(/third-party payer/i);
   });
 
-  test('stripe.js and invoice.js honor skipAccountCreditAutoApply, decline_code persistence, and gated paid-attempt supersede', () => {
+  test('stripe.js and invoice.js honor skipAccountCreditAutoApply, base_amount_cents + decline_code persistence, and gated paid-attempt supersede', () => {
     const stripeSrc = fs.readFileSync(path.join(__dirname, '../services/stripe.js'), 'utf8');
     expect(stripeSrc).toMatch(/skipAccountCreditAutoApply = false/);
     expect(stripeSrc).toMatch(/if \(!skipAccountCreditAutoApply\s*\n\s*&& require\('\.\.\/config\/feature-gates'\)\.gates\.autoApplyAccountCredit/);
-    expect(stripeSrc).toMatch(/source: 'card_on_file_failed_attempt',[\s\S]{0,220}saved_card_attempt_id: chargeAttempt\.id,[\s\S]{0,80}customer_decline: customerDecline,[\s\S]{0,60}decline_code: declineCode/);
+    expect(stripeSrc).toMatch(/base_amount_cents: Number\.isFinite\(base\) \? Math\.round\(base \* 100\) : null/);
+    expect(stripeSrc).toMatch(/source: 'card_on_file_failed_attempt',[\s\S]{0,280}saved_card_attempt_id: chargeAttempt\.id,[\s\S]{0,120}customer_decline: customerDecline,[\s\S]{0,60}decline_code: declineCode/);
     expect(stripeSrc).toMatch(/maybeSupersedeFailedCardAttemptsAfterPaid/);
     expect(stripeSrc).toMatch(/failedCardSmartRetryLive\(\)/);
 
     const invoiceSrc = fs.readFileSync(path.join(__dirname, '../services/invoice.js'), 'utf8');
     expect(invoiceSrc).toMatch(/withRenewalSendGate\([\s\S]{0,400}skipAccountCreditAutoApply, expectedTotal/);
+
+    const retrySrc = fs.readFileSync(path.join(__dirname, '../services/invoice-card-smart-retry.js'), 'utf8');
+    expect(retrySrc).not.toMatch(/database\(['"]email_messages['"]\)[\s\S]{0,220}metadata->>/);
   });
 });

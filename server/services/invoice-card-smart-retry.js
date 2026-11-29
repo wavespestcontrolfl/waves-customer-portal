@@ -16,17 +16,21 @@
  *     messagingHeldByCollectionHold; COLLECTION_HOLD_DEFER is a wait, never a failure).
  *
  * Safety fences:
- *   - SCA (`authentication_required`) stays parked for a person (never retried and
- *     never emailed a competing pay link while a requires_action PI may still live).
- *   - Retries are capped at the originally attempted surcharge-inclusive total
- *     (`maxAuthorizedTotalCents`) and amount due (`maxAuthorizedChargeCents`).
- *   - Excludes commercial Net-terms (`billByInvoiceInvoice`) and annual-prepay /
- *     termite-renewal invoices (which own their own dedicated renewal rail).
- *   - Resolves the originating visit (direct or via service_record_id) and rechecks
- *     completed + performed visit + self-pay under lock inside chargeInvoiceWithSavedCard.
- *   - Counts prior retries from BOTH audit_log and payments rows so a post-decline
- *     crash before audit insert can never exceed 3 retries; checks BOTH audit_log and
- *     email_messages so a post-send crash before audit insert can never double-email.
+ *   - Any SCA (`authentication_required`) attempt anywhere in the episode parks
+ *     the invoice for a person (never retried and never emailed a competing pay link).
+ *   - Retries enforce BOTH the originally attempted pre-surcharge base ceiling
+ *     (`maxAuthorizedChargeCents`) and surcharge-inclusive total ceiling
+ *     (`maxAuthorizedTotalCents`) independently.
+ *   - Excludes commercial Net-terms (`billByInvoiceInvoice`) from BOTH charging and
+ *     email fallback, and excludes annual-prepay / termite-renewal invoices.
+ *   - Enforces locked visit binding (`requireInvoiceScheduledServiceBinding: true`)
+ *     on visit-linked invoices and holds service-record-only invoices lacking a
+ *     direct `scheduled_service_id` for office review.
+ *   - Reuses the full canonical Stripe reconciliation fence (orphan charges, open
+ *     claimed/ambiguous attempts, and unresolved/self-superseded ambiguous payment rows).
+ *   - Counts retries from BOTH audit_log and failed payments rows (crash-safe cap);
+ *     dedupes pay-link fallback via BOTH audit_log and email_messages real columns
+ *     (`template_key`, `trigger_event_id`) without blocking soft-decline retries.
  *   - Cursor-pages past skipped invoices so permanently skipped rows never starve newer ones.
  *
  * Dark behind GATE_FAILED_CARD_SMART_RETRY=true + strict ISO-with-zone
@@ -47,7 +51,7 @@ const {
   getChargeableAutopayMethod,
   isBankMethodType,
 } = require('./autopay-eligibility');
-const { billByInvoiceInvoice, invoiceVisitId } = require('./bill-by-invoice');
+const { billByInvoiceInvoice } = require('./bill-by-invoice');
 const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
 const { invoiceRecipientFor } = require('./invoice-email');
 const payerService = require('./payer');
@@ -73,7 +77,7 @@ const SOFT_DECLINE_CODES = Object.freeze(new Set([
 ]));
 
 // Deliberately excludes `authentication_required`: an off-session SCA failure can
-// leave a requires_action PaymentIntent alive, so it stays parked for a person.
+// leave a requires_action PaymentIntent alive, so any episode containing one stays parked.
 const HARD_DECLINE_CODES = Object.freeze(new Set([
   'card_not_supported',
   'card_velocity_exceeded',
@@ -165,10 +169,21 @@ function resolveAttemptDeclineCode(attemptRow, chargeAttemptsById, chargeAttempt
 }
 
 function hasAmbiguousAttemptRow(failedRows) {
-  return failedRows.some((row) => {
-    const meta = parseJsonObject(row?.metadata);
-    return meta.ambiguous_outcome !== false;
-  });
+  return failedRows.some((row) => parseJsonObject(row?.metadata).ambiguous_outcome !== false);
+}
+
+function hasScaAttemptInEpisode(failedRows, chargeAttemptsById, chargeAttemptsByKey) {
+  return failedRows.some((row) => (
+    resolveAttemptDeclineCode(row, chargeAttemptsById, chargeAttemptsByKey) === 'authentication_required'
+  ));
+}
+
+function resolveOriginalBaseCents(firstRow) {
+  const col = firstRow?.base_amount_cents;
+  if (col != null && Number.isSafeInteger(Number(col)) && Number(col) > 0) return Number(col);
+  const metaVal = parseJsonObject(firstRow?.metadata).base_amount_cents;
+  if (metaVal != null && Number.isSafeInteger(Number(metaVal)) && Number(metaVal) > 0) return Number(metaVal);
+  return null;
 }
 
 function resolveEpisodeWindow(failedRows, createdAfter) {
@@ -180,16 +195,26 @@ function resolveEpisodeWindow(failedRows, createdAfter) {
   const latestAt = new Date(latestRow.created_at);
   if (!Number.isFinite(firstAt.getTime()) || !Number.isFinite(latestAt.getTime())) return { error: 'invalid_attempt_timestamp' };
   if (firstAt.getTime() <= createdAfter.getTime()) return { error: 'predates_cutoff' };
-  const originalAttemptTotalCents = Math.round(Number(firstRow.amount) * 100);
-  return { firstRow, latestRow, firstAt, latestAt, originalAttemptTotalCents };
+  return {
+    firstRow,
+    latestRow,
+    firstAt,
+    latestAt,
+    originalAttemptTotalCents: Math.round(Number(firstRow.amount) * 100),
+    originalBaseCents: resolveOriginalBaseCents(firstRow),
+  };
 }
 
-function evaluateRetryDue({ win, retriesDone, declineCode, invoice, now }) {
+function evaluateRetryDue({ win, retriesDone, declineCode, invoice, now, hasDeliveredFallbackEmail }) {
   if (retriesDone >= SMART_RETRY_OFFSETS_DAYS.length) {
-    return { action: 'send_pay_link', reason: 'retries_exhausted', declineCode, retriesDone, firstAt: win.firstAt };
+    if (hasDeliveredFallbackEmail) return { action: 'skip', reason: 'pay_link_already_sent' };
+    return { action: 'send_pay_link', reason: 'retries_exhausted', declineCode, retriesDone, latestAt: win.latestAt };
   }
   if (!Number.isSafeInteger(win.originalAttemptTotalCents) || win.originalAttemptTotalCents <= 0) {
     return { action: 'skip', reason: 'missing_original_attempt_amount' };
+  }
+  if (!Number.isSafeInteger(win.originalBaseCents) || win.originalBaseCents <= 0) {
+    return { action: 'skip', reason: 'missing_original_base_amount' };
   }
   const dueMs = win.firstAt.getTime() + SMART_RETRY_OFFSETS_DAYS[retriesDone] * 86400 * 1000;
   const minGapMs = win.latestAt.getTime() + MIN_RETRY_GAP_HOURS * 3600 * 1000;
@@ -199,6 +224,7 @@ function evaluateRetryDue({ win, retriesDone, declineCode, invoice, now }) {
     rung: retriesDone + 1,
     declineCode,
     dueCents: Math.round(invoiceAmountDue(invoice) * 100),
+    originalBaseCents: win.originalBaseCents,
     originalAttemptTotalCents: win.originalAttemptTotalCents,
   };
 }
@@ -210,31 +236,37 @@ function evaluateFailedInvoiceRetryState({
   chargeAttemptsById = new Map(),
   chargeAttemptsByKey = new Map(),
   hasUnresolvedFence = false,
-  hasDeliveredPayLinkEmail = false,
+  hasDeliveredFallbackEmail = false,
   createdAfter = null,
   now = new Date(),
 }) {
   if (!isInvoiceEligibleForSmartRetry(invoice)) return { action: 'skip', reason: 'invoice_not_collectible' };
   if (!failedRows.length) return { action: 'skip', reason: 'no_failed_attempts' };
   if (hasUnresolvedFence || hasAmbiguousAttemptRow(failedRows)) return { action: 'skip', reason: 'unresolved_stripe_fence' };
+  if (hasScaAttemptInEpisode(failedRows, chargeAttemptsById, chargeAttemptsByKey)) {
+    return { action: 'skip', reason: 'sca_intent_present' };
+  }
 
   const win = resolveEpisodeWindow(failedRows, createdAfter);
   if (win.error) return { action: 'skip', reason: win.error };
 
   const episodeAudits = auditRows.filter((row) => new Date(row.created_at).getTime() >= win.firstAt.getTime());
-  if (hasDeliveredPayLinkEmail || episodeAudits.some((row) => row.action === AUDIT_ACTION_PAY_LINK)) {
+  if (episodeAudits.some((row) => row.action === AUDIT_ACTION_PAY_LINK)) {
     return { action: 'skip', reason: 'pay_link_already_sent' };
   }
   const declineCode = resolveAttemptDeclineCode(win.latestRow, chargeAttemptsById, chargeAttemptsByKey);
   const declineKind = classifyFailedCardDecline(declineCode);
   if (declineKind === 'unknown') return { action: 'skip', reason: 'unknown_decline_code' };
-  if (declineKind === 'hard') return { action: 'send_pay_link', reason: 'hard_decline', declineCode, firstAt: win.firstAt };
+  if (declineKind === 'hard') {
+    if (hasDeliveredFallbackEmail) return { action: 'skip', reason: 'pay_link_already_sent' };
+    return { action: 'send_pay_link', reason: 'hard_decline', declineCode, latestAt: win.latestAt };
+  }
 
   // Count from BOTH audit rows and subsequent failed payment rows so a crash
   // after Stripe declines but before audit insert can never exceed 3 retries.
   const auditRungs = episodeAudits.filter((row) => row.action === AUDIT_ACTION_RUNG).length;
   const retriesDone = Math.max(auditRungs, Math.max(0, failedRows.length - 1));
-  return evaluateRetryDue({ win, retriesDone, declineCode, invoice, now });
+  return evaluateRetryDue({ win, retriesDone, declineCode, invoice, now, hasDeliveredFallbackEmail });
 }
 
 /**
@@ -307,25 +339,40 @@ async function recordSmartRetryAudit(database, { action, invoiceId, metadata }) 
   });
 }
 
+// Mirrors stripe.js assertNoInvoiceChargeReconciliationPending: blocks on any
+// unresolved orphan charge, open claimed/ambiguous charge attempt, OR any
+// ambiguous failed payment row (including self-superseded parked rows).
 async function hasUnresolvedInvoiceFence(database, invoiceId) {
-  const [orphan, openAttempt] = await Promise.all([
+  const [orphan, openAttempt, ambiguousPayment] = await Promise.all([
     database('stripe_orphan_charges').where({ invoice_id: invoiceId, resolved: false }).first('id'),
     database('stripe_invoice_charge_attempts')
       .where({ invoice_id: invoiceId })
       .whereIn('status', ['claimed', 'ambiguous'])
       .whereNull('resolved_at')
       .first('id'),
+    database('payments')
+      .where({ status: 'failed' })
+      .whereNull('stripe_payment_intent_id')
+      .whereRaw("metadata->>'invoice_id' = ?", [String(invoiceId)])
+      .whereRaw("COALESCE((metadata->>'ambiguous_outcome')::boolean, false) = true")
+      .where(function unresolvedAmbiguous() {
+        this.whereNull('superseded_by_payment_id')
+          .orWhereColumn('superseded_by_payment_id', 'payments.id');
+      })
+      .first('id'),
   ]);
-  return Boolean(orphan || openAttempt);
+  return Boolean(orphan || openAttempt || ambiguousPayment);
 }
 
+// Real email_messages columns only (no metadata column exists on email_messages).
+// Checked ONLY for pay-link fallback dedupe since latestAt, so ordinary earlier
+// invoice emails never cancel Day +2/+5/+9 soft-decline retries.
 async function hasInvoiceEmailDeliveredSince(database, invoiceId, sinceDate) {
   if (!invoiceId || !(sinceDate instanceof Date) || !Number.isFinite(sinceDate.getTime())) return false;
   const hit = await database('email_messages')
-    .where('template_key', 'like', 'invoice.%')
+    .where({ template_key: 'invoice.sent', trigger_event_id: `invoice_sent:${invoiceId}` })
     .whereIn('status', SENT_EMAIL_STATUSES)
     .where('created_at', '>=', sinceDate)
-    .whereRaw("(metadata->>'invoice_id' = ? OR trigger_event_id LIKE ?)", [String(invoiceId), `%${invoiceId}%`])
     .first('id');
   return Boolean(hit);
 }
@@ -339,7 +386,7 @@ async function loadInvoiceEpisodeContext(database, invoiceId) {
       .whereRaw("metadata->>'invoice_id' = ?", [String(invoiceId)])
       .whereRaw("metadata->>'source' = ?", [FAILED_CARD_SOURCE])
       .orderBy('created_at', 'asc')
-      .select('id', 'customer_id', 'payment_method_id', 'amount', 'created_at', 'metadata'),
+      .select('id', 'customer_id', 'payment_method_id', 'amount', 'base_amount_cents', 'created_at', 'metadata'),
     database('audit_log')
       .where({ resource_type: 'invoice', resource_id: invoiceId })
       .whereIn('action', [AUDIT_ACTION_RUNG, AUDIT_ACTION_PAY_LINK])
@@ -357,9 +404,9 @@ async function loadInvoiceEpisodeContext(database, invoiceId) {
     if (att.id) chargeAttemptsById.set(String(att.id), att);
     if (att.idempotency_key) chargeAttemptsByKey.set(String(att.idempotency_key), att);
   }
-  const firstAt = failedRows.length ? new Date(failedRows[0].created_at) : null;
-  const hasDeliveredPayLinkEmail = firstAt && Number.isFinite(firstAt.getTime())
-    ? await hasInvoiceEmailDeliveredSince(database, invoiceId, firstAt)
+  const latestAt = failedRows.length ? new Date(failedRows[failedRows.length - 1].created_at) : null;
+  const hasDeliveredFallbackEmail = latestAt && Number.isFinite(latestAt.getTime())
+    ? await hasInvoiceEmailDeliveredSince(database, invoiceId, latestAt)
     : false;
   return {
     invoice: prepayTerm ? { ...invoice, annual_prepay_term_id: prepayTerm.id } : invoice,
@@ -368,7 +415,7 @@ async function loadInvoiceEpisodeContext(database, invoiceId) {
     chargeAttemptsById,
     chargeAttemptsByKey,
     unresolvedFence,
-    hasDeliveredPayLinkEmail,
+    hasDeliveredFallbackEmail,
   };
 }
 
@@ -393,18 +440,20 @@ async function loadChargeableSavedCardForInvoice(database, invoice) {
   return pm;
 }
 
-async function resolveChargeVisitScope(database, invoice) {
-  const visitId = await invoiceVisitId(database, invoice);
-  // Fail closed if the invoice points at a service record whose visit cannot be resolved.
-  if (invoice.service_record_id && !visitId) return { blocked: true };
-  if (!visitId) return { blocked: false, opts: { requireSelfPayCustomerId: invoice.customer_id } };
+function resolveChargeVisitScope(invoice) {
+  // Service-record-only invoices lacking a direct scheduled_service_id cannot
+  // assert requireInvoiceScheduledServiceBinding under lock; hold for a person.
+  if (!invoice.scheduled_service_id && invoice.service_record_id) return { blocked: true };
+  if (!invoice.scheduled_service_id) {
+    return { blocked: false, opts: { requireSelfPayCustomerId: invoice.customer_id } };
+  }
   return {
     blocked: false,
     opts: {
-      requireSelfPayScheduledServiceId: visitId,
+      requireSelfPayScheduledServiceId: invoice.scheduled_service_id,
+      requireInvoiceScheduledServiceBinding: true,
       requireCompletedVisit: true,
       requirePerformedVisit: true,
-      ...(invoice.scheduled_service_id ? { requireInvoiceScheduledServiceBinding: true } : {}),
     },
   };
 }
@@ -414,7 +463,7 @@ function buildSmartRetryChargeOptions(invoice, state, visitScopeOpts) {
     customerInitiated: false,
     skipAccountCreditAutoApply: true,
     requireCardMethod: true,
-    maxAuthorizedChargeCents: Math.min(state.dueCents, state.originalAttemptTotalCents),
+    maxAuthorizedChargeCents: Math.min(state.dueCents, state.originalBaseCents),
     maxAuthorizedTotalCents: state.originalAttemptTotalCents,
     requireAutopayForCustomerId: invoice.customer_id,
     ...visitScopeOpts,
@@ -433,10 +482,10 @@ function didChargeAttemptReachStripe(err) {
 }
 
 async function executeSmartCardRetry({ database, invoice, state, chargeSavedCard, results }) {
+  const visitScope = resolveChargeVisitScope(invoice);
+  if (visitScope.blocked) { results.skipped += 1; return false; }
   const pm = await loadChargeableSavedCardForInvoice(database, invoice);
   if (!pm) { results.skipped += 1; return false; }
-  const visitScope = await resolveChargeVisitScope(database, invoice);
-  if (visitScope.blocked) { results.skipped += 1; return false; }
   try {
     const paid = await chargeSavedCard(invoice.id, pm.id, buildSmartRetryChargeOptions(invoice, state, visitScope.opts));
     await recordSmartRetryAudit(database, {
@@ -468,10 +517,13 @@ async function executeSmartCardRetry({ database, invoice, state, chargeSavedCard
   }
 }
 
-function buildPayLinkOwnerVerifier(firstAt) {
+function buildPayLinkOwnerVerifier(latestAt) {
   return async (claimedInvoice, trx) => {
     if (!isInvoiceEligibleForSmartRetry(claimedInvoice, { allowSendingStatus: true })) {
       return 'Invoice is no longer collectible — pay-link email cancelled.';
+    }
+    if (!claimedInvoice.scheduled_service_id && claimedInvoice.service_record_id) {
+      return 'Service-record-only invoice requires office review — pay-link email cancelled.';
     }
     if (await hasUnresolvedInvoiceFence(trx, claimedInvoice.id)) {
       return 'Invoice has an unresolved Stripe attempt — pay-link email cancelled.';
@@ -479,11 +531,13 @@ function buildPayLinkOwnerVerifier(firstAt) {
     if (await hasActivePlanOrStoppedDunning(trx, claimedInvoice.id)) {
       return 'Invoice has an active payment plan or stopped dunning — pay-link email cancelled.';
     }
-    const visitId = await invoiceVisitId(trx, claimedInvoice);
+    if (await billByInvoiceInvoice(trx, claimedInvoice)) {
+      return 'Commercial Net-terms invoice stays on its agreement terms — pay-link email cancelled.';
+    }
     const payer = await payerService.resolveForInvoice({
       database: trx,
       customerId: claimedInvoice.customer_id,
-      scheduledServiceId: visitId || null,
+      scheduledServiceId: claimedInvoice.scheduled_service_id || null,
       throwOnError: true,
     });
     if (payer?.payerId) return 'Invoice resolves to a third-party payer — pay-link email cancelled.';
@@ -493,7 +547,7 @@ function buildPayLinkOwnerVerifier(firstAt) {
       trx('audit_log')
         .where({ resource_type: 'invoice', resource_id: claimedInvoice.id, action: AUDIT_ACTION_PAY_LINK })
         .first('id'),
-      hasInvoiceEmailDeliveredSince(trx, claimedInvoice.id, firstAt),
+      hasInvoiceEmailDeliveredSince(trx, claimedInvoice.id, latestAt),
     ]);
     if (priorLink || priorEmail) return 'Pay-link fallback email was already sent for this invoice.';
     return null;
@@ -502,20 +556,21 @@ function buildPayLinkOwnerVerifier(firstAt) {
 
 async function preflightPayLinkEmail(database, invoice) {
   try {
-    const visitId = await invoiceVisitId(database, invoice);
-    const [hold, blocked, payer, customer, prefs] = await Promise.all([
+    if (!invoice.scheduled_service_id && invoice.service_record_id) return false;
+    const [hold, blocked, netTerms, payer, customer, prefs] = await Promise.all([
       messagingHeldByCollectionHold(invoice.customer_id, database),
       hasActivePlanOrStoppedDunning(database, invoice.id),
+      billByInvoiceInvoice(database, invoice),
       payerService.resolveForInvoice({
         database,
         customerId: invoice.customer_id,
-        scheduledServiceId: visitId || null,
+        scheduledServiceId: invoice.scheduled_service_id || null,
         throwOnError: true,
       }),
       database('customers').where({ id: invoice.customer_id }).whereNull('deleted_at').first(),
       database('notification_prefs').where({ customer_id: invoice.customer_id }).first(),
     ]);
-    if (hold?.held || blocked || payer?.payerId || !customer) return false;
+    if (hold?.held || blocked || netTerms || payer?.payerId || !customer) return false;
     const { recipient } = invoiceRecipientFor(customer, prefs || {}, null);
     return Boolean(recipient?.email && SIMPLE_EMAIL_RE.test(String(recipient.email).trim()));
   } catch (err) {
@@ -540,7 +595,7 @@ async function executePayLinkEmailFallback({ database, invoice, state, sendInvoi
       expectedVersion: {
         updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : null,
         digest: approvedInvoiceVersionDigest(invoice),
-        verifyOwner: buildPayLinkOwnerVerifier(state.firstAt),
+        verifyOwner: buildPayLinkOwnerVerifier(state.latestAt),
       },
       refusalOnly: true,
     });
