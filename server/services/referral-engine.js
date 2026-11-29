@@ -11,13 +11,8 @@ const { postCreditMovement, round2 } = require('./customer-credit');
 const { toE164, isLikelyE164, phoneMatchDigits } = require('../utils/phone');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { promoterPhoneInUseError } = require('./referral-errors');
-const featureGates = require('../config/feature-gates');
-const { isEnabled } = featureGates;
+const { isEnabled, referralCreditNoticesLive } = require('../config/feature-gates');
 const step2 = require('./referral-step2');
-
-const creditNoticesLive = () => (typeof featureGates.referralCreditNoticesLive === 'function'
-  ? featureGates.referralCreditNoticesLive()
-  : process.env.GATE_REFERRAL_CREDIT_NOTICES === 'true');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -906,7 +901,7 @@ async function sendDueReferralRewardEmails({ now = new Date() } = {}) {
       .filter(({ dollars }) => dollars > 0),
     ...immediate.map((row) => ({ row, at: row.converted_at, dollars: Number(row.referrer_reward_amount), destination: 'referral_balance' })),
   ];
-  const noticesOn = creditNoticesLive();
+  const noticesOn = referralCreditNoticesLive();
   let attempted = 0;
   let memberPushes = 0;
   for (const { row, at, dollars, destination } of due) {
