@@ -281,11 +281,80 @@ async function draftPendingInbound({
   });
 }
 
+function postVisitSilenceRefusal() {
+  const base = silenceRefusal();
+  if (base) return base;
+  if (gates().smsPostVisitRedraftLive?.() === true) return 'live_post_visit_redraft_on';
+  return null;
+}
+
+async function draftPostVisitBatch(candidates, { dbi, draftRevision }, max, result) {
+  for (const candidate of candidates) {
+    if (result.drafted + result.failed >= max) break;
+    const refusal = postVisitSilenceRefusal();
+    if (refusal) {
+      result.stopped = refusal;
+      logger.warn(`[sms-late] post-visit run stopped: ${refusal}`);
+      break;
+    }
+    try {
+      const out = await draftRevision({ candidate, dbh: dbi });
+      if (out?.drafted) {
+        result.drafted += 1;
+        logger.info(`[sms-late] post-visit redrafted sms_log=${candidate.smsLogId} draft=${out.draftId}`);
+      } else if (out?.skipped) {
+        result.skipped += 1;
+        bump(result.skippedReasons, out.skipped);
+      } else {
+        result.failed += 1;
+        logger.warn(`[sms-late] no post-visit draft stored for sms_log=${candidate.smsLogId}`);
+      }
+    } catch (err) {
+      result.failed += 1;
+      logger.warn(`[sms-late] post-visit redraft threw for sms_log=${candidate.smsLogId}: ${errorCode(err)}`);
+    }
+  }
+}
+
+/**
+ * Draft silent same-day post-visit close-out revisions on this Mac's Max plan ($0) for unanswered
+ * inbound texts whose original draft predated a completed visit's service record. Isolated from
+ * nightly judging and shadow score totals via `draft_trigger = 'post_visit_closeout'`.
+ */
+async function draftPendingPostVisitRevisions({
+  limit = 5, visitDateET, dbi = db, now = new Date(), findCandidates, draftRevision,
+} = {}) {
+  const refused = postVisitSilenceRefusal();
+  if (refused) {
+    logger.warn(`[sms-late] post-visit refused: ${refused}`);
+    return { refused };
+  }
+  const max = clampInt(limit, 5, 1, MAX_LIMIT);
+  const targetDay = visitDateET || require('../utils/datetime-et').etDateString(now);
+  const postVisit = require('./sms-post-visit-redraft');
+  const finder = findCandidates || ((dbh, opts) => postVisit.findPostVisitRedraftCandidates(dbh, opts));
+  const drafter = draftRevision || ((opts) => postVisit.draftMacPostVisitRevision(opts));
+
+  return withRunLock(dbi, async () => {
+    const candidates = await finder(dbi, { visitDateET: targetDay, limit: max });
+    const result = { drafted: 0, skipped: 0, failed: 0, examined: candidates.length, skippedReasons: {} };
+    const { blocked } = await runWithoutPaidCalls(() => draftPostVisitBatch(candidates, { dbi, draftRevision: drafter }, max, result));
+    if (Object.keys(blocked).length) {
+      result.blockedExternal = blocked;
+      logger.warn(`[sms-late] post-visit external calls refused: ${Object.entries(blocked).map(([h, n]) => `${h}=${n}`).join(',')}`);
+    }
+    return result;
+  });
+}
+
 module.exports = {
   draftPendingInbound,
+  draftPendingPostVisitRevisions,
   silenceRefusal,
+  postVisitSilenceRefusal,
   isAiNumber,
   SOURCE,
+  POST_VISIT_SOURCE: 'mac_late_post_visit',
   PREHANDLED_INBOUND_TYPES,
   _internals: { candidateQuery, eligibility, draftableLineLast10s, RUN_LOCK_KEY },
 };

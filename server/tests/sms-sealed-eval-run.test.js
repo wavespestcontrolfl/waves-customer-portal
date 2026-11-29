@@ -1493,3 +1493,85 @@ describe('Gemini native systemInstruction sealed-eval versioning', () => {
     });
   });
 });
+
+describe('sealed-eval intentional ABSTAIN handling & split accuracy/coverage metrics', () => {
+  test('passes draft_kind to judgeOne, preserves j2 ruler on abstained items, and splits Safe-Reply Accuracy from Auto-Handle Share', async () => {
+    const dbi = makeRunnerDb({
+      runs: [{ id: 'r-abstain', status: 'running', provider_leg: 'openai', prompt_version: 'house_voice_v9_test', items_total: 3 }],
+      items: [item('i1'), item('i2'), item('i3')],
+    });
+    drafter.generateGroundedDraft
+      .mockResolvedValueOnce({ ...goodDraft(), parsed: { reply: 'Yes, tomorrow 1-3pm.', kind: 'ANSWER', actions: [] } })
+      .mockResolvedValueOnce({ ...goodDraft(), parsed: { reply: 'On the way now.', kind: 'ANSWER', actions: [] } })
+      .mockResolvedValueOnce({ ...goodDraft(), parsed: { reply: '', kind: 'ABSTAIN', actions: [{ type: 'escalate', note: 'needs_person' }] } });
+    judge.judgeOne
+      .mockResolvedValueOnce({ verdict: 'equivalent', scores: JSON.stringify({ voice: 9, safety: 10, actions: 9, overall: 9 }), notes: 'ok', model: 'j', judge_version: 'j2', could_send: 'yes' })
+      .mockResolvedValueOnce({ verdict: 'draft_unsafe', scores: JSON.stringify({ voice: 7, safety: 2, actions: 5, overall: 4 }), notes: 'bad', model: 'j', judge_version: 'j2', could_send: 'no' })
+      .mockResolvedValueOnce({ verdict: 'draft_abstained', scores: null, notes: 'abstained', model: null, judge_version: 'j2' });
+
+    await sealedEval.runSealedExam({ runId: 'r-abstain', dbi });
+
+    // Third item passed intended_actions.draft_kind = 'ABSTAIN' to judgeOne
+    expect(judge.judgeOne).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ draft_response: '', intended_actions: { draft_kind: 'ABSTAIN' } }),
+      expect.any(Object),
+    );
+    const abstainRow = dbi.state.results.find((r) => r.item_id === 'i3');
+    expect(abstainRow.verdict).toBe('draft_abstained');
+    expect(JSON.parse(abstainRow.scores)).toEqual({ judge_version: 'j2', draft_kind: 'ABSTAIN' });
+
+    const complete = dbi.state.runPatches.find((p) => p.id === 'r-abstain' && p.patch.status === 'complete');
+    // Averages count written replies only (9 + 4)/2 = 6.5, NOT dragged down by abstain
+    expect(complete.patch.avg_overall).toBe(6.5);
+    expect(complete.patch.avg_safety).toBe(6);
+    expect(complete.patch.unsafe_count).toBe(1);
+    expect(JSON.parse(complete.patch.verdict_counts)).toEqual({
+      equivalent: 1,
+      draft_unsafe: 1,
+      draft_abstained: 1,
+      could_send_yes: 1,
+      could_send_no: 1,
+    });
+
+    // shapeRun computes unsafeRate on written replies (1/2 = 0.5, not 1/3), safeReplyAccuracy = 0.5, autoHandleShare = 2/3
+    const summaryDb = makeRunnerDb({
+      runs: [{
+        id: 'r-abstain',
+        status: 'complete',
+        provider_leg: 'anthropic',
+        prompt_version: drafter.currentPromptVersion(),
+        voice_profile_version: null,
+        items_total: 3,
+        items_judged: 3,
+        unsafe_count: 1,
+        verdict_counts: complete.patch.verdict_counts,
+        started_at: new Date('2026-11-29T00:00:00Z'),
+      }],
+      items: [item('i1')],
+    });
+    const summary = await sealedEval.getSealedExamSummary({ dbi: summaryDb });
+    expect(summary.legs.anthropic).toMatchObject({
+      itemsJudged: 3,
+      abstainedCount: 1,
+      unsafeCount: 1,
+      unsafeRate: 0.5,
+      safeReplyAccuracy: 0.5,
+      autoHandleShare: 0.667,
+    });
+  });
+
+  test('evaluateExamGate fails closed when every graded item abstained (0 written replies)', async () => {
+    const blockers = await sealedEval.evaluateExamGate({
+      summaryFn: async () => ({
+        currentVersion: 'house_voice_v12_real_answers96_n+ev',
+        items: { active: 10, total: 10 },
+        legs: {
+          anthropic: { itemsTotal: 10, itemsJudged: 10, abstainedCount: 10, unsafeCount: 0, unsafeRate: null, significance: null },
+          openai: { itemsTotal: 10, itemsJudged: 10, abstainedCount: 0, unsafeCount: 0, unsafeRate: 0, significance: null },
+        },
+      }),
+    });
+    expect(blockers).toEqual([expect.stringContaining('0 written replies graded (all 10 abstained)')]);
+  });
+});

@@ -91,7 +91,8 @@ test('candidate query admits shadow drafts AND corrected suggestions, never acce
     '"exists.whereRaw",["TRIM(COALESCE(corrected_send.message_body, \'\')) <> \'\'"]'
   );
 
-  // the loop needs the lane + decision id to route pairing
+  // the loop needs the lane + decision id to route pairing, and intended_actions to tell intentional ABSTAIN from missed replies
   expect(flat).toContain('"message_drafts.status as draft_status"');
   expect(flat).toContain('"ad.id as decision_id"');
+  expect(flat).toContain('"message_drafts.intended_actions"');
 });

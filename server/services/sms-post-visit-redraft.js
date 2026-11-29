@@ -31,6 +31,7 @@ const { loadPendingSmsConversations } = require('./sms-pending-conversations');
 
 const INBOUND_TRIGGER = 'inbound';
 const POST_VISIT_TRIGGER = 'post_visit_closeout';
+const MAC_POST_VISIT_SOURCE = 'mac_late_post_visit';
 const HOUSE_VOICE_DRAFTER = 'house_voice';
 const AUTOMATED_REPLY_TYPES = ['ai_autosent', 'ai_gratitude'];
 const DEFAULT_LOCK_RETRY_MS = 150;
@@ -233,7 +234,7 @@ async function loadUniquelyOwnedActiveCustomer(dbh, fromPhone, expectedCustomerI
 }
 
 async function generateClaimedRevision({
-  dbh, customerId, eligible, serviceRecordId, dayStart, draftFn, checkLiveAnswer, loadPendingFn,
+  dbh, customerId, eligible, serviceRecordId, dayStart, draftFn, checkLiveAnswer, loadPendingFn, source = null,
 }) {
   const already = await dbh('message_drafts')
     .where({ sms_log_id: eligible.smsLogId, draft_trigger: POST_VISIT_TRIGGER })
@@ -285,6 +286,7 @@ async function generateClaimedRevision({
     serviceRecordId: serviceRecordId || null,
     liveEta: false,
     skipAutoSend: true,
+    ...(source ? { source } : {}),
   });
   return { drafted: Boolean(draftId), draftId: draftId || null, supersedesDraftId: eligible.priorDraftId };
 }
@@ -374,9 +376,47 @@ function triggerOnVisitComplete({ isBackfillCompletion, isIncompleteVisit, visit
   });
 }
 
+/**
+ * Mac Max-plan ($0) post-visit revision runner for a single discovered candidate.
+ * Refuses when live Railway post-visit redrafting (`GATE_SMS_POST_VISIT_REDRAFT`) is ON so the
+ * Mac job and live hook never race. Reuses the exact same lock, ownership check, pending-thread
+ * verification, and shadow-only draft contract as `draftPostVisitRevisionIfEligible`.
+ */
+async function draftMacPostVisitRevision({
+  candidate, dbh = db, gates, draftFn, lockFn, sleepFn, threadHasLiveAnswerFn, loadPendingFn,
+} = {}) {
+  if (!candidate || !candidate.customerId || !candidate.smsLogId) return { skipped: 'invalid_candidate' };
+  const featureGates = gates || require('../config/feature-gates');
+  if (featureGates.smsPostVisitRedraftLive?.() === true) return { skipped: 'live_post_visit_redraft_on' };
+  const dayStart = candidate.window?.start || etDayBounds().start;
+  try {
+    return await runWithCapacityRetries(
+      lockFn || runExclusive,
+      `sms-post-visit-redraft:${candidate.smsLogId}`,
+      () => generateClaimedRevision({
+        dbh,
+        customerId: candidate.customerId,
+        eligible: candidate,
+        serviceRecordId: candidate.serviceRecordId || null,
+        dayStart,
+        draftFn,
+        checkLiveAnswer: threadHasLiveAnswerFn,
+        loadPendingFn,
+        source: MAC_POST_VISIT_SOURCE,
+      }),
+      { sleepFn },
+    );
+  } catch (err) {
+    if (err?.code === '23505') return { skipped: 'already_revised' };
+    logger.warn(`[sms-post-visit-redraft] mac revision failed for sms_log=${candidate.smsLogId}: ${err?.code || err?.name || 'error'}`);
+    return { skipped: 'error' };
+  }
+}
+
 module.exports = {
   INBOUND_TRIGGER,
   POST_VISIT_TRIGGER,
+  MAC_POST_VISIT_SOURCE,
   HOUSE_VOICE_DRAFTER,
   etDayBounds,
   lastTenPhone,
@@ -384,5 +424,6 @@ module.exports = {
   findEligibleInboundForPostVisitRedraft,
   findPostVisitRedraftCandidates,
   draftPostVisitRevisionIfEligible,
+  draftMacPostVisitRevision,
   triggerOnVisitComplete,
 };

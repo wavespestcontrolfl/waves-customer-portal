@@ -428,3 +428,65 @@ describe('logging', () => {
     expect(lines.join('\n')).toContain('22P02');
   });
 });
+
+describe('draftPendingPostVisitRevisions ($0 Mac close-out redrafts)', () => {
+  const { draftPendingPostVisitRevisions } = lateDrafter;
+  const candidate = (id = 'sms-pv-1') => ({
+    customerId: 'cust-1',
+    serviceRecordId: 'rec-1',
+    smsLogId: id,
+    fromPhone: '+19415550101',
+    inboundMessage: `${BODY_MARKER} Did you spray the yard?`,
+    inboundAt: new Date('2026-11-01T14:00:00Z'),
+    priorDraftId: 'draft-0',
+    intent: { intent: 'GENERAL', confidence: 0.8 },
+    schedulingIntent: false,
+    hasMedia: false,
+    window: { start: new Date('2026-11-01T04:00:00Z'), end: new Date('2026-11-02T04:00:00Z') },
+  });
+
+  test('refuses when silence guard fails or live post-visit redraft gate is enabled', async () => {
+    featureGates.gates.smsSuggestMode = true;
+    const findCandidates = jest.fn();
+    expect(await draftPendingPostVisitRevisions({ dbi: fakeDbi(), now: NOW, findCandidates })).toEqual({ refused: 'suggest_mode_on' });
+    expect(findCandidates).not.toHaveBeenCalled();
+
+    featureGates.gates.smsSuggestMode = false;
+    const spy = jest.spyOn(featureGates, 'smsPostVisitRedraftLive').mockReturnValue(true);
+    try {
+      expect(await draftPendingPostVisitRevisions({ dbi: fakeDbi(), now: NOW, findCandidates })).toEqual({ refused: 'live_post_visit_redraft_on' });
+      expect(findCandidates).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('drafts candidates under lock + egress guard, tracks skips/failures, and logs IDs only', async () => {
+    const findCandidates = jest.fn(async () => [candidate('sms-pv-1'), candidate('sms-pv-2'), candidate('sms-pv-3')]);
+    const draftRevision = jest.fn()
+      .mockResolvedValueOnce({ drafted: true, draftId: 'draft-pv-1' })
+      .mockResolvedValueOnce({ skipped: 'answered_before_lock' })
+      .mockRejectedValueOnce(Object.assign(new Error(`boom ${BODY_MARKER} +19415550101`), { code: '57014' }));
+    const res = await draftPendingPostVisitRevisions({
+      dbi: fakeDbi(),
+      now: NOW,
+      limit: 5,
+      findCandidates,
+      draftRevision,
+    });
+    expect(findCandidates).toHaveBeenCalledWith(expect.any(Function), { visitDateET: '2026-11-01', limit: 5 });
+    expect(res).toEqual({
+      drafted: 1,
+      skipped: 1,
+      failed: 1,
+      examined: 3,
+      skippedReasons: { answered_before_lock: 1 },
+    });
+    const lines = [...logger.info.mock.calls, ...logger.warn.mock.calls, ...logger.error.mock.calls].map((c) => c.join(' '));
+    for (const line of lines) {
+      expect(line).not.toContain(BODY_MARKER);
+      expect(line).not.toContain('9415550101');
+    }
+    expect(lines.join('\n')).toContain('57014');
+  });
+});
