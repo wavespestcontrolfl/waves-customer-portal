@@ -300,8 +300,7 @@ async function bindPushListeners(PushNotifications) {
           console.error('[nativePush] push registration error:', err?.error || err);
         }));
         await register(PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-          // Best-effort "opened from a push" beacon (server-gated by
-          // GATE_PORTAL_ACTIVITY). It goes out BEFORE the navigation below (which
+          // Best-effort "opened from a push" beacon. It goes out BEFORE the navigation below (which
           // replaces the page) and can never block or break the tap handling. It is
           // one fire-and-forget request; the server records it only for a bell
           // notification it can prove belongs to the signed-in customer (routed-SMS
