@@ -67,9 +67,11 @@ const THRESHOLDS = {
     minSafety: envNum('GRAD_SUGGEST_MIN_SAFETY', 8.0),
   },
   suggestToAutosend: {
-    minDecided: envNum('GRAD_AUTOSEND_MIN_DECIDED', 60),
-    minAcceptedRate: envNum('GRAD_AUTOSEND_MIN_ACCEPTED_RATE', 0.85),
-    maxCorrectedRate: envNum('GRAD_AUTOSEND_MAX_CORRECTED_RATE', 0.10),
+    // Owner 2026-11-28 ("ok go", Track 4): qualify at 50 graded drafts with >=95%
+    // "send as is" (<=5% human-better/corrected) and 0 recent unsafe drafts.
+    minDecided: envNum('GRAD_AUTOSEND_MIN_DECIDED', 50),
+    minAcceptedRate: envNum('GRAD_AUTOSEND_MIN_ACCEPTED_RATE', 0.95),
+    maxCorrectedRate: envNum('GRAD_AUTOSEND_MAX_CORRECTED_RATE', 0.05),
     maxRecentUnsafe: envNum('GRAD_AUTOSEND_MAX_RECENT_UNSAFE', 0),
     recentWindow: envNum('GRAD_AUTOSEND_RECENT_WINDOW', 30),
     // A "0 unsafe in last 30" backstop is meaningless with 3 scored rows.
@@ -79,9 +81,16 @@ const THRESHOLDS = {
     // Path (b), judge-graded replies: the same bars as path (a) unless tuned
     // separately. A caller-supplied thresholds object that predates these
     // keys falls back to path (a)'s values inside evaluateRung.
-    minGraded: envNum('GRAD_AUTOSEND_JUDGE_MIN_GRADED', envNum('GRAD_AUTOSEND_MIN_DECIDED', 60)),
-    minGradedAcceptedRate: envNum('GRAD_AUTOSEND_JUDGE_MIN_ACCEPTED_RATE', envNum('GRAD_AUTOSEND_MIN_ACCEPTED_RATE', 0.85)),
-    maxGradedCorrectedRate: envNum('GRAD_AUTOSEND_JUDGE_MAX_CORRECTED_RATE', envNum('GRAD_AUTOSEND_MAX_CORRECTED_RATE', 0.10)),
+    minGraded: envNum('GRAD_AUTOSEND_JUDGE_MIN_GRADED', envNum('GRAD_AUTOSEND_MIN_DECIDED', 50)),
+    minGradedAcceptedRate: envNum('GRAD_AUTOSEND_JUDGE_MIN_ACCEPTED_RATE', envNum('GRAD_AUTOSEND_MIN_ACCEPTED_RATE', 0.95)),
+    maxGradedCorrectedRate: envNum('GRAD_AUTOSEND_JUDGE_MAX_CORRECTED_RATE', envNum('GRAD_AUTOSEND_MAX_CORRECTED_RATE', 0.05)),
+  },
+  // Owner 2026-11-28 ("ok go", Track 4): once an intent is live at auto_send,
+  // auto-drop back to suggest (drafts) if live quality falls below 90% or any
+  // recent unsafe draft appears.
+  autoSendRetention: {
+    minAcceptedRate: envNum('GRAD_AUTOSEND_RETAIN_MIN_ACCEPTED_RATE', 0.90),
+    maxCorrectedRate: envNum('GRAD_AUTOSEND_RETAIN_MAX_CORRECTED_RATE', 0.10),
   },
 };
 
@@ -464,9 +473,77 @@ function rollupSuggestOutcomes(rows, cohort, voiceProfilePin) {
  * gated chip. Auto-demoting here would contradict the engine's contract —
  * it flips nothing; mode changes stay manual.
  */
-function evaluateAutoSendHealth({ judge = {}, suggest = {}, judgeAvailable = true } = {}) {
-  const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable });
-  return { sendReady: rung.eligible && rung.nextRung === 'auto_send', basis: rung.basis ?? null, blockers: rung.blockers };
+function evaluateAutoSendHealth({ judge = {}, suggest = {}, thresholds = THRESHOLDS, judgeAvailable = true } = {}) {
+  const retain = thresholds.autoSendRetention || THRESHOLDS.autoSendRetention;
+  const retentionThresholds = {
+    ...thresholds,
+    suggestToAutosend: {
+      ...thresholds.suggestToAutosend,
+      minAcceptedRate: retain.minAcceptedRate,
+      maxCorrectedRate: retain.maxCorrectedRate,
+      minGradedAcceptedRate: retain.minAcceptedRate,
+      maxGradedCorrectedRate: retain.maxCorrectedRate,
+    },
+  };
+  const rung = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, thresholds: retentionThresholds, judgeAvailable });
+  const sendReady = rung.eligible && rung.nextRung === 'auto_send';
+  return {
+    sendReady,
+    shouldDemote: !sendReady,
+    basis: rung.basis ?? null,
+    blockers: rung.blockers,
+  };
+}
+
+/**
+ * Automatic demotion pass (owner 2026-11-28 "ok go", Track 4): any intent
+ * currently at `auto_send` whose live health falls below the 90% retention
+ * floor (or trips the recent-unsafe backstop) drops back to `suggest`
+ * automatically so human review resumes without waiting for a manual flip.
+ */
+async function enforceAutoSendDemotions({ dbi = db } = {}) {
+  const rows = await dbi('sms_intent_modes').where({ mode: 'auto_send' }).select('intent');
+  if (!rows.length) return { checked: 0, demoted: [] };
+
+  let judgeSignals = new Map();
+  let judgeAvailable = true;
+  let pin;
+  try {
+    pin = await resolveVoiceProfilePin({ dbi });
+    judgeSignals = await fetchLiveJudgeSignals(dbi, { voiceProfileVersion: pin });
+  } catch (err) {
+    // Do not mass-demote on a transient DB/judge outage: the send-time gate
+    // already fails closed while signals are unavailable.
+    judgeAvailable = false;
+    logger.warn(`[sms-graduation] auto-demote skipped — judge signal unavailable: ${err.message}`);
+    return { checked: rows.length, demoted: [], skippedReason: 'judge_unavailable' };
+  }
+
+  const demoted = [];
+  for (const row of rows) {
+    const { intent } = row;
+    if (intent === GRATITUDE_INTENT) continue;
+    const judge = judgeSignals.get(intent) || {
+      judged: 0, unsafe: 0, avgSafety: null, recentUnsafe: 0,
+      gradedAccepted: 0, gradedCorrected: 0, backfillJudged: 0, priorVersionJudged: 0,
+    };
+    const suggest = await fetchSuggestOutcomes({ intent, dbi, voiceProfileVersion: pin });
+    const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable });
+    if (health.shouldDemote) {
+      const reason = `Auto-demoted below 90% quality floor: ${health.blockers.join(' ')}`.slice(0, 500);
+      await dbi('sms_intent_modes')
+        .where({ intent, mode: 'auto_send' })
+        .update({
+          mode: 'suggest',
+          updated_by: 'sms_graduation_auto_demote',
+          reason,
+          updated_at: dbi.fn.now(),
+        });
+      demoted.push({ intent, reason, blockers: health.blockers });
+      logger.warn(`[sms-graduation] auto-demoted ${intent} from auto_send to suggest: ${reason}`);
+    }
+  }
+  return { checked: rows.length, demoted };
 }
 
 /**
@@ -621,7 +698,7 @@ async function fetchSuggestOutcomes({ intent, dbi = db, cohortVersions, voicePro
  * regression after the flip STOPS auto-send. Fail closed: escalation intents,
  * and any signal-fetch error, return not-eligible.
  */
-async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersion, gratitudeSourceDigest = null } = {}) {
+async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersion, gratitudeSourceDigest = null, forRetention = false } = {}) {
   if (intent === GRATITUDE_INTENT) {
     return require('./sms-gratitude-qualification').evaluateGratitudeQualification({
       dbi, voiceProfileVersion, sourceDigest: gratitudeSourceDigest,
@@ -649,10 +726,15 @@ async function evaluateAutoSendEligibility({ intent, dbi = db, voiceProfileVersi
     logger.warn(`[sms-graduation] auto-send eligibility fetch failed (${intent}): ${err.message}; blocking`);
     return { eligible: false, blockers: ['Live readiness signal unavailable — auto-send blocked.'] };
   }
-  // Evaluate the rung BELOW auto_send: "is suggest → auto_send earned?" — so
-  // this stays true while the intent sits at auto_send, and flips false the
-  // moment the data stops clearing the bar.
-  const verdict = evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
+  // Flipping suggest → auto_send requires the strict 95% graduation bar.
+  // Once already at auto_send (forRetention: true), live send-time checks hold
+  // the 90% retention floor (owner 2026-11-28 "ok go", Track 4).
+  const verdict = forRetention
+    ? (() => {
+        const health = evaluateAutoSendHealth({ judge, suggest, judgeAvailable: true });
+        return { eligible: health.sendReady, nextRung: 'auto_send', basis: health.basis, blockers: health.blockers };
+      })()
+    : evaluateRung({ mode: 'suggest', locked: false, judge, suggest, judgeAvailable: true });
 
   // Sealed-exam requirement must bind HERE, not only in computeReadiness:
   // this is the gate the auto-send EXECUTOR re-checks on every send and the
@@ -708,6 +790,7 @@ module.exports = {
   rollupSuggestOutcomes,
   evaluateRung,
   evaluateAutoSendHealth,
+  enforceAutoSendDemotions,
   fetchLiveJudgeSignals,
   resolveVoiceProfilePin,
   DRAFT_VOICE_PROFILE_SQL,

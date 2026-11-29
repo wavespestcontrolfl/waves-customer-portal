@@ -2,7 +2,7 @@
  * SMS graduation readiness engine — pure-logic coverage (no DB, no LLM).
  * Guards the Phase E gate: an intent graduates only when the data earns it.
  */
-const { evaluateRung, evaluateAutoSendHealth, resolveCohortVersions, THRESHOLDS, LADDER } = require('../services/sms-graduation');
+const { evaluateRung, evaluateAutoSendHealth, enforceAutoSendDemotions, resolveCohortVersions, THRESHOLDS, LADDER } = require('../services/sms-graduation');
 
 // Fixed thresholds so the tests don't drift with env overrides.
 const T = {
@@ -313,5 +313,60 @@ describe('active auto-send health (Codex P1: UI must mirror the send-time gate)'
   test('judge signal unavailable is not send-ready (fail closed)', () => {
     const h = evaluateAutoSendHealth({ suggest: good, judge: {}, judgeAvailable: false });
     expect(h.sendReady).toBe(false);
+    expect(h.shouldDemote).toBe(true);
+  });
+
+  test('owner 2026-11-28 Track 4 defaults: 50 graded at 95% to graduate, auto-demote below 90%', () => {
+    expect(THRESHOLDS.suggestToAutosend.minDecided).toBe(50);
+    expect(THRESHOLDS.suggestToAutosend.minAcceptedRate).toBe(0.95);
+    expect(THRESHOLDS.suggestToAutosend.maxCorrectedRate).toBe(0.05);
+    expect(THRESHOLDS.suggestToAutosend.minGraded).toBe(50);
+    expect(THRESHOLDS.suggestToAutosend.minGradedAcceptedRate).toBe(0.95);
+    expect(THRESHOLDS.autoSendRetention.minAcceptedRate).toBe(0.90);
+    expect(THRESHOLDS.autoSendRetention.maxCorrectedRate).toBe(0.10);
+
+    const noHuman = { accepted: 0, corrected: 0, ignored: 0 };
+    // 46/50 = 92% does NOT graduate (needs 95%), but DOES stay live once graduated (>=90%)
+    const grad92 = evaluateRung({ mode: 'suggest', suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 46, gradedCorrected: 4 } });
+    expect(grad92.eligible).toBe(false);
+    const health92 = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 46, gradedCorrected: 4 } });
+    expect(health92.sendReady).toBe(true);
+    expect(health92.shouldDemote).toBe(false);
+
+    // 48/50 = 96% DOES graduate
+    const grad96 = evaluateRung({ mode: 'suggest', suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 48, gradedCorrected: 2 } });
+    expect(grad96.eligible).toBe(true);
+
+    // 44/50 = 88% falls below 90% and flags shouldDemote
+    const health88 = evaluateAutoSendHealth({ suggest: noHuman, judge: { recentUnsafe: 0, judged: 50, gradedAccepted: 44, gradedCorrected: 6 } });
+    expect(health88.sendReady).toBe(false);
+    expect(health88.shouldDemote).toBe(true);
+  });
+
+  test('enforceAutoSendDemotions drops failing auto_send intents back to suggest', async () => {
+    const updates = [];
+    const makeChain = (table) => {
+      const t = typeof table === 'string' ? table : Object.values(table || {})[0];
+      const chain = new Proxy({}, {
+        get(_, prop) {
+          if (prop === 'first') return async () => (t === 'voice_profiles' ? { version: 1 } : null);
+          if (prop === 'update') return async (patch) => { updates.push(patch); return 1; };
+          if (prop === 'then') return (resolve) => Promise.resolve(t === 'sms_intent_modes' ? [{ intent: 'GENERAL' }] : []).then(resolve);
+          return () => chain;
+        },
+      });
+      return chain;
+    };
+    const fakeDbi = Object.assign((table) => makeChain(table), {
+      with: () => makeChain('cte'),
+      raw: () => ({}),
+      fn: { now: () => 'NOW()' },
+    });
+
+    const res = await enforceAutoSendDemotions({ dbi: fakeDbi });
+    expect(res.checked).toBe(1);
+    expect(res.demoted).toHaveLength(1);
+    expect(res.demoted[0].intent).toBe('GENERAL');
+    expect(updates[0]).toMatchObject({ mode: 'suggest', updated_by: 'sms_graduation_auto_demote' });
   });
 });

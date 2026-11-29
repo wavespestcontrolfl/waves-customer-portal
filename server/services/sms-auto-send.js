@@ -740,11 +740,13 @@ async function autoSendReadiness(params, gratitudeLane) {
   const contentBlock = replyContentReadinessBlock(params, gratitudeLane);
   if (contentBlock) return contentBlock;
 
-  // (4) Server-enforced graduation eligibility — re-checked live every send.
+  // (4) Server-enforced graduation eligibility — re-checked live every send
+  // against the 90% retention floor once already at auto_send.
   const elig = await require('./sms-graduation').evaluateAutoSendEligibility({
     intent,
     voiceProfileVersion: profile.version,
     gratitudeSourceDigest: params.gratitudeSourceDigest,
+    forRetention: true,
   });
   if (!elig.eligible) {
     logger.info(`[sms-auto-send] intent=${intent} not eligible; blockers: ${(elig.blockers || []).join(' | ')}`);

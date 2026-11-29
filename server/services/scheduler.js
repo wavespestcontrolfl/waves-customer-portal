@@ -4628,6 +4628,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const { recoverSuggestionHoldingStates, expireStaleSuggestions } = require('./sms-suggest-mode');
       const { reconcileAutoSendClaims } = require('./sms-auto-send');
+      const { enforceAutoSendDemotions } = require('./sms-graduation');
       await runExclusive('sms-suggest-expiry', async () => {
         await recoverSuggestionHoldingStates();
         if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
@@ -4635,6 +4636,7 @@ function initScheduledJobs() {
         // 'sending' by a crash must be reconciled even if the gate was since
         // turned off (a turned-off gate just stops NEW claims).
         await reconcileAutoSendClaims();
+        await enforceAutoSendDemotions();
       });
     } catch (err) {
       logger.error(`SMS suggestion recovery/expiry sweep failed: ${err.message}`);
