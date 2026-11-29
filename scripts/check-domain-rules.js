@@ -361,20 +361,131 @@ function isCallLike(node) {
   return Boolean(node && (node.type === 'CallExpression' || node.type === 'OptionalCallExpression'));
 }
 
-function isSafeAnthropicCall(node) {
-  const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
-  if (!isCallLike(expr)) return false;
-  if (expr.callee?.type === 'Identifier') {
-    return expr.callee.name === 'stripThinkingBlocks' || expr.callee.name === 'createDeepMessage';
-  }
-  return isNamedProp(expr.callee, 'stripThinkingBlocks') || isNamedProp(expr.callee, 'createDeepMessage');
+const SAFE_NONE = 0;
+const SAFE_STRIP_FN = 1;
+const SAFE_DEEP_FN = 2;
+const SAFE_LLM_MOD = 4;
+const LLM_HELPER_MOD_RX = /(?:^|\/)llm\/(?:deep|call)(?:\.(?:c|m)?js)?$/;
+
+function isLlmHelperModulePath(spec) {
+  return typeof spec === 'string' && LLM_HELPER_MOD_RX.test(spec);
 }
 
-function isStripThinkingBlocksCallee(callee) {
-  return Boolean(
-    (callee?.type === 'Identifier' && callee.name === 'stripThinkingBlocks')
-    || isNamedProp(callee, 'stripThinkingBlocks'),
-  );
+function lookupSafeHelper(scopes, name) {
+  if (!scopes) return undefined;
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].safeHelpers?.has(name)) return scopes[i].safeHelpers.get(name);
+  }
+  return undefined;
+}
+
+function evalSafeHelperMember(cur, scopes) {
+  const prop = memberPropName(cur);
+  if (prop === 'stripThinkingBlocks') return SAFE_STRIP_FN;
+  if (prop === 'createDeepMessage') return SAFE_DEEP_FN;
+  if (evalSafeHelperKind(cur.object, scopes) & SAFE_LLM_MOD) {
+    if (prop === 'stripThinkingBlocks') return SAFE_STRIP_FN;
+    if (prop === 'createDeepMessage') return SAFE_DEEP_FN;
+  }
+  return SAFE_NONE;
+}
+
+function evalSafeHelperKind(expr, scopes = null) {
+  const cur = unwrapPromisePassthrough(expr);
+  if (!cur) return SAFE_NONE;
+  if (isCallLike(cur) && cur.callee?.type === 'Identifier' && cur.callee.name === 'require') {
+    return isLlmHelperModulePath(staticStringValue(cur.arguments?.[0])) ? SAFE_LLM_MOD : SAFE_NONE;
+  }
+  if (cur.type === 'Identifier') {
+    const tracked = lookupSafeHelper(scopes, cur.name);
+    if (tracked !== undefined) return tracked;
+    if (cur.name === 'stripThinkingBlocks') return SAFE_STRIP_FN;
+    if (cur.name === 'createDeepMessage') return SAFE_DEEP_FN;
+    return SAFE_NONE;
+  }
+  if (isMemberLike(cur)) return evalSafeHelperMember(cur, scopes);
+  return SAFE_NONE;
+}
+
+function importSpecifierSafeKind(spec) {
+  if (spec.type === 'ImportSpecifier') {
+    if (spec.imported?.name === 'stripThinkingBlocks') return SAFE_STRIP_FN;
+    if (spec.imported?.name === 'createDeepMessage') return SAFE_DEEP_FN;
+    return SAFE_NONE;
+  }
+  if (spec.type === 'ImportDefaultSpecifier' || spec.type === 'ImportNamespaceSpecifier') return SAFE_LLM_MOD;
+  return SAFE_NONE;
+}
+
+function recordAnthropicImport(stmt, rootScope) {
+  if (stmt?.type !== 'ImportDeclaration' || !isLlmHelperModulePath(stmt.source?.value)) return;
+  for (const spec of stmt.specifiers || []) {
+    const kind = importSpecifierSafeKind(spec);
+    if (kind && spec.local?.name) rootScope.safeHelpers.set(spec.local.name, kind);
+  }
+}
+
+function extractSafeHelperPropKind(prop, rhsKind) {
+  if (!(rhsKind & SAFE_LLM_MOD) || prop?.type !== 'ObjectProperty') return null;
+  const key = propKeyName(prop);
+  const fnBit = key === 'stripThinkingBlocks' ? SAFE_STRIP_FN : (key === 'createDeepMessage' ? SAFE_DEEP_FN : SAFE_NONE);
+  if (!fnBit) return null;
+  const target = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+  return target?.type === 'Identifier' ? { name: target.name, kind: fnBit } : null;
+}
+
+function recordSafeHelperPatternBind(pattern, rhsExpr, scopes, setFn) {
+  if (!pattern || !rhsExpr) return;
+  const rhsKind = evalSafeHelperKind(rhsExpr, scopes);
+  if (!rhsKind) return;
+  if (pattern.type === 'Identifier') { setFn(pattern.name, rhsKind); return; }
+  if (pattern.type !== 'ObjectPattern') return;
+  for (const prop of pattern.properties || []) {
+    const hit = extractSafeHelperPropKind(prop, rhsKind);
+    if (hit) setFn(hit.name, hit.kind);
+  }
+}
+
+function declHasAliasedStripHelper(node) {
+  if (node.id?.type === 'ObjectPattern') {
+    return (node.id.properties || []).some((p) => {
+      if (propKeyName(p) !== 'stripThinkingBlocks') return false;
+      const target = p.value?.type === 'AssignmentPattern' ? p.value.left : p.value;
+      return Boolean(target?.type === 'Identifier' && target.name !== 'stripThinkingBlocks');
+    });
+  }
+  if (node.id?.type === 'Identifier') {
+    return Boolean((evalSafeHelperKind(node.init) & SAFE_STRIP_FN) && node.id.name !== 'stripThinkingBlocks');
+  }
+  return false;
+}
+
+function fileHasAliasedStripHelper(ast) {
+  let found = false;
+  walkAst(ast, (node) => {
+    if (found) return false;
+    if (node.type === 'ImportDeclaration' && isLlmHelperModulePath(node.source?.value)) {
+      if ((node.specifiers || []).some((s) => s.type === 'ImportSpecifier' && s.imported?.name === 'stripThinkingBlocks' && s.local?.name !== 'stripThinkingBlocks')) {
+        found = true;
+        return false;
+      }
+    } else if (node.type === 'VariableDeclarator' && node.init && declHasAliasedStripHelper(node)) {
+      found = true;
+      return false;
+    }
+    return undefined;
+  });
+  return found;
+}
+
+function isSafeAnthropicCall(node, scopes = null) {
+  const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
+  if (!isCallLike(expr)) return false;
+  return Boolean(evalSafeHelperKind(expr.callee, scopes) & (SAFE_STRIP_FN | SAFE_DEEP_FN));
+}
+
+function isStripThinkingBlocksCallee(callee, scopes = null) {
+  return Boolean(evalSafeHelperKind(callee, scopes) & SAFE_STRIP_FN);
 }
 
 function isMemberLike(node) {
@@ -1880,6 +1991,10 @@ function isDynamicComputedIndex(expr) {
 function resolveIndexedObjectList(scopes, objExpr, callIndexedSource = null) {
   let obj = unwrapPromisePassthrough(objExpr);
   if (isPromiseStaticCall(obj, 'all')) obj = unwrapPromisePassthrough(obj.arguments[0]);
+  if (isPromiseStaticCall(obj, 'allSettled')) {
+    const inner = resolveIndexedObjectList(scopes, obj.arguments[0], callIndexedSource);
+    return inner ? inner.map(wrapSettledElemSnap) : null;
+  }
   if (!obj) return null;
   const refKey = identOrThisName(obj);
   if (refKey) return lookupIndexedList(scopes, refKey);
@@ -2248,6 +2363,7 @@ function capturedRawSignature(capturedScopes, includeClean = false, includeObjRe
     for (const [k, v] of capturedScopes[i].rawContentArrays.entries()) if (v) parts.push(`${i}:C:${k}`);
     for (const [k, v] of (capturedScopes[i].maybeUndefined || []).entries()) if (v) parts.push(`${i}:U:${k}`);
     for (const [k, v] of (capturedScopes[i].maybeNonCallable || []).entries()) if (v) parts.push(`${i}:N:${k}`);
+    for (const [k, v] of (capturedScopes[i].safeHelpers || []).entries()) if (v) parts.push(`${i}:S${v}:${k}`);
     appendScopeFnAndIndexedParts(i, capturedScopes[i], parts, includeClean, includeObjRefs);
   }
   return parts.sort().join(',');
@@ -2393,7 +2509,9 @@ function collectIdSlotProps(slots, collectClean, collectObjRefs) {
   return { fullProps, objRefs };
 }
 
-function resolveHelperCleanProps(paramsState, fnNode, captured, baseCapSig, sigFn, thisSnap = null, hasArgs = false) {
+function resolveHelperCleanProps(
+  paramsState, fnNode, captured, baseCapSig, sigFn, thisSnap = null, hasArgs = false, hasFileStripAlias = false,
+) {
   const { slots, explicitTaints, explicitFns, explicitIndexed, explicitProps, explicitObjProps } = paramsState;
   const fnFlags = getFnCleanPropFlags(fnNode);
   const hasInterestingInput = Boolean(
@@ -2402,7 +2520,7 @@ function resolveHelperCleanProps(paramsState, fnNode, captured, baseCapSig, sigF
     || isInterestingPropSnap(thisSnap) || hasArgs,
   );
   const includeClean = Boolean(fnFlags.hasMerge && hasInterestingInput);
-  const includeObjRefs = Boolean(fnFlags.hasPropWrite && hasInterestingInput);
+  const includeObjRefs = Boolean((fnFlags.hasPropWrite || hasFileStripAlias) && hasInterestingInput);
   if (!includeClean && !includeObjRefs) {
     return { explicitProps, explicitObjRefs: null, capSig: baseCapSig, includeClean: false, includeObjRefs: false };
   }
@@ -3166,11 +3284,44 @@ function collectArrayExprElements(elements, makeSnap, lookupList, callIndexedSou
   return out;
 }
 
+function wrapSettledElemSnap(elemSnap) {
+  const cleanVal = toCleanIndexedSnap(elemSnap);
+  const props = new Map();
+  setPropMapEntry(props, 'status', CLEAN_DEF_PROP_SNAP);
+  setPropMapEntry(props, 'value', isInterestingPropSnap(cleanVal) ? cleanVal : makeCleanPropSnap(cleanVal, 'value'));
+  return {
+    isRawResp: false,
+    isRawContent: false,
+    isTailSummary: Boolean(elemSnap?.isTailSummary),
+    maybeUndefined: Boolean(elemSnap?.maybeUndefined),
+    canInsertBefore: Boolean(elemSnap?.canInsertBefore),
+    maybeNonCallable: true,
+    kind: 0,
+    fns: [],
+    getters: null,
+    indexed: null,
+    props,
+    arrayRefs: null,
+    objRefs: null,
+  };
+}
+
+function collectPromiseAllSettledElems(argExpr, makeSnap, lookupList, callIndexedSource, scopes) {
+  let elems = collectArrayElementSnaps(argExpr, makeSnap, lookupList, callIndexedSource, scopes);
+  if (!elems.length) {
+    elems = extractArrayLikeObjectElems(argExpr, makeSnap, scopes, callIndexedSource);
+  }
+  return elems.map(wrapSettledElemSnap);
+}
+
 function collectArrayElementSnaps(expr, makeSnap, lookupList, callIndexedSource = null, scopes = null) {
   const cur = unwrapPromisePassthrough(expr);
   if (!cur) return [];
   if (isPromiseStaticCall(cur, 'all')) {
     return collectArrayElementSnaps(cur.arguments[0], makeSnap, lookupList, callIndexedSource, scopes);
+  }
+  if (isPromiseStaticCall(cur, 'allSettled')) {
+    return collectPromiseAllSettledElems(cur.arguments[0], makeSnap, lookupList, callIndexedSource, scopes);
   }
   if (cur.type === 'ArrayExpression') {
     const cached = callIndexedSource?.arraySnaps?.get(cur);
@@ -3498,7 +3649,7 @@ function resolveCallThisSnap(
 }
 
 function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
-  if (!expr || isSafeAnthropicCall(expr)) return false;
+  if (!expr || isSafeAnthropicCall(expr, scopes)) return false;
   if (isRawAnthropicCall(expr, hasAnthropicSignal)) return true;
   if (callOriginFlag(callReturnOrigins, expr, 'isRawResp')) return true;
   if (expr.type === 'ObjectExpression') return objectExprHasRawContent(expr, scopes, hasAnthropicSignal, callReturnOrigins);
@@ -3581,6 +3732,7 @@ function newAnthropicScope(isFnScope = false) {
     propOrigins: new Map(),
     maybeUndefined: new Map(),
     maybeNonCallable: new Map(),
+    safeHelpers: new Map(),
     isFnScope,
   };
 }
@@ -3602,6 +3754,7 @@ function bindPatternClean(pattern, scope) {
     scope.propOrigins.delete(name);
     scope.maybeUndefined.set(name, false);
     scope.maybeNonCallable.set(name, false);
+    scope.safeHelpers?.set(name, SAFE_NONE);
     setLocalFn(scope, name, null);
   }
 }
@@ -3683,6 +3836,7 @@ function clearAssignedPattern(pattern, scopes) {
     owner.propOrigins.delete(name);
     owner.maybeUndefined.set(name, false);
     owner.maybeNonCallable.set(name, false);
+    owner.safeHelpers?.set(name, SAFE_NONE);
     setLocalFn(owner, name, null);
   }
 }
@@ -3734,8 +3888,19 @@ function cloneScopes(stack) {
     propOrigins: clonePropOriginMap(s.propOrigins),
     maybeUndefined: new Map(s.maybeUndefined),
     maybeNonCallable: new Map(s.maybeNonCallable),
+    safeHelpers: new Map(s.safeHelpers),
     isFnScope: Boolean(s.isFnScope),
   }));
+}
+
+function mergeSafeHelperMaps(dst, src) {
+  if (!dst?.size && !src?.size) return;
+  const keys = new Set([...dst.keys(), ...src.keys()]);
+  for (const k of keys) {
+    const both = (dst.get(k) || SAFE_NONE) & (src.get(k) || SAFE_NONE);
+    if (both) dst.set(k, both);
+    else if (dst.has(k) || src.has(k)) dst.set(k, SAFE_NONE);
+  }
 }
 
 function mergeScopeMaps(dst, src) {
@@ -3775,6 +3940,7 @@ function joinScopes(a, b) {
     mergeRefMaps(out[i].arrayRefs, b[i].arrayRefs);
     mergeObjRefMaps(out[i].objRefs, b[i].objRefs);
     mergePropOriginMaps(out[i].propOrigins, b[i].propOrigins);
+    mergeSafeHelperMaps(out[i].safeHelpers, b[i].safeHelpers);
   }
   return out;
 }
@@ -3823,6 +3989,7 @@ function scopesEqual(a, b) {
       || !refMapsEqual(a[i].arrayRefs, b[i].arrayRefs)
       || !objRefMapsEqual(a[i].objRefs, b[i].objRefs)
       || !propOriginMapsEqual(a[i].propOrigins, b[i].propOrigins)
+      || !mapsEqual(a[i].safeHelpers, b[i].safeHelpers)
     ) {
       return false;
     }
@@ -4002,6 +4169,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   if (!ast) return matchLines(src, /\bcontent\??\.?\[0\]/);
   const hasAnthropicSignal = ANTHROPIC_FILE_SIGNAL_RX.test(src);
   if (!astHasRawAnthropicCall(ast, src)) return [];
+  const hasFileStripAlias = fileHasAliasedStripHelper(ast);
 
   const checkedHelperArgs = new Map();
   const activeHelpers = new Map();
@@ -4181,9 +4349,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     });
   };
 
-  const isDefinedAnthropicExpr = (e) => isSafeAnthropicCall(e)
+  const isDefinedAnthropicExpr = (e, targetScopes = scopes) => isSafeAnthropicCall(e, targetScopes)
     || isRawAnthropicCall(e, hasAnthropicSignal)
     || isPromiseStaticCall(unwrapPromiseStep(e), 'all')
+    || isPromiseStaticCall(unwrapPromiseStep(e), 'allSettled')
     || isPromiseSelectCall(unwrapPromiseStep(e))
     || callOriginFlag(callReturnOrigins, e, 'isRawResp')
     || callOriginFlag(callReturnOrigins, e, 'isRawContent')
@@ -4192,7 +4361,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   const isAnthropicMaybeUndefined = (expr, targetScopes = scopes) => isMaybeUndefinedExpr(
     expr,
     (n) => lookupMaybeUndefined(targetScopes, n),
-    isDefinedAnthropicExpr,
+    (e) => isDefinedAnthropicExpr(e, targetScopes),
   );
 
   const isAnthropicMaybeNonCallable = (expr, targetScopes = scopes) => {
@@ -4202,7 +4371,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       expr,
       (n) => lookupMaybeNonCallable(targetScopes, n),
       (n) => lookupMaybeUndefined(targetScopes, n),
-      isStripThinkingBlocksCallee,
+      (callee) => isStripThinkingBlocksCallee(callee, targetScopes),
     );
   };
 
@@ -4432,6 +4601,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const initFns = resolveFnNodes(decl.init, scopes, callReturnFns, callReturnOrigins);
     const initIndexed = resolveAnthropicInitIndexed(decl.init);
     const initProps = collectObjectPropSnaps(decl.init, makeAnthropicSnap, scopes, callReturnOrigins);
+    recordSafeHelperPatternBind(decl.id, decl.init, scopes, (n, k) => targetScope.safeHelpers.set(n, k));
     if (decl.id?.type === 'Identifier') {
       applyDeclIdExtras(decl.id.name, targetScope, decl.init, initFns, initIndexed, initRefs, initObjRefs, initProps);
     } else if (decl.id?.type === 'ArrayPattern' && initIndexed) {
@@ -4537,7 +4707,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const baseCapSig = capturedRawSignature(captured, false, false);
     const argsState = prepareHelperArgumentsState(fnNode, argSnaps);
     const { explicitProps, explicitObjRefs, capSig, includeClean, includeObjRefs } = resolveHelperCleanProps(
-      paramsState, fnNode, captured, baseCapSig, capturedRawSignature, thisSnap, Boolean(argsState.argsList?.length),
+      paramsState, fnNode, captured, baseCapSig, capturedRawSignature, thisSnap, Boolean(argsState.argsList?.length), hasFileStripAlias,
     );
     const thisState = prepareHelperThisState(thisSnap, includeClean, includeObjRefs);
     const sig = buildCallCacheSig(
@@ -4961,6 +5131,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       else targetScope.propOrigins.delete(node.left.name);
       targetScope.maybeUndefined.set(node.left.name, isAnthropicMaybeUndefined(node.right));
       targetScope.maybeNonCallable.set(node.left.name, isAnthropicMaybeNonCallable(node.right));
+      recordSafeHelperPatternBind(node.left, node.right, scopes, (n, k) => targetScope.safeHelpers.set(n, k));
     }
     if (rightFns.length) setLocalFns(targetScope, node.left.name, rightFns);
     else if (node.operator === '=') setLocalFn(targetScope, node.left.name, null);
@@ -4981,6 +5152,18 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     else walk(node.left);
   };
 
+  const assignObjectPatternOrigin = (node) => {
+    const rhsSnap = node.operator === '=' ? makeAnthropicSnap(node.right) : null;
+    const rightProps = collectObjectPropSnaps(node.right, makeAnthropicSnap, scopes, callReturnOrigins);
+    applyObjectPatternAssign(node.left, isRawResponseExpr(node.right, scopes, hasAnthropicSignal, callReturnOrigins), scopes, recordHit, node);
+    if (node.operator === '=') {
+      recordSafeHelperPatternBind(node.left, node.right, scopes, (n, k) => findBindingScope(scopes, n).safeHelpers.set(n, k));
+    }
+    if (rightProps?.size) applyAnthropicObjPatternFromProps(node.left, rightProps, (n) => findBindingScope(scopes, n));
+    applyAnthropicPatternDefaults(node.left, -1, true, rhsSnap);
+    recordPossibleThrow();
+  };
+
   const walkAssignment = (node) => {
     if (node.operator === '&&=' || node.operator === '||=' || node.operator === '??=') {
       walkLogicalAssignment(node);
@@ -4991,12 +5174,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const leftObjRefs = snapshotObjPropTargetRefs(node.left, scopes, callReturnOrigins);
     walk(node.right);
     if (node.left?.type === 'ObjectPattern') {
-      const rhsSnap = node.operator === '=' ? makeAnthropicSnap(node.right) : null;
-      const rightProps = collectObjectPropSnaps(node.right, makeAnthropicSnap, scopes, callReturnOrigins);
-      applyObjectPatternAssign(node.left, isRawResponseExpr(node.right, scopes, hasAnthropicSignal, callReturnOrigins), scopes, recordHit, node);
-      if (rightProps?.size) applyAnthropicObjPatternFromProps(node.left, rightProps, (n) => findBindingScope(scopes, n));
-      applyAnthropicPatternDefaults(node.left, -1, true, rhsSnap);
-      recordPossibleThrow();
+      assignObjectPatternOrigin(node);
       return;
     }
     if (node.left?.type === 'ArrayPattern') {
@@ -5630,7 +5808,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const applyStripThinkingMutation = (callNode, indirectKind, calleeTarget, effectiveArgSnaps) => {
-    if (!isStripThinkingBlocksCallee(calleeTarget) || stripThinkingHasMutatingLaterArg(callNode, indirectKind)) return;
+    if (!isStripThinkingBlocksCallee(calleeTarget, scopes) || stripThinkingHasMutatingLaterArg(callNode, indirectKind)) return;
     const argExpr = effectiveArgSnaps[0]?.expr;
     if (!argExpr) return;
     const argKey = identOrThisName(argExpr);
@@ -5993,6 +6171,9 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     if (isZeroIndex(node) && isRawContentExpr(node.object, scopes, hasAnthropicSignal, callReturnOrigins)) recordHit(node);
   };
 
+  for (const stmt of ast.program.body || []) {
+    if (stmt?.type === 'ImportDeclaration') recordAnthropicImport(stmt, scopes[0]);
+  }
   hoistBlockFunctions(ast.program.body, scopes[0], scopes.length);
   walk(ast.program);
   return hits;
@@ -8200,12 +8381,45 @@ function evalObjectVirtualGetMethod(prop, scopes, depth) {
   return null;
 }
 
-function evalUnaryVirtualValue(arg, scopes, depth) {
+function evalTemplateTruthiness(cur) {
+  const quasis = cur.quasis || [];
+  if (quasis.some((q) => Boolean(q.value?.cooked ?? q.value?.raw))) return true;
+  return (cur.expressions || []).length ? null : false;
+}
+
+function evalBigIntTruthiness(raw) {
+  try { return BigInt(raw) !== 0n; } catch { return null; }
+}
+
+const ALWAYS_TRUTHY_LIT_TYPES = new Set([
+  'RegExpLiteral', 'ObjectExpression', 'ArrayExpression', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassExpression',
+]);
+
+function evalLiteralTruthiness(cur) {
+  if (cur.type === 'BooleanLiteral') return cur.value;
+  if (cur.type === 'StringLiteral') return cur.value.length > 0;
+  if (cur.type === 'NumericLiteral') return cur.value !== 0 && !Number.isNaN(cur.value);
+  if (cur.type === 'BigIntLiteral') return evalBigIntTruthiness(cur.value);
+  if (cur.type === 'NullLiteral') return false;
+  if (cur.type === 'TemplateLiteral') return evalTemplateTruthiness(cur);
+  if (ALWAYS_TRUTHY_LIT_TYPES.has(cur.type)) return true;
+  if (cur.type === 'Identifier' && (cur.name === 'undefined' || cur.name === 'NaN')) return false;
+  if (cur.type === 'Identifier' && cur.name === 'Infinity') return true;
+  return null;
+}
+
+function evalUnaryTruthiness(cur, scopes, depth) {
+  const arg = cur.argument;
   if (!arg) return null;
-  if (arg.type === 'NumericLiteral') return arg.value === 0;
-  if (arg.type === 'StringLiteral') return !arg.value;
-  const inner = evalStaticVirtualValue(arg, scopes, depth + 1);
-  return inner !== null ? !inner : null;
+  if (cur.operator === '!') {
+    const inner = evalStaticVirtualValue(arg, scopes, depth + 1);
+    return inner !== null ? !inner : null;
+  }
+  if (cur.operator === 'void') return false;
+  if (cur.operator === 'typeof') return true;
+  if ((cur.operator === '+' || cur.operator === '-') && arg.type === 'NumericLiteral') return arg.value !== 0;
+  if (cur.operator === '~' && arg.type === 'NumericLiteral') return (~arg.value) !== 0;
+  return null;
 }
 
 function evalMemberVirtualPropField(cur, field, scopes, depth) {
@@ -8218,8 +8432,9 @@ function evalStaticVirtualValue(valNode, scopes = [], depth = 0) {
   if (!valNode || depth > 8) return null;
   const cur = unwrapPromisePassthrough(valNode);
   if (!cur) return null;
-  if (cur.type === 'BooleanLiteral') return cur.value;
-  if (cur.type === 'UnaryExpression' && cur.operator === '!') return evalUnaryVirtualValue(cur.argument, scopes, depth);
+  const lit = evalLiteralTruthiness(cur);
+  if (lit !== null) return lit;
+  if (cur.type === 'UnaryExpression') return evalUnaryTruthiness(cur, scopes, depth);
   if (cur.type === 'Identifier') return lookupVirtualEntry(scopes, cur.name)?.boolVal ?? null;
   if (isMemberLike(cur)) return evalMemberVirtualPropField(cur, 'boolVal', scopes, depth);
   return null;
@@ -8719,6 +8934,27 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     scopes = joinVirtualScopes(before, next);
   };
 
+  const walkVirtualCatch = (node) => {
+    scopes.push(new Map());
+    try {
+      if (node.param) bindVirtualPattern(node.param, null, true, (name) => scopes[scopes.length - 1].set(name, null));
+      if (node.body) walk(node.body);
+    } finally { scopes.pop(); }
+  };
+
+  const walkVirtualTry = (node) => {
+    const before = cloneVirtualScopes(scopes);
+    const tryOut = walkBranch(node.block, cloneVirtualScopes(before));
+    if (node.handler) {
+      const catchEntry = joinVirtualScopes(before, tryOut);
+      const catchOut = walkBranch(node.handler, cloneVirtualScopes(catchEntry));
+      scopes = joinVirtualScopes(tryOut, catchOut);
+    } else {
+      scopes = tryOut;
+    }
+    if (node.finalizer) walk(node.finalizer);
+  };
+
   const virtualHandlers = {
     VariableDeclaration: walkVirtualVarDecl,
     AssignmentExpression: walkVirtualAssignment,
@@ -8730,6 +8966,8 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
     ForOfStatement: walkVirtualLoop,
     WhileStatement: walkVirtualLoop,
     DoWhileStatement: walkVirtualDoWhile,
+    TryStatement: walkVirtualTry,
+    CatchClause: walkVirtualCatch,
     CallExpression: handleVirtualCall,
     OptionalCallExpression: handleVirtualCall,
   };
@@ -8737,11 +8975,8 @@ function checkVirtualMocksInSource(file, src, resolver = moduleExistsOnDisk) {
   const walk = (node) => {
     if (!node || typeof node !== 'object' || !node.type) return;
     if (FUNC_NODE_TYPES.has(node.type)) { walkVirtualFn(node); return; }
-    if (SCOPE_BLOCK_TYPES.has(node.type) || node.type === 'CatchClause') {
-      walkScopedContainer(node);
-      return;
-    }
     if (virtualHandlers[node.type]) { virtualHandlers[node.type](node); return; }
+    if (SCOPE_BLOCK_TYPES.has(node.type)) { walkScopedContainer(node); return; }
     visitChildren(node);
   };
 

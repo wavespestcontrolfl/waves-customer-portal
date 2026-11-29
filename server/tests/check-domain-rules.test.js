@@ -4252,6 +4252,78 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         'no-blind-anthropic-content-zero',
         'no-blind-anthropic-content-zero',
       ]);
+
+      expect(ruleIds('server/services/promise-all-settled-raw-and-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client) {
+          const [result] = await Promise.allSettled([client.messages.create({ model: 'x', messages: [] })]);
+          const direct = (await Promise.allSettled([client.messages.create({ model: 'x', messages: [] })]))[0].value.content[0].text;
+          const [safe] = await Promise.allSettled([createDeepMessage(client, {})]);
+          return [
+            result.status === 'fulfilled' ? result.value.content[0].text : '',
+            direct,
+            safe.value.content[0].text,
+            result.reason.content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
+
+      expect(ruleIds('server/services/aliased-llm-helpers-safe.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks: normalize, createDeepMessage: callDeep } = require('./llm/deep');
+        async function run(client) {
+          function clean(resp) { normalize(resp); }
+          const safe = await callDeep(client, {});
+          const raw1 = await client.messages.create({ model: 'x', messages: [] });
+          const raw2 = await client.messages.create({ model: 'x', messages: [] });
+          const raw3 = await client.messages.create({ model: 'x', messages: [] });
+          normalize(raw1);
+          clean(raw3);
+          return [
+            safe.content[0].text,
+            raw1.content[0].text,
+            normalize(raw2).content[0].text,
+            raw3.content[0].text,
+          ];
+        }
+        module.exports = run;
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/aliased-llm-helpers-esm-safe.js', `
+        import Anthropic from '@anthropic-ai/sdk';
+        import { stripThinkingBlocks as normalize } from './llm/deep';
+        export async function run(client) {
+          const raw = await client.messages.create({ model: 'x', messages: [] });
+          normalize(raw);
+          return raw.content[0].text;
+        }
+      `)).toEqual([]);
+
+      expect(ruleIds('server/services/aliased-llm-helpers-conditional-and-shadowed-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { stripThinkingBlocks: normalize } = require('./llm/deep');
+        async function run(client, cond) {
+          let fn = (x) => x;
+          if (cond) fn = normalize;
+          const rawA = await client.messages.create({ model: 'x', messages: [] });
+          fn(rawA);
+          function bad(normalize, resp) {
+            normalize(resp);
+            return resp.content[0].text;
+          }
+          const rawB = await client.messages.create({ model: 'x', messages: [] });
+          return [rawA.content[0].text, bad((x) => x, rawB)];
+        }
+        module.exports = run;
+      `)).toEqual([
+        'no-blind-anthropic-content-zero',
+        'no-blind-anthropic-content-zero',
+      ]);
     });
   });
 
@@ -5590,6 +5662,15 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/cron-promise-all-settled.js', `
+        const cron = require('../utils/scheduled-cron');
+        async function run() {
+          const [r] = await Promise.allSettled([Promise.resolve(cron.schedule)]);
+          r.value('0 8 * * *', () => {});
+        }
+        module.exports = run;
+      `)).toEqual(['node-cron-requires-et-timezone']);
     });
   });
 
@@ -5807,6 +5888,67 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
           options.virtual = false;
         } while (false);
         jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+    });
+
+    test('joins try/catch/finally paths and applies JavaScript truthiness to virtual option literals', () => {
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        try {} catch (err) {
+          options.virtual = false;
+        }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: false };
+        try { mayThrow(); } catch (err) {
+          options.virtual = true;
+        }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `).map((h) => h.spec)).toEqual(['../utils/date-only']);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        try {} catch (err) {} finally {
+          options.virtual = false;
+        }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        const options = { virtual: true };
+        try {
+          options.virtual = false;
+        } catch (err) {
+          options.virtual = false;
+        }
+        jest.doMock('../utils/date-only', () => ({}), options);
+      `)).toEqual([]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        jest.doMock('../utils/date-only', () => ({}), { virtual: 'true' });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: 'false' });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: 1 });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: -1 });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: {} });
+        const flag = 'yes';
+        jest.doMock('../utils/date-only', () => ({}), { virtual: flag });
+      `).map((h) => h.spec)).toEqual([
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+        '../utils/date-only',
+      ]);
+
+      expect(checkVirtualMocksInSource(sampleTestPath, `
+        jest.doMock('../utils/date-only', () => ({}), { virtual: '' });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: 0 });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: null });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: undefined });
+        jest.doMock('../utils/date-only', () => ({}), { virtual: !1 });
       `)).toEqual([]);
     });
   });
