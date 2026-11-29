@@ -9162,7 +9162,7 @@ const InvoiceService = {
       if (renewal) {
         return withRenewalSendGate({ id: invoiceId, annual_prepay_term_id: accrualPre.annual_prepay_term_id }, () => this.sendViaSMSAndEmail(invoiceId, {
           requestReview, reviewDelayMinutes, allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold,
-          emailRecipientOverride, emailCc, payUrlParams, operatorInitiated, holdExempt, customerInitiated, actorTechnicianId, _zeroDueRetried, _underRenewalGate: true,
+          emailRecipientOverride, emailCc, payUrlParams, operatorInitiated, holdExempt, customerInitiated, actorTechnicianId, skipAccountCreditAutoApply, expectedTotal, _zeroDueRetried, _underRenewalGate: true,
           expectedRecipients, refusalOnly, expectedVersion, channels, adoptsQueuedInvoiceSend,
         }));
       }

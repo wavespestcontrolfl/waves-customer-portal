@@ -1060,6 +1060,20 @@ async function confirmStatementPaymentUnderLock(stripe, statementId, piId, isPay
   });
 }
 
+async function maybeSupersedeFailedCardAttemptsAfterPaid({ invoiceId, customerId, paymentId }) {
+  if (!paymentId || !require('../config/feature-gates').failedCardSmartRetryLive()) return;
+  try {
+    await require('./invoice-card-smart-retry').supersedePaidInvoiceFailedCardAttempts({
+      database: db,
+      invoiceId,
+      customerId,
+      paidPaymentId: paymentId,
+    });
+  } catch (err) {
+    logger.warn(`[stripe] supersede failed card attempts after payment failed for invoice ${invoiceId}: ${err.message}`);
+  }
+}
+
 const StripeService = {
   // =========================================================================
   // AVAILABILITY
@@ -3622,18 +3636,11 @@ const StripeService = {
 
     logger.info(`[stripe] Card-on-file charge succeeded: $${total} for invoice ${invoice.invoice_number}, PI ${paymentIntent.id}`);
     if (status === 'paid') {
-      if (paymentRecord?.id) {
-        try {
-          await require('./invoice-card-smart-retry').supersedePaidInvoiceFailedCardAttempts({
-            database: db,
-            invoiceId,
-            customerId: invoice.customer_id,
-            paidPaymentId: paymentRecord.id,
-          });
-        } catch (err) {
-          logger.warn(`[stripe] supersede failed card attempts after payment failed for invoice ${invoiceId}: ${err.message}`);
-        }
-      }
+      await maybeSupersedeFailedCardAttemptsAfterPaid({
+        invoiceId,
+        customerId: invoice.customer_id,
+        paymentId: paymentRecord?.id || null,
+      });
       try {
         await require('./invoice-followups').stopOnPayment(invoiceId);
       } catch (err) {
