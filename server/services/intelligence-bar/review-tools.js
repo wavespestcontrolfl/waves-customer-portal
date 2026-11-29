@@ -12,6 +12,12 @@ const { etDateString, addETDays, startOfETMonth, etMonthStart, parseETDateTime }
 
 const { DRAFT_REPLY_PREFIX, isDraftReply, hasRealReply, whereNeedsRealReply, whereHasRealReply } = require('../review-reply/draft-prefix');
 
+function whereNotDismissed(qb) {
+  qb.where(function () {
+    this.where('google_reviews.dismissed', false).orWhereNull('google_reviews.dismissed');
+  });
+}
+
 const REVIEW_PIN_FIELDS = ['id', 'customer_id', 'link_source', 'reviewer_name', 'location_id',
   'star_rating', 'review_created_at', 'review_text', 'review_reply', 'missing_since', 'dismissed'];
 function reviewReplyVersion(review) {
@@ -183,16 +189,17 @@ async function getReviewStats() {
     .where('reviewer_name', '!=', '_stats')
     .whereNull('missing_since');
 
-  const [totals, unresponded, thisMonth, perLocation, breakdown] = await Promise.all([
+  const [totals, unresponded, respondedRow, thisMonth, perLocation, breakdown] = await Promise.all([
     reviews.clone().select(db.raw('COUNT(*) as total'), db.raw('ROUND(AVG(star_rating)::numeric, 1) as avg_rating')).first(),
-    reviews.clone().whereNotNull('review_text').modify(whereNeedsRealReply).count('* as count').first(),
+    reviews.clone().modify(whereNeedsRealReply).modify(whereNotDismissed).count('* as count').first(),
+    reviews.clone().modify(whereHasRealReply).count('* as count').first(),
     reviews.clone().where('review_created_at', '>=', startOfETMonth().toISOString()).count('* as count').first(),
     reviews.clone().select('location_id', db.raw('COUNT(*) as count'), db.raw('ROUND(AVG(star_rating)::numeric, 1) as avg_rating')).groupBy('location_id'),
     reviews.clone().select('star_rating', db.raw('COUNT(*) as count')).groupBy('star_rating').orderBy('star_rating', 'desc'),
   ]);
 
   const total = parseInt(totals?.total || 0);
-  const responded = total - parseInt(unresponded?.count || 0);
+  const responded = parseInt(respondedRow?.count || 0);
   const responseRate = total > 0 ? Math.round(responded / total * 100) : 0;
 
   const starBreakdown = {};
@@ -221,10 +228,10 @@ async function getUnrespondedReviews(input) {
   let query = db('google_reviews')
     .where('reviewer_name', '!=', '_stats')
     .modify(whereNeedsRealReply)
+    .modify(whereNotDismissed)
     // A review Google has removed (missing_since stamped) has no live GBP
     // resource — it is evidence, not an actionable reply target.
     .whereNull('google_reviews.missing_since')
-    .whereNotNull('review_text')
     .leftJoin('customers', 'google_reviews.customer_id', 'customers.id')
     .select('google_reviews.*', 'customers.first_name as cust_first', 'customers.last_name as cust_last', 'customers.waveguard_tier')
     .orderBy('star_rating', 'asc') // Low stars first (priority)
@@ -429,9 +436,9 @@ async function triggerReviewRequest(input) {
 
   let customer;
   if (customer_id) {
-    customer = await db('customers').where('id', customer_id).first();
+    customer = await db('customers').where('id', customer_id).whereNull('deleted_at').first();
   } else if (customer_name) {
-    customer = await db('customers').where(function () {
+    customer = await db('customers').whereNull('deleted_at').where(function () {
       const s = `%${customer_name}%`;
       this.whereILike('first_name', s).orWhereILike('last_name', s)
         .orWhereRaw("TRIM(first_name || ' ' || COALESCE(last_name, '')) ILIKE ?", [s]);
@@ -491,7 +498,7 @@ async function triggerReviewRequest(input) {
     return {
       success: true,
       customer: `${customer.first_name} ${customer.last_name}`,
-      phone: customer.phone,
+      phone: target.phone,
       request_id: request.id,
       status,
       sent_at: fresh?.sms_sent_at || null,
@@ -523,6 +530,7 @@ async function searchReviews(input) {
 
   let query = db('google_reviews')
     .where('reviewer_name', '!=', '_stats')
+    .whereNull('google_reviews.missing_since')
     .leftJoin('customers', 'google_reviews.customer_id', 'customers.id')
     .select('google_reviews.*', 'customers.first_name as cust_first', 'customers.last_name as cust_last')
     .orderBy('review_created_at', 'desc');
@@ -569,6 +577,7 @@ async function getReviewTrends(months) {
 
     const stats = await db('google_reviews')
       .where('reviewer_name', '!=', '_stats')
+      .whereNull('missing_since')
       .where('review_created_at', '>=', start.toISOString())
       .where('review_created_at', '<', end.toISOString())
       .select(

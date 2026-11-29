@@ -811,7 +811,7 @@ describe('GPT-Live trial: cell 71 / 72 behind GATE_VOICE_GPT_LIVE_TEST', () => {
     const release = jest.fn(async () => 0); // stale, never-admitted rows released at $0
     const ledger = {
       first: spent, insert, onConflict: jest.fn(() => ledger), ignore: jest.fn(() => ledger), returning,
-      whereNull: jest.fn(() => ledger), whereRaw: jest.fn(() => ledger), update: release,
+      where: jest.fn(() => ledger), whereNull: jest.fn(() => ledger), whereRaw: jest.fn(() => ledger), update: release,
     };
     const update = jest.fn(() => (stampFails ? Promise.reject(new Error('pool down')) : Promise.resolve(stampRows)));
     const tb = { where: jest.fn(() => tb), whereRaw: jest.fn(() => tb), update };
@@ -1113,7 +1113,7 @@ describe('POST /relay-sandbox direct GPT-Live Marin default (GATE_VOICE_GPT_LIVE
     const release = jest.fn(async () => 0);
     const ledger = {
       first: spent, insert: ledgerInsert, onConflict: jest.fn(() => ledger), ignore: jest.fn(() => ledger), returning,
-      whereNull: jest.fn(() => ledger), whereRaw: jest.fn(() => ledger), update: release,
+      where: jest.fn(() => ledger), whereNull: jest.fn(() => ledger), whereRaw: jest.fn(() => ledger), update: release,
     };
     const stampUpdate = jest.fn().mockResolvedValue(1);
     const stampTb = { where: jest.fn(() => stampTb), whereRaw: jest.fn(() => stampTb), update: stampUpdate };

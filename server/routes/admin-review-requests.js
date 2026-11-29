@@ -66,72 +66,97 @@ async function technicianOwnsReviewSubject(req, { serviceRecord = null, schedule
   return !!serviceRecord && String(serviceRecord.technician_id || '') === String(req.technicianId || '');
 }
 
+function stripTechReviewResponse(request) {
+  if (!request || typeof request !== 'object') return request;
+  const { token: _token, reviewUrl: _reviewUrl, review_url: _reviewUrlSnake, ...safe } = request;
+  if (safe.sendOutcome && typeof safe.sendOutcome === 'object') {
+    const { token: _t, reviewUrl: _r, review_url: _rs, ...safeOutcome } = safe.sendOutcome;
+    safe.sendOutcome = safeOutcome;
+  }
+  return safe;
+}
+
+async function resolveTriggerSubject(req, { customerId, serviceRecordId, scheduledServiceId }) {
+  if (serviceRecordId) {
+    const sr = await db('service_records').where({ id: serviceRecordId }).first();
+    if (!sr) return { status: 404, error: 'serviceRecordId not found' };
+    if (sr.customer_id !== customerId) {
+      return { status: 409, error: 'serviceRecordId does not belong to customerId' };
+    }
+    if (!(await technicianOwnsReviewSubject(req, { serviceRecord: sr }))) {
+      return { status: 404, error: 'serviceRecordId not found' };
+    }
+    return { serviceRecordId: sr.id, serviceContext: {} };
+  }
+  if (!scheduledServiceId) {
+    return { serviceRecordId: null, serviceContext: {} };
+  }
+  if (!(await technicianOwnsReviewSubject(req, { scheduledServiceId }))) {
+    return { status: 404, error: 'scheduledServiceId not found for customerId' };
+  }
+  const sr = await db('service_records')
+    .where({ customer_id: customerId, scheduled_service_id: scheduledServiceId })
+    .first();
+  if (sr) return { serviceRecordId: sr.id, serviceContext: {} };
+  const svc = await db('scheduled_services')
+    .where({
+      'scheduled_services.id': scheduledServiceId,
+      'scheduled_services.customer_id': customerId,
+    })
+    .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
+    .select('scheduled_services.*', 'technicians.name as tech_name')
+    .first();
+  if (!svc) return { status: 404, error: 'scheduledServiceId not found for customerId' };
+  return {
+    serviceRecordId: null,
+    serviceContext: {
+      techName: svc.tech_name || null,
+      serviceType: svc.service_type || null,
+      serviceDate: svc.scheduled_date || null,
+      technicianId: svc.technician_id || null,
+    },
+  };
+}
+
 // POST /trigger — manually trigger a review request for a customer
 router.post('/trigger', async (req, res, next) => {
   try {
     const { customerId, serviceRecordId, scheduledServiceId } = req.body;
+    const isTech = isTechnicianRequest(req);
     // Allowlisted manual provenance only — NEVER the caller's raw string. A
     // request body claiming 'auto' would bypass the manual-trigger gate stack
     // in ReviewService.create and leave a scheduled ask processScheduled()
     // sends without rechecking (pre-push audit r1).
-    // 'tech' stays allowed — DispatchPageV2 posts it and the techTriggered
-    // metric + audit provenance count triggered_by='tech' (codex #3285 r8).
-    const triggeredBy = ['admin', 'csr', 'tech'].includes(req.body.triggeredBy) ? req.body.triggeredBy : 'admin';
+    // Technicians are always forced to 'tech' so they cannot forge admin/csr provenance.
+    const triggeredBy = isTech
+      ? 'tech'
+      : (['admin', 'csr', 'tech'].includes(req.body.triggeredBy) ? req.body.triggeredBy : 'admin');
     if (!customerId) return res.status(400).json({ error: 'customerId required' });
     // A technician triggers a review ask only for a customer on their own
     // current/recent route (codex #5568 r3 P1). 404 so an id seen elsewhere
     // confirms nothing; admins are unscoped.
     if (!(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Customer not found' });
-    let resolvedServiceRecordId = serviceRecordId || null;
-    let serviceContext = {};
-
-    if (resolvedServiceRecordId) {
-      const sr = await db('service_records').where({ id: resolvedServiceRecordId }).first();
-      if (!sr) return res.status(404).json({ error: 'serviceRecordId not found' });
-      if (sr.customer_id !== customerId) {
-        return res.status(409).json({ error: 'serviceRecordId does not belong to customerId' });
-      }
-      if (!(await technicianOwnsReviewSubject(req, { serviceRecord: sr }))) return res.status(404).json({ error: 'serviceRecordId not found' });
-    } else if (scheduledServiceId) {
-      if (!(await technicianOwnsReviewSubject(req, { scheduledServiceId }))) return res.status(404).json({ error: 'scheduledServiceId not found for customerId' });
-      const sr = await db('service_records')
-        .where({ customer_id: customerId, scheduled_service_id: scheduledServiceId })
-        .first();
-      if (sr) {
-        resolvedServiceRecordId = sr.id;
-      } else {
-        const svc = await db('scheduled_services')
-          .where({
-            'scheduled_services.id': scheduledServiceId,
-            'scheduled_services.customer_id': customerId,
-          })
-          .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
-          .select('scheduled_services.*', 'technicians.name as tech_name')
-          .first();
-        if (!svc) {
-          return res.status(404).json({ error: 'scheduledServiceId not found for customerId' });
-        }
-        serviceContext = {
-          techName: svc.tech_name || null,
-          serviceType: svc.service_type || null,
-          serviceDate: svc.scheduled_date || null,
-          technicianId: svc.technician_id || null,
-        };
-      }
+    // Technicians must bind the trigger to a specific visit/record they own so
+    // Tech A cannot trigger an ask for Tech B's visit via bare { customerId }.
+    if (isTech && !serviceRecordId && !scheduledServiceId) {
+      return res.status(400).json({ error: 'serviceRecordId or scheduledServiceId required' });
     }
+
+    const subject = await resolveTriggerSubject(req, { customerId, serviceRecordId, scheduledServiceId });
+    if (subject.error) return res.status(subject.status).json({ error: subject.error });
 
     const request = await ReviewService.create({
       customerId,
-      serviceRecordId: resolvedServiceRecordId,
-      triggeredBy: triggeredBy || 'admin',
-      ...serviceContext,
+      serviceRecordId: subject.serviceRecordId,
+      triggeredBy,
+      ...subject.serviceContext,
     });
     // The customer already tapped their Google review link: nothing was sent,
     // and the operator is told why rather than shown a generic suppression.
     if (request.sendOutcome?.failed === 'review_link_clicked') {
       return res.status(409).json({ error: REVIEW_LINK_CLICKED_REASON, code: 'review_link_clicked' });
     }
-    res.json(request);
+    res.json(isTech ? stripTechReviewResponse(request) : request);
   } catch (err) {
     // Gate refusals from ReviewService.create (at cap / cooldown / active
     // cadence / already queued / already reviewed) are 409s, not 500s.

@@ -10,9 +10,9 @@ const BAD = '%E0%A4%A';
 function build() {
   const seen = { limiter: 0, errors: [] };
   const app = express();
-  app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/moving'], rejectUndecodablePath);
+  app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/moving', '/api/rate', '/api/review'], rejectUndecodablePath);
   app.use('/api/', (req, res, next) => { seen.limiter += 1; next(); });
-  for (const mount of ['/api/estimates', '/api/pay', '/api/pay/statement', '/api/public/secure-card', '/api/public/moving']) {
+  for (const mount of ['/api/estimates', '/api/pay', '/api/pay/statement', '/api/public/secure-card', '/api/public/moving', '/api/rate', '/api/review']) {
     const router = express.Router();
     router.get('/:token/data', (req, res) => res.json({ reached: req.params.token }));
     app.use(mount, router);
@@ -37,6 +37,8 @@ describe('rejectUndecodablePath', () => {
     ['/api/pay', 'Invoice not found'],
     ['/api/public/secure-card', 'Not found'],
     ['/api/public/moving', 'Not found'],
+    ['/api/rate', 'Review link not found or expired'],
+    ['/api/review', 'Review link not found or expired'],
   ])('%s: an undecodable token is the mount\'s generic 404, not counted, not an error', async (mount, error) => {
     const { app, seen } = build();
     const res = await get(app, `${mount}/${BAD}/data`);
