@@ -220,17 +220,69 @@ describe('Gemini Batch API (server/services/llm/gemini-batch.js)', () => {
     });
   });
 
-  test('cancelGeminiBatch posts to :cancel with x-goog-api-key header', async () => {
+  test('cancelGeminiBatch posts to :cancel with x-goog-api-key header and reports pending cancellation', async () => {
     global.fetch.mockResolvedValueOnce(mockJsonResponse({}));
 
     const res = await cancelGeminiBatch('batches/batch-001');
-    expect(res).toEqual({ ok: true, name: 'batches/batch-001', cancelled: true });
+    expect(res).toEqual({ ok: true, name: 'batches/batch-001', cancellationRequested: true });
 
     const [url, init] = global.fetch.mock.calls[0];
     expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/batches/batch-001:cancel');
     expect(url).not.toContain('key=');
     expect(init.method).toBe('POST');
     expect(init.headers['x-goog-api-key']).toBe('secret-gemini-batch-key-xyz');
+  });
+
+  test('submitGeminiBatch supplies a default displayName when omitted', async () => {
+    global.fetch.mockResolvedValueOnce(
+      mockJsonResponse({ name: 'batches/batch-default-name', metadata: { state: 'JOB_STATE_PENDING' } })
+    );
+
+    const res = await submitGeminiBatch({
+      model: 'gemini-3.5-flash',
+      requests: [{ contents: 'hello' }],
+    });
+
+    expect(res.ok).toBe(true);
+    const [, init] = global.fetch.mock.calls[0];
+    const sent = JSON.parse(init.body);
+    expect(typeof sent.batch.displayName).toBe('string');
+    expect(sent.batch.displayName.length).toBeGreaterThan(0);
+  });
+
+  test('getGeminiBatchStatus flags MAX_TOKENS and SAFETY per item while preserving valid siblings', async () => {
+    global.fetch.mockResolvedValueOnce(
+      mockJsonResponse({
+        name: 'batches/batch-mixed',
+        done: true,
+        metadata: { state: 'JOB_STATE_SUCCEEDED' },
+        response: {
+          inlinedResponses: {
+            inlinedResponses: [
+              {
+                metadata: { key: 'ok-1' },
+                response: { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'good answer' }] } }] },
+              },
+              {
+                metadata: { key: 'trunc-2' },
+                response: { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'partial...' }] } }] },
+              },
+              {
+                metadata: { key: 'refused-3' },
+                response: { candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }] },
+              },
+            ],
+          },
+        },
+      })
+    );
+
+    const res = await getGeminiBatchStatus('batches/batch-mixed');
+    expect(res.ok).toBe(true);
+    expect(res.responses).toHaveLength(3);
+    expect(res.responses[0]).toMatchObject({ key: 'ok-1', text: 'good answer', error: null });
+    expect(res.responses[1]).toMatchObject({ key: 'trunc-2', text: '', error: { code: 'gemini_incomplete' } });
+    expect(res.responses[2]).toMatchObject({ key: 'refused-3', text: '', error: { code: 'gemini_refusal' } });
   });
 
   test('cancelGeminiBatch returns failure on non-2xx status or invalid name', async () => {
@@ -427,6 +479,63 @@ describe('Gemini Explicit Context Caching (server/services/llm/gemini-context-ca
       reason: 'invalid_cache_name',
     });
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('scopes cache reuse to the credential fingerprint so distinct API keys do not share cache names', async () => {
+    const expireTime = new Date(Date.now() + 3600 * 1000).toISOString();
+    global.fetch
+      .mockResolvedValueOnce(mockJsonResponse({ name: 'cachedContents/project-a', expireTime }))
+      .mockResolvedValueOnce(mockJsonResponse({ name: 'cachedContents/project-b', expireTime }));
+
+    const a = await getOrCreateCachedContent({
+      cacheKey: 'shared-name',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      apiKey: 'project-a-key',
+    });
+    const b = await getOrCreateCachedContent({
+      cacheKey: 'shared-name',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      apiKey: 'project-b-key',
+    });
+
+    expect(a).toBe('cachedContents/project-a');
+    expect(b).toBe('cachedContents/project-b');
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('reuses short-TTL caches (<= 5 min) with scaled refresh buffer and skips sub-60s TTLs', async () => {
+    const tooShort = await getOrCreateCachedContent({
+      cacheKey: 'too-short',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      ttlSeconds: 30,
+    });
+    expect(tooShort).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+
+    const expireTime = new Date(Date.now() + 180 * 1000).toISOString();
+    global.fetch.mockResolvedValueOnce(
+      mockJsonResponse({ name: 'cachedContents/short-ttl-1', expireTime })
+    );
+
+    const first = await getOrCreateCachedContent({
+      cacheKey: 'short-ttl',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      ttlSeconds: 180,
+    });
+    const second = await getOrCreateCachedContent({
+      cacheKey: 'short-ttl',
+      model: 'gemini-3.5-flash',
+      contents: largeManual,
+      ttlSeconds: 180,
+    });
+
+    expect(first).toBe('cachedContents/short-ttl-1');
+    expect(second).toBe('cachedContents/short-ttl-1');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });
 

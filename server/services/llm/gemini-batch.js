@@ -10,7 +10,7 @@
  */
 
 const logger = require('../logger');
-const { geminiText } = require('./call');
+const { geminiText, geminiEnvelopeError } = require('./call');
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const DEFAULT_TIMEOUT_MS = 60 * 1000;
@@ -111,20 +111,39 @@ function extractBatchState(data) {
   return 'JOB_STATE_PENDING';
 }
 
+function normalizeInlineEntry(entry, idx, key) {
+  const itemKey = entry?.metadata?.key != null ? String(entry.metadata.key) : `req-${idx}`;
+  if (entry?.error) {
+    return {
+      key: itemKey,
+      response: entry.response || null,
+      text: '',
+      error: { code: entry.error.code ?? null, message: sanitizeErrorMessage(entry.error.message, key) },
+    };
+  }
+  const response = entry?.response || null;
+  if (!response) {
+    return { key: itemKey, response: null, text: '', error: null };
+  }
+  const envelopeErr = geminiEnvelopeError(response);
+  if (envelopeErr) {
+    return {
+      key: itemKey,
+      response,
+      text: '',
+      error: { code: envelopeErr, message: envelopeErr },
+    };
+  }
+  return { key: itemKey, response, text: geminiText(response), error: null };
+}
+
 function extractInlineResponses(data, key) {
   const list = data?.response?.inlinedResponses?.inlinedResponses
     || data?.response?.inlined_responses?.inlined_responses
     || data?.dest?.inlinedResponses
     || [];
   if (!Array.isArray(list)) return [];
-  return list.map((entry, idx) => ({
-    key: entry?.metadata?.key != null ? String(entry.metadata.key) : `req-${idx}`,
-    response: entry?.response || null,
-    text: entry?.response ? geminiText(entry.response) : '',
-    error: entry?.error
-      ? { code: entry.error.code ?? null, message: sanitizeErrorMessage(entry.error.message, key) }
-      : null,
-  }));
+  return list.map((entry, idx) => normalizeInlineEntry(entry, idx, key));
 }
 
 /**
@@ -153,9 +172,10 @@ async function submitGeminiBatch({
   if (!key) return { ok: false, reason: 'no_key' };
 
   const url = `${GEMINI_API_BASE}/models/${cleanModel}:batchGenerateContent`;
+  const resolvedDisplayName = String(displayName || '').trim() || `waves-batch-${cleanModel}-${Date.now()}`;
   const body = {
     batch: {
-      ...(displayName ? { displayName: String(displayName) } : {}),
+      displayName: resolvedDisplayName,
       inputConfig: { requests: { requests: mapped } },
     },
   };
@@ -255,7 +275,7 @@ async function cancelGeminiBatch(batchName, { apiKey, timeoutMs = DEFAULT_TIMEOU
       logger.warn(`[gemini-batch] cancel failed with HTTP ${resp.status}`);
       return { ok: false, reason: `gemini_${resp.status}`, status: resp.status };
     }
-    return { ok: true, name: cleanName, cancelled: true };
+    return { ok: true, name: cleanName, cancellationRequested: true };
   } catch (err) {
     const reason = isTimeoutError(err) ? 'gemini_timeout' : 'error';
     logger.error(`[gemini-batch] cancelGeminiBatch failed (${reason}): ${sanitizeErrorMessage(err?.message, key)}`);

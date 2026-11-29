@@ -21,6 +21,7 @@ const GEMINI_CACHED_CONTENTS_API = 'https://generativelanguage.googleapis.com/v1
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const MIN_CACHE_CHARS = 4096;
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
+const MIN_TTL_SECONDS = 60;
 const DEFAULT_TTL_SECONDS = 3600;
 const DEFAULT_TIMEOUT_MS = 30 * 1000;
 const MAX_LOCAL_CACHE_ENTRIES = 256;
@@ -102,9 +103,17 @@ function computeContentHash(model, systemInstruction, contents) {
     .digest('hex');
 }
 
+function fingerprintKey(key) {
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
+}
+
+function refreshBufferForTtl(ttlSeconds) {
+  return Math.min(EXPIRY_BUFFER_MS, Math.floor((ttlSeconds * 1000) / 2));
+}
+
 function pruneLocalCaches(now) {
   for (const [k, entry] of activeCaches.entries()) {
-    if (entry.expiresAtMs - now <= EXPIRY_BUFFER_MS) activeCaches.delete(k);
+    if (entry.expiresAtMs - now <= entry.refreshBufferMs) activeCaches.delete(k);
   }
   while (activeCaches.size >= MAX_LOCAL_CACHE_ENTRIES) {
     const oldestKey = activeCaches.keys().next().value;
@@ -114,8 +123,9 @@ function pruneLocalCaches(now) {
 }
 
 function normalizeTtlSeconds(ttlSeconds) {
+  if (ttlSeconds === undefined || ttlSeconds === null) return DEFAULT_TTL_SECONDS;
   const n = Math.floor(Number(ttlSeconds));
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_TTL_SECONDS;
+  if (!Number.isFinite(n) || n < MIN_TTL_SECONDS) return null;
   return n;
 }
 
@@ -180,13 +190,18 @@ async function getOrCreateCachedContent({
   const key = resolveApiKey(apiKey);
   if (!key) return null;
 
+  const ttl = normalizeTtlSeconds(ttlSeconds);
+  if (ttl === null) return null;
+
   const normalizedCacheKey = String(cacheKey || 'default');
   const contentHash = computeContentHash(cleanModel, normalizedSystem, normalizedContents);
-  const registryKey = `${normalizedCacheKey}::${cleanModel}::${contentHash}`;
+  const keyHash = fingerprintKey(key);
+  const registryKey = `${keyHash}::${normalizedCacheKey}::${cleanModel}::${contentHash}`;
+  const refreshBufferMs = refreshBufferForTtl(ttl);
 
   const now = Date.now();
   const cached = activeCaches.get(registryKey);
-  if (cached && cached.expiresAtMs - now > EXPIRY_BUFFER_MS) {
+  if (cached && cached.expiresAtMs - now > Math.min(cached.refreshBufferMs, refreshBufferMs)) {
     return cached.name;
   }
 
@@ -194,7 +209,6 @@ async function getOrCreateCachedContent({
     return inFlight.get(registryKey);
   }
 
-  const ttl = normalizeTtlSeconds(ttlSeconds);
   const body = buildCreateBody({
     cleanModel,
     cacheKey: normalizedCacheKey,
@@ -211,6 +225,7 @@ async function getOrCreateCachedContent({
       activeCaches.set(registryKey, {
         name: created.name,
         expiresAtMs: created.expiresAtMs,
+        refreshBufferMs,
         cacheKey: normalizedCacheKey,
         model: cleanModel,
         contentHash,
@@ -276,5 +291,6 @@ module.exports = {
   GEMINI_CACHED_CONTENTS_API,
   MIN_CACHE_CHARS,
   EXPIRY_BUFFER_MS,
+  MIN_TTL_SECONDS,
   DEFAULT_TTL_SECONDS,
 };
