@@ -5,10 +5,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { excludeHeld } = require('../visit-hold');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { lockTechDays } = require('./tech-day-lock');
-
-function dateOnly(value) {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10);
-}
+const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 
 /**
  * When a move takes a visit off a tech-day and leaves only one active stop
@@ -17,8 +14,8 @@ function dateOnly(value) {
  * Savepoint-confined and best-effort so it never aborts a committed move.
  */
 async function clearLoneSourceDayRouteOrder(conn, { date, technicianId } = {}) {
-  const day = dateOnly(date);
-  if (!conn?.isTransaction || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !technicianId) return null;
+  const day = dateOnlyString(date);
+  if (!conn?.isTransaction || !validDateOnly(day) || !technicianId) return null;
   try {
     return await conn.transaction(async (sp) => {
       if (!await lockTechDays(sp, [{ techId: technicianId, date: day }], { wait: false })) return null;

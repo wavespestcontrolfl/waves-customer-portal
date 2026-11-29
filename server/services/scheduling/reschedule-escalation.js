@@ -3,12 +3,9 @@
 const logger = require('../logger');
 const RULES = require('../../config/reschedule-rules');
 const { DAY_MOVE_SQL } = require('../auto-dispatch/move-limit');
+const { dateOnlyString } = require('../../utils/date-only');
 
 const AUTO_ESCALATION_INITIATORS = Object.freeze(['auto_dispatch']);
-
-function dateOnly(value) {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10);
-}
 
 /**
  * Only automatic moves of an already-placed visit to another date count toward
@@ -18,8 +15,8 @@ function dateOnly(value) {
  */
 function isAutoDayMove({ initiatedBy, originalDate, newDate, originalWindow } = {}) {
   if (!AUTO_ESCALATION_INITIATORS.includes(initiatedBy) || !originalWindow) return false;
-  const fromDay = dateOnly(originalDate);
-  const toDay = dateOnly(newDate);
+  const fromDay = dateOnlyString(originalDate);
+  const toDay = dateOnlyString(newDate);
   return Boolean(fromDay && toDay && fromDay !== toDay);
 }
 
