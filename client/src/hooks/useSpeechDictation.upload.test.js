@@ -380,5 +380,31 @@ describe("useSpeechDictation upload fallback", () => {
       expect(result.current.mode).toBe(null);
     });
   });
+
+  it("per-visit upload fallback stops recording when the page hides or hits clipMaxMs", async () => {
+    fetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ available: true }) })
+      .mockResolvedValue({ ok: true, json: async () => ({ text: "Stopped cleanly." }) });
+    const onTranscript = vi.fn();
+    const { result } = renderHook(() => useSpeechDictation(onTranscript, { uploadServiceId: "svc-1", clipMaxMs: 5000 }));
+    await waitFor(() => expect(result.current.mode).toBe("upload"));
+
+    // 1. Page hidden stops the fallback recording.
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.listening).toBe(true));
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(result.current.listening).toBe(false));
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledTimes(1));
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+
+    // 2. clipMaxMs timer cutoff stops the fallback recording.
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    await act(async () => { result.current.toggle(); await Promise.resolve(); });
+    expect(result.current.listening).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5001); });
+    expect(result.current.listening).toBe(false);
+    vi.useRealTimers();
+  });
 });
 

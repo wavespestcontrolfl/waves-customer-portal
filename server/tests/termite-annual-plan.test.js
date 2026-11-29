@@ -93,17 +93,26 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
     expect(li.costs.cartridgeReplacementAnnual).toBe(67.62);
   });
 
-  test('the WaveGuard tier discounts the annual fee, never the setup fee', () => {
+  test('termite_bait counts toward the WaveGuard tier on new quotes while receiving 0% itself (legacy replays keep the tier %)', () => {
     const r = generateEstimate(HOME(2000, {
       services: { pest: { frequency: 'quarterly' }, termite: { system: 'trelona', plan: 'annual_protection' } },
     }));
     const li = termiteLine(r);
+    const pest = r.lineItems.find((i) => i.service === 'pest_control');
     expect(r.waveGuard.tier).toBe('silver'); // pest + termite = two qualifying services
+    expect(pest.annualAfterDiscount).toBeCloseTo(pest.annual * 0.9, 2); // pest still receives Silver 10%
     expect(li.installation.price).toBe(450); // setup untouched by the tier
     expect(li.annual).toBe(299);
-    expect(li.annualAfterDiscount).toBeCloseTo(299 * 0.9, 2);
+    expect(li.annualAfterDiscount).toBe(299); // owner 2026-11-28: termite_bait excluded from % discounts on new quotes
     const m = mapV1ToLegacyShape(r);
     expect(m.oneTime.items.find((i) => i.service === 'termite_bait_installation').price).toBe(450);
+
+    // Pre-change legacy replay preserves the sold Silver 10% on termite_bait.
+    const legacy = generateEstimate(HOME(2000, {
+      legacyTermiteBaitPercentDiscount: true,
+      services: { pest: { frequency: 'quarterly' }, termite: { system: 'trelona', plan: 'annual_protection' } },
+    }));
+    expect(termiteLine(legacy).annualAfterDiscount).toBeCloseTo(299 * 0.9, 2);
   });
 
   test('the mapped admin envelope carries the plan; the one-time item is the Station Setup', () => {

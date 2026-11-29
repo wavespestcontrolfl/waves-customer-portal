@@ -497,10 +497,10 @@ describe('claim ceiling is derived from the provider budgets', () => {
     // auto-apply), so a first-run Process click must send operator alone.
     const path = require('path');
     const panel = require('fs').readFileSync(
-      path.join(__dirname, '../../client/src/pages/admin/CallRecordingsPanel.jsx'), 'utf8',
+      path.join(__dirname, '../../client/src/pages/admin/CallLogTabV2.jsx'), 'utf8',
     );
-    expect(panel).not.toContain('force: true');
-    expect(panel).toContain('force: r.processing_status === "processed"');
+    expect(panel).toContain('const query = alreadyProcessed ? "?force=true&operator=true" : "?operator=true";');
+    expect(panel).toContain('c.processing_status === "processed"');
   });
 
   test('the ceiling never reaches the reclaim predicates — those are heartbeat-only', () => {

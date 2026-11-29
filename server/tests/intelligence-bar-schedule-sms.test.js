@@ -235,6 +235,12 @@ describe('B1: 8:00 AM through 7:45 PM Eastern only (the sender runs every five m
     expect(await confirm(card, { send_time: '19:46' })).toMatchObject({ code: 'night_time_refused', preview_changed: true });
     expect(mockQueue).not.toHaveBeenCalled();
   });
+
+  test('input schema send_time description matches the 08:00 to 19:45 Eastern window', () => {
+    const desc = SCHEDULE_SMS_TOOLS[0].input_schema.properties.send_time.description;
+    expect(desc).toContain('08:00 to 19:45 only');
+    expect(desc).not.toContain('19:59');
+  });
 });
 
 describe('inputs the card refuses', () => {

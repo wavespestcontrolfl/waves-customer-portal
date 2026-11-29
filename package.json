@@ -61,6 +61,7 @@
     "rotate:legacy-staff-passwords": "node server/scripts/rotate-legacy-staff-passwords.js",
     "audit:waveguard-materials": "node server/scripts/audit-waveguard-protocol-material-costs.js",
     "audit:estimate-previews": "node scripts/audit-estimate-previews.js",
+    "audit:dead-code": "node scripts/audit-dead-code.mjs",
     "prepare": "git config core.hooksPath scripts/hooks 2>/dev/null || true",
     "hooks:install": "git config core.hooksPath scripts/hooks",
     "lint:staged": "lint-staged",
