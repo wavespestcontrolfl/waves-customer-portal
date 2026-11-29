@@ -1924,7 +1924,7 @@ function estimateNewServicesV1Gated(estimateDataRaw, options) {
   const rows = proposalRows.length > 0
     ? proposalRows
     : [auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems, auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems].filter(Array.isArray).flat();
-  return rows.some((r) => r && (NEW_SERVICES_V1_KEYS.has(r.service) || NEW_SERVICES_V1_KEYS.has(r.catalogServiceKey)));
+  return rows.some((r) => r && r.service !== 'area_addon' && NEW_SERVICES_V1_KEYS.has(r.service));
 }
 
 function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {
