@@ -55,7 +55,7 @@ function v13ReferenceBudget(visits) {
   return Math.ceil((wholeLawnPer1k + spotReservePer1k) * (MATERIAL_REFERENCE_SQFT / 1000));
 }
 
-const LAWN_V13_TRACK_BUDGETS = {
+const LAWN_V13_BASE_BUDGETS = {
   4: v13ReferenceBudget(4),
   6: v13ReferenceBudget(6),
   9: v13ReferenceBudget(9),
@@ -63,12 +63,17 @@ const LAWN_V13_TRACK_BUDGETS = {
 };
 
 // Annual material budgets at the 4,500 sqft reference, by track → visits.
-// Sun/shade is NOT a pricing input — every lawn prices on V13's unified budget.
+// Sun/shade is NOT a pricing input — every lawn uses its grass track's V13
+// material basis:
+// - st_augustine: V13 baseline ($22.87/1k/yr whole-lawn + $0.75/1k/visit spot = 48/72/108/144)
+// - bermuda: V13 baseline + dollar-spot / leaf-spot fungicide reserve (+2/+3/+5/+6)
+// - zoysia: V13 baseline + large-patch / rust fungicide reserve (+16/+23/+35/+41)
+// - bahia: low-input turf basis (~0.62x V13 base, no intensive fungicide/herbicide program)
 const LAWN_MATERIAL_BUDGETS = {
-  st_augustine: { ...LAWN_V13_TRACK_BUDGETS },
-  bermuda: { ...LAWN_V13_TRACK_BUDGETS },
-  zoysia: { ...LAWN_V13_TRACK_BUDGETS },
-  bahia: { ...LAWN_V13_TRACK_BUDGETS },
+  st_augustine: { ...LAWN_V13_BASE_BUDGETS },
+  bermuda: { 4: 50, 6: 75, 9: 113, 12: 150 },
+  zoysia: { 4: 64, 6: 95, 9: 143, 12: 185 },
+  bahia: { 4: 32, 6: 48, 9: 68, 12: 88 },
 };
 
 // Annual material budget (at the reference sqft) for a track/visits combo.

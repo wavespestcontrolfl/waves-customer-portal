@@ -22,29 +22,28 @@ function v13ExpectedReferenceBudget(visits) {
 }
 
 describe('lawnMaterialBudget', () => {
-  it('returns the unified Lawn V13 budget ($22.87/1k/yr base + $0.75/1k/visit spot reserve = $31.87/1k/yr)', () => {
+  it('returns the Lawn V13 budget ($22.87/1k/yr base + $0.75/1k/visit spot reserve = $31.87/1k/yr) with per-grass reserves', () => {
     expect(LAWN_V13_WHOLE_LAWN_PER_1K_YR).toBe(22.87);
     expect(LAWN_V13_SPOT_RESERVE_PER_1K_VISIT).toBe(0.75);
     expect(LAWN_V13_ANNUAL_PER_1K_YR).toBe(31.87);
-    for (const track of ['st_augustine', 'bermuda', 'zoysia', 'bahia']) {
-      expect(lawnMaterialBudget(track, 4)).toBe(48);
-      expect(lawnMaterialBudget(track, 6)).toBe(72);
-      expect(lawnMaterialBudget(track, 9)).toBe(108);
-      expect(lawnMaterialBudget(track, 12)).toBe(144);
-    }
+    expect(LAWN_MATERIAL_BUDGETS.st_augustine).toEqual({ 4: 48, 6: 72, 9: 108, 12: 144 });
+    expect(LAWN_MATERIAL_BUDGETS.bermuda).toEqual({ 4: 50, 6: 75, 9: 113, 12: 150 });
+    expect(LAWN_MATERIAL_BUDGETS.zoysia).toEqual({ 4: 64, 6: 95, 9: 143, 12: 185 });
+    expect(LAWN_MATERIAL_BUDGETS.bahia).toEqual({ 4: 32, 6: 48, 9: 68, 12: 88 });
   });
   it('falls back to st_augustine for an unknown track', () => {
     expect(lawnMaterialBudget('made_up', 6)).toBe(LAWN_MATERIAL_BUDGETS.st_augustine[6]);
   });
 
-  it('keeps every cadence budget at or above the Lawn V13 cost basis at 4,500 sqft', () => {
-    for (const track of ['st_augustine', 'bermuda', 'zoysia', 'bahia']) {
+  it('keeps every V13 turf track budget at or above the Lawn V13 cost basis at 4,500 sqft', () => {
+    for (const track of ['st_augustine', 'bermuda', 'zoysia']) {
       for (const visits of [4, 6, 9, 12]) {
         expect(lawnMaterialBudget(track, visits)).toBeGreaterThanOrEqual(
           v13ExpectedReferenceBudget(visits)
         );
       }
     }
+    expect(lawnMaterialBudget('bahia', 12)).toBeLessThan(lawnMaterialBudget('st_augustine', 12));
   });
 });
 

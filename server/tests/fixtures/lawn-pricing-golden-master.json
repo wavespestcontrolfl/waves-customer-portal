@@ -1209,7 +1209,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 115,
       "marketAnnual": 1380
     }
