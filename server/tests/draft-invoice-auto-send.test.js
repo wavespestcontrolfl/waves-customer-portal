@@ -26,6 +26,11 @@ jest.mock('../services/annual-prepay-renewals', () => ({
   annualPrepayCoversVisit: (...args) => mockAnnualPrepayCoversVisit(...args),
 }));
 
+const mockFreshEmail = jest.fn(async () => 'homeowner@example.com');
+jest.mock('../services/invoice-email', () => ({
+  freshInvoiceEmailAddress: (...args) => mockFreshEmail(...args),
+}));
+
 const {
   DEFAULT_MIN_AGE_HOURS,
   draftInvoiceAutoSendConfigFromEnv,
@@ -97,6 +102,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     mockResolvePayer.mockResolvedValue({ payerId: null });
     mockAssertNotPacketOwned.mockResolvedValue(undefined);
     mockAnnualPrepayCoversVisit.mockResolvedValue(false);
+    mockFreshEmail.mockResolvedValue('homeowner@example.com');
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -211,11 +217,14 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
             return chain;
           }),
           whereRaw: jest.fn(() => chain),
+          orWhereRaw: jest.fn(() => chain),
           orWhere: jest.fn((a) => {
             if (typeof a === 'function') a(chain);
             return chain;
           }),
           whereNotIn: jest.fn(() => chain),
+          whereNotExists: jest.fn((fn) => { if (typeof fn === 'function') fn.call(chain, chain); return chain; }),
+          from: jest.fn(() => chain),
           whereNotNull: jest.fn(() => chain),
           whereNull: jest.fn(() => chain),
           whereNot: jest.fn(() => chain),
@@ -223,7 +232,11 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
           limit: jest.fn(() => chain),
           sum: jest.fn(() => chain),
           first: jest.fn(async () => ({ sum_total: 6000 })),
-          select: jest.fn(async (cols) => { selectedCols.push(...cols); return []; }),
+          select: jest.fn((cols) => {
+            if (!Array.isArray(cols)) return chain;
+            selectedCols.push(...cols);
+            return Promise.resolve([]);
+          }),
         };
         return chain;
       }),
@@ -242,12 +255,21 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     const cap = await computeDailyInvoiceCapState(mockDb, new Date('2026-12-05T15:15:00Z'), 2);
     expect(cap.todayStart.toISOString()).toBe('2026-12-05T05:00:00.000Z');
     expect(cap.baselineStart.toISOString()).toBe('2026-11-05T05:00:00.000Z');
+    // Eligibility rejects payLinkOmitted and commercial customer even when linked property is residential
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ record_notes: { payLinkOmitted: true } }), {
+      createdAfter: new Date('2026-12-01T09:00:00Z'), now: new Date('2026-12-05T15:15:00Z'),
+    })).toEqual({ eligible: false, reason: 'special_completion_billing' });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
+      property_type: 'commercial', visit_property_id: 'prop-1', visit_property_type: 'single_family',
+    }), {
+      createdAfter: new Date('2026-12-01T09:00:00Z'), now: new Date('2026-12-05T15:15:00Z'),
+    })).toEqual({ eligible: false, reason: 'residential_property_type_unverified' });
   });
 
-  test('buildClaimOwnerVerifier rechecks live payer, visit/record/lane, holds, and daily cap inside claim transaction', async () => {
+  test('buildClaimOwnerVerifier rechecks live payer, visit/record/lane, dispositions, holds, and daily cap inside claim transaction', async () => {
     const now = new Date('2026-12-05T15:00:00Z');
     const cfg = { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, dailyCapMultiplier: 2 };
-    const makeTrx = ({ visitPrice = '95.00', billingMode = 'per_visit', todaySum = 0 } = {}) => {
+    const makeTrx = ({ visitPrice = '95.00', billingMode = 'per_visit', todaySum = 0, visitDisposition = null } = {}) => {
       let invSumCall = 0;
       return Object.assign(
         jest.fn((table) => {
@@ -256,6 +278,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
             orWhere: jest.fn((a) => { if (typeof a === 'function') a(chain); return chain; }),
             whereNotIn: jest.fn(() => chain),
             whereNotNull: jest.fn(() => chain),
+            whereNull: jest.fn(() => chain),
             whereNot: jest.fn(() => chain),
             sum: jest.fn(() => chain),
             first: jest.fn(async () => {
@@ -263,6 +286,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
               if (table === 'service_records') return { status: 'completed', structured_notes: {} };
               if (table === 'customers') return { email: 'homeowner@example.com', property_type: 'residential', billing_mode: billingMode, waveguard_tier: null, monthly_rate: null, deleted_at: null };
               if (table === 'annual_prepay_terms') return null;
+              if (table === 'visit_billing_dispositions') return visitDisposition;
               if (table === 'invoices') {
                 invSumCall += 1;
                 return { sum_total: invSumCall === 1 ? 6000 : todaySum };
@@ -280,6 +304,10 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     // Clean row passes BOTH at claim time (draft) AND at email provider handoff (sending)
     expect(await verifier(makeDraftInvoiceRow({ updated_at: now.toISOString() }), makeTrx())).toBeNull();
     expect(await verifier(makeDraftInvoiceRow({ status: 'sending', updated_at: now.toISOString() }), makeTrx())).toBeNull();
+    // Visit disposition pointing to THIS exact invoice ('billed') is allowed; intentionally_free or billed_elsewhere is refused
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitDisposition: { disposition: 'billed', invoice_id: 'inv-1' } }))).toBeNull();
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitDisposition: { disposition: 'intentionally_free', invoice_id: null } }))).toMatch(/intentionally_free/);
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitDisposition: { disposition: 'billed', invoice_id: 'inv-other' } }))).toMatch(/blocking billing disposition/i);
     // Live payer assigned after scan → refused under lock
     mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-42' });
     expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toMatch(/third-party payer/i);
@@ -312,8 +340,11 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
             leftJoin: jest.fn(() => chain),
             where: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
             whereRaw: jest.fn(() => chain),
+            orWhereRaw: jest.fn(() => chain),
             orWhere: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
             whereNotIn: jest.fn(() => chain),
+            whereNotExists: jest.fn((fn) => { if (typeof fn === 'function') fn.call(chain, chain); return chain; }),
+            from: jest.fn(() => chain),
             whereNotNull: jest.fn(() => chain),
             whereNull: jest.fn(() => chain),
             whereNot: jest.fn(() => chain),
@@ -322,13 +353,15 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
             sum: jest.fn(() => chain),
             first: jest.fn(async () => {
               if (table === 'annual_prepay_terms') return prepayTerm;
+              if (table === 'visit_billing_dispositions') return null;
               sumCalls += 1;
               return { sum_total: sumCalls % 2 === 1 ? trailing30dSum : todayTotalRef.value };
             }),
-            select: jest.fn(async () => {
+            select: jest.fn((arg) => {
+              if (!Array.isArray(arg)) return chain;
               const out = pages[pageIdx] || [];
               pageIdx += 1;
-              return out;
+              return Promise.resolve(out);
             }),
           };
           return chain;
@@ -369,6 +402,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
       skipAccountCreditAutoApply: true,
       adoptsQueuedInvoiceSend: false,
       channels: ['email'],
+      expectedRecipients: { email: 'homeowner@example.com' },
       expectedTotal: 150,
       refusalOnly: true,
       expectedVersion: expect.objectContaining({

@@ -54,6 +54,7 @@ const payerService = require('./payer');
 const { assertScheduledInvoiceNotPacketOwned } = require('./scheduled-invoice-mint');
 const { annualPrepayCoversVisit } = require('./annual-prepay-renewals');
 const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
+const { freshInvoiceEmailAddress } = require('./invoice-email');
 
 const DEFAULT_MIN_AGE_HOURS = 72; // 3+ days unsent
 const DEFAULT_LIMIT = 20;
@@ -128,6 +129,14 @@ function checkInvoiceRowBasics(row, config, now, { allowSendingStatus = false } 
   return hit ? hit[1] : checkInvoiceTiming(row, config, now);
 }
 
+function isBlockingVisitDisposition(dispositionRow, invoiceId) {
+  if (!dispositionRow) return false;
+  if (dispositionRow.disposition === 'billed' && invoiceId && String(dispositionRow.invoice_id || '') === String(invoiceId)) {
+    return false;
+  }
+  return true;
+}
+
 function checkVisitAndRecordEligibility(row) {
   if (!row.scheduled_service_id || row.visit_status !== 'completed') return 'visit_not_completed';
   if (row.visit_is_callback === true || isAlwaysFreeServiceType(row.visit_service_type) || isConsultationServiceType(row.visit_service_type)) {
@@ -136,7 +145,9 @@ function checkVisitAndRecordEligibility(row) {
   if (!row.service_record_id || row.record_status !== 'completed') return 'service_record_not_completed';
   if (row.prepaid_method || Number(row.prepaid_amount || 0) > 0) return 'prepaid_visit';
   const notes = parseJsonObject(row.record_notes);
-  if (notes.backfill || notes.invoiceAlreadySent || notes.oneTimeRecapOnly) return 'special_completion_billing';
+  if (notes.backfill || notes.invoiceAlreadySent || notes.oneTimeRecapOnly || notes.payLinkOmitted) {
+    return 'special_completion_billing';
+  }
   if (['inspection_only', 'customer_declined'].includes(notes.visitOutcome)) return 'non_billable_visit_outcome';
   if (memberHasUnrecordedChemicalAddOn({ record_notes: notes })) return 'unrecorded_chemical_addon';
   return null;
@@ -147,12 +158,26 @@ function isConfirmedResidentialPropertyType(propertyType) {
   return RESIDENTIAL_PROPERTY_TYPES.has(normalizePropertyType(propertyType));
 }
 
+function checkResidentialClassification(row) {
+  // Commercial customer classification still drives tax calculation even when
+  // a linked property is marked residential; hold any non-residential customer
+  // account as well as any non-residential or unverified visited property.
+  const hasCustomerType = Boolean(String(row.property_type || '').trim());
+  if (hasCustomerType && !isConfirmedResidentialPropertyType(row.property_type)) {
+    return 'residential_property_type_unverified';
+  }
+  if (row.visit_property_id) {
+    return isConfirmedResidentialPropertyType(row.visit_property_type)
+      ? null
+      : 'residential_property_type_unverified';
+  }
+  return hasCustomerType ? null : 'residential_property_type_unverified';
+}
+
 function checkCustomerAndPriceMatch(row) {
   if (!row.customer_id || row.customer_deleted_at) return 'customer_missing_or_deleted';
-  // Check the service property where the visit actually occurred when property_id is linked,
-  // so a residential customer's commercial secondary property stays held.
-  const effectivePropertyType = row.visit_property_id ? row.visit_property_type : row.property_type;
-  if (!isConfirmedResidentialPropertyType(effectivePropertyType)) return 'residential_property_type_unverified';
+  const propErr = checkResidentialClassification(row);
+  if (propErr) return propErr;
   const billingLane = resolveBillingLane({
     billing_mode: row.billing_mode,
     waveguard_tier: row.waveguard_tier,
@@ -185,11 +210,12 @@ async function computeDailyInvoiceCapState(database, now, multiplier = DEFAULT_D
   const todayDay = etDateString(now);
   const todayStart = parseETDateTime(`${todayDay}T00:00:00`);
   const baselineStart = parseETDateTime(`${etDateString(addETDays(now, -30))}T00:00:00`);
+  // Count every invoice delivered today regardless of current status (voiding
+  // after delivery never resets the daily send ceiling), plus in-flight sends.
   const todayQuery = database('invoices')
-    .whereNotIn('status', ['draft', 'void'])
     .where((qb) => {
       qb.where((sent) => sent.whereNotNull('sent_at').where('sent_at', '>=', todayStart))
-        .orWhere((inFlight) => inFlight.where('status', 'sending').where('updated_at', '>=', todayStart));
+        .orWhere((inFlight) => inFlight.where('status', 'sending').whereNull('sent_at').where('updated_at', '>=', todayStart));
     });
   if (excludeInvoiceId != null) todayQuery.whereNot('id', excludeInvoiceId);
   const [avgRow, todayRow] = await Promise.all([
@@ -261,7 +287,13 @@ async function candidateDraftInvoices({
     .where('ss.status', 'completed')
     .where('i.created_at', '>', createdAfter)
     .where('i.created_at', '<=', ageCutoff)
-    .where((qb) => qb.whereNull('i.updated_at').orWhere('i.updated_at', '<=', ageCutoff));
+    .where((qb) => qb.whereNull('i.updated_at').orWhere('i.updated_at', '<=', ageCutoff))
+    .whereNotExists(function excludeDispositionedVisit() {
+      this.select(database.raw('1'))
+        .from('visit_billing_dispositions as vbd')
+        .whereRaw('vbd.scheduled_service_id = ss.id')
+        .where((disp) => disp.whereNot('vbd.disposition', 'billed').orWhereRaw('vbd.invoice_id IS DISTINCT FROM i.id'));
+    });
   if (after && (after.createdAtExact || after.createdAt) && after.id != null) {
     if (after.createdAtExact) {
       query = query.whereRaw('(i.created_at, i.id) > (?::timestamptz, ?)', [after.createdAtExact, after.id]);
@@ -279,35 +311,34 @@ async function candidateDraftInvoices({
     .select([...CANDIDATE_SELECT_COLUMNS, database.raw('i.created_at::text AS created_at_exact')]);
 }
 
+const CLAIM_FIELD_MAPS = [
+  ['visit', [
+    ['visit_status', 'status'], ['estimated_price', 'estimated_price'], ['prepaid_method', 'prepaid_method'],
+    ['prepaid_amount', 'prepaid_amount'], ['visit_annual_prepay_term_id', 'annual_prepay_term_id'],
+    ['visit_service_type', 'service_type'], ['visit_property_id', 'property_id'],
+  ]],
+  ['visitProperty', [['visit_property_type', 'property_type']]],
+  ['record', [['record_status', 'status'], ['record_notes', 'structured_notes']]],
+  ['customer', [
+    ['customer_email', 'email'], ['property_type', 'property_type'], ['billing_mode', 'billing_mode'],
+    ['waveguard_tier', 'waveguard_tier'], ['monthly_rate', 'monthly_rate'], ['customer_deleted_at', 'deleted_at'],
+  ]],
+];
+
 function mergeLiveClaimFields(claimedInvoice, visit, record, customer, visitProperty = null) {
-  const v = visit || {};
-  const r = record || {};
-  const c = customer || {};
-  const p = visitProperty || {};
-  return {
-    ...claimedInvoice,
-    visit_status: v.status || null,
-    estimated_price: v.estimated_price ?? null,
-    prepaid_method: v.prepaid_method || null,
-    prepaid_amount: v.prepaid_amount ?? null,
-    visit_annual_prepay_term_id: v.annual_prepay_term_id || null,
-    visit_service_type: v.service_type || null,
-    visit_is_callback: v.is_callback === true,
-    visit_property_id: v.property_id || null,
-    visit_property_type: p.property_type || null,
-    record_status: r.status || null,
-    record_notes: r.structured_notes || null,
-    customer_email: c.email || null,
-    property_type: c.property_type || null,
-    billing_mode: c.billing_mode || null,
-    waveguard_tier: c.waveguard_tier || null,
-    monthly_rate: c.monthly_rate ?? null,
-    customer_deleted_at: c.deleted_at || null,
-  };
+  const sources = { visit, record, customer, visitProperty };
+  const merged = { ...claimedInvoice, visit_is_callback: visit?.is_callback === true };
+  for (const [sourceKey, pairs] of CLAIM_FIELD_MAPS) {
+    const src = sources[sourceKey];
+    for (const [destKey, srcKey] of pairs) {
+      merged[destKey] = src?.[srcKey] ?? null;
+    }
+  }
+  return merged;
 }
 
 async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null) {
-  const [visit, record, customer, prepayTerm] = await Promise.all([
+  const [visit, record, customer, prepayTerm, visitDisposition] = await Promise.all([
     claimedInvoice.scheduled_service_id && claimedInvoice.customer_id
       ? trx('scheduled_services')
         .where({ id: claimedInvoice.scheduled_service_id, customer_id: claimedInvoice.customer_id })
@@ -327,6 +358,11 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
         .first('email', 'property_type', 'billing_mode', 'waveguard_tier', 'monthly_rate', 'deleted_at')
       : null,
     trx('annual_prepay_terms').where({ prepay_invoice_id: claimedInvoice.id }).first('id'),
+    claimedInvoice.scheduled_service_id
+      ? trx('visit_billing_dispositions')
+        .where({ scheduled_service_id: claimedInvoice.scheduled_service_id })
+        .first('disposition', 'invoice_id')
+      : null,
   ]);
   const visitProperty = visit?.property_id && claimedInvoice.customer_id
     ? await trx('customer_properties')
@@ -342,6 +378,7 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
   return {
     visit,
     prepayTerm,
+    visitDisposition,
     liveRow: mergeLiveClaimFields(invoiceForCheck, visit, record, customer, visitProperty),
   };
 }
@@ -358,8 +395,11 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
       throwOnError: true,
     });
     if (resolvedPayer?.payerId) return 'Invoice resolves to a third-party payer — held for office review.';
-    const { visit, prepayTerm, liveRow } = await loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt);
+    const { visit, prepayTerm, visitDisposition, liveRow } = await loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt);
     if (prepayTerm) return 'Invoice owns an annual prepay term — held for office review.';
+    if (isBlockingVisitDisposition(visitDisposition, claimedInvoice.id)) {
+      return `Visit has blocking billing disposition (${visitDisposition.disposition || 'unknown'}) — held for office review.`;
+    }
     // Runs both at claim time (status 'draft') and immediately before email
     // provider dispatch in invoice-email.js (status 'sending').
     const elig = draftInvoiceAutoSendEligibility(liveRow, { ...config, now, allowSendingStatus: true });
@@ -384,51 +424,62 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
   };
 }
 
-async function preflightPayerAndHolds(row, database) {
+async function preflightPayerHoldsAndEmail(row, database) {
   try {
-    const [msgHold, prepayTerm, resolvedPayer] = await Promise.all([
+    const [msgHold, prepayTerm, visitDisposition, resolvedPayer, pinnedEmail] = await Promise.all([
       messagingHeldByCollectionHold(row.customer_id, database),
       database('annual_prepay_terms').where({ prepay_invoice_id: row.id }).first('id'),
+      row.scheduled_service_id
+        ? database('visit_billing_dispositions')
+          .where({ scheduled_service_id: row.scheduled_service_id })
+          .first('disposition', 'invoice_id')
+        : null,
       payerService.resolveForInvoice({
         database,
         customerId: row.customer_id,
         scheduledServiceId: row.scheduled_service_id,
         throwOnError: true,
       }),
+      freshInvoiceEmailAddress(database, row.customer_id),
     ]);
-    return Boolean(msgHold?.held || prepayTerm || resolvedPayer?.payerId);
+    const blocked = Boolean(
+      msgHold?.held
+      || prepayTerm
+      || isBlockingVisitDisposition(visitDisposition, row.id)
+      || resolvedPayer?.payerId
+      || !pinnedEmail
+      || !SIMPLE_EMAIL_RE.test(pinnedEmail),
+    );
+    return { blocked, pinnedEmail };
   } catch (err) {
     logger.warn(`[draft-invoice-auto-send] preflight hold/payer check failed for invoice ${row.id} — fail closed: ${err.message}`);
-    return true;
+    return { blocked: true, pinnedEmail: null };
   }
 }
 
 async function processSingleDraftInvoice({ row, database, now, config, sender, results }) {
   const elig = draftInvoiceAutoSendEligibility(row, { ...config, now });
   if (!elig.eligible) { results.skipped += 1; return; }
-  // Check third-party payer, annual-prepay term, and dispute/collection holds
+  // Check third-party payer, annual-prepay term, visit disposition, holds, and live email
   // BEFORE the daily cap so an oversized held draft never pauses smaller self-pay sends.
-  if (await preflightPayerAndHolds(row, database)) { results.skipped += 1; return; }
+  const preflight = await preflightPayerHoldsAndEmail(row, database);
+  if (preflight.blocked) { results.skipped += 1; return; }
   const liveCap = await computeDailyInvoiceCapState(database, now, config.dailyCapMultiplier);
   results.capCents = liveCap.capCents;
   results.todaySentCents = liveCap.todaySentCents;
-  if (liveCap.capCents <= 0) {
-    results.pausedByDailyCap = true;
-    return;
-  }
-  // A single oversized draft exceeding the entire daily cap stays for a person
+  // A single oversized draft exceeding the entire positive daily cap stays for a person
   // without pausing smaller eligible invoices behind it.
-  if (elig.invoiceCents > liveCap.capCents) {
+  if (liveCap.capCents > 0 && elig.invoiceCents > liveCap.capCents) {
     results.skipped += 1;
     return;
   }
-  if (liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
+  if (liveCap.capCents <= 0 || liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
     results.pausedByDailyCap = true;
     logger.warn(`[draft-invoice-auto-send] paused by 2x daily cap (${liveCap.todaySentCents + elig.invoiceCents}c > ${liveCap.capCents}c)`);
     return;
   }
   let capTrippedInClaim = false;
-  const updatedAtMs = row.updated_at ? new Date(row.updated_at).getTime() : null;
+  const updatedAtMs = row.updated_at ? new Date(row.updated_at).getTime() : NaN;
   const expectedVersion = {
     updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : null,
     digest: approvedInvoiceVersionDigest(row),
@@ -450,22 +501,19 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
       skipAccountCreditAutoApply: true,
       adoptsQueuedInvoiceSend: false,
       channels: ['email'],
+      expectedRecipients: { email: preflight.pinnedEmail },
       expectedTotal: Number(row.total),
       expectedVersion,
       refusalOnly: true,
     });
     if (capTrippedInClaim) { results.pausedByDailyCap = true; return; }
-    if (outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER') {
+    if (outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER' || !outcome?.email?.ok) {
       results.skipped += 1;
       return;
     }
-    if (outcome?.email?.ok) {
-      results.sent += 1;
-      results.todaySentCents += elig.invoiceCents;
-      logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
-    } else {
-      results.skipped += 1;
-    }
+    results.sent += 1;
+    results.todaySentCents += elig.invoiceCents;
+    logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
   } catch (err) {
     results.failed += 1;
     logger.warn(`[draft-invoice-auto-send] invoice ${row.id} send failed (left as draft): ${err.message}`);
