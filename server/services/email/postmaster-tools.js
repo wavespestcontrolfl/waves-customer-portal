@@ -407,7 +407,9 @@ async function raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing 
     who: 'person',
   }, {
     detail,
+    bellDefault: true,
     dedupeKey,
+    dedupeVersion: [...failingRequirements].sort().join(','),
     dedupeOpenOnly: true,
     refreshOnDedupe: true,
     ringOnRefresh: (prev) => spamStatus === 'critical' && prev?.metadata?.spamStatus !== 'critical',
@@ -473,6 +475,27 @@ function logScopeMissingOnce(domain) {
   logger.info(`[postmaster-tools] ${domain}: skipping check until OAuth scope ${POSTMASTER_SCOPE} is granted`);
 }
 
+async function handleDomainAlert(domain, compliance, spam, options) {
+  const raised = await raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing: options.loadFailing });
+  if (!raised) {
+    logger.warn(`[postmaster-tools] ${domain}: failed to persist deliverability alert`);
+    return { domain, status: 'error', alerted: false, closed: 0, error: 'alert_write_failed', compliance, spam };
+  }
+  if (raised.suppressed) {
+    return { domain, status: 'suppressed', alerted: false, closed: 0, compliance, spam };
+  }
+  return { domain, status: 'alerted', alerted: true, closed: 0, compliance, spam };
+}
+
+async function handleDomainHealthy(domain, compliance, spam, { now, loadFailing }) {
+  if (!compliance.compliant || spam.status !== 'healthy') {
+    return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
+  }
+  const outcome = await closeDeliverabilityAlert(domain, { now, compliance, loadFailing });
+  const status = outcome.recovered ? 'healthy' : 'inconclusive';
+  return { domain, status, alerted: false, closed: outcome.closed, compliance, spam };
+}
+
 async function checkSingleDomain(domain, options = {}) {
   const now = options.now || new Date();
   const [compliance, spam] = await Promise.all([
@@ -483,36 +506,16 @@ async function checkSingleDomain(domain, options = {}) {
   if (!compliance.configured && !spam.configured) {
     return { domain, status: 'not_configured', alerted: false, closed: 0, compliance, spam };
   }
-
-  const hasComplianceFail = compliance.ok && compliance.failing.length > 0;
-  const hasSpamIssue = spam.ok && (spam.status === 'warning' || spam.status === 'critical');
-
-  if (hasComplianceFail || hasSpamIssue) {
-    const raised = await raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing: options.loadFailing });
-    if (!raised || raised.suppressed) {
-      logger.warn(`[postmaster-tools] ${domain}: failed to persist deliverability alert`);
-      return { domain, status: 'error', alerted: false, closed: 0, error: 'alert_write_failed', compliance, spam };
-    }
-    return { domain, status: 'alerted', alerted: true, closed: 0, compliance, spam };
-  }
-
+  const hasIssue = (compliance.ok && compliance.failing.length > 0)
+    || (spam.ok && (spam.status === 'warning' || spam.status === 'critical'));
+  if (hasIssue) return handleDomainAlert(domain, compliance, spam, options);
   if (compliance.scopeMissing || spam.scopeMissing) {
     logScopeMissingOnce(domain);
     return { domain, status: 'scope_missing', alerted: false, closed: 0, compliance, spam };
   }
-
   if (compliance.ok && spam.ok) {
-    // Require positive evidence of recovery (all returned requirements COMPLIANT + measured healthy spam rate).
-    if (compliance.compliant && spam.status === 'healthy') {
-      const outcome = await closeDeliverabilityAlert(domain, { now, compliance, loadFailing: options.loadFailing });
-      if (!outcome.recovered) {
-        return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
-      }
-      return { domain, status: 'healthy', alerted: false, closed: outcome.closed, compliance, spam };
-    }
-    return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
+    return handleDomainHealthy(domain, compliance, spam, { now, loadFailing: options.loadFailing });
   }
-
   logger.warn(`[postmaster-tools] ${domain}: check incomplete (compliance=${compliance.error || 'ok'}, spam=${spam.error || 'ok'})`);
   return { domain, status: 'error', alerted: false, closed: 0, compliance, spam };
 }
