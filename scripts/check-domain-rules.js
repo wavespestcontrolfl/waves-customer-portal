@@ -337,9 +337,13 @@ function checkRetiredCompanyName(file, src, ast) {
   return hits;
 }
 
+function isCallLike(node) {
+  return Boolean(node && (node.type === 'CallExpression' || node.type === 'OptionalCallExpression'));
+}
+
 function isSafeAnthropicCall(node) {
   const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
-  if (!expr || expr.type !== 'CallExpression') return false;
+  if (!isCallLike(expr)) return false;
   if (expr.callee?.type === 'Identifier') {
     return expr.callee.name === 'stripThinkingBlocks' || expr.callee.name === 'createDeepMessage';
   }
@@ -399,7 +403,7 @@ function isMessagesCreateCall(expr, hasAnthropicSignal) {
 
 function isDirectRawAnthropicCall(node, hasAnthropicSignal) {
   const expr = node && node.type === 'AwaitExpression' ? node.argument : node;
-  if (!expr || expr.type !== 'CallExpression') return false;
+  if (!isCallLike(expr)) return false;
   const callee = expr.callee;
   if (callee?.type === 'Identifier' && callee.name === 'createIbMessage') return true;
   if (isNamedProp(callee, 'createIbMessage')) return true;
@@ -413,11 +417,11 @@ function isDirectRawAnthropicCall(node, hasAnthropicSignal) {
 function unwrapPromiseStep(cur) {
   if (!cur) return cur;
   if (cur.type === 'AwaitExpression') return cur.argument;
-  if (cur.type === 'CallExpression' && (isNamedProp(cur.callee, 'catch') || isNamedProp(cur.callee, 'finally'))) {
+  if (isCallLike(cur) && (isNamedProp(cur.callee, 'catch') || isNamedProp(cur.callee, 'finally'))) {
     return cur.callee.object;
   }
   if (
-    cur.type === 'CallExpression'
+    isCallLike(cur)
     && isNamedProp(cur.callee, 'resolve')
     && cur.callee.object?.type === 'Identifier'
     && cur.callee.object.name === 'Promise'
@@ -462,7 +466,7 @@ function callbackReturnsRawAnthropicCall(fnNode, hasAnthropicSignal) {
 
 function isRawAnthropicCall(node, hasAnthropicSignal) {
   const expr = unwrapPromisePassthrough(node);
-  if (!expr || expr.type !== 'CallExpression') return false;
+  if (!isCallLike(expr)) return false;
   if (isDirectRawAnthropicCall(expr, hasAnthropicSignal)) return true;
   const isLedger = (expr.callee?.type === 'Identifier' && expr.callee.name === 'ledgerCall')
     || isNamedProp(expr.callee, 'ledgerCall');
@@ -613,10 +617,36 @@ function lookupScopeFlag(scopes, kind, name) {
   return false;
 }
 
+function collectCallParamsState(params, args, resolveTaint, resolveFns) {
+  const explicitTaints = new Map();
+  const explicitFns = new Map();
+  const defaultIdxs = [];
+  params.forEach((param, idx) => {
+    const target = param?.type === 'AssignmentPattern' ? param.left : param;
+    if (param?.type === 'AssignmentPattern' && (idx >= args.length || isUndefinedExpr(args[idx]))) {
+      defaultIdxs.push(idx);
+    }
+    if (idx >= args.length) return;
+    const taint = resolveTaint(target, args[idx], idx);
+    if (taint) explicitTaints.set(idx, taint);
+    if (target?.type === 'Identifier') {
+      const fns = resolveFns(args[idx]);
+      if (fns.length) explicitFns.set(idx, { name: target.name, fns });
+    }
+  });
+  return { explicitTaints, explicitFns, defaultIdxs };
+}
+
+function buildCallCacheSig(explicitTaints, explicitFns, defaultIdxs, capSig) {
+  const taintSig = [...explicitTaints.values()].map((t) => `${t.idx}:${t.kind}`).join(',');
+  const fnsSig = [...explicitFns.entries()].map(([i, f]) => `${i}:${f.fns.map((n) => n.start).join('+')}`).join(',');
+  return `${taintSig}|${fnsSig}|${capSig}|defs=${defaultIdxs.join(',')}`;
+}
+
 function markAwaitedCalls(expr, awaitedCalls) {
   const cur = unwrapPromisePassthrough(expr);
   if (!cur) return;
-  if (cur.type === 'CallExpression') { awaitedCalls.add(cur); return; }
+  if (isCallLike(cur)) { awaitedCalls.add(cur); return; }
   if (cur.type === 'SequenceExpression') { markAwaitedCalls(cur.expressions?.[cur.expressions.length - 1], awaitedCalls); return; }
   if (cur.type === 'ConditionalExpression') {
     markAwaitedCalls(cur.consequent, awaitedCalls);
@@ -645,10 +675,10 @@ function matchesBranchExpr(expr, predicate) {
 function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
   if (!expr || isSafeAnthropicCall(expr)) return false;
   if (isRawAnthropicCall(expr, hasAnthropicSignal)) return true;
-  if (expr.type === 'CallExpression' && callReturnOrigins?.get(expr)?.isRawResp) return true;
+  if (isCallLike(expr) && callReturnOrigins?.get(expr)?.isRawResp) return true;
   const step = unwrapPromiseStep(expr);
   if (step !== expr) return isRawResponseExpr(step, scopes, hasAnthropicSignal, callReturnOrigins);
-  if (expr.type === 'CallExpression' && isNamedProp(expr.callee, 'finalMessage') && isRawResponseExpr(expr.callee.object, scopes, hasAnthropicSignal, callReturnOrigins)) {
+  if (isCallLike(expr) && isNamedProp(expr.callee, 'finalMessage') && isRawResponseExpr(expr.callee.object, scopes, hasAnthropicSignal, callReturnOrigins)) {
     return true;
   }
   const branchHit = matchesBranchExpr(expr, (sub) => isRawResponseExpr(sub, scopes, hasAnthropicSignal, callReturnOrigins));
@@ -659,7 +689,7 @@ function isRawResponseExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins =
 
 function isRawContentExpr(expr, scopes, hasAnthropicSignal, callReturnOrigins = null) {
   if (!expr) return false;
-  if (expr.type === 'CallExpression' && callReturnOrigins?.get(expr)?.isRawContent) return true;
+  if (isCallLike(expr) && callReturnOrigins?.get(expr)?.isRawContent) return true;
   const step = unwrapPromiseStep(expr);
   if (step !== expr) return isRawContentExpr(step, scopes, hasAnthropicSignal, callReturnOrigins);
   const branchHit = matchesBranchExpr(expr, (sub) => isRawContentExpr(sub, scopes, hasAnthropicSignal, callReturnOrigins));
@@ -1037,23 +1067,16 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const fnNode = entry.node;
     if (activeHelpers.has(fnNode)) return;
     const params = fnNode.params || [];
-    const explicitTaints = new Map();
-    const defaultIdxs = [];
-    params.forEach((param, idx) => {
-      if (param?.type === 'AssignmentPattern' && (idx >= args.length || isUndefinedExpr(args[idx]))) {
-        defaultIdxs.push(idx);
-        return;
-      }
-      const taint = idx < args.length
-        ? collectHelperParamTaint(param, args[idx], idx, scopes, hasAnthropicSignal, callReturnOrigins)
-        : null;
-      if (taint) explicitTaints.set(idx, taint);
-    });
+    const { explicitTaints, explicitFns, defaultIdxs } = collectCallParamsState(
+      params,
+      args,
+      (target, arg, idx) => collectHelperParamTaint(target, arg, idx, scopes, hasAnthropicSignal, callReturnOrigins),
+      (arg) => resolveFnNodes(arg, scopes),
+    );
     const captured = cloneScopes(scopes.slice(0, entry.depth));
     const capSig = capturedRawSignature(captured);
-    if (!propagateEffects && !callNode && !explicitTaints.size && !defaultIdxs.length && !capSig) return;
-    const taintSig = [...explicitTaints.values()].map((t) => `${t.idx}:${t.kind}`).join(',');
-    const sig = `${taintSig}|${capSig}|defs=${defaultIdxs.join(',')}`;
+    if (!propagateEffects && !callNode && !explicitTaints.size && !explicitFns.size && !defaultIdxs.length && !capSig) return;
+    const sig = buildCallCacheSig(explicitTaints, explicitFns, defaultIdxs, capSig);
     const fnCache = getHelperCache(checkedHelperArgs, fnNode);
     if (!fnCache.has(sig)) {
       const fnScope = newAnthropicScope(true);
@@ -1062,10 +1085,12 @@ function checkBlindAnthropicContentZero(file, src, ast) {
         params.forEach((param, idx) => {
           bindPatternClean(param, fnScope);
           if (explicitTaints.has(idx)) applyHelperParamTaint(explicitTaints.get(idx), fnScope, recordHit);
+          if (explicitFns.has(idx)) addLocalFns(fnScope, explicitFns.get(idx).name, explicitFns.get(idx).fns);
           if (defaultIdxs.includes(idx)) {
             walk(param.right);
             const defTaint = collectHelperParamTaint(param.left, param.right, idx, scopes, hasAnthropicSignal, callReturnOrigins);
             if (defTaint) applyHelperParamTaint(defTaint, fnScope, recordHit);
+            if (param.left?.type === 'Identifier') addLocalFns(fnScope, param.left.name, resolveFnNodes(param.right, scopes));
           }
         });
       };
@@ -1077,10 +1102,10 @@ function checkBlindAnthropicContentZero(file, src, ast) {
       }
     }
     const res = fnCache.get(sig);
-    recordCallReturnOrigin(callReturnOrigins, callNode, res);
+    if (!fnNode.generator) recordCallReturnOrigin(callReturnOrigins, callNode, res);
     if (propagateEffects) {
-      const isDeferredAsync = Boolean(fnNode.async && (!callNode || !awaitedCalls.has(callNode)));
-      applyHelperEffects(res, entry.depth, isDeferredAsync);
+      const isDeferred = Boolean(fnNode.generator || (fnNode.async && (!callNode || !awaitedCalls.has(callNode))));
+      applyHelperEffects(res, entry.depth, isDeferred);
     }
   };
 
@@ -1457,10 +1482,20 @@ function checkBlindAnthropicContentZero(file, src, ast) {
   };
 
   const runSwitchCase = (stmts, startScopes) => {
-    const caseScope = newAnthropicScope();
-    const withCase = [...startScopes, caseScope];
-    hoistBlockFunctions(stmts, caseScope);
-    return walkWithStatus({ type: 'BlockStatement', body: stmts || [] }, withCase);
+    const savedScopes = scopes;
+    const savedTerm = terminated;
+    scopes = startScopes;
+    terminated = false;
+    try {
+      for (const stmt of stmts || []) {
+        walk(stmt);
+        if (terminated) break;
+      }
+      return { scopes, terminated };
+    } finally {
+      scopes = savedScopes;
+      terminated = savedTerm;
+    }
   };
 
   const walkSwitch = (node) => {
@@ -1470,22 +1505,26 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     const before = cloneScopes(scopes);
     const cases = node.cases || [];
     const hasDefault = cases.some((c) => !c.test);
-    const target = { kind: 'switch', label, baseLen: before.length, breaks: null, continues: null };
+    const switchScope = newAnthropicScope(false);
+    for (const c of cases) hoistBlockFunctions(c.consequent, switchScope);
+    const outerLen = before.length;
+    const switchBase = [...cloneScopes(before), switchScope];
+    const target = { kind: 'switch', label, baseLen: outerLen, breaks: null, continues: null };
     let fallthrough = null;
     breakTargets.push(target);
     try {
       for (const c of cases) {
-        if (c.test) walkInScopes(c.test, cloneScopes(before));
-        const start = fallthrough ? joinScopes(before, fallthrough) : cloneScopes(before);
+        if (c.test) walkInScopes(c.test, cloneScopes(switchBase));
+        const start = fallthrough ? joinScopes(switchBase, fallthrough) : cloneScopes(switchBase);
         const res = runSwitchCase(c.consequent, start);
-        fallthrough = res.terminated ? null : res.scopes.slice(0, before.length);
+        fallthrough = res.terminated ? null : res.scopes;
       }
     } finally {
       breakTargets.pop();
     }
     let merged = hasDefault ? null : cloneScopes(before);
     merged = joinOptionalScopes(merged, target.breaks);
-    merged = joinOptionalScopes(merged, fallthrough);
+    merged = joinOptionalScopes(merged, fallthrough ? fallthrough.slice(0, outerLen) : null);
     if (merged) { scopes = merged; terminated = false; }
     else terminated = true;
   };
@@ -1506,9 +1545,15 @@ function checkBlindAnthropicContentZero(file, src, ast) {
 
   const walkCall = (node) => {
     walk(node.callee);
+    const beforeOpt = node.type === 'OptionalCallExpression' ? cloneScopes(scopes) : null;
     for (const arg of node.arguments || []) walk(arg);
     walkHelperCall(node);
     walkPromiseThen(node);
+    if (beforeOpt) {
+      const comb = combineBranches({ scopes: beforeOpt, terminated: false }, { scopes, terminated });
+      scopes = comb.scopes;
+      terminated = comb.terminated;
+    }
   };
 
   const nodeHandlers = {
@@ -1530,6 +1575,7 @@ function checkBlindAnthropicContentZero(file, src, ast) {
     ClassProperty: walkClassProp,
     ClassPrivateProperty: walkClassProp,
     CallExpression: walkCall,
+    OptionalCallExpression: walkCall,
   };
 
   const walk = (node) => {
@@ -1680,7 +1726,7 @@ function recordCronImport(node, scope) {
 function evalCronKind(expr, scopes, callReturnKinds = null) {
   if (!expr) return CRON_NONE;
   if (CRON_MODULE_SPEC_RX.test(moduleSpecFromNode(expr) || '')) return CRON_OBJ;
-  if (expr.type === 'CallExpression' && callReturnKinds) return callReturnKinds.get(expr) || CRON_NONE;
+  if (isCallLike(expr) && callReturnKinds) return callReturnKinds.get(expr) || CRON_NONE;
   const step = unwrapPromiseStep(expr);
   if (step !== expr) return evalCronKind(step, scopes, callReturnKinds);
   if (expr.type === 'SequenceExpression') {
@@ -2062,10 +2108,20 @@ function checkCronTimezone(file, src, ast) {
   };
 
   const runCronSwitchCase = (stmts, startScopes) => {
-    const caseScope = newCronScope(false);
-    const withCase = [...startScopes, caseScope];
-    hoistCronBlockFunctions(stmts, caseScope);
-    return walkCronWithStatus({ type: 'BlockStatement', body: stmts || [] }, withCase);
+    const savedScopes = scopes;
+    const savedTerm = terminated;
+    scopes = startScopes;
+    terminated = false;
+    try {
+      for (const stmt of stmts || []) {
+        walk(stmt);
+        if (terminated) break;
+      }
+      return { scopes, terminated };
+    } finally {
+      scopes = savedScopes;
+      terminated = savedTerm;
+    }
   };
 
   const walkCronSwitch = (node) => {
@@ -2075,22 +2131,26 @@ function checkCronTimezone(file, src, ast) {
     const before = cloneCronScopes(scopes);
     const cases = node.cases || [];
     const hasDefault = cases.some((c) => !c.test);
-    const target = { kind: 'switch', label, baseLen: before.length, breaks: null, continues: null };
+    const switchScope = newCronScope(false);
+    for (const c of cases) hoistCronBlockFunctions(c.consequent, switchScope);
+    const outerLen = before.length;
+    const switchBase = [...cloneCronScopes(before), switchScope];
+    const target = { kind: 'switch', label, baseLen: outerLen, breaks: null, continues: null };
     let fallthrough = null;
     breakTargets.push(target);
     try {
       for (const c of cases) {
-        if (c.test) walkCronInScopes(c.test, cloneCronScopes(before));
-        const start = fallthrough ? joinCronScopes(before, fallthrough) : cloneCronScopes(before);
+        if (c.test) walkCronInScopes(c.test, cloneCronScopes(switchBase));
+        const start = fallthrough ? joinCronScopes(switchBase, fallthrough) : cloneCronScopes(switchBase);
         const res = runCronSwitchCase(c.consequent, start);
-        fallthrough = res.terminated ? null : res.scopes.slice(0, before.length);
+        fallthrough = res.terminated ? null : res.scopes;
       }
     } finally {
       breakTargets.pop();
     }
     let merged = hasDefault ? null : cloneCronScopes(before);
     merged = joinOptionalScopes(merged, target.breaks, joinCronScopes);
-    merged = joinOptionalScopes(merged, fallthrough, joinCronScopes);
+    merged = joinOptionalScopes(merged, fallthrough ? fallthrough.slice(0, outerLen) : null, joinCronScopes);
     if (merged) { scopes = merged; terminated = false; }
     else terminated = true;
   };
@@ -2195,22 +2255,15 @@ function checkCronTimezone(file, src, ast) {
     const fnNode = entry.node;
     if (activeHelpers.has(fnNode)) return;
     const params = fnNode.params || [];
-    const explicitTaints = new Map();
-    const defaultIdxs = [];
-    params.forEach((param, idx) => {
-      if (param?.type === 'AssignmentPattern' && (idx >= args.length || isUndefinedExpr(args[idx]))) {
-        defaultIdxs.push(idx);
-        return;
-      }
-      const taint = idx < args.length
-        ? collectCronParamTaint(param, args[idx], idx, scopes, callReturnKinds)
-        : null;
-      if (taint) explicitTaints.set(idx, taint);
-    });
+    const { explicitTaints, explicitFns, defaultIdxs } = collectCallParamsState(
+      params,
+      args,
+      (target, arg, idx) => collectCronParamTaint(target, arg, idx, scopes, callReturnKinds),
+      (arg) => resolveFnNodes(arg, scopes),
+    );
     const captured = cloneCronScopes(scopes.slice(0, entry.depth));
     const capSig = capturedCronSignature(captured);
-    const taintSig = [...explicitTaints.values()].map((t) => `${t.idx}:${t.kind}`).join(',');
-    const sig = `${taintSig}|${capSig}|defs=${defaultIdxs.join(',')}`;
+    const sig = buildCallCacheSig(explicitTaints, explicitFns, defaultIdxs, capSig);
     const fnCache = getHelperCache(checkedHelpers, fnNode);
     if (!fnCache.has(sig)) {
       const fnScope = newCronScope(true);
@@ -2222,10 +2275,12 @@ function checkCronTimezone(file, src, ast) {
             const t = explicitTaints.get(idx);
             recordCronBinding(t.pattern, t.kind, fnScope, false);
           }
+          if (explicitFns.has(idx)) addLocalFns(fnScope, explicitFns.get(idx).name, explicitFns.get(idx).fns);
           if (defaultIdxs.includes(idx)) {
             walk(param.right);
             const defTaint = collectCronParamTaint(param.left, param.right, idx, scopes, callReturnKinds);
             if (defTaint) recordCronBinding(defTaint.pattern, defTaint.kind, fnScope, false);
+            if (param.left?.type === 'Identifier') addLocalFns(fnScope, param.left.name, resolveFnNodes(param.right, scopes));
           }
         });
       };
@@ -2237,8 +2292,11 @@ function checkCronTimezone(file, src, ast) {
       }
     }
     const res = fnCache.get(sig);
-    if (res?.returnKind) callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | res.returnKind);
-    applyCronHelperEffects(res, entry.depth, Boolean(fnNode.async && !awaitedCalls.has(callNode)));
+    if (!fnNode.generator && res?.returnKind) {
+      callReturnKinds.set(callNode, (callReturnKinds.get(callNode) || CRON_NONE) | res.returnKind);
+    }
+    const isDeferred = Boolean(fnNode.generator || (fnNode.async && (!callNode || !awaitedCalls.has(callNode))));
+    applyCronHelperEffects(res, entry.depth, isDeferred);
   };
 
   const walkCronHelperCall = (callNode) => {
@@ -2262,11 +2320,17 @@ function checkCronTimezone(file, src, ast) {
 
   const walkCronCall = (node) => {
     walk(node.callee);
+    const beforeOpt = node.type === 'OptionalCallExpression' ? cloneCronScopes(scopes) : null;
     for (const arg of node.arguments || []) walk(arg);
     if ((evalCronKind(node.callee, scopes, callReturnKinds) & CRON_FN) && !inlineObjectHasEtTimezone(node.arguments[2])) {
       recordCronHit(node);
     }
     walkCronHelperCall(node);
+    if (beforeOpt) {
+      const comb = combineBranches({ scopes: beforeOpt, terminated: false }, { scopes, terminated }, joinCronScopes);
+      scopes = comb.scopes;
+      terminated = comb.terminated;
+    }
   };
 
   const cronHandlers = {
@@ -2288,6 +2352,7 @@ function checkCronTimezone(file, src, ast) {
     VariableDeclaration: walkCronVarDecl,
     AssignmentExpression: walkCronAssignment,
     CallExpression: walkCronCall,
+    OptionalCallExpression: walkCronCall,
   };
 
   const walk = (node) => {
