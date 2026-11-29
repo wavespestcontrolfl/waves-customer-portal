@@ -61,9 +61,11 @@ function makeTrx({ openLines = [], payouts = [], reviews = [], checkIds = ['chk-
         return q;
       },
       whereIn(col, vals) { state.whereIns.push([col, vals]); return q; },
+      whereNotIn() { return q; },
       whereRaw(sql, bindings = []) { state.raws.push([String(sql), bindings]); return q; },
       orderBy() { return q; },
       forUpdate() { return q; },
+      skipLocked() { return q; },
       select() { return q; },
       insert(rows) {
         insertedLines.push(...rows);
@@ -105,7 +107,14 @@ function makeTrx({ openLines = [], payouts = [], reviews = [], checkIds = ['chk-
       then(resolve, reject) {
         try {
           if (t === 'payroll_checks') return Promise.resolve(checkIds.map((id) => ({ id }))).then(resolve, reject);
-          if (t === 'payroll_pay_lines') return Promise.resolve(openLines).then(resolve, reject);
+          if (t === 'payroll_pay_lines') {
+            // Lines default to base payout lines; filter by source_type like the real queries do.
+            const typed = openLines.map((l) => ({ source_type: 'review_incentive_payout', ...l }));
+            const typeIn = state.whereIns.find(([c]) => c === 'source_type');
+            const typeEq = state.whereObj.source_type;
+            const rows = typed.filter((l) => (!typeIn || typeIn[1].includes(l.source_type)) && (!typeEq || l.source_type === typeEq));
+            return Promise.resolve(rows).then(resolve, reject);
+          }
           if (t === 'review_incentive_payouts') {
             let rows = payouts.map((p) => {
               const gr = p.google_review_id ? reviewMap.get(p.google_review_id) : null;
