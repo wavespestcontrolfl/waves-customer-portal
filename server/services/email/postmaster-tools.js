@@ -168,8 +168,11 @@ function selectComplianceSection(data, domain) {
 }
 
 function normalizeComplianceStatus(raw) {
-  const val = typeof raw === 'string' ? raw : raw?.status;
-  return String(val || 'STATE_UNSPECIFIED').trim();
+  let val = raw;
+  while (val && typeof val === 'object' && 'status' in val) {
+    val = val.status;
+  }
+  return typeof val === 'string' && val.trim() ? val.trim() : 'STATE_UNSPECIFIED';
 }
 
 function parseComplianceRows(data, domain) {
@@ -370,9 +373,23 @@ function buildAlertContent(domain, { compliance, spam }) {
   return { action, why: cutAtWord(why, MAX_WHY_CHARS), detail: detailParts.join(' ') };
 }
 
-async function raiseDeliverabilityAlert(domain, { compliance, spam }) {
+function mergeUnresolvedRequirements(prevFailing, compliance) {
+  const compliantNow = new Set(
+    compliance?.ok && Array.isArray(compliance.requirements)
+      ? compliance.requirements.filter((r) => r.status === 'COMPLIANT').map((r) => r.requirement)
+      : []
+  );
+  const retained = (Array.isArray(prevFailing) ? prevFailing : []).filter((r) => !compliantNow.has(r));
+  const currentFailing = compliance?.ok && Array.isArray(compliance.failing) ? compliance.failing : [];
+  return [...new Set([...retained, ...currentFailing])];
+}
+
+async function raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing = loadOpenAlertFailingRequirements }) {
+  const db = require('../../models/db');
   const { raiseAdminAlert } = require('../admin-alert-compose');
   const dedupeKey = alertKey(domain);
+  const prevFailing = await loadFailing(db, dedupeKey);
+  const failingRequirements = mergeUnresolvedRequirements(prevFailing, compliance);
   const { action, why, detail } = buildAlertContent(domain, { compliance, spam });
   return raiseAdminAlert('system', {
     area: 'Comms',
@@ -394,7 +411,7 @@ async function raiseDeliverabilityAlert(domain, { compliance, spam }) {
       domain,
       spamStatus: spam?.ok ? spam.status : null,
       maxSpamRate: spam?.ok ? spam.maxRate : null,
-      failingRequirements: compliance?.ok ? compliance.failing : [],
+      failingRequirements,
     },
   });
 }
@@ -466,7 +483,7 @@ async function checkSingleDomain(domain, options = {}) {
   const hasSpamIssue = spam.ok && (spam.status === 'warning' || spam.status === 'critical');
 
   if (hasComplianceFail || hasSpamIssue) {
-    await raiseDeliverabilityAlert(domain, { compliance, spam });
+    await raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing: options.loadFailing });
     return { domain, status: 'alerted', alerted: true, closed: 0, compliance, spam };
   }
 

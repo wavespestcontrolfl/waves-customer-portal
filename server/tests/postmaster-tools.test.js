@@ -467,24 +467,70 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
     expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 
-  test('reads dedicated oneClickUnsubscribeVerdict and honorUnsubscribeVerdict failures', async () => {
-    const fetchImpl = jest.fn(async (url) => {
+  test('reads Google nested verdict.status.status for both failing and healthy unsubscribe verdicts', async () => {
+    const fetchFailing = jest.fn(async (url) => {
       if (url.includes('/complianceStatus')) {
         return jsonResponse({
           complianceData: {
             domainId: 'wavespestcontrol.com',
             rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
-            oneClickUnsubscribeVerdict: { status: 'NEEDS_WORK' },
-            honorUnsubscribeVerdict: { status: 'COMPLIANT' },
+            oneClickUnsubscribeVerdict: { status: { status: 'NEEDS_WORK' } },
+            honorUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
           },
         });
       }
       return jsonResponse({ domainStats: [] });
     });
 
-    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
-    expect(summary.alerted).toBe(1);
-    expect(summary.results[0].compliance.failing).toEqual(['ONE_CLICK_UNSUBSCRIBE']);
+    const failingSummary = await postmaster.runDailyPostmasterCheck({ fetchImpl: fetchFailing, now: NOW });
+    expect(failingSummary.alerted).toBe(1);
+    expect(failingSummary.results[0].compliance.failing).toEqual(['ONE_CLICK_UNSUBSCRIBE']);
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+
+    // Healthy nested verdicts clear an open alert
+    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:wavespestcontrol.com']);
+    episodes.closeAdminAlertKeys.mockResolvedValue(1);
+    const fetchHealthy = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({
+          complianceData: {
+            domainId: 'wavespestcontrol.com',
+            rowData: [{ requirement: 'SPF', status: { status: 'COMPLIANT' } }],
+            oneClickUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
+            honorUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
+          },
+        });
+      }
+      return jsonResponse({
+        domainStats: [{ metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.0001 } }],
+      });
+    });
+
+    const healthySummary = await postmaster.runDailyPostmasterCheck({
+      fetchImpl: fetchHealthy,
+      now: NOW,
+      loadFailing: async () => ['ONE_CLICK_UNSUBSCRIBE'],
+    });
+    expect(healthySummary.closed).toBe(1);
+    expect(healthySummary.results[0].status).toBe('healthy');
+  });
+
+  test('preserves unresolved prior failingRequirements when a spam alert refreshes during a compliance error', async () => {
+    const fetchImpl = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) {
+        return jsonResponse({ error: { message: 'Backend error' } }, 503);
+      }
+      return jsonResponse({
+        domainStats: [{ metric: 'user_reported_spam_rate', date: { year: 2026, month: 11, day: 27 }, value: { doubleValue: 0.002 } }],
+      });
+    });
+
+    const summary = await postmaster.runDailyPostmasterCheck({
+      fetchImpl,
+      now: NOW,
+      loadFailing: async () => ['DKIM'],
+    });
+    expect(summary.alerted).toBe(1);
+    expect(raiseAdminAlert.mock.calls[0][2].metadata.failingRequirements).toEqual(['DKIM']);
   });
 });
