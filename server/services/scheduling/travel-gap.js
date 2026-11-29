@@ -85,7 +85,7 @@ function travelGapEnabled() {
  */
 function travelGapArrivalGraceMinutes() {
   if (!travelGapEnabled() || capacityEnabled()) return 0;
-  if (!bookArrivalGraceLive() || customerRouteCheckMode() !== 'on') return 0;
+  if (!bookArrivalGraceLive?.() || customerRouteCheckMode?.() !== 'on') return 0;
   const raw = process.env.SELF_SERVE_ARRIVAL_GRACE_MINUTES;
   if (raw == null || String(raw).trim() === '') return 0;
   const configured = Number(raw);
