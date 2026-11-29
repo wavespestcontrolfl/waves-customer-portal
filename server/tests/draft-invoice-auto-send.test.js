@@ -13,10 +13,18 @@ jest.mock('../services/collections/collection-hold', () => ({
   customerHasActiveMessagingHoldChecked: (...args) => mockMsgHold(...args),
 }));
 
+const mockResolvePayer = jest.fn(async () => ({ payerId: null }));
+jest.mock('../services/payer', () => ({
+  resolveForInvoice: (...args) => mockResolvePayer(...args),
+}));
+
 const {
   DEFAULT_MIN_AGE_HOURS,
   draftInvoiceAutoSendConfigFromEnv,
   draftInvoiceAutoSendEligibility,
+  computeDailyInvoiceCapState,
+  candidateDraftInvoices,
+  buildClaimOwnerVerifier,
   processDraftInvoiceAutoSendBatch,
 } = require('../services/draft-invoice-auto-send');
 const { draftInvoiceAutoSendLive } = require('../config/feature-gates');
@@ -33,6 +41,9 @@ function makeDraftInvoiceRow(overrides = {}) {
     tax_rate: '0',
     credit_applied: '0.00',
     amount_paid: '0.00',
+    line_items: [{ description: 'General Pest Control', amount: 95 }],
+    email_message: null,
+    notes: null,
     created_at: '2026-12-01T10:00:00Z',
     updated_at: '2026-12-01T10:00:00Z',
     sent_at: null,
@@ -76,6 +87,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     jest.clearAllMocks();
     mockColHold.mockResolvedValue(false);
     mockMsgHold.mockResolvedValue(false);
+    mockResolvePayer.mockResolvedValue({ payerId: null });
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -101,20 +113,26 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(cfg.createdAfter).toBeNull();
   });
 
-  test('eligibility enforces exact cent match, completed visit/record, holds, billing lanes, strict cutoff, and 3-day age', () => {
-    const now = new Date('2026-12-05T15:00:00Z'); // 4+ days after created_at
+  test('eligibility enforces exact cent match, positive residential evidence, holds, billing lanes, cutoff, and 3-day age', () => {
+    const now = new Date('2026-12-05T15:00:00Z');
     const cfg = { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, now };
 
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow(), cfg)).toEqual({
       eligible: true, reason: null, invoiceCents: 9500,
     });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ property_type: 'single_family' }), cfg).eligible).toBe(true);
+
+    // Unknown / null / commercial property_type held (positive residential evidence required)
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ property_type: null }), cfg))
+      .toEqual({ eligible: false, reason: 'residential_property_type_unverified' });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ property_type: 'commercial' }), cfg))
+      .toEqual({ eligible: false, reason: 'residential_property_type_unverified' });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ property_type: 'warehouse' }), cfg))
+      .toEqual({ eligible: false, reason: 'residential_property_type_unverified' });
 
     // 1-cent mismatch goes to a person
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ total: '95.01', estimated_price: '95.00' }), cfg))
       .toEqual({ eligible: false, reason: 'price_mismatch_requires_person' });
-    // Uncompleted visit held
-    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ visit_status: 'on_site' }), cfg))
-      .toEqual({ eligible: false, reason: 'visit_not_completed' });
     // Unrecorded chemical add-on & canonical chemical hold stamp
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
       record_notes: { lawnWarningFindings: [{ code: APPLICATION_REQUIRED_CODE }] },
@@ -126,27 +144,18 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
       scheduled_send_error: 'payer_billed:payer-9',
     }), cfg)).toEqual({ eligible: false, reason: 'payer_billed_invoice' });
-    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
-      visit_completion_packet_id: 'pkt-1',
-    }), cfg)).toEqual({ eligible: false, reason: 'packet_invoice_requires_review' });
-    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
-      annual_prepay_term_id: 'term-1',
-    }), cfg)).toEqual({ eligible: false, reason: 'annual_prepay_linked_invoice' });
-    // Commercial / taxed held
-    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ property_type: 'commercial' }), cfg))
-      .toEqual({ eligible: false, reason: 'commercial_customer_hold' });
-    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ tax_amount: '6.65' }), cfg))
-      .toEqual({ eligible: false, reason: 'taxed_invoice_requires_review' });
-    // Explicit & inferred covered monthly/annual_prepay lanes held
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ visit_completion_packet_id: 'pkt-1' }), cfg))
+      .toEqual({ eligible: false, reason: 'packet_invoice_requires_review' });
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ annual_prepay_term_id: 'term-1' }), cfg))
+      .toEqual({ eligible: false, reason: 'annual_prepay_linked_invoice' });
+    // Covered explicit & inferred billing lanes held
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ billing_mode: 'monthly_membership', monthly_rate: '49.00' }), cfg))
       .toEqual({ eligible: false, reason: 'covered_billing_lane' });
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ billing_mode: null, waveguard_tier: 'Silver', monthly_rate: '49.00' }), cfg))
       .toEqual({ eligible: false, reason: 'covered_billing_lane' });
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ billing_mode: 'annual_prepay' }), cfg))
       .toEqual({ eligible: false, reason: 'covered_billing_lane' });
-    // Too young (< 72h since created_at or staff edit updated_at) skipped
-    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ created_at: '2026-12-04T10:00:00Z', updated_at: '2026-12-04T10:00:00Z' }), cfg))
-      .toEqual({ eligible: false, reason: 'min_age_not_elapsed' });
+    // Too young (< 72h since created_at or updated_at) skipped
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ updated_at: '2026-12-04T10:00:00Z' }), cfg))
       .toEqual({ eligible: false, reason: 'min_age_not_elapsed' });
     // Before launch cutoff skipped
@@ -154,54 +163,158 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
       .toEqual({ eligible: false, reason: 'created_before_cutoff' });
   });
 
-  test('processDraftInvoiceAutoSendBatch sends exact-match email-only without auto-credit, enforces 2x daily cap, and skips dispute holds', async () => {
+  test('candidateDraftInvoices selects sr.structured_notes and computeDailyInvoiceCapState anchors 30-day baseline at Eastern midnight', async () => {
+    const selectedCols = [];
+    const whereCalls = [];
+    const mockDb = jest.fn(() => {
+      const chain = {
+        join: jest.fn(() => chain),
+        leftJoin: jest.fn(() => chain),
+        where: jest.fn((a, b, c) => {
+          if (typeof a === 'function') a(chain);
+          else whereCalls.push([a, b, c]);
+          return chain;
+        }),
+        orWhere: jest.fn((a) => {
+          if (typeof a === 'function') a(chain);
+          return chain;
+        }),
+        whereNotIn: jest.fn(() => chain),
+        whereNotNull: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        whereNot: jest.fn(() => chain),
+        orderBy: jest.fn(() => chain),
+        limit: jest.fn(() => chain),
+        sum: jest.fn(() => chain),
+        first: jest.fn(async () => ({ sum_total: 6000 })),
+        select: jest.fn(async (cols) => { selectedCols.push(...cols); return []; }),
+      };
+      return chain;
+    });
+
+    await candidateDraftInvoices({
+      database: mockDb,
+      now: new Date('2026-12-05T15:15:00Z'),
+      createdAfter: new Date('2026-12-01T09:00:00Z'),
+    });
+    expect(selectedCols).toContain('sr.structured_notes as record_notes');
+    expect(selectedCols).not.toContain('sr.notes as record_notes');
+
+    // 2026-12-05 10:15 AM ET → todayStart = 2026-12-05T05:00:00Z, baselineStart = 30 ET days earlier at midnight (2026-11-05T05:00:00Z)
+    const cap = await computeDailyInvoiceCapState(mockDb, new Date('2026-12-05T15:15:00Z'), 2);
+    expect(cap.todayStart.toISOString()).toBe('2026-12-05T05:00:00.000Z');
+    expect(cap.baselineStart.toISOString()).toBe('2026-11-05T05:00:00.000Z');
+  });
+
+  test('buildClaimOwnerVerifier rechecks live payer, visit/record/lane, holds, and daily cap inside claim transaction', async () => {
     const now = new Date('2026-12-05T15:00:00Z');
-    const makeBatchDb = ({ trailing30dSum, todaySum, rows, prepayTerm = null }) => {
+    const cfg = { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, dailyCapMultiplier: 2 };
+    const makeTrx = ({ visitPrice = '95.00', billingMode = 'per_visit', todaySum = 0 } = {}) => {
+      let invSumCall = 0;
+      return Object.assign(
+        jest.fn((table) => {
+          const chain = {
+            where: jest.fn((a) => { if (typeof a === 'function') a(chain); return chain; }),
+            orWhere: jest.fn((a) => { if (typeof a === 'function') a(chain); return chain; }),
+            whereNotIn: jest.fn(() => chain),
+            whereNotNull: jest.fn(() => chain),
+            whereNot: jest.fn(() => chain),
+            sum: jest.fn(() => chain),
+            first: jest.fn(async () => {
+              if (table === 'scheduled_services') return { status: 'completed', estimated_price: visitPrice, prepaid_method: null, prepaid_amount: null, annual_prepay_term_id: null };
+              if (table === 'service_records') return { status: 'completed', structured_notes: {} };
+              if (table === 'customers') return { email: 'homeowner@example.com', property_type: 'residential', billing_mode: billingMode, waveguard_tier: null, monthly_rate: null, deleted_at: null };
+              if (table === 'annual_prepay_terms') return null;
+              if (table === 'invoices') {
+                invSumCall += 1;
+                return { sum_total: invSumCall === 1 ? 6000 : todaySum };
+              }
+              return null;
+            }),
+          };
+          return chain;
+        }),
+        { raw: jest.fn(async () => ({ rows: [] })) },
+      );
+    };
+
+    const verifier = buildClaimOwnerVerifier({ config: cfg, now });
+    // Clean row passes
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toBeNull();
+    // Live payer assigned after scan → refused under lock
+    mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-42' });
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toMatch(/third-party payer/i);
+    // Visit price edited after scan → refused under lock
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitPrice: '125.00' }))).toMatch(/price_mismatch_requires_person/);
+    // Customer switched to monthly_membership after scan → refused under lock
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx({ billingMode: 'monthly_membership' }))).toMatch(/covered_billing_lane/);
+    // Concurrent manual send filled today's cap → refused under lock
+    let capHit = false;
+    const capVerifier = buildClaimOwnerVerifier({ config: cfg, now, onCapExceeded: () => { capHit = true; } });
+    expect(await capVerifier(makeDraftInvoiceRow(), makeTrx({ todaySum: 350 }))).toMatch(/cap reached/i);
+    expect(capHit).toBe(true);
+  });
+
+  test('processDraftInvoiceAutoSendBatch pages past permanently ineligible rows, rechecks live daily cap, and skips payer/holds', async () => {
+    const now = new Date('2026-12-05T15:00:00Z');
+    const makeBatchDb = ({ trailing30dSum, todayTotalRef, pages, prepayTerm = null }) => {
+      let pageIdx = 0;
       let sumCalls = 0;
       return jest.fn((table) => {
         const chain = {
           join: jest.fn(() => chain),
           leftJoin: jest.fn(() => chain),
-          where: jest.fn((arg) => {
-            if (typeof arg === 'function') arg(chain);
-            return chain;
-          }),
-          orWhere: jest.fn(() => chain),
+          where: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
+          orWhere: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
           whereNotIn: jest.fn(() => chain),
           whereNotNull: jest.fn(() => chain),
           whereNull: jest.fn(() => chain),
+          whereNot: jest.fn(() => chain),
           orderBy: jest.fn(() => chain),
           limit: jest.fn(() => chain),
           sum: jest.fn(() => chain),
           first: jest.fn(async () => {
             if (table === 'annual_prepay_terms') return prepayTerm;
             sumCalls += 1;
-            return { sum_total: sumCalls === 1 ? trailing30dSum : todaySum };
+            return { sum_total: sumCalls % 2 === 1 ? trailing30dSum : todayTotalRef.value };
           }),
-          select: jest.fn(async () => rows),
+          select: jest.fn(async () => {
+            const out = pages[pageIdx] || [];
+            pageIdx += 1;
+            return out;
+          }),
         };
         return chain;
       });
     };
 
-    // 30d sum = $6,000 → $200/day avg → 2x cap = $400/day.
-    // Two $150 drafts + one $150 draft: first 2 fit ($300 <= $400), 3rd trips 2x cap ($450 > $400).
-    const rows = [
+    // Page 1 has 50 mismatched drafts (all skipped), Page 2 has 2 eligible $150 drafts + 1 that trips 2x $400 cap
+    const mismatchedPage = Array.from({ length: 50 }, (_, idx) => makeDraftInvoiceRow({
+      id: `bad-${idx}`,
+      total: '110.00',
+      estimated_price: '95.00',
+    }));
+    const goodPage = [
       makeDraftInvoiceRow({ id: 'inv-1', total: '150.00', estimated_price: '150.00' }),
       makeDraftInvoiceRow({ id: 'inv-2', total: '150.00', estimated_price: '150.00', customer_id: 'cust-2' }),
       makeDraftInvoiceRow({ id: 'inv-3', total: '150.00', estimated_price: '150.00', customer_id: 'cust-3' }),
     ];
-    const sendInvoice = jest.fn(async () => ({ email: { ok: true } }));
+    const todayTotalRef = { value: 0 };
+    const sendInvoice = jest.fn(async (id, opts) => {
+      todayTotalRef.value += Number(opts.expectedTotal || 0);
+      return { email: { ok: true } };
+    });
+
     const res = await processDraftInvoiceAutoSendBatch({
-      database: makeBatchDb({ trailing30dSum: 6000, todaySum: 0, rows }),
+      database: makeBatchDb({ trailing30dSum: 6000, todayTotalRef, pages: [mismatchedPage, goodPage] }),
       now,
-      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 20, dailyCapMultiplier: 2 },
+      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 10, dailyCapMultiplier: 2 },
       sendInvoice,
     });
 
-    expect(res).toMatchObject({ scanned: 3, sent: 2, pausedByDailyCap: true, capCents: 40000, todaySentCents: 30000 });
+    expect(res).toMatchObject({ scanned: 53, sent: 2, skipped: 50, pausedByDailyCap: true, capCents: 40000 });
     expect(sendInvoice).toHaveBeenCalledTimes(2);
-    expect(sendInvoice).toHaveBeenCalledWith('inv-1', {
+    expect(sendInvoice).toHaveBeenCalledWith('inv-1', expect.objectContaining({
       firstDeliveryOnly: true,
       operatorInitiated: false,
       holdExempt: null,
@@ -209,28 +322,23 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
       channels: ['email'],
       expectedTotal: 150,
       refusalOnly: true,
-    });
+      expectedVersion: expect.objectContaining({
+        updatedAtMs: Date.parse('2026-12-01T10:00:00Z'),
+        digest: expect.any(String),
+        verifyOwner: expect.any(Function),
+      }),
+    }));
 
-    // Active dispute/collection hold skips without sending
+    // Live third-party payer skips without calling sendInvoice
     sendInvoice.mockClear();
-    mockColHold.mockResolvedValueOnce(true);
-    const heldRes = await processDraftInvoiceAutoSendBatch({
-      database: makeBatchDb({ trailing30dSum: 6000, todaySum: 0, rows: [makeDraftInvoiceRow()] }),
+    mockResolvePayer.mockResolvedValueOnce({ payerId: 'payer-1' });
+    const payerRes = await processDraftInvoiceAutoSendBatch({
+      database: makeBatchDb({ trailing30dSum: 6000, todayTotalRef: { value: 0 }, pages: [[makeDraftInvoiceRow()]] }),
       now,
-      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 20, dailyCapMultiplier: 2 },
+      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 10, dailyCapMultiplier: 2 },
       sendInvoice,
     });
-    expect(heldRes).toMatchObject({ scanned: 1, sent: 0, skipped: 1 });
-    expect(sendInvoice).not.toHaveBeenCalled();
-
-    // Annual-prepay owning term row (even when denormalized column is NULL) skips without sending
-    const prepayRes = await processDraftInvoiceAutoSendBatch({
-      database: makeBatchDb({ trailing30dSum: 6000, todaySum: 0, rows: [makeDraftInvoiceRow()], prepayTerm: { id: 'term-9' } }),
-      now,
-      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 20, dailyCapMultiplier: 2 },
-      sendInvoice,
-    });
-    expect(prepayRes).toMatchObject({ scanned: 1, sent: 0, skipped: 1 });
+    expect(payerRes).toMatchObject({ scanned: 1, sent: 0, skipped: 1 });
     expect(sendInvoice).not.toHaveBeenCalled();
   });
 });

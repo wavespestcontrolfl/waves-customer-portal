@@ -8,38 +8,47 @@
  * requires a strict ISO-with-zone DRAFT_INVOICE_AUTO_SEND_CREATED_AFTER cutoff.
  *
  * Safety invariants (every miss stays a draft for a person):
- *   - Completed scheduled_service AND completed service_record (not
- *     inspection_only / customer_declined / oneTimeRecapOnly / backfill).
- *   - No unrecorded chemical add-on hold or canonical invoice hold
- *     (invoiceHeldForChemicalReview / invoiceWithdrawnFromCustomer).
- *   - Standalone residential self-pay invoice only (no commercial/taxed
- *     invoice, no third-party payer / payer statement / packet invoice /
- *     annual-prepay term link, no monthly_membership / annual_prepay billing
- *     lane including inferred membership via waveguard_tier + monthly_rate,
- *     not prepaid, no partial payment or applied credit).
+ *   - Completed scheduled_service AND completed service_record (reading
+ *     service_records.structured_notes; never inspection_only /
+ *     customer_declined / oneTimeRecapOnly / backfill / unrecorded chemical
+ *     add-on / chemical_addon_review hold).
+ *   - Standalone residential self-pay invoice only: positive residential
+ *     property_type classification (RESIDENTIAL_PROPERTY_TYPES via
+ *     normalizePropertyType), live payer.resolveForInvoice({ throwOnError: true })
+ *     verified self-pay under InvoiceService's owner-fenced claim, no taxed /
+ *     packet / payer-statement / annual-prepay invoice, no monthly_membership
+ *     or annual_prepay billing lane (explicit or inferred), not prepaid, no
+ *     partial payment or applied credit.
  *   - Exact cent match between invoice.total and scheduled_service.estimated_price.
- *   - Respects min age (default 72h) from BOTH created_at and updated_at so a
- *     recent staff edit resets the wait window.
- *   - No active collection or messaging/dispute hold (fail-closed check).
- *   - Daily anomaly circuit breaker: pauses immediately if adding this invoice
- *     would push today's ET sent invoice total past 2x the trailing 30-day
- *     daily average (and fails closed if trailing average is zero).
+ *   - Respects min age (default 72h) from BOTH created_at and updated_at.
+ *   - Re-checks invoice version (updatedAtMs + approvedInvoiceVersionDigest),
+ *     live visit/record/customer/billing-lane/payer/holds, and the serialized
+ *     live 2x daily ET dollar cap (trailing 30 ET calendar days starting at
+ *     Eastern midnight) INSIDE InvoiceService's transactional claim fence.
+ *   - Cursor-pages past permanently ineligible drafts so older mismatches
+ *     never starve newer eligible drafts.
  *   - Sends via canonical InvoiceService.sendViaSMSAndEmail in email-only mode
  *     ($0, no billing SMS per Sept 26/28 rulings) with firstDeliveryOnly:true,
  *     holdExempt:null, skipAccountCreditAutoApply:true (Sept 29/30 D9 rule),
- *     expectedTotal, and refusalOnly:true.
+ *     expectedTotal, expectedVersion, and refusalOnly:true.
  */
 
 const db = require('../models/db');
 const logger = require('./logger');
 const { parseCreatedAfter } = require('./lead-estimate-auto-send');
-const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolveBillingLane } = require('./billing-lane');
 const { memberHasUnrecordedChemicalAddOn } = require('./visit-completion-invoice');
 const {
+  normalizePropertyType,
+  RESIDENTIAL_PROPERTY_TYPES,
+} = require('./pricing-engine/commercial-helpers');
+const {
+  approvedInvoiceVersionDigest,
   invoiceWithdrawnFromCustomer,
   invoiceHeldForChemicalReview,
 } = require('./invoice-helpers');
+const payerService = require('./payer');
 const {
   customerHasActiveCollectionHoldChecked,
   customerHasActiveMessagingHoldChecked,
@@ -48,7 +57,10 @@ const {
 const DEFAULT_MIN_AGE_HOURS = 72; // 3+ days unsent
 const DEFAULT_LIMIT = 20;
 const DEFAULT_DAILY_CAP_MULTIPLIER = 2;
+const MAX_SCAN_FLOOR = 200;
+const PAGE_SIZE_FLOOR = 50;
 const SIMPLE_EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const DAILY_CAP_LOCK_KEY = 'draft_invoice_auto_send_daily_cap';
 
 function parsePositiveNumber(value, fallback) {
   const n = Number(value);
@@ -121,9 +133,14 @@ function checkVisitAndRecordEligibility(row) {
   return null;
 }
 
+function isConfirmedResidentialPropertyType(propertyType) {
+  if (!propertyType) return false;
+  return RESIDENTIAL_PROPERTY_TYPES.has(normalizePropertyType(propertyType));
+}
+
 function checkCustomerAndPriceMatch(row) {
   if (!row.customer_id || row.customer_deleted_at) return 'customer_missing_or_deleted';
-  if (['commercial', 'business'].includes(String(row.property_type || '').toLowerCase())) return 'commercial_customer_hold';
+  if (!isConfirmedResidentialPropertyType(row.property_type)) return 'residential_property_type_unverified';
   const billingLane = resolveBillingLane({
     billing_mode: row.billing_mode,
     waveguard_tier: row.waveguard_tier,
@@ -152,34 +169,58 @@ function draftInvoiceAutoSendEligibility(row = {}, options = {}) {
   return reason ? { eligible: false, reason } : { eligible: true, reason: null, invoiceCents: toCents(row.total) };
 }
 
-async function computeDailyInvoiceCapState(database, now, multiplier = DEFAULT_DAILY_CAP_MULTIPLIER) {
-  const since30d = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
-  const todayStart = parseETDateTime(`${etDateString(now)}T00:00:00`);
+async function computeDailyInvoiceCapState(database, now, multiplier = DEFAULT_DAILY_CAP_MULTIPLIER, { excludeInvoiceId = null } = {}) {
+  const todayDay = etDateString(now);
+  const todayStart = parseETDateTime(`${todayDay}T00:00:00`);
+  const baselineStart = parseETDateTime(`${etDateString(addETDays(now, -30))}T00:00:00`);
+  const todayQuery = database('invoices')
+    .whereNotIn('status', ['draft', 'void'])
+    .where((qb) => {
+      qb.where((sent) => sent.whereNotNull('sent_at').where('sent_at', '>=', todayStart))
+        .orWhere((inFlight) => inFlight.where('status', 'sending').where('updated_at', '>=', todayStart));
+    });
+  if (excludeInvoiceId != null) todayQuery.whereNot('id', excludeInvoiceId);
   const [avgRow, todayRow] = await Promise.all([
     database('invoices')
       .whereNotIn('status', ['draft', 'void'])
       .whereNotNull('sent_at')
-      .where('sent_at', '>=', since30d)
+      .where('sent_at', '>=', baselineStart)
       .where('sent_at', '<', todayStart)
       .sum('total as sum_total')
       .first(),
-    database('invoices')
-      .whereNotIn('status', ['draft', 'void'])
-      .whereNotNull('sent_at')
-      .where('sent_at', '>=', todayStart)
-      .sum('total as sum_total')
-      .first(),
+    todayQuery.sum('total as sum_total').first(),
   ]);
   const trailing30dDailyAvgCents = Math.round((Number(avgRow?.sum_total || 0) / 30) * 100);
   const capCents = trailing30dDailyAvgCents > 0 ? Math.round(trailing30dDailyAvgCents * multiplier) : 0;
   const todaySentCents = Math.round(Number(todayRow?.sum_total || 0) * 100);
-  return { trailing30dDailyAvgCents, capCents, todaySentCents };
+  return { trailing30dDailyAvgCents, capCents, todaySentCents, baselineStart, todayStart };
 }
 
-async function candidateDraftInvoices({ database = db, now = new Date(), minAgeHours = DEFAULT_MIN_AGE_HOURS, limit = DEFAULT_LIMIT, createdAfter = null } = {}) {
+const CANDIDATE_SELECT_COLUMNS = [
+  'i.id', 'i.invoice_number', 'i.status', 'i.total', 'i.subtotal', 'i.tax_amount', 'i.tax_rate',
+  'i.credit_applied', 'i.amount_paid', 'i.line_items', 'i.email_message', 'i.notes',
+  'i.created_at', 'i.updated_at', 'i.sent_at', 'i.paid_at', 'i.archived_at',
+  'i.scheduled_send_at', 'i.scheduled_send_error', 'i.payer_id', 'i.payer_statement_id',
+  'i.visit_completion_packet_id', 'i.annual_prepay_term_id', 'i.customer_id',
+  'i.scheduled_service_id', 'i.service_record_id',
+  'ss.status as visit_status', 'ss.estimated_price', 'ss.prepaid_method', 'ss.prepaid_amount',
+  'ss.annual_prepay_term_id as visit_annual_prepay_term_id',
+  'sr.status as record_status', 'sr.structured_notes as record_notes',
+  'cu.email as customer_email', 'cu.property_type', 'cu.billing_mode', 'cu.waveguard_tier',
+  'cu.monthly_rate', 'cu.deleted_at as customer_deleted_at',
+];
+
+async function candidateDraftInvoices({
+  database = db,
+  now = new Date(),
+  minAgeHours = DEFAULT_MIN_AGE_HOURS,
+  limit = PAGE_SIZE_FLOOR,
+  createdAfter = null,
+  after = null,
+} = {}) {
   if (!(createdAfter instanceof Date) || !Number.isFinite(createdAfter.getTime())) return [];
   const ageCutoff = new Date(now.getTime() - minAgeHours * 3600 * 1000);
-  return database('invoices as i')
+  let query = database('invoices as i')
     .join('scheduled_services as ss', 'ss.id', 'i.scheduled_service_id')
     .leftJoin('service_records as sr', 'sr.id', 'i.service_record_id')
     .join('customers as cu', 'cu.id', 'i.customer_id')
@@ -197,34 +238,164 @@ async function candidateDraftInvoices({ database = db, now = new Date(), minAgeH
     .where('ss.status', 'completed')
     .where('i.created_at', '>', createdAfter)
     .where('i.created_at', '<=', ageCutoff)
-    .where((qb) => qb.whereNull('i.updated_at').orWhere('i.updated_at', '<=', ageCutoff))
+    .where((qb) => qb.whereNull('i.updated_at').orWhere('i.updated_at', '<=', ageCutoff));
+  if (after && after.createdAt && after.id != null) {
+    query = query.where((qb) => {
+      qb.where('i.created_at', '>', after.createdAt)
+        .orWhere((tie) => tie.where('i.created_at', '=', after.createdAt).where('i.id', '>', after.id));
+    });
+  }
+  return query
     .orderBy('i.created_at', 'asc')
+    .orderBy('i.id', 'asc')
     .limit(limit)
-    .select(
-      'i.id', 'i.invoice_number', 'i.status', 'i.total', 'i.subtotal', 'i.tax_amount', 'i.tax_rate',
-      'i.credit_applied', 'i.amount_paid', 'i.created_at', 'i.updated_at', 'i.sent_at', 'i.paid_at',
-      'i.archived_at', 'i.scheduled_send_at', 'i.scheduled_send_error', 'i.payer_id', 'i.payer_statement_id',
-      'i.visit_completion_packet_id', 'i.annual_prepay_term_id', 'i.customer_id',
-      'i.scheduled_service_id', 'i.service_record_id',
-      'ss.status as visit_status', 'ss.estimated_price', 'ss.prepaid_method', 'ss.prepaid_amount',
-      'ss.annual_prepay_term_id as visit_annual_prepay_term_id',
-      'sr.status as record_status', 'sr.notes as record_notes',
-      'cu.email as customer_email', 'cu.property_type', 'cu.billing_mode', 'cu.waveguard_tier',
-      'cu.monthly_rate', 'cu.deleted_at as customer_deleted_at',
-    );
+    .select(CANDIDATE_SELECT_COLUMNS);
 }
 
-async function invoiceOrCustomerHoldsBlockSend(row, database) {
+function mergeLiveClaimFields(claimedInvoice, visit, record, customer) {
+  const v = visit || {};
+  const r = record || {};
+  const c = customer || {};
+  return {
+    ...claimedInvoice,
+    visit_status: v.status || null,
+    estimated_price: v.estimated_price ?? null,
+    prepaid_method: v.prepaid_method || null,
+    prepaid_amount: v.prepaid_amount ?? null,
+    visit_annual_prepay_term_id: v.annual_prepay_term_id || null,
+    record_status: r.status || null,
+    record_notes: r.structured_notes || null,
+    customer_email: c.email || null,
+    property_type: c.property_type || null,
+    billing_mode: c.billing_mode || null,
+    waveguard_tier: c.waveguard_tier || null,
+    monthly_rate: c.monthly_rate ?? null,
+    customer_deleted_at: c.deleted_at || null,
+  };
+}
+
+async function loadLiveRowForClaim(claimedInvoice, trx) {
+  const [visit, record, customer, prepayTerm] = await Promise.all([
+    claimedInvoice.scheduled_service_id
+      ? trx('scheduled_services').where({ id: claimedInvoice.scheduled_service_id })
+        .first('status', 'estimated_price', 'prepaid_method', 'prepaid_amount', 'annual_prepay_term_id')
+      : null,
+    claimedInvoice.service_record_id
+      ? trx('service_records').where({ id: claimedInvoice.service_record_id })
+        .first('status', 'structured_notes')
+      : null,
+    claimedInvoice.customer_id
+      ? trx('customers').where({ id: claimedInvoice.customer_id })
+        .first('email', 'property_type', 'billing_mode', 'waveguard_tier', 'monthly_rate', 'deleted_at')
+      : null,
+    trx('annual_prepay_terms').where({ prepay_invoice_id: claimedInvoice.id }).first('id'),
+  ]);
+  return {
+    prepayTerm,
+    liveRow: mergeLiveClaimFields(claimedInvoice, visit, record, customer),
+  };
+}
+
+function buildClaimOwnerVerifier({ config, now, onCapExceeded }) {
+  return async (claimedInvoice, trx) => {
+    if (typeof trx.raw === 'function') {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [DAILY_CAP_LOCK_KEY]);
+    }
+    const resolvedPayer = await payerService.resolveForInvoice({
+      database: trx,
+      customerId: claimedInvoice.customer_id,
+      scheduledServiceId: claimedInvoice.scheduled_service_id,
+      throwOnError: true,
+    });
+    if (resolvedPayer?.payerId) return 'Invoice resolves to a third-party payer — held for office review.';
+    const { prepayTerm, liveRow } = await loadLiveRowForClaim(claimedInvoice, trx);
+    if (prepayTerm) return 'Invoice owns an annual prepay term — held for office review.';
+    const elig = draftInvoiceAutoSendEligibility(liveRow, { ...config, now });
+    if (!elig.eligible) return `Invoice failed live claim recheck (${elig.reason}) — held for office review.`;
+    const [colHold, msgHold] = await Promise.all([
+      customerHasActiveCollectionHoldChecked(claimedInvoice.customer_id, trx),
+      customerHasActiveMessagingHoldChecked(claimedInvoice.customer_id, trx),
+    ]);
+    if (colHold || msgHold) return 'Customer has an active billing/messaging hold — held for office review.';
+    const liveCap = await computeDailyInvoiceCapState(trx, now, config.dailyCapMultiplier, {
+      excludeInvoiceId: claimedInvoice.id,
+    });
+    if (liveCap.capCents <= 0 || liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
+      if (typeof onCapExceeded === 'function') onCapExceeded(liveCap);
+      return 'Daily 2x invoice auto-send cap reached — paused.';
+    }
+    return null;
+  };
+}
+
+async function preflightPayerAndHolds(row, database) {
   try {
-    const [colHold, msgHold, prepayTerm] = await Promise.all([
+    const [colHold, msgHold, prepayTerm, resolvedPayer] = await Promise.all([
       customerHasActiveCollectionHoldChecked(row.customer_id, database),
       customerHasActiveMessagingHoldChecked(row.customer_id, database),
       database('annual_prepay_terms').where({ prepay_invoice_id: row.id }).first('id'),
+      payerService.resolveForInvoice({
+        database,
+        customerId: row.customer_id,
+        scheduledServiceId: row.scheduled_service_id,
+        throwOnError: true,
+      }),
     ]);
-    return Boolean(colHold || msgHold || prepayTerm);
+    return Boolean(colHold || msgHold || prepayTerm || resolvedPayer?.payerId);
   } catch (err) {
-    logger.warn(`[draft-invoice-auto-send] hold check failed for invoice ${row.id} — fail closed: ${err.message}`);
+    logger.warn(`[draft-invoice-auto-send] preflight hold/payer check failed for invoice ${row.id} — fail closed: ${err.message}`);
     return true;
+  }
+}
+
+async function processSingleDraftInvoice({ row, database, now, config, sender, results }) {
+  const elig = draftInvoiceAutoSendEligibility(row, { ...config, now });
+  if (!elig.eligible) { results.skipped += 1; return; }
+  const liveCap = await computeDailyInvoiceCapState(database, now, config.dailyCapMultiplier);
+  results.capCents = liveCap.capCents;
+  results.todaySentCents = liveCap.todaySentCents;
+  if (liveCap.capCents <= 0 || liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
+    results.pausedByDailyCap = true;
+    logger.warn(`[draft-invoice-auto-send] paused by 2x daily cap (${liveCap.todaySentCents + elig.invoiceCents}c > ${liveCap.capCents}c)`);
+    return;
+  }
+  if (await preflightPayerAndHolds(row, database)) { results.skipped += 1; return; }
+  let capTrippedInClaim = false;
+  const updatedAtMs = row.updated_at ? new Date(row.updated_at).getTime() : null;
+  const expectedVersion = {
+    updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : null,
+    digest: approvedInvoiceVersionDigest(row),
+    verifyOwner: buildClaimOwnerVerifier({
+      config, now,
+      onCapExceeded: (cap) => {
+        capTrippedInClaim = true;
+        results.capCents = cap.capCents;
+        results.todaySentCents = cap.todaySentCents;
+      },
+    }),
+  };
+  try {
+    const outcome = await sender(row.id, {
+      firstDeliveryOnly: true,
+      operatorInitiated: false,
+      holdExempt: null,
+      skipAccountCreditAutoApply: true,
+      channels: ['email'],
+      expectedTotal: Number(row.total),
+      expectedVersion,
+      refusalOnly: true,
+    });
+    if (capTrippedInClaim) { results.pausedByDailyCap = true; return; }
+    if (outcome?.email?.ok) {
+      results.sent += 1;
+      results.todaySentCents += elig.invoiceCents;
+      logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
+    } else {
+      results.skipped += 1;
+    }
+  } catch (err) {
+    results.failed += 1;
+    logger.warn(`[draft-invoice-auto-send] invoice ${row.id} send failed (left as draft): ${err.message}`);
   }
 }
 
@@ -247,57 +418,35 @@ async function processDraftInvoiceAutoSendBatch({
   };
   if (!hasCutoff) return results;
 
-  const capState = await computeDailyInvoiceCapState(database, now, config.dailyCapMultiplier);
-  results.capCents = capState.capCents;
-  results.todaySentCents = capState.todaySentCents;
-  if (capState.capCents <= 0) {
+  const initialCap = await computeDailyInvoiceCapState(database, now, config.dailyCapMultiplier);
+  results.capCents = initialCap.capCents;
+  results.todaySentCents = initialCap.todaySentCents;
+  if (initialCap.capCents <= 0) {
     results.pausedByDailyCap = true;
     logger.warn('[draft-invoice-auto-send] trailing 30-day daily average is $0 — failing closed (paused)');
     return results;
   }
 
-  const candidates = await candidateDraftInvoices({
-    database, now, minAgeHours: config.minAgeHours, limit: config.limit, createdAfter: config.createdAfter,
-  });
-  results.scanned = candidates.length;
-
-  let runningSentCents = capState.todaySentCents;
+  const maxSendCount = Math.max(1, Number(config.limit || DEFAULT_LIMIT));
+  const pageSize = Math.max(maxSendCount * 3, PAGE_SIZE_FLOOR);
+  const maxScan = Math.max(maxSendCount * 20, MAX_SCAN_FLOOR);
   const sender = sendInvoice || ((id, opts) => require('./invoice').sendViaSMSAndEmail(id, opts));
-  for (const row of candidates) {
-    const elig = draftInvoiceAutoSendEligibility(row, { ...config, now });
-    if (!elig.eligible) { results.skipped += 1; continue; }
-    if (runningSentCents + elig.invoiceCents > capState.capCents) {
-      results.pausedByDailyCap = true;
-      logger.warn(`[draft-invoice-auto-send] paused by 2x daily cap (${runningSentCents + elig.invoiceCents}c > ${capState.capCents}c)`);
-      break;
+  let cursor = null;
+
+  while (results.sent < maxSendCount && results.scanned < maxScan && !results.pausedByDailyCap) {
+    const page = await candidateDraftInvoices({
+      database, now, minAgeHours: config.minAgeHours, limit: pageSize,
+      createdAfter: config.createdAfter, after: cursor,
+    });
+    if (!page.length) break;
+    for (const row of page) {
+      if (results.sent >= maxSendCount || results.scanned >= maxScan || results.pausedByDailyCap) break;
+      results.scanned += 1;
+      cursor = { createdAt: row.created_at, id: row.id };
+      await processSingleDraftInvoice({ row, database, now, config, sender, results });
     }
-    if (await invoiceOrCustomerHoldsBlockSend(row, database)) {
-      results.skipped += 1;
-      continue;
-    }
-    try {
-      const outcome = await sender(row.id, {
-        firstDeliveryOnly: true,
-        operatorInitiated: false,
-        holdExempt: null,
-        skipAccountCreditAutoApply: true,
-        channels: ['email'],
-        expectedTotal: Number(row.total),
-        refusalOnly: true,
-      });
-      if (outcome?.email?.ok) {
-        runningSentCents += elig.invoiceCents;
-        results.sent += 1;
-        logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
-      } else {
-        results.skipped += 1;
-      }
-    } catch (err) {
-      results.failed += 1;
-      logger.warn(`[draft-invoice-auto-send] invoice ${row.id} send failed (left as draft): ${err.message}`);
-    }
+    if (page.length < pageSize) break;
   }
-  results.todaySentCents = runningSentCents;
   return results;
 }
 
@@ -309,5 +458,6 @@ module.exports = {
   draftInvoiceAutoSendEligibility,
   computeDailyInvoiceCapState,
   candidateDraftInvoices,
+  buildClaimOwnerVerifier,
   processDraftInvoiceAutoSendBatch,
 };

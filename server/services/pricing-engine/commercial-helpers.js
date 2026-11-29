@@ -328,6 +328,7 @@ function markCommercialOneTimeLine(result, property = {}, options = {}) {
 module.exports = {
   normalizeCommercialString,
   normalizePropertyType,
+  RESIDENTIAL_PROPERTY_TYPES,
   canonicalStoredPropertyType,
   isCommercialProperty,
   buildCommercialManualQuoteResult,
