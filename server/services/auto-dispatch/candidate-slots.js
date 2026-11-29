@@ -1047,6 +1047,7 @@ function candidateFromSlot(slot, hard) {
     capability_level: cap,
     find_time_score: slot.score,
     ...(Array.isArray(slot.route_order_ids) ? { route_order_ids: slot.route_order_ids } : {}),
+    ...(Number.isFinite(slot.arrival_margin_minutes) ? { arrival_margin_minutes: slot.arrival_margin_minutes } : {}),
   };
 }
 

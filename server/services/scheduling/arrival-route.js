@@ -591,15 +591,18 @@ function resolvePlacementOrigin(context, capacity, departureMin, target, own, fa
  *  sequencer (see the stale-order rescue above the caller). `staffInsert`
  *  (capacity off): every position for a moved
  *  visit, the save probe included, since the save writes that order. */
-function buildCandidateOrders(context, capacity, groupedPending, target, allowInsertion, sequencers, baselineDriveMinutes, staffInsert = false) {
+function buildCandidateOrders(context, capacity, groupedPending, target, allowInsertion, sequencers, baselineDriveMinutes, staffInsert = false, preserveClockOrder = false, rangeForStop = effectiveWindowRange) {
   const insert = staffInsert || (capacity && allowInsertion && (context.prospective || context.insertTarget));
-  return sequencers.flatMap((sequence) => {
+  const orders = sequencers.flatMap((sequence) => {
     const baseline = sequence(groupedPending);
     const baselineDrive = baselineDriveMinutes(baseline);
     return (insert
       ? Array.from({ length: baseline.length + 1 }, (_, i) => [...baseline.slice(0, i), target, ...baseline.slice(i)])
       : [sequence([...baseline, target])]).map(order => ({ order, baselineDrive }));
   });
+  return preserveClockOrder
+    ? orders.filter(({ order }) => insertsInClockOrder(order, target.id, rangeForStop))
+    : orders;
 }
 
 /** True when a stop after the placed visit arrives less than `margin` minutes
@@ -675,6 +678,21 @@ function fixedBlockerIntervals(rows, target, capacity) {
     if (end > start) intervals.push({ startMin: start, endMin: end });
   }
   return intervals;
+}
+
+function insertsInClockOrder(order, targetId, rangeForStop) {
+  const at = order.findIndex(row => row.id === targetId);
+  if (at < 0) return true;
+  const targetRange = rangeForStop(order[at]);
+  if (!targetRange) return true;
+  for (let i = 0; i < order.length; i++) {
+    if (i === at) continue;
+    const range = rangeForStop(order[i]);
+    if (!range) continue;
+    if ((i < at && range.startMin > targetRange.startMin)
+      || (i > at && range.startMin < targetRange.startMin)) return false;
+  }
+  return true;
 }
 
 function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, capacity, target, startMin,
@@ -1003,6 +1021,13 @@ function describeTightness({ date, candidates, simulate, target, own, rangeForSt
     lateStopIds: [String(best.row.id)] };
 }
 
+function arrivalMarginMinutesFor(arrival, target) {
+  if (!arrival) return null;
+  const range = target.arrivalRange || effectiveWindowRange(target);
+  if (!range) return null;
+  return Math.round(range.endMin - (arrival.arrivalMin + (target.arrivalOffsetMinutes || 0)));
+}
+
 /** Shape the certified winner into evaluateArrivalPlacement's public
  *  feasible result. */
 function buildFeasibleResult({ target, capacity, staffInsert = false, startMin, own, rows = [], windowStart, winner, origin, home = RouteOptimizer.HQ, roadTravel = false }) {
@@ -1010,6 +1035,7 @@ function buildFeasibleResult({ target, capacity, staffInsert = false, startMin, 
   // Fixed blockers remain immovable; selected-technician holds are included
   // in the capacity route alongside that technician's appointments.
   const arrival = simulation.arrivals.find(row => row.id === target.id);
+  const arrivalMarginMinutes = arrivalMarginMinutesFor(arrival, target);
   const routeOrder = [...currentOrder(own.filter(row => row.status === 'completed')).map(row => row.id),
     ...order.flatMap(row => row.memberIds || [row.id])];
   return {
@@ -1019,6 +1045,7 @@ function buildFeasibleResult({ target, capacity, staffInsert = false, startMin, 
     driveMinutes: simulation.travelMin,
     waitingMinutes: simulation.waitingMin,
     returnMinuteBeforeBreaks: simulation.returnAtMin,
+    ...(arrivalMarginMinutes != null ? { arrivalMarginMinutes } : {}),
     ...(capacity ? {
       finishMinute: simulation.returnFinishMin,
       occupiedMinutes: simulation.returnFinishMin - startMin,
@@ -1075,6 +1102,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   // auto-dispatch only certifies orders that preserve all existing stops'
   // relative order (keeping road-check's 3-leg detour exact).
   preserveExistingOrder = false,
+  preserveClockOrder = false,
   shiftEndMin }) {
   if (!context) return unverified(null, 'this date');
   const { date, grouped } = context;
@@ -1176,7 +1204,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
     if (collectLegs) collectLegs.push(...legs);
     return baselineSimulation ? baselineSimulation.travelMin : routeDriveMinutes(baseline, origin, context.home || RouteOptimizer.HQ);
   };
-  const orders = buildCandidateOrders(context, capacity, groupedPending, target, allowInsertion, sequencers, baselineDriveMinutes, staffInsert);
+  const orders = buildCandidateOrders(context, capacity, groupedPending, target, allowInsertion, sequencers, baselineDriveMinutes, staffInsert, preserveClockOrder, rangeForStop);
   // An order without the placed visit, for the shift end's comparison (overrunsShiftEnd). Only its
   // departures are read, so a late arrival or the day's end does not stop it: a day that cannot
   // keep its own promises without the visit is still compared. The order with the visit keeps every limit.
@@ -1566,7 +1594,7 @@ async function evaluatePlacementInSavepoint(sp, { context, row, date, autoDispat
     const shiftEndMin = await pickedShiftEnd(context, { conn: sp, date, windowStart, windowEnd });
     return evaluateArrivalPlacement({ ...context, insertTarget: true }, {
       windowStart, windowEnd, bufferMinutes: 0, allowInsertion: true, insertionMargin: true,
-      preserveExistingOrder: true,
+      preserveExistingOrder: true, preserveClockOrder: true,
       ...(shiftEndMin != null ? { shiftEndMin } : {}),
     });
   }
@@ -1856,5 +1884,5 @@ module.exports = {
   prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, persistCapacityAllocation, capacityError,
   placeMovedVisit, INSERTION_MARGIN_MINUTES, hasInsertionIncompatibleRow,
   blockedIntervalsFor, loadDayScheduleBlocks,
-  _internals: { clockOrder, storedOrderStale, groupRouteStops, arrivalExceedsGrace, foldVisitUnit, comboRouteCheckLive, buildPlacementTarget, laterStopTooTight, staffSaveTravel, pickedShiftEnd, verifyPlacedNeighbours },
+  _internals: { clockOrder, storedOrderStale, groupRouteStops, arrivalExceedsGrace, foldVisitUnit, comboRouteCheckLive, buildPlacementTarget, laterStopTooTight, insertsInClockOrder, staffSaveTravel, pickedShiftEnd, verifyPlacedNeighbours },
 };
