@@ -49,7 +49,7 @@ export default function AutoDispatchLockBox({
       <div
         {...rowProps}
         data-testid="auto-dispatch-covered-note"
-        style={{ fontSize: 13, color: helperColor, ...rowProps?.style }}
+        style={{ fontSize: 14, color: helperColor, ...rowProps?.style }}
       >
         Auto-dispatch is already off because the customer asked for this time.
       </div>
