@@ -49,6 +49,8 @@ const {
   invoiceHeldForChemicalReview,
 } = require('./invoice-helpers');
 const payerService = require('./payer');
+const { assertScheduledInvoiceNotPacketOwned } = require('./scheduled-invoice-mint');
+const { annualPrepayCoversVisit } = require('./annual-prepay-renewals');
 const {
   customerHasActiveCollectionHoldChecked,
   customerHasActiveMessagingHoldChecked,
@@ -248,17 +250,21 @@ async function candidateDraftInvoices({
     .where('i.created_at', '>', createdAfter)
     .where('i.created_at', '<=', ageCutoff)
     .where((qb) => qb.whereNull('i.updated_at').orWhere('i.updated_at', '<=', ageCutoff));
-  if (after && after.createdAt && after.id != null) {
-    query = query.where((qb) => {
-      qb.where('i.created_at', '>', after.createdAt)
-        .orWhere((tie) => tie.where('i.created_at', '=', after.createdAt).where('i.id', '>', after.id));
-    });
+  if (after && (after.createdAtExact || after.createdAt) && after.id != null) {
+    if (after.createdAtExact) {
+      query = query.whereRaw('(i.created_at, i.id) > (?::timestamptz, ?)', [after.createdAtExact, after.id]);
+    } else {
+      query = query.where((qb) => {
+        qb.where('i.created_at', '>', after.createdAt)
+          .orWhere((tie) => tie.where('i.created_at', '=', after.createdAt).where('i.id', '>', after.id));
+      });
+    }
   }
   return query
     .orderBy('i.created_at', 'asc')
     .orderBy('i.id', 'asc')
     .limit(limit)
-    .select(CANDIDATE_SELECT_COLUMNS);
+    .select([...CANDIDATE_SELECT_COLUMNS, database.raw('i.created_at::text AS created_at_exact')]);
 }
 
 function mergeLiveClaimFields(claimedInvoice, visit, record, customer) {
@@ -288,7 +294,7 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
     claimedInvoice.scheduled_service_id && claimedInvoice.customer_id
       ? trx('scheduled_services')
         .where({ id: claimedInvoice.scheduled_service_id, customer_id: claimedInvoice.customer_id })
-        .first('status', 'estimated_price', 'prepaid_method', 'prepaid_amount', 'annual_prepay_term_id')
+        .first()
       : null,
     claimedInvoice.service_record_id && claimedInvoice.customer_id && claimedInvoice.scheduled_service_id
       ? trx('service_records')
@@ -312,6 +318,7 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
     ? { ...claimedInvoice, updated_at: preClaimUpdatedAt }
     : claimedInvoice;
   return {
+    visit,
     prepayTerm,
     liveRow: mergeLiveClaimFields(invoiceForCheck, visit, record, customer),
   };
@@ -329,10 +336,14 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
       throwOnError: true,
     });
     if (resolvedPayer?.payerId) return 'Invoice resolves to a third-party payer — held for office review.';
-    const { prepayTerm, liveRow } = await loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt);
+    const { visit, prepayTerm, liveRow } = await loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt);
     if (prepayTerm) return 'Invoice owns an annual prepay term — held for office review.';
     const elig = draftInvoiceAutoSendEligibility(liveRow, { ...config, now });
     if (!elig.eligible) return `Invoice failed live claim recheck (${elig.reason}) — held for office review.`;
+    await assertScheduledInvoiceNotPacketOwned(trx, claimedInvoice.scheduled_service_id, null);
+    if (await annualPrepayCoversVisit(visit, trx, { throwOnError: true })) {
+      return 'Visit is covered by an active or pending annual prepay term — held for office review.';
+    }
     const [colHold, msgHold] = await Promise.all([
       customerHasActiveCollectionHoldChecked(claimedInvoice.customer_id, trx),
       customerHasActiveMessagingHoldChecked(claimedInvoice.customer_id, trx),
@@ -341,7 +352,10 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
     const liveCap = await computeDailyInvoiceCapState(trx, now, config.dailyCapMultiplier, {
       excludeInvoiceId: claimedInvoice.id,
     });
-    if (liveCap.capCents <= 0 || liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
+    if (liveCap.capCents <= 0 || elig.invoiceCents > liveCap.capCents) {
+      return 'Invoice exceeds full daily auto-send cap — held for office review.';
+    }
+    if (liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
       if (typeof onCapExceeded === 'function') onCapExceeded(liveCap);
       return 'Daily 2x invoice auto-send cap reached — paused.';
     }
@@ -378,7 +392,17 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
   const liveCap = await computeDailyInvoiceCapState(database, now, config.dailyCapMultiplier);
   results.capCents = liveCap.capCents;
   results.todaySentCents = liveCap.todaySentCents;
-  if (liveCap.capCents <= 0 || liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
+  if (liveCap.capCents <= 0) {
+    results.pausedByDailyCap = true;
+    return;
+  }
+  // A single oversized draft exceeding the entire daily cap stays for a person
+  // without pausing smaller eligible invoices behind it.
+  if (elig.invoiceCents > liveCap.capCents) {
+    results.skipped += 1;
+    return;
+  }
+  if (liveCap.todaySentCents + elig.invoiceCents > liveCap.capCents) {
     results.pausedByDailyCap = true;
     logger.warn(`[draft-invoice-auto-send] paused by 2x daily cap (${liveCap.todaySentCents + elig.invoiceCents}c > ${liveCap.capCents}c)`);
     return;
@@ -405,6 +429,7 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
       operatorInitiated: false,
       holdExempt: null,
       skipAccountCreditAutoApply: true,
+      adoptsQueuedInvoiceSend: false,
       channels: ['email'],
       expectedTotal: Number(row.total),
       expectedVersion,
@@ -466,7 +491,7 @@ async function processDraftInvoiceAutoSendBatch({
     for (const row of page) {
       if (results.sent >= maxSendCount || results.pausedByDailyCap) break;
       results.scanned += 1;
-      cursor = { createdAt: row.created_at, id: row.id };
+      cursor = { createdAtExact: row.created_at_exact || null, createdAt: row.created_at, id: row.id };
       await processSingleDraftInvoice({ row, database, now, config, sender, results });
     }
     if (page.length < pageSize) break;

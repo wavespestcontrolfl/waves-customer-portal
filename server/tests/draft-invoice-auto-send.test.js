@@ -18,6 +18,16 @@ jest.mock('../services/payer', () => ({
   resolveForInvoice: (...args) => mockResolvePayer(...args),
 }));
 
+const mockAssertNotPacketOwned = jest.fn(async () => {});
+jest.mock('../services/scheduled-invoice-mint', () => ({
+  assertScheduledInvoiceNotPacketOwned: (...args) => mockAssertNotPacketOwned(...args),
+}));
+
+const mockAnnualPrepayCoversVisit = jest.fn(async () => false);
+jest.mock('../services/annual-prepay-renewals', () => ({
+  annualPrepayCoversVisit: (...args) => mockAnnualPrepayCoversVisit(...args),
+}));
+
 const {
   DEFAULT_MIN_AGE_HOURS,
   draftInvoiceAutoSendConfigFromEnv,
@@ -88,6 +98,8 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     mockColHold.mockResolvedValue(false);
     mockMsgHold.mockResolvedValue(false);
     mockResolvePayer.mockResolvedValue({ payerId: null });
+    mockAssertNotPacketOwned.mockResolvedValue(undefined);
+    mockAnnualPrepayCoversVisit.mockResolvedValue(false);
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -167,31 +179,35 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
   test('candidateDraftInvoices selects sr.structured_notes and computeDailyInvoiceCapState anchors 30-day baseline at Eastern midnight', async () => {
     const selectedCols = [];
     const whereCalls = [];
-    const mockDb = jest.fn(() => {
-      const chain = {
-        join: jest.fn(() => chain),
-        leftJoin: jest.fn(() => chain),
-        where: jest.fn((a, b, c) => {
-          if (typeof a === 'function') a(chain);
-          else whereCalls.push([a, b, c]);
-          return chain;
-        }),
-        orWhere: jest.fn((a) => {
-          if (typeof a === 'function') a(chain);
-          return chain;
-        }),
-        whereNotIn: jest.fn(() => chain),
-        whereNotNull: jest.fn(() => chain),
-        whereNull: jest.fn(() => chain),
-        whereNot: jest.fn(() => chain),
-        orderBy: jest.fn(() => chain),
-        limit: jest.fn(() => chain),
-        sum: jest.fn(() => chain),
-        first: jest.fn(async () => ({ sum_total: 6000 })),
-        select: jest.fn(async (cols) => { selectedCols.push(...cols); return []; }),
-      };
-      return chain;
-    });
+    const mockDb = Object.assign(
+      jest.fn(() => {
+        const chain = {
+          join: jest.fn(() => chain),
+          leftJoin: jest.fn(() => chain),
+          where: jest.fn((a, b, c) => {
+            if (typeof a === 'function') a(chain);
+            else whereCalls.push([a, b, c]);
+            return chain;
+          }),
+          whereRaw: jest.fn(() => chain),
+          orWhere: jest.fn((a) => {
+            if (typeof a === 'function') a(chain);
+            return chain;
+          }),
+          whereNotIn: jest.fn(() => chain),
+          whereNotNull: jest.fn(() => chain),
+          whereNull: jest.fn(() => chain),
+          whereNot: jest.fn(() => chain),
+          orderBy: jest.fn(() => chain),
+          limit: jest.fn(() => chain),
+          sum: jest.fn(() => chain),
+          first: jest.fn(async () => ({ sum_total: 6000 })),
+          select: jest.fn(async (cols) => { selectedCols.push(...cols); return []; }),
+        };
+        return chain;
+      }),
+      { raw: jest.fn((s) => s) },
+    );
 
     await candidateDraftInvoices({
       database: mockDb,
@@ -249,9 +265,15 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(await verifier(makeDraftInvoiceRow(), makeTrx({ visitPrice: '125.00' }))).toMatch(/price_mismatch_requires_person/);
     // Customer switched to monthly_membership after scan → refused under lock
     expect(await verifier(makeDraftInvoiceRow(), makeTrx({ billingMode: 'monthly_membership' }))).toMatch(/covered_billing_lane/);
+    // Saved visit closeout packet owns the visit → throws VISIT_PACKET_OWNS_BILLING under lock
+    mockAssertNotPacketOwned.mockRejectedValueOnce(Object.assign(new Error('Visit packet owns billing'), { code: 'VISIT_PACKET_OWNS_BILLING' }));
+    await expect(verifier(makeDraftInvoiceRow(), makeTrx())).rejects.toThrow(/Visit packet owns billing/);
+    // Pending / active annual prepay term covers the visit → refused under lock
+    mockAnnualPrepayCoversVisit.mockResolvedValueOnce(true);
+    expect(await verifier(makeDraftInvoiceRow(), makeTrx())).toMatch(/annual prepay/i);
     // Concurrent manual send filled today's cap → refused under lock
     let capHit = false;
-    const capVerifier = buildClaimOwnerVerifier({ config: cfg, now, onCapExceeded: () => { capHit = true; } });
+    const capVerifier = buildClaimOwnerVerifier({ config: cfg, now, preClaimUpdatedAt: '2026-12-01T10:00:00Z', onCapExceeded: () => { capHit = true; } });
     expect(await capVerifier(makeDraftInvoiceRow(), makeTrx({ todaySum: 350 }))).toMatch(/cap reached/i);
     expect(capHit).toBe(true);
   });
@@ -261,32 +283,36 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     const makeBatchDb = ({ trailing30dSum, todayTotalRef, pages, prepayTerm = null }) => {
       let pageIdx = 0;
       let sumCalls = 0;
-      return jest.fn((table) => {
-        const chain = {
-          join: jest.fn(() => chain),
-          leftJoin: jest.fn(() => chain),
-          where: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
-          orWhere: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
-          whereNotIn: jest.fn(() => chain),
-          whereNotNull: jest.fn(() => chain),
-          whereNull: jest.fn(() => chain),
-          whereNot: jest.fn(() => chain),
-          orderBy: jest.fn(() => chain),
-          limit: jest.fn(() => chain),
-          sum: jest.fn(() => chain),
-          first: jest.fn(async () => {
-            if (table === 'annual_prepay_terms') return prepayTerm;
-            sumCalls += 1;
-            return { sum_total: sumCalls % 2 === 1 ? trailing30dSum : todayTotalRef.value };
-          }),
-          select: jest.fn(async () => {
-            const out = pages[pageIdx] || [];
-            pageIdx += 1;
-            return out;
-          }),
-        };
-        return chain;
-      });
+      return Object.assign(
+        jest.fn((table) => {
+          const chain = {
+            join: jest.fn(() => chain),
+            leftJoin: jest.fn(() => chain),
+            where: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
+            whereRaw: jest.fn(() => chain),
+            orWhere: jest.fn((arg) => { if (typeof arg === 'function') arg(chain); return chain; }),
+            whereNotIn: jest.fn(() => chain),
+            whereNotNull: jest.fn(() => chain),
+            whereNull: jest.fn(() => chain),
+            whereNot: jest.fn(() => chain),
+            orderBy: jest.fn(() => chain),
+            limit: jest.fn(() => chain),
+            sum: jest.fn(() => chain),
+            first: jest.fn(async () => {
+              if (table === 'annual_prepay_terms') return prepayTerm;
+              sumCalls += 1;
+              return { sum_total: sumCalls % 2 === 1 ? trailing30dSum : todayTotalRef.value };
+            }),
+            select: jest.fn(async () => {
+              const out = pages[pageIdx] || [];
+              pageIdx += 1;
+              return out;
+            }),
+          };
+          return chain;
+        }),
+        { raw: jest.fn((s) => s) },
+      );
     };
 
     // Page 1 has 50 mismatched drafts (all skipped), Page 2 has 2 eligible $150 drafts + 1 that trips 2x $400 cap
@@ -320,6 +346,7 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
       operatorInitiated: false,
       holdExempt: null,
       skipAccountCreditAutoApply: true,
+      adoptsQueuedInvoiceSend: false,
       channels: ['email'],
       expectedTotal: 150,
       refusalOnly: true,
@@ -329,6 +356,24 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
         verifyOwner: expect.any(Function),
       }),
     }));
+
+    // Oversized self-pay draft ($500 > $400 full cap) is skipped without pausing smaller drafts behind it
+    sendInvoice.mockClear();
+    const oversizedRes = await processDraftInvoiceAutoSendBatch({
+      database: makeBatchDb({
+        trailing30dSum: 6000,
+        todayTotalRef: { value: 0 },
+        pages: [[
+          makeDraftInvoiceRow({ id: 'inv-oversized', total: '500.00', estimated_price: '500.00' }),
+          makeDraftInvoiceRow({ id: 'inv-small', total: '150.00', estimated_price: '150.00', customer_id: 'cust-2' }),
+        ]],
+      }),
+      now,
+      config: { createdAfter: new Date('2026-12-01T09:00:00Z'), minAgeHours: 72, limit: 10, dailyCapMultiplier: 2 },
+      sendInvoice,
+    });
+    expect(oversizedRes).toMatchObject({ scanned: 2, sent: 1, skipped: 1, pausedByDailyCap: false });
+    expect(sendInvoice).toHaveBeenCalledWith('inv-small', expect.any(Object));
 
     // Oversized third-party payer draft ($999 > $400 cap) is excluded BEFORE daily cap check,
     // so the following $150 self-pay draft still sends cleanly.
