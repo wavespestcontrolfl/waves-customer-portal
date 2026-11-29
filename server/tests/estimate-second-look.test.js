@@ -752,6 +752,7 @@ describe('estimate-second-look service', () => {
         estimateId: UUID_1,
         idempotencyKey: `estimate_second_look:batch-2026-11-29:${UUID_1}`,
         suppressProviderErrorLog: true,
+        withProviderHandoff: expect.any(Function),
         categories: expect.arrayContaining(['estimate_followup', 'estimate_second_look']),
         payload: expect.objectContaining({
           first_name: 'Jordan',
@@ -950,6 +951,148 @@ describe('estimate-second-look service', () => {
       expect(res3.sent).toBe(1);
       expect(res3.results[0]).toMatchObject({ estimateId: UUID_1, status: 'sent', reusedExtension: true });
       expect(extendEstimate).not.toHaveBeenCalled();
+    });
+
+    test('rechecks live estimate eligibility at the email provider boundary and settles skipped (released, never sent/retryable) if accepted or declined after extend (Codex R2 P2)', async () => {
+      process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+
+      async function simulateSendTemplateWithHandoff(args, onProviderDispatch) {
+        let providerBlocked = false;
+        let boundaryCheckFailed = false;
+        await args.withProviderHandoff(async (database, providerBoundaryCheck) => {
+          try {
+            if (typeof providerBoundaryCheck === 'function') {
+              await providerBoundaryCheck({ database });
+            }
+          } catch (err) {
+            if (err?.providerBoundaryBlocked) {
+              providerBlocked = true;
+              return;
+            }
+            if (err?.providerBoundaryCheckFailed) {
+              boundaryCheckFailed = true;
+              return;
+            }
+            throw err;
+          }
+          onProviderDispatch();
+        });
+        if (providerBlocked) {
+          return { sent: false, aborted: true, boundaryBlocked: true, reason: 'provider_boundary_blocked', providerAttempted: false };
+        }
+        if (boundaryCheckFailed) {
+          return { sent: false, aborted: true, boundaryCheckFailed: true, reason: 'provider_boundary_check_failed', providerAttempted: false };
+        }
+        return { sent: true, providerAttempted: true, providerAccepted: true, message: { id: 'msg-ok' } };
+      }
+
+      for (const terminalStatus of ['accepted', 'declined']) {
+        jest.clearAllMocks();
+        const expiredEst = makeEstimate({ id: UUID_1 });
+        const postExtendEst = makeEstimate({
+          id: UUID_1,
+          status: terminalStatus,
+          expires_at: new Date(NOW.getTime() + 14 * 86400000).toISOString(),
+        });
+        let extended = false;
+        extendEstimate.mockImplementationOnce(async () => {
+          extended = true;
+          return {
+            newExpiry: new Date(NOW.getTime() + 14 * 86400000),
+            status: 'viewed',
+            smsResult: { sent: false, reason: 'silent' },
+            emailResult: { sent: false, reason: 'silent' },
+          };
+        });
+
+        const claimUpdates = [];
+        let sendsOps = 0;
+        db.mockImplementation((table) => {
+          if (table === 'estimates') {
+            return makeChain({ firstRow: extended ? postExtendEst : expiredEst });
+          }
+          if (table === 'customers') return makeChain({ rows: [] });
+          if (table === 'messaging_suppression') return makeChain({ firstRow: null });
+          if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
+          if (table === 'scheduled_services') return makeChain({ firstRow: null });
+          if (table === 'estimate_checkout_events') return makeChain({ firstRow: null });
+          if (table === 'estimate_second_look_sends') {
+            sendsOps += 1;
+            if (sendsOps === 1) return makeChain({ firstRow: null });
+            if (sendsOps === 2) return makeChain({ returningRows: [{ id: `claim-${terminalStatus}`, status: 'claimed' }] });
+            return makeChain({ onUpdate: (patch) => claimUpdates.push(patch) });
+          }
+          throw new Error(`Unexpected table ${table}`);
+        });
+
+        let providerDispatched = 0;
+        EmailTemplateLibrary.sendTemplate.mockImplementationOnce((args) => (
+          simulateSendTemplateWithHandoff(args, () => { providerDispatched += 1; })
+        ));
+
+        const res = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+        expect(providerDispatched).toBe(0);
+        expect(res.sent).toBe(0);
+        expect(res.skipped).toBe(1);
+        expect(res.failed).toBe(0);
+        expect(res.results[0]).toEqual({
+          estimateId: UUID_1,
+          status: 'skipped',
+          reason: `terminal_status:${terminalStatus}`,
+          statusCode: 409,
+        });
+        const finalClaimPatch = claimUpdates[claimUpdates.length - 1];
+        expect(finalClaimPatch.status).toBe('released');
+        expect(finalClaimPatch.error_message).toBe(`terminal_status:${terminalStatus}`);
+      }
+
+      // Transient DB error in provider boundary check -> fails closed without sending and settles failed_retryable
+      jest.clearAllMocks();
+      const expiredEst = makeEstimate({ id: UUID_1 });
+      let extended = false;
+      extendEstimate.mockImplementationOnce(async () => {
+        extended = true;
+        return {
+          newExpiry: new Date(NOW.getTime() + 14 * 86400000),
+          status: 'viewed',
+          smsResult: { sent: false, reason: 'silent' },
+          emailResult: { sent: false, reason: 'silent' },
+        };
+      });
+      const infraUpdates = [];
+      let sendsOps = 0;
+      db.mockImplementation((table) => {
+        if (table === 'estimates') {
+          return extended
+            ? makeChain({ selectError: new Error('pg connection reset') })
+            : makeChain({ firstRow: expiredEst });
+        }
+        if (table === 'customers') return makeChain({ rows: [] });
+        if (table === 'messaging_suppression') return makeChain({ firstRow: null });
+        if (table === 'notification_prefs as np') return makeChain({ firstRow: null });
+        if (table === 'estimate_second_look_sends') {
+          sendsOps += 1;
+          if (sendsOps === 1) return makeChain({ firstRow: null });
+          if (sendsOps === 2) return makeChain({ returningRows: [{ id: 'claim-infra', status: 'claimed' }] });
+          return makeChain({ onUpdate: (patch) => infraUpdates.push(patch) });
+        }
+        throw new Error(`Unexpected table ${table}`);
+      });
+
+      let providerDispatched = 0;
+      EmailTemplateLibrary.sendTemplate.mockImplementationOnce((args) => (
+        simulateSendTemplateWithHandoff(args, () => { providerDispatched += 1; })
+      ));
+      const infraRes = await approveAndSendSecondLook({ estimateIds: [UUID_1], now: NOW });
+      expect(providerDispatched).toBe(0);
+      expect(infraRes.failed).toBe(1);
+      expect(infraRes.results[0]).toMatchObject({
+        estimateId: UUID_1,
+        status: 'failed',
+        reason: 'provider_boundary_check_failed',
+        retryable: true,
+      });
+      expect(infraUpdates[infraUpdates.length - 1].status).toBe('failed_retryable');
     });
 
     test('NEVER releases a sent claim if post-send bookkeeping fails, and keeps claim active on uncertain provider handoff', async () => {

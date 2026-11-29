@@ -71,6 +71,7 @@ const DEFAULT_LOOKBACK_DAYS = 180;
 const DEFAULT_COOLDOWN_DAYS = 90;
 const SECOND_LOOK_TEMPLATE_KEY = 'estimate.second_look';
 const RETRYABLE_LIVE_STATUSES = new Set(['sent', 'viewed']);
+const TERMINAL_ESTIMATE_STATUSES = new Set(['accepted', 'declined', 'void', 'superseded']);
 
 const INPUT_TERMITE_KEYS = [
   'svcTermiteBait', 'svcTrenching', 'svcBoracare', 'svcPreslab',
@@ -514,7 +515,11 @@ function cacheRecipientVerdict(customerCache, cacheKey, customer, verdict) {
   });
 }
 
-async function verifyRecipientCustomer(est, email, { conn = db, forUpdate = false, customerCache = null } = {}) {
+async function verifyRecipientCustomer(
+  est,
+  email,
+  { conn = db, forUpdate = false, customerCache = null, throwOnError = false } = {},
+) {
   if (!est?.customer_id) return { ok: true, customerPhone: null };
   const cacheKey = String(est.customer_id);
   if (!forUpdate) {
@@ -531,6 +536,7 @@ async function verifyRecipientCustomer(est, email, { conn = db, forUpdate = fals
       ? { ok: true, customerPhone: customer.phone || null }
       : { ok: false, reason: verdict.reason };
   } catch (err) {
+    if (throwOnError) throw err;
     logger.warn(`[estimate-second-look] customer email verify failed (fail-closed): ${err?.code || err?.name || 'error'}`);
     return { ok: false, reason: 'recipient_check_failed' };
   }
@@ -567,7 +573,7 @@ async function anyPhoneOnStaffDnc(phones, conn) {
   return false;
 }
 
-async function isStaffDncBlocked(est, email, customerPhone, dncCache, conn = db) {
+async function isStaffDncBlocked(est, email, customerPhone, dncCache, conn = db, { throwOnError = false } = {}) {
   const directPhones = uniqueNormalizedPhones([customerPhone, est?.customer_phone]);
   const cacheKey = `${directPhones.join(',')}|${email}`;
   if (dncCache?.has(cacheKey)) return dncCache.get(cacheKey);
@@ -582,12 +588,13 @@ async function isStaffDncBlocked(est, email, customerPhone, dncCache, conn = db)
     if (dncCache) dncCache.set(cacheKey, blocked);
     return blocked;
   } catch (err) {
+    if (throwOnError) throw err;
     logger.warn(`[estimate-second-look] staff DNC lookup failed (fail-closed): ${err?.code || err?.name || 'error'}`);
     return true;
   }
 }
 
-async function isEmailSuppressed(email, suppressionCache, conn = db) {
+async function isEmailSuppressed(email, suppressionCache, conn = db, { throwOnError = false } = {}) {
   if (suppressionCache?.has(email)) return suppressionCache.get(email);
   try {
     const [svcSup, mktSup] = await Promise.all([
@@ -598,12 +605,13 @@ async function isEmailSuppressed(email, suppressionCache, conn = db) {
     if (suppressionCache) suppressionCache.set(email, blocked);
     return blocked;
   } catch (err) {
+    if (throwOnError) throw err;
     logger.warn(`[estimate-second-look] suppression lookup failed (fail-closed): ${err?.code || err?.name || 'error'}`);
     return true;
   }
 }
 
-async function isMailboxOptedOut(est, email, prefCache, conn = db) {
+async function isMailboxOptedOut(est, email, prefCache, conn = db, { throwOnError = false } = {}) {
   const cacheKey = `${est?.customer_id || ''}|${email}`;
   if (prefCache?.has(cacheKey)) return prefCache.get(cacheKey);
   try {
@@ -623,6 +631,7 @@ async function isMailboxOptedOut(est, email, prefCache, conn = db) {
     if (prefCache) prefCache.set(cacheKey, blocked);
     return blocked;
   } catch (err) {
+    if (throwOnError) throw err;
     logger.warn(`[estimate-second-look] notification_prefs lookup failed (fail-closed): ${err?.code || err?.name || 'error'}`);
     return true;
   }
@@ -1098,25 +1107,165 @@ async function handleDispatchError(est, claim, err, extendedAt) {
   return { estimateId: est.id, status: 'failed', reason: 'email_send_failed', retryable: true, error: errMsg };
 }
 
-async function settleDispatchResponse(est, claim, sendRes, extendedAt) {
-  if (sendRes?.sent) {
-    const rawId = sendRes.message?.id || sendRes.messageId || null;
-    const emailMessageId = rawId ? String(rawId) : null;
-    const recorded = await updateClaimSafely(claim.id, {
-      status: 'sent',
-      sent_at: new Date(),
+async function runReadOnlySnapshot(fn) {
+  if (typeof db.transaction !== 'function') return fn(db);
+  const { FINAL_CHECK_SNAPSHOT } = require('./estimate-consultation-offer');
+  return db.transaction(fn, FINAL_CHECK_SNAPSHOT);
+}
+
+function checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs) {
+  if (!liveEst) return { ok: false, reason: 'not_found' };
+  if (liveEst.archived_at) return { ok: false, reason: 'archived' };
+  if (liveEst.estimate_group_id) return { ok: false, reason: 'grouped_estimate' };
+  if (TERMINAL_ESTIMATE_STATUSES.has(liveEst.status)) {
+    return { ok: false, reason: `terminal_status:${liveEst.status}` };
+  }
+  if (!RETRYABLE_LIVE_STATUSES.has(liveEst.status)) {
+    return { ok: false, reason: `not_open:${liveEst.status}` };
+  }
+  const expiryMs = liveEst.expires_at ? new Date(liveEst.expires_at).getTime() : null;
+  if (expiryMs !== null && !Number.isNaN(expiryMs) && expiryMs <= clockMs) {
+    return { ok: false, reason: 'estimate_expired' };
+  }
+  const syncRes = checkSyncEligibility(liveEst, lookbackCutoff, { allowRetryLive: true });
+  if (!syncRes.ok) return { ok: false, reason: syncRes.reason };
+  if (syncRes.email !== expectedEmail) return { ok: false, reason: 'recipient_email_mismatch' };
+  return { ok: true };
+}
+
+async function checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail) {
+  const recipientCheck = await verifyRecipientCustomer(liveEst, expectedEmail, {
+    conn: trx,
+    forUpdate: false,
+    customerCache: null,
+    throwOnError: true,
+  });
+  if (!recipientCheck.ok) return { ok: false, reason: recipientCheck.reason };
+
+  if (await isStaffDncBlocked(liveEst, expectedEmail, recipientCheck.customerPhone, null, trx, { throwOnError: true })) {
+    return { ok: false, reason: 'staff_dnc' };
+  }
+  if (await isEmailSuppressed(expectedEmail, null, trx, { throwOnError: true })) {
+    return { ok: false, reason: 'email_suppressed' };
+  }
+  if (await isMailboxOptedOut(liveEst, expectedEmail, null, trx, { throwOnError: true })) {
+    return { ok: false, reason: 'email_opted_out' };
+  }
+  return { ok: true };
+}
+
+async function checkBoundaryConversion(liveEst) {
+  const conv = await customerConvertedSince(liveEst);
+  if (!conv?.converted) return { ok: true };
+  if (conv.reason === 'guard-error') {
+    throw new Error('conversion guard unavailable at provider boundary');
+  }
+  return { ok: false, reason: `customer_converted:${conv.reason || 'converted'}` };
+}
+
+// Re-reads the reopened estimate, active checkout holds, live customer contact,
+// DNC, suppression, mailbox opt-outs, and conversion state right before SendGrid
+// dispatch inside one read-only REPEATABLE READ snapshot (modeled on
+// estimate-follow-up.js::followupMayStillSend).
+async function secondLookMayStillSend(estimateId, expectedEmail, { lookbackCutoff, pinnedNowMs = null } = {}) {
+  const clockMs = () => (pinnedNowMs != null ? pinnedNowMs : Date.now());
+  return runReadOnlySnapshot(async (trx) => {
+    const liveEst = await trx('estimates').where({ id: estimateId }).first();
+    const syncVerdict = checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs());
+    if (!syncVerdict.ok) return syncVerdict;
+
+    const { estimateMidCheckout } = require('./estimate-follow-up')._private;
+    if (await estimateMidCheckout(liveEst.id, { conn: trx, groupId: liveEst.estimate_group_id, throwOnError: true })) {
+      return { ok: false, reason: 'customer_mid_checkout' };
+    }
+
+    const contactVerdict = await checkBoundaryContactsInSnapshot(trx, liveEst, expectedEmail);
+    if (!contactVerdict.ok) return contactVerdict;
+
+    const conversionVerdict = await checkBoundaryConversion(liveEst);
+    if (!conversionVerdict.ok) return conversionVerdict;
+
+    return checkLiveOpenEstimateSync(liveEst, expectedEmail, lookbackCutoff, clockMs());
+  });
+}
+
+function createSecondLookBoundaryCheck(est, email, outcome, ctx) {
+  return async () => {
+    let verdict;
+    try {
+      verdict = await secondLookMayStillSend(est.id, email, {
+        lookbackCutoff: ctx.lookbackCutoff,
+        pinnedNowMs: ctx.pinnedNowMs,
+      });
+    } catch (err) {
+      const unavailable = new Error(`estimate ${est.id} send check unavailable: ${err?.message || 'db_error'}`);
+      unavailable.providerBoundaryCheckFailed = true;
+      unavailable.cause = err;
+      throw unavailable;
+    }
+    if (!verdict.ok) {
+      if (outcome) outcome.blockedReason = verdict.reason;
+      const veto = new Error(`estimate ${est.id} not sent: ${verdict.reason}`);
+      veto.providerBoundaryBlocked = true;
+      veto.reason = verdict.reason;
+      throw veto;
+    }
+    return { ok: true };
+  };
+}
+
+function secondLookProviderHandoff(est, email, outcome, ctx) {
+  const boundaryCheck = createSecondLookBoundaryCheck(est, email, outcome, ctx);
+  return async (dispatch) => {
+    await dispatch(undefined, boundaryCheck);
+    return { ok: true };
+  };
+}
+
+async function settleSentDispatch(est, claim, sendRes, extendedAt) {
+  const rawId = sendRes.message?.id || sendRes.messageId || null;
+  const emailMessageId = rawId ? String(rawId) : null;
+  const recorded = await updateClaimSafely(claim.id, {
+    status: 'sent',
+    sent_at: new Date(),
+    extended_at: extendedAt,
+    email_message_id: emailMessageId,
+    error_message: null,
+  });
+  return {
+    estimateId: est.id,
+    status: 'sent',
+    emailMessageId,
+    ...(recorded ? {} : { bookkeepingFailed: true }),
+  };
+}
+
+function resolveBoundarySkipReason(sendRes, boundaryOutcome) {
+  if (boundaryOutcome?.blockedReason) return boundaryOutcome.blockedReason;
+  if (sendRes?.reason) return sendRes.reason;
+  return sendRes?.blocked ? 'email_blocked' : 'accepted_or_ineligible_at_send';
+}
+
+async function settleDispatchResponse(est, claim, sendRes, extendedAt, boundaryOutcome = null) {
+  if (sendRes?.sent) return settleSentDispatch(est, claim, sendRes, extendedAt);
+
+  if (sendRes?.boundaryBlocked || boundaryOutcome?.blockedReason || sendRes?.blocked) {
+    const reason = resolveBoundarySkipReason(sendRes, boundaryOutcome);
+    await updateClaimSafely(claim.id, {
+      status: 'released',
       extended_at: extendedAt,
-      email_message_id: emailMessageId,
-      error_message: null,
+      error_message: String(reason).slice(0, 500),
     });
     return {
       estimateId: est.id,
-      status: 'sent',
-      emailMessageId,
-      ...(recorded ? {} : { bookkeepingFailed: true }),
+      status: 'skipped',
+      reason,
+      statusCode: 409,
     };
   }
-  const reason = sendRes?.reason || (sendRes?.blocked ? 'email_blocked' : sendRes?.aborted ? 'email_aborted' : 'email_not_sent');
+
+  const fallback = sendRes?.aborted ? 'email_aborted' : 'email_not_sent';
+  const reason = sendRes?.reason || fallback;
   await updateClaimSafely(claim.id, {
     status: 'failed_retryable',
     extended_at: extendedAt,
@@ -1124,15 +1273,16 @@ async function settleDispatchResponse(est, claim, sendRes, extendedAt) {
   });
   return {
     estimateId: est.id,
-    status: sendRes?.blocked || sendRes?.aborted ? 'skipped' : 'failed',
+    status: 'failed',
     reason,
     retryable: true,
   };
 }
 
-async function dispatchSecondLookEmail(est, email, claim, batchKey, extendedAt) {
+async function dispatchSecondLookEmail(est, email, claim, ctx, extendedAt) {
   const payload = await buildSecondLookEmailPayload(est);
-  const idempotencyKey = `estimate_second_look:${batchKey}:${est.id}`;
+  const idempotencyKey = `estimate_second_look:${ctx.batchKey}:${est.id}`;
+  const boundaryOutcome = {};
   let sendRes;
   try {
     sendRes = await EmailTemplateLibrary.sendTemplate({
@@ -1147,11 +1297,12 @@ async function dispatchSecondLookEmail(est, email, claim, batchKey, extendedAt) 
       estimateId: est.id,
       categories: [ESTIMATE_FOLLOWUP_CATEGORY, 'estimate_second_look'],
       suppressProviderErrorLog: true,
+      withProviderHandoff: secondLookProviderHandoff(est, email, boundaryOutcome, ctx),
     });
   } catch (err) {
     return handleDispatchError(est, claim, err, extendedAt);
   }
-  return settleDispatchResponse(est, claim, sendRes, extendedAt);
+  return settleDispatchResponse(est, claim, sendRes, extendedAt, boundaryOutcome);
 }
 
 async function processSingleApprove(estimateId, ctx) {
@@ -1186,18 +1337,18 @@ async function processSingleApprove(estimateId, ctx) {
     claimRes.est,
     claimRes.email,
     claimRes.claim,
-    ctx.batchKey,
+    ctx,
     extendedAt,
   );
   if (outcome.status === 'sent') ctx.sentEmailsThisBatch.add(claimRes.email);
-  return { ...outcome, ...(claimRes.reuseExtension ? { reusedExtension: true } : {}) };
+  return { ...outcome, ...(claimRes.reuseExtension && outcome.status === 'sent' ? { reusedExtension: true } : {}) };
 }
 
 async function approveAndSendSecondLook({
   estimateIds,
   performedBy = null,
   batchKey = null,
-  now = new Date(),
+  now = null,
   lookbackDays = DEFAULT_LOOKBACK_DAYS,
   cooldownDays = DEFAULT_COOLDOWN_DAYS,
 } = {}) {
@@ -1213,6 +1364,7 @@ async function approveAndSendSecondLook({
   const parsed = parseApproveEstimateIds(estimateIds);
   if (!parsed.ok) return { ok: false, statusCode: 400, error: parsed.error };
 
+  const hasExplicitNow = now !== null && now !== undefined;
   const clock = resolveNow(now);
   const clampedLookback = clampInt(lookbackDays, DEFAULT_LOOKBACK_DAYS, 30, 365);
   const clampedCooldown = clampInt(cooldownDays, DEFAULT_COOLDOWN_DAYS, 1, 365);
@@ -1221,6 +1373,7 @@ async function approveAndSendSecondLook({
 
   const ctx = {
     clock,
+    pinnedNowMs: hasExplicitNow ? clock.getTime() : null,
     batchKey: resolvedBatchKey,
     performedBy,
     lookbackCutoff: new Date(clock.getTime() - clampedLookback * 86400000),
@@ -1264,6 +1417,8 @@ module.exports = {
     checkSyncEligibility,
     parseApproveEstimateIds,
     hasUsableExistingExtension,
+    secondLookMayStillSend,
+    secondLookProviderHandoff,
     SECOND_LOOK_TEMPLATE_KEY,
     EXTENSION_DAYS,
     REUSE_EXTENSION_MIN_DAYS,

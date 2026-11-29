@@ -21,6 +21,8 @@ const CLONED_TABLES = [
   'messaging_suppression',
   'notification_prefs',
   'email_suppressions',
+  'email_messages',
+  'estimate_checkout_events',
   'invoices',
   'scheduled_services',
   'leads',
@@ -437,6 +439,258 @@ postgres('estimate second-look migration, partial unique indexes, and marketing_
       expect(refreshed.status).toBe('viewed');
       expect(new Date(refreshed.expires_at).getTime()).toBe(now.getTime() + 14 * 86400000);
       expect(mockSendTemplate).toHaveBeenCalledTimes(1);
+    } finally {
+      if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;
+      else process.env.GATE_ESTIMATE_SECOND_LOOK = savedGate;
+    }
+  });
+
+  test('provider-boundary handoff vetoes SendGrid dispatch and settles skipped (released) when estimate is accepted or declined right after extend (PostgreSQL)', async () => {
+    const savedGate = process.env.GATE_ESTIMATE_SECOND_LOOK;
+    process.env.GATE_ESTIMATE_SECOND_LOOK = 'true';
+
+    const now = new Date('2026-11-29T12:00:00Z');
+    const sentAt = new Date('2026-10-25T12:00:00Z');
+    const pastExpiry = new Date('2026-11-05T12:00:00Z');
+    const pestData = JSON.stringify({
+      result: {
+        recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+        oneTime: { membershipFee: 0, total: 0 },
+        totals: { year1: 660 },
+      },
+    });
+
+    const acceptedCustId = randomUUID();
+    const declinedCustId = randomUUID();
+    const openCustId = randomUUID();
+    const acceptedEstId = randomUUID();
+    const declinedEstId = randomUUID();
+    const openEstId = randomUUID();
+
+    await scoped('customers').insert([
+      {
+        id: acceptedCustId,
+        first_name: 'Synthetic',
+        last_name: 'AcceptRace',
+        email: 'accept-race-pg@example.invalid',
+        phone: '(941) 555-0171',
+        pipeline_stage: 'estimate_sent',
+      },
+      {
+        id: declinedCustId,
+        first_name: 'Synthetic',
+        last_name: 'DeclineRace',
+        email: 'decline-race-pg@example.invalid',
+        phone: '(941) 555-0172',
+        pipeline_stage: 'estimate_sent',
+      },
+      {
+        id: openCustId,
+        first_name: 'Synthetic',
+        last_name: 'OpenControl',
+        email: 'open-control-pg@example.invalid',
+        phone: '(941) 555-0173',
+        pipeline_stage: 'estimate_sent',
+      },
+    ]);
+
+    await scoped('estimates').insert([
+      {
+        id: acceptedEstId,
+        customer_id: acceptedCustId,
+        status: 'expired',
+        category: 'RESIDENTIAL',
+        customer_name: 'Synthetic AcceptRace',
+        customer_email: 'accept-race-pg@example.invalid',
+        customer_phone: '(941) 555-0171',
+        address: '201 Palm Ave, Sarasota, FL 34236',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-acc-${acceptedEstId.slice(0, 10)}`,
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 2,
+        expires_at: pastExpiry,
+        disposition: 'expired_viewed',
+        disposition_source: 'system',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+      {
+        id: declinedEstId,
+        customer_id: declinedCustId,
+        status: 'expired',
+        category: 'RESIDENTIAL',
+        customer_name: 'Synthetic DeclineRace',
+        customer_email: 'decline-race-pg@example.invalid',
+        customer_phone: '(941) 555-0172',
+        address: '202 Palm Ave, Sarasota, FL 34236',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-dec-${declinedEstId.slice(0, 10)}`,
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 1,
+        expires_at: pastExpiry,
+        disposition: 'expired_viewed',
+        disposition_source: 'system',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+      {
+        id: openEstId,
+        customer_id: openCustId,
+        status: 'expired',
+        category: 'RESIDENTIAL',
+        customer_name: 'Synthetic OpenControl',
+        customer_email: 'open-control-pg@example.invalid',
+        customer_phone: '(941) 555-0173',
+        address: '203 Palm Ave, Sarasota, FL 34236',
+        service_interest: 'Pest Control',
+        monthly_total: 55,
+        annual_total: 660,
+        onetime_total: 0,
+        token: `tok-open-${openEstId.slice(0, 10)}`,
+        sent_at: sentAt,
+        viewed_at: sentAt,
+        view_count: 1,
+        expires_at: pastExpiry,
+        disposition: 'expired_viewed',
+        disposition_source: 'system',
+        estimate_data: pestData,
+        pricing_authority: 'SERVER',
+        pricing_version: 'v4.2',
+      },
+    ]);
+
+    const providerSends = [];
+    let beforeBoundaryHook = null;
+    const mockSendOne = jest.fn(async ({ to, estimateIds, database, providerBoundaryCheck }) => {
+      if (typeof beforeBoundaryHook === 'function') {
+        await beforeBoundaryHook({ to, estimateIds });
+      }
+      if (typeof providerBoundaryCheck === 'function') {
+        await providerBoundaryCheck({ database });
+      }
+      providerSends.push(to);
+      return { messageId: `sg-mock-${providerSends.length}` };
+    });
+
+    let secondLookService;
+    jest.dontMock('../services/email-template-library');
+    jest.isolateModules(() => {
+      jest.doMock('../models/db', () => scoped);
+      jest.doMock('../models/marker-db', () => () => scoped);
+      jest.doMock('../services/sendgrid-mail', () => {
+        const actual = jest.requireActual('../services/sendgrid-mail');
+        return { ...actual, sendOne: mockSendOne, newsletterGroupId: () => 424242 };
+      });
+      secondLookService = require('../services/estimate-second-look');
+    });
+
+    try {
+      // A: Customer accepts after extendForSecondLook commits, right before SendGrid dispatch
+      let acceptHookRan = false;
+      beforeBoundaryHook = async () => {
+        acceptHookRan = true;
+        await scoped('estimates')
+          .where({ id: acceptedEstId })
+          .update({ status: 'accepted', accepted_at: now });
+      };
+      const acceptRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [acceptedEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        batchKey: 'pg-boundary-accept',
+        now,
+      });
+      expect({ acceptHookRan, providerSends, acceptRes }).toMatchObject({
+        acceptHookRan: true,
+        providerSends: [],
+        acceptRes: {
+          sent: 0,
+          skipped: 1,
+          failed: 0,
+          results: [{
+            estimateId: acceptedEstId,
+            status: 'skipped',
+            reason: 'terminal_status:accepted',
+            statusCode: 409,
+          }],
+        },
+      });
+      const acceptClaim = await scoped('estimate_second_look_sends')
+        .where({ estimate_id: acceptedEstId })
+        .first('status', 'error_message', 'sent_at');
+      expect(acceptClaim).toMatchObject({
+        status: 'released',
+        error_message: 'terminal_status:accepted',
+        sent_at: null,
+      });
+      const acceptEmailMsg = await scoped('email_messages')
+        .where({ estimate_id: acceptedEstId })
+        .first('status', 'error_message', 'provider_handoff_phase');
+      expect(acceptEmailMsg).toMatchObject({
+        status: 'failed',
+        error_message: 'provider_boundary_blocked',
+        provider_handoff_phase: 'rejected',
+      });
+
+      // B: Customer declines after extendForSecondLook commits, right before SendGrid dispatch
+      let declineHookRan = false;
+      beforeBoundaryHook = async () => {
+        declineHookRan = true;
+        await scoped('estimates')
+          .where({ id: declinedEstId })
+          .update({ status: 'declined', declined_at: now, disposition: 'declined_by_customer' });
+      };
+      const declineRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [declinedEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        batchKey: 'pg-boundary-decline',
+        now,
+      });
+      expect(declineHookRan).toBe(true);
+      expect(declineRes.sent).toBe(0);
+      expect(declineRes.skipped).toBe(1);
+      expect(declineRes.failed).toBe(0);
+      expect(declineRes.results[0]).toEqual({
+        estimateId: declinedEstId,
+        status: 'skipped',
+        reason: 'terminal_status:declined',
+        statusCode: 409,
+      });
+      expect(providerSends).toEqual([]);
+      const declineClaim = await scoped('estimate_second_look_sends')
+        .where({ estimate_id: declinedEstId })
+        .first('status', 'error_message', 'sent_at');
+      expect(declineClaim).toMatchObject({
+        status: 'released',
+        error_message: 'terminal_status:declined',
+        sent_at: null,
+      });
+
+      // C: Control — estimate remains open -> passes real provider boundary check and dispatches once
+      beforeBoundaryHook = null;
+      const openRes = await secondLookService.approveAndSendSecondLook({
+        estimateIds: [openEstId],
+        performedBy: 'admin@wavespestcontrol.com',
+        batchKey: 'pg-boundary-open',
+        now,
+      });
+      expect(openRes.sent).toBe(1);
+      expect(openRes.skipped).toBe(0);
+      expect(providerSends).toEqual(['open-control-pg@example.invalid']);
+      const openClaim = await scoped('estimate_second_look_sends')
+        .where({ estimate_id: openEstId })
+        .first('status', 'sent_at');
+      expect(openClaim.status).toBe('sent');
+      expect(openClaim.sent_at).toBeTruthy();
     } finally {
       if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;
       else process.env.GATE_ESTIMATE_SECOND_LOOK = savedGate;
