@@ -146,9 +146,34 @@ const BANNED_FONT_TOKEN_RX = /fontSize:\s*FS\.(micro|caption)\b/;
 // `text-[13px]` is a literal; the public service-outline page renders several.
 // text-sm is 14 and stays legal. Any variant prefix or stack — responsive
 // (`md:`, `2xl:`), state (`hover:`, `focus-visible:`, `dark:`), or arbitrary
-// (`[&>span]:`) — still renders under the floor and is matched the same as the
-// bare class.
-const BANNED_TW_CLASS_RX = /(?:^|[\s"'`])(?:(?:[a-z0-9_/@-]|\[[^\s"'`\]]+\])+:)*!?text-(xs|\[(?:[1-9]|1[0-3])(?:\.\d+)?px\])(?:\/[^\s"'`]+)?(?=$|[\s"'`])/;
+// including nested brackets (`[&[data-active]]:`) — still renders under the
+// floor and is matched the same as the bare class.
+const BANNED_TW_BASE_RX = /^!?text-(xs|\[(?:[1-9]|1[0-3])(?:\.\d+)?px\])(?:\/[^\s"'`]+)?$/;
+
+function stripTailwindVariants(token) {
+  let depth = 0;
+  let lastColon = -1;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    if (ch === '[') depth += 1;
+    else if (ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === ':' && depth === 0) lastColon = i;
+  }
+  if (depth !== 0) return null;
+  return lastColon === -1 ? token : token.slice(lastColon + 1);
+}
+
+function matchBannedTailwindClass(line) {
+  if (!line.includes('text-')) return null;
+  for (const token of line.split(/[\s"'`]+/)) {
+    if (!token || !token.includes('text-')) continue;
+    const base = stripTailwindVariants(token);
+    if (!base) continue;
+    const m = BANNED_TW_BASE_RX.exec(base);
+    if (m) return m;
+  }
+  return null;
+}
 // Customer glass sheet (owner 2026-09-03/05): weights stop at 700. 800/850/900
 // literals render heavier on iPhone than on the Inter/Segoe fallbacks and read
 // as a different face next to the sheet's 600/700; 650/750 are variable-font
@@ -438,9 +463,9 @@ function checkFile(filePath) {
         snippet: line.trim().slice(0, 140),
       });
     }
-    if (BANNED_TW_CLASS_RX.test(line)) {
-      const m = line.match(BANNED_TW_CLASS_RX);
-      const label = m[1] === 'xs' ? 'text-xs (12px)' : `text-${m[1]}`;
+    const twMatch = matchBannedTailwindClass(line);
+    if (twMatch) {
+      const label = twMatch[1] === 'xs' ? 'text-xs (12px)' : `text-${twMatch[1]}`;
       violations.push({
         rule: 'banned-font-size',
         line: n,

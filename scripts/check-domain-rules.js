@@ -368,6 +368,12 @@ function isRawAnthropicExpr(node, lookupState) {
   if (isSafeAnthropicCall(expr)) return false;
   if (isDirectMessagesCreate(expr)) return true;
   if (expr.type === 'Identifier') return lookupState(expr.name) === 'raw';
+  if (expr.type === 'ConditionalExpression') {
+    return isRawAnthropicExpr(expr.consequent, lookupState) || isRawAnthropicExpr(expr.alternate, lookupState);
+  }
+  if (expr.type === 'LogicalExpression') {
+    return isRawAnthropicExpr(expr.left, lookupState) || isRawAnthropicExpr(expr.right, lookupState);
+  }
   if (expr.type === 'CallExpression' && expr.arguments.some((arg) => (
     (arg.type === 'ArrowFunctionExpression' || arg.type === 'FunctionExpression') && containsDirectMessagesCreate(arg.body)
   ))) {
@@ -518,6 +524,9 @@ function checkBlindAnthropicContentZero(file, src, ast) {
         for (const name of patternIdentifiers(p)) setBinding(name, 'other', true, false);
       }
     }
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && !node.init) {
+      setBinding(node.id.name, 'other', true, false);
+    }
     const update = bindingUpdateFromNode(node);
     if (update) {
       const state = isSafeAnthropicCall(update.expr)
@@ -563,9 +572,10 @@ function inlineObjectHasEtTimezone(objNode) {
   let finalTz = null;
   for (const prop of objNode.properties) {
     if (prop.type === 'SpreadElement') return false;
-    if (prop.type === 'ObjectProperty' && propKeyName(prop) === 'timezone') {
-      finalTz = staticStringValue(prop.value);
-    }
+    if (prop.type !== 'ObjectProperty') continue;
+    const key = propKeyName(prop);
+    if (prop.computed && key === null) return false;
+    if (key === 'timezone') finalTz = staticStringValue(prop.value);
   }
   return finalTz === ET_TIMEZONE;
 }

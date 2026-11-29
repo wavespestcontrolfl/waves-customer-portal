@@ -221,6 +221,32 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         }
         module.exports = run;
       `)).toEqual([]);
+
+      expect(ruleIds('server/services/try-block-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        async function run(client) {
+          let response;
+          try {
+            response = await client.messages.create({ messages: [] });
+          } catch {
+            return '';
+          }
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
+
+      expect(ruleIds('server/services/ternary-raw.js', `
+        const Anthropic = require('@anthropic-ai/sdk');
+        const { createDeepMessage } = require('./llm/deep');
+        async function run(client, useRaw) {
+          const response = useRaw
+            ? await client.messages.create({ messages: [] })
+            : await createDeepMessage(client, { messages: [] });
+          return response.content[0]?.text || '';
+        }
+        module.exports = run;
+      `)).toEqual(['no-blind-anthropic-content-zero']);
     });
   });
 
@@ -252,6 +278,12 @@ describe('scripts/check-domain-rules.js promoted rules', () => {
         const opts = { timezone: 'America/New_York' };
         opts.timezone = 'UTC';
         cron.schedule('0 8 * * *', () => {}, opts);
+      `)).toEqual(['node-cron-requires-et-timezone']);
+
+      expect(ruleIds('server/services/jobs-computed-key.js', `
+        const cron = require('../utils/scheduled-cron');
+        const key = 'timezone';
+        cron.schedule('0 8 * * *', () => {}, { timezone: 'America/New_York', [key]: 'UTC' });
       `)).toEqual(['node-cron-requires-et-timezone']);
     });
 

@@ -319,6 +319,7 @@ test('stacked, state, important, and arbitrary Tailwind variants under 14px are 
     '      <span className="md:hover:text-xs" />',
     '      <span className="dark:sm:text-[11px]" />',
     '      <span className="[&>span]:text-xs" />',
+    '      <span className="[&[data-active]]:text-xs" />',
     '      <span className="data-[state=open]:!text-[12.5px]/4" />',
     '      <span className="group-hover/card:text-xs/tight" />',
     '      <span className="md:hover:text-sm dark:text-[14px]" />',
@@ -334,5 +335,6 @@ test('stacked, state, important, and arbitrary Tailwind variants under 14px are 
     'banned-font-size:8',
     'banned-font-size:9',
     'banned-font-size:10',
+    'banned-font-size:11',
   ]);
 });
