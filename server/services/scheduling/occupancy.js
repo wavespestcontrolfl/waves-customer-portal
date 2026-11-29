@@ -72,7 +72,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const defaultDb = require('../../models/db');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { guardedCoordSelects } = require('./day-stops');
-const { travelGapEnabled, travelGapConflicts } = require('./travel-gap');
+const { travelGapEnabled, travelGapConflicts, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { multiTechConfirmLive } = require('../../config/feature-gates');
 const { ensureCatalogLoaded, stopExpectedMinutesSync } = require('./expected-service-minutes');
 const { loadRowRampMap, applyCandidateRampMinutes, rampFromMap } = require('./tech-ramp');
@@ -938,7 +938,10 @@ async function findConflictingVisitsWithTravel({
       row,
     });
   }
-  const reasonByRow = new Map(travelGapConflicts(candidate, stops).map(({ stop, reason }) => [stop.row.id, reason]));
+  const reasonByRow = new Map(
+    travelGapConflicts(candidate, stops, { arrivalGraceMinutes: travelGapArrivalGraceMinutes() })
+      .map(({ stop, reason }) => [stop.row.id, reason]),
+  );
   // Query order (window_start asc), not conflict order.
   return rows.filter((row) => reasonByRow.has(row.id)).map((row) => ({ ...row, conflict_reason: reasonByRow.get(row.id) }));
 }

@@ -731,7 +731,9 @@ function defaultDeps({ writeProof = false } = {}) {
     },
     // The sooner pass's travel-gap screen (the page's own rule and entities).
     travelGapEnabled: require('./travel-gap').travelGapEnabled,
-    travelGapConflicts: require('./travel-gap').travelGapConflicts,
+    travelGapConflicts: (candidate, stops) => require('./travel-gap').travelGapConflicts(candidate, stops, {
+      arrivalGraceMinutes: require('./travel-gap').travelGapArrivalGraceMinutes(),
+    }),
     stopExpectedMinutesSync: require('./expected-service-minutes').stopExpectedMinutesSync,
     ensureCatalogLoaded: require('./expected-service-minutes').ensureCatalogLoaded,
     multiTechConfirmLive: require('../../config/feature-gates').multiTechConfirmLive,
