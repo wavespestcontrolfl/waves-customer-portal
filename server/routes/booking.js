@@ -336,9 +336,10 @@ function blockRankFields(slot, startMin) {
 
 function keepsClaimedSlot(existing, reserviceRankActive, slot, startMin) {
   if (!existing || reserviceRankActive) return false;
-  // A fanned-out packed endpoint must not block the exact-start slot (which
-  // carries its own S1 block rank) from claiming this hour.
-  if (!existing[EXACT_START] && timeToMin(slot?.start_time) === startMin && slot?.[BLOCK_RANK_SCORE] != null) return false;
+  // A fanned-out packed endpoint must not block the exact-start slot for the
+  // SAME technician (which carries its own S1 block rank) from claiming this hour.
+  if (!existing[EXACT_START] && String(existing.technician_id) === String(slot?.technician?.id)
+    && timeToMin(slot?.start_time) === startMin && slot?.[BLOCK_RANK_SCORE] != null) return false;
   return true;
 }
 
@@ -504,7 +505,7 @@ function lineRankOf(ranking, slot) {
 function claimDisplaces(candidate, existing, rank, heldRank) {
   if (rank !== heldRank) return rank < heldRank;
   if (!existing[EXACT_START] && candidate[EXACT_START] && candidate[BLOCK_RANK_SCORE] != null
-    && (candidate.stops_that_day || 0) >= (existing.stops_that_day || 0)) return true;
+    && String(candidate.technician_id) === String(existing.technician_id)) return true;
   return reserviceCandidateOutranks(candidate, existing);
 }
 

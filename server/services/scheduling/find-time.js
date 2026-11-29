@@ -34,7 +34,7 @@ const { stopCreditResolver } = require('./occupancy');
 const { packedBounds } = require('./packing-geometry');
 const { customerWindowAdmits } = require('./customer-windows');
 const {
-  BLOCK_METRICS, DAY_STOP_CONTEXT, blockMetricsFromArrivals, blockMetricsFromStops, rankSlotsWithBlockSteering,
+  BLOCK_METRICS, DAY_STOP_CONTEXT, SIM_META, blockMetricsFromArrivals, blockMetricsFromStops, rankSlotsWithBlockSteering,
 } = require('./block-rank');
 
 // customerWindowAdmits (scheduling/customer-windows.js) is the ONE grid /
@@ -389,22 +389,19 @@ async function preloadCandidateTravel(candidates, travel, opts) {
   }
 }
 
-function fixedUnassignedIntervals(context) {
-  if (!Array.isArray(context?.rows) || !context.rows.length) return [];
-  return occupiedRows(context.rows)
-    .filter((row) => row.technician_id == null && row.status !== 'completed')
-    .map((row) => ({ startMin: row.startMin, endMin: row.endMin }));
-}
-
 function arrivalBlockFields(fit, day, context, floorMin) {
   const arrivals = fit?.arrivals;
   if (!day || !Array.isArray(arrivals) || arrivals.length <= 1) return {};
-  const simStartMin = Number.isFinite(fit.finishMinute) && Number.isFinite(fit.occupiedMinutes)
-    ? Math.round(fit.finishMinute - fit.occupiedMinutes)
-    : day.openMin;
+  const simMeta = fit?.[SIM_META];
+  const simStartMin = Number.isFinite(simMeta?.startMin)
+    ? simMeta.startMin
+    : (Number.isFinite(fit.finishMinute) && Number.isFinite(fit.occupiedMinutes)
+      ? Math.round(fit.finishMinute - fit.occupiedMinutes)
+      : day.openMin);
   const openMin = Math.max(day.openMin, Number.isFinite(floorMin) ? floorMin : 0);
   const driveBlocks = context?.blocks || [];
-  const unavailable = [...driveBlocks, ...fixedUnassignedIntervals(context)];
+  const fixedIntervals = Array.isArray(simMeta?.fixedIntervals) ? simMeta.fixedIntervals : [];
+  const unavailable = [...driveBlocks, ...fixedIntervals];
   const metrics = blockMetricsFromArrivals(arrivals, {
     openMin, closeMin: day.closeMin, departureMin: simStartMin, unavailable, driveBlocks,
   });

@@ -27,6 +27,7 @@ const BLOCK_METRICS = Symbol('blockMetrics');
 const BLOCK_RANK_SCORE = Symbol('blockRankScore');
 const BLOCK_RANK_POS = Symbol('blockRankPos');
 const DAY_STOP_CONTEXT = Symbol('dayStopContext');
+const SIM_META = Symbol('simMeta');
 
 function toMin(value) {
   if (Number.isFinite(value)) return value;
@@ -277,6 +278,7 @@ module.exports = {
   BLOCK_RANK_SCORE,
   BLOCK_RANK_POS,
   DAY_STOP_CONTEXT,
+  SIM_META,
   blockMetricsFromArrivals,
   blockMetricsFromStops,
   compareS1Metrics,

@@ -13,6 +13,10 @@
  *     without breaking rain ranking, empty-day behavior, or JSON payloads.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/rain-out', () => ({
+  loadOccupancy: jest.fn(async () => { throw new Error('test fail-open'); }),
+  conflictsForTarget: jest.fn(() => []),
+}));
 
 const {
   SLOT_MIN,
