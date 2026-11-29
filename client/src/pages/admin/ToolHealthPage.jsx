@@ -177,10 +177,45 @@ function resolvePdfStatus(pdfRenderer) {
   return "ok";
 }
 
+function PdfRendererCard({ pdfRenderer }) {
+  if (!pdfRenderer) return null;
+  const pdfStatus = resolvePdfStatus(pdfRenderer);
+  return (
+    <Card className={pdfStatus === "critical" ? "border-alert-fg" : undefined}>
+      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <CardTitle>PDF render success rate</CardTitle>
+          <p className="mt-1 text-ui-body text-ink-secondary">The last hour, whatever window is selected.</p>
+        </div>
+        <Badge tone={statusTone(pdfStatus)} dot>
+          {statusLabel(pdfStatus)}
+        </Badge>
+      </CardHeader>
+      <CardBody>
+        <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Metric
+            label="Success rate"
+            value={pdfRenderer.successRate == null ? "—" : pct(pdfRenderer.successRate)}
+          />
+          <Metric label="Succeeded" value={pdfRenderer.succeeded || 0} />
+          <Metric
+            label="Terminal failures"
+            value={pdfRenderer.terminalFailed || 0}
+            alert={pdfRenderer.terminalFailed > 0}
+          />
+          <Metric
+            label="P95 latency"
+            value={pdfRenderer.p95LatencyMs ? `${pdfRenderer.p95LatencyMs}ms` : "—"}
+          />
+        </dl>
+      </CardBody>
+    </Card>
+  );
+}
+
 function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setExpanded }) {
   const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts, liveCircuitBreakers } =
     data;
-  const pdfStatus = resolvePdfStatus(pdfRenderer);
   const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
 
   return (
@@ -229,37 +264,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
         </p>
       )}
 
-      {pdfRenderer && (
-        <Card className={pdfStatus === "critical" ? "border-alert-fg" : undefined}>
-          <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle>PDF render success rate</CardTitle>
-              <p className="mt-1 text-ui-body text-ink-secondary">The last hour, whatever window is selected.</p>
-            </div>
-            <Badge tone={statusTone(pdfStatus)} dot>
-              {statusLabel(pdfStatus)}
-            </Badge>
-          </CardHeader>
-          <CardBody>
-            <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
-              <Metric
-                label="Success rate"
-                value={pdfRenderer.successRate == null ? "—" : pct(pdfRenderer.successRate)}
-              />
-              <Metric label="Succeeded" value={pdfRenderer.succeeded || 0} />
-              <Metric
-                label="Terminal failures"
-                value={pdfRenderer.terminalFailed || 0}
-                alert={pdfRenderer.terminalFailed > 0}
-              />
-              <Metric
-                label="P95 latency"
-                value={pdfRenderer.p95LatencyMs ? `${pdfRenderer.p95LatencyMs}ms` : "—"}
-              />
-            </dl>
-          </CardBody>
-        </Card>
-      )}
+      <PdfRendererCard pdfRenderer={pdfRenderer} />
 
       {alerts.length > 0 && (
         <Card>

@@ -105,6 +105,44 @@ function useUnsavedLeaveGuard(isDirty) {
   }, [isDirty]);
 }
 
+function useSnapshotLeaveGuard(value, savedSnapshot) {
+  const isDirty = Boolean(value && savedSnapshot !== null && JSON.stringify(value) !== savedSnapshot);
+  useUnsavedLeaveGuard(isDirty);
+}
+
+function AccountProfileCard({ user }) {
+  const showPasswordLink = !(user?.googleOnly || user?.hasPassword === false);
+  return (
+    <Card>
+      <CardHeader><CardTitle>Logged In As</CardTitle></CardHeader>
+      <CardBody>
+        <div className="flex items-center gap-3">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-20 font-medium text-white">
+            {(user?.name || "A")[0]}
+          </div>
+          <div className="min-w-0">
+            <div className="font-medium text-zinc-900">{user?.name || "Unknown"}</div>
+            <div className="break-words text-ui-caption text-ink-secondary">{user?.email} · {user?.role}</div>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {showPasswordLink && (
+            <Link to="/admin/change-password" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+              <KeyRound size={16} aria-hidden /> Change password
+            </Link>
+          )}
+          {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
+          {user?.twoStep && (
+            <Link to="/admin/two-step" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+              <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
+            </Link>
+          )}
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
 function stripUrlSearchParams(keys) {
   if (typeof window === "undefined" || !window.history?.replaceState) return;
   const url = new URL(window.location.href);
@@ -389,33 +427,7 @@ export default function SettingsPage() {
               </dl>
             </CardBody>
           </Card>
-          <Card>
-            <CardHeader><CardTitle>Logged In As</CardTitle></CardHeader>
-            <CardBody>
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-20 font-medium text-white">
-                  {(user?.name || "A")[0]}
-                </div>
-                <div className="min-w-0">
-                  <div className="font-medium text-zinc-900">{user?.name || "Unknown"}</div>
-                  <div className="break-words text-ui-caption text-ink-secondary">{user?.email} · {user?.role}</div>
-                </div>
-              </div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {!(user?.googleOnly || user?.hasPassword === false) && (
-                  <Link to="/admin/change-password" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
-                    <KeyRound size={16} aria-hidden /> Change password
-                  </Link>
-                )}
-                {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
-                {user?.twoStep && (
-                  <Link to="/admin/two-step" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
-                    <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
-                  </Link>
-                )}
-              </div>
-            </CardBody>
-          </Card>
+          <AccountProfileCard user={user} />
           <Card>
             <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
             <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -878,8 +890,7 @@ function VisitTimelineSettingsCard() {
     return () => { cancelled = true; };
   }, [loadAttempt]);
 
-  const isDirty = Boolean(config && savedSnapshot !== null && JSON.stringify(config) !== savedSnapshot);
-  useUnsavedLeaveGuard(isDirty);
+  useSnapshotLeaveGuard(config, savedSnapshot);
 
   const update = (patch) => setConfig((current) => ({ ...(current || {}), ...patch }));
 
@@ -2045,8 +2056,7 @@ function ServiceCoverageSettingsTab() {
     return () => { cancelled = true; };
   }, [loadAttempt]);
 
-  const isDirty = Boolean(config && savedSnapshot !== null && JSON.stringify(config) !== savedSnapshot);
-  useUnsavedLeaveGuard(isDirty);
+  useSnapshotLeaveGuard(config, savedSnapshot);
 
   const update = (patch) => setConfig((current) => deepMergeConfig(current || defaults || {}, patch));
   const currentIntroKey = serviceLine === "default" ? "default" : serviceLine;
