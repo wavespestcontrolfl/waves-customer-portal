@@ -81,23 +81,28 @@ function darkUnlessConfigured(req, res, next) {
 function ingestAuth(req, res, next) {
   const expected = process.env.SOCIAL_SERIES_INGEST_TOKEN;
   if (!expected) return genericNotFound(req, res);
-  const header = String(req.headers.authorization || '');
+  const rawHeader = req.headers.authorization;
+  const header = typeof rawHeader === 'string' ? rawHeader : '';
   const provided = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!safeEqual(provided, expected)) return res.status(401).json({ ok: false, reason: 'invalid_token' });
   return next();
 }
 
 function baseContentType(req) {
-  return String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const raw = req.headers['content-type'];
+  if (typeof raw !== 'string') return '';
+  return raw.split(';')[0].trim().toLowerCase();
 }
 
 // Cheap signature check so a mislabeled body is a 400 here, not a vague 503
 // from the image converter or ffmpeg.
 function matchesSignature(buffer, type) {
+  if (!Buffer.isBuffer(buffer) || typeof type !== 'string') return false;
   if (type === 'image/jpeg') return buffer.length > 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
   if (type === 'image/png') return buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   if (type === 'image/webp') return buffer.length > 12 && buffer.toString('latin1', 0, 4) === 'RIFF' && buffer.toString('latin1', 8, 12) === 'WEBP';
-  return buffer.length > 12 && buffer.toString('latin1', 4, 8) === 'ftyp';
+  if (type === 'video/mp4') return buffer.length > 12 && buffer.toString('latin1', 4, 8) === 'ftyp';
+  return false;
 }
 
 router.post('/media', darkUnlessConfigured, ingestAuth, async (req, res) => {

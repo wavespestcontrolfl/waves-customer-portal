@@ -333,57 +333,9 @@ function latestDate(tasks) {
     .sort((a, b) => dateValue(b) - dateValue(a))[0] || null;
 }
 
-function agentForDecision(row) {
-  const haystack = `${row.workflow || ''} ${row.agent_name || ''} ${row.entity_type || ''}`.toLowerCase();
-  if (/route|dispatch|schedule/.test(haystack)) return 'dispatch';
-  if (/price|pricing|margin|quote/.test(haystack)) return 'pricing';
-  if (/seo|content|blog|geo|search/.test(haystack)) return 'seo_geo';
-  if (/ad|ppc|campaign/.test(haystack)) return 'ads';
-  if (/review|reputation/.test(haystack)) return 'reviews';
-  return 'lead_conversion';
-}
-
 function isWebsiteAction(row) {
   const haystack = `${row.issue_type || ''} ${row.action_type || ''} ${row.summary || ''}`.toLowerCase();
   return /conversion|cta|landing|layout|speed|performance|technical|schema|canonical|404|crawl|index/.test(haystack);
-}
-
-async function loadAgentDecisionTasks() {
-  if (!(await tableExists('agent_decisions'))) return { missing: true, tasks: [] };
-  const rows = await db('agent_decisions')
-    .where('status', 'pending_review')
-    // Pending house-voice suggestions resolve in the comms composer, not
-    // the Agent Review queue — surfacing them here as "needs review" tasks
-    // points at a path the review endpoint rejects.
-    .whereNot('workflow', require('../services/sms-suggest-mode').SUGGEST_WORKFLOW)
-    .select('id', 'workflow', 'agent_name', 'entity_type', 'confidence', 'reasoning_summary', 'recommended_actions', 'safety_flags', 'created_at')
-    .orderBy('created_at', 'desc')
-    .limit(14);
-
-  return {
-    count: rows.length,
-    tasks: rows.map((row) => {
-      const recommended = parseJson(row.recommended_actions, []);
-      const safetyFlags = parseJson(row.safety_flags, []);
-      const confidence = row.confidence == null ? null : asNumber(row.confidence, null);
-      const priority = safetyFlags.length ? 'high' : confidence != null && confidence < 0.65 ? 'medium' : 'low';
-      return task({
-        id: `agent_decision:${row.id}`,
-        agentId: agentForDecision(row),
-        title: `${row.agent_name || 'Agent'} decision needs review`,
-        summary: row.reasoning_summary || recommended.slice(0, 3).join(', ') || row.workflow || 'Review pending shadow decision.',
-        priority,
-        source: 'agent_decisions',
-        sourceLabel: 'Agent Review',
-        sourceId: row.id,
-        createdAt: row.created_at,
-        actionUrl: '/admin/agents?tab=decisions',
-        actionLabel: 'Open Agent Review',
-        confidence,
-        impact: safetyFlags.length ? `${safetyFlags.length} safety flag${safetyFlags.length === 1 ? '' : 's'}` : null,
-      });
-    }),
-  };
 }
 
 async function loadOperatorInboxTasks() {
@@ -990,7 +942,6 @@ function headlineForAgent(agent, tasks, status) {
 
 async function loadOverviewSources() {
   return Promise.all([
-    loadSource('agent_decisions', 'Agent Review', loadAgentDecisionTasks),
     loadSource('operator_inbox_items', 'Operator Inbox', loadOperatorInboxTasks),
     loadSource('leads', 'Lead Pipeline', loadLeadTasks),
     loadSource('opportunity_queue', 'Content Engine', loadContentReviewTasks),

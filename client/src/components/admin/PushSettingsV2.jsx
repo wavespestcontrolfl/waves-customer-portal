@@ -83,6 +83,7 @@ const BELL_CATEGORY_LABELS = {
   customer_landline_from_call: "Landline numbers from calls",
   visit_prep_photos: "Customer photos before a visit",
   truck_kit: "Truck check tool issues",
+  truck_photo_check: "Truck photo check reviews",
   access_codes: "Gate codes found in messages",
   alert: "Operational alerts",
   system: "System events",

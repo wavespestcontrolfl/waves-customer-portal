@@ -334,9 +334,9 @@ describe('adapters project onto the canonical shape', () => {
     }
   });
 
-  test('agent_decisions: the action link is the hub decisions tab; a house-voice suggestion links to its comms thread, where it is actionable (Codex r13)', () => {
+  test('agent_decisions: the action link is the hub runs tab; a house-voice suggestion links to its comms thread, where it is actionable (Codex r13)', () => {
     const base = { id: 'd1', status: 'pending_review', created_at: ago(5e3), customer_id: 77 };
-    expect(agentDecisions.fromRow({ ...base, workflow: 'contact_correction' }).link).toBe('/admin/agents?tab=decisions');
+    expect(agentDecisions.fromRow({ ...base, workflow: 'contact_correction' }).link).toBe('/admin/agents?tab=activity');
     expect(agentDecisions.fromRow({ ...base, workflow: 'sms_house_voice_suggest' }).link).toBe('/admin/communications?thread=77');
     expect(agentDecisions.fromRow({ ...base, workflow: 'sms_house_voice_suggest', customer_id: null }).link).toBe('/admin/communications');
   });

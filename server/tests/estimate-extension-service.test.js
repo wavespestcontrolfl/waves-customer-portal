@@ -475,3 +475,152 @@ describe('extendEstimate post-write notifications: delivery claim (codex #4667 r
     expect(src.indexOf('clearEstimateDeliveryClaim(estimate.id')).toBeGreaterThan(src.indexOf('let emailResult = '));
   });
 });
+
+describe('extendEstimate Second-Look guards: refusePriceIncrease, refuseStaffLoss, anchorFromNow', () => {
+  it('refusePriceIncrease aborts 409 inside the FOR UPDATE tx when locked price rose or stale waiver would strip, without writing', async () => {
+    const baseEst = {
+      id: 'est-sl-price',
+      status: 'expired',
+      sent_at: PAST,
+      viewed_at: PAST,
+      expires_at: PAST,
+      annual_total: 660,
+      monthly_total: 55,
+      onetime_total: 0,
+      estimate_data: {
+        result: {
+          recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+          oneTime: { membershipFee: 0, total: 0 },
+          totals: { year1: 660 },
+        },
+      },
+    };
+    const queryA = {
+      update: jest.fn(),
+      first: jest.fn(async () => ({
+        ...baseEst,
+        annual_total: 720,
+        monthly_total: 60,
+      })),
+    };
+    for (const m of ['where', 'whereNull', 'whereRaw', 'forUpdate']) queryA[m] = jest.fn(() => queryA);
+    const trxA = jest.fn(() => queryA);
+    db.transaction.mockImplementationOnce(async (run) => run(trxA));
+
+    await expect(extendEstimate({
+      estimate: baseEst,
+      days: 14,
+      silent: true,
+      preserveExpiringSent: true,
+      refusePriceIncrease: true,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'PRICE_INCREASED_ON_EXTEND' });
+    expect(queryA.forUpdate).toHaveBeenCalledTimes(1);
+    expect(queryA.update).not.toHaveBeenCalled();
+
+    // Stale returning-customer setup-fee waiver stripped inside tx -> refused 409 before any write
+    const waivedData = {
+      operatorPriceAdjustment: {
+        waiveSetupFee: true,
+        returningCustomerGap: { rule: 'returning_customer_gap', lastCompletedVisitDate: '2025-01-01', windowDays: 121 },
+      },
+      result: {
+        recurring: { services: [{ service: 'pest', mo: 55 }], grandTotal: 55 },
+        oneTime: { membershipFee: 0, total: 0 },
+        totals: { year1: 660 },
+      },
+    };
+    const waivedEst = { ...baseEst, id: 'est-sl-waiver', customer_id: 'cust-w', estimate_data: waivedData };
+    const queryB = {
+      update: jest.fn(),
+      first: jest.fn(async () => ({ ...waivedEst })),
+    };
+    for (const m of ['where', 'whereNull', 'whereRaw', 'forUpdate']) queryB[m] = jest.fn(() => queryB);
+    const trxB = jest.fn(() => queryB);
+    db.transaction.mockImplementationOnce(async (run) => run(trxB));
+
+    await expect(extendEstimate({
+      estimate: waivedEst,
+      days: 14,
+      silent: true,
+      preserveExpiringSent: true,
+      refusePriceIncrease: true,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'PRICE_INCREASED_ON_EXTEND' });
+    expect(queryB.update).not.toHaveBeenCalled();
+  });
+
+  it('refuseStaffLoss aborts 409 ESTIMATE_STAFF_LOSS inside the FOR UPDATE tx when locked row gained a staff loss, without clearing or reviving', async () => {
+    const expiredSnap = {
+      id: 'est-sl-loss',
+      status: 'expired',
+      sent_at: PAST,
+      viewed_at: PAST,
+      expires_at: PAST,
+      disposition: 'expired_viewed',
+      disposition_source: 'system',
+      estimate_data: {},
+    };
+    const query = {
+      update: jest.fn(),
+      first: jest.fn(async () => ({
+        estimate_data: {},
+        disposition: 'declined_competitor',
+        disposition_source: 'staff',
+        decline_reason: 'Went with competitor',
+        competitor_name: 'Other Co',
+        competitor_price: 49,
+      })),
+    };
+    for (const m of ['where', 'whereNull', 'whereRaw', 'forUpdate']) query[m] = jest.fn(() => query);
+    const trx = jest.fn(() => query);
+    db.transaction.mockImplementationOnce(async (run) => run(trx));
+
+    await expect(extendEstimate({
+      estimate: expiredSnap,
+      days: 14,
+      silent: true,
+      preserveExpiringSent: true,
+      refuseStaffLoss: true,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'ESTIMATE_STAFF_LOSS' });
+    expect(query.forUpdate).toHaveBeenCalledTimes(1);
+    expect(query.update).not.toHaveBeenCalled();
+  });
+
+  it('anchorFromNow refreshes a partially-elapsed live quote to exactly now + days rather than stacking onto remaining days', async () => {
+    const eightDaysOut = new Date(NOW.getTime() + 8 * DAY).toISOString();
+    expect(computeExtensionExpiry({ expires_at: eightDaysOut }, 14, NOW, { anchorFromNow: true }).getTime())
+      .toBe(NOW.getTime() + 14 * DAY);
+    expect(computeExtensionExpiry({ expires_at: eightDaysOut }, 14, NOW).getTime())
+      .toBe(NOW.getTime() + 22 * DAY);
+
+    const updates = [];
+    const query = {
+      first: jest.fn(async () => ({ estimate_data: {}, disposition: null, disposition_source: null })),
+      update: jest.fn(async (patch) => { updates.push(patch); return 1; }),
+    };
+    for (const m of ['where', 'whereNull', 'whereRaw', 'forUpdate']) query[m] = jest.fn(() => query);
+    const trx = jest.fn(() => query);
+    db.transaction.mockImplementationOnce(async (run) => run(trx));
+
+    const res = await extendEstimate({
+      estimate: {
+        id: 'est-sl-retry',
+        status: 'viewed',
+        sent_at: PAST,
+        viewed_at: PAST,
+        expires_at: eightDaysOut,
+        estimate_data: {},
+      },
+      days: 14,
+      silent: true,
+      preserveExpiringSent: true,
+      refusePriceIncrease: true,
+      refuseStaffLoss: true,
+      anchorFromNow: true,
+      now: NOW,
+    });
+    expect(res.newExpiry.getTime()).toBe(NOW.getTime() + 14 * DAY);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].expires_at.getTime()).toBe(NOW.getTime() + 14 * DAY);
+    expect(updates[0].followup_expiring_sent).toBe(true);
+  });
+});

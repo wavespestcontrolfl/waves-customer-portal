@@ -63,8 +63,9 @@ const { etDateString, etParts, addETDays, parseETDateTime } = require('../../uti
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
+const { annotateRowRamps, normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('../scheduling/departure-time');
-const { workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
+const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
@@ -74,6 +75,11 @@ const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
 const { applyAcceptedDay, reconcileApplied } = require('./apply');
+const {
+  sharedArrivalWindowsMode,
+  canShareHour,
+  packingPolicyForTech,
+} = require('../scheduling/shared-arrival-windows');
 
 const DEFAULT_DAYS_AHEAD = 14;
 const MAX_DAYS_AHEAD = 30;
@@ -146,7 +152,8 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
       'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
       ...CUSTOMER_PREMISE_ALIASES,
       'scheduled_services.auto_dispatch_locked', 'scheduled_services.auto_dispatch_excluded',
-      'scheduled_services.reservation_expires_at', 'scheduled_services.route_order', 'scheduled_services.created_at',
+      'scheduled_services.reservation_expires_at', 'scheduled_services.reservation_service_mix', 'scheduled_services.reservation_policy_version',
+      'scheduled_services.route_order', 'scheduled_services.created_at',
       // Apply mode's version hash reads these (the shadow plan ignores them).
       'scheduled_services.scheduled_date', 'scheduled_services.customer_confirmed', 'scheduled_services.updated_at',
       // The columns the move's CAS pins (apply mode): the stored location, not the guarded pin the planner reads.
@@ -157,9 +164,10 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
     ],
   });
   // A make-room write checks its destination against every visit staff have booked.
-  return makeRoomWriteProof
+  const rows = await (makeRoomWriteProof
     ? query.where(bookedVisitOrLiveHold)
-    : query.whereRaw(_internals.LIVE_HOLD_SQL);
+    : query.whereRaw(_internals.LIVE_HOLD_SQL));
+  return annotateRowRamps(conn, rows);
 }
 
 /** Ids whose 24-hour reminder is recorded as sent. Throws when the read fails (the caller skips the day). */
@@ -302,7 +310,7 @@ function versionHash(rows) {
   const parts = rows.map((r) => [
     String(r.id), iso(r.scheduled_date), r.window_start == null ? null : String(r.window_start), r.window_end == null ? null : String(r.window_end),
     r.technician_id == null ? null : String(r.technician_id), r.status, r.customer_confirmed === true, r.auto_dispatch_locked === true,
-    r.auto_dispatch_excluded === true, iso(r.reservation_expires_at), iso(r.updated_at),
+    r.auto_dispatch_excluded === true, iso(r.reservation_expires_at), iso(r.updated_at), normalizeRampMinutes(r.ramp_extra_minutes),
   ]).sort((a, b) => a[0].localeCompare(b[0]));
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
@@ -527,26 +535,45 @@ function mergeGroupPrefs(group) {
  * One planner stop for a group of entries: a lone row, or a co-visit group (same customer, property and window)
  * merged into ONE stop charged the co-visit helpers' on-site minutes, so the search can never separate it.
  */
-function plannerStop(group) {
+function plannerStop(group, { omitRamp = false } = {}) {
   const lead = group[0].row;
   const start = hhmmToMin(lead.window_start);
   // A booked end is the window; with none, the visit holds its estimated duration (as rowHours and the app's occupancy do), else 60.
   const widthOf = (r) => Math.max(0, (r.window_end ? hhmmToMin(r.window_end) : start + (Number(r.estimated_duration_minutes) || 60)) - start);
+  const slotWidthMin = Math.max(...group.map((e) => widthOf(e.row)));
+  const workMin = group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : (omitRamp ? baseWorkDuration(lead) : workDuration(lead));
   const { pref, conflict } = mergeGroupPrefs(group);
   return {
     id: lead.id,
     lat: Number(lead.lat),
     lng: Number(lead.lng),
     slotStartMin: start,
-    slotWidthMin: Math.max(...group.map((e) => widthOf(e.row))),
+    slotWidthMin,
     // No booked end: a move keeps it open (the writer clears the end instead of persisting one) and a rollback restores NULL.
     openEnd: group.length === 1 && !lead.window_end,
-    workMin: group.length > 1 ? coVisitMinutes(group.map((e) => e.row)) : workDuration(lead),
+    workMin,
     // The longest stored length of its rows: with the window, the block a shift must hold (planner closeByWork).
     storedMin: Math.max(0, ...group.map((e) => Number(e.row.estimated_duration_minutes) || 0)),
+    // Preserve full row identity (including reservation_service_mix / id) so v2 combined allocations stay exclusive.
+    shareable: group.every((e) => canShareHour({
+      ...e.row,
+      slotWidthMin,
+      workMin,
+    })),
     movable: !conflict && group.every((e) => !e.why),
     pref,
   };
+}
+
+/** Charge a single Month-1 ramp buffer across all members of a multi-member visit_id group. */
+function buildPlannerStops(groups) {
+  const seenVisits = new Set();
+  return groups.map((group) => {
+    const vid = group.length === 1 && group[0].row.visit_id != null ? String(group[0].row.visit_id) : null;
+    const omitRamp = vid != null && seenVisits.has(vid);
+    if (vid != null) seenVisits.add(vid);
+    return plannerStop(group, { omitRamp });
+  });
 }
 
 /** Every stop that keeps its hour and why; a fixed stop that already overlapped a block as booked carries a note. */
@@ -592,8 +619,25 @@ function planRow({ runId, techId, dateStr, entries, result, check, verdict, mode
  * end, never wider than the night pass's own day. No set hours, or the gate off: the run's bounds, the same object.
  * A stop whose booked block the shift does not hold was placed there by the office: it keeps its hour (outsideShift).
  */
+function resolvedSharedMode(env) {
+  return env && env.sharedWindowsMode !== undefined ? env.sharedWindowsMode : sharedArrivalWindowsMode();
+}
+
 function techDayEnv(env, techId, dateStr) {
   const shift = typeof env.shiftOf === 'function' ? env.shiftOf(techId, dateStr) : null;
+  if (resolvedSharedMode(env) === 'true') {
+    const role = env.techRoles ? env.techRoles.get(String(techId)) ?? null : null;
+    const policy = packingPolicyForTech({ role, shift });
+    const openMin = shift ? Math.max(env.openMin, Math.ceil(shift.startMin / 60) * 60) : env.openMin;
+    return {
+      ...env,
+      ...(shift ? { shift } : {}),
+      openMin,
+      closeMin: policy.closeMin,
+      returnByMin: policy.returnByMin,
+      maxPerHour: policy.maxPerHour,
+    };
+  }
   if (!shift) return env;
   return { ...env, shift, openMin: Math.max(env.openMin, Math.ceil(shift.startMin / 60) * 60), closeMin: Math.min(env.closeMin, shift.endMin) };
 }
@@ -621,8 +665,15 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   const planned = planEntries(env, { rows, entries, blocks, origin, techId, dayContext });
   const plan = { entries, blocks, origin, dayContext, ...planned, hash: versionHash(dayContext.allRows) };
-  // The day's own bounds ride with the plan when a shift set them (boundsOf, for the open-time figures after this).
-  if (env !== runEnv) Object.assign(plan, { openMin: env.openMin, closeMin: env.closeMin });
+  // The day's own bounds ride with the plan when a shift or shared-window policy set them (boundsOf / apply.js).
+  if (env !== runEnv) {
+    Object.assign(plan, {
+      openMin: env.openMin,
+      closeMin: env.closeMin,
+      ...(env.returnByMin !== undefined ? { returnByMin: env.returnByMin } : {}),
+      ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
+    });
+  }
   return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows, techId });
 }
 
@@ -662,7 +713,7 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   syncCoVisitReasons(groups);
   const leaderOf = new Map(rowGroups.flatMap((g) => g.map((r) => [String(r.id), g[0].id])));
   const { staleReasons, baselines } = baselinesFor(rows);
-  const stops = groups.map(plannerStop);
+  const stops = buildPlannerStops(groups);
   const result = planDay({
     stops,
     origin,
@@ -676,6 +727,8 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
       closeMin: env.closeMin,
       // A shift set the close: a moved stop's work, not only its window, ends by it (planner lastStartHour).
       ...(env.shift ? { closeByWork: true } : {}),
+      ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
+      ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
       ...(env.plannerOptions || {}),
     },
   });
@@ -683,6 +736,7 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   const check = appSimCheck({
     groups: rowGroups, baselineOrder: result.current.order, best: result.best, origin,
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
+    ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
   const verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin);
   const members = new Map(rowGroups.map((g) => [String(g[0].id), g.map((r) => r.id)]));
@@ -718,6 +772,7 @@ function boundsOf(env, plan, techId) {
 const simsOf = (env, plan) => planSims({
   groups: plan.rowGroups, currentOrder: plan.result.current.order, best: plan.result.best, origin: plan.origin, departureMin: env.departureMin,
   blocks: plan.blocks, marginMin: DEFAULT_OPTIONS.marginMin,
+  ...((plan.returnByMin ?? env.returnByMin) != null ? { returnByMin: plan.returnByMin ?? env.returnByMin } : {}),
 });
 // A plan's promises hold: the live check's verdict, and again with the schedule blocks in the simulation.
 const keptWithBlocks = (plan, sims) => plan.check.planned?.kept === true && sims.plannedKept === true;
@@ -835,13 +890,83 @@ async function replayPrefs(conn, plan) {
  */
 async function replayOrNull(conn, env, plan, { techId, bounds }) {
   try {
+    const maxPerHour = plan.maxPerHour ?? env.maxPerHour ?? 1;
     return replayRecentBookings({
       groups: plan.rowGroups, prefById: await replayPrefs(conn, plan), now: plan.dayContext.now, origin: plan.origin,
       marginMin: DEFAULT_OPTIONS.marginMin, bounds, rowHours,
       blockedHours: blockedHoursFor(plan.dayContext.allRows, techId, env.techBlind), blocks: plan.blocks,
+      ...(maxPerHour > 1 ? { maxPerHour } : {}),
     });
   } catch (err) {
     logger.warn(`[day-replan] close-gaps: the booking replay failed (${err.message}); the record is written without it`);
+    return null;
+  }
+}
+
+/** Clock hours (0..23) holding >= 2 physical stops in a planned slot map. */
+function sharedHoursInPlan(rowGroups, best) {
+  if (!best || !best.slots) return [];
+  const counts = new Map();
+  for (const g of rowGroups || []) {
+    const id = g[0].id;
+    const slotMin = best.slots[id] ?? hhmmToMin(g[0].window_start);
+    const h = Math.floor(slotMin / 60);
+    counts.set(h, (counts.get(h) || 0) + 1);
+  }
+  return [...counts.entries()].filter(([, n]) => n >= 2).map(([h]) => h).sort((a, b) => a - b);
+}
+
+/**
+ * Pure in-memory shadow comparison for GATE_SHARED_ARRIVAL_WINDOWS=shadow:
+ * evaluates shared arrival windows + `home 6` on the exact same entries/blocks
+ * without changing any live plan, DB row, or spending Google API quota ($0).
+ */
+function computeSharedWindowShadow(env, plan, { techId, livePacked }) {
+  try {
+    const dateStr = plan.dayContext.dateStr;
+    const sEnv = techDayEnv({ ...env, sharedWindowsMode: 'true' }, techId, dateStr);
+    const rows = plan.entries.map((e) => e.row);
+    const drivePlanned = planEntries(sEnv, {
+      rows, entries: plan.entries, blocks: plan.blocks, origin: plan.origin, techId, dayContext: plan.dayContext,
+    });
+    const baseShadow = {
+      ...plan, ...drivePlanned,
+      openMin: sEnv.openMin, closeMin: sEnv.closeMin,
+      returnByMin: sEnv.returnByMin, maxPerHour: sEnv.maxPerHour,
+    };
+    const finalShadow = drivePlanned.verdict.accepted ? baseShadow : withPackPlan(sEnv, baseShadow, { rows, techId });
+    const sBounds = boundsOf(sEnv, finalShadow, techId);
+    const sSims = simsOf(sEnv, finalShadow);
+    const sNow = openTime(sSims.current, sBounds);
+    const sPacked = openTime(sSims.planned, sBounds);
+    const sharedHours = sharedHoursInPlan(finalShadow.rowGroups, finalShadow.result.best);
+    const ref = livePacked || sNow;
+    const record = {
+      mode: 'shadow',
+      accepted: finalShadow.verdict.accepted === true,
+      reason: finalShadow.verdict.reason,
+      packed: finalShadow.packed === true,
+      sharedHours,
+      sharedHourCount: sharedHours.length,
+      driveSavedMin: finalShadow.verdict.savedMin || 0,
+      endSavedMin: sNow && sPacked ? sNow.endMin - sPacked.endMin : 0,
+      sellableMin: sPacked ? sPacked.sellableMin : (sNow ? sNow.sellableMin : 0),
+      extraSellableMin: ref && sPacked ? sPacked.sellableMin - ref.sellableMin : 0,
+      slots: sPacked ? sPacked.slots : (sNow ? sNow.slots : 0),
+      extraSlots: ref && sPacked ? sPacked.slots - ref.slots : 0,
+      returnAtMin: sSims.planned ? Math.round(sSims.planned.returnAtMin) : null,
+      homeBySixEnforced: sEnv.returnByMin != null,
+      changedCount: finalShadow.verdict.accepted ? (finalShadow.result.changes || []).length : 0,
+    };
+    logger.info(
+      `[shared-arrival-windows] shadow ${dateStr} tech=${techId} stops=${plan.entries.length} `
+      + `accepted=${record.accepted} reason=${record.reason} sharedHours=${record.sharedHourCount} `
+      + `driveSaved=${record.driveSavedMin} endSaved=${record.endSavedMin} extraSlots=${record.extraSlots} `
+      + `returnAt=${record.returnAtMin != null ? minToHhmm(record.returnAtMin) : 'none'} homeBySix=${record.homeBySixEnforced}`,
+    );
+    return record;
+  } catch (err) {
+    logger.warn(`[shared-arrival-windows] shadow comparison failed (${err.message})`);
     return null;
   }
 }
@@ -859,6 +984,9 @@ async function measureCloseGaps(conn, env, plan, { techId }) {
     // The plan the live apply writes (the morning notification reads it for an applied day): the drive-best plan, or
     // the pack plan on a packed day (the plan is then the pack plan, so this is its open time).
     const packed = openTime(sims.planned, bounds);
+    const sharedWindows = resolvedSharedMode(env) === 'shadow'
+      ? computeSharedWindowShadow(env, plan, { techId, livePacked: packed })
+      : null;
     return {
       v: 2,
       now: nowFig,
@@ -866,6 +994,7 @@ async function measureCloseGaps(conn, env, plan, { techId }) {
       p1: measurePack(plan, { nowFig, packed, sims }),
       s1: await replayOrNull(conn, env, plan, { techId, bounds }),
       gaps: lockedGaps(nowFig, new Map(plan.entries.map((e) => [String(e.row.id), e.why]))),
+      ...(sharedWindows ? { shared_windows: sharedWindows } : {}),
     };
   } catch (err) {
     logger.warn(`[day-replan] close-gaps measurement failed (${err.message}); the plan row is written without it`);
@@ -1005,12 +1134,23 @@ async function planDate(conn, env, dateStr, now, summary) {
  * @returns {Promise<{status: string, runId?: string, days?: number, accepted?: number, packed?: number, savedMin?: number,
  *   changedVisits?: number, skipped?: object[], failed?: object[]}>}
  */
+async function loadTechRoles(conn) {
+  try {
+    const rows = await conn('technicians').select('id', 'role');
+    return new Map((rows || []).map((r) => [String(r.id), r.role || null]));
+  } catch (err) {
+    logger.warn(`[day-replan] technician roles unreadable (${err.message}); defaulting to hired-tech home-6 cutoff`);
+    return new Map();
+  }
+}
+
 /** The run's environment: start points, the departure minute, the occupancy rule, the night pass's day bounds. */
 async function buildEnv(conn, { apply, runId, deps, now }) {
   // Same reader occupancy.js uses: tech-blind (another technician's row blocks an hour too) unless the gate is on.
   const { techScopedConfirmActive } = require('../scheduling/occupancy');
   // The night pass's own day bounds (candidate-slots.js DAY_OPEN / DAY_CLOSE, the after_hours rule), not a copy.
   const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
+  const sharedWindowsMode = sharedArrivalWindowsMode();
   return {
     runId,
     mode: apply ? 'apply' : 'shadow',
@@ -1019,6 +1159,8 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
     techBlind: !techScopedConfirmActive(),
     openMin: DAY_OPEN,
     closeMin: DAY_CLOSE,
+    sharedWindowsMode,
+    techRoles: sharedWindowsMode !== 'off' ? await loadTechRoles(conn) : null,
     // GATE_TECH_SHIFT_HOURS: each technician's hours (techDayEnv). Gate off: nothing is read and no day has a shift.
     // A failed read throws, and the run plans nothing.
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),
@@ -1106,9 +1248,9 @@ function applyDeps() {
   };
 }
 
-module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
+module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
   limitToldShift, toldStartsOnDate, toldFactsOf, TOLD_SHIFT_MIN,
   // The booking-time make-room check (scheduling/booking-make-room.js) reads a day, a preference and a leg the same way.
   loadDayStops, loadPref, legMin,
-  // The close-gaps measurement (owner 2026-11-18).
-  measureCloseGaps } };
+  // The close-gaps measurement (owner 2026-11-18) and shared arrival window shadow comparison (owner 2026-11-29).
+  measureCloseGaps, computeSharedWindowShadow, sharedHoursInPlan } };

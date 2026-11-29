@@ -1,6 +1,6 @@
 /**
- * Customer activity in the logged-in portal and the mobile app
- * (GATE_PORTAL_ACTIVITY, dark by default). Three signals, all comms-free:
+ * Customer activity in the logged-in portal and the mobile app.
+ * Three signals, all comms-free:
  *
  *   1. customers.last_seen_at — stampLastSeen(), called fire-and-forget from
  *      the foreground beacon routes only (page-view, heartbeat, and a confirmed push-open) — NOT from the
@@ -40,7 +40,6 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { portalActivityLive } = require('../config/feature-gates');
 const { recordPageView, shouldRecord } = require('./customer-page-views');
 
 const LAST_SEEN_THROTTLE_MINUTES = 5;
@@ -57,12 +56,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * soft-deleted (merged-away) customer in the same UPDATE: executeMerge holds
  * the loser row FOR UPDATE, so a racing stamp waits, re-reads deleted_at and
  * matches nothing.
- * Never throws, never awaited by the caller. No-op while the gate is off or
- * for staff browsers / bots.
+ * Never throws, never awaited by the caller. No-op for staff browsers / bots.
  */
 function stampLastSeen(req, customerId) {
   try {
-    if (!customerId || !portalActivityLive() || !shouldRecord(req)) return;
+    if (!customerId || !shouldRecord(req)) return;
     Promise.resolve(db.raw(
       `UPDATE customers SET last_seen_at = now()
         WHERE id = ?::uuid
@@ -135,7 +133,7 @@ async function customerOwnsNotification(customerId, notificationUuid) {
  */
 async function recordPushOpen(req, { customerId, platform, notificationId }) {
   try {
-    if (!customerId || !portalActivityLive() || !shouldRecord(req)) return false;
+    if (!customerId || !shouldRecord(req)) return false;
     const subjectId = pushSubjectId(notificationId);
     if (!subjectId) return false;
     if (!(await customerOwnsNotification(customerId, subjectId.slice('notification:'.length)))) return false;

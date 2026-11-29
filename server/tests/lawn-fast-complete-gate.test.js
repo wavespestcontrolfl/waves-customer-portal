@@ -42,8 +42,8 @@ describe('GATE_LAWN_FAST_COMPLETE', () => {
     }
   });
 
-  test('is its own switch, separate from the lawn re-service, pest and T&S gates', () => {
-    expect(Object.keys(gates)).toEqual(expect.arrayContaining(['lawnFastComplete', 'lawnReserviceFastComplete', 'reserviceFastComplete', 'tsFastComplete']));
+  test('is its own switch, separate from the pest gate', () => {
+    expect(Object.keys(gates)).toEqual(expect.arrayContaining(['lawnFastComplete', 'reserviceFastComplete']));
     expect(isEnabled('lawnFastComplete')).toBe(false);
   });
 

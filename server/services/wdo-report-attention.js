@@ -122,14 +122,28 @@ async function findAttentionItems(now = new Date()) {
         .where('p.report_hold_locked_at', '<', new Date(now.getTime() - 60 * 60e3))))
     .select('p.id', 'p.report_hold_attempts', 'p.report_hold_last_error', 'i.status as invoice_status');
 
-  return { signedUnsent, stuckAppts, stuckHolds };
+  const stuckApptIds = new Set(stuckAppts.map((a) => String(a.id)));
+  const rawUnsignedDrafts = await db('projects as dp')
+    .where('dp.project_type', 'wdo_inspection')
+    .where('dp.status', '<>', 'closed')
+    .whereNull('dp.wdo_signature')
+    .whereNull('dp.sent_at')
+    .whereNull('dp.sent_outside_portal_at')
+    .where('dp.created_at', '<', dayAgo)
+    .select('dp.id', 'dp.customer_id', 'dp.scheduled_service_id', 'dp.project_date', 'dp.created_at');
+  const unsignedDrafts = rawUnsignedDrafts.filter(
+    (p) => !p.scheduled_service_id || !stuckApptIds.has(String(p.scheduled_service_id)),
+  );
+
+  return { signedUnsent, stuckAppts, stuckHolds, unsignedDrafts };
 }
 
-function itemIds({ signedUnsent, stuckAppts, stuckHolds }) {
+function itemIds({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts = [] }) {
   return [
     ...signedUnsent.map((p) => `signed_unsent:${p.id}`),
     ...stuckAppts.map((a) => `stuck_appt:${a.id}`),
     ...stuckHolds.map((p) => `stuck_hold:${p.id}`),
+    ...unsignedDrafts.map((p) => `unsigned_draft:${p.id}`),
   ].sort();
 }
 
@@ -155,13 +169,16 @@ async function priorBellCovers(currentIds, now = new Date()) {
   return currentIds.every((id) => covered.has(id));
 }
 
-function summarize({ signedUnsent, stuckAppts, stuckHolds }) {
+function summarize({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts = [] }) {
   const parts = [];
   if (signedUnsent.length) {
     parts.push(`${signedUnsent.length} WDO report${signedUnsent.length === 1 ? '' : 's'} signed but never sent`);
   }
   if (stuckAppts.length) {
     parts.push(`${stuckAppts.length} WDO inspection${stuckAppts.length === 1 ? '' : 's'} past date without a completed report`);
+  }
+  if (unsignedDrafts.length) {
+    parts.push(`${unsignedDrafts.length} WDO report draft${unsignedDrafts.length === 1 ? '' : 's'} open over 24h without a licensee signature`);
   }
   if (stuckHolds.length) {
     const disputedCount = stuckHolds.filter((p) => p.invoice_status === 'disputed').length;
@@ -184,6 +201,7 @@ function bellMetadata(items, ids) {
     signed_unsent: items.signedUnsent.map((p) => p.id),
     stuck_appointments: items.stuckAppts.map((a) => a.id),
     stuck_holds: items.stuckHolds.map((p) => p.id),
+    ...(items.unsignedDrafts?.length ? { unsigned_drafts: items.unsignedDrafts.map((p) => p.id) } : {}),
   };
 }
 

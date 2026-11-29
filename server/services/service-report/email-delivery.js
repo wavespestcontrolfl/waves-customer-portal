@@ -222,13 +222,14 @@ async function sendLegacyServiceReportEmail({
   recipient,
   email,
   attachments,
+  idempotencyKeySuffix = '',
   // Re-read immediately before the provider call (codex #6363 r24 P2): a
   // contact's own report-email choice as of the handoff. False holds the
   // recipient with the queued row marked failed (never sent), the same
   // shape as the template library's onQueued abort.
   stillAllowed = null,
 }) {
-  const idempotencyKey = serviceReportEmailIdempotencyKey(recordId, recipient);
+  const idempotencyKey = serviceReportEmailIdempotencyKey(recordId, recipient, idempotencyKeySuffix);
   let message = null;
   let ledgerAvailable = true;
   // Per-attempt token (function-scoped so it's visible in the send block below);
@@ -573,6 +574,7 @@ async function loadServiceRecord(recordId) {
 
 async function sendServiceReportV1Email(recordId, {
   token, reportUrl, pdfUrl, forceFreshPdf = false, verifyBeforeSend = null, verifySendSealHeld = null,
+  idempotencyKeySuffix = '',
   // #3168: the assessment the caller's fence sealed. Pinning it on the render
   // is what makes the attachment's content provable — the renderer navigates
   // to the report page, which fetches its own data, so without a pin the file
@@ -894,7 +896,7 @@ async function sendServiceReportV1Email(recordId, {
         recipientType: 'customer',
         recipientId: service.customer_id || null,
         triggerEventId: `service_report_ready:${recordId}:${recipient.role || 'recipient'}`,
-        idempotencyKey: serviceReportEmailIdempotencyKey(recordId, recipient),
+        idempotencyKey: serviceReportEmailIdempotencyKey(recordId, recipient, idempotencyKeySuffix),
         categories: ['service_report_v1'],
         // dateOnlyStamp: raw pg DATE interpolation printed the entire
         // Date.toString() into the customer's attachment name.
@@ -993,6 +995,7 @@ async function sendServiceReportV1Email(recordId, {
       recipient,
       email,
       attachments,
+      idempotencyKeySuffix,
       stillAllowed: () => contactStillAllows(recipient),
     });
   }));

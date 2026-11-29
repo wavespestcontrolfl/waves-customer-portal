@@ -19,8 +19,12 @@
  *   submitCode — async (code) => { ok, promoCode } | { ok: false, error }
  *                (the page owns the endpoint)
  *   staffView  — true: the field is inert (staff never enter a customer's code)
+ *   nextStep   — optional { label, onClick } for open estimates so the applied
+ *                confirmation card gives one clear tap to the next step
+ *                (owner 2026-11-29: confetti + one-tap next-step button, no forced scroll)
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { fireGlassConfetti } from '../../glass/glass-engine';
 import { fmtMoney } from '../../lib/money';
 import { estimateCard } from './cardStyles';
 import { W } from './tokens';
@@ -34,6 +38,33 @@ const FALLBACK = 'That didn’t go through. Please try again.';
 
 const heading = { fontSize: 20, fontWeight: 700, color: W.blueDeeper, margin: '0 0 8px' };
 const body = { fontSize: 16, lineHeight: 1.5, color: W.textBody, margin: 0 };
+const appliedBadge = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: 24,
+  height: 24,
+  borderRadius: '50%',
+  background: W.green,
+  color: W.white,
+  flexShrink: 0,
+};
+const nextStepButton = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 8,
+  marginTop: 14,
+  minHeight: 44,
+  padding: '0 18px',
+  border: 'none',
+  borderRadius: 10,
+  background: W.navyDeep,
+  color: W.white,
+  fontSize: 16,
+  fontWeight: 600,
+  cursor: 'pointer',
+  transition: 'transform 160ms cubic-bezier(0.23, 1, 0.32, 1)',
+};
 
 // The note for a code already on the estimate. A referral code's wording is
 // the server's, from the live program; a promo code's amount is the server's.
@@ -48,21 +79,89 @@ function appliedCopy(applied) {
   };
 }
 
-export default function PromoCodeSection({ promoCode, submitCode, staffView = false }) {
+function codeKindLabel(view) {
+  if (!view.acceptsReferral) return 'Promo code';
+  return view.acceptsPromo === false ? 'Referral code' : 'Promo or referral code';
+}
+
+function blurActiveElement() {
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+}
+
+function confettiOriginFor(element) {
+  const rect = element?.getBoundingClientRect?.();
+  const vw = typeof window !== 'undefined' ? Number(window.innerWidth) || 0 : 0;
+  const vh = typeof window !== 'undefined' ? Number(window.innerHeight) || 0 : 0;
+  const hasRect = rect && (rect.width > 0 || rect.height > 0);
+  const rawX = hasRect ? rect.left + rect.width / 2 : vw / 2;
+  const rawY = hasRect ? rect.top + Math.min(rect.height / 2, 48) : vh * 0.35;
+  const cx = vw > 0 ? Math.max(24, Math.min(vw - 24, rawX)) : rawX;
+  const cy = vh > 0 ? Math.max(24, Math.min(vh - 24, rawY)) : rawY;
+  return { cx, cy };
+}
+
+function AppliedPromoCard({ applied, cardRef, nextStep, staffView }) {
+  const { title, text } = appliedCopy(applied);
+  const showNextStep = Boolean(nextStep && typeof nextStep.onClick === 'function' && nextStep.label && !staffView);
+  return (
+    <section
+      ref={cardRef}
+      data-section="promo-code"
+      data-promo-applied="true"
+      style={estimateCard({ background: W.successWash, border: `1px solid ${W.green}` })}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+        <span aria-hidden="true" style={appliedBadge}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+        <h2 style={{ ...heading, margin: 0, color: W.green }}>{title}</h2>
+      </div>
+      <p role="status" aria-live="polite" style={body}>{text}</p>
+      {showNextStep ? (
+        <button type="button" onClick={nextStep.onClick} style={nextStepButton}>
+          <span>{nextStep.label}</span>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M8 3v10m0 0l-4-4m4 4l4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+export default function PromoCodeSection({ promoCode, submitCode, staffView = false, nextStep = null }) {
   const [view, setView] = useState(promoCode || null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (!view) return null;
+  const [justApplied, setJustApplied] = useState(false);
+  const cardRef = useRef(null);
 
+  // Fire Waves's existing celebration burst once after a fresh in-session apply
+  // (never on page reload or an already-applied estimate). Isolated: visual only.
+  useEffect(() => {
+    if (!justApplied || !view?.applied) return undefined;
+    const trigger = () => {
+      try {
+        const { cx, cy } = confettiOriginFor(cardRef.current);
+        fireGlassConfetti(cx, cy);
+      } catch { /* visual only */ }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const frame = window.requestAnimationFrame(trigger);
+      return () => window.cancelAnimationFrame(frame);
+    }
+    trigger();
+    return undefined;
+  }, [justApplied, view?.applied?.code]);
+
+  if (!view) return null;
   if (view.applied) {
-    const { title, text } = appliedCopy(view.applied);
-    return (
-      <section data-section="promo-code" style={estimateCard()}>
-        <h2 style={heading}>{title}</h2>
-        <p style={body}>{text}</p>
-      </section>
-    );
+    return <AppliedPromoCard applied={view.applied} cardRef={cardRef} nextStep={nextStep} staffView={staffView} />;
   }
   if (!view.canEnter) return null;
 
@@ -74,8 +173,13 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
     setError('');
     try {
       const result = await submitCode(typed);
-      if (result?.ok && result.promoCode) setView(result.promoCode);
-      else setError(REFUSALS[result?.error] || FALLBACK);
+      if (result?.ok && result.promoCode) {
+        blurActiveElement();
+        if (result.promoCode.applied) setJustApplied(true);
+        setView(result.promoCode);
+      } else {
+        setError(REFUSALS[result?.error] || FALLBACK);
+      }
     } catch {
       setError(FALLBACK);
     } finally {
@@ -85,12 +189,10 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
 
   // Apply does nothing while a request runs, in a staff preview, or with no text.
   const idle = busy || staffView || !code.trim();
-  // Which kinds of code the server takes on this estimate.
-  const kind = !view.acceptsReferral ? 'Promo code'
-    : view.acceptsPromo === false ? 'Referral code' : 'Promo or referral code';
+  const kind = codeKindLabel(view);
 
   return (
-    <section data-section="promo-code" style={estimateCard()}>
+    <section ref={cardRef} data-section="promo-code" style={estimateCard()}>
       <h2 style={heading}>Have a {kind.toLowerCase()}?</h2>
       <form onSubmit={onSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
         <input

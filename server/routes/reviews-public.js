@@ -5,7 +5,8 @@ const db = require('../models/db');
 // GET /api/reviews/featured — public, no auth
 router.get('/featured', async (req, res, next) => {
   try {
-    const { location, limit = 8 } = req.query;
+    const { location, limit } = req.query;
+    const clampedLimit = Math.min(Math.max(parseInt(limit, 10) || 6, 1), 24);
 
     let query = db('google_reviews')
       .where('star_rating', '>=', 4)
@@ -22,17 +23,17 @@ router.get('/featured', async (req, res, next) => {
 
     if (location) {
       // Prioritize the requested location, then fill from others
-      const locReviews = await query.clone().where('location_id', location).limit(parseInt(limit));
-      if (locReviews.length < parseInt(limit)) {
+      const locReviews = await query.clone().where('location_id', location).limit(clampedLimit);
+      if (locReviews.length < clampedLimit) {
         const otherReviews = await query.clone().whereNot('location_id', location)
-          .limit(parseInt(limit) - locReviews.length);
+          .limit(clampedLimit - locReviews.length);
         const all = [...locReviews, ...otherReviews];
         return res.json(formatFeatured(all));
       }
       return res.json(formatFeatured(locReviews));
     }
 
-    const reviews = await query.limit(parseInt(limit));
+    const reviews = await query.limit(clampedLimit);
     res.json(formatFeatured(reviews));
   } catch (err) { next(err); }
 });

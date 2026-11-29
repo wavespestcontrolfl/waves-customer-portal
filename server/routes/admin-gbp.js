@@ -209,6 +209,23 @@ router.get('/locations/:id', async (req, res, next) => {
   }
 });
 
+function reviewerIdentity(req) {
+  return req.technician?.email || req.technician?.name || 'admin';
+}
+
+function buildInitialGbpLocationRow(id, incoming) {
+  return {
+    location_id: id,
+    ...incoming,
+    additional_phones: JSON.stringify(incoming.additional_phones || []),
+    additional_categories: JSON.stringify(incoming.additional_categories || []),
+    service_areas: JSON.stringify(incoming.service_areas || []),
+    regular_hours: incoming.regular_hours ? JSON.stringify(incoming.regular_hours) : null,
+    photos: JSON.stringify(incoming.photos || []),
+    last_synced_at: new Date(),
+  };
+}
+
 // =========================================================================
 // POST /locations/:id/sync — pull from Google, diff, create update records
 // =========================================================================
@@ -250,6 +267,23 @@ router.post('/locations/:id/sync', async (req, res, next) => {
       incoming = mapPlacesData(await placesRes.json());
     }
 
+    // When a GBP-connected location falls back to Places because GBP failed,
+    // Places returns mismatched field formats (snake_case primaryType, array
+    // of string types, ", USA" address, Places photo refs). Never queue spurious
+    // pending diffs into gbp_updates or overwrite gbp_locations from fallback data.
+    const gbpFallbackToPlaces = Boolean(configLoc.googleLocationResourceName) && source === 'places';
+    if (gbpFallbackToPlaces) {
+      logger.warn(`[gbp-mgmt] Skipping diff/queue for GBP-connected location ${id} during Places fallback`);
+      return res.json({
+        location_id: id,
+        changesDetected: 0,
+        updates: [],
+        googleData: incoming,
+        source,
+        fallbackSkippedDiff: true,
+      });
+    }
+
     // One sync per location at a time (transaction-scoped advisory lock), and
     // a difference that already waits as a pending decision with the same new
     // value is not queued again: a repeated or concurrent sync of an unchanged
@@ -277,14 +311,7 @@ router.post('/locations/:id/sync', async (req, res, next) => {
 
       // If no stored record yet, create one with the Google data
       if (!storedRow) {
-        await trx('gbp_locations').insert({
-          location_id: id,
-          ...incoming,
-          additional_categories: JSON.stringify(incoming.additional_categories),
-          regular_hours: incoming.regular_hours ? JSON.stringify(incoming.regular_hours) : null,
-          photos: JSON.stringify(incoming.photos),
-          last_synced_at: new Date(),
-        });
+        await trx('gbp_locations').insert(buildInitialGbpLocationRow(id, incoming));
       } else {
         // Update last_synced_at but don't overwrite fields — those go through approve flow
         await trx('gbp_locations').where({ location_id: id }).update({
@@ -413,7 +440,7 @@ router.post('/updates/:id/approve', async (req, res, next) => {
     // Mark update as approved
     await db('gbp_updates').where({ id }).update({
       status: 'approved',
-      reviewed_by: req.adminUser?.email || req.adminUser?.name || 'admin',
+      reviewed_by: reviewerIdentity(req),
       reviewed_at: new Date(),
     });
 
@@ -437,7 +464,7 @@ router.post('/updates/:id/reject', async (req, res, next) => {
     // Mark as rejected
     await db('gbp_updates').where({ id }).update({
       status: 'rejected',
-      reviewed_by: req.adminUser?.email || req.adminUser?.name || 'admin',
+      reviewed_by: reviewerIdentity(req),
       reviewed_at: new Date(),
     });
 
@@ -458,7 +485,7 @@ router.post('/updates/bulk-reject', async (req, res, next) => {
       return res.status(400).json({ error: 'ids array required' });
     }
 
-    const reviewedBy = req.adminUser?.email || req.adminUser?.name || 'admin';
+    const reviewedBy = reviewerIdentity(req);
 
     const count = await db('gbp_updates')
       .whereIn('id', ids)
@@ -639,7 +666,7 @@ router.get('/services/suggestions', async (req, res, next) => {
 // =========================================================================
 router.get('/notifications', async (req, res, next) => {
   try {
-    const email = req.adminUser?.email || req.query.email;
+    const email = req.technician?.email || req.query.email;
     if (!email) return res.status(400).json({ error: 'Email required' });
 
     let prefs = await db('gbp_notification_prefs').where({ user_email: email }).first();
@@ -658,7 +685,7 @@ router.get('/notifications', async (req, res, next) => {
 // =========================================================================
 router.put('/notifications', async (req, res, next) => {
   try {
-    const email = req.adminUser?.email || req.body.email;
+    const email = req.technician?.email || req.body.email;
     if (!email) return res.status(400).json({ error: 'Email required' });
 
     const { frequency, field_filters, enabled } = req.body;

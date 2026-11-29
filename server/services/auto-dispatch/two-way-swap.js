@@ -31,6 +31,11 @@ const techEligibility = require('../technician-eligibility');
 const { toDateStr } = require('./dates');
 const { HQ, resolveGeo, driveMin } = require('./geo');
 const { SHIFT } = require('../scheduling/policy');
+const { normalizeRampMinutes, rampFromMap } = require('../scheduling/tech-ramp');
+
+const resolveSwapRamp = (explicitRamp, run, techId) => normalizeRampMinutes(
+  explicitRamp != null ? explicitRamp : rampFromMap(run && run.rampMinutes, techId),
+);
 const flexTier = require('./flex-tier');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
@@ -226,22 +231,25 @@ function buildSlotMetrics(slot, cost, otherCount) {
 function evaluateStraightLineSwap({
   entryA, entryB, stopsD1, stopsD2, home = HQ, southRuleA = null, southRuleB = null,
   run = null, minSaving = MIN_SWAP_SAVING_MINUTES, maxSingleDayWorse = MAX_SINGLE_DAY_WORSE_MINUTES,
+  rampExtraMinutes = null,
 }) {
   const valid = validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run });
   if (!valid) return null;
   const { dateA, dateB, slotAOnD2, slotBOnD1, otherD1, otherD2, geoA, geoB } = valid;
   const a = entryA.service;
   const b = entryB.service;
+  const ramp = resolveSwapRamp(rampExtraMinutes, run, a.technician_id);
+  const rampOpts = { rampExtraMinutes: ramp };
 
   const stopABefore = toRouteStop(a, geoA, null, a.route_order, false);
   const stopBBefore = toRouteStop(b, geoB, null, b.route_order, false);
   const stopAOnD2 = toRouteStop(a, geoA, slotAOnD2, null, false);
   const stopBOnD1 = toRouteStop(b, geoB, slotBOnD1, null, false);
 
-  const beforeD1 = routeCost(otherD1, stopABefore, home);
-  const beforeD2 = routeCost(otherD2, stopBBefore, home);
-  const afterD1 = routeCost(otherD1, stopBOnD1, home);
-  const afterD2 = routeCost(otherD2, stopAOnD2, home);
+  const beforeD1 = routeCost(otherD1, stopABefore, home, rampOpts);
+  const beforeD2 = routeCost(otherD2, stopBBefore, home, rampOpts);
+  const afterD1 = routeCost(otherD1, stopBOnD1, home, rampOpts);
+  const afterD2 = routeCost(otherD2, stopAOnD2, home, rampOpts);
 
   if (afterD1.routeTimeWithMinutes > Math.max(FULL_DAY_ROUTE_MINUTES, beforeD1.routeTimeWithMinutes)) return null;
   if (afterD2.routeTimeWithMinutes > Math.max(FULL_DAY_ROUTE_MINUTES, beforeD2.routeTimeWithMinutes)) return null;
@@ -255,6 +263,7 @@ function evaluateStraightLineSwap({
 
   return {
     techId: a.technician_id,
+    rampExtraMinutes: ramp,
     dateA,
     dateB,
     entryA,
@@ -626,8 +635,9 @@ function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving 
   const stopAOnD2 = toRouteStop(a, geoA, swap.slotAOnD2, null, Boolean(routeOrderIdsA), routeOrderIdsA);
   const stopBOnD1 = toRouteStop(b, geoB, swap.slotBOnD1, null, Boolean(routeOrderIdsB), routeOrderIdsB);
 
-  const afterD1 = routeCost(otherD1, stopBOnD1, swap.home);
-  const afterD2 = routeCost(otherD2, stopAOnD2, swap.home);
+  const rampOpts = { rampExtraMinutes: normalizeRampMinutes(swap.rampExtraMinutes) };
+  const afterD1 = routeCost(otherD1, stopBOnD1, swap.home, rampOpts);
+  const afterD2 = routeCost(otherD2, stopAOnD2, swap.home, rampOpts);
   if (afterD1.routeTimeWithMinutes > Math.max(FULL_DAY_ROUTE_MINUTES, swap.beforeD1RouteMin || 0)) return null;
   if (afterD2.routeTimeWithMinutes > Math.max(FULL_DAY_ROUTE_MINUTES, swap.beforeD2RouteMin || 0)) return null;
 

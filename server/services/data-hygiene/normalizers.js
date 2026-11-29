@@ -462,19 +462,50 @@ function visitMatchesPropertyExact(visit, prop) {
   return Boolean(vKey) && vKey === pKey;
 }
 
+// estimates.address is one formatted string ("17005 1st Dr E, Bradenton, FL
+// 34212, USA"): street is the first segment, ZIP the last 5-digit group after it.
+function parseQuoteAddress(raw) {
+  const parts = String(raw || '').split(',').map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const zips = [...parts.slice(1).join(' ').matchAll(/\b(\d{5})(?:-\d{4})?\b/g)];
+  if (!zips.length) return null;
+  return { line1: parts[0], zip: zips[zips.length - 1][1] };
+}
+
+// A quote-booked visit is born with no street of its own (so a second-home quote
+// can never ride the customer's main address). It may only join the customer's
+// SOLE active property when the quote's OWN street + ZIP say exactly that house.
+function findQuoteAddressMatch({ visit, properties }) {
+  if (properties.length !== 1) return null;
+  const quote = parseQuoteAddress(visit.quote_address);
+  if (!quote) return null;
+  const [property] = properties;
+  const quoteZip = normalizeZip(quote.zip);
+  const propertyZip = normalizeZip(property.zip);
+  if (!streetKey(quote.line1) || !quoteZip || quoteZip !== propertyZip) return null;
+  // addressKey keeps unit identity (inline "Apt 4" == line2 "Unit 4"), so a
+  // quote for one unit never links to a different unit or a unit-less property.
+  const quoteKey = addressKey({ address_line1: quote.line1, address_line2: null, city: '', zip: quoteZip });
+  const propertyKey = addressKey({ address_line1: property.address_line1, address_line2: property.address_line2, city: '', zip: propertyZip });
+  if (!quoteKey || quoteKey !== propertyKey) return null;
+  return { property, match_kind: 'quote_address_sole_property' };
+}
+
 function findExactPropertyMatch({ visit, properties = [], hasSecondAddressHold = false }) {
   if (!visit || visit.property_id || hasSecondAddressHold || !properties.length) return null;
   const hasVisitAddr = Boolean(String(visit.service_address_line1 || '').trim());
   if (!hasVisitAddr) {
-    // Mirror anchorSoleProperty: never link estimate-created unstamped visits
-    // or partial stamps (line2/city/state/zip without street) to a sole property.
-    if (visit.source_estimate_id
-      || String(visit.service_address_line2 || '').trim()
+    // Mirror anchorSoleProperty: never link partial stamps (line2/city/state/zip
+    // without street) to a sole property.
+    if (String(visit.service_address_line2 || '').trim()
       || String(visit.service_address_city || '').trim()
       || String(visit.service_address_state || '').trim()
       || String(visit.service_address_zip || '').trim()) {
       return null;
     }
+    // Estimate-created unstamped visits never take the blind sole-property
+    // fallback; they need the quote's own address to match exactly.
+    if (visit.source_estimate_id) return findQuoteAddressMatch({ visit, properties });
     return properties.length === 1
       ? { property: properties[0], match_kind: 'single_property_blank_visit_addr' }
       : null;

@@ -83,6 +83,10 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
   // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },
+  // Monthly Scorecard v2 automated payday truck photo check (GATE_TECH_TRUCK_PHOTO_CHECK, dark by default; pinned to req.technicianId).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/truck-photo-check\/status$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/truck-photo-check$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/truck-photo-check\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(retake|disagree)$/i },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/social(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/projects(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/treatment-plans(\/.*)?$/ },
