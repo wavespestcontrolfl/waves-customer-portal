@@ -1,20 +1,19 @@
 /**
- * GATE_RESERVICE_RANK_AFTER_NEW — re-service slots rank after new customers
- * (owner ruling 2026-09-24: "prefer new customers over existing — new-
- * customer bookings get first pick of open time; re-service/callback
- * pickers rank after"). Structural design (Codex r2 on #4926 — non-
- * convergence on shared curateSlots patching): the profile is NEVER routed
- * through the shared curateSlots/AM-PM-diversity swap and never mutates a
- * candidate's `rank`/`score`. Everything it does lives in two pure
- * functions — curateReserviceStrip (a dedicated, at-most-3, packed-first
- * curator working on copies) and applyReserviceProfile (the ONE call site
- * buildBookingAvailability makes, so the host function carries none of the
- * branching) — plus reserviceStopsThatDay's occupancy-only empty-day
+ * Re-service slots rank after new customers (owner ruling 2026-09-24:
+ * "prefer new customers over existing — new-customer bookings get first pick
+ * of open time; re-service/callback pickers rank after"). Structural design
+ * (Codex r2 on #4926 — non-convergence on shared curateSlots patching): the
+ * profile is NEVER routed through the shared curateSlots/AM-PM-diversity swap
+ * and never mutates a candidate's `rank`/`score`. Everything it does lives in
+ * two pure functions — curateReserviceStrip (a dedicated, at-most-3,
+ * packed-first curator working on copies) and applyReserviceProfile (the ONE
+ * call site buildBookingAvailability makes, so the host function carries none
+ * of the branching) — plus reserviceStopsThatDay's occupancy-only empty-day
  * signal. Covers all three in isolation, then end to end through
- * buildBookingAvailability: gate off (or no profile) is byte-identical to
- * today; gate on demotes empty-day slots (including hold-only days) and
- * promotes tightly packed ones; a within-5-business-day slot is guaranteed
- * a strip seat; the offered slot SET (days[].slots) is never filtered.
+ * buildBookingAvailability: no profile is unchanged; rankProfile 'reservice'
+ * demotes empty-day slots (including hold-only days) and promotes tightly
+ * packed ones; a within-5-business-day slot is guaranteed a strip seat; the
+ * offered slot SET (days[].slots) is never filtered.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -51,16 +50,6 @@ const CONFIG = {
   day_start: '08:00', day_end: '18:00',
   max_self_books_per_day: 3,
 };
-
-const GATE = 'GATE_RESERVICE_RANK_AFTER_NEW';
-
-function withGate(value, fn) {
-  const previous = process.env[GATE];
-  if (value == null) delete process.env[GATE]; else process.env[GATE] = value;
-  return Promise.resolve().then(fn).finally(() => {
-    if (previous === undefined) delete process.env[GATE]; else process.env[GATE] = previous;
-  });
-}
 
 // One capacity-mode candidate per mocked slot (addCandidate takes the exact
 // start_time — see buildBookingAvailability's capacityEnabled() branch), so
@@ -162,24 +151,11 @@ describe('businessDayHorizonEnd (pure)', () => {
 });
 
 describe('reserviceRankIsActive (pure)', () => {
-  test('true only when the profile is "reservice" AND the gate is live', async () => {
-    await withGate('true', () => {
-      expect(reserviceRankIsActive('reservice')).toBe(true);
-    });
-  });
-
-  test('false when the profile is not "reservice", gate on or off', async () => {
-    await withGate('true', () => {
-      expect(reserviceRankIsActive(null)).toBe(false);
-      expect(reserviceRankIsActive(undefined)).toBe(false);
-      expect(reserviceRankIsActive('book')).toBe(false);
-    });
-  });
-
-  test('false when the profile is "reservice" but the gate is off/unset', async () => {
-    await withGate(null, () => {
-      expect(reserviceRankIsActive('reservice')).toBe(false);
-    });
+  test('true only when the profile is "reservice"', () => {
+    expect(reserviceRankIsActive('reservice')).toBe(true);
+    expect(reserviceRankIsActive(null)).toBe(false);
+    expect(reserviceRankIsActive(undefined)).toBe(false);
+    expect(reserviceRankIsActive('book')).toBe(false);
   });
 });
 
@@ -380,52 +356,21 @@ describe('applyReserviceProfile (pure, logger mocked)', () => {
     expect(logger.info).not.toHaveBeenCalled();
   });
 
-  test('gate off + rankProfile passed: still inactive, but diagnostics before/after are logged and identical', async () => {
-    await withGate(null, () => {
-      const candidates = [scored(dayOffset(1)), scored(dayOffset(2))];
-      const result = applyReserviceProfile({ rankProfile: 'reservice', candidates, today: NOW, totalFeasible: 2 });
-      expect(result.diagnostics.active).toBe(false);
-      expect(result.diagnostics.before).toEqual(result.diagnostics.after);
-      expect(logger.info).toHaveBeenCalledTimes(1);
-    });
-  });
-
   test('active: delegates to curateReserviceStrip and is_best_fit uses the ADJUSTED score, not rank', async () => {
-    await withGate('true', () => {
-      // Empty day (no stops) but numerically better raw score/rank — the
-      // adjusted score must still lose to the packed day for is_best_fit.
-      const emptyBetterRank = scored(dayOffset(1), { score: 1, rank: 1, stopsThatDay: 0, slotSig: 'empty' });
-      const packedWorseRank = scored(dayOffset(1), { score: 5, rank: 2, stopsThatDay: 2, slotSig: 'packed' });
-      const candidates = [emptyBetterRank, packedWorseRank];
-      const result = applyReserviceProfile({ rankProfile: 'reservice', candidates, today: NOW, totalFeasible: 2 });
-      expect(result.diagnostics.active).toBe(true);
-      expect(result.bestFitByDate.get(dayOffset(1))).toBe('packed');
-      expect(logger.info).toHaveBeenCalledTimes(1);
-    });
+    // Empty day (no stops) but numerically better raw score/rank — the
+    // adjusted score must still lose to the packed day for is_best_fit.
+    const emptyBetterRank = scored(dayOffset(1), { score: 1, rank: 1, stopsThatDay: 0, slotSig: 'empty' });
+    const packedWorseRank = scored(dayOffset(1), { score: 5, rank: 2, stopsThatDay: 2, slotSig: 'packed' });
+    const candidates = [emptyBetterRank, packedWorseRank];
+    const result = applyReserviceProfile({ rankProfile: 'reservice', candidates, today: NOW, totalFeasible: 2 });
+    expect(result.diagnostics.active).toBe(true);
+    expect(result.bestFitByDate.get(dayOffset(1))).toBe('packed');
+    expect(logger.info).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('buildBookingAvailability — rankProfile: reservice (end to end)', () => {
-  test('gate off + rankProfile "reservice": byte-identical to no profile at all', async () => {
-    const slots = [
-      capacitySlot(dayOffset(10), { score: 1, stopsThatDay: 0 }), // best raw score, empty day
-      capacitySlot(dayOffset(11), { score: 2, stopsThatDay: 2 }),
-      capacitySlot(dayOffset(12), { score: 3, stopsThatDay: 2 }),
-      capacitySlot(dayOffset(13), { score: 4, stopsThatDay: 2 }),
-      capacitySlot(dayOffset(14), { score: 6, stopsThatDay: 2 }),
-    ];
-    await withGate(null, async () => {
-      const withProfile = await build(slots, { rankProfile: 'reservice' });
-      const withoutProfile = await build(slots, {});
-      expect(stripSig(withProfile.slots)).toEqual(stripSig(withoutProfile.slots));
-      expect(stripSig(withProfile.days)).toEqual(stripSig(withoutProfile.days));
-      // Byte-for-byte proof: gate off routes through the ordinary curateSlots
-      // (up to 4 picks), so the raw-best-score empty day is still curated.
-      expect(withProfile.slots.map((s) => s.date)).toContain(dayOffset(10));
-    });
-  });
-
-  test('gate on, but NO rankProfile (the /book path): unaffected', async () => {
+  test('NO rankProfile (the /book path): keeps raw-score empty-day pick', async () => {
     const slots = [
       capacitySlot(dayOffset(10), { score: 1, stopsThatDay: 0 }),
       capacitySlot(dayOffset(11), { score: 2, stopsThatDay: 2 }),
@@ -433,15 +378,11 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
       capacitySlot(dayOffset(13), { score: 4, stopsThatDay: 2 }),
       capacitySlot(dayOffset(14), { score: 6, stopsThatDay: 2 }),
     ];
-    await withGate('true', async () => {
-      const withGateOn = await build(slots, {});
-      const gateUnset = await withGate(null, () => build(slots, {}));
-      expect(stripSig(withGateOn.slots)).toEqual(stripSig(gateUnset.slots));
-      expect(withGateOn.slots.map((s) => s.date)).toContain(dayOffset(10));
-    });
+    const withoutProfile = await build(slots, {});
+    expect(withoutProfile.slots.map((s) => s.date)).toContain(dayOffset(10));
   });
 
-  test('gate on + rankProfile "reservice": an empty day with the best raw score is demoted out of the (at-most-3) curated strip in favor of packed days', async () => {
+  test('rankProfile "reservice": an empty day with the best raw score is demoted out of the (at-most-3) curated strip in favor of packed days', async () => {
     const emptyDate = dayOffset(10);
     const packedDates = [dayOffset(11), dayOffset(12), dayOffset(13)];
     loadPackingAnchors.mockResolvedValue(packedDates.map((d) => packedAnchor(d, 'tech-1')));
@@ -451,21 +392,19 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
       capacitySlot(packedDates[1], { score: 3 }),
       capacitySlot(packedDates[2], { score: 6 }), // worst raw score, but packed
     ];
-    await withGate('true', async () => {
-      const result = await build(slots, { rankProfile: 'reservice' });
-      const curatedDates = result.slots.map((s) => s.date);
-      expect(curatedDates).not.toContain(emptyDate);
-      expect(curatedDates.sort()).toEqual([...packedDates].sort());
-      expect(result.slots).toHaveLength(3);
-      // The full per-day grid still lists the empty day — nothing is
-      // filtered, only the suggested strip's membership changed.
-      expect(result.days.map((d) => d.date)).toContain(emptyDate);
-      const emptyDay = result.days.find((d) => d.date === emptyDate);
-      expect(emptyDay.slots).toHaveLength(1);
-    });
+    const result = await build(slots, { rankProfile: 'reservice' });
+    const curatedDates = result.slots.map((s) => s.date);
+    expect(curatedDates).not.toContain(emptyDate);
+    expect(curatedDates.sort()).toEqual([...packedDates].sort());
+    expect(result.slots).toHaveLength(3);
+    // The full per-day grid still lists the empty day — nothing is
+    // filtered, only the suggested strip's membership changed.
+    expect(result.days.map((d) => d.date)).toContain(emptyDate);
+    const emptyDay = result.days.find((d) => d.date === emptyDate);
+    expect(emptyDay.slots).toHaveLength(1);
   });
 
-  test('gate on + rankProfile "reservice": a slot packed against existing stops (low idle) outranks a same-day slot with a better raw score but a bigger hole', async () => {
+  test('rankProfile "reservice": a slot packed against existing stops (low idle) outranks a same-day slot with a better raw score but a bigger hole', async () => {
     const date = dayOffset(10);
     // One committed stop 09:00-10:00 that day, for tech-1 — makes the WHOLE
     // day not-empty (the signal is per-day, not per-start-time); the
@@ -477,35 +416,33 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
       // Right after the anchor (10:00) — worse raw score, packed tight.
       capacitySlot(date, { score: 8, startTime: '10:00', rank: 2 }),
     ];
-    const withoutGate = await build(slots, { rankProfile: 'reservice' });
-    const day0 = withoutGate.days.find((d) => d.date === date);
-    // Plain ranking (gate off): lower raw score (5, the 16:00 hole-maker) wins.
+    const withoutProfile = await build(slots, {});
+    const day0 = withoutProfile.days.find((d) => d.date === date);
+    // Plain ranking (no profile): lower raw rank (1, the 16:00 hole-maker) wins.
     expect(day0.slots.find((s) => s.is_best_fit).start_time).toBe('16:00');
 
-    const withGateOn = await withGate('true', () => build(slots, { rankProfile: 'reservice' }));
-    const day1 = withGateOn.days.find((d) => d.date === date);
-    // Adjusted ranking (gate on): the packed 10:00 slot's much lower idle
-    // time outweighs its slightly worse raw score.
+    const withProfile = await build(slots, { rankProfile: 'reservice' });
+    const day1 = withProfile.days.find((d) => d.date === date);
+    // Adjusted ranking (reservice profile): the packed 10:00 slot's much lower
+    // idle time outweighs its slightly worse raw score.
     expect(day1.slots.find((s) => s.is_best_fit).start_time).toBe('10:00');
   });
 
   test('latency guard: a within-5-business-day slot is guaranteed a strip seat even when it is empty-day-penalized against far-out packed days', async () => {
-    await withGate('true', async () => {
-      const cutoff = businessDayHorizonEnd(NOW, RESERVICE_LATENCY_BUSINESS_DAYS);
-      const nearDate = cutoff; // on the horizon boundary — still "within"
-      const farDates = [dayOffset(20), dayOffset(21), dayOffset(22)];
-      loadPackingAnchors.mockResolvedValue(farDates.map((d) => packedAnchor(d, 'tech-1')));
-      const slots = [
-        capacitySlot(nearDate, { score: 5 }), // empty day, heavily penalized
-        ...farDates.map((d, i) => capacitySlot(d, { score: 10 + i })),
-      ];
-      const result = await build(slots, { rankProfile: 'reservice' });
-      const curatedDates = result.slots.map((s) => s.date);
-      expect(curatedDates).toContain(nearDate);
-      expect(curatedDates).toHaveLength(3);
-      // The worst-adjusted-score far pick (farDates[2], score 12) was swapped out.
-      expect(curatedDates).not.toContain(farDates[2]);
-    });
+    const cutoff = businessDayHorizonEnd(NOW, RESERVICE_LATENCY_BUSINESS_DAYS);
+    const nearDate = cutoff; // on the horizon boundary — still "within"
+    const farDates = [dayOffset(20), dayOffset(21), dayOffset(22)];
+    loadPackingAnchors.mockResolvedValue(farDates.map((d) => packedAnchor(d, 'tech-1')));
+    const slots = [
+      capacitySlot(nearDate, { score: 5 }), // empty day, heavily penalized
+      ...farDates.map((d, i) => capacitySlot(d, { score: 10 + i })),
+    ];
+    const result = await build(slots, { rankProfile: 'reservice' });
+    const curatedDates = result.slots.map((s) => s.date);
+    expect(curatedDates).toContain(nearDate);
+    expect(curatedDates).toHaveLength(3);
+    // The worst-adjusted-score far pick (farDates[2], score 12) was swapped out.
+    expect(curatedDates).not.toContain(farDates[2]);
   });
 
   test('an unassigned committed visit that day (a real fixed blocker, per find-time.js capacityGapNeighbours) is NOT treated as an empty day, even though the selected technician\'s own stops_that_day reads 0', async () => {
@@ -527,27 +464,19 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
       capacitySlot(packedDates[0], { score: 3 }),
       capacitySlot(packedDates[1], { score: 4 }),
     ];
-    await withGate('true', async () => {
-      const result = await build(slots, { rankProfile: 'reservice' });
-      const curatedDates = result.slots.map((s) => s.date);
-      // The fix: unassignedVisitDate is NOT empty-day-penalized (adjusted
-      // score ~2), so it beats the packed days and makes the cut.
-      expect(curatedDates).toContain(unassignedVisitDate);
-      // trulyEmptyDate has no occupancy at all — still correctly penalized
-      // (adjusted score ~241) and excluded despite its raw-score advantage.
-      expect(curatedDates).not.toContain(trulyEmptyDate);
-    });
+    const result = await build(slots, { rankProfile: 'reservice' });
+    const curatedDates = result.slots.map((s) => s.date);
+    // The fix: unassignedVisitDate is NOT empty-day-penalized (adjusted
+    // score ~2), so it beats the packed days and makes the cut.
+    expect(curatedDates).toContain(unassignedVisitDate);
+    // trulyEmptyDate has no occupancy at all — still correctly penalized
+    // (adjusted score ~241) and excluded despite its raw-score advantage.
+    expect(curatedDates).not.toContain(trulyEmptyDate);
   });
 
   test('a hold-only day (find-time raw stops_that_day contaminated by a live estimate hold) is NOT treated as packed — it loses its seat to genuinely packed days despite the best raw score', async () => {
     const holdOnlyDate = dayOffset(10);
     const packedDates = [dayOffset(11), dayOffset(12), dayOffset(13)];
-    // find-time (capacity mode) reports stops_that_day: 1 for holdOnlyDate —
-    // simulating fit.arrivals counting the technician's own live hold — but
-    // the ONLY occupancy row that date is a hold, no real customer. Three
-    // genuinely packed competitors mean there are more packed dates than
-    // strip seats (3), so the fix is only provable if the hold-only day
-    // actually loses one to a real competitor.
     loadPackingAnchors.mockResolvedValue([
       packedAnchor(holdOnlyDate, 'tech-1', { hold: true }),
       ...packedDates.map((d) => packedAnchor(d, 'tech-1')),
@@ -558,25 +487,23 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
       capacitySlot(packedDates[1], { score: 4 }),
       capacitySlot(packedDates[2], { score: 6 }), // worst raw score among the real competitors
     ];
-    await withGate('true', async () => {
-      const result = await build(slots, { rankProfile: 'reservice' });
-      const curatedDates = result.slots.map((s) => s.date);
-      expect(curatedDates.sort()).toEqual([...packedDates].sort());
-      expect(curatedDates).not.toContain(holdOnlyDate);
-      // The day grid still lists it — nothing is filtered, only demoted.
-      expect(result.days.map((d) => d.date)).toContain(holdOnlyDate);
-    });
+    const result = await build(slots, { rankProfile: 'reservice' });
+    const curatedDates = result.slots.map((s) => s.date);
+    expect(curatedDates.sort()).toEqual([...packedDates].sort());
+    expect(curatedDates).not.toContain(holdOnlyDate);
+    // The day grid still lists it — nothing is filtered, only demoted.
+    expect(result.days.map((d) => d.date)).toContain(holdOnlyDate);
   });
 
-  test('gate on + rankProfile "reservice": the offered slot SET (days[].slots) is identical to gate-off — ranking never filters', async () => {
+  test('rankProfile "reservice": the offered slot SET (days[].slots) is identical to no profile — ranking never filters', async () => {
     const slots = [
       capacitySlot(dayOffset(10), { score: 1 }),
       capacitySlot(dayOffset(11), { score: 2 }),
     ];
-    const off = await build(slots, { rankProfile: 'reservice' });
-    const on = await withGate('true', () => build(slots, { rankProfile: 'reservice' }));
+    const plain = await build(slots, {});
+    const on = await build(slots, { rankProfile: 'reservice' });
     const stripped = (days) => days.map((d) => ({ date: d.date, starts: d.slots.map((s) => s.start_time).sort() }));
-    expect(stripped(on.days)).toEqual(stripped(off.days));
+    expect(stripped(on.days)).toEqual(stripped(plain.days));
   });
 
   test('competing technicians at the same date+start: the packed tech-day beats an empty one with a better raw score (penalty applies before the dedupe)', async () => {
@@ -584,14 +511,14 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
     loadPackingAnchors.mockResolvedValue([packedAnchor(date, 'tech-packed')]);
     const emptyTech = capacitySlot(date, { score: 1, technicianId: 'tech-empty' });
     const packedTech = { ...capacitySlot(date, { score: 2, rank: 2, technicianId: 'tech-packed' }) };
-    const off = await build([emptyTech, packedTech], { rankProfile: 'reservice' });
-    const on = await withGate('true', () => build([emptyTech, packedTech], { rankProfile: 'reservice' }));
-    // Gate off: first (lowest raw score) claim wins, exactly as before.
-    expect(off.slots.map((s) => s.technician_id)).toEqual(['tech-empty']);
+    const plain = await build([emptyTech, packedTech], {});
+    const on = await build([emptyTech, packedTech], { rankProfile: 'reservice' });
+    // Plain (no profile): first (lowest raw score) claim wins.
+    expect(plain.slots.map((s) => s.technician_id)).toEqual(['tech-empty']);
     expect(on.slots.map((s) => s.technician_id)).toEqual(['tech-packed']);
     // Still one offered slot at that date+start either way — nothing added or hidden.
     const techAt = (res) => res.days.find((d) => d.date === date).slots.map((s) => s.technician_id);
-    expect(techAt(on)).toHaveLength(techAt(off).length);
+    expect(techAt(on)).toHaveLength(techAt(plain).length);
   });
 
   test('competing technicians with REAL occupancy anchors: tech-A (packed via a genuine committed visit) beats tech-B (genuinely empty, better raw score)', async () => {
@@ -599,17 +526,10 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
     loadPackingAnchors.mockResolvedValue([packedAnchor(date, 'tech-A')]);
     const techA = capacitySlot(date, { score: 2, technicianId: 'tech-A' });
     const techB = capacitySlot(date, { score: 1, technicianId: 'tech-B', rank: 2 });
-    const result = await withGate('true', () => build([techA, techB], { rankProfile: 'reservice' }));
+    const result = await build([techA, techB], { rankProfile: 'reservice' });
     expect(result.slots.map((s) => s.technician_id)).toEqual(['tech-A']);
   });
 
-  // Pre-push audit r3 P2: the dedupe used to compare raw ADJUSTED SCORES
-  // across the category boundary, so a packed technician with a bad enough
-  // detour could numerically lose the dedupe to an empty technician with a
-  // great one — even though "packed beats empty" is supposed to be
-  // categorical. Construct exactly that crossing: packed tech's raw score
-  // (300) pushes its adjusted score (still 300, no penalty) PAST the empty
-  // tech's adjusted score (1 + 240 = 241).
   test('competing technicians: a packed tech-day wins the dedupe over an empty one even when the packed candidate\'s adjusted score numerically crosses the 240-minute empty-day penalty', async () => {
     const date = dayOffset(10);
     loadPackingAnchors.mockResolvedValue([packedAnchor(date, 'tech-packed')]);
@@ -617,8 +537,8 @@ describe('buildBookingAvailability — rankProfile: reservice (end to end)', () 
     const emptyGreatDetour = capacitySlot(date, { score: 1, technicianId: 'tech-empty', rank: 2 }); // adjusted 241
     // Order both ways — categorical preference must not depend on find-time's
     // own result ordering (whichever claims the shared key first/second).
-    const packedFirst = await withGate('true', () => build([packedBadDetour, emptyGreatDetour], { rankProfile: 'reservice' }));
-    const emptyFirst = await withGate('true', () => build([emptyGreatDetour, packedBadDetour], { rankProfile: 'reservice' }));
+    const packedFirst = await build([packedBadDetour, emptyGreatDetour], { rankProfile: 'reservice' });
+    const emptyFirst = await build([emptyGreatDetour, packedBadDetour], { rankProfile: 'reservice' });
     expect(packedFirst.slots.map((s) => s.technician_id)).toEqual(['tech-packed']);
     expect(emptyFirst.slots.map((s) => s.technician_id)).toEqual(['tech-packed']);
   });
@@ -649,10 +569,8 @@ describe('curated best-times count (opt-in bestSlotCount)', () => {
   });
 
   test('the re-service profile ignores the count (its strip stays at most 3)', async () => {
-    await withGate('true', () => {
-      const candidates = dates.map((date, i) => ({ date, start_time: '10:00', score: i + 1, rank: i + 1, stops_that_day: 2, idle_minutes: 0, slot_sig: `sig-${i}` }));
-      const result = applyReserviceProfile({ rankProfile: 'reservice', candidates, today: NOW, totalFeasible: 7, bestSlotCount: 6 });
-      expect(result.slots).toHaveLength(3);
-    });
+    const candidates = dates.map((date, i) => ({ date, start_time: '10:00', score: i + 1, rank: i + 1, stops_that_day: 2, idle_minutes: 0, slot_sig: `sig-${i}` }));
+    const result = applyReserviceProfile({ rankProfile: 'reservice', candidates, today: NOW, totalFeasible: 7, bestSlotCount: 6 });
+    expect(result.slots).toHaveLength(3);
   });
 });

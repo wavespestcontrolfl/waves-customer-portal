@@ -47,7 +47,6 @@ const {
   getAnnualPlanDocumentForCustomer,
 } = require('../services/annual-plan-documents');
 const { renderAnnualPlanPdf } = require('../services/pdf/annual-plan-pdf');
-const priorAnnualGate = process.env.GATE_ANNUAL_PLAN_DOCUMENTS;
 const ANNUAL = {
   id: 'annual_plan_22222222-2222-4222-8222-222222222222',
   documentType: 'annual_summary',
@@ -99,14 +98,11 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
-  if (priorAnnualGate === undefined) delete process.env.GATE_ANNUAL_PLAN_DOCUMENTS;
-  else process.env.GATE_ANNUAL_PLAN_DOCUMENTS = priorAnnualGate;
 });
 beforeEach(() => {
   jest.clearAllMocks();
   mockSession.contact = null;
   mockSession.unauthenticated = false;
-  delete process.env.GATE_ANNUAL_PLAN_DOCUMENTS;
   listAnnualPlanDocumentsForCustomer.mockResolvedValue([ANNUAL]);
   getAnnualPlanDocumentForCustomer.mockResolvedValue(ANNUAL);
   renderAnnualPlanPdf.mockResolvedValue(Buffer.from('%PDF-fixture'));
@@ -115,12 +111,14 @@ beforeEach(() => {
 
 const list = async () => (await fetch(`${base}/api/documents`)).json();
 
-test('the holder lists the stored copy, the public report links and the project report, as before', async () => {
+test('the holder lists the stored copy, the public report links, the project report and the annual summary', async () => {
   const body = await list();
   const reports = body.documents.service_report;
   expect(reports.map((d) => d.id)).toEqual(['doc-1', 'auto_report_svc-1', 'project_proj-1']);
   expect(reports[1]).toMatchObject({ viewUrl: '/report/tok-1', reportToken: 'tok-1', pdfUrl: '/api/reports/tok-1' });
-  expect(body.total).toBe(1 + 2 + 1);
+  expect(body.documents.annual_summary).toEqual([ANNUAL]);
+  expect(body.total).toBe(1 + 2 + 1 + 1);
+  expect(listAnnualPlanDocumentsForCustomer).toHaveBeenCalledWith('cust-1');
 });
 
 test('a contact lists every visit report through the authenticated PDF only — no public bearer, no stored copy, no project report', async () => {
@@ -153,18 +151,7 @@ test('the holder\'s list and total are never run through the contact scope', asy
   expect(scopeContactRecords).not.toHaveBeenCalled();
 });
 
-test('annual summaries are dark by default and add one owner-only document and count when enabled', async () => {
-  expect((await list()).documents.annual_summary).toBeUndefined();
-  expect(listAnnualPlanDocumentsForCustomer).not.toHaveBeenCalled();
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
-  const body = await list();
-  expect(body.documents.annual_summary).toEqual([ANNUAL]);
-  expect(body.total).toBe(5);
-  expect(listAnnualPlanDocumentsForCustomer).toHaveBeenCalledWith('cust-1');
-});
-
 test('a failed annual-summary lookup drops only the summaries; reports and the count still return', async () => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
   for (const failure of [new AnnualPlanLabelsUnavailableError(), new Error('connection reset')]) {
     listAnnualPlanDocumentsForCustomer.mockRejectedValueOnce(failure);
     const res = await fetch(`${base}/api/documents`);
@@ -176,8 +163,7 @@ test('a failed annual-summary lookup drops only the summaries; reports and the c
   }
 });
 
-test('contacts never query or list annual summaries even when the download feature is enabled', async () => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
+test('contacts never query or list annual summaries', async () => {
   mockSession.contact = { slot: 1 };
   const body = await list();
   expect(body.documents.annual_summary).toBeUndefined();
@@ -185,16 +171,7 @@ test('contacts never query or list annual summaries even when the download featu
   expect(listAnnualPlanDocumentsForCustomer).not.toHaveBeenCalled();
 });
 
-test.each(['', 'false', '1'])('annual download gate value %p returns 404 before any record lookup', async (gate) => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = gate;
-  const res = await fetch(`${base}${ANNUAL.downloadUrl}`);
-  expect(res.status).toBe(404);
-  expect(getAnnualPlanDocumentForCustomer).not.toHaveBeenCalled();
-  expect(db).not.toHaveBeenCalled();
-});
-
 test('annual downloads require authentication and reject contact sessions before lookup', async () => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
   mockSession.unauthenticated = true;
   expect((await fetch(`${base}${ANNUAL.downloadUrl}`)).status).toBe(401);
   mockSession.unauthenticated = false;
@@ -205,7 +182,6 @@ test('annual downloads require authentication and reject contact sessions before
 });
 
 test('malformed and ineligible annual document identifiers have the same generic 404', async () => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
   const malformed = await fetch(`${base}/api/documents/annual-plan/annual_plan_invalid`);
   expect(malformed.status).toBe(404);
   expect(getAnnualPlanDocumentForCustomer).not.toHaveBeenCalled();
@@ -218,7 +194,6 @@ test('malformed and ineligible annual document identifiers have the same generic
 });
 
 test('an eligible annual summary downloads as a private PDF and cannot mint a public share link', async () => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
   const res = await fetch(`${base}${ANNUAL.downloadUrl}`);
   expect(res.status).toBe(200);
   expect(res.headers.get('content-type')).toMatch(/application\/pdf/);
@@ -232,7 +207,6 @@ test('an eligible annual summary downloads as a private PDF and cannot mint a pu
 });
 
 test('unclear annual-plan property labels return a retryable response without rendering a PDF', async () => {
-  process.env.GATE_ANNUAL_PLAN_DOCUMENTS = 'true';
   getAnnualPlanDocumentForCustomer.mockRejectedValueOnce(new AnnualPlanLabelsUnavailableError());
   expect((await fetch(`${base}${ANNUAL.downloadUrl}`)).status).toBe(503);
   expect(renderAnnualPlanPdf).not.toHaveBeenCalled();

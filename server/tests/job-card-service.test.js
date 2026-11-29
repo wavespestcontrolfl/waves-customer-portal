@@ -1628,30 +1628,21 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(card.hideSprayCheck).toBe(true);
   });
 
-  describe('why they booked (GATE_JOB_CARD_CUSTOMER_CONTEXT)', () => {
+  describe('why they booked', () => {
     const deps = { getRecentCalls: async () => [], getHourly: async () => null, protocols: { programs: [] } };
     const booked = { customer_request: 'Still seeing roaches under the sink, try 4545# at the gate', customer_request_source: 'picker', customer_request_pests: '["german_roach","ant"]' };
     const load = (row) => jobCard.loadJobCardFacts('svc1', factsDb({ 'scheduled_services as ss': { ...visit(false), ...row }, property_preferences: prefs }), deps);
-    afterEach(() => { delete process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT; });
 
-    test('off → no customerRequest key at all, and the paragraph is unchanged', async () => {
-      const off = await load(booked);
-      expect(off.notes).not.toHaveProperty('customerRequest');
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
-      const on = await load(booked);
-      expect(jobCard.buildTemplateParagraph(on.facts)).toBe(jobCard.buildTemplateParagraph(off.facts));
-      expect(on.facts).not.toHaveProperty('customerRequest');
-    });
-
-    test('on → the words, their source and the picked pests, codes scrubbed', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
+    test('the words, their source and the picked pests are code-scrubbed and never enter the paragraph', async () => {
+      const plain = await load({});
       const out = await load(booked);
+      expect(jobCard.buildTemplateParagraph(out.facts)).toBe(jobCard.buildTemplateParagraph(plain.facts));
+      expect(out.facts).not.toHaveProperty('customerRequest');
       expect(out.notes.customerRequest).toEqual({ text: expect.stringMatching(/^Still seeing roaches under the sink/), source: 'picker', pests: ['german roach', 'ant'] });
       expect(out.notes.customerRequest.text).not.toContain('4545');
     });
 
-    test('on → nothing recorded is null; an unknown source is not trusted', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
+    test('nothing recorded is null; an unknown source is not trusted', async () => {
       expect((await load({})).notes.customerRequest).toBeNull();
       expect((await load({ customer_request: 'Ants by the pool', customer_request_source: 'email' })).notes.customerRequest).toEqual({ text: 'Ants by the pool', source: null, pests: [] });
     });
@@ -1683,8 +1674,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       }, { raw: base.raw });
     };
 
-    test('on → the customer\'s texts, newest three, tapbacks dropped, codes scrubbed', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
+    test('the customer\'s texts, newest three, tapbacks dropped, codes scrubbed', async () => {
       const texts = [
         { created_at: '2026-09-03T15:00:00Z', message_body: 'Liked "Your visit is confirmed"', message_type: 'sms' },
         { created_at: '2026-09-02T15:00:00Z', message_body: 'Ants are back by the pool, gate is 4545#', message_type: 'sms' },
@@ -1701,8 +1691,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(JSON.stringify(out.facts)).not.toContain('pool');
     });
 
-    test('on → a long run of tapbacks never hides the real text before it (Codex r1)', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
+    test('a long run of tapbacks never hides the real text before it (Codex r1)', async () => {
       // 300 tapbacks only their body gives away: more than any fixed page cap (Codex r2).
       const tapbacks = Array.from({ length: 300 }, (_, i) => ({ created_at: new Date(Date.parse('2026-09-03T15:00:00Z') - i * 60000).toISOString(), message_body: 'Liked "Your visit is confirmed"', message_type: 'sms' }));
       const out = await jobCard.loadJobCardFacts('svc1', withTexts(onSite, [...tapbacks, { created_at: '2026-09-01T15:00:00Z', message_body: 'Ants are back by the pool', message_type: 'sms' }]), deps);
@@ -1710,7 +1699,6 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     });
 
     test('rows sharing one timestamp across a page edge are never skipped (Codex r6)', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
       // 30 rows at the SAME instant: 29 tapbacks, then the real text — past the first page of 25.
       const same = '2026-09-03T15:00:00Z';
       const rows = [...Array.from({ length: 29 }, () => ({ created_at: same, message_body: 'Liked "Your visit is confirmed"', message_type: 'sms' })), { created_at: same, message_body: 'Wasps by the lanai door', message_type: 'sms' }];
@@ -1719,7 +1707,6 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     });
 
     test('recruiting rows are excluded by the shared sms_log predicate (Codex r4)', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
       await jobCard.loadJobCardFacts('svc1', withTexts(onSite, []), deps);
       expect(smsReads.grouped).toContain('recruitingSmsLogFilter');
       // The real predicate drops job_* rows and keeps the rest.
@@ -1743,14 +1730,12 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(ahead.since.toISOString()).toBe('2026-08-28T04:00:00.000Z');
       expect(ahead.until).toEqual(now);
       // The read uses exactly that window, whatever the visit's status or stamps.
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
       await jobCard.loadJobCardFacts('svc1', withTexts({ status: 'rescheduled', actual_start_time: '2026-08-20T14:00:00Z' }, []), deps);
       expect(smsReads.since.toISOString()).toBe('2026-08-22T04:00:00.000Z');
       expect(smsReads.until.toISOString()).toBe('2026-09-05T04:00:00.000Z');
     });
 
     test('readiness builds never read texts or photos (Codex r1)', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
       process.env.GATE_VISIT_PREP_PHOTOS = 'true';
       const spy = jest.spyOn(require('../services/visit-prep'), 'customerFlaggedFacts').mockResolvedValue(null);
       try {
@@ -1778,14 +1763,12 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       } finally { spy.mockRestore(); }
     });
 
-    test('on → an unreadable text history is null, not an empty list', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
+    test('an unreadable text history is null, not an empty list', async () => {
       const out = await jobCard.loadJobCardFacts('svc1', withTexts({}, new Error('down')), deps);
       expect(out.notes.customerTexts).toBeNull();
     });
 
-    test('photos: only with GATE_VISIT_PREP_PHOTOS too, from the Visit Brief reader; ids and dates never scrubbed', async () => {
-      process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = 'true';
+    test('photos: only with GATE_VISIT_PREP_PHOTOS, from the Visit Brief reader; ids and dates never scrubbed', async () => {
       const visitPrep = require('../services/visit-prep');
       const flagged = [{ id: 'sub1', sentAt: '2026-09-03T12:00:00.000Z', topic: 'pest', locationOnProperty: 'back_yard', note: 'Nest by gate 4545#', photoIds: ['aaaa-4545-bbbb'] }];
       const spy = jest.spyOn(visitPrep, 'customerFlaggedFacts').mockResolvedValue(flagged);
@@ -1802,15 +1785,6 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       } finally {
         spy.mockRestore();
         delete process.env.GATE_VISIT_PREP_PHOTOS;
-      }
-    });
-
-    test('only exactly "true" turns it on', async () => {
-      for (const v of ['1', 'TRUE', 'yes']) {
-        process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT = v;
-        const notes = (await load(booked)).notes;
-        expect(notes).not.toHaveProperty('customerRequest');
-        expect(notes).not.toHaveProperty('customerTexts');
       }
     });
   });

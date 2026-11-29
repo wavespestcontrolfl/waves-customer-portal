@@ -127,7 +127,7 @@
   border: 1px solid rgba(240, 165, 0, 0.55);
   width: max-content;
 }
-/* Rain chip (GATE_BOOKING_RAIN_CHIPS) — soft, muted amber; deliberately
+/* Rain chip — soft, muted amber; deliberately
    quieter than the priority tag. Never red on this surface. */
 [data-glass-theme] .gc-slot-rain {
   display: inline-flex;

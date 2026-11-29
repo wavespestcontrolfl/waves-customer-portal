@@ -33,6 +33,7 @@ function bookablePayload(overrides = {}) {
   return {
     state: 'bookable',
     customerFirstName: 'Pat',
+    detailsRequired: true,
     lanes: [
       { key: 'pest', label: 'Pest Control Re-Service', alreadyBooked: null },
     ],
@@ -146,6 +147,7 @@ describe('ReservicePage states', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
 
     await waitFor(() => {
@@ -188,6 +190,7 @@ describe('ReservicePage states', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
 
     expect(await screen.findByText(/you're covered/)).toBeInTheDocument();
@@ -239,6 +242,7 @@ describe('ReservicePage states', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
 
     await waitFor(() => {
@@ -263,6 +267,7 @@ describe('ReservicePage states', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
 
     expect(await screen.findByText(/That time was just taken/i)).toBeInTheDocument();
@@ -288,6 +293,7 @@ it('loads the selected service and discards the old slot and late search when sw
   expect(await screen.findByText('Choose a service above to see available times.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Pests inside or out/ }));
   fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+  fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants' } });
   expect(screen.getByRole('button', { name: /Book .* free/ })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Search for a service date or time'), { target: { value: 'Tuesday' } });
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -324,21 +330,9 @@ it('loads the remaining service when the selected lane becomes unavailable', asy
   expect(screen.queryByRole('button', { name: /Try again/ })).not.toBeInTheDocument();
 });
 
-// Codex r2 P2 on #4926: every OTHER ScheduleFlowPage flow (reschedule,
-// inspection) hides "Our best times for you" once an AI search narrows the
-// calendar (rankedSlots={aiFiltered ? null : ...}) — but find-slots' own
-// response carries the SAME rankProfile-ranked availability.slots GET does,
-// over the searched window, so hiding it here threw away the whole point of
-// GATE_RESERVICE_RANK_AFTER_NEW for the one interaction (a targeted search)
-// a re-service customer is most likely to use. Re-service keeps the strip
-// visible after a search; every other flow's existing behavior is untouched.
-// Pre-push audit r3 P1 on #4926: this is keyed on availability.rank_profile
-// (stamped by reservice-public.js's reserviceAvailabilityPayload ONLY while
-// GATE_RESERVICE_RANK_AFTER_NEW is actually live), not on flow==='reservice'
-// alone — otherwise the kill switch could never restore the old post-search
-// UI on this route. Two tests: the flag present (gate on) keeps the strip
-// up; the flag absent (gate off) hides it exactly like every other flow.
-it('keeps the ranked "best times" strip visible after an AI search when the server marks the response rank_profile:\'reservice\' (gate on, #4926)', async () => {
+// Re-service keeps "Our best times for you" visible after an AI search; every
+// other flow hides it once a search narrows the calendar (#4926).
+it('keeps the ranked "best times" strip visible after an AI search on the reservice flow (#4926)', async () => {
   const rankedDay = {
     date: '2026-07-14', fullDate: 'Tuesday, July 14', nearby: true,
     slots: [{
@@ -359,30 +353,6 @@ it('keeps the ranked "best times" strip visible after an AI search when the serv
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   await screen.findByText('Tuesday afternoon');
   expect(screen.getByText('Our best times for you')).toBeInTheDocument();
-});
-
-it('hides the ranked "best times" strip after an AI search when the response carries NO rank_profile flag (gate off — the kill switch restores the old UI, #4926)', async () => {
-  const rankedDay = {
-    date: '2026-07-14', fullDate: 'Tuesday, July 14', nearby: true,
-    slots: [{
-      start_time: '14:00', end_time: '14:45', start_label: '2:00 PM', end_label: '2:45 PM',
-      technician_id: 'tech-1', is_best_fit: true, nearby: true,
-    }],
-  };
-  // Byte-identical to the gate-off shape (reserviceAvailabilityPayload omits
-  // rank_profile entirely) — no `rank_profile` key at all here.
-  const searchedAvailability = {
-    slots: [{ date: '2026-07-14', start_time: '14:00', rank: 1 }],
-    days: [rankedDay],
-    nearby: true, rangeFrom: '2026-07-11', rangeTo: '2026-07-24',
-  };
-  stubFetch({ findSlots: jsonResponse({ availability: searchedAvailability, summary: 'Tuesday afternoon' }) });
-  renderPage();
-  await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ });
-  fireEvent.change(screen.getByLabelText('Search for a service date or time'), { target: { value: 'Tuesday' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-  await screen.findByText('Tuesday afternoon');
-  expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
 });
 
 // Pre-push audit P1 on #4926: PickerBestTimes' rankOf() used to prefer
@@ -439,10 +409,8 @@ it('renders the curated strip order (adjusted score), not the day panel\'s raw p
   expect(order[1]).toContain('1:00 PM'); // demoted empty day (strip rank 2) renders second
 });
 
-// One-tap pest chips (GATE_RESERVICE_PEST_CHIPS): the server signals the
-// gate by including pestChoices in the GET payload — its absence must
-// render the page byte-identical to before this feature existed.
-describe('ReservicePage pest chips (GATE_RESERVICE_PEST_CHIPS)', () => {
+// One-tap pest chips: the server includes pestChoices in the GET payload.
+describe('ReservicePage pest chips', () => {
   const PEST_CHOICES = {
     pest: [
       { key: 'ants', label: 'Ants' },
@@ -456,11 +424,6 @@ describe('ReservicePage pest chips (GATE_RESERVICE_PEST_CHIPS)', () => {
   it('renders one-tap pest chips when the server sends pestChoices, and toggling flips aria-pressed', async () => {
     stubFetch({ get: jsonResponse(bookablePayload({ pestChoices: PEST_CHOICES })) });
     renderPage();
-    // Wait for the chip itself: the lane auto-selects in an effect AFTER the
-    // first data render, and before it the textarea's own label also has the
-    // direct text "What are you seeing?" (its "(optional …)" suffix is a child
-    // span) — so waiting on that text could resolve on the pre-lane render and
-    // look for the chips too early (flaked in CI).
     const antsChip = await screen.findByRole('button', { name: 'Ants' });
     // The chip row heading renders with the choices.
     expect(screen.getAllByText('What are you seeing?').length).toBeGreaterThan(0);
@@ -472,7 +435,7 @@ describe('ReservicePage pest chips (GATE_RESERVICE_PEST_CHIPS)', () => {
     // The textarea's own label switches to the secondary copy once chips
     // are present (the plain "What are you seeing?" label is gone from it —
     // that phrase now belongs to the chip-row heading above instead).
-    expect(screen.getByLabelText(/Anything else\?/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Tell us a little more/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/What are you seeing\?/)).not.toBeInTheDocument();
   });
 
@@ -488,6 +451,7 @@ describe('ReservicePage pest chips (GATE_RESERVICE_PEST_CHIPS)', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
+    fireEvent.change(screen.getByLabelText(/Tell us a little more/), { target: { value: 'under sink' } });
     fireEvent.click(screen.getByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
     await waitFor(() => expect(screen.getByText("You're all set")).toBeInTheDocument());
@@ -507,28 +471,17 @@ describe('ReservicePage pest chips (GATE_RESERVICE_PEST_CHIPS)', () => {
     });
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(await screen.findByLabelText(/Tell us a little more/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
     await waitFor(() => expect(screen.getByText("You're all set")).toBeInTheDocument());
     const commit = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'POST');
     const body = JSON.parse(commit[1].body);
     expect(body).not.toHaveProperty('pests');
   });
-
-  it('renders no chips, and keeps the original textarea label, when the server omits pestChoices (gate off — byte-identical)', async () => {
-    stubFetch({ get: jsonResponse(bookablePayload()) });
-    renderPage();
-    await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ });
-    expect(screen.queryByRole('button', { name: 'Ants' })).not.toBeInTheDocument();
-    // The original label + helper copy is untouched (byte-identical).
-    expect(screen.getByLabelText(/What are you seeing\?/)).toBeInTheDocument();
-    expect(screen.getByText('(optional — helps your tech prep)')).toBeInTheDocument();
-  });
 });
 
-// Required details box (GATE_RESERVICE_DETAILS_REQUIRED, owner 2026-10-02:
-// any text counts). The server signals the gate with detailsRequired on GET;
-// the omitted-key case is covered by the byte-identical test above.
-describe('ReservicePage required details (GATE_RESERVICE_DETAILS_REQUIRED)', () => {
+// Required details box (owner 2026-10-02: any text counts).
+describe('ReservicePage required details', () => {
   const BOOKED = {
     success: true, lane: 'pest', serviceType: 'Pest Control Re-Service',
     date: '2026-07-12', window: { start: '13:00', end: '13:45' },
@@ -571,10 +524,10 @@ describe('ReservicePage required details (GATE_RESERVICE_DETAILS_REQUIRED)', () 
   });
 });
 
-// Optional photos (GATE_RESERVICE_PHOTOS, owner 2026-10-02): the commit
+// Optional photos (GATE_VISIT_PREP_PHOTOS, owner 2026-10-02): the commit
 // response's prepPhotos offer shows the visit-prep photo form for the visit
 // just booked; no key = the success card alone.
-describe('ReservicePage photos (GATE_RESERVICE_PHOTOS)', () => {
+describe('ReservicePage photos (GATE_VISIT_PREP_PHOTOS)', () => {
   const VISIT_ID = '11111111-2222-4333-8444-555555555555';
   const BOOKED = {
     success: true, lane: 'pest', serviceType: 'Pest Control Re-Service',
@@ -585,6 +538,7 @@ describe('ReservicePage photos (GATE_RESERVICE_PHOTOS)', () => {
   async function book(fetchMock) {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
     await waitFor(() => expect(screen.getByText("You're all set")).toBeInTheDocument());
     return fetchMock;
@@ -638,6 +592,7 @@ describe('ReservicePage fold (GATE_RESERVICE_FOLD_LINK)', () => {
     stubFetch({ post: jsonResponse(FOLDED) });
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/ }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants in kitchen' } });
     fireEvent.click(screen.getByRole('button', { name: /Book .* free/ }));
     await waitFor(() => expect(screen.getByText("You're all set")).toBeInTheDocument());
     expect(screen.getByText(/was coming up\s+soon, so we moved it up to/)).toBeInTheDocument();
@@ -682,6 +637,7 @@ describe('Phase 2B-2b UI guards (retry on null availability, double-submit ref l
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pests inside or out' }));
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on Sunday, July 12/i }));
+    fireEvent.change(screen.getByLabelText(/What are you seeing\?/), { target: { value: 'ants' } });
     const submitBtn = screen.getByRole('button', { name: /Book .* free/i });
     fireEvent.click(submitBtn);
     fireEvent.click(submitBtn);

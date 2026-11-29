@@ -2,7 +2,6 @@ const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
 const express = require('express');
 const crypto = require('crypto');
 const { estimateOfferVersion, annualPlanOfferFingerprint } = require('../services/estimate-offer-version');
-const { gateEnvValue } = require('../config/feature-gates');
 const { estimateNeverIssued, estimateHasBahiaLawn } = require('../services/estimate-bahia-review');
 const { legacyAutofillPriceReasons, rowHeldForLegacyAutofillPrice } = require('../services/estimate-legacy-autofill-hold');
 const { satellitePalmCountToConfirm } = require('../services/estimator-engine/lookup-palm-review');
@@ -5013,7 +5012,7 @@ router.get('/:id/proposal', async (req, res, next) => {
       totals: computeProposalTotals(proposal),
       suggestedTaxRate,
       suggestedTaxSource,
-      bidToolsEnabled: gateEnvValue('GATE_COMMERCIAL_BID_BUILDER'),
+      bidToolsEnabled: true,
       // GATE_COMMERCIAL_AUTOPAY: the builder offers Auto Pay as the payment term (and prefills it).
       commercialAutopayEnabled: require('../config/feature-gates').commercialAutopayLive(),
       // GATE_BUILDING_USE_TAX: a residential building use means bills carry no tax only while it is on (tax-calculator.js
@@ -5144,16 +5143,6 @@ router.put('/:id/proposal', async (req, res, next) => {
     // Programs-only callers may omit buildings entirely — normalize once
     // and use the array everywhere (pre-push codex P1: undefined.some threw).
     const incomingBuildings = Array.isArray(incoming.buildings) ? incoming.buildings : [];
-    if (!gateEnvValue('GATE_COMMERCIAL_BID_BUILDER')) {
-      const savedUnits = new Map(savedProposal.buildings.flatMap((building) => building.lineItems.map((line) => [line.id, line.unit || null])));
-      const incomingLines = incomingBuildings.flatMap((building) => building.lineItems || building.line_items || []);
-      const omittedIdentifiers = [...savedUnits.values()].some(Boolean) && incomingLines.some((line) => !line.id);
-      const unitsChanged = omittedIdentifiers || incomingLines.some((line) => (line.unit || null) !== (savedUnits.get(line.id) || null));
-      if (Object.hasOwn(req.body || {}, 'projectCosting') || unitsChanged
-        || (incoming.validThrough || null) !== (savedProposal.validThrough || null)) {
-        return res.status(409).json({ error: 'Bid authoring is currently disabled. Reload the proposal before editing; saved bid units, costs and validity dates remain in place.' });
-      }
-    }
     const hasBuildings = incomingBuildings.length > 0;
     const incomingPrograms = Array.isArray(incoming.programs) ? incoming.programs : null;
     const hasPrograms = Boolean(incomingPrograms && incomingPrograms.length);
@@ -5738,7 +5727,6 @@ const bidFormUpload = require('multer')({
   limits: { fileSize: 12 * 1024 * 1024, files: 1, fields: 1, fieldSize: 64 * 1024 },
 }).single('sourcePdf');
 router.post('/:id/proposal/bid-form.pdf', (req, res, next) => {
-  if (!gateEnvValue('GATE_COMMERCIAL_BID_BUILDER')) return res.status(404).json({ error: 'Not found' });
   bidFormUpload(req, res, (err) => err ? res.status(400).json({ error: 'Upload one original PDF up to 12 MB, with the form options.' }) : next());
 }, async (req, res, next) => {
   try {

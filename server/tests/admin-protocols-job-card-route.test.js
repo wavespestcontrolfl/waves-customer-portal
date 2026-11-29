@@ -59,16 +59,13 @@ const db = require('../models/db');
 describe('job-card routes', () => {
   beforeEach(() => {
     delete process.env.GATE_JOB_CARD;
-    delete process.env.GATE_DISPATCH_READINESS;
     jobCard.buildJobCard.mockReset();
     jobCard.mixForProduct.mockReset();
   });
 
-  test('schedule readiness requires both gates and validates the bounded batch before reading', async () => {
+  test('schedule readiness requires GATE_JOB_CARD and validates the bounded batch before reading', async () => {
     expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body).toEqual({ enabled: false });
     process.env.GATE_JOB_CARD = 'true';
-    expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body).toEqual({ enabled: false });
-    process.env.GATE_DISPATCH_READINESS = 'true';
     for (const serviceIds of ['', 'invalid', [SERVICE_ID], Array(7).fill(SERVICE_ID).join(',')]) {
       expect((await run('/job-card/readiness', { serviceIds })).statusCode).toBe(400);
     }
@@ -77,7 +74,6 @@ describe('job-card routes', () => {
 
   test('readiness deduplicates ids and uses the view without paragraph generation', async () => {
     process.env.GATE_JOB_CARD = 'true';
-    process.env.GATE_DISPATCH_READINESS = 'true';
     const summary = { serviceId: SERVICE_ID, issues: [{ kind: 'weather', status: 'hold', label: 'Weather hold' }] };
     jobCard.buildJobCard.mockResolvedValue(summary);
     const response = await run('/job-card/readiness', { serviceIds: `${SERVICE_ID},${SERVICE_ID}` });
@@ -89,7 +85,6 @@ describe('job-card routes', () => {
 
   test('readiness withholds another technician’s visit and a visit reassigned while building', async () => {
     process.env.GATE_JOB_CARD = 'true';
-    process.env.GATE_DISPATCH_READINESS = 'true';
     db.ownedRow = null;
     const query = { serviceIds: SERVICE_ID, __tech: true };
     expect((await run('/job-card/readiness', query)).body.visits[0].issues[0].label).toBe('Check unavailable');
@@ -101,11 +96,10 @@ describe('job-card routes', () => {
 
   test('a failed readiness read stays unknown and a live kill withdraws the batch', async () => {
     process.env.GATE_JOB_CARD = 'true';
-    process.env.GATE_DISPATCH_READINESS = 'true';
     jobCard.buildJobCard.mockRejectedValue(new Error('Source unavailable'));
     expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body.visits[0].issues[0].status).toBe('unknown');
     jobCard.buildJobCard.mockImplementation(async () => {
-      delete process.env.GATE_DISPATCH_READINESS;
+      delete process.env.GATE_JOB_CARD;
       return { serviceId: SERVICE_ID, issues: [] };
     });
     expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body).toEqual({ enabled: false });

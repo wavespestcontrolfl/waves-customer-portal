@@ -2835,7 +2835,6 @@ function reportReconcileBlockPayload({
   primaryActivityScore = null,
   companionFindings,
 }) {
-  if (process.env.GATE_REPORT_RECONCILE_PROMPT !== 'true') return null;
   if (isIncompleteVisit || reportReconcileConfirmed) return null;
   let issues = [];
   try {
@@ -4390,14 +4389,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         return ({ status: 400, body: { error: conflict, code: 'trap_capture_conflict' } });
       }
     }
-    // Pre-submit report reconciliation (GATE_REPORT_RECONCILE_PROMPT,
-    // dark): the AI body is generated from the typed fields, the tech can
-    // keep editing them afterwards, and nothing re-runs — the render-time
-    // guards then silently degrade the copy or a missed pattern publishes
-    // a stale number. Surfacing the contradiction HERE lets the tech
-    // regenerate or confirm before anything freezes; a confirmed resubmit
-    // (same idempotency key — 409s don't reset it client-side) passes
-    // through, and the render-time guards remain the backstop.
+    // Pre-submit report reconciliation: the AI body is generated from the
+    // typed fields, the tech can keep editing them afterwards, and nothing
+    // re-runs — the render-time guards then silently degrade the copy or a
+    // missed pattern publishes a stale number. Surfacing the contradiction
+    // HERE lets the tech regenerate or confirm before anything freezes; a
+    // confirmed resubmit (same idempotency key — 409s don't reset it
+    // client-side) passes through, and the render-time guards remain the backstop.
     {
       const reconcileBlock = reportReconcileBlockPayload({
         isIncompleteVisit,

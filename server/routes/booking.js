@@ -183,7 +183,7 @@ const {
   CUSTOMER_HOUR_GRID, pastCustomerLastStart, customerWindowAdmits, refreshCustomerBookingWindowConfig,
 } = require('../services/scheduling/customer-windows');
 const { violatesSelfServeNotice } = require('../services/scheduling/self-serve-notice');
-const { reserviceRankAfterNewLive, bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
+const { bookCapacityCommitLive, bookArrivalGraceLive } = require('../config/feature-gates');
 const { multiTechConfirmLive } = require('../config/feature-gates');
 const {
   bookArrivalGraceMinutes, delayWithinGrace, bookGapAdmits, bookClashesWaivable,
@@ -345,8 +345,7 @@ function keepsClaimedSlot(existing, reserviceRankActive, slot, startMin) {
 }
 
 function compareRankedSlots(a, b) {
-  // Rain fit first (GATE_CUSTOMER_RAIN_RANK; every candidate is tier 0 with
-  // the gate off, so this key is inert): customer-rain-rank.js.
+  // Rain fit first (customer-rain-rank.js).
   const rain = rainTierDiff(a, b);
   if (rain !== 0) return rain;
   const scoreA = a[BLOCK_RANK_SCORE] ?? a.score ?? a.rank ?? 999999;
@@ -417,9 +416,9 @@ function curateSlots(candidates, today, count = 4) {
   return picks.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time).localeCompare(String(b.start_time)));
 }
 
-// Re-service ranking profile (GATE_RESERVICE_RANK_AFTER_NEW, owner ruling
-// 2026-09-24: "prefer new customers over existing — new-customer bookings
-// get first pick of open time; re-service/callback pickers rank after").
+// Re-service ranking profile (owner ruling 2026-09-24: "prefer new customers
+// over existing — new-customer bookings get first pick of open time;
+// re-service/callback pickers rank after").
 // Values are minutes-equivalent, the same units as compareRankedSlots'
 // `score` (detour minutes + 0.5/day-out — scheduling/find-time.js), so they
 // combine with it directly.
@@ -510,13 +509,12 @@ function claimDisplaces(candidate, existing, rank, heldRank) {
   return reserviceCandidateOutranks(candidate, existing);
 }
 
-// Whether the re-service rank profile actually applies (the gate AND the
-// caller's opt-in). A plain function so every top-level call site is a
-// single non-branching assignment — keeps the branch itself out of
-// buildBookingAvailability's own complexity count (origin/main parity,
-// Codex r2 P2 on #4926).
+// Whether the re-service rank profile applies (`rankProfile === 'reservice'`).
+// A plain function so every top-level call site is a single non-branching
+// assignment — keeps the branch itself out of buildBookingAvailability's own
+// complexity count (origin/main parity, Codex r2 P2 on #4926).
 function reserviceRankIsActive(rankProfile) {
-  return rankProfile === 'reservice' && reserviceRankAfterNewLive();
+  return rankProfile === 'reservice';
 }
 
 // Effective stops_that_day for the re-service ranking penalty ONLY (never
@@ -673,11 +671,7 @@ function applyReserviceProfile({ rankProfile, candidates, today, totalFeasible, 
   }
 
   // Spread straight into buildBookingAvailability's return value ({} when
-  // inactive) — the client (ScheduleFlowPage.jsx) keys its "keep the ranked
-  // strip after an AI search" exception on this flag rather than on
-  // flow==='reservice', so the kill switch (GATE_RESERVICE_RANK_AFTER_NEW
-  // off) restores the old UI even on the reservice route (pre-push audit
-  // r3 P1 on #4926). Building it here (a plain object, no branch in
+  // inactive). Building it here (a plain object, no branch in
   // buildBookingAvailability itself) keeps that function's own complexity
   // at origin/main parity.
   const rankProfileFields = active ? { rank_profile: 'reservice' } : {};
@@ -1251,10 +1245,10 @@ function withVoiceAreaCue(slot, occupiedByDate, includeVoiceAreaCue) {
 // (scheduling/customer-windows.js); noon is a normal hour.
 const OPEN_DAY_WINDOWS = CUSTOMER_HOUR_GRID;
 
-// Rain chips (GATE_BOOKING_RAIN_CHIPS): office point for the NWS daily rain
-// outlook. Rain is a DAILY value on these surfaces, and SWFL storm systems
-// are regional — one office-point lookup covers the whole service area
-// without leaking per-customer coordinates into a weather API call chain.
+// Rain chips: office point for the NWS daily rain outlook. Rain is a DAILY
+// value on these surfaces, and SWFL storm systems are regional — one
+// office-point lookup covers the whole service area without leaking
+// per-customer coordinates into a weather API call chain.
 const RAIN_OFFICE_POINT = { lat: 27.4217, lng: -82.4065 };
 
 function inTimeOfDay(startTimeHHMM, timeOfDay) {
@@ -1861,8 +1855,7 @@ function crewSlots(slots, crew) {
 // voice-agent callers (relay-tools.js, relay-booking.js) deliberately leave
 // this false — the call agent is unaffected by the notice rule.
 // `rankProfile`: opt-in, unset for every caller except reservice-public.js
-// (which always passes 'reservice'). Only takes effect when
-// GATE_RESERVICE_RANK_AFTER_NEW is also live — see applyReserviceProfile,
+// (which always passes 'reservice'). See applyReserviceProfile,
 // which owns every decision this profile makes (curateReserviceStrip's
 // packed-first, at-most-3, latency-guarded strip and the is_best_fit
 // lookup), so this function itself carries none of that branching. It only
@@ -1965,25 +1958,23 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // reads a fresh config row on every request — the exact offer/commit
   // parity break this predicate exists to prevent (push-audit P1 on #4663).
   await refreshCustomerBookingWindowConfig();
-  // Rain chips (GATE_BOOKING_RAIN_CHIPS): kick off ONE bounded office-point
-  // daily outlook so it overlaps the slot computation; stamped onto days/slots
-  // just before the return. Bounded + cached + fail-open in the service (null
-  // → nothing stamped, payload keeps today's exact shape); the extra .catch is
-  // belt-and-braces — weather decoration must never break or delay availability.
-  // `paidLookups: false` (availabilityForPin's read-only caller) reads no
-  // forecast at all: the service's backup is the paid Open-Meteo key.
-  const { isEnabled } = require('../config/feature-gates');
-  const rainOutlookPromise = paidLookups !== false && isEnabled('bookingRainChips')
+  // Rain chips: kick off ONE bounded office-point daily outlook so it overlaps
+  // the slot computation; stamped onto days/slots just before the return.
+  // Bounded + cached + fail-open in the service (null → nothing stamped); the
+  // extra .catch is belt-and-braces — weather decoration must never break or
+  // delay availability. `paidLookups: false` (availabilityForPin's read-only
+  // caller) reads no forecast at all: the service's backup is the paid
+  // Open-Meteo key.
+  const rainOutlookPromise = paidLookups !== false
     ? require('../services/weather-forecast')
       .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
       .catch(() => null)
     : null;
 
-  // Rain ranking (GATE_CUSTOMER_RAIN_RANK, dark): a tier per candidate just
-  // before the sort. The booking's rain fit and the forecast are read only
-  // once a candidate inside the next 3 dates exists. Today's order with the
-  // gate off, under the re-service profile, with `paidLookups: false` (no
-  // forecast, as for the rain chips above), or on any failure.
+  // Rain ranking: a tier per candidate just before the sort. The booking's
+  // rain fit and the forecast are read only once a candidate inside the next
+  // 3 dates exists. Today's order under the re-service profile, with
+  // `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
     serviceIdentity, serviceLabels, lat, lng, today, skip: paidLookups === false || reserviceRankIsActive(rankProfile), db,
@@ -8008,8 +7999,7 @@ module.exports._internals = {
   bookingOfferLocationKey,
   idleMinutesAgainst,
   BOOKING_FUNNEL_SERVICE_DURATIONS,
-  // Re-service rank profile (GATE_RESERVICE_RANK_AFTER_NEW) primitives,
-  // exported for direct unit coverage.
+  // Re-service rank profile primitives, exported for direct unit coverage.
   compareRankedSlots,
   curateSlots,
   reserviceAdjustedScore,

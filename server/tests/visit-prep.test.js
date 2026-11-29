@@ -151,7 +151,7 @@ describe('visitPrepEligibility', () => {
     expect(visitPrepEligibility({ svc, state: 'upcoming', visitUnknown: false, dispatchOwnedUnreviewed: true }).reason).toBe('dispatch_owned_unreviewed');
   });
 
-  test('reserviceCallback waives only the recurring-plan rule (GATE_RESERVICE_PHOTOS)', () => {
+  test('reserviceCallback waives only the recurring-plan rule', () => {
     process.env.GATE_VISIT_PREP_PHOTOS = 'true';
     const callback = { id: 'svc-cb', customer_id: 'cust-1', is_recurring: false, recurring_pattern: null, is_callback: true, customer_active: true };
     const base = { state: 'upcoming', visitUnknown: false };

@@ -1,12 +1,11 @@
 /**
- * Customer rain rank (owner 2026-10-08, GATE_CUSTOMER_RAIN_RANK, dark):
+ * Customer rain rank (owner 2026-10-08):
  * buildBookingAvailability ranks its recommendations and each day's best fit
  * by rain fit before route score.
- *  - Gate off: today's order, no forecast read, no rain_tier in the payload.
- *  - Gate on, outdoor booking: the wet hour loses the day's best fit and the
- *    first recommendation to a dry one.
- *  - Gate on, rain-OK booking (the assessment's own catalog identity): the
- *    wet hour keeps both.
+ *  - Outdoor booking: the wet hour loses the day's best fit and the first
+ *    recommendation to a dry one.
+ *  - Rain-OK booking (the assessment's own catalog identity): the wet hour
+ *    keeps both.
  *  - The re-service profile and a failed forecast keep today's order.
  */
 jest.mock('../models/db', () => jest.fn());
@@ -73,18 +72,8 @@ describe('buildBookingAvailability rain rank', () => {
       total_feasible: 2,
     });
   });
-  afterEach(() => { delete process.env.GATE_CUSTOMER_RAIN_RANK; });
 
-  test('gate off: route score decides, the forecast is not read, nothing leaks', async () => {
-    const out = await build();
-    expect(bestFit(out)).toBe('14:00');
-    expect(out.slots[0].start_time).toBe('14:00');
-    expect(getHourlyRainOutlook).not.toHaveBeenCalled();
-    expect(JSON.stringify(out)).not.toContain('rain_tier');
-  });
-
-  test('gate on, outdoor booking: the dry hour takes the best fit and the recommendation', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('outdoor booking: the dry hour takes the best fit and the recommendation', async () => {
     const out = await build();
     expect(bestFit(out)).toBe('10:00');
     expect(out.slots[0].start_time).toBe('10:00');
@@ -93,8 +82,7 @@ describe('buildBookingAvailability rain rank', () => {
     expect(JSON.stringify(out)).not.toContain('rain_tier');
   });
 
-  test('gate on: a wet recommendation carries display_tier for the picker; a dry one does not', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('a wet recommendation carries display_tier for the picker; a dry one does not', async () => {
     const D2 = dayOffset(2);
     // D1 has only the wet 14:00; D2 (no reading above 60%) a dry 10:00.
     getHourlyRainOutlook.mockResolvedValue([...HOURLY, ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D2), rainChance: 5 }))]);
@@ -109,8 +97,7 @@ describe('buildBookingAvailability rain rank', () => {
     expect(JSON.stringify(out)).not.toContain('rain_tier');
   });
 
-  test('gate on, a range wholly past the 3 dates: the forecast is not read', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('a range wholly past the 3 dates: the forecast is not read', async () => {
     const far = dayOffset(10);
     findAvailableSlots.mockResolvedValue({ slots: [gapSlot('10:00', { date: far })], total_feasible: 1 });
     const out = await build({ rangeFrom: far, rangeTo: far });
@@ -118,22 +105,19 @@ describe('buildBookingAvailability rain rank', () => {
     expect(JSON.stringify(out)).not.toContain('display_tier');
   });
 
-  test('gate on, rain-OK booking (assessment identity): the wet hour stays first', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('rain-OK booking (assessment identity): the wet hour stays first', async () => {
     const out = await build({ serviceKey: '', serviceIdentity: { catalogServiceKey: 'waves_assessment', serviceType: 'Waves Assessment' } });
     expect(bestFit(out)).toBe('14:00');
     expect(out.slots[0].start_time).toBe('14:00');
   });
 
-  test('gate on, forecast unavailable: today\'s order (fail open)', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('forecast unavailable: today\'s order (fail open)', async () => {
     getHourlyRainOutlook.mockResolvedValue(null);
     const out = await build();
     expect(bestFit(out)).toBe('14:00');
   });
 
-  test('gate on, forecast throws: today\'s order (fail open)', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
+  test('forecast throws: today\'s order (fail open)', async () => {
     getHourlyRainOutlook.mockRejectedValue(new Error('down'));
     const out = await build();
     expect(bestFit(out)).toBe('14:00');
@@ -141,17 +125,13 @@ describe('buildBookingAvailability rain rank', () => {
 });
 
 describe('customer-rain-rank helpers', () => {
-  afterEach(() => { delete process.env.GATE_CUSTOMER_RAIN_RANK; });
-
   test('skip (another ranking profile owns the order) reads nothing', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const hourlyRain = jest.fn(async () => HOURLY);
     expect(await customerRainTierOf({ serviceLabels: ['Pest Control'], lat: 1, lng: 2, skip: true, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
 
   test('a booking with no service is neutral: no forecast read', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const hourlyRain = jest.fn(async () => HOURLY);
     expect(await customerRainTierOf({ serviceLabels: [], lat: 1, lng: 2, deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
@@ -162,7 +142,6 @@ describe('customer-rain-rank helpers', () => {
   beforeEach(() => { rankTest._forecastStarts.length = 0; });
 
   test('no candidate inside the 3 dates: nothing is read at all', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const hourlyRain = jest.fn(() => new Promise(() => {}));
     const rank = startCustomerRainRank({ serviceLabels: ['Pest Control'], ...IN_AREA, today: new Date(), deps: { hourlyRain } });
     const far = [{ date: dayOffset(10), start_time: '10:00', end_time: '11:00' }];
@@ -173,7 +152,6 @@ describe('customer-rain-rank helpers', () => {
   });
 
   test('a candidate inside the 3 dates: one read, and the wet hour gets its tier', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const hourlyRain = jest.fn(async () => HOURLY);
     const rank = startCustomerRainRank({ serviceLabels: ['Pest Control'], ...IN_AREA, today: new Date(), deps: { hourlyRain } });
     expect((await rank.stamp(near()))[0].rain_tier).toBe(2);
@@ -181,7 +159,6 @@ describe('customer-rain-rank helpers', () => {
   });
 
   test('a point outside the service area reads no forecast', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const hourlyRain = jest.fn(async () => HOURLY);
     const rank = startCustomerRainRank({ serviceLabels: ['Pest Control'], lat: 47.6, lng: -122.3, today: new Date(), deps: { hourlyRain } });
     expect((await rank.stamp(near()))[0].rain_tier).toBe(0);
@@ -189,7 +166,6 @@ describe('customer-rain-rank helpers', () => {
   });
 
   test('past the per-minute budget the build keeps today\'s order', async () => {
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     const hourlyRain = jest.fn(async () => HOURLY);
     const make = () => startCustomerRainRank({ serviceLabels: ['Pest Control'], ...IN_AREA, today: new Date(), deps: { hourlyRain } });
     for (let i = 0; i < rankTest.FORECAST_BUDGET; i += 1) await make().stamp(near());
@@ -198,11 +174,9 @@ describe('customer-rain-rank helpers', () => {
     expect(hourlyRain).toHaveBeenCalledTimes(rankTest.FORECAST_BUDGET);
   });
 
-  test('builds that read nothing spend no budget: gate off, skip, neutral', async () => {
+  test('builds that read nothing spend no budget: skip, neutral', async () => {
     const hourlyRain = jest.fn(async () => HOURLY);
     const args = { serviceLabels: ['Pest Control'], ...IN_AREA, today: new Date(), deps: { hourlyRain } };
-    await startCustomerRainRank(args).stamp(near()); // gate off
-    process.env.GATE_CUSTOMER_RAIN_RANK = 'true';
     await startCustomerRainRank({ ...args, skip: true }).stamp(near()); // re-service profile
     await startCustomerRainRank({ ...args, serviceLabels: [] }).stamp(near()); // neutral booking
     expect(hourlyRain).not.toHaveBeenCalled();

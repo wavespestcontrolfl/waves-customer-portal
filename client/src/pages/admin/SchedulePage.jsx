@@ -1078,11 +1078,10 @@ export function completionStatusPlan(status) {
 }
 
 // The completion route's pre-submit reconciliation 409 (code
-// 'report_reconcile', behind GATE_REPORT_RECONCILE_PROMPT): the server
-// packs the human-readable contradictions into the error string because
-// adminFetch surfaces only message + code. Returns the confirm() text, or
-// null for any other error so the generic handler keeps it. The 409
-// deliberately does NOT reset the idempotency key
+// 'report_reconcile'): the server packs the human-readable contradictions into
+// the error string because adminFetch surfaces only message + code. Returns
+// the confirm() text, or null for any other error so the generic handler keeps
+// it. The 409 deliberately does NOT reset the idempotency key
 // (shouldResetCompletionIdempotencyKey), so a confirmed resubmit replays
 // under the same key.
 export function completionReconcilePrompt(error) {
@@ -7540,9 +7539,9 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
   );
 }
 
-// Why the customer booked this visit (GATE_JOB_CARD_CUSTOMER_CONTEXT). Their
-// own typed or texted words are quoted; a call is an AI summary and an
-// office entry is the office's wording, so neither is quoted.
+// Why the customer booked this visit. Their own typed or texted words are
+// quoted; a call is an AI summary and an office entry is the office's wording,
+// so neither is quoted.
 const JOB_CARD_REQUEST_LABELS = {
   picker: { label: "Customer wrote (re-service page)", quoted: true },
   text: { label: "Customer texted", quoted: true },

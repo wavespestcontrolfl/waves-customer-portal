@@ -213,7 +213,6 @@
  *   GATE_SERVICE_LINE_MAP=shadow (owner 2026-10-25, second technician starts early 2027: the service-line map. A service line (general pest, mosquito, lawn / tree & shrub, rodent, termite / WDO) has a home technician and a gap technician (Team tab "Service lines"). THIS RELEASE ONLY RECORDS: after each of six booking choice points commits (/book, phone live booking, after-call booking, estimate accept, office create left on Auto, the auto-dispatch night run) it writes one service_line_pick_shadow row with the technician actually chosen and the one the map would pick. Read at call time via serviceLineMapMode(): exactly 'shadow' (trimmed, any case) = record; exactly 'live' (build 4, owner "DO THIS NOW" 2026-10-30) = record AND pick: /book offers, the phone booking recheck, the after-call booking, the office Auto choice, the estimate time offers and the estimate accept send a mapped line's new work to its home technician, else its gap technician; a line with no technician set keeps today's choice. Anything else, including 'true', = off, no resolver call and no query. Shadow never changes a booking; neither value sends anything to a customer or staff member.)
  *   GATE_TERRITORY_ROUTING=true (owner 2026-10-30, "go" on question 4 of the Waves Territory Map page: each technician has a territory, drawn as a ZIP list in territory_zips. On, the service-line map (GATE_SERVICE_LINE_MAP) lays the territory over a pest, mosquito, rodent or termite / WDO line: the technician who owns the visit's ZIP is that line's home technician, and the line's own home (else gap) technician covers gaps. Lawn / tree & shrub keeps the line map. The ZIP comes from the visit's ZIP, else its map position (Census ZIP shapes), else the customer's row. A ZIP with no territory technician adds no rule. It acts only where the line map acts: shadow rows show it under 'shadow', picks follow it under 'live'. Strict opt-in: exactly 'true', read at call time via territoryRoutingLive(). Ships DARK; off = the line map exactly as before, no territory query. Sends nothing to a customer.)
  *   GATE_TERRITORY_NIGHT_RUN=true (owner 2026-10-30, "go" on question 4 of the Waves Territory Map page, build 7: the auto-dispatch night run gives an UNASSIGNED pest, mosquito, rodent or termite / WDO visit only to the technician who owns the visit's ZIP (territory_zips): every other technician's slot is dropped as a candidate (drops.other_territory), so with no slot for that technician the visit keeps its place. The ZIP comes from the visit's service ZIP, else its map position, else the customer row. A visit with a technician, a lawn / tree & shrub visit, or a ZIP with no territory technician adds no rule. Strict opt-in: exactly 'true', read at call time via territoryNightRunLive(). Ships DARK; off = the night run byte-identical, no territory query. Sends nothing to a customer.)
- *   GATE_TERRITORY_READOUT=true (owner 2026-10-30, "go" on question 4 of the Waves Territory Map page, build 3: the Team tab shows a Territories card, stops a week per technician and area, booked over the next 4 weeks and done over the last 4, so the re-cut rule is a number you see. The area is the visit's service ZIP, else its customer's ZIP, through territory_zips. Read only. Strict opt-in: exactly 'true', read at call time via territoryReadoutLive(). Ships DARK; off = the roster response carries no territoryReadoutEnabled flag and GET /api/admin/timetracking/territory-readout answers 404. Sends nothing.)
  *   GATE_UNASSIGNED_VISIT_GUARD=true (owner 2026-10-25, second technician starts early 2027: an office visit must not silently land with no technician. On, the office create modal's "Auto" technician choice picks a real technician: the one technician assignable that day (active, field-dispatchable, not off that day or absent, not Off for the service category), or, when several qualify, the existing scheduling pick when that is active; otherwise the visit is saved unassigned and the response and modal say so (the old tech-matcher path never existed, so Auto always saved it unassigned). A daily 6:10 PM ET check also reports timed visits tomorrow through 3 days out that have no technician as one standing Schedule bell (rings when a new visit joins, clears at zero). Strict opt-in: exactly 'true', read at call time via unassignedVisitGuardLive(). Ships DARK; off = Auto behaves exactly as before and the check does nothing, no query. Sends nothing to a customer.)
  *   GATE_SMS_LINE_ADDRESS_FALLBACK=true (customer location line: blank/unmapped city falls through ZIP → geocode instead of the Bradenton default; mapped cities unchanged)
  *   GATE_HOME_LINE=true (each customer's outbound texts and staff-placed calls use their stored home line — config/locations.js homeLineLocationId — over any per-call office; read at call time via homeLineLive(); the daily sweep stamps it)
@@ -235,7 +234,6 @@
  *   GATE_SMS_AUTO_SEND=true     (autonomously send verified house-voice drafts for graduated intents)
  *   GATE_SMS_GRATITUDE_REPLIES=true (allow the delayed gratitude-only auto-reply lane; independent of GATE_SMS_AUTO_SEND)
  *   SMS_GRATITUDE_ACTIVATED_AT=<ISO timestamp with offset> (strict live-webhook cutoff for gratitude replies)
- *   GATE_BLOG_BODY_IMAGES=true  (autonomous posts get ≥2 generated in-article images)
  *   GATE_CRON_JOBS=true         (enable all automated cron jobs)
  *   GATE_WEBHOOKS=true          (enable inbound webhook processing)
  *   GATE_TERMITE_ANNUAL_PLAN=true (estimator emits the Subterranean Termite Protection plan — station setup fee + prepaid annual fee, 1 inspection/yr — when an estimate requests plan 'annual_protection'; also requires GATE_CANCEL_FLOW_V2 for online nonrenewal; dark = today's quarterly program; flip only after the agreement v3 sign-off, ruling A-11; a plan bundled with another recurring service gets no prepay offer, so it has no online accept: decide its staff route before the flip, #8016)
@@ -271,7 +269,6 @@
  *   GATE_LLM_CALL_LEDGER=true   (one llm_dispatch_log row per provider call — tokens, latency, served model, lane / run correlation; dark in dev AND prod)
  *   GATE_LLM_CIRCUIT_BREAKER=true (sliding-window provider circuit breaker for multi-provider dispatchWithFallback chains; trips on 429/5xx or >=15s provider timeouts and fails over while a usable backup exists; strict 'true', read at call time via llmCircuitBreakerLive(); dark by default; owner-flipped because cooldown failover can route to a pricier backup; kill = unset)
  *   GATE_AGENT_CONTROL_READ=true (Agents hub Control center reads: /api/admin/agents/control/areas + /control/lanes over the call ledger, features.ledger on the hub probe; off = 404 + probe says no ledger; dark in dev AND prod)
- *   GATE_AGENT_RUNS=true      (agent run ledger WRITES — services/agent-control/runs.js records work_items / agent_runs / steps / events for lanes that call it; off = every handle is inert; the /control/runs reads stay on GATE_AGENT_CONTROL_READ; dark in dev AND prod)
  *   GATE_AUTO_WAVEGUARD_TIER=true (auto-stamp/lapse WaveGuard tier from upcoming recurring coverage)
  *   GATE_APPT_CARD_NO_SHOW_FEE=true (auto-charge the disclosed no-show/late-cancel fee on /secure-secured visits)
  *   GATE_STICKY_CANCEL_WINDOW=true (sticky cancel window — a customer reschedule inside the fee window keeps a later cancel chargeable)
@@ -292,11 +289,8 @@
  *   GATE_REPORT_PLAN_SUMMARY=true ("Your plan" section on the LIVE report: an active plan member's visit/re-service COUNTS for this year — never prices, owner ruling 2026-09-28; live view only, stripped from PDF/static like nextAppointment; dark = report payload carries no planSummary)
  *   GATE_REPORT_NEAR_YOU=true  ("Near you" line on the LIVE LAWN report only: the lawn pest most often found among other lawn customers in the same city over the last 30 ET days, shown only at/above the NEAR_YOU_MIN_CUSTOMERS distinct-customer floor — owner ruling 2026-09-28, "lawn only"; live view only, stripped from PDF/static like planSummary; dark = report payload carries no nearYou)
  *   GATE_STAMPED_ZERO_FREE=true (a scheduled_services.estimated_price stamped exactly 0 — not NULL, not '' — bills nothing in EVERY billing lane: per-application, per-visit, monthly_membership, legacy-null, annual prepay; owner ruling 2026-09-28, waves-billing skill invariant #8, "$0 means charge nothing", superseding invariant #6's monthly-fallback note while the gate is on. NULL/blank is unchanged — still falls through to per_application_fee / monthly_rate as today. Off = byte-identical to today on every path; canonical CALL-TIME reader stampedZeroFreeLive(). Kill switch: unset or any non-'true' value.)
- *   GATE_CALL_PROPERTY_ROLE=true (call-classified property roles: fill unknown occupancies + park a one-click property_role_confirm review card)
  *   GATE_RESERVICE_REPORT_COPY=true (re-service/callback customer reports key off service_records.is_callback: lawn-vs-pest hero copy below the honest V2 status branches, "$0 — included with WaveGuard" line on web + PDF for member tiers; unset = legacy name-regex headline)
  *   GATE_RESERVICE_REPORT_CARD=true (re-service report card: on a pest/lawn callback report whose reserviceReport block composed, the payload carries `reserviceReportCard` — a "You told us" section from the customer's booking words FROZEN onto service_data.reserviceRequest at completion (scrubbed with the report writer's customer-words scrub; picker/text = quoted, call/office = never quoted), a "What we did" summary (pests from product targets, where from areas_serviced, activity from the technician's tapped rating, the safety line only with a recorded wet application; performed visits only) and the "Still seeing X? Tell us" topic for the existing portal Schedule link, on the web report and the PDF (-rcd1 cache key). Read at call time by services/service-report/reservice-report-card.js, exact 'true', and only ever alongside GATE_RESERVICE_REPORT_COPY; off = payload, page and PDF key byte-identical to before. Kill switch: unset.)
- *   GATE_RESERVICE_DETAILS_REQUIRED=true (re-service picker's "What are you seeing?" box becomes required: any text counts, a pest chip alone does not replace it; GET /api/public/reservice/:token carries detailsRequired:true, the picker keeps Book disabled until the box has text, and POST answers 400 DETAILS_REQUIRED for a blank box. Read at call time via reserviceDetailsRequiredLive(), exact 'true'. Off = optional box, GET payload byte-identical. Sends nothing to a customer. Kill switch: unset.)
- *   GATE_RESERVICE_PHOTOS=true (re-service photos, optional: after a /reservice/:token booking the success card offers the visit-prep photo form for the visit just booked — the commit response carries prepPhotos {visitId, photosRemaining} and POST /api/public/reservice/:token/visits/:visitId/photos stores through services/visit-prep.js (entry 'reservice_page'), so the Visit Brief, office feed item, tech alert and photo reads apply unchanged. Needs GATE_VISIT_PREP_PHOTOS too; read at call time via reservicePhotosLive(), exact 'true'. Off = commit response byte-identical and the upload route 404s. Sends nothing to a customer. Kill switch: unset.)
  *   GATE_SOUTH_ZONE_DAY_FUNNEL=true (far-south zones are funneled onto days with an existing zone stop, seeding one day when none exists: the estimate picker, the lead assessment link's offered lists, and the 4:10 AM night run, which never moves a visit outside those zones onto a date that holds a far-south stop; owner 2026-11-12; per truck with GATE_MULTI_TECH_CONFIRM on, owner 2026-11-19: single visits in the night run, and the estimate picker and the assessment link offer a far-south zone day only on its own truck, rule B)
  *   GATE_ZONE_ROUTE_DAYS=true (customer-facing booking + estimate picker lift the self-serve detour cap on a far zone's route day — default Friday for Venice / North Port — so an EMPTY route day can be offered and seeded; config in system_settings key schedule_zone_route_days; phone/office/IB/auto-dispatch untouched; read at call time via zoneRouteDaysLive(); unset = today's cap everywhere)
  *   GATE_BOOKING_MAKE_ROOM=shadow|true (owner 2026-11-06, "build this first": a new customer on the estimate page may take the best hour on a route even when a regular stop holds it. That stop, and each later stop it would then overlap, moves later by the new visit's length in whole hours (1 hour for a visit up to 60 minutes, the owner's 2026-11-03 rule) until a free hour takes the last one. A stop may move only under the 4:40 day re-plan's own rules (services/day-replan fixedReason with the day's full facts, including the told, confirmed, first or one-time and person-placed locks), when its customer gets the 72-hour and 24-hour reminder texts, and when its time preference allows the new hour. The route must keep every arrival window (arrival-route.js evaluateArrivalPlacement), and the hour must add at least 10 fewer drive minutes than the best free time (the re-plan's free straight-line drive model: no Google, no AI, no paid call). shadow = PR 1: after an estimate page offer list (offer: true callers only, on a cache miss) is built, services/scheduling/booking-make-room.js runs the check without the list waiting for it and writes one booking_make_room_checks row (ids, dates, hours and minutes only). The list, holds and visits never change, and nothing is sent. true = (owner 2026-11-09 "YES") offer and hold ONE make-room hour: the estimate page awaits the sooner pass (1.5 s) and adds the earliest passing hour, reserveSlot re-proves it and stores the chain on the hold; accepting such a hold moves the regular stops later the same day inside the accept transaction (all or nothing, re-proved under the locks, logged as booking_make_room, no text, email or call; the reminders follow silently); the flip follows PR 4's merge and a test on the owner's test records. Hour mode only (capacity mode offers nothing). Unset or anything else = off: the module is never loaded. Read at call time via bookingMakeRoomMode(), so a flip needs no redeploy; dark by default.)
@@ -305,7 +299,6 @@
  *   GATE_WDO_REPORT_HOLD=true (owner 2026-11-24, "maybe we dont offer ach?": a WDO inspection's Send with invoice can hold the FDACS report until the invoice is paid. The customer gets the invoice and pay link by email and text with the words "your report is sent once payment is received"; no report link or PDF goes out and the project gets no report link. A 60-second sweep sends the report by itself, with the same checks and copies as Send report, once the invoice is paid or covered by credit; a failed release rings one admin bell. Send report on the project is an early release. The pay page is unchanged: a bank (ACH) payment waits for the report until it settles. Refused: after the first send or when any report link already exists (a token, a view, a send, shown on the portal or marked sent outside), a customer with any account credit balance (a held send never applies credit), a report the automatic release would refuse (signature, an omission that needs an override reason, no email), a payer-billed or statement-billed invoice, a no-charge inspection, an invoice with a payment already started. Read at call time via wdoReportHoldLive(); strict `=== 'true'`, dark by default, owner flips it (it emails and texts customers). Off = Send with invoice exactly as before; holds already made still release.)
  *   GATE_VISIT_HOLD=true (owner 2026-11-27, "build hold": a visit can be put "On hold, customer will call" by the office or by its own technician, with an optional short note. A held visit leaves every route, day and Today view, gets no reminder, confirmation, arrival or tomorrow text or email, and no automatic mover (night auto-dispatch, rain-out, tech-out, day re-plan, recurring re-placement, slot holds) touches it. The office releases it (Release hold, or a normal reschedule). At day 14 one admin bell says to call and rebook. When the next visit of the same plan series arrives first, the held visit closes as skipped with no make-up visit. It has a gate because it adds a new visit state that about 590 server files read, and because it stops customer texts. Off, the hold endpoints answer 404 {enabled:false}, both apps hide the action and every reader behaves exactly as before. Strict `=== 'true'`, read at call time via visitHoldLive(); dark by default. Kill: unset; a flip off makes held visits behave as normal visits again.)
  *   GATE_JOB_CARD=true (Service Protocol drawer "Job card" tab: customer paragraph (deterministic template of portal fields, built on each read), per-product spray check from NWS hourly at the property, tank mix search; read at call time; unset = tab hidden, endpoint answers {enabled:false})
- *   GATE_JOB_CARD_CUSTOMER_CONTEXT=true (job card "Why they booked" box, owner "ok go" 2026-10-03: the visit's own scheduled_services.customer_request / _source / _pests — typed on the re-service page or texted (quoted), a call's AI summary or the office's wording (not quoted), and the pests picked; the customer's own inbound texts from the 14 ET days up to and including the visit's day, never past now (owner 2026-10-03: a fixed window, not "since the last visit"), newest three, tapbacks, recruiting rows and unresolved review-ask reservations dropped, null = unreadable; and, only with GATE_VISIT_PREP_PHOTOS live too, the photos the customer sent before the visit (visit-prep.js customerFlaggedFacts: topic, place, note, photo ids; thumbnails from GET /admin/schedule/:id/visit-prep-photos) — words code-scrubbed, shown under the paragraph. Display only: never in the paragraph, its grounding hash or a model call. Read at call time by services/job-card.js, exact 'true'; off = card payload byte-identical. Sends nothing to a customer. Kill switch: unset.)
  *   GATE_REPORT_PHOTO_CONTENT=true (tech-reviewed completion-photo captions/summary ground the AI report writer; read at call time via reportPhotoContentLive(), off unless exactly 'true')
  *   GATE_REPORT_WRITER_RULES=true (owner rules for the AI service report, owner "go" 2026-09-30, four-section report owner "ok go" 2026-10-01: WHAT WE FOUND / WHAT WE DID AND WHY / WHAT TO EXPECT / WHAT'S NEXT, length by the record, timeframes only from approved expectation wording, the reach-out date on one-time services and re-services, no booking state in the text (the report shows the next visit live); four-section notes are read only while this switch is on; one OWNER RULES block, no product/active names, amounts, footage, "safe", "per visit" or other company names in the copy, the technician note sorted by provenance, customer messages labeled and scrubbed, and output screens that reject what slips through. Every writer EXCEPT lawn and tree/shrub/palm, which stay byte-identical (owner: another lane owns them). Also the promise check at completion (owner "ok yes add these" 2026-10-01): the completion form lists the customer's open technician promises (GET /admin/dispatch/:id/promises), the report says only what the tech marked, Done closes the promise and Partly adds a still-left note (visit-promises.js). Off unless exactly 'true', read at call time via reportWriterRulesLive(); off = byte-identical prompts, inputs and screens, and no promise check)
  *   GATE_REPORT_BLOG_POST=true (Waves blog post on the service report, owner "ok go" 2026-10-01: the completion forms search the live Waves blog (GET /admin/dispatch/:id/blog-posts), the picked post is frozen on the record at completion (structured_notes.blogPost: title and live URL on the site's own host) and the customer's report shows it at the bottom as "From the Waves blog". Strict opt-in: exactly 'true' in every environment, read at call time via reportBlogPostLive(). Ships DARK; off = the search answers {available:false}, a picked post is ignored at completion and the report shows none, frozen ones included.)
@@ -313,10 +306,7 @@
  *   GATE_STANDARD_WORDING_PREVIEW=true (owner mockup approval 2026-10-03: when a typed visit's record says nothing was found, the office Complete Service form, which greys out Generate AI report for it, shows the exact standard sentences the customer's report will use: POST /admin/dispatch/:id/standard-wording { values, activityScore } builds the report's own Today's Result as /complete builds it (the visit's own form, the score the completion keeps, the visit number and trend from the customer's earlier scores) and answers them only when the report would keep its standard wording (service-report/standard-wording-preview.js). Read-only, display-only. Strict opt-in: exactly 'true', read at call time via standardWordingPreviewLive(). Ships DARK; off = the route answers { available: false } and the form shows no card.)
  *   GATE_BLOG_SEARCH_SUGGEST=true (Suggest a post from the completion forms' blog search, owner mockup approval 2026-10-03; owner ruling 2026-10-02: straight into the autonomous blog queue, written and published automatically, no approval step. With GATE_REPORT_BLOG_POST on, a search no live post holds every word of says so, shows the closest posts and offers "Suggest a post about …" to the office (an admin login only): POST /admin/dispatch/:id/blog-suggestions writes one operator-pinned new_supporting_blog row into opportunity_queue (bucket operator_intercept, score 79, no city, service and specialty topic inferred from the phrase, signal_metadata.source tech_blog_search; unlike a manifest intercept it is SERP-profiled, the router's public-health, navigational and do_not_publish demotions apply to it, and the quality gate waives only GSC evidence), refusing a near-me, out-of-area or personal-data phrase (a customer's name in our records included), one with a letter outside a-z, a search a live post now covers, a topic the chain tried and skipped (declined), or more than 10 a person a day; the same phrase from any source answers already_queued. The tip seeder (server/scripts/seed-tech-tip-blogs.js, tips with facts) writes through the same path, at most five hand-picked tip topics a run, and refuses to write while this gate is off. The phrase is never logged. Strict opt-in: exactly 'true', read at call time via blogSearchSuggestLive(). Ships DARK; off = the search answers suggest:false, the forms show no button, the route answers 404 { enabled: false }, and suggestions already queued are not claimed (opportunity-queue fences source tech_blog_search; they wait, and expire unclaimed after 45 days).)
  *   GATE_PORTAL_CHAT_FACTS=true (portal Waves Assistant payment card: a charge / payment / receipt question shows the customer a server-rendered card of their last three payments from the Billing tab's own read, plus an Open Billing button; the model is told only that it was shown and the status words. Off unless exactly 'true', read at call time via portalChatFactsLive(); needs PORTAL_CHAT_SELF_SERVE live (default on). Off = the self-serve chat alone, byte-identical. Sends nothing to a customer.)
- *   GATE_PORTAL_CHAT_VISIT_FACTS=true (portal Waves Assistant past-visit answers: a question about what was done at a visit, when the last visit was, or where the report is reads the customer's last three completed visits from the Completed tab's own read; the model answers from the structured facts — date, service, technician first name, kinds of product applied — and the customer sees a server-rendered card with each visit's reviewed summary and report link; the owner-approved company facts join the portal prompt. The summary text, prices, product brands and addresses never reach the model. Off unless exactly 'true', read at call time via portalChatVisitFactsLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of GATE_PORTAL_CHAT_FACTS. Off = byte-identical. Sends nothing to a customer.)
- *   GATE_PORTAL_CHAT_RESERVICE=true (portal Waves Assistant free re-service offer, PEST ONLY unless GATE_PORTAL_CHAT_RESERVICE_LAWN is also on (the next entry adds the lawn line; with it off, lawn problems hand off with topic pest_problem): a customer whose message this turn is an active pest report (the SMS flow's isActivePestReport, no separately priced specialty) gets a server-built button to the /reservice booking page when that page's own verdict says the pest lane is bookable and no address hold applies, a button to move an already booked pest re-service when the reschedule page would move it, and a hand-off otherwise; never under a secondary saved-property selection (the page books at the primary address). The model never decides a visit is free. Also needs GATE_RESERVICE_SELF_SERVE and GATE_RESERVICE_STREAMLINE. Off unless exactly 'true', read at call time via portalChatReserviceLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of the other portal chat gates. Off = byte-identical apart from portal chat's newest-first history read. Sends nothing to a customer.)
- *   GATE_PORTAL_CHAT_RESERVICE_LAWN=true (the LAWN line of the portal assistant's free re-service offer, owner ruling 2026-10-03: the chat model judges whether the customer is reporting a lawn problem happening now and quotes them; the server verifies the quote is word for word in that turn's message and names a lawn subject, refuses a separately priced specialty, then applies the same /reservice page verdict as the pest line. No lawn word list. Honoured only while GATE_PORTAL_CHAT_RESERVICE is live. Off unless exactly 'true', read at call time via portalChatReserviceLawnLive(). Off = the pest-only offer, byte-identical. Sends nothing to a customer.)
- *   GATE_PORTAL_CHAT_EMAIL_CHANGE=true (portal Waves Assistant confirmed email-change hand-off, owner ruling 2026-10-02: a customer who asks to change their email types the new address, the chat reads it back, and once they confirm it the office gets ONE bell with the address on file and the new one; staff make the change. The chat model judges whether the customer confirmed; the server verifies the address is one the customer typed in that chat, and sends only the exact address its own read-back instruction carried in the previous turn and the assistant's reply showed. Nothing writes the customer row and no self-serve email edit exists. Off unless exactly 'true', read at call time via portalChatEmailChangeLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of the other portal chat gates. Off = byte-identical. Sends nothing to a customer.)
+ *   GATE_PORTAL_CHAT_RESERVICE=true (portal Waves Assistant free re-service offer (pest and lawn lines): a customer whose message this turn is an active pest report (the SMS flow's isActivePestReport, no separately priced specialty) gets a server-built button to the /reservice booking page when that page's own verdict says the pest lane is bookable and no address hold applies, a button to move an already booked pest re-service when the reschedule page would move it, and a hand-off otherwise; never under a secondary saved-property selection (the page books at the primary address). The model never decides a visit is free. Also needs GATE_RESERVICE_SELF_SERVE and GATE_RESERVICE_STREAMLINE. Off unless exactly 'true', read at call time via portalChatReserviceLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of the other portal chat gates. Off = byte-identical apart from portal chat's newest-first history read. Sends nothing to a customer.)
  *   GATE_PORTAL_CHAT_OPEN=true (portal Waves Assistant opened up, owner 2026-11-01 after a replay of 38 real chats: the chat answers plan levels and soil testing from owner-approved facts, files a written-quote request (request_quote: one open add-service request per customer and service, source portal_chat, one bell) and a moving request (request_move: one hand-off item) itself, stops handing off on keywords like owner, adam, cancel or refund (only lawsuit, attorney, lawyer and bbb still hand off before the model), keeps handing off complaints, money disputes, chemical or health worries, legal threats and requests for a person, may add one sanitized sentence (say) to the hand-off reply, keeps one hand-off item per chat, and names the customer on the hand-off bell. Off unless exactly 'true', read at call time via portalChatOpenLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of the other portal chat gates. Off = byte-identical. Sends nothing to a customer; no paid call beyond the chat's own model call.)
  *   GATE_PORTAL_AI_VOICE_PROFILE=true (owner 2026-11-13, "Use your approved texting voice for the portal AI": the portal assistant, in the Ask Waves chat and in the Messages thread's AI turn, adds the owner-approved voice profile to its instructions as style guidance only, the same profile, pin and SHADOW_VOICE_PROFILE kill switch the texting drafter reads and the same sanitized frame as the phone agent; facts still come only from the customer's account tools; no profile approved = no change; read at call time via portalAiVoiceProfileLive(), dark by default; kill = unset, no redeploy)
  *   GATE_PORTAL_YARD_CALENDAR=true ("Your yard this month" card in the logged-in portal, owner-approved 2026-10-01: the month's lawn, shrub and weed pressure from the species-catalog yard calendar, filtered to the customer's grass and plan lines, plus the same-city weather and household-pest forecast. Off unless exactly 'true', read at call time via portalYardCalendarLive(); off = GET /api/feed/yard answers {available:false} and the existing Local Conditions card renders exactly as before. Sends nothing to a customer.)
@@ -349,7 +339,6 @@
  *   GATE_IB_MERGE_CUSTOMERS=true (Intelligence Bar merge_customers: the confirmed duplicate-merge write is offered in admin tool lists and executes; off = the tool is not offered on either the legacy or the platform path and a forced call refuses; the admin duplicates-queue route is unaffected; kill = unset)
  *   GATE_IB_DELETE_CUSTOMER=true (Intelligence Bar delete_duplicate_customer, owner ruling 2026-10-07: an admin can ARCHIVE ONLY (soft-delete, nothing merged or moved, the other record untouched) ONE empty duplicate customer record - one that holds only the fields the unknown-caller stub creator writes, no linked rows, and that the duplicate queue lists as a confirmed same-identity duplicate of a record sharing its phone (a possible match, such as a different name, goes to merge_customers) - from a confirm card, through the customer page's own DELETE /api/admin/customers/:id handler; restorable via PATCH /api/admin/customers/:id/restore; never owner-direct; sends nothing to a customer. Strict opt-in: exactly 'true', read at call time via ibDeleteCustomerLive(). Ships DARK; off = the tool is not offered on either path and a forced call refuses; kill = unset)
  *   GATE_IB_OWNER_DIRECT=true (Intelligence Bar owner-direct mode, owner ruling 2026-10-01: for the owner login only (ibFullAccess) the bar takes the record it picks as the target with no target refusals, runs internal edits — lead/customer/property fields, statuses, notes, tech assignment, reschedule, stock — without a confirmation card, and answers in 1–3 lines; customer messages, money and bulk changes keep their one-tap card; every other login is unchanged; off = byte-identical to today; kill = unset)
- *   GATE_CALL_TRANSCRIPT_SYNC=true (admin call log: diarized transcript segments render as a clickable, audio-synced list — click a line to seek the recording; off = today's plain-text transcript)
  *   GATE_CALL_EARLY_SUMMARY=true (owner 2026-11-16 "ok build all, use haiku": when a call's live text stops, Claude Haiku 5.5 writes a 2-3 sentence summary of it into call_log.metadata.live_transcription.early_summary, and the Calls tab shows it until the recording pipeline's own summary lands; never writes call_summary, ai_extraction or commitments; one Haiku call per call; needs GATE_LIVE_CALL_TRANSCRIPTION; kill: unset)
  *   GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT=true (call routing: a call with a confirmed on-the-hour time and a trusted address is no longer held only because the service is unclear — ambiguous_pest_or_service fails open so the Waves Assessment fallback books it; needs GATE_CALL_FAIL_OPEN_BOOKING; the office still gets the advisory card; off = byte-identical today)
  *   GATE_CALL_AGREED_ONE_TIME_JOB=true (call booker, owner 2026-11-22 "fix", then "make it an admin notification": a call on which staff priced ONE one-time job keeps the one-time service the V2 extraction named on the lead and the call record. The recurring-intent rule no longer turns the job into a plan visit because of a cadence word (the 2026-11-21 caller spoke of a monthly plan with another company and was booked Monthly Pest Control). When the rule would have changed the service, the AI books no visit and sends no text: the office gets ONE admin notification (Schedule, linked to the call) with the service, the agreed time, the price staff stated, the address, any Bill-To and any follow-up, and books the visit with its price. Inbound calls only. It changes what the AI books, so the flip is the owner's. Off: every call books as before; kill: unset)
@@ -407,7 +396,6 @@
  *   GATE_LAWN_REPORT_PHOTO_FINDINGS=true (lawn report rebuild P23b: a short "What the photos showed" block on the lawn report, built only from the technician-reviewed, kept findings of the visit's current confirmed assessment run (lawn_assessment_runs.reviewed_findings), symptom labels only, each with the thumbnails it cites and, where the technician marked it undeterminable from the photos, one fixed sentence naming the shot that would confirm it; it prints only while the report's own category card for that topic shows a concern. Exists only when BOTH this gate and GATE_LAWN_REPORT_PHOTO_SET are on and the visit has a photo set. Needs no migration. Ships DARK, read at call time via lawnReportPhotoFindingsLive(); off = no run read, and byte-identical report payload, PDF cache key and PDF)
  *   GATE_LAWN_SCORE_SCALE_V2=true (lawn score scale 2, owner 2026-10-24 lawn scoring review: the lawn visit assessment asks the model for the four scores the technician reviews as 0-100 ratings against written anchors (turf_density, weed_control, color_health, condition) under its own prompt versions (any lawn-visit-v1 variant plus -scale2), instead of scale 1's weed share of the lawn (stored as 100 minus it, so 95-99 on almost every lawn), color 1-10 x10 and a severity-word map for Condition; the severity words are still asked and stored; the server stores the ratings as read (weed_suppression = weed_control, color_health as read, stress_damage = condition, no season multiplier; fungus_control and thatch_level still come from the severity words; a Condition the AI cannot rate stays unknown until the technician enters it) and stamps lawn_assessments.score_scale = 2 on every scale-2 read, a failed one included; property history (lawn-assessment-history.js sameScoreScale) holds one score scale, the current visit's, else a scale the caller names, else the newest row's, so everything that compares visits (the report's since-last lines, prior-visit score line, before/after and trend chart, the paired recheck and treatment memory, baseline, property score, lawn health signal, portal lawn card and the technician's Last visit row, which follows the visit's own read) starts fresh at the first scale-2 visit, like a baseline reset, and so do the treatment-outcome deltas, the ROI improvement buckets, the neighbor benchmarks (one segment per scale) and the assistant's lawn health tool; the treatment guide's weed card reads a scale-2 row's rating, never a share of the lawn. Old rows are never rewritten. No customer message. Needs GATE_LAWN_VISIT_ASSESSMENT and GATE_LAWN_PROPERTY_HISTORY also on (the reader reports off without either). Migration: lawn_assessments.score_scale (nullable smallint; NULL = scale 1). Ships DARK, read at call time via lawnScoreScaleV2Live(); off = byte-identical prompt, schema, stored run and scores)
  *   GATE_LAWN_TECH_PARAGRAPH=true (lawn report "From your technician" paragraph, owner 2026-10-05; FIXED SENTENCES since 2026-10-06: every word comes from the owner-approved LAWN_SENTENCES in lawn-tech-paragraph.js ("Our technician saw {condition} in the {place}.", "There may be early signs of {label}; we will keep an eye on it.", "Today we applied {products}."); at most ONE model call per lawn visit extracts closed-list conditions and places with the technician's exact words and a seenToday judgment, and code keeps an item only when the quote is word for word in one note sentence naming the condition (the model judges, the code verifies, no word lists); the entry { text, slots, v: 2 } freezes first-writer-wins in structured_notes.lawnTechParagraph[assessmentId], is re-checked against its slots at read time and rides reportV2.lead.techParagraph on the web report and the PDF; lane lawn_tech_paragraph on TEXT_POLICIES.report; lawn only; read at call time via lawnTechParagraphLive(); off = no model call, byte-identical payload, PDF and PDF cache key)
- *   GATE_LAWN_COST_PLUS_LIST=true (residential recurring lawn care list price = annual cost / (1 - 0.45), never below the market table (its $55 list minimum retired 2026-11-06), from the v13 program product cost plus 10 more labor minutes a visit; WaveGuard and manual discounts on the lawn line apply in full since owner 2026-11-02 (they stopped at a 35% margin before); owner 2026-10-09; strict opt-in via gateEnvValue, read at CALL time in priceLawnCare and generateEstimate; a saved estimate replays as it was priced (pricingMetadata.lawnCostPlusList); the one-time lawn anchor and commercial lawn stay on the market table; ships DARK, off = byte-identical prices)
  *   GATE_SITEONE_PROGRAMS_CHECK=true (owner 2026-10-26: on the 1st of each month at 9:00 AM ET the portal signs in to siteone.com with the order bot's stored login, reads SiteOne's Early Order Programs, promotions and Partners points, compares them with last month's list and posts one admin notification for new programs, programs ending within 30 days and points expiring within 60 days. Read-only on SiteOne: never adds to the cart, never changes the account, never orders. Strict opt-in via gateEnvValue, read at call time by server/services/procurement/siteone-programs-check.js; dark by default; off = nothing runs. Sends nothing to a customer.)
  *   GATE_SITEONE_DEAL_AI_END_DATE=true (owner 2026-11-19 "B" on the SiteOne Deal End Dates scope page: the Monday 8:00 AM SiteOne deals bell asks Claude Haiku 5.5 for each deal email's end date and shows it with the email's own words, for example: ends Apr 30 ("Offers valid March 1 – April 30, 2026."). The code keeps an answer only when those words are in the email and name that day (the end of a range, not its start). It has a gate because each read is a paid API call: about 2 deal emails a month cost under 1 cent; the cap (20 reads, one Monday run a week) is about $0.04 a week, $0.17 a month. Strict `=== 'true'`, read at run time by server/services/procurement/siteone-deals-digest.js via siteOneDealAiEndDateLive(); dark by default; off (kill: unset) = no model call, and each line keeps the date-pattern deadline it shows today.)
  *   GATE_MOSQUITO_MISTING=true (automatic mosquito misting system pricer: install price by tier, nozzle and riser overage, a $59 monthly plan and per-fill refill rates; the estimate engine accepts services.mosquitoMisting, the legacy mapper emits the plan line and a one-time install item, and the public price ranges list two rows; the line is not a WaveGuard tier service and takes no percent discount; draft prices, dealer cost unknown; also gates the misting system records (owner 2026-10-30): an admin-only Misting system panel on Customer 360 for the install calibration (spray-rate math checked against the label's daily limit) and the tank refill log, via /api/admin/misting-records, which answer 404 and render no panel when off; and the customer app's Home card, GET /api/misting-system (off = `{ system: null }` with no read); strict opt-in via gateEnvValue, read at CALL time via mosquitoMistingLive(); ships DARK, off = the key is ignored and every estimate is byte-identical)
@@ -471,7 +459,6 @@
  *   GATE_VISIT_PREP_PLANT_READ=true (sibling of GATE_VISIT_PREP_PEST_READ — automatic lawn / tree & shrub read of a visit-prep submission's photos, dark. Strict opt-in, read at call time via visitPrepPlantReadLive(); ALSO requires GATE_VISIT_PREP_PHOTOS and GATE_VISIT_FACTS live, same as the pest read. Triggered from the SAME single place, services/visit-prep.js's createVisitPrepSubmission, as its own independent fire-and-forget call — never disturbs the pest-read or tech-alert hooks there. A submission whose stop is a strict lawn-only or tree & shrub-only service (visit-prep-plant-applicability.js isLawnOnlyServiceType/isTreeShrubOnlyServiceType — never WDO, termite, or a Waves Assessment) runs the merged photo-id-v2 lawn/plant engine (identifyPlantV2, photo-id-v2/plant-engine.js — L3, no customer route yet) and stores the workup on the submission's own `read_result` jsonb column (no second table; the pest read's `read_ref` is untouched). A combined Lawn & Pest stop (one combined service_type such as "Lawn Care + Pest Control", or separate pest and lawn / tree & shrub members) gets BOTH reads under ONE claim (services/visit-prep-combo-read.js, read key 'combo:<subject>') only while BOTH this gate and GATE_VISIT_PREP_PEST_READ are live (owner ruling 2026-09-30); with one dark the one live engine reads that stop alone; the combo read counts 2 against the daily cap (two vision calls). Anything else resolves straight to read_status='unsupported', no engine call. Shares the pest read's SAME VISIT_PREP_READ_DAILY_CAP (default 40) and the same advisory lock key — deliberately ONE cap across both engines, not a second one; a capped or failed read never blocks the submission. See docs in services/visit-prep-plant-read.js.)
  *   GATE_VISIT_PREP_READ_SWEEP=true (visit-prep read recovery sweep, dark. Strict opt-in via visitPrepReadSweepLive(); ALSO requires a live read engine (visitPrepPestReadLive() or visitPrepPlantReadLive()). Every 15 minutes (scheduler.js, checked BEFORE the cron lock, so off = no query, no write) it re-runs the same dispatchVisitPrepRead (services/visit-prep-read-dispatch.js, which runs only live engines) for at most 10 submissions from the last 14 ET days on still-upcoming, join-eligible visits: read_status 'none' older than 15 minutes (never attempted: photo load failed, claim error, stop moved), 'unsupported' where a live engine now reads the stop, and a 'done' or 'failed' read made by the wrong engine or subject for the stop as it is now (released to 'none', then re-read; a row checked and needing nothing is skipped for an hour). Pending rows, and failed rows on the line they failed on, are never retried. One retry per row per case, per settled attempt for a stale read (activity_log markers); each retry claims only from the status it selected and counts against VISIT_PREP_READ_DAILY_CAP on the ET day it runs, like a first read. A batch with failed retries fails the job run (job_health).)
  *   GATE_CALL_COMMERCIAL_DICTATED_BOOKING=true (owner ruling 2026-09-30: a commercial job staff dictate on the call and the caller accepts, with a price agreed, auto-books on INBOUND calls (outbound waits for staff identity independent of the speaker labels) instead of always going to the office. The staff commitment quote AND the caller's acceptance quote must each appear word for word in a turn of their own speaker (call-reschedule-agreement.js groundRescheduleAgreement, reused unchanged); a missing/unlabeled transcript or a quote only in the other speaker's turn fails closed. Also needs GATE_CALL_AGENT_COMMIT_BOOKING (its kill switch) and GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS. Only clears commercial_requires_quote — capacity, address validation, unit checks and the on-the-hour rule still apply, and no price agreed still goes to the office. Strict opt-in, read at call time via callCommercialDictatedBookingLive(). Off = byte-identical. hasAgentCommittedEvidence is untouched. See services/call-commercial-dictated-booking.js.)
- *   GATE_CALLBACK_SPAM_CLOSES_PARENT=true (an OUTBOUND call with metadata.relatedCallId (the admin Call back action on a voicemail) that lands a spam verdict also settles the parent inbound call: its open/in_progress triage_items whose reason a return call would have answered (the CALLBACK_SPAM_MOOT_CODES allowlist in call-triage-flags.js; other reasons stay open) resolve (resolution_source auto, resolution_rule callback_spam), its open Waves callback commitments are dismissed, review_status syncs to resolved when no card is left, metadata.callback_verdict is stamped. Nothing is sent. Strict opt-in, read via isEnabled. Off = today's behavior. Rollback: unset.)
  *   GATE_CALL_EXTRACTION_SYSTEM_PROMPT=true (call extraction V2 sends its rules and output contract as a static system part and only the call's own facts and transcript as the user message, so the provider can cache the rules across calls. Same rules, different order and channel: its calls are their own prompt-version cohort (`s`, or `b` with the agent-proposed-slot block). Strict opt-in, read once per call via callExtractionSystemPromptLive(). Off = the one-message prompt, byte-identical. Rollback: unset.)
  *   GATE_CALL_EXTRACTION_V1_FALLBACK=true (call extraction V1 (extractCallData, the legacy extractor that still feeds the routing legs) runs on Gemini alone. When Gemini fails for a PROVIDER reason (a non-2xx answer such as 402 credits depleted, 429 or 5xx; a network error or timeout; GEMINI_API_KEY missing; or invalid JSON after the existing two parse attempts), this gate retries the SAME prompt through the house dispatcher: Claude first (MODELS.CALL_EXTRACTION_ANTHROPIC, pinned like the V2 Claude leg), then OpenAI (the pinned CALL_EXTRACTION_MODEL leg) if Claude also fails. Output goes through the same normalizeCallExtraction tail, so its shape is identical; the provider that served it is stamped as extraction_v1_provider in metadata.processing_timings and a warn line names the fallback. A bad answer that is not a provider failure keeps today's behavior, and when every backup leg fails the call takes the same path as before (extraction_failed with the attempt counter, or the invalid-JSON stub). Strict opt-in, read at call time via callExtractionV1FallbackLive(). Off = Gemini only, byte-identical. Rollback: unset. Sends nothing to a customer.)
  *   GATE_CALL_COMMERCIAL_ASSESSMENT_BOOKING=true (owner ruling 2026-10-06: a commercial Waves Assessment that Waves staff book on the call with NO price discussed auto-books, on OUTBOUND callback calls (lead_auto_bridge) as well as inbound, instead of always going to the office. Only the Waves Assessment catalog row (every service view of the call must resolve to it) and only when no price came up at all; any price mentioned goes to the priced path (GATE_CALL_COMMERCIAL_DICTATED_BOOKING), unchanged. The staff commitment and the caller acceptance are grounded word for word in the right speaker's turns (call-reschedule-agreement.js), including the shape where STAFF proposes the day and time, the caller says yes and staff then commits ("How does noon on Thursday sound?" / "Perfect." / "I'll book you for that"), which has its own extraction instruction while this gate is on. On an OUTBOUND recording the speaker labels are LLM-inferred and have swapped, so staff identity is proven independent of the labels: an Agent-labeled turn says "this is <name> with|from|at Waves" and no Caller-labeled turn does; otherwise it holds. Also needs GATE_CALL_AGENT_COMMIT_BOOKING (its kill switch) and GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS. OUTBOUND calls qualify only as lead callback bridges (call metadata.type lead_auto_bridge) AND only when outbound booking creation itself is on: GATE_CALL_OUTBOUND_BOOKING plus V2 routing in enforce mode (CALL_EXTRACTION_V2_ENABLED=true and CALL_EXTRACTION_V2_DRIVES_ROUTING=true or CALL_TRIAGE_ENFORCE_V2_GATES=true); this gate never authorizes outbound creation by itself, and the routing lane and the creation path read one predicate (outboundAutoBookingEnabled). Only clears commercial_requires_quote and the advisory card still files; the on-the-hour rule, capacity, address validation and unit checks still apply. Strict opt-in, read at call time via callCommercialAssessmentBookingLive(). Off = byte-identical, outbound stays excluded. See services/call-commercial-dictated-booking.js.)
@@ -522,8 +509,6 @@ const gates = {
   // GATE_REVIEW_ALREADY_REVIEWED (already-reviewed notice + "Already left a review" off reason, dark). Boot-log entry only; the call-time reader is reviewAlreadyReviewedLive().
   reviewAlreadyReviewed: process.env.GATE_REVIEW_ALREADY_REVIEWED === 'true',
   editorialEvidence: gateEnvValue('GATE_EDITORIAL_EVIDENCE'),
-  // Customer iOS icon count; opt-in everywhere, with request-time route checks.
-  customerNativeBadges: gateEnvValue('GATE_CUSTOMER_NATIVE_BADGES'),
   // Billing Email/Text/App preference API; opt-in everywhere and read at request time by the route.
   billingNotificationChannels: gateEnvValue('GATE_BILLING_NOTIFICATION_CHANNELS'),
   // Staff Quick Links receipt picker; delivery evidence is recorded even while dark.
@@ -550,7 +535,6 @@ const gates = {
   // Registered for startup logging; the planner decides both gates per operation.
   lawnCompletionDefaults: gateEnvValue('GATE_LAWN_COMPLETION_DEFAULTS'),
   propertyServiceAreas: gateEnvValue('GATE_PROPERTY_SERVICE_AREAS'),
-  lawnCostPlusList: gateEnvValue('GATE_LAWN_COST_PLUS_LIST'),
   // GATE_CAGE_START_MEDIUM: read at CALL time via cageStartMediumLive(); this entry is for logGateStatus, so the
   // boot log shows the flip.
   cageStartMedium: process.env.GATE_CAGE_START_MEDIUM === 'true',
@@ -1769,57 +1753,6 @@ const gates = {
   // reschedule flips status, and the SMS line renders empty again.
   reserviceStreamline: process.env.GATE_RESERVICE_STREAMLINE === 'true',
 
-  // Re-service picker one-tap pest chips (owner-approved 2026-09-26): the
-  // /reservice/:token picker's optional details box gets a row of one-tap
-  // pest chips (server/services/reservice-request.js — ants/roaches/spiders/
-  // wasps/other for pest, weeds/bugs in the lawn/brown patches/other for
-  // lawn) above the now-secondary "Anything else?" textarea, and GET's
-  // payload carries pestChoices for the customer's bookable lanes. Nested
-  // inside reserviceSelfServe — with that gate dark the whole route 404s
-  // before this one is ever read. Customer-facing surface, so opt-in in
-  // EVERY environment (fail-closed ==='true'). Kill switch: unset
-  // GATE_RESERVICE_PEST_CHIPS — GET drops pestChoices, POST ignores any
-  // posted `pests`, and the picker renders byte-identical to before this
-  // gate existed (the plain "What are you seeing?" textarea only). The
-  // customer_request/_source/_pests columns themselves (migration
-  // 20260927100000) are additive and are stamped from the details box
-  // regardless of this gate — only the pest-chip normalization is gated.
-  reservicePestChips: process.env.GATE_RESERVICE_PEST_CHIPS === 'true',
-
-  // Re-service "what are you seeing?" box required (owner 2026-10-02: any
-  // text counts — no minimum, and a pest chip alone does not replace it).
-  // On, the /reservice/:token GET carries `detailsRequired: true`, the
-  // picker keeps Book disabled until the box has text, and the POST answers
-  // 400 DETAILS_REQUIRED for a blank box. Customer-facing, so opt-in in
-  // EVERY environment (fail-closed ==='true'), read at CALL time via
-  // reserviceDetailsRequiredLive() — this entry is for logGateStatus only.
-  // Kill switch: unset GATE_RESERVICE_DETAILS_REQUIRED — the box goes back
-  // to optional and the GET payload drops the key (byte-identical).
-  reserviceDetailsRequired: process.env.GATE_RESERVICE_DETAILS_REQUIRED === 'true',
-
-  // Re-service photos (owner 2026-10-02: optional). On, AND
-  // GATE_VISIT_PREP_PHOTOS live, the /reservice/:token success card offers
-  // the visit-prep photo form for the visit just booked, posting to
-  // POST /api/public/reservice/:token/visits/:visitId/photos (visit-prep.js
-  // storage, Visit Brief, office feed item and tech alert unchanged). Read
-  // at CALL time via reservicePhotosLive(); this entry is for logGateStatus
-  // only. Kill switch: unset GATE_RESERVICE_PHOTOS — the commit response
-  // drops prepPhotos and the upload route 404s.
-  reservicePhotos: process.env.GATE_RESERVICE_PHOTOS === 'true',
-
-  // Re-service ranking demotion (owner ruling 2026-09-24: "prefer new
-  // customers over existing — new-customer bookings get first pick of open
-  // time; re-service/callback pickers rank after"). Nested inside
-  // reserviceSelfServe — with that gate dark, /reservice/:token 404s and
-  // this one never runs. Ranking only: buildBookingAvailability's offered
-  // slot set (days[].slots, used for commit revalidation) never changes;
-  // only reservice-public's curated strip order and each day's is_best_fit
-  // badge move. This entry is for logGateStatus only — the one consumer
-  // (routes/booking.js's rankProfile:'reservice' branch, opted into only by
-  // reservice-public.js) reads reserviceRankAfterNewLive() at CALL time so a
-  // flip needs no redeploy. Kill switch: unset GATE_RESERVICE_RANK_AFTER_NEW
-  // — the strip returns to plain score ranking, byte-for-byte.
-  reserviceRankAfterNew: gateEnvValue('GATE_RESERVICE_RANK_AFTER_NEW'),
 
   // Portal "Pay now" — authenticated /billing/balance includes the
   // customer's open-invoice pay links (`openInvoices`) so the Billing tab
@@ -2365,11 +2298,6 @@ const gates = {
   callProcessingStallWatchdog: process.env.GATE_CALL_PROCESSING_STALL_WATCHDOG === 'true',
   // GATE_SHORT_CALL_RECORDING_SWEEP: read at CALL time via shortCallRecordingSweepLive(); this entry is for logGateStatus.
   shortCallRecordingSweep: process.env.GATE_SHORT_CALL_RECORDING_SWEEP === 'true',
-  // Callback spam closes the parent voicemail: an admin callback
-  // (metadata.relatedCallId) that reaches a solicitor resolves the parent
-  // voicemail's open Needs Review cards and dismisses its open callback
-  // promise, so a settled voicemail stops asking for work (2026-10-09 audit).
-  callbackSpamClosesParent: process.env.GATE_CALLBACK_SPAM_CLOSES_PARENT === 'true',
   // Call commitments: every processed call records what Waves promised and
   // what the caller agreed to as evidence-linked rows (call_commitments),
   // seeded from the V2 extraction plus one bounded model pass over the
@@ -2759,16 +2687,6 @@ const gates = {
   // GATE_NAMED_COMPETITOR_COMPARISON=true. Category comparisons are unaffected.
   namedCompetitorComparison: isProd ? process.env.GATE_NAMED_COMPETITOR_COMPARISON === 'true' : true,
 
-  // Autonomous blog body images (owner rule 2026-08-27: every autopublished
-  // post ships ≥3 images — hero + ≥2 in-article illustrations). When ON,
-  // publishOrUpdatePage, publishRefresh and the calendar/scheduler lane's
-  // publishAstro generate the missing body images, commit them
-  // beside the hero (/images/blog/<slug>/body-N.webp) and inserts them at the
-  // end of two section's prose; generation failure parks the run (same
-  // fail-closed posture as the hero). OFF in EVERY environment unless set to
-  // exactly 'true' — it adds two image-generation calls per publish. Kill =
-  // unset.
-  blogBodyImages: process.env.GATE_BLOG_BODY_IMAGES === 'true',
 
   // Owner-authorized unattended blog publishing. Explicit false disables
   // competitor autopublishing; comparison/content checks remain mandatory.
@@ -3200,9 +3118,6 @@ const gates = {
   // time via payrollCommissionLedgerLive(). Kill switch: unset GATE_PAYROLL_COMMISSION_LEDGER.
   payrollCommissionLedger: process.env.GATE_PAYROLL_COMMISSION_LEDGER === 'true',
 
-  // Bid unit, private costing and validity controls; default off everywhere.
-  // Readers always honor saved quantities and dates after the controls are off.
-  commercialBidBuilder: gateEnvValue('GATE_COMMERCIAL_BID_BUILDER'),
 
   // Browser-rendered estimate PDF — GET /api/estimates/:token/pdf, the admin
   // proposal.pdf download, and the proposal email attachment render the React
@@ -3373,9 +3288,6 @@ const gates = {
   // (services/job-card.js) so a flip needs no redeploy; kill switch: unset
   // GATE_JOB_CARD — the endpoint answers {enabled:false} and the tab hides.
   jobCard: gateEnvValue('GATE_JOB_CARD'),
-  // Schedule day-view exceptions from the Job Card; no paragraph generation
-  // or cache writes. Requires GATE_JOB_CARD too; unset removes the strips.
-  dispatchReadiness: gateEnvValue('GATE_DISPATCH_READINESS'),
   // The wrapped-van scene on the appointment page + booking step 4 (owner
   // 2026-09-03). Rides the existing page payloads (appointment `vanScene`,
   // booking config `van_scene`) — no extra client fetch. Kill switch: unset
@@ -3589,17 +3501,6 @@ const gates = {
   // tracker reverts to today's forecast-string behavior.
   customerRainChip: process.env.GATE_CUSTOMER_RAIN_CHIP === 'true',
 
-  // Booking rain chips — attaches the NWS daily rain chance (office-point
-  // outlook) to the customer booking payloads: the estimate slot picker
-  // (React + legacy server-rendered), the /book funnel, and the public
-  // rescheduler (which shares /book's availability builder). The UIs show a
-  // soft "☔ 42% rain" chip on ≥40% days. Display-only decoration: the
-  // attach is bounded + fail-open, and clients render only when the field
-  // is present — gate off keeps every payload byte-identical to today.
-  // Customer-facing surface change, so opt-in in EVERY environment. Kill
-  // switch: unset (or any non-'true' value) — the field is omitted from
-  // every payload and the chips disappear.
-  bookingRainChips: process.env.GATE_BOOKING_RAIN_CHIPS === 'true',
 
   // Admin bell policy — the shared admin bell rings ONLY for a customer reaching
   // out on any channel (new lead, text, email, voicemail, missed call, reschedule
@@ -3827,15 +3728,6 @@ const gates = {
   // estimate-slot-availability.js; this entry is for logGateStatus only.
   estimateSlotOnePerHour: process.env.GATE_ESTIMATE_SLOT_ONE_PER_HOUR === 'true',
 
-  // Customer rain rank (owner 2026-10-08): the same rain-fit rule on the
-  // customer booking surfaces. buildBookingAvailability (routes/booking.js:
-  // /book, the inspection link, public reschedule) ranks its recommended
-  // slots and each day's best fit by rain fit before route score; the
-  // re-service profile keeps its own order. Order only: the hours offered,
-  // the day list, signed offers and commit checks do not change. OFF in every
-  // environment; scheduling/customer-rain-rank.js reads it through
-  // gateEnvValue() at call time. Kill switch: unset — today's order.
-  customerRainRank: gateEnvValue('GATE_CUSTOMER_RAIN_RANK'),
 
   // Auto-dispatch rain pass (owner 2026-10-08): the 04:10 run never moves a
   // visit inside 72 hours and the hourly rain forecast is good for 3 dates,
@@ -3928,16 +3820,6 @@ const gates = {
   // Kill switch: unset.
   autoDispatchRainTerm: ['shadow', 'true'].includes(process.env.GATE_AUTO_DISPATCH_RAIN_TERM),
 
-  // Combo route check (owner 2026-10-03): a visit shared by two or more
-  // services answers `route_unverified` on every arrival check, because
-  // certifying one half alone under-counts the work at the stop. On, a
-  // caller that moves the WHOLE visit (`unit: true` on
-  // loadArrivalRouteContext) gets it placed as one stop with the members'
-  // summed work. OFF in every environment; arrival-route.js reads it through
-  // gateEnvValue() at call time (comboRouteCheckLive). Kill switch: unset —
-  // `unit` is ignored and a combo is unverified exactly as today. This entry
-  // is for logGateStatus only.
-  comboRouteCheck: gateEnvValue('GATE_COMBO_ROUTE_CHECK'),
 
   // Staff existing-visit picker + save checks use complete-route arrival
   // simulation within the existing two-hour customer promises. Advisory;
@@ -3952,19 +3834,6 @@ const gates = {
   // capacity behavior. For logGateStatus only (schedulingPlanMinutesOnly()).
   schedulingPlanMinutesOnly: String(process.env.GATE_SCHEDULING_CAPACITY || '').trim().toLowerCase() === 'plan',
 
-  // Call property-role classification (2026-08-15): the extraction classifies
-  // each property a call discusses (occupancy + which one is the caller's
-  // primary residence); the pipeline fills only-unknown occupancies directly
-  // and parks everything else as a 'property_role_confirm' Needs Review card
-  // the office applies with one click — never a silent primary flip or
-  // occupancy overwrite (a 2026-08-13 multi-property call left a
-  // portfolio inverted). OFF everywhere until Adam flips it; the processor
-  // reads the env at call time (gateEnvValue) so a flip needs no redeploy.
-  // Co-req: GATE_CUSTOMER_PROPERTIES (the staging block lives inside the
-  // multi-property persistence path — no property rows, nothing to label).
-  // While dark: extraction still captures the new fields (capture-only);
-  // nothing fills, parks, or renders. Kill switch: unset the var.
-  callPropertyRole: gateEnvValue('GATE_CALL_PROPERTY_ROLE'),
 
   // "Traced spray map or nothing" across the whole pest line (owner
   // 2026-08-31, generalizing the #3631 callback rule): with the gate on, a
@@ -4082,14 +3951,6 @@ const gates = {
   // CALL time (owner-direct.js ownerDirectLive) so a flip needs no redeploy;
   // this map entry is for logGateStatus only.
   ibOwnerDirect: gateEnvValue('GATE_IB_OWNER_DIRECT'),
-  // Audio-synced call transcript (admin call log). When on, calls whose
-  // call_log.transcript_structured carries diarized segments render them as
-  // a clickable list that follows recording playback; click a line to seek.
-  // OFF unless set, dev AND prod — GET /api/ai/admin/calls reports
-  // transcript_sync_enabled:false and the tab keeps the plain-text
-  // transcript. Read-only, no comms, no writes. Kill switch: unset. Read at
-  // CALL time so a flip needs no redeploy.
-  callTranscriptSync: gateEnvValue('GATE_CALL_TRANSCRIPT_SYNC'),
   // Field dictation upload (2026-09-02): the completion-notes mic falls back
   // to MediaRecorder + server transcription (OpenAI, same transcriber and
   // PAN scrub as call recordings) when SpeechRecognition is unavailable.
@@ -4130,15 +3991,6 @@ const gates = {
   // logGateStatus; the route reads gateEnvValue at CALL time.
   agentControlRead: gateEnvValue('GATE_AGENT_CONTROL_READ'),
 
-  // Agent run ledger writes — services/agent-control/runs.js. ON: startRun /
-  // runManaged record work_items, agent_runs, agent_attempts, agent_run_steps,
-  // run_artifacts and run_events (migration 20260905000010) for every lane
-  // that calls them, and the hub probe reports features.runs = true. OFF
-  // (default, dev AND prod): every handle is inert — the wrapped work runs
-  // exactly as before and nothing is written. The /control/runs reads are
-  // gated by GATE_AGENT_CONTROL_READ, not this. Kill switch: unset. This
-  // entry is for logGateStatus; the writer reads gateEnvValue at CALL time.
-  agentRuns: gateEnvValue('GATE_AGENT_RUNS'),
 
   // Ops digests in-app — server/services/ops-digest.js deliverOpsDigest.
   // ON: the FIX:/ACT:/FIRST: watcher + digest emails (15 senders) become
@@ -4598,9 +4450,6 @@ const gates = {
   // service-line map. Registered for logGateStatus only; consumers read territoryRoutingLive() at
   // CALL time. Kill switch: unset.
   territoryRouting: process.env.GATE_TERRITORY_ROUTING === 'true',
-  // Territories by ZIP, build 3 (owner 2026-10-30): the Team tab's territory read-out. Registered for
-  // logGateStatus only; consumers read territoryReadoutLive() at CALL time. Kill switch: unset.
-  territoryReadout: process.env.GATE_TERRITORY_READOUT === 'true',
 
   // Territories by ZIP, build 7 (owner 2026-10-30): the night run gives an unassigned pest /
   // termite visit only to its ZIP's territory technician. Registered for logGateStatus only;
@@ -5810,12 +5659,6 @@ function reviewAlreadyReviewedLive() {
   return process.env.GATE_REVIEW_ALREADY_REVIEWED === 'true';
 }
 
-// GATE_ANNUAL_PLAN_DOCUMENTS: owner-only informational annual-plan PDFs in
-// Documents. Read at request time; off skips the extra list query and returns
-// 404 for downloads. Existing My Plan/signed-agreement reads stay independent.
-function annualPlanDocumentsLive() {
-  return process.env.GATE_ANNUAL_PLAN_DOCUMENTS === 'true';
-}
 
 // GATE_COMMERCIAL_PROPOSAL_SIGN read at CALL time, strict `=== 'true'`, dark by default in every environment. The one reader
 // for "Accept & sign agreement" on an authored commercial proposal: POST /api/estimates/:token/commercial-agreement
@@ -6271,11 +6114,6 @@ function estimateEmailConsultationOfferLive() {
   return process.env.GATE_ESTIMATE_EMAIL_CONSULTATION_OFFER === 'true';
 }
 
-// GATE_RESERVICE_DETAILS_REQUIRED read at CALL time — the one canonical
-// reader (server/routes/reservice-public.js GET + POST). Strict 'true'.
-function reserviceDetailsRequiredLive() {
-  return process.env.GATE_RESERVICE_DETAILS_REQUIRED === 'true';
-}
 
 // GATE_ALERT_CALL_BUTTON read at CALL time, strict `=== 'true'`, dark by default. The one reader for the Call button
 // of the call_back kind (services/alert-call-button.js): a call through the linked page's own Call step from a bell
@@ -6302,12 +6140,6 @@ function adsHealthAlertsMode() {
   return value === 'shadow' || value === 'true' ? value : 'off';
 }
 
-// GATE_RESERVICE_PHOTOS read at CALL time — the one canonical reader
-// (server/routes/reservice-public.js). Strict 'true', and only alongside
-// GATE_VISIT_PREP_PHOTOS (the storage and tech surfaces it rides).
-function reservicePhotosLive() {
-  return process.env.GATE_RESERVICE_PHOTOS === 'true' && visitPrepPhotosLive();
-}
 
 // GATE_RESERVICE_FOLD read at CALL time, strict `=== 'true'`, dark (owner 2026-11-17). It has a gate because it texts a customer
 // (the standard "visit moved" notice) and moves a regular plan visit. Off = every re-service booking path is as before. Kill = unset.
@@ -6319,13 +6151,6 @@ function reserviceFoldLive() {
 // as before, with no lookup. Independent of GATE_RESERVICE_FOLD (the office path). Kill = unset.
 function reserviceFoldLinkLive() {
   return process.env.GATE_RESERVICE_FOLD_LINK === 'true';
-}
-// GATE_RESERVICE_RANK_AFTER_NEW read at CALL time — the one canonical
-// reader buildBookingAvailability's reservice rank-profile branch uses
-// (server/routes/booking.js). The `reserviceRankAfterNew` gates-map entry
-// above is for logGateStatus only.
-function reserviceRankAfterNewLive() {
-  return gateEnvValue('GATE_RESERVICE_RANK_AFTER_NEW');
 }
 
 // GATE_BOOK_CAPACITY_COMMIT read at CALL time — the one canonical reader
@@ -6523,12 +6348,6 @@ function territoryNightRunLive() {
   return process.env.GATE_TERRITORY_NIGHT_RUN === 'true';
 }
 
-// GATE_TERRITORY_READOUT read at CALL time - strict `=== 'true'`. On: the Team tab's Territories card
-// (routes/admin-timetracking.js GET /territory-readout): stops a week per technician and area. Read
-// only. Off = no roster flag and the route answers 404.
-function territoryReadoutLive() {
-  return process.env.GATE_TERRITORY_READOUT === 'true';
-}
 
 // Fresh annual contracts require the term-aware cancellation path. Read both
 // switches at call time so pricing, availability and delivery agree.
@@ -7863,13 +7682,6 @@ function portalChatFactsLive() {
   return process.env.GATE_PORTAL_CHAT_FACTS === 'true';
 }
 
-// GATE_PORTAL_CHAT_VISIT_FACTS read at CALL time — ships DARK, off unless
-// exactly 'true'. The one reader for the portal assistant's past-visit tool
-// and company-facts prompt block (services/ai-assistant). Independent of
-// GATE_PORTAL_CHAT_FACTS; both need PORTAL_CHAT_SELF_SERVE.
-function portalChatVisitFactsLive() {
-  return process.env.GATE_PORTAL_CHAT_VISIT_FACTS === 'true';
-}
 
 // GATE_PORTAL_CHAT_RESERVICE read at CALL time — ships DARK, off unless
 // exactly 'true'. The one reader for the portal assistant's free re-service
@@ -7878,20 +7690,6 @@ function portalChatReserviceLive() {
   return process.env.GATE_PORTAL_CHAT_RESERVICE === 'true';
 }
 
-// GATE_PORTAL_CHAT_RESERVICE_LAWN read at CALL time — ships DARK, off unless
-// exactly 'true'. The lawn line of the portal assistant's re-service offer;
-// honoured only while GATE_PORTAL_CHAT_RESERVICE is live (services/ai-assistant).
-function portalChatReserviceLawnLive() {
-  return process.env.GATE_PORTAL_CHAT_RESERVICE_LAWN === 'true';
-}
-
-// GATE_PORTAL_CHAT_EMAIL_CHANGE read at CALL time — ships DARK, off unless
-// exactly 'true'. The one reader for the portal assistant's confirmed
-// email-change hand-off (services/ai-assistant request_email_change). Needs
-// PORTAL_CHAT_SELF_SERVE.
-function portalChatEmailChangeLive() {
-  return process.env.GATE_PORTAL_CHAT_EMAIL_CHANGE === 'true';
-}
 
 // GATE_PORTAL_CHAT_OPEN read at CALL time — ships DARK, off unless exactly
 // 'true'. The one reader for the opened-up portal assistant (services/
@@ -7942,7 +7740,7 @@ function callRingFactLive() {
   return process.env.GATE_CALL_RING_FACT === 'true';
 }
 
-module.exports = { gates, isEnabled, logGateStatus, gateEnvValue, gateEnvTimestamp, discountStackingLive, voiceRelayOpenaiLive, reserviceRankAfterNewLive, termiteAnnualPlanSelectionEnabled, leadInspectionLinkLive, recurringSeriesTopUpLive, cancelReseedsRecurringLive, rateReviewLive, cancelReseedInTermLive, estimateConsultationOfferLive, estimateEmailConsultationOfferLive, askWavesTopicRoutingLive, askWavesEmergencyCheckLive, commercialSuiteSizingLive, condoUnitFolioLive, autoDispatchSharedModelLive, bookCapacityCommitLive, visitPrepPhotosLive, reportPhotoContentLive, stampedZeroFreeLive, ibCancelAppointmentLive, ibCancelWithEffectsLive, emailAreaIntelLive, visitPrepPestReadLive, visitPrepReadSweepLive, outlinkTrackingLive, promiseEvidenceCloseLive, promiseContactCheckLive, adminAlertRelevanceLive, alertEpisodesLive, visitPrepPlantReadLive };
+module.exports = { gates, isEnabled, logGateStatus, gateEnvValue, gateEnvTimestamp, discountStackingLive, voiceRelayOpenaiLive, termiteAnnualPlanSelectionEnabled, leadInspectionLinkLive, recurringSeriesTopUpLive, cancelReseedsRecurringLive, rateReviewLive, cancelReseedInTermLive, estimateConsultationOfferLive, estimateEmailConsultationOfferLive, askWavesTopicRoutingLive, askWavesEmergencyCheckLive, commercialSuiteSizingLive, condoUnitFolioLive, autoDispatchSharedModelLive, bookCapacityCommitLive, visitPrepPhotosLive, reportPhotoContentLive, stampedZeroFreeLive, ibCancelAppointmentLive, ibCancelWithEffectsLive, emailAreaIntelLive, visitPrepPestReadLive, visitPrepReadSweepLive, outlinkTrackingLive, promiseEvidenceCloseLive, promiseContactCheckLive, adminAlertRelevanceLive, alertEpisodesLive, visitPrepPlantReadLive };
 // Own-line reader exports go BELOW the object export above: an assignment above it is replaced with the object and lost
 // (these three read undefined, so off, from #7911 and #7929 until 2026-11-18). feature-gates-own-line-exports.test.js checks it.
 // GATE_RESERVICE_FOLD reader, on its own line so gate PRs never conflict.
@@ -8205,7 +8003,6 @@ module.exports.serviceLineMapMode = serviceLineMapMode;
 module.exports.unassignedVisitGuardLive = unassignedVisitGuardLive;
 module.exports.territoryRoutingLive = territoryRoutingLive;
 module.exports.territoryNightRunLive = territoryNightRunLive;
-module.exports.territoryReadoutLive = territoryReadoutLive;
 module.exports.autoDispatchArrivalSearchMode = autoDispatchArrivalSearchMode;
 module.exports.autoDispatchDayRulesLive = autoDispatchDayRulesLive;
 module.exports.autoDispatchKeepTechLive = autoDispatchKeepTechLive;
@@ -8237,14 +8034,8 @@ module.exports.kbSpeciesQaLive = kbSpeciesQaLive;
 module.exports.portalYardCalendarLive = portalYardCalendarLive;
 // GATE_PORTAL_CHAT_FACTS reader, on its own line so gate PRs never conflict.
 module.exports.portalChatFactsLive = portalChatFactsLive;
-// GATE_PORTAL_CHAT_VISIT_FACTS reader, on its own line so gate PRs never conflict.
-module.exports.portalChatVisitFactsLive = portalChatVisitFactsLive;
 // GATE_PORTAL_CHAT_RESERVICE reader, on its own line so gate PRs never conflict.
 module.exports.portalChatReserviceLive = portalChatReserviceLive;
-// GATE_PORTAL_CHAT_RESERVICE_LAWN reader, on its own line so gate PRs never conflict.
-module.exports.portalChatReserviceLawnLive = portalChatReserviceLawnLive;
-// GATE_PORTAL_CHAT_EMAIL_CHANGE reader, on its own line so gate PRs never conflict.
-module.exports.portalChatEmailChangeLive = portalChatEmailChangeLive;
 // GATE_PORTAL_CHAT_OPEN reader, on its own line so gate PRs never conflict.
 module.exports.portalChatOpenLive = portalChatOpenLive;
 // GATE_PORTAL_AI_VOICE_PROFILE reader, on its own line so gate PRs never conflict. portal-ai-voice-reader-anchor
@@ -8324,14 +8115,12 @@ module.exports.ibRecordPaymentLive = ibRecordPaymentLive;
 module.exports.ibLeadConvertLive = ibLeadConvertLive;
 // GATE_SHORTLINK_LEGACY_EXPIRE reader, on its own line.
 module.exports.shortlinkLegacyExpireLive = shortlinkLegacyExpireLive;
-module.exports.reserviceDetailsRequiredLive = reserviceDetailsRequiredLive;
 // GATE_ALERT_CALL_BUTTON reader, on its own line so gate PRs never conflict.
 module.exports.alertCallButtonLive = alertCallButtonLive;
 // GATE_ADS_NEGATIVES reader, on its own line so gate PRs never conflict.
 module.exports.adsNegativesLive = adsNegativesLive;
 // GATE_ADS_HEALTH_ALERTS reader, on its own line so gate PRs never conflict.
 module.exports.adsHealthAlertsMode = adsHealthAlertsMode;
-module.exports.reservicePhotosLive = reservicePhotosLive;
 // GATE_DUPLICATES_SAME_ADDRESS reader, on its own line.
 module.exports.duplicatesSameAddressLive = duplicatesSameAddressLive;
 // GATE_DUPLICATES_SAME_NAME reader, on its own line.
@@ -8741,7 +8530,6 @@ module.exports.mosquitoMistingLive = mosquitoMistingLive;
 module.exports.deadAnimalRemovalLive = deadAnimalRemovalLive;
 // GATE_REVIEW_ALREADY_REVIEWED reader, on its own line so gate PRs never conflict.
 module.exports.reviewAlreadyReviewedLive = reviewAlreadyReviewedLive;
-module.exports.annualPlanDocumentsLive = annualPlanDocumentsLive;
 // GATE_COMMERCIAL_PROPOSAL_SIGN reader, on its own line so gate PRs never conflict.
 module.exports.commercialProposalSignLive = commercialProposalSignLive;
 module.exports.commercialAutopayLive = commercialAutopayLive;

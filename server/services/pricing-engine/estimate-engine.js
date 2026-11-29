@@ -5,7 +5,6 @@
 // ============================================================
 const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE } = require('./constants');
 const { termiteAnnualPlanSelectionEnabled } = require('../../config/feature-gates');
-const { gateEnvValue } = require('../../config/feature-gates');
 const { resolveLawnCostPlusBasis } = require('./lawn-cost-plus-knobs');
 
 // Optional logger — the engine must stay requireable from CLI/test harnesses
@@ -1303,16 +1302,17 @@ function generateEstimate(input) {
   // flag or the lawn_pricing_v2.useLawnCostFloor DB key (db-bridge resets
   // it to false on every sync when absent, same kill-value pattern as
   // programMinimumMonthly).
-  // Cost-plus list price (owner ruling 2026-10-09, GATE_LAWN_COST_PLUS_LIST,
-  // read at call time): same tri-state as the arm switch. The mode no longer
-  // arms the cost floor (owner 2026-11-02, "remove this" on the lawn's 35%
-  // margin after discounts): WaveGuard and manual discounts on a cost-plus
-  // lawn line apply in full, and the 35% is a review line (belowMarginFloor,
-  // finalMargin, marginWarnings) like pest and tree & shrub. A saved quote
-  // still replays with its stamped lawnCostFloorArmed (savedFloorReplaySignals).
+  // Cost-plus list price (saved-quote replay only; live env gate retired after
+  // owner 2026-11-06 ruled cost-plus list OFF for new quotes). Runs only when
+  // replaying a saved quote via services.lawn.costPlusList / input.lawnCostPlusList.
+  // The mode no longer arms the cost floor (owner 2026-11-02, "remove this" on
+  // the lawn's 35% margin after discounts): WaveGuard and manual discounts on a
+  // cost-plus lawn line apply in full, and the 35% is a review line
+  // (belowMarginFloor, finalMargin, marginWarnings) like pest and tree & shrub.
+  // A saved quote still replays with its stamped lawnCostFloorArmed
+  // (savedFloorReplaySignals).
   const lawnCostPlusListArmed = !!(
-    services.lawn?.costPlusList ?? input.lawnCostPlusList
-      ?? gateEnvValue('GATE_LAWN_COST_PLUS_LIST')
+    services.lawn?.costPlusList ?? input.lawnCostPlusList ?? false
   );
   // The cost basis this run prices with (every non-property number behind the
   // cost-plus annual cost, list price and discount floor), stamped beside the

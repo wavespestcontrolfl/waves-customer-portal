@@ -76,14 +76,6 @@ function jobCardEnabled() {
   return gateEnvValue('GATE_JOB_CARD');
 }
 
-// What the customer told us about THIS visit, on the card (owner "ok go"
-// 2026-10-03): the booked reason today; texts and pre-visit photos join it.
-// Display only — never the paragraph or its grounding. Read at call time,
-// exact 'true'; off = the card's payload is unchanged.
-function customerContextEnabled() {
-  return process.env.GATE_JOB_CARD_CUSTOMER_CONTEXT === 'true';
-}
-
 // How the booked reason was taken down. A call is an AI summary, never the
 // customer's exact words, so the card never quotes it.
 const CUSTOMER_REQUEST_SOURCES = new Set(['picker', 'text', 'call', 'office']);
@@ -615,7 +607,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   const visitStart = svc.scheduled_date ? serviceStartInstant(etCalendarDayOf(svc.scheduled_date), svc.window_start) : null;
   // Display-only context is for the full card: the dispatch board's
   // readiness poll (every visit, every minute) never reads it.
-  const customerContext = displayContext && customerContextEnabled();
+  const customerContext = Boolean(displayContext);
   const [calls, rain7d, texts, prepPhotos] = await Promise.all([
     loadCallsSince(svc.customer_id, lastVisit?.startedAt || null, deps, visitStart),
     serviceLine === 'lawn' ? loadRain7d(dbh, svc, etCalendarDayOf(svc.scheduled_date), deps) : Promise.resolve(null),
@@ -664,7 +656,6 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
         visitNotes: clean(svc.notes, 2000) || null,
         chemicalSensitivity: propertyPrefs?.chemical_sensitivities ? (clean(propertyPrefs.chemical_sensitivity_details, 2000) || 'yes') : null,
         petsSecured: clean(propertyPrefs?.pets_secured_plan, 2000) || null,
-        // Only with the gate on, so the payload is byte-identical off.
         ...(customerContext ? { customerRequest: customerRequestNote(svc) } : {}),
       }, knownCodes),
       // Texts and photos carry dates and photo ids; only their words are
@@ -3698,7 +3689,6 @@ async function standardOrderFor(productId, { dbh = db } = {}) {
 module.exports = {
   standardOrderFor,
   jobCardEnabled,
-  customerContextEnabled,
   buildJobCard,
   mixForProduct,
   loadJobCardFacts,

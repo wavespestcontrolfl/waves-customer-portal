@@ -3207,13 +3207,12 @@ function buildTodaysResult({
   // (rodent exclusion/inspection, flea, tree & shrub) keep their approved
   // wording.
   technicianReportBody = null,
-  // The tech confirmed the pre-submit reconciliation prompt
-  // (GATE_REPORT_RECONCILE_PROMPT): the contradiction the matcher found
-  // was reviewed by a person and overridden, so the stage/count screens
-  // must not silently discard the body they confirmed — that is the exact
-  // outcome the prompt exists to avoid (codex P1 on the reconciliation
-  // round). Stamped onto todaysResult so render-time consumers (the
-  // report-data summary screen) honor the same decision.
+  // The tech confirmed the pre-submit reconciliation prompt: the
+  // contradiction the matcher found was reviewed by a person and overridden,
+  // so the stage/count screens must not silently discard the body they
+  // confirmed — that is the exact outcome the prompt exists to avoid (codex
+  // P1 on the reconciliation round). Stamped onto todaysResult so render-time
+  // consumers (the report-data summary screen) honor the same decision.
   reconcileConfirmed = false,
 }) {
   const indicator = ACTIVITY_INDICATORS[projectType];

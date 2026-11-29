@@ -74,10 +74,10 @@ const offer = (line, context = line === 'lawn' ? { ...PRIMARY, customerMessage: 
   .then((result) => ({ result, actions }));
 
 test('the tool is in the set only when its gate is on, and escalate stays last', () => {
-  expect(portalToolsFor({ visits: true }).map((t) => t.name)).not.toContain('offer_reservice');
-  expect(portalToolsFor({ payments: true, visits: true, reservice: true }).map((t) => t.name)).toEqual([
+  expect(portalToolsFor({}).map((t) => t.name)).not.toContain('offer_reservice');
+  expect(portalToolsFor({ payments: true, reservice: true }).map((t) => t.name)).toEqual([
     'get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section',
-    'show_recent_payments', 'get_recent_visits', 'offer_reservice', 'escalate',
+    'show_recent_payments', 'get_recent_visits', 'offer_reservice', 'request_email_change', 'escalate',
   ]);
 });
 
@@ -377,23 +377,20 @@ describe('the customer\'s own message this turn decides what is covered, not the
 
   });
 
-describe('GATE_PORTAL_CHAT_RESERVICE_LAWN: the model judges a current lawn problem and quotes the customer; the code verifies', () => {
+describe('lawn re-service in portal chat: the model judges a current lawn problem and quotes the customer; the code verifies', () => {
   const MESSAGE = 'Hi, the weeds are coming back all over my front lawn since the last visit.';
   const QUOTE = 'the weeds are coming back all over my front lawn';
   const lawnOffer = (input, context = {}) => {
     const actions = [];
-    return executeToolCall('offer_reservice', { service_line: 'lawn', ...input }, 'cust-1', actions, null, { secondaryProperty: false, lawn: true, customerMessage: MESSAGE, ...context })
+    return executeToolCall('offer_reservice', { service_line: 'lawn', ...input }, 'cust-1', actions, null, { secondaryProperty: false, customerMessage: MESSAGE, ...context })
       .then((result) => ({ result, actions }));
   };
 
-  test('the lawn line and its two fields are in the tool only under the lawn gate', () => {
+  test('the lawn line and its two fields are included whenever offer_reservice is enabled', () => {
     const tool = (flags) => portalToolsFor(flags).find((t) => t.name === 'offer_reservice');
-    expect(tool({ reservice: true }).input_schema.properties.service_line.enum).toEqual(['pest']);
-    expect(tool({ reservice: true }).input_schema.properties).not.toHaveProperty('customer_quote');
-    expect(tool({ reservice: true, reserviceLawn: true }).input_schema.properties.service_line.enum).toEqual(['pest', 'lawn']);
-    expect(Object.keys(tool({ reservice: true, reserviceLawn: true }).input_schema.properties)).toEqual(['service_line', 'current_problem', 'customer_quote']);
-    // The lawn gate alone adds nothing: the offer's own gate comes first.
-    expect(tool({ reserviceLawn: true })).toBeUndefined();
+    expect(tool({ reservice: true }).input_schema.properties.service_line.enum).toEqual(['pest', 'lawn']);
+    expect(Object.keys(tool({ reservice: true }).input_schema.properties)).toEqual(['service_line', 'current_problem', 'customer_quote']);
+    expect(tool({})).toBeUndefined();
   });
 
   test('a current lawn problem with the customer\'s exact words opens the lawn offer', async () => {
@@ -459,15 +456,8 @@ describe('GATE_PORTAL_CHAT_RESERVICE_LAWN: the model judges a current lawn probl
     expect(result.instruction).toMatch(/free lawn care re-service is already on the schedule/);
   });
 
-  test('lawn gate off: the lawn line is refused even with a verified quote', async () => {
-    const { result } = await lawnOffer({ current_problem: true, customer_quote: QUOTE }, { lawn: false });
-
-    expect(result.offered).toBe(false);
-    expect(mockPage.pageLaneState).not.toHaveBeenCalled();
-  });
-
-  test('pest under the lawn gate still uses the server\'s own classifier, not the model\'s fields', async () => {
-    const { result } = await executeToolCall('offer_reservice', { service_line: 'pest', current_problem: true, customer_quote: 'Do you cover ants?' }, 'cust-1', [], null, { secondaryProperty: false, lawn: true, customerMessage: 'Do you cover ants?' })
+  test('pest still uses the server\'s own classifier, not the model\'s fields', async () => {
+    const { result } = await executeToolCall('offer_reservice', { service_line: 'pest', current_problem: true, customer_quote: 'Do you cover ants?' }, 'cust-1', [], null, { secondaryProperty: false, customerMessage: 'Do you cover ants?' })
       .then((r) => ({ result: r }));
 
     expect(result.offered).toBe(false);

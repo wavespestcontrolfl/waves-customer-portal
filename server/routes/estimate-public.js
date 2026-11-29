@@ -8542,8 +8542,8 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
     const day = fmtSlotDay(s.date);
     const start = fmtSlotTime(s.windowStart);
     const reason = slotReason(s);
-    // Rain chip (GATE_BOOKING_RAIN_CHIPS): soft heads-up only on rainy days
-    // (>= 40%). rainChance is absent when the gate is off — render nothing.
+    // Rain chip: soft heads-up only on rainy days (>= 40%).
+    // rainChance is absent when the outlook is unavailable — render nothing.
     const rain = (typeof s.rainChance === 'number' && isFinite(s.rainChance) && s.rainChance >= 40)
       ? '<span class="slot-chip">\\u2614 ' + Math.round(s.rainChance) + '% rain</span>'
       : '';

@@ -1156,11 +1156,10 @@ function recordCarriesStatedStreet(item) {
 // outrank age-based dismissal, so a card that is BOTH old and moot records
 // the real reason it closed.
 const CLASSIFY_RULES = [
-  // The office called the voicemail back and reached a solicitor
-  // (GATE_CALLBACK_SPAM_CLOSES_PARENT): every ask a return call would have
-  // answered is moot. The processor closes them the moment the verdict
-  // lands (closeParentOnCallbackSpam); this rule re-closes what a later
-  // reprocess of the voicemail filed again. Same code set, same verdict.
+  // The office called the voicemail back and reached a solicitor: every ask a
+  // return call would have answered is moot. The processor closes them the
+  // moment the verdict lands (closeParentOnCallbackSpam); this rule re-closes
+  // what a later reprocess of the voicemail filed again. Same code set, same verdict.
   { rule: 'callback_spam', action: 'resolve',
     when: (item, ev) => ev?.callback_spam === true && require('./call-triage-flags').CALLBACK_SPAM_MOOT_CODES.has(item.reason_code) },
   // Address cards are moot ONLY for a pre-existing trusted customer with a
@@ -1307,11 +1306,9 @@ async function runTriageAutoResolve({ now = new Date() } = {}) {
   const { isEnabled } = require('../config/feature-gates');
   const { runExclusive } = require('../utils/cron-lock');
   if (!isEnabled('triageAutoResolve')) {
-    // callback_spam answers to GATE_CALLBACK_SPAM_CLOSES_PARENT alone: with
-    // the master gate off, the sweep still re-closes the moot cards a
-    // reprocess filed again after a standing callback verdict, that rule only.
-    if (isEnabled('callbackSpamClosesParent')) return runExclusive('triage-auto-resolve', () => sweep({ now, only: 'callback_spam' }));
-    return { skipped: true, reason: 'gated_off' };
+    // With the master gate off, the sweep still re-closes the moot cards a
+    // reprocess filed again after a standing callback-spam verdict, that rule only.
+    return runExclusive('triage-auto-resolve', () => sweep({ now, only: 'callback_spam' }));
   }
   return runExclusive('triage-auto-resolve', () => sweep({ now }));
 }
@@ -1447,11 +1444,8 @@ const cardBoundary = (item) => new Date(Math.max(
 // callback_spam: an office callback (call_log.source admin-callback, naming
 // this call in metadata.relatedCallId) that settled as spam and was dialed to
 // the number this call came from. Not bounded by the card's filing time: the
-// case this rule exists for is a card re-filed AFTER that callback. The
-// processor's gate decides whether the verdict closes anything at all.
+// case this rule exists for is a card re-filed AFTER that callback.
 async function loadCallbackSpamEvidence(conn, items, flag) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callbackSpamClosesParent')) return;
   const { CALLBACK_SPAM_MOOT_CODES } = require('./call-triage-flags');
   const candidates = items.filter((i) => CALLBACK_SPAM_MOOT_CODES.has(i.reason_code) && String(i.call_direction || '').startsWith('inbound'));
   if (!candidates.length) return;
@@ -2851,9 +2845,8 @@ async function loadEvidence(conn, items, { ignoreGate = false, now = new Date() 
     cur[key] = true;
     evidence.set(id, cur);
   };
-  // callback_spam evidence answers to GATE_CALLBACK_SPAM_CLOSES_PARENT alone
-  // (its own check inside): the verdict's fallback must not hide behind the
-  // general evidence gate.
+  // callback_spam evidence runs independently: the verdict's fallback must not
+  // hide behind the general evidence gate.
   await loadCallbackSpamEvidence(conn, items.filter((i) => i.status === 'open'), flag);
   if (!ignoreGate && !isEnabled('triageAutoResolveEvidence')) return evidence;
   const candidates = items.filter((i) => EVIDENCE_CODES.has(i.reason_code) && i.status === 'open');

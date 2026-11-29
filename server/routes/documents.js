@@ -3,7 +3,6 @@ const router = express.Router();
 const crypto = require('crypto');
 const PDFDocument = require('pdfkit');
 const { noStore } = require('../middleware/no-store');
-const { annualPlanDocumentsLive } = require('../config/feature-gates');
 const {
   AnnualPlanLabelsUnavailableError,
   getAnnualPlanDocumentForCustomer,
@@ -1069,12 +1068,10 @@ router.get('/', authenticate, async (req, res, next) => {
     // them and still returns the reports, agreements and receipts. The
     // annual-plan download route keeps its own retryable 503.
     let annualPlanDocs = [];
-    if (annualPlanDocumentsLive()) {
-      try {
-        annualPlanDocs = await listAnnualPlanDocumentsForCustomer(req.customerId);
-      } catch (err) {
-        logger.warn(`[documents] annual-plan summaries skipped for customer ${req.customerId}: ${err.code || err.message}`);
-      }
+    try {
+      annualPlanDocs = await listAnnualPlanDocumentsForCustomer(req.customerId);
+    } catch (err) {
+      logger.warn(`[documents] annual-plan summaries skipped for customer ${req.customerId}: ${err.code || err.message}`);
     }
     const allDocs = [...formattedDocs, ...autoGenDocs, ...projectDocs, ...annualPlanDocs, ...contractDocs];
     const totalOnFile = (parseInt(storedDocCount, 10) || 0) + (parseInt(serviceReportCount, 10) || 0) + projectDocs.length + annualPlanDocs.length + contractCount;
@@ -1087,9 +1084,9 @@ router.get('/', authenticate, async (req, res, next) => {
 
 // An annual-plan summary is a customer-owned read of the current recorded
 // term. It never creates a notice, changes a renewal decision, or mints a
-// public bearer link. Existing signed-plan reads do not depend on this gate.
+// public bearer link. Existing signed-plan reads are independent.
 router.get('/annual-plan/:id', authenticate, async (req, res, next) => {
-  if (!annualPlanDocumentsLive() || req.contactSession
+  if (req.contactSession
     || !/^annual_plan_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) {
     return res.status(404).json({ error: 'Document not found' });
   }
