@@ -203,14 +203,41 @@ describe('grassBriefWarnings & DB loaders', () => {
     expect(loadLawnLimitFlags).toHaveBeenLastCalledWith('c1', 'prop-primary', multiPrimaryKnex);
 
     loadLawnLimitFlags.mockResolvedValue({ grassKey: 'st_augustine', otherGrasses: [] });
-    const conflictingBahiaKnex = jest.fn((table) => ({
-      where: () => ({
-        first: async () => (table === 'customer_turf_profiles' ? { grass_type: 'st_augustine', track_key: 'bahia' } : null),
-      }),
-    }));
+    const chain = (data) => {
+      const q = {
+        where: () => q,
+        select: async () => data,
+        first: async () => (Array.isArray(data) ? data[0] : data),
+      };
+      return q;
+    };
+    const conflictingBahiaKnex = jest.fn((table) => {
+      if (table === 'customer_properties') return chain([]);
+      if (table === 'customer_turf_profiles') return chain([{ grass_type: 'st_augustine', track_key: 'bahia', active: null }]);
+      return chain(null);
+    });
     const conflictCtx = await buildGrassProductWarningContext({ id: 'v-conflict', customer_id: 'c1' }, conflictingBahiaKnex);
     expect(conflictCtx.otherGrasses).toContain('bahiagrass');
     expect(matchMessages(conflictCtx.rules, 'Celsius WG')[0]).toMatch(/Bahia/i);
     expect(matchMessages(conflictCtx.rules, 'Drive XLR8')[0]).toMatch(/St\. Augustine/i);
+
+    loadLawnLimitFlags.mockResolvedValue({ grassKey: null, otherGrasses: [] });
+    const secondaryPropKnex = jest.fn((table) => {
+      if (table === 'customer_properties') {
+        return chain([
+          { id: 'prop-primary', is_primary: true },
+          { id: 'prop-second', is_primary: false },
+        ]);
+      }
+      if (table === 'customer_turf_profiles') return chain([{ grass_type: 'bahia', track_key: 'bahia', active: true }]);
+      return chain(null);
+    });
+    const secondaryCtx = await buildGrassProductWarningContext({
+      id: 'v-second',
+      customer_id: 'c1',
+      property_id: 'prop-second',
+    }, secondaryPropKnex);
+    expect(secondaryCtx.grassLabel).toBe('Unknown');
+    expect(matchMessages(secondaryCtx.rules, 'Headway Fungicide')[0]).toMatch(/Check grass first/i);
   });
 });

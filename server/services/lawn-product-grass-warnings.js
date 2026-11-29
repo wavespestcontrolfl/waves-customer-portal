@@ -345,14 +345,15 @@ async function resolveVerifiedProfilePropertyId(svc, knex) {
   return { matched, verifiedPropertyId: matched ? verifiedPropertyId : null };
 }
 
-async function mergeConflictingBahiaSignal(customerId, grassType, otherGrasses, knex) {
+async function mergeConflictingBahiaSignal(customerId, verifiedPropertyId, grassType, otherGrasses, knex) {
   if (grassType === 'bahia' || otherGrasses.includes('bahiagrass') || typeof knex !== 'function') {
     return { grassType, otherGrasses };
   }
-  const profile = await knex('customer_turf_profiles')
-    .where({ customer_id: customerId, active: true })
-    .first('grass_type', 'track_key')
-    .catch(() => null);
+  const scope = await require('./lawn-bermuda-removal').profilePropertyScope(knex, customerId, verifiedPropertyId || null, false);
+  const applies = scope.ok === true || (scope.count === 0 && !verifiedPropertyId);
+  if (!applies) return { grassType, otherGrasses };
+  const found = await require('./customer-pricing-ai').loadTurfProfile(knex, customerId);
+  const profile = found && !Array.isArray(found) && typeof found === 'object' ? found : null;
   const legacy = profile?.grass_type || profile?.track_key
     ? null
     : (await knex('customers').where({ id: customerId }).first('lawn_type').catch(() => null))?.lawn_type;
@@ -372,7 +373,7 @@ async function loadVisitGrassProfile(svc, knex) {
     if (!matched) return { grassType: null, otherGrasses: [] };
     const flags = await loadLawnLimitFlags(svc.customer_id, verifiedPropertyId, knex);
     const otherGrasses = Array.isArray(flags?.otherGrasses) ? flags.otherGrasses : [];
-    return await mergeConflictingBahiaSignal(svc.customer_id, flags?.grassKey || null, otherGrasses, knex);
+    return await mergeConflictingBahiaSignal(svc.customer_id, verifiedPropertyId, flags?.grassKey || null, otherGrasses, knex);
   } catch (err) {
     logger.warn?.(`[lawn-product-grass-warnings] profile load skipped for visit ${svc?.id}: ${err.message}`);
     return { grassType: null, otherGrasses: [] };
