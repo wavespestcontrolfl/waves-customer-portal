@@ -82,21 +82,55 @@ function extractTwilioMedia(body = {}) {
   return media;
 }
 
-function isAllowedTwilioMediaUrl(url, body = {}) {
+const TWILIO_API_ORIGIN = 'https://api.twilio.com';
+const TWILIO_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const TWILIO_MEDIA_SEGMENT_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function parseSafeTwilioBaseUrl(url) {
+  if (typeof url !== 'string' || !url || CONTROL_CHAR_RE.test(url)) return null;
+  let parsed;
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:') return false;
-    if (parsed.hostname !== 'api.twilio.com') return false;
-
-    const accountSid = body.AccountSid || config.twilio?.accountSid;
-    const messageSid = body.MessageSid;
-    if (!accountSid || !messageSid) return false;
-
-    const expectedPrefix = `/2010-04-01/Accounts/${accountSid}/Messages/${messageSid}/Media/`;
-    return parsed.pathname.startsWith(expectedPrefix);
+    parsed = new URL(url);
   } catch {
-    return false;
+    return null;
   }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'api.twilio.com') return null;
+  if (parsed.port || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  return parsed;
+}
+
+function resolveValidatedTwilioSids(body) {
+  const configuredSid = typeof config.twilio?.accountSid === 'string' ? config.twilio.accountSid : '';
+  const bodySid = typeof body.AccountSid === 'string' ? body.AccountSid : '';
+  if (configuredSid && bodySid && bodySid !== configuredSid) return null;
+  const accountSid = configuredSid || bodySid;
+  const messageSid = typeof body.MessageSid === 'string' ? body.MessageSid : '';
+  if (!TWILIO_SID_RE.test(accountSid) || !TWILIO_SID_RE.test(messageSid)) return null;
+  return { accountSid, messageSid };
+}
+
+/**
+ * Validate an inbound Twilio MMS URL and reconstruct a canonical https://api.twilio.com URL
+ * pinned to configured/expected SIDs without userinfo, custom ports, query params, or path traversal.
+ */
+function resolveAllowedTwilioMediaUrl(url, body = {}) {
+  const parsed = parseSafeTwilioBaseUrl(url);
+  const sids = parsed ? resolveValidatedTwilioSids(body) : null;
+  if (!parsed || !sids) return null;
+
+  const expectedPrefix = `/2010-04-01/Accounts/${sids.accountSid}/Messages/${sids.messageSid}/Media/`;
+  if (!parsed.pathname.startsWith(expectedPrefix)) return null;
+
+  const mediaSegment = parsed.pathname.slice(expectedPrefix.length);
+  if (!mediaSegment || mediaSegment === '.' || mediaSegment === '..' || mediaSegment.includes('/')) return null;
+  if (!TWILIO_MEDIA_SEGMENT_RE.test(mediaSegment)) return null;
+
+  return `${TWILIO_API_ORIGIN}/2010-04-01/Accounts/${encodeURIComponent(sids.accountSid)}/Messages/${encodeURIComponent(sids.messageSid)}/Media/${encodeURIComponent(mediaSegment)}`;
+}
+
+function isAllowedTwilioMediaUrl(url, body = {}) {
+  return Boolean(resolveAllowedTwilioMediaUrl(url, body));
 }
 
 async function uploadTwilioMedia(body = {}) {
@@ -111,12 +145,13 @@ async function uploadTwilioMedia(body = {}) {
   const uploaded = [];
   for (const item of inbound) {
     try {
-      if (!isAllowedTwilioMediaUrl(item.providerUrl, body)) {
+      const safeUrl = resolveAllowedTwilioMediaUrl(item.providerUrl, body);
+      if (!safeUrl) {
         logger.warn('[sms-media] Rejected unexpected inbound Twilio media URL');
         uploaded.push({ ...item, providerUrl: null, rejected: true });
         continue;
       }
-      const response = await fetch(item.providerUrl, {
+      const response = await fetch(safeUrl, {
         headers: { Authorization: `Basic ${auth}` },
       });
       if (!response.ok) throw new Error(`Twilio media fetch failed (${response.status})`);
@@ -244,4 +279,5 @@ module.exports = {
   isSignableStoredMediaKey,
   // Exposed for tests/review and to document the SSRF guard.
   isAllowedTwilioMediaUrl,
+  resolveAllowedTwilioMediaUrl,
 };

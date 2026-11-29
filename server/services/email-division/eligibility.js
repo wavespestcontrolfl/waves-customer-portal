@@ -502,8 +502,8 @@ async function eligibleForEmail({
 module.exports = {
   eligibleForEmail, resolveMarketingClass, REASONS, groupKeyFor, embeddedLineConsent,
   // Exported for callers outside the eligibility pipeline that need the
-  // SAME channel-resolution semantics against a notification_prefs row
-  // they've already read (e.g. newsletter-list-reconcile.js's SMS-only
-  // marketing-channel exclusion) — never a re-derived copy of this rule.
+  // SAME channel-resolution or staff-DNC semantics (e.g. newsletter-list-reconcile.js
+  // and estimate-second-look.js) — never a re-derived copy of these rules.
   channelFor,
+  checkStaffDnc,
 };

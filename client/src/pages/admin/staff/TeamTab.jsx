@@ -70,6 +70,8 @@ const EMPTY_TECH_FORM = {
   // gate is on (shiftHoursEnabled).
   shiftStart: "",
   shiftEnd: "",
+  // Month-1 per-stop ramp buffer (0..60 minutes, default 0).
+  rampExtraMinutes: "0",
 };
 
 // Work-days toggles in display order (Mon to Sun); values are stored 0 = Sunday.
@@ -133,6 +135,26 @@ function shiftHoursProblem(form) {
   if (!form.shiftStart && !form.shiftEnd) return "";
   if (!form.shiftStart || !form.shiftEnd) return "Enter both shift times, or clear both";
   if (form.shiftEnd <= form.shiftStart) return "The shift must end after it starts";
+  return "";
+}
+
+function formatDateInput(value) {
+  return value ? String(value).split("T")[0] : "";
+}
+
+function buildRampExtraMinutesPayload(rawValue, isAdmin = true) {
+  if (!isAdmin) return {};
+  const s = String(rawValue ?? "").trim();
+  return { rampExtraMinutes: s === "" ? 0 : Number(s) };
+}
+
+function rampExtraMinutesProblem(form, isAdmin = true) {
+  if (!isAdmin) return "";
+  const s = String(form.rampExtraMinutes ?? "").trim();
+  if (s === "") return "";
+  if (!/^\d+$/.test(s)) return "Enter a whole number from 0 to 60";
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 0 || n > 60) return "Enter a whole number from 0 to 60";
   return "";
 }
 
@@ -367,14 +389,23 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       showToast(shiftProblem, { error: true });
       return;
     }
+    const rampProblem = rampExtraMinutesProblem(form, isAdmin);
+    if (rampProblem) {
+      showToast(rampProblem, { error: true });
+      return;
+    }
     saveInFlightRef.current = true;
     setSaving(true);
     try {
       const {
         startMode: _startMode, startText: _startText, startPoint: _startPoint,
-        supplyStore, workDays, shiftStart, shiftEnd, googleEmail: _googleEmail, ...rest
+        supplyStore, workDays, shiftStart, shiftEnd, rampExtraMinutes, googleEmail: _googleEmail, ...rest
       } = form;
-      const basePayload = { ...rest, ...buildWorkDaysPayload(workDaysEnabled, workDays) };
+      const basePayload = {
+        ...rest,
+        ...buildWorkDaysPayload(workDaysEnabled, workDays),
+        ...buildRampExtraMinutesPayload(rampExtraMinutes, isAdmin),
+      };
       let targetId = editingId;
       let warningNote = "";
       let savedLabel = "Technician updated";
@@ -509,11 +540,11 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       googleEmail: tech.google_email || "",
       autoFlipEnabled: tech.auto_flip_enabled !== false, // default true if undefined
       payRate: tech.pay_rate != null ? String(tech.pay_rate) : "",
-      hireDate: tech.hire_date ? String(tech.hire_date).split("T")[0] : "",
+      hireDate: formatDateInput(tech.hire_date),
       jobTitle: tech.job_title || "",
       employmentType: tech.employment_type || "",
       address: tech.address || "",
-      dob: tech.dob ? String(tech.dob).split("T")[0] : "",
+      dob: formatDateInput(tech.dob),
       emergencyContactName: tech.emergency_contact_name || "",
       emergencyContactPhone: tech.emergency_contact_phone || "",
       ssnLast4: tech.ssn_last4 || "",
@@ -522,6 +553,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         : [0, 1, 2, 3, 4, 5, 6],
       shiftStart: tech.shift_start || "",
       shiftEnd: tech.shift_end || "",
+      rampExtraMinutes: String(tech.ramp_extra_minutes ?? 0),
       supplyStore: tech.supply_store,
       ...(tech.start_address && tech.start_lat != null && tech.start_lng != null
         ? {
@@ -556,6 +588,15 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         Loading team...
       </div>
     );
+
+  const rampProblem = rampExtraMinutesProblem(form, isAdmin);
+  const saveBlocked =
+    saving ||
+    !form.name.trim() ||
+    (!!editingId && startPointNeedsPick(form)) ||
+    (workDaysEnabled && form.workDays.length === 0) ||
+    (shiftHoursEnabled && !!shiftHoursProblem(form)) ||
+    !!rampProblem;
 
   return (
     <div>
@@ -879,6 +920,38 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
                 {shiftHoursProblem(form) && (
                   <div role="alert" style={{ fontSize: 14, color: D.amber, marginTop: 4 }}>
                     {shiftHoursProblem(form)}
+                  </div>
+                )}
+              </div>
+            )}
+            {isAdmin && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                {" "}
+                <label
+                  htmlFor="tech-ramp-extra-minutes"
+                  style={{ display: "block", fontSize: 14, color: D.muted, marginBottom: 4 }}
+                >
+                  Extra minutes per stop (ramp)
+                </label>{" "}
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <input
+                    id="tech-ramp-extra-minutes"
+                    type="number"
+                    min="0"
+                    max="60"
+                    step="5"
+                    aria-label="Extra minutes per stop (ramp)"
+                    value={form.rampExtraMinutes}
+                    onChange={(e) => setForm((f) => ({ ...f, rampExtraMinutes: e.target.value }))}
+                    style={{ ...sInput, width: 120 }}
+                  />
+                  <span style={{ fontSize: 14, color: D.muted }}>
+                    Month-1 new-tech buffer (0–60 min). Default 0.
+                  </span>
+                </div>{" "}
+                {rampProblem && (
+                  <div role="alert" style={{ fontSize: 14, color: D.amber, marginTop: 4 }}>
+                    {rampProblem}
                   </div>
                 )}
               </div>
@@ -1282,10 +1355,10 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
             {" "}
             <button
               onClick={handleSave}
-              disabled={saving || !form.name.trim() || (!!editingId && startPointNeedsPick(form)) || (workDaysEnabled && form.workDays.length === 0) || (shiftHoursEnabled && !!shiftHoursProblem(form))}
+              disabled={saveBlocked}
               style={{
                 ...sBtn(D.green, D.white),
-                opacity: saving || !form.name.trim() || (!!editingId && startPointNeedsPick(form)) || (workDaysEnabled && form.workDays.length === 0) || (shiftHoursEnabled && !!shiftHoursProblem(form)) ? 0.5 : 1,
+                opacity: saveBlocked ? 0.5 : 1,
               }}
             >
               {saving ? "Saving..." : editingId ? "Update" : "Add"}
@@ -1660,6 +1733,9 @@ function TechDetailsCell({ tech: t, isAdmin, status, workDaysEnabled, shiftHours
       {isAdmin && <div style={ROW_SUB_LINE}>{describeStartPoint(t)}</div>}
       {workDaysText && <div style={ROW_SUB_LINE}>{`Works ${workDaysText}`}</div>}
       {shiftHoursText && <div style={ROW_SUB_LINE}>{`Shift ${shiftHoursText}`}</div>}
+      {isAdmin && Number(t.ramp_extra_minutes) > 0 && (
+        <div style={ROW_SUB_LINE}>{`+${t.ramp_extra_minutes} min/stop ramp`}</div>
+      )}
       {payMeta && <div style={ROW_SUB_LINE}>{payMeta}</div>}
       {licenseInfo && <div style={{ ...ROW_SUB_LINE, color: licenseInfo.tone }}>{licenseInfo.text}</div>}
       {isAdmin && (

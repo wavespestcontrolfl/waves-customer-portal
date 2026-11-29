@@ -7,6 +7,7 @@ import {
   getServicePhotoDraft,
   putServicePhotoDraftIfCurrent,
 } from './completion-resume-store';
+import { shrinkServicePhotoFile } from '../utils/imageCompression';
 
 const API = import.meta.env.VITE_API_URL || '';
 const PHOTO_TYPES = ['before', 'after', 'progress', 'issue'];
@@ -73,6 +74,17 @@ async function persistCurrentPhotoStage(photo, serviceId, deviceScope, stage, me
     }
   }
   return 'unavailable';
+}
+
+async function prepareServicePhotoForUpload(photo, options) {
+  if (!photo?.file || photo.uploadReceipt?.photo?.id || photo.draftStored || photo.compressed) {
+    return { shrunk: false, file: photo?.file || null };
+  }
+  const original = photo.file;
+  const nextFile = await shrinkServicePhotoFile(original, options);
+  photo.file = nextFile;
+  photo.compressed = true;
+  return { shrunk: nextFile !== original, file: nextFile };
 }
 
 async function postServicePhoto(photo, serviceId, token, deviceScope) {
@@ -257,6 +269,7 @@ export {
   currentStaffId,
   ensureCurrentDeviceIdentity,
   persistCurrentPhotoStage,
+  prepareServicePhotoForUpload,
   postServicePhoto,
   getServicePhotos,
   photoVisitChanged,

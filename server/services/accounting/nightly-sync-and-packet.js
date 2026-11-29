@@ -1,0 +1,188 @@
+/**
+ * Nightly GL subledger sync (45-day rolling window) + monthly close packet
+ * builder & exception bell (all $0.00/mo pure SQL, zero new gates, zero auto
+ * classification of unreviewed bank transactions).
+ */
+const db = require('../../models/db');
+const { accountingGlLive } = require('../../config/feature-gates');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { SYSTEM_CODES } = require('./coa-seed');
+const syncBridge = require('./sync-bridge');
+const statements = require('./statements');
+const { raiseAdminAlert } = require('../admin-alert-compose');
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function monthRange(month) {
+  if (!MONTH_RE.test(String(month || ''))) {
+    throw new Error('month must be YYYY-MM');
+  }
+  const [y, m] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const mm = String(m).padStart(2, '0');
+  return {
+    month: `${y}-${mm}`,
+    from: `${y}-${mm}-01`,
+    to: `${y}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function previousMonthRange(now = new Date()) {
+  const today = etDateString(now);
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  const prevYear = m === 1 ? y - 1 : y;
+  const prevMonth = m === 1 ? 12 : m - 1;
+  return monthRange(`${prevYear}-${String(prevMonth).padStart(2, '0')}`);
+}
+
+function monthLabel(month) {
+  const [y, m] = month.split('-');
+  return `${MONTH_NAMES[Number(m) - 1]} ${y}`;
+}
+
+async function countUnreviewedBankTxns(conn, { from, to }) {
+  const hasTable = await conn.schema.hasTable('bank_transactions');
+  if (!hasTable) return 0;
+  const row = await conn('bank_transactions')
+    .where('status', 'unmatched')
+    .whereRaw("coalesce(suggestion->>'later','') <> 'true'")
+    .whereRaw("coalesce(suggestion->>'income','') <> 'true'")
+    .whereRaw("coalesce(suggestion->>'decision','') NOT IN ('later', 'income')")
+    .where('txn_date', '>=', from)
+    .where('txn_date', '<=', to)
+    .count('* as n')
+    .first();
+  return Number(row?.n || 0);
+}
+
+function extractStripeClearing(trialBalance) {
+  const rows = Array.isArray(trialBalance?.rows) ? trialBalance.rows : [];
+  const row = rows.find((r) => String(r.code) === SYSTEM_CODES.STRIPE_CLEARING);
+  if (!row) return { code: SYSTEM_CODES.STRIPE_CLEARING, balanceCents: 0, cleared: true };
+  const balanceCents = Number(row.debit_balance_cents || 0) - Number(row.credit_balance_cents || 0);
+  return { code: SYSTEM_CODES.STRIPE_CLEARING, balanceCents, cleared: balanceCents === 0 };
+}
+
+function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax }) {
+  const exceptions = [];
+  if (!stripeClearing.cleared) {
+    exceptions.push(`Stripe Clearing (${stripeClearing.code}) has an open balance of $${(stripeClearing.balanceCents / 100).toFixed(2)}`);
+  }
+  if (unreviewedBankCount > 0) {
+    exceptions.push(`${unreviewedBankCount} bank transaction${unreviewedBankCount === 1 ? '' : 's'} still unreviewed in Tax Inbox`);
+  }
+  if (Number(salesTax?.ending_payable_cents ?? 0) < 0) {
+    exceptions.push('Florida sales tax payable shows a negative ending balance');
+  }
+  return exceptions;
+}
+
+/**
+ * Sync the rolling 45-day subledger window (invoices, payments, Stripe payouts,
+ * refunds, matched expenses, payroll) into the General Ledger. Respects
+ * accountingGlLive() and never touches unreviewed bank_transactions.
+ */
+function collectSyncErrors(sync) {
+  if (!sync || typeof sync !== 'object') return [];
+  const errors = [];
+  for (const [bucket, val] of Object.entries(sync)) {
+    if (!val || !Array.isArray(val.errors)) continue;
+    for (const item of val.errors) {
+      errors.push(`${bucket}: ${item?.message || item?.idempotencyKey || 'posting error'}`);
+    }
+  }
+  return errors;
+}
+
+async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {}) {
+  if (!accountingGlLive()) return { skipped: true, reason: 'gate_off' };
+  const safeDays = Math.max(1, Math.min(365, Math.floor(Number(days) || 45)));
+  const toDate = etDateString(now);
+  const fromDate = etDateString(addETDays(now, -safeDays));
+  const sync = await syncBridge.syncSubledgersToGl({
+    fromDate,
+    toDate,
+    dryRun: false,
+    actorId: null,
+    conn,
+  });
+  const syncErrors = collectSyncErrors(sync);
+  if (syncErrors.length) {
+    throw new Error(`Nightly GL sync failed with ${syncErrors.length} posting error(s): ${syncErrors.slice(0, 3).join('; ')}`);
+  }
+  return { skipped: false, fromDate, toDate, sync };
+}
+
+/**
+ * Pure-SQL read: assemble accrual P&L, cash P&L, FL DR-15 sales tax summary,
+ * Stripe Clearing check (1050), and unreviewed bank transaction count for one month.
+ */
+async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = db } = {}) {
+  const range = month ? monthRange(month) : previousMonthRange(now);
+  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount] = await Promise.all([
+    statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'accrual', conn }),
+    statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'cash', conn }),
+    statements.getSalesTaxLiabilitySummary({ from: range.from, to: range.to, conn }),
+    statements.getTrialBalance({ asOf: range.to, conn }),
+    countUnreviewedBankTxns(conn, range),
+  ]);
+  const stripeClearing = extractStripeClearing(trialBalance);
+  const exceptions = collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax });
+  return {
+    month: range.month,
+    from: range.from,
+    to: range.to,
+    generatedAt: now.toISOString(),
+    pnlAccrual,
+    pnlCash,
+    salesTax,
+    stripeClearing,
+    unreviewedBankCount,
+    exceptions,
+  };
+}
+
+/**
+ * Monthly 1st close packet sweep: build last month's packet and raise ONE
+ * idempotent admin bell pointing to Reports.
+ */
+async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db } = {}) {
+  if (!accountingGlLive()) return { skipped: true, reason: 'gate_off' };
+  const packet = await buildMonthlyClosePacket({ month, now, conn });
+  const dedupeKey = `monthly-close-packet:${packet.month}`;
+  const label = monthLabel(packet.month);
+  const why = packet.exceptions.length
+    ? `${packet.exceptions.length} close exception${packet.exceptions.length === 1 ? '' : 's'} to check before filing DR-15.`
+    : 'Profit and loss, DR-15 sales tax, and Stripe clearing are ready in Reports.';
+  const alert = await raiseAdminAlert('system', {
+    area: 'Accounting',
+    action: `review ${label} close packet`,
+    why,
+    severity: 'needs-you',
+    link: `/admin/accounting?tab=reports&report=monthly-packet&month=${encodeURIComponent(packet.month)}`,
+    subject: { type: 'check', id: dedupeKey },
+    doneWhen: 'monthly_packet_reviewed',
+    who: 'person',
+  }, {
+    dedupeKey,
+    dedupeOpenOnly: false,
+    bellDefault: true,
+    conn,
+    metadata: {
+      month: packet.month,
+      unreviewedBankCount: packet.unreviewedBankCount,
+      stripeClearingCents: packet.stripeClearing.balanceCents,
+      exceptionCount: packet.exceptions.length,
+    },
+  });
+  return { skipped: false, packet, alert };
+}
+
+module.exports = {
+  runNightlyGlSync,
+  buildMonthlyClosePacket,
+  runMonthlyClosePacket,
+  _private: { monthRange, previousMonthRange, monthLabel, extractStripeClearing, collectCloseExceptions },
+};

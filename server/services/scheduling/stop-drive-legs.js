@@ -15,8 +15,9 @@ const { etParts } = require('../../utils/datetime-et');
 const { premiseStampConflicts } = require('../stamped-address');
 const RouteOptimizer = require('../route-optimizer');
 const {
-  simulateArrivalRoute, effectiveWindowRange, workDuration, startCoVisitChain, advanceCoVisit,
+  simulateArrivalRoute, effectiveWindowRange, baseWorkDuration, workDuration, startCoVisitChain, advanceCoVisit,
 } = require('../route-reorder-window-fit');
+const { normalizeRampMinutes } = require('./tech-ramp');
 
 // Visits the tech will not drive to.
 const NOT_A_STOP = new Set(['cancelled', 'skipped', 'no_show']);
@@ -51,6 +52,7 @@ function simRow(s) {
     is_recurring: s.isRecurring === true,
     is_callback: s.isCallback === true,
     status: s.status,
+    ramp_extra_minutes: normalizeRampMinutes(s.ramp_extra_minutes ?? s.rampExtraMinutes),
   };
 }
 
@@ -127,7 +129,8 @@ function stopPieces(members) {
     const rows = [...piece.rows].sort((x, y) => minutesOf(x.window_start) - minutesOf(y.window_start));
     const shared = rows.every((r) => String(r.window_start) === String(rows[0].window_start));
     let work = 0;
-    let startedWork = 0;
+    let underWayWork = 0;
+    let ramp = 0;
     let startMin = -Infinity;
     let endMin = Infinity;
     for (const r of rows) {
@@ -135,12 +138,14 @@ function stopPieces(members) {
       const offset = shared ? 0 : work;
       startMin = Math.max(startMin, range.startMin - offset);
       endMin = Math.min(endMin, range.endMin - offset);
-      work += workDuration(r);
-      startedWork += workUnderWay(r);
+      const base = baseWorkDuration(r);
+      work += base;
+      ramp = Math.max(ramp, normalizeRampMinutes(r.ramp_extra_minutes));
+      if (UNDER_WAY.has(r.status)) underWayWork += base;
     }
     piece.start = minutesOf(rows[0].window_start);
-    piece.work = work;
-    piece.startedWork = startedWork;
+    piece.work = work + ramp;
+    piece.startedWork = underWayWork > 0 ? underWayWork + ramp : 0;
     piece.range = endMin >= startMin ? { startMin, endMin } : null;
     // No single arrival keeps every promise (09:00 and 13:00 members): run
     // each member as its own zero-drive piece, so the tech waits for 13:00.
@@ -242,8 +247,10 @@ function driveLeft(here, from, now) {
 // stays whole.
 function remainingPieces(p) {
   if (!p.rows || !(p.startedWork > 0) || p.startedWork >= p.work) return [p];
+  // p.startedWork already includes the physical stop's single ramp buffer, so
+  // remaining pending members add only their base work duration.
   const later = p.rows.filter((r) => !UNDER_WAY.has(r.status)).map((r) => ({
-    id: r.id, start: minutesOf(r.window_start), work: workDuration(r), range: null, startedWork: 0,
+    id: r.id, start: minutesOf(r.window_start), work: baseWorkDuration(r), range: null, startedWork: 0,
   }));
   return [{ ...p, work: p.startedWork, range: null }, ...later];
 }
