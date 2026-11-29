@@ -32,8 +32,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { computeDashboardAlerts, DAILY_STANDING_ALERT_IDS } = require('./dashboard-alerts');
-const { etDateString } = require('../utils/datetime-et');
+const { computeDashboardAlerts } = require('./dashboard-alerts');
 const { triggerNotification } = require('./notification-triggers');
 const { isBellPolicyEnabled, bellAllowed } = require('./notification-bell-policy');
 const { auditBellPolicyMuted } = require('./audit-log');
@@ -94,39 +93,31 @@ async function isDashboardAlertPushAllowed() {
   }
 }
 
-function dailyFirstSeenRolledOver(alertId, prev, now) {
-  if (!DAILY_STANDING_ALERT_IDS?.has(String(alertId)) || !prev?.first_seen_at) return false;
-  return etDateString(new Date(prev.first_seen_at)) !== etDateString(now);
-}
-
 async function syncAlertStateRow(trx, { alert, prev, shouldPush, now }) {
-  const rolledDaily = dailyFirstSeenRolledOver(alert.id, prev, now);
   if (shouldPush) {
     // Upsert state FIRST. ON CONFLICT ensures a concurrent tick across
     // replicas doesn't duplicate the row. State is committed before any
     // notification fires so a notification failure cannot roll back state.
-    const mergePatch = {
-      severity: alert.severity,
-      current_count: alert.count,
-      last_pushed_count: alert.count,
-      last_seen_at: now,
-      last_pushed_at: now,
-      last_label: alert.label,
-      ...(rolledDaily ? { first_seen_at: now } : {}),
-    };
     await trx('dashboard_alert_state')
       .insert({
         alert_id: alert.id,
         severity: alert.severity,
         current_count: alert.count,
         last_pushed_count: alert.count,
-        first_seen_at: prev && !rolledDaily ? prev.first_seen_at : now,
+        first_seen_at: prev ? prev.first_seen_at : now,
         last_seen_at: now,
         last_pushed_at: now,
         last_label: alert.label,
       })
       .onConflict('alert_id')
-      .merge(mergePatch);
+      .merge({
+        severity: alert.severity,
+        current_count: alert.count,
+        last_pushed_count: alert.count,
+        last_seen_at: now,
+        last_pushed_at: now,
+        last_label: alert.label,
+      });
     return;
   }
   if (!prev) {
@@ -154,8 +145,6 @@ async function syncAlertStateRow(trx, { alert, prev, shouldPush, now }) {
   }
   // Existing alert (unchanged, cooled down, or policy-silenced): heartbeat
   // state for dismissal / outage-floor logic without touching last_pushed_*.
-  // Daily queues that remained non-empty across midnight reset first_seen_at
-  // to today's first observation so their SLA anchor persists across restarts.
   await trx('dashboard_alert_state')
     .where({ alert_id: alert.id })
     .update({
@@ -163,7 +152,6 @@ async function syncAlertStateRow(trx, { alert, prev, shouldPush, now }) {
       current_count: alert.count,
       last_seen_at: now,
       last_label: alert.label,
-      ...(rolledDaily ? { first_seen_at: now } : {}),
     });
 }
 

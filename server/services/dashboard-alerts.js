@@ -219,10 +219,10 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
 // count-only alerts (e.g. estimates_expiring, closeout_gaps_today,
 // payments_failed_today) use dashboard_alert_state.first_seen_at — the moment
 // the condition entered the active queue.
-const MEMBER_ANCHOR_TABLE = Object.freeze({
-  leads_awaiting_contact: 'leads',
-  estimate_drafts_unsent: 'estimates',
-  stale_draft_invoices: 'invoices',
+const MEMBER_ANCHOR_SPEC = Object.freeze({
+  leads_awaiting_contact: { table: 'leads', col: 'first_contact_at', fallbackCol: 'created_at' },
+  estimate_drafts_unsent: { table: 'estimates', col: 'created_at' },
+  stale_draft_invoices: { table: 'invoices', col: 'created_at' },
 });
 
 // Daily standing checks reset each Eastern calendar day; a persisted
@@ -234,11 +234,12 @@ const DAILY_STANDING_ALERT_IDS = new Set([
   'closeout_gaps_today',
 ]);
 
-async function oldestMemberCreatedAt(table, memberIds) {
-  if (!table || !Array.isArray(memberIds) || !memberIds.length) return null;
+async function oldestMemberAnchor(spec, memberIds) {
+  if (!spec || !Array.isArray(memberIds) || !memberIds.length) return null;
   try {
-    const rows = (await db(table).whereIn('id', memberIds).select('created_at')) || [];
-    return oldestTimestamp(rows);
+    const cols = spec.fallbackCol ? [spec.col, spec.fallbackCol] : [spec.col];
+    const rows = (await db(spec.table).whereIn('id', memberIds).select(...cols)) || [];
+    return oldestTimestamp(rows.map((r) => ({ created_at: r?.[spec.col] || (spec.fallbackCol ? r?.[spec.fallbackCol] : null) })));
   } catch {
     return null;
   }
@@ -256,9 +257,9 @@ function validFirstSeenIso(row, today) {
 async function attachStandingAnchors(alerts, today = etDateString()) {
   if (!alerts.length) return;
   for (const a of alerts) {
-    const table = !a.oldestCreatedAt && Array.isArray(a.members) && a.members.length ? MEMBER_ANCHOR_TABLE[a.id] : null;
-    if (table) {
-      const ts = await oldestMemberCreatedAt(table, a.members);
+    const spec = !a.oldestCreatedAt && Array.isArray(a.members) && a.members.length ? MEMBER_ANCHOR_SPEC[a.id] : null;
+    if (spec) {
+      const ts = await oldestMemberAnchor(spec, a.members);
       if (ts) a.oldestCreatedAt = ts;
     }
   }

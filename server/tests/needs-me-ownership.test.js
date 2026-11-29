@@ -36,7 +36,7 @@ describe('needs-me AI default ownership and deadlines', () => {
       ['estimates_expiring', 4],
       ['ai_escalations_pending', 4],
       ['service_requests_new', 4],
-      ['payments_failed_today', 24],
+      ['payments_failed_today', 4],
       ['stale_draft_invoices', 72],
       ['churn_at_risk', 168],
       ['customer_duplicates_review', 168],
@@ -244,7 +244,7 @@ describe('needs-me AI default ownership and deadlines', () => {
     const failedToday = bar.items.find((i) => i.id === 'live:payments_failed_today');
     expect(failedToday).toMatchObject({
       who: 'either',
-      sla_hours: 24,
+      sla_hours: 4,
       overdue: false,
       default_action: 'escalate_to_person',
     });

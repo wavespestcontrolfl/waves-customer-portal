@@ -50,15 +50,15 @@ const STANDING_OWNERSHIP = Object.freeze({
   leads_awaiting_contact: { who: 'either', slaHours: 1, defaultAction: 'escalate_to_person', holdReason: null },
   estimate_drafts_unsent: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   estimates_expiring: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
-  calls_unmapped_today: { who: 'either', slaHours: 24, defaultAction: 'escalate_to_person', holdReason: null },
+  calls_unmapped_today: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   ai_escalations_pending: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   service_requests_new: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   // Wave 2: Money already earned (draft invoices, failed cards, expiring cards).
   stale_draft_invoices: { who: 'either', slaHours: 72, defaultAction: 'escalate_to_person', holdReason: null },
-  payments_failed_today: { who: 'either', slaHours: 24, defaultAction: 'escalate_to_person', holdReason: null },
+  payments_failed_today: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   cards_expiring_7d: { who: 'either', slaHours: 72, defaultAction: 'escalate_to_person', holdReason: null },
   // Field closeout & schedule integrity.
-  closeout_gaps_today: { who: 'either', slaHours: 24, defaultAction: 'escalate_to_person', holdReason: null },
+  closeout_gaps_today: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   closeout_sweep_incomplete: { who: 'either', slaHours: 24, defaultAction: 'escalate_to_person', holdReason: null },
   // Inventory & weekly buy.
   inventory_unit_review: { who: 'either', slaHours: 72, defaultAction: 'escalate_to_person', holdReason: null },
