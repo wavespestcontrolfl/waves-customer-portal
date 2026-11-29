@@ -181,7 +181,7 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
       shareCents: 22000,
     });
 
-    // Even in a slow week below the bar, the $400 excess over $450 still pays its flat 10% ($40.00) on top.
+    // In a slow week below the bar, total credited ($850) <= bar ($1,045.45), so the share is $0.
     const slowBigStop = shareForWeek({ credits: [85000], shifts: 1, settings: tech1 });
     expect(slowBigStop).toMatchObject({
       creditedCents: 85000,
@@ -190,8 +190,22 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
       aboveBarCents: 0,
       tier1ShareCents: 0,
       singleStopExcessCents: 40000,
-      singleStopExcessShareCents: 4000,
-      shareCents: 4000,
+      singleStopExcessShareCents: 0,
+      shareCents: 0,
+    });
+
+    // When pooled ($900) is short of the bar ($1,045.45) by $145.45, excess ($400) bridges
+    // the shortfall first and only the $254.55 above the bar earns 10% ($25.46).
+    const bridgeBar = shareForWeek({ credits: [45000, 85000], shifts: 1, settings: tech1 });
+    expect(bridgeBar).toMatchObject({
+      creditedCents: 130000,
+      pooledCreditedCents: 90000,
+      barCents: 104545,
+      aboveBarCents: 25455,
+      tier1ShareCents: 0,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 2546,
+      shareCents: 2546,
     });
   });
 
@@ -206,15 +220,37 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
       { visitId: 'svc-1', stopKey: key1, creditCents: 42500 },
       { visitId: 'svc-2', stopKey: key2, creditCents: 42500 },
     ];
-    const res = shareForWeek({ credits: mixedCloseoutStops, shifts: 1, settings: tech1 });
-    expect(res).toMatchObject({
+    // Alone on 1 shift ($850 < $1,045.45 bar), cap groups both rows as one $850 stop and pays $0 below bar.
+    const resBelow = shareForWeek({ credits: mixedCloseoutStops, shifts: 1, settings: tech1 });
+    expect(resBelow).toMatchObject({
       creditedCents: 85000,
       pooledCreditedCents: 45000,
       barCents: 104545,
       aboveBarCents: 0,
       singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 0,
+      shareCents: 0,
+    });
+
+    // With another $700 of stops on the same shift ($1,150 pooled > $1,045.45 bar), the grouped $400 excess pays $40.
+    const resAbove = shareForWeek({
+      credits: [
+        ...mixedCloseoutStops,
+        { visitId: 'svc-3', stopKey: 'visit:v-2', creditCents: 35000 },
+        { visitId: 'svc-4', stopKey: 'visit:v-3', creditCents: 35000 },
+      ],
+      shifts: 1,
+      settings: tech1,
+    });
+    expect(resAbove).toMatchObject({
+      creditedCents: 155000,
+      pooledCreditedCents: 115000,
+      barCents: 104545,
+      aboveBarCents: 50455,
+      singleStopExcessCents: 40000,
       singleStopExcessShareCents: 4000,
-      shareCents: 4000,
+      tier1ShareCents: 2300,
+      shareCents: 6300,
     });
 
     // When visit_id is absent, packet_id still groups the completion packet.
@@ -237,14 +273,28 @@ describe('shareForWeek waterfall plan (offer-letter.v3.md locked Nov 27)', () =>
   });
 
   it('applies refund take-backs against pooled production first, then excess', () => {
-    const res = shareForWeek({ credits: [85000], shifts: 1, settings: tech1, takeBackCents: 50000 });
-    // Pooled was $450, excess was $400; $500 take-back wipes $450 pooled and takes $50 from excess -> $350 excess left -> $35.00 share.
-    expect(res).toMatchObject({
+    const resBelow = shareForWeek({ credits: [85000], shifts: 1, settings: tech1, takeBackCents: 50000 });
+    // Pooled was $450, excess was $400; $500 take-back wipes $450 pooled and takes $50 from excess -> $350 left (below $1,045.45 bar -> $0 share).
+    expect(resBelow).toMatchObject({
       creditedCents: 35000,
       pooledCreditedCents: 0,
+      aboveBarCents: 0,
       singleStopExcessCents: 35000,
-      singleStopExcessShareCents: 3500,
-      shareCents: 3500,
+      singleStopExcessShareCents: 0,
+      shareCents: 0,
+    });
+
+    // Above-bar week: 20 stops totaling $4,550 + one $850 stop ($5,000 pooled + $400 excess), $500 take-back reduces pooled to $4,500.
+    // Tier 1 ($4,500 - $4,181.80 = $318.20 * 22% = $70.00) + $400 excess * 10% ($40.00) = $110.00.
+    const resAbove = shareForWeek({ credits: [...stopsTotaling(455000, 20), 85000], shifts: 4, settings: tech1, takeBackCents: 50000 });
+    expect(resAbove).toMatchObject({
+      creditedCents: 490000,
+      pooledCreditedCents: 450000,
+      aboveBarCents: 71820,
+      tier1ShareCents: 7000,
+      singleStopExcessCents: 40000,
+      singleStopExcessShareCents: 4000,
+      shareCents: 11000,
     });
   });
 

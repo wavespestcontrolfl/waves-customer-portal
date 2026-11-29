@@ -227,6 +227,16 @@ function computeTieredBreakdown(pooled, barCents, scale, rateBps, wf) {
   };
 }
 
+// Offer Letter v3: when total weekly credited production is at or below the weekly bar,
+// the share is $0. If pooled production falls short of the bar, single-stop excess first
+// bridges that shortfall before earning the flat excess rate.
+function computeExcessShare(pooled, excess, barCents, wf) {
+  if (!wf.hasCap) return 0n;
+  const barShortfall = pooled < barCents ? barCents - pooled : 0n;
+  const excessAboveBar = excess > barShortfall ? excess - barShortfall : 0n;
+  return roundDiv(excessAboveBar * wf.singleStopExcessRateBps, 10000n);
+}
+
 /**
  * The share of one pay week, pure. All money is whole cents.
  *   credits        the week's credits: numbers, or rows with creditCents (and optional stopKey for multi-service stops)
@@ -265,14 +275,16 @@ function shareForWeek({ credits = [], shifts = 0, settings = null, takeBackCents
   }
 
   const { pooled, excess } = splitPooledAndExcess(stopTotals, wf.hasCap ? wf.singleStopCap : null, takeBack);
-  const { above, tieredShare, fields } = computeTieredBreakdown(pooled, barCents, scale, rateBps, wf);
-  const excessShare = wf.hasCap ? roundDiv(excess * wf.singleStopExcessRateBps, 10000n) : 0n;
+  const { tieredShare, fields } = computeTieredBreakdown(pooled, barCents, scale, rateBps, wf);
+  const excessShare = computeExcessShare(pooled, excess, barCents, wf);
+  const totalCredited = pooled + excess;
+  const totalAboveBar = totalCredited > barCents ? totalCredited - barCents : 0n;
 
   return {
-    creditedCents: Number(pooled + excess),
+    creditedCents: Number(totalCredited),
     pooledCreditedCents: Number(pooled),
     barCents: Number(barCents),
-    aboveBarCents: Number(above),
+    aboveBarCents: Number(totalAboveBar),
     shareCents: Number(tieredShare + excessShare),
     shifts,
     configured: true,

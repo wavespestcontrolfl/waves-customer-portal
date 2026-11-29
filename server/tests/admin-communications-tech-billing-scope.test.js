@@ -1,0 +1,53 @@
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+
+jest.mock('twilio', () => jest.fn(() => ({ calls: { create: jest.fn() } })));
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/twilio', () => ({}));
+jest.mock('../config', () => ({ twilio: { accountSid: 'AC_test', authToken: 'auth_test' } }));
+jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const router = require('../routes/admin-communications');
+
+describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
+  const { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage } = router._techBillingPrivacy;
+
+  test('applyTechnicianBillingSmsFilter leaves admin queries untouched', () => {
+    const q = { whereRaw: jest.fn(() => q) };
+    const out = applyTechnicianBillingSmsFilter(q, { techRole: 'admin' });
+    expect(out).toBe(q);
+    expect(q.whereRaw).not.toHaveBeenCalled();
+  });
+
+  test('applyTechnicianBillingSmsFilter constrains message_type, metadata, and body for technicians', () => {
+    const q = { whereRaw: jest.fn(() => q), where: jest.fn((fn) => { if (typeof fn === 'function') fn.call(q); return q; }), whereNull: jest.fn(() => q), orWhere: jest.fn(() => q) };
+    applyTechnicianBillingSmsFilter(q, { techRole: 'technician', technicianId: 'tech-1' });
+    expect(q.whereRaw.mock.calls.length).toBeGreaterThanOrEqual(4);
+    const sqls = q.whereRaw.mock.calls.map(([sql]) => sql).join('\n');
+    expect(sqls).toContain('messages.message_type');
+    expect(sqls).toContain('original_message_type');
+    expect(sqls).toContain('billingDeliveryCategory');
+    expect(sqls).toContain('messages.body');
+  });
+
+  test.each([
+    ['invoice message_type', { message_type: 'invoice', body: 'Hello there' }],
+    ['autopay original_message_type', { message_type: 'manual', metadata: { original_message_type: 'autopay_failed' }, body: 'Hi' }],
+    ['billingDeliveryCategory metadata', { message_type: 'manual', metadata: { billingDeliveryCategory: 'payment_issue' }, body: 'Update' }],
+    ['dollar amount in body', { message_type: 'inbound', body: 'Can you confirm why it was $117?' }],
+    ['billing word in body', { message_type: 'inbound', body: 'Please update my autopay card on file.' }],
+    ['refund word in body', { message_type: 'inbound', body: 'Still waiting on my refund from last week.' }],
+    ['card credential in body', { message_type: 'inbound', body: 'CVV 482 exp 09/28' }],
+  ])('hides %s from technicians', (_label, row) => {
+    expect(isTechnicianHiddenBillingMessage(row)).toBe(true);
+  });
+
+  test.each([
+    ['gate and dog note', { message_type: 'inbound', body: 'Back gate is unlocked and the dogs are inside.' }],
+    ['schedule confirmation', { message_type: 'appointment_rescheduled', body: 'Thursday morning works great, thanks!' }],
+    ['ant sighting', { message_type: 'inbound', body: 'We are seeing ghost ants near the kitchen sink.' }],
+    ['empty photo caption', { message_type: 'inbound', body: '' }],
+  ])('keeps non-billing operational text (%s) visible to technicians', (_label, row) => {
+    expect(isTechnicianHiddenBillingMessage(row)).toBe(false);
+  });
+});
