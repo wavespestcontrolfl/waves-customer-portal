@@ -10,6 +10,7 @@
 const { WAVES_LOCATIONS, findGbpLocationByUtmContent } = require('../config/locations');
 const featureGates = require('../config/feature-gates');
 const defaultGbpService = require('./google-business');
+const { cutAtWord, MAX_WHY_CHARS, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const logger = require('./logger');
 
 const PLACE_ACTIONS_API_BASE = 'https://mybusinessplaceactions.googleapis.com/v1';
@@ -427,11 +428,137 @@ async function auditAllBookOnlineLinks({
   };
 }
 
+const ALERT_AREA = 'Content';
+const ALERT_LINK = '/admin/seo';
+const ALERT_DONE_WHEN = 'gbp_book_online_ok';
+const MAX_ACTION_CHARS = MAX_HEADLINE_CHARS - `${ALERT_AREA} — `.length;
+
+const ISSUE_LABELS = Object.freeze({
+  missing_appointment_link: 'missing active Book Online link',
+  missing_uri: 'missing booking URL',
+  invalid_url: 'invalid booking URL',
+  non_https_protocol: 'non-HTTPS URL',
+  unexpected_host: 'wrong booking host',
+  portal_self_booking_disabled: 'portal self-booking disabled',
+  portal_host_customers_only: 'portal host restricted to customers',
+  unexpected_path: 'wrong booking path',
+  missing_utm_source: 'missing UTM source',
+  utm_source_mismatch: 'wrong UTM source',
+  missing_utm_medium: 'missing UTM medium',
+  utm_medium_mismatch: 'wrong UTM medium',
+  missing_utm_campaign: 'missing UTM campaign',
+  utm_campaign_mismatch: 'wrong UTM campaign',
+  missing_utm_content: 'missing UTM location tag',
+  utm_content_mismatch: 'wrong UTM location tag',
+});
+
+const alertKey = (locationId) => `gbp-place-actions-audit:${locationId}`;
+
+function formatIssueList(issues) {
+  const list = Array.isArray(issues) ? issues.filter(Boolean) : [];
+  if (!list.length) return 'link check failed';
+  return list.map((issue) => ISSUE_LABELS[issue] || String(issue).toLowerCase().replace(/_/g, ' ')).join(', ');
+}
+
+function resolveActualUri(loc) {
+  if (!loc || loc.status === 'missing') return null;
+  const active = (Array.isArray(loc.appointmentLinks) ? loc.appointmentLinks : []).filter((l) => !l.isDisabled);
+  const failingPrimary = active.find((l) => !l.ok && (String(l.providerType || '').toUpperCase() === 'MERCHANT' || l.isPreferred));
+  const failingAny = failingPrimary || active.find((l) => !l.ok);
+  return failingAny?.uri || loc.matchedLink?.uri || active[0]?.uri || null;
+}
+
+function buildLocationAlertContent(loc, actualUri, expectedUri) {
+  const locLabel = loc.locationName || loc.locationId;
+  if (loc.status === 'missing') {
+    const action = cutAtWord(`add ${locLabel} GBP booking link`, MAX_ACTION_CHARS);
+    const why = cutAtWord(`The ${locLabel} Google Business Profile has no active Book Online link.`, MAX_WHY_CHARS);
+    const detail = `Location: ${locLabel} (${loc.locationId}). Status: missing active Book Online link. Expected URL: ${expectedUri || 'unknown'}.`;
+    return { action, why, detail };
+  }
+
+  const issueText = formatIssueList(loc.issues);
+  const action = cutAtWord(`fix ${locLabel} GBP booking link`, MAX_ACTION_CHARS);
+  const why = cutAtWord(`${locLabel} GBP Book Online link failed checks: ${issueText}.`, MAX_WHY_CHARS);
+  const detail = `Location: ${locLabel} (${loc.locationId}). Status: drift (${issueText}). Current URL: ${actualUri || 'none'}. Expected URL: ${expectedUri || 'unknown'}.`;
+  return { action, why, detail };
+}
+
+async function runWeeklyGbpPlaceActionsAudit(options = {}) {
+  const report = await auditAllBookOnlineLinks(options);
+  const now = options.now || new Date();
+  const db = options.db || require('../models/db');
+  const { raiseAdminAlert } = options.raiseAdminAlert
+    ? { raiseAdminAlert: options.raiseAdminAlert }
+    : require('./admin-alert-compose');
+  const episodes = options.episodes || require('./admin-alert-episodes');
+
+  let alerted = 0;
+  let closed = 0;
+
+  for (const loc of report.locations) {
+    const key = alertKey(loc.locationId);
+    if (loc.status === 'missing' || loc.status === 'drift') {
+      const actualUri = resolveActualUri(loc);
+      const expectedUri = loc.expectedUrl || null;
+      const { action, why, detail } = buildLocationAlertContent(loc, actualUri, expectedUri);
+      const dedupeVersion = `${loc.status}:${[...(loc.issues || [])].sort().join(',')}:${actualUri || ''}`;
+      const raised = await raiseAdminAlert('system', {
+        area: ALERT_AREA,
+        action,
+        why,
+        severity: 'needs-you',
+        link: ALERT_LINK,
+        subject: { type: 'check', id: key },
+        doneWhen: ALERT_DONE_WHEN,
+        who: 'person',
+      }, {
+        detail,
+        bellDefault: true,
+        dedupeKey: key,
+        dedupeVersion,
+        dedupeOpenOnly: true,
+        refreshOnDedupe: true,
+        metadata: {
+          source: 'gbp-place-actions-audit',
+          locationId: loc.locationId,
+          status: loc.status,
+          issues: loc.issues || [],
+          actualUri,
+          expectedUri,
+        },
+      });
+      if (!raised) {
+        logger.warn(`[gbp-place-actions-audit] ${loc.locationId}: failed to persist alert`);
+      } else if (!raised.suppressed) {
+        alerted += 1;
+      }
+    } else if (loc.status === 'ok') {
+      const openKeys = await episodes.openAdminAlertKeys(db, key);
+      if (openKeys.includes(key)) {
+        closed += Number(await episodes.closeAdminAlertKeys(db, [key], ALERT_DONE_WHEN, {
+          now,
+          resolution: 'Google Business Profile Book Online link matches expected booking URL and UTMs',
+        })) || 0;
+      }
+    } else if (loc.status === 'error' || loc.status === 'unconfigured') {
+      logger.warn(`[gbp-place-actions-audit] ${loc.locationId}: audit ${loc.status}${loc.errorCode ? ` (${loc.errorCode})` : ''}; leaving alerts unchanged`);
+    }
+  }
+
+  return {
+    ...report,
+    alerted,
+    closed,
+  };
+}
+
 module.exports = {
   PLACE_ACTIONS_API_BASE,
   BOOK_ONLINE_BASE_URL,
   BOOK_ONLINE_UTM,
   ALLOWED_BOOKING_ORIGINS,
+  alertKey,
   buildExpectedBookOnlineUrl,
   resolveGoogleLocationId,
   listPlaceActionLinks,
@@ -439,4 +566,5 @@ module.exports = {
   classifyAppointmentLinks,
   auditLocationBookOnlineLinks,
   auditAllBookOnlineLinks,
+  runWeeklyGbpPlaceActionsAudit,
 };
