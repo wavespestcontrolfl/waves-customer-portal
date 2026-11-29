@@ -387,10 +387,14 @@ async function dispatchAndVerifyPromise({
 
   const outcome = await sendPromiseEmail({ row, target, dayOnly, sendConfirmation, sendReport });
   if (!outcome?.ok) {
-    if (outcome?.held === true || outcome?.deferred === true) {
+    const isPreDispatchDeferral = outcome?.held === true
+      || outcome?.deferred === true
+      || outcome?.transient === true
+      || outcome?.retryable === true;
+    if (isPreDispatchDeferral) {
       await releaseCommitmentAttempt(database, row.id, claim.auditId);
       results.skipped += 1;
-      logger.info(`[call-promise-auto-fulfill] ${row.kind} deferred (${outcome.reason || 'held'}) for commitment ${row.id} — released for retry`);
+      logger.info(`[call-promise-auto-fulfill] ${row.kind} deferred (${outcome.reason || 'transient'}) for commitment ${row.id} — released for retry`);
       return false;
     }
     results.failed += 1;

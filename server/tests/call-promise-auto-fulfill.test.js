@@ -374,6 +374,21 @@ describe('processCallPromiseAutoFulfillBatch', () => {
     expect(res).toMatchObject({ scanned: 1, skipped: 1, failed: 0, fulfilled: 0 });
     expect(inserts).toHaveLength(1);
     expect(deletes).toContainEqual({ table: 'audit_log' });
+
+    const repMock = makeMockDb({
+      candidates: [baseRow({ id: 'comm-rep-transient', kind: 'send_report' })],
+      emailProofSequence: [null],
+      completedReports: [{
+        id: 'sr-99', customer_id: 'cust-1', report_view_token: 'tok-99', service_type: 'Pest', service_line: 'pest',
+      }],
+    });
+    const sendRep = jest.fn(async () => ({ ok: false, transient: true, reason: 'prefs_unavailable' }));
+    const resRep = await withGate('true', () => processCallPromiseAutoFulfillBatch({
+      database: repMock.dbFn, now: NOW, sendServiceReportEmail: sendRep,
+    }));
+    expect(resRep).toMatchObject({ scanned: 1, skipped: 1, failed: 0, fulfilled: 0 });
+    expect(repMock.inserts).toHaveLength(1);
+    expect(repMock.deletes).toContainEqual({ table: 'audit_log' });
   });
 
   test('passes dayOnly: true when confirmation qualifies for day-only promise and matches existing proof against floor & window', async () => {

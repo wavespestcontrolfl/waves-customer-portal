@@ -52,10 +52,10 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       churnProbability: 5,
       churnSignals: [],
       serviceDetails: { daysSinceLastService: 14 },
-      paymentDetails: { failedCount: 0 },
+      paymentDetails: { source: 'invoices', failedCount: 0, verified: true },
       engagementDetails: { daysSinceLastContact: 3 },
-      satisfactionDetails: { complaintCount: 0 },
-      loyaltyDetails: { tenureMonths: 18 },
+      satisfactionDetails: { complaintCount: 0, verified: true },
+      loyaltyDetails: { tenureMonths: 18, verified: true },
     };
 
     const created = await generateAlerts('cust-healthy', healthyScore);
@@ -78,7 +78,7 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
     }
   });
 
-  test('does NOT resolve alerts when underlying recovery data is missing or nullable fallback (failed DB queries)', async () => {
+  test('does NOT resolve alerts on numeric default fallbacks when queries fail or return unverified defaults', async () => {
     const degradedScore = {
       overall: 60,
       payment: 60,
@@ -88,10 +88,10 @@ describe('Track 5A: generateAlerts auto-resolves recovered status=new alerts', (
       churnRisk: null,
       churnSignals: [],
       serviceDetails: { daysSinceLastService: null },
-      paymentDetails: { failedCount: null },
+      paymentDetails: { source: 'none', failedCount: 0, verified: false },
       engagementDetails: { daysSinceLastContact: null },
-      satisfactionDetails: { complaintCount: null },
-      loyaltyDetails: { tenureMonths: null },
+      satisfactionDetails: { complaintCount: 0, verified: false },
+      loyaltyDetails: { tenureMonths: 0, verified: false },
     };
 
     await generateAlerts('cust-errored', degradedScore);

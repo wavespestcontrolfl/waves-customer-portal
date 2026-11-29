@@ -58,7 +58,7 @@ async function tableExists(name) {
 // 1. Payment Score (0-100)
 // ---------------------------------------------------------------------------
 async function computePaymentScore(customerId) {
-  const details = { source: 'none', onTimeRate: null, lateCount: 0, failedCount: 0 };
+  const details = { source: 'none', onTimeRate: null, lateCount: 0, failedCount: 0, verified: false };
 
   // Third-party Bill-To: payer-billed invoices — and the payments linked to them
   // (stored under the homeowner's customer_id but joined via metadata.invoice_id)
@@ -86,6 +86,7 @@ async function computePaymentScore(customerId) {
     return !!(invId && payerInvoiceIds.has(invId));
   };
 
+  let hadQueryError = false;
   // Try invoices table first, then payments table
   for (const tbl of ['invoices', 'payments']) {
     if (!(await tableExists(tbl))) continue;
@@ -104,6 +105,7 @@ async function computePaymentScore(customerId) {
       if (rows.length === 0) continue;
 
       details.source = tbl;
+      details.verified = true;
       const total = rows.length;
       const paid = rows.filter(r => ['paid', 'completed', 'succeeded'].includes(r.status));
       const late = rows.filter(r => ['late', 'overdue', 'past_due'].includes(r.status));
@@ -125,10 +127,12 @@ async function computePaymentScore(customerId) {
 
       return { score: clamp(score), details };
     } catch (err) {
+      hadQueryError = true;
       logger.debug(`[health] ${tbl} query error for ${customerId}: ${err.message}`);
     }
   }
 
+  details.verified = !hadQueryError;
   // No payment data → default
   return { score: 60, details };
 }
@@ -287,8 +291,9 @@ async function computeEngagementScore(customerId) {
 // 4. Satisfaction Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeSatisfactionScore(customerId) {
-  const details = { avgRating: null, reviewCount: 0, complaintCount: 0, complimentCount: 0 };
+  const details = { avgRating: null, reviewCount: 0, complaintCount: 0, complimentCount: 0, verified: false };
   let score = 50;
+  let hadError = false;
 
   try {
     // Check for ratings in service_records
@@ -304,7 +309,7 @@ async function computeSatisfactionScore(customerId) {
           details.reviewCount = ratings.length;
           score = Math.round((avg / 5) * 100);
         }
-      } catch { /* rating column may not exist */ }
+      } catch { hadError = true; /* rating query failed */ }
     }
 
     // Check for interactions tagged as complaint/compliment
@@ -324,7 +329,10 @@ async function computeSatisfactionScore(customerId) {
 
         score -= details.complaintCount * 10;
         score += details.complimentCount * 5;
-      } catch { /* interaction_type may not exist */ }
+        if (!hadError) details.verified = true;
+      } catch { hadError = true; /* interaction_type query failed */ }
+    } else if (!hadError) {
+      details.verified = true;
     }
   } catch (err) {
     logger.debug(`[health] satisfaction score error for ${customerId}: ${err.message}`);
@@ -337,7 +345,7 @@ async function computeSatisfactionScore(customerId) {
 // 5. Loyalty Score (0-100)
 // ---------------------------------------------------------------------------
 async function computeLoyaltyScore(customerId) {
-  const details = { tenureMonths: 0, tier: null, referralCount: 0 };
+  const details = { tenureMonths: 0, tier: null, referralCount: 0, verified: false };
   let score = 50;
 
   try {
@@ -349,6 +357,7 @@ async function computeLoyaltyScore(customerId) {
     if (memberSince) {
       const months = Math.floor((Date.now() - new Date(memberSince).getTime()) / (30.44 * 86400000));
       details.tenureMonths = months;
+      details.verified = true;
       if (months >= 24) score += 25;
       else if (months >= 12) score += 15;
       else if (months >= 6) score += 8;

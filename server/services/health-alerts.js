@@ -60,7 +60,8 @@ const ALERT_RULES = [
     hasRecoveryData: (data) => typeof data?.payment === 'number'
       && Number.isFinite(data.payment)
       && typeof data?.paymentDetails?.failedCount === 'number'
-      && Number.isFinite(data.paymentDetails.failedCount),
+      && Number.isFinite(data.paymentDetails.failedCount)
+      && (data.paymentDetails.verified === true || ['invoices', 'payments'].includes(data.paymentDetails.source)),
     title: (data) => `Payment issues detected for ${fullName(data.customer)}`,
     description: (data) => `Payment score: ${data.payment}. Failed payments: ${data.paymentDetails?.failedCount || 0}. Late payments: ${data.paymentDetails?.lateCount || 0}.`,
     actions: [
@@ -90,7 +91,7 @@ const ALERT_RULES = [
     check: (data) => data.satisfaction < 30,
     hasRecoveryData: (data) => typeof data?.satisfaction === 'number'
       && Number.isFinite(data.satisfaction)
-      && typeof data?.satisfactionDetails?.complaintCount === 'number',
+      && data?.satisfactionDetails?.verified === true,
     title: (data) => `Low satisfaction: ${fullName(data.customer)}`,
     description: (data) => `Satisfaction score: ${data.satisfaction}. Avg rating: ${data.satisfactionDetails?.avgRating || 'N/A'}. Complaints: ${data.satisfactionDetails?.complaintCount || 0}.`,
     actions: [
@@ -106,6 +107,7 @@ const ALERT_RULES = [
     },
     hasRecoveryData: (data) => typeof data?.loyaltyDetails?.tenureMonths === 'number'
       && Number.isFinite(data.loyaltyDetails.tenureMonths)
+      && data?.loyaltyDetails?.verified === true
       && typeof data?.overall === 'number'
       && Number.isFinite(data.overall),
     title: (data) => `New customer at risk: ${fullName(data.customer)}`,
