@@ -16,6 +16,7 @@ const journeys = [
   require('./journeys/customer-otp-login-and-permissions'),
   require('./journeys/communications-policy-delivery-and-read-boundary'),
   require('./journeys/account-property-switch-and-record-isolation'),
+  require('./journeys/accessibility-wcag-audit'),
   require('./journeys/estimate-acceptance-is-idempotent'),
   require('./journeys/reschedule-detects-unassigned-conflict-and-preserves-duration'),
   require('./journeys/technician-photo-ownership-interruption-retry-and-deduplication'),
@@ -134,7 +135,7 @@ async function main() {
     }
     // Runs a production job inside the QA server, where the providers are replaced (see server.js).
     const runJob = async (job) => (await json(await page.request.post(`${baseUrl}/__qa/run/${job}`, { headers: { 'x-qa-control': controlToken } }))).result;
-    const ctx = { page, db, fixture, baseUrl, json, artifactDir, captureFile, fixtureFile, objectDir, webhookSecret, waitForFonts, runJob };
+    const ctx = { browser, page, db, fixture, baseUrl, json, artifactDir, captureFile, fixtureFile, objectDir, webhookSecret, waitForFonts, runJob };
     for (const journey of journeys) await step(journey.name, () => journey.run(ctx));
 
   } catch (error) {
