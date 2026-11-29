@@ -15,7 +15,7 @@
 const db = require('../models/db');
 const { excludeNeverAttemptedHoldDeferrals } = require('./collections/collection-hold');
 const logger = require('./logger');
-const { etDateString, addETDays } = require('../utils/datetime-et');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 // The waiting-for-first-contact queue (SLA, fresh-start floor, internal-name
 // exclusion) is ONE definition shared with the nightly lead repeat sweep.
 const { LEAD_RESPONSE_SLA_MINUTES, applyLeadsAwaitingContactFilter, countWaitingPeople } = require('./lead-waiting-queue');
@@ -250,7 +250,12 @@ function validFirstSeenIso(row, today) {
   const ms = new Date(row.first_seen_at).getTime();
   if (!Number.isFinite(ms)) return null;
   const id = String(row.alert_id);
-  if (DAILY_STANDING_ALERT_IDS.has(id) && etDateString(new Date(ms)) !== today) return null;
+  if (DAILY_STANDING_ALERT_IDS.has(id) && etDateString(new Date(ms)) !== today) {
+    // Daily bucket remained nonempty across Eastern midnight: anchor deterministically
+    // at today's Eastern midnight so replicas and restarts agree on the same-day SLA
+    // without changing dashboard_alert_state.first_seen_at used by bell dismissals.
+    return { id, iso: parseETDateTime(`${today}T00:00:00`).toISOString() };
+  }
   return { id, iso: new Date(ms).toISOString() };
 }
 

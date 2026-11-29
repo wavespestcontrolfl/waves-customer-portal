@@ -263,8 +263,9 @@ describe('needs-me AI default ownership and deadlines', () => {
     });
   });
 
-  test('dashboard-alerts ignores stale yesterday ET first_seen_at for daily alerts', async () => {
+  test('dashboard-alerts clamps stale yesterday ET first_seen_at for daily alerts to today Eastern midnight', async () => {
     jest.resetModules();
+    const { etDateString, parseETDateTime } = require('../utils/datetime-et');
     const rowsByTable = {
       payments: { count: '1' },
       dashboard_alert_state: [
@@ -290,6 +291,6 @@ describe('needs-me AI default ownership and deadlines', () => {
     const { alerts } = await actualDashboardAlerts.computeDashboardAlertsUncached();
     const failed = alerts.find((a) => a.id === 'payments_failed_today');
     expect(failed).toBeDefined();
-    expect(failed.oldestCreatedAt).toBeUndefined();
+    expect(failed.oldestCreatedAt).toBe(parseETDateTime(`${etDateString()}T00:00:00`).toISOString());
   });
 });
