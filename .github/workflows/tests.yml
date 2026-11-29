@@ -1214,11 +1214,11 @@ jobs:
             # moving a build input into a skip-safe directory still builds.
             files=$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD" || true)
           elif [ "$EVENT_NAME" = "push" ]; then
-            # Compare against the last COMPLETED main tests run (never falling back to
-            # PUSH_BEFORE on API error) so a cancelled intermediate main push touching
-            # client/ still triggers mobile builds, and any API/history gap fails open.
-            base_sha=$(gh api "repos/${REPO}/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=20" \
-              --jq --arg after "$PUSH_AFTER" '[.workflow_runs[] | select(.head_sha != $after and (.conclusion == "success" or .conclusion == "failure")) | .head_sha][0] // ""' 2>/dev/null || true)
+            # Compare against the last SUCCESSFUL main tests run (never a failed run
+            # or PUSH_BEFORE on API error) so a broken native build or cancelled
+            # intermediate main push touching client/ still triggers mobile builds.
+            base_sha=$(gh api "repos/${REPO}/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=20" 2>/dev/null \
+              | jq -r --arg after "$PUSH_AFTER" '[.workflow_runs[] | select(.head_sha != $after and .conclusion == "success") | .head_sha][0] // ""' 2>/dev/null || true)
             if [ -n "$base_sha" ] \
               && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
               && git cat-file -e "${base_sha}^{commit}" 2>/dev/null \
