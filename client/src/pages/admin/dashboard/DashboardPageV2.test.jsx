@@ -150,6 +150,16 @@ const FIXTURES = {
     total_overdue: 2410,
   },
   "/admin/dashboard/mrr-trend": { trend: [], avg_growth_pct: 7 },
+  "/admin/dashboard/recurring-plans-bridge": {
+    today: "2026-07-04",
+    reconstructed: true,
+    basis: "customers_lifecycle",
+    summary: { customers: 249, monthly: 13320, byLane: { per_application: 190, annual_prepay: 45, monthly_membership: 14 } },
+    months: [
+      { month: "2026-06-01", label: "Jun ’26", inProgress: false, reconstructed: true, monthly: 13100, customers: 245, added: { monthly: 350, count: 6 }, lost: { monthly: 120, count: 2 }, net: 230 },
+      { month: "2026-07-01", label: "Jul ’26", inProgress: true, reconstructed: true, monthly: 13320, customers: 249, added: { monthly: 300, count: 5 }, lost: { monthly: 80, count: 1 }, net: 220 },
+    ],
+  },
   "/admin/dashboard/churn-reasons": {
     period: { from: "2025-08-01", months: 12 },
     reasons: [
@@ -422,7 +432,14 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText(/Your own office time is not counted yet/),
     );
-    // RETENTION
+    // RETENTION — defaults to All recurring plans and toggles cleanly to Monthly dues (MRR)
+    expect(document.getElementById("retention")).toContainElement(
+      screen.getByText("Recurring plans trend"),
+    );
+    expect(document.getElementById("retention")).toContainElement(
+      screen.getByText("Recurring plans movement"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Monthly dues (MRR)" }));
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("MRR trend"),
     );

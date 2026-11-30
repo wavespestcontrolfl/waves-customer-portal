@@ -19,6 +19,7 @@ const response = (path) => {
   if (path.endsWith('/funnel')) return { path, funnel: {} };
   if (path.endsWith('/aging')) return { path, aging: {} };
   if (path.endsWith('/review-trend')) return { path, trend: [] };
+  if (path.includes('/recurring-plans-bridge')) return { path, months: [] };
   if (path.includes('/office-cost-per-stop')) return { path, months: [] };
   if (path.includes('/cross-sell')) return { path, series: [], now: {} };
   if (path.includes('/ops-buyer-metrics')) return { path, errors: {} };
@@ -307,7 +308,7 @@ describe('dashboard request recovery', () => {
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(36);
+    expect(adminFetch).toHaveBeenCalledTimes(37);
     expect(adminFetch.mock.calls.slice(4, 14).map(([path]) => path)).toEqual([
       '/admin/dashboard/alerts',
       '/admin/dashboard/today-completion',

@@ -110,14 +110,24 @@ function excludeInternalTestCustomers(conn) {
  * @param {import('knex')} [dbConn]
  * @returns {Promise<{customers:number, monthly:number}>}
  */
-async function computeRecurringPlans(dbConn) {
-  const conn = dbConn || require('../models/db');
-  const [row] = await conn('customers as c')
+// Active WaveGuard recurring-plan population across ALL billing lanes
+// (per-application, annual prepay, monthly dues, per-visit): active, not
+// soft-deleted, positive monthly_rate, WaveGuard membership tier, internal
+// test accounts excluded. Shared by computeRecurringPlans, billing-health, and
+// recurring-plans-bridge so counts never drift.
+function whereRecurringPlanCustomer(conn) {
+  return (qb) => qb
     .where('c.active', true)
     .whereNull('c.deleted_at')
     .where('c.monthly_rate', '>', 0)
     .whereRaw(MEMBERSHIP_TIER_SQL)
-    .modify(excludeInternalTestCustomers(conn))
+    .modify(excludeInternalTestCustomers(conn));
+}
+
+async function computeRecurringPlans(dbConn) {
+  const conn = dbConn || require('../models/db');
+  const [row] = await conn('customers as c')
+    .modify(whereRecurringPlanCustomer(conn))
     .select(conn.raw('COUNT(*) as customers'), conn.raw('COALESCE(SUM(c.monthly_rate), 0) as monthly'));
   return {
     customers: parseInt(row?.customers || 0, 10),
@@ -271,6 +281,6 @@ async function listAtRiskMrrAccounts(dbConn, asOf = etDateString()) {
 }
 
 module.exports = {
-  computeMrrBreakdown, computeRecurringPlans, listAtRiskMrrAccounts, mrrPopulationQuery, AT_RISK_PREDICATE,
+  computeMrrBreakdown, computeRecurringPlans, whereRecurringPlanCustomer, listAtRiskMrrAccounts, mrrPopulationQuery, AT_RISK_PREDICATE,
   excludeInternalTestCustomers,
 };

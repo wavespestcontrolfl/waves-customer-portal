@@ -34,6 +34,7 @@ const REQUESTS = [
   ["revenueOverview", "/admin/revenue/overview?period=month", "profit"],
   ["mrrTrend", "/admin/dashboard/mrr-trend?months=12", "retention"],
   ["mrrBridge", "/admin/dashboard/mrr-bridge?months=6", "retention"],
+  ["recurringPlansBridge", "/admin/dashboard/recurring-plans-bridge?months=12", "retention"],
   ["churnReasons", "/admin/dashboard/churn-reasons?months=12", "retention"],
   ["cohort", "/admin/dashboard/retention-cohort?months=12", "retention"],
   ["reviewTrend", "/admin/dashboard/review-trend", "retention"],
@@ -56,6 +57,7 @@ const REQUIRED_SHAPE = {
   crossSell: (value) => Array.isArray(value.series) && isRecord(value.now),
   opsMetrics: (value) => isRecord(value.errors),
   buyerView: isBuyerViewPayload,
+  recurringPlansBridge: (value) => Array.isArray(value.months),
   aging: (value) => isRecord(value.aging),
   reviewTrend: (value) => Array.isArray(value.trend),
 };
