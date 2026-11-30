@@ -138,7 +138,7 @@ async function embedPending({ maxEmbeds = DEFAULT_MAX_EMBEDS_PER_RUN } = {}) {
   return result;
 }
 
-async function syncKnowledgeIndex({ maxEmbeds } = {}) {
+async function syncKnowledgeIndex({ maxEmbeds, skipEmbeds = false } = {}) {
   const perSource = [];
   for (const connector of CONNECTORS) {
     try {
@@ -160,7 +160,9 @@ async function syncKnowledgeIndex({ maxEmbeds } = {}) {
       logger.error(`[knowledge-index] purge of retired sources (${RETIRED_SOURCES.join(', ')}) failed: ${err.message}`);
     }
   }
-  const embeds = await embedPending({ maxEmbeds });
+  const embeds = skipEmbeds
+    ? { embedded: 0, failed: 0, pending: 0, skipped: true, reason: 'skip_embeds' }
+    : await embedPending({ maxEmbeds });
   const summary = { perSource, retiredPurged, embeds };
   logger.info(`[knowledge-index] sync complete: ${JSON.stringify(summary)}`);
   return summary;

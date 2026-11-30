@@ -1609,19 +1609,26 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // DAILY 2:40AM — Knowledge index refresh.
+  // Corpus text/FTS sync + retired-source purge ALWAYS run ($0 Postgres work)
+  // so direct corpora (products, protocols, pricing, COGS, company facts) stay
+  // fresh even when GATE_HYBRID_KNOWLEDGE is off; paid resolution distillation
+  // and OpenAI vector embeddings stay strictly behind GATE_HYBRID_KNOWLEDGE.
   cron.schedule('40 2 * * *', async () => {
-    if (!isEnabled('hybridKnowledge')) return;
+    const hybridOn = isEnabled('hybridKnowledge');
     try {
       await runExclusive('knowledge-index-sync', async () => {
-        // Map fresh call/visit resolutions first so the same night's corpus
-        // sync chunks + embeds them. Isolated: a resolution-sweep failure
-        // must not cost the curated corpora their nightly sync/embeds.
-        try {
-          await require('./knowledge-index/resolution-sync').syncResolutionArtifacts();
-        } catch (err) {
-          logger.error(`[knowledge-index] resolution sweep failed (corpus sync continues): ${err.message}`);
+        if (hybridOn) {
+          // Map fresh call/visit resolutions first so the same night's corpus
+          // sync chunks + embeds them. Isolated: a resolution-sweep failure
+          // must not cost the curated corpora their nightly sync/embeds.
+          try {
+            await require('./knowledge-index/resolution-sync').syncResolutionArtifacts();
+          } catch (err) {
+            logger.error(`[knowledge-index] resolution sweep failed (corpus sync continues): ${err.message}`);
+          }
         }
-        await require('./knowledge-index/ingest').syncKnowledgeIndex();
+        await require('./knowledge-index/ingest').syncKnowledgeIndex({ skipEmbeds: !hybridOn });
       });
     } catch (err) {
       logger.error(`[knowledge-index] nightly sync failed: ${err.message}`);

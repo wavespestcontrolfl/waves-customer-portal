@@ -68,8 +68,12 @@ describe('Phase 2A+2B: visible_to_techs migration, retired crons, and gate clean
     expect(RETIRED_SOURCES).toContain('wiki');
   });
 
-  test('syncKnowledgeIndex purges retired wiki chunks from knowledge_embeddings', async () => {
+  test('syncKnowledgeIndex purges retired wiki chunks and supports skipEmbeds for $0 FTS-only refresh', async () => {
     const ingestSrc = fs.readFileSync(path.join(__dirname, '../services/knowledge-index/ingest.js'), 'utf8');
     expect(ingestSrc).toMatch(/whereIn\('source', RETIRED_SOURCES\)\.del\(\)/);
+    expect(ingestSrc).toMatch(/skipEmbeds\s*=\s*false/);
+
+    const schedulerSrc = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
+    expect(schedulerSrc).toMatch(/syncKnowledgeIndex\(\{\s*skipEmbeds:\s*!hybridOn\s*\}\)/);
   });
 });
